@@ -8,9 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.blocksim.data.Components;
-import ac.cult.blocksim.data.DataTables;
-import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsVehicle;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
@@ -31,6 +28,7 @@ import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import java.nio.ByteBuffer;
 import java.util.List;
@@ -208,14 +206,10 @@ class LinearLivingMountTest {
     }
 
     private static void saddle(JavaTickFixture f) {
-        var item = DataTables.defaults().items().stream()
-                .filter(definition -> definition.key().equals("minecraft:saddle"))
-                .findFirst()
-                .orElseThrow();
         var packet = new InventoryPackets.Equipment(
                 DONKEY,
                 List.of(new InventoryPackets.EquipmentEntry(
-                        EquipmentSlot.SADDLE, new SimItemStack(item, 1, Components.EMPTY))));
+                        EquipmentSlot.SADDLE, ItemUtil.modelItems().stack("minecraft:saddle", 1))));
         send(f, type(InventoryPackets.Equipment.class), packet);
         f.pongThrough(f.player.lastTransactionSent.get());
     }

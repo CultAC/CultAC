@@ -1234,16 +1234,7 @@ public class CompensatedEntities {
 
             if (slot == EquipmentSlot.SADDLE) {
                 entity.saddleItem = slots.get(index).item();
-                boolean hasSaddle = !entity.saddleItem.isEmpty();
-                if (entity instanceof PacketEntityRideable rideable) {
-                    rideable.hasSaddle = hasSaddle;
-                }
-                if (entity instanceof PacketEntityHorse horse) {
-                    horse.hasSaddle = hasSaddle;
-                }
-                if (entity instanceof PacketEntityNautilus nautilus) {
-                    nautilus.hasSaddle = hasSaddle;
-                }
+                ClientSaddle.update(player, entity);
             } else if (slot == EquipmentSlot.BODY && entity instanceof PacketEntityHappyGhast happyGhast) {
                 happyGhast.hasBodyArmor = !slots.get(index).item().isEmpty();
             } else if (slot == EquipmentSlot.FEET && entity.isLivingEntity()) {
@@ -1299,6 +1290,7 @@ public class CompensatedEntities {
         PacketEntity entity = player.compensatedEntities.getEntity(entityID);
         if (entity == null) return;
         entity.onData(provenAt);
+        int saddleInputs = ClientSaddle.metadataInputs(entity);
         if (entity instanceof PacketEntityHanging hanging)
             hanging.updateActionMetadata(
                     watchableObjects, player.user.getCultConnection().getObservedProtocol());
@@ -1383,6 +1375,8 @@ public class CompensatedEntities {
                 nautilus.isTame = (tameFlags & 0x04) != 0;
             }
         }
+        // The client applies the whole packet before its next tick reads isSaddled.
+        if (ClientSaddle.metadataInputs(entity) != saddleInputs) ClientSaddle.refresh(player, entity);
         applyGravityMetadata(entity, watchableObjects);
 
         if (entity.type == EntityTypeIds.FIREWORK_ROCKET) {

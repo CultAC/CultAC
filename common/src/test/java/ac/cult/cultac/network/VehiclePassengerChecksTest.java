@@ -17,6 +17,7 @@ import ac.cult.cultac.manager.init.start.PacketManager;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -29,11 +30,13 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
+import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -83,6 +86,31 @@ class VehiclePassengerChecksTest {
             pongAfterTwoSeconds(f, check);
 
             assertEquals(0, check.violations);
+        }
+    }
+
+    /** The saddle's Equippable admits only can_equip_saddle, which holds no llama, so Mob#isSaddled stays false. */
+    @Test
+    void aRiderOfALlamaWearingASaddleSendsOnlyItsRot() throws Exception {
+        assertEquals(0, ridesSendingOnlyRot(EntityTypeIds.LLAMA));
+    }
+
+    @Test
+    void aRiderOfASaddledHorseThatStopsSendingTheVehicleIsStillFlagged() throws Exception {
+        assertEquals(1, ridesSendingOnlyRot(EntityTypeIds.HORSE));
+    }
+
+    private static double ridesSendingOnlyRot(int mount) throws Exception {
+        try (var f = ride(mount)) {
+            f.player.compensatedEntities.updateEntityEquipment(
+                    VEHICLE,
+                    List.of(new InventoryPackets.EquipmentEntry(
+                            EquipmentSlot.SADDLE, ItemUtil.modelItems().stack("minecraft:saddle", 1))));
+            BadPacketsR check = enabled(f, BadPacketsR.class);
+            pong(f, check);
+            for (int tick = 0; tick < 21; tick++) passengerTick(f, check, false);
+            pongAfterTwoSeconds(f, check);
+            return check.violations;
         }
     }
 
