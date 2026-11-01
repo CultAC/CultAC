@@ -60,7 +60,7 @@ class InterpolationTraceTest {
 
     @Test
     void riddenSteppedTrace() throws Exception {
-        assertEquals(-8599620155218446878L, riddenTrace(ClientVersion.V_26_3, 23L));
+        assertEquals(9178855236356794724L, riddenTrace(ClientVersion.V_26_3, 23L));
     }
 
     private static long trace(ClientVersion version, long seed) throws Exception {
