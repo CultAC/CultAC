@@ -9,6 +9,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.EntityPose;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityArmorStand;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityInteraction;
@@ -165,12 +166,15 @@ public class BoundingBoxSize {
             // EntityAttachment.PASSENGER falls back to the type's height; neither type sets a passenger point.
             return new Vec3(0.0D, legacyHeight * vehicle.scale, 0.0D);
         }
-        Vec3 passengerAttachment = nativeVector(baseDimensions(vehicle)
-                .passengerAttachment(
-                        index,
-                        defaultDimensionsScale(vehicle, player.getClientVersion(), player.isBedrockMovement()),
-                        vehicle.scale,
-                        vehicleYaw));
+        float dimensions = defaultDimensionsScale(vehicle, player.getClientVersion(), player.isBedrockMovement());
+        if (!player.isBedrockMovement() && vehicle instanceof PacketEntityArmorStand stand) {
+            // ArmorStand#getDefaultDimensions: a marker's fixed 0 x 0 MARKER_DIMENSIONS, else a small stand's
+            // BABY_DIMENSIONS, the type's scaled by 0.5, attachments included.
+            if (stand.actionMarker()) return new Vec3(0.0D, 0.0D, 0.0D);
+            if (stand.isSmall()) dimensions *= 0.5F;
+        }
+        Vec3 passengerAttachment = nativeVector(
+                baseDimensions(vehicle).passengerAttachment(index, dimensions, vehicle.scale, vehicleYaw));
         if (vehicle instanceof PacketEntityHorse horse) {
             // MCP-Reborn AbstractHorse#getPassengerAttachmentPoint adds this rearing offset to the default point.
             passengerAttachment = passengerAttachment.add(
