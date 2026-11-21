@@ -15,7 +15,7 @@ import ac.cult.cultac.utils.latency.CompensatedEntities;
 import java.util.Optional;
 
 final class BedrockEntityContactFactory {
-    private static final float DOLPHIN_PROXIMITY_RANGE = 10.0F;
+    private static final float DOLPHIN_PROXIMITY_RANGE = 5.0F;
 
     BedrockEntityContactFactory() {}
 
