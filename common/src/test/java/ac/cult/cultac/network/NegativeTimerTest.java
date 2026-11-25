@@ -133,11 +133,15 @@ class NegativeTimerTest {
             var packet = new ServerboundAcceptTeleportation(1, new Vec3d(GROUND.x, GROUND.y, GROUND.z), 0, 0);
 
             var rejected = f.event(ServerboundPackets.ACCEPT_TELEPORTATION, packet);
+            rejected.setFirstTeleportAcknowledgment(true);
             rejected.setCancelled(true);
             check.onAcceptTeleportation(rejected, f.player, packet);
             assertTrue(balance(check) < System.nanoTime(), "an acceptance of no teleport restarted the balance");
 
             check.onAcceptTeleportation(f.event(ServerboundPackets.ACCEPT_TELEPORTATION, packet), f.player, packet);
+            assertTrue(balance(check) < System.nanoTime(), "an answer to no sent teleport restarted the balance");
+
+            accept(f, check);
             assertTrue(balance(check) > System.nanoTime(), "the accepted teleport kept the lost time");
         }
     }
@@ -547,9 +551,12 @@ class NegativeTimerTest {
         f.tick(GROUND, true);
     }
 
+    /** The client's first answer to a teleport the server sent; NegativeTimerTeleportAckTest sends it end to end. */
     private static void accept(JavaTickFixture f, NegativeTimerCheck check) {
         var packet = new ServerboundAcceptTeleportation(1, new Vec3d(GROUND.x, GROUND.y, GROUND.z), 0, 0);
-        check.onAcceptTeleportation(f.event(ServerboundPackets.ACCEPT_TELEPORTATION, packet), f.player, packet);
+        var event = f.event(ServerboundPackets.ACCEPT_TELEPORTATION, packet);
+        event.setFirstTeleportAcknowledgment(true);
+        check.onAcceptTeleportation(event, f.player, packet);
     }
 
     private static void ride(JavaTickFixture f) {

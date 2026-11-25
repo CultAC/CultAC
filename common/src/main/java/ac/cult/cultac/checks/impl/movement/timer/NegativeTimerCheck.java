@@ -81,8 +81,9 @@ public class NegativeTimerCheck extends AbstractTimerCheck implements PostPredic
             PacketReceiveEvent<ServerboundAcceptTeleportation> event,
             CultPlayer player,
             ServerboundAcceptTeleportation packet) {
-        // A login ends in a teleport, and the client sent no tick end while it had no level.
-        if (!event.isCancelled()) restart();
+        // A login ends in a teleport, and the client sent no tick end while it had no level. Only the first answer to a
+        // teleport the server sent restarts: an ID it never sent, or a replay, would forgive lost time on demand.
+        if (!event.isCancelled() && event.isFirstTeleportAcknowledgment()) restart();
     }
 
     @CultPacketHandler("serverbound.client_tick_end")

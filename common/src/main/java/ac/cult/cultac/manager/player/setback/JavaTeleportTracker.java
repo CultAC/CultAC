@@ -497,15 +497,34 @@ public final class JavaTeleportTracker {
      * occurrence.
      */
     public boolean takeAuthoredTeleportAcknowledgment(int teleportId) {
+        TeleportData sent = takeTeleportAcknowledgment(teleportId);
+        return sent != null && sent.isAuthored();
+    }
+
+    /**
+     * The sent teleport this ID acknowledges, as {@link #takeAuthoredTeleportAcknowledgment(int)} claims it; null
+     * when no teleport sent with this ID still awaits its acknowledgment.
+     */
+    public TeleportData takeTeleportAcknowledgment(int teleportId) {
         retireWithheldTeleportAcknowledgments();
         for (TeleportData sent : javaTeleportAcknowledgments) {
             if (sent.getTeleportId() != teleportId) continue;
             if (player.lastTransactionReceived.get() >= sent.getTransaction()) {
                 javaTeleportAcknowledgments.remove(sent);
             }
-            return sent.isAuthored();
+            return sent;
         }
-        return false;
+        return null;
+    }
+
+    /**
+     * Whether this acknowledgment of {@code sent} is the client's first answer to a player_position it was sent. An ID
+     * no teleport was sent with, or a repeat of one already answered, answers nothing new.
+     */
+    public static boolean firstAcknowledgment(TeleportData sent) {
+        if (sent == null || !isJavaIdTeleport(sent) || sent.isAcknowledged()) return false;
+        sent.setAcknowledged(true);
+        return true;
     }
 
     /**

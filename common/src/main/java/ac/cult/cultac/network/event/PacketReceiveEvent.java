@@ -17,6 +17,7 @@ public final class PacketReceiveEvent<R extends ServerboundPacket> extends Packe
     private boolean teleportPositionResponse;
     private boolean authoredTeleportResponse;
     private boolean answersTeleport;
+    private boolean firstTeleportAcknowledgment;
 
     public PacketReceiveEvent(User user, ConnectionPhase phase, PacketType<R> type, R packet) {
         this(user, phase, type, packet, false);
@@ -53,6 +54,7 @@ public final class PacketReceiveEvent<R extends ServerboundPacket> extends Packe
         teleportPositionResponse = false;
         authoredTeleportResponse = false;
         answersTeleport = false;
+        firstTeleportAcknowledgment = false;
     }
 
     /** An internal recovery event, with no packet received from the client. */
@@ -84,6 +86,15 @@ public final class PacketReceiveEvent<R extends ServerboundPacket> extends Packe
 
     public void setAuthoredTeleportResponse(boolean response) {
         authoredTeleportResponse = response;
+    }
+
+    /** An accept_teleportation that is the client's first answer to a player_position it was sent. */
+    public boolean isFirstTeleportAcknowledgment() {
+        return firstTeleportAcknowledgment;
+    }
+
+    public void setFirstTeleportAcknowledgment(boolean first) {
+        firstTeleportAcknowledgment = first;
     }
 
     /** This movement packet answers a server teleport, so LocalPlayer#tick did not send it as tick movement. */
