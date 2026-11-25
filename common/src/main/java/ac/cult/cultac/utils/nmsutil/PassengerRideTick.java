@@ -1,5 +1,6 @@
 package ac.cult.cultac.utils.nmsutil;
 
+import ac.cult.cultac.checks.impl.prediction.ClientHorizontalCollision;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionCarry;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -24,14 +25,24 @@ import java.util.List;
 
 /** Complete local-passenger states after travel, positionRider and the later entity/block-entity ticks. */
 public final class PassengerRideTick {
-    /** {@code recorded} is the passenger's Entity#movementThisTick between client ticks. */
+    /**
+     * {@code recorded} is the passenger's Entity#movementThisTick between client ticks, {@code hardCollision} the
+     * {@code horizontalCollision && !minorHorizontalCollision} its last Entity#move left; {@code eyeUnknown} when
+     * {@code move} does not hold the client's fluidOnEyes, as when it mounted with no prediction to carry.
+     */
     private record State(
             JavaPassState move,
             int jumpDelay,
             JavaMovementPatch patch,
             ClientFluidTagOrder order,
             Pose pose,
-            List<JavaInsideBlockEffects.RecordedMove> recorded) {}
+            List<JavaInsideBlockEffects.RecordedMove> recorded,
+            DesyncStatus hardCollision,
+            boolean eyeUnknown) {}
+
+    private static final boolean[] SPRINTING = {true};
+    private static final boolean[] NOT_SPRINTING = {false};
+    private static final boolean[] EITHER = {true, false};
 
     private List<State> states = List.of();
     private int onFootJumpDelay;
@@ -56,6 +67,8 @@ public final class PassengerRideTick {
         var initial = new ArrayList<State>();
         Vec3 start = new Vec3(player.x, player.y, player.z);
         var last = player.checkManager.getSimulationProcessor().getLastPrediction();
+        // The first ride tick's aiStep reads the collision of the last move on foot.
+        DesyncStatus hard = last == null ? DesyncStatus.UNKNOWN : ClientHorizontalCollision.hardForEveryReality(last);
         var support = last == null ? new MainSupportingBlockData(null, false)
                 : last.getSimulationContext().getWorldData().getMainSupportingBlockPos();
         if (carry instanceof JavaPredictionCarry java && java.actor() == player.compensatedEntities.getSelf()) {
@@ -66,14 +79,14 @@ public final class PassengerRideTick {
                         anchor == null ? support : anchor.support(), state.stuckSpeed(), state.fallDistance(),
                         anchor == null ? ClientPistonDeltas.NONE : anchor.pistonDeltas(), state.powderContact(),
                         false, false, state.playerEyeFluidContact()), onFootJumpDelay,
-                        state.movementPatch(), state.fluidTagOrder(), player.pose, recorded));
+                        state.movementPatch(), state.fluidTagOrder(), player.pose, recorded, hard, false));
             }
         }
         if (initial.isEmpty()) initial.add(new State(new JavaPassState(start, Vec3.ZERO,
                 onGround.determinePessimistically(), support, null, 0, ClientPistonDeltas.NONE),
-                onFootJumpDelay, null, null, player.pose, recorded));
+                onFootJumpDelay, null, null, player.pose, recorded, hard, true));
         states = initial.stream().map(s -> new State(s.move(), s.jumpDelay(), s.patch(), s.order(),
-                Pose.STANDING, s.recorded())).toList();
+                Pose.STANDING, s.recorded(), s.hardCollision(), s.eyeUnknown())).toList();
         useSeats = false;
     }
 
@@ -143,6 +156,12 @@ public final class PassengerRideTick {
             if (playerTicks)
                 updateInput(player, context(player, states.getFirst().move().position(), states.getFirst()), true);
             var boxes = player.compensatedEntities.ridingPositionCandidates(riding);
+            // This tick's aiStep already ran: a flag it may have cleared travels both ways.
+            boolean[] sprints = !player.sprintState.flag() ? NOT_SPRINTING
+                    : player.sprintMaybeClearedAsPassenger ? EITHER : SPRINTING;
+            // Entity#move of a later entity or block-entity pass sets the collision flags again.
+            boolean latePasses = !player.compensatedWorld.lastBlockEntityPass().isEmpty()
+                    || !player.compensatedEntities.shulkerPeekMoves(false).isEmpty();
             var next = new ArrayList<State>();
             JavaPassState frost = null;
             for (State prior : states) {
@@ -163,13 +182,16 @@ public final class PassengerRideTick {
                             context = context(player, before.state().position(), prior);
                             context.setMovementPatch(patch);
                             context.setMovesBeforeTravel(before.recorded());
-                            for (var box : boxes) {
+                            for (var box : boxes) for (boolean sprint : sprints) {
                                 context.setRideTickVehicleBox(box);
                                 var replay = playerTicks
                                         ? JavaPassengerTravel.tick(player, context, before.state(),
-                                                prior.jumpDelay(), box, movementInput, jumping)
+                                                prior.jumpDelay(), box, movementInput, jumping, sprint)
                                         : new JavaPassengerTravel.Result(
-                                                before.state().withVelocity(Vec3.ZERO), prior.jumpDelay());
+                                                before.state().withVelocity(Vec3.ZERO), prior.jumpDelay(), null);
+                                DesyncStatus hard = latePasses ? DesyncStatus.UNKNOWN
+                                        : replay.hardCollision() != null ? replay.hardCollision()
+                                        : prior.hardCollision();
                                 Vec3 end = replay.state().position();
                                 var pose = playerTicks && player.canPlayerFitWithinBlocksAndEntitiesWhen(
                                                 Pose.SWIMMING, end.x, end.y, end.z)
@@ -179,8 +201,8 @@ public final class PassengerRideTick {
                                 if (frost == null && playerTicks) frost = replay.state();
                                 for (var moved : JavaPassengerTravel.afterTick(
                                         player, context, replay.state(), seat, pose, before.state().position())) {
-                                    var state = new State(
-                                            moved.state(), replay.jumpDelay(), patch, order, pose, moved.recorded());
+                                    var state = new State(moved.state(), replay.jumpDelay(), patch, order, pose,
+                                            moved.recorded(), hard, false);
                                     if (!next.contains(state)) next.add(state);
                                 }
                             }
@@ -247,7 +269,8 @@ public final class PassengerRideTick {
         var next = new ArrayList<State>(states.size());
         for (var state : states)
             next.add(new State(state.move().withVelocity(velocity), state.jumpDelay(),
-                    state.patch(), state.order(), state.pose(), state.recorded()));
+                    state.patch(), state.order(), state.pose(), state.recorded(), state.hardCollision(),
+                    state.eyeUnknown()));
         states = List.copyOf(next);
     }
 
@@ -256,7 +279,7 @@ public final class PassengerRideTick {
         var next = new ArrayList<State>(states.size());
         for (var state : states) {
             var moved = new State(state.move().withPosition(position), state.jumpDelay(), state.patch(),
-                    state.order(), state.pose(), state.recorded());
+                    state.order(), state.pose(), state.recorded(), state.hardCollision(), state.eyeUnknown());
             if (!next.contains(moved)) next.add(moved);
         }
         states = List.copyOf(next);
@@ -265,7 +288,8 @@ public final class PassengerRideTick {
     /** A packet callback overwrites passenger motion without changing any ride-tick state. */
     public void setMotionY(double y) {
         states = states.stream().map(state -> new State(state.move().withVelocity(state.move().velocity().with(Direction.Axis.Y, y)),
-                state.jumpDelay(), state.patch(), state.order(), state.pose(), state.recorded())).toList();
+                state.jumpDelay(), state.patch(), state.order(), state.pose(), state.recorded(),
+                state.hardCollision(), state.eyeUnknown())).toList();
     }
 
     /** The movements the last ride tick recorded after its travel, which the next travel replays. */
@@ -306,6 +330,35 @@ public final class PassengerRideTick {
         onFootJumpDelay = states.isEmpty() ? 0 : states.getFirst().jumpDelay();
         return new JavaPredictionCarry(player.compensatedEntities.getSelf(),
                 next.isEmpty() ? 0 : next.getFirst().fallDistance(), next);
+    }
+
+    /**
+     * Whether the on-foot sprint stop of this tick's LocalPlayer#aiStep fires for a passenger holding forward:
+     * {@code horizontalCollision && !minorHorizontalCollision} from the last Entity#move, or {@code isInWater() &&
+     * !isUnderWater()}. Entity#baseTick refreshed wasTouchingWater where each state stands, the seat positionRider left
+     * (or where the player mounted); LocalPlayer#isUnderWater is the wasUnderwater Player#tick took before that
+     * baseTick from the fluidOnEyes each state keeps. TRUE when it fires in every state, FALSE when in none, else
+     * UNKNOWN.
+     */
+    public DesyncStatus stopsSprintingHoldingForward(CultPlayer player) {
+        if (states.isEmpty()) return DesyncStatus.UNKNOWN;
+        DesyncStatus verdict = null;
+        for (var state : states) {
+            DesyncStatus stop = state.hardCollision() == null ? DesyncStatus.UNKNOWN : state.hardCollision();
+            if (stop != DesyncStatus.TRUE) {
+                Vec3 feet = state.move().position();
+                var context = context(player, feet, state);
+                var fluids = JavaPassengerFluids.sample(player, context.getFromActualPose(), feet, Vec3.ZERO, null,
+                        feet.y + context.getPose().eyeHeight * context.getScale(), false);
+                if (fluids.water() && state.eyeUnknown()) stop = DesyncStatus.UNKNOWN;
+                else if (fluids.water()
+                        && !ClientFluidQueries.eyeContactInWater(player, state.move().playerEyeFluidContact()))
+                    stop = DesyncStatus.TRUE;
+            }
+            if (verdict == null) verdict = stop;
+            else if (verdict != stop) return DesyncStatus.UNKNOWN;
+        }
+        return verdict;
     }
 
     public DesyncStatus onGround() {

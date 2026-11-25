@@ -29,7 +29,7 @@ public class MultiActionsC extends Check implements CheckListener {
 
     @Contract(pure = true)
     public static boolean isVerboseSprinting(@NotNull CultPlayer player) {
-        if (!player.isClientSprinting()) return false;
+        if (!player.isClientCertainlySprinting()) return false;
 
         PredictionResult last = player.checkManager.getSimulationProcessor().getLastPrediction();
         if (last == null || last.getSimulationContext() == null) return true;

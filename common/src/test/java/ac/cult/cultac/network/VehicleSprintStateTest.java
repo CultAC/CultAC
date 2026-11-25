@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsC;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsD;
@@ -26,6 +27,7 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundContainerClose;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
@@ -116,6 +118,54 @@ class VehicleSprintStateTest {
             assertTrue(f.player.sprintState.flag());
             assertTrue(f.player.sprintState.modifier());
         }
+    }
+
+    /**
+     * Before 1.21.5 a passive passenger's LocalPlayer#aiStep runs the on-foot stop, whose isInWater() &&
+     * !isUnderWater() clears the flag with forward still held. A minecart resting in one block of water keeps the
+     * rider's feet in it and its eyes above, so the flag clears silently and the rider's water travel drags 0.8 and
+     * adds Entity#getFluidFallingAdjustedMovement's -0.005.
+     */
+    @ParameterizedTest(name = "{0}: a sprinting passenger in shallow water stops with forward held")
+    @MethodSource("onFootStopReleases")
+    void aSprintingPassengerInShallowWaterStopsWithForwardHeld(String release, ClientVersion version) throws Exception {
+        try (var f = rideMinecartInWater(version, FLOOR_Y + 1);
+                var ignored = observeOnly()) {
+            f.input(FORWARD_SPRINT);
+            for (int tick = 0; tick < 4; tick++) f.rideTick();
+
+            assertTrue(f.player.isSprinting, "a passive passenger announces no STOP_SPRINTING");
+            assertFalse(f.player.isClientSprinting());
+            assertFalse(f.player.sprintState.flag());
+            assertFalse(f.player.sprintState.modifier());
+            f.setPassengers(VEHICLE, List.of());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            var carry = (JavaPredictionCarry)
+                    f.player.checkManager.getSimulationProcessor().getCurrentPredictionCarry();
+            assertFalse(carry.states().isEmpty());
+            for (var state : carry.states()) {
+                assertEquals(-0.005D, state.velocity().y, 1.0E-9, state.toString());
+                assertEquals((double) .98F * .02F * .8F, state.velocity().z, 1.0E-6, state.toString());
+            }
+        }
+    }
+
+    /** With the eyes under water the same stop keeps the flag: isUnderWater() holds, and forward is held. */
+    @ParameterizedTest(name = "{0}: a sprinting passenger under water keeps its flag")
+    @MethodSource("onFootStopReleases")
+    void aSprintingPassengerUnderWaterKeepsItsFlag(String release, ClientVersion version) throws Exception {
+        try (var f = rideMinecartInWater(version, FLOOR_Y + 4)) {
+            f.input(FORWARD_SPRINT);
+            for (int tick = 0; tick < 4; tick++) f.rideTick();
+
+            assertTrue(f.player.isClientSprinting());
+            assertTrue(f.player.sprintState.flag());
+        }
+    }
+
+    static Stream<Arguments> onFootStopReleases() {
+        return JavaPistonReleaseCases.releases()
+                .filter(arguments -> ((ClientVersion) arguments.get()[1]).isOlderThan(ClientVersion.V_1_21_4));
     }
 
     static Stream<Arguments> modernReleases() {
@@ -545,6 +595,23 @@ class VehicleSprintStateTest {
         f.player.sprintState.onClientTick(sprinting);
         f.player.sprintState.onClientTickEnd();
         f.player.compensatedEntities.addEntity(VEHICLE, type, SEAT, 0, 0, 0);
+        f.setPassengers(VEHICLE, List.of(f.player.entityID));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
+        return f;
+    }
+
+    /** A sprinting player mounted on a minecart standing in water from its block up to {@code waterTop}. */
+    private static JavaTickFixture rideMinecartInWater(ClientVersion version, int waterTop) throws Exception {
+        var f = new JavaTickFixture();
+        JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+        f.water(new BlockPos(-8, FLOOR_Y + 1, -8), new BlockPos(8, waterTop, 8));
+        f.place(SEAT, Vec3.ZERO);
+        f.player.isSprinting = true;
+        f.player.sprintState.onClientTick(true);
+        f.player.sprintState.onClientTickEnd();
+        f.player.compensatedEntities.addEntity(
+                VEHICLE, EntityTypes.defaults().byKey("minecraft:minecart").id(), SEAT, 0, 0, 0);
         f.setPassengers(VEHICLE, List.of(f.player.entityID));
         f.pongThrough(f.player.lastTransactionSent.get());
         assertTrue(f.player.compensatedEntities.getSelf().inVehicle());

@@ -36,6 +36,7 @@ public class PacketEntityAction {
                 if (player.usesModernJavaItemUse()) player.clientItemUse.startedSprinting(player.getClientVersion());
                 player.isSprinting = true;
                 player.sprintClearedAsPassenger = false;
+                player.sprintMaybeClearedAsPassenger = false;
                 player.vehicleData.camelSprintingState = SprintingState.STARTED;
                 break;
             case STOP_SPRINTING:

@@ -2049,6 +2049,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.player.refreshPlayerPose(Pose.STANDING);
     }
 
+    /** The local passenger's ride-tick states. */
+    public PassengerRideTick passengerRideTick() {
+        return this.passengerRideTick;
+    }
+
     /** Records whether this client tick ran the local player's Entity#rideTick. */
     public void recordRideTick() {
         this.rideTicked =

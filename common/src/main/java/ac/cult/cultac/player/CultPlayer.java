@@ -295,6 +295,8 @@ public class CultPlayer implements GrimUser {
     // LocalPlayer#aiStep cleared the sprint flag of a passenger without a STOP_SPRINTING; the next tick that reaches
     // LocalPlayer#sendIsSprintingIfNeeded ends it.
     public boolean sprintClearedAsPassenger;
+    // A passenger's aiStep may have cleared the flag: whether its on-foot stop fired is unknown.
+    public boolean sprintMaybeClearedAsPassenger;
     public final ClientSprintState sprintState = new ClientSprintState();
     public final ClientSwimState swimState = new ClientSwimState();
     public final ClientAttackStrength attackStrength = new ClientAttackStrength();
@@ -1979,6 +1981,11 @@ public class CultPlayer implements GrimUser {
         return isSprinting && !sprintClearedAsPassenger;
     }
 
+    /** {@link #isClientSprinting}, unless a passenger's aiStep may have cleared the flag. */
+    public boolean isClientCertainlySprinting() {
+        return isClientSprinting() && !sprintMaybeClearedAsPassenger;
+    }
+
     /**
      * A client tick mounted on {@code vehicle}. A camel the player controls ends it in
      * LocalPlayer#sendIsSprintingIfNeeded (only Camel#canSprint); on any other vehicle aiStep may clear the flag, which
@@ -1988,30 +1995,46 @@ public class CultPlayer implements GrimUser {
     public void onMountedClientTick(PacketEntity vehicle) {
         if (compensatedEntities.vehicles.vehicleCanSprint(vehicle)) {
             sprintClearedAsPassenger = false;
+            sprintMaybeClearedAsPassenger = false;
         } else if (!sprintClearedAsPassenger) {
-            sprintClearedAsPassenger = passengerStopsSprinting(vehicle);
+            switch (passengerStopsSprinting(vehicle)) {
+                case TRUE -> {
+                    sprintClearedAsPassenger = true;
+                    sprintMaybeClearedAsPassenger = false;
+                }
+                case UNKNOWN -> {
+                    // A setSprinting(false) would also have removed the modifier.
+                    if (sprintState.flag() && !sprintMaybeClearedAsPassenger) sprintState.onModifierPossiblyCleared();
+                    sprintMaybeClearedAsPassenger = true;
+                }
+                case FALSE -> {}
+            }
         }
     }
 
     /**
-     * Whether a passenger's LocalPlayer#aiStep cleared its flag on a vehicle it cannot sprint. From 1.21.5
+     * Whether a passenger's LocalPlayer#aiStep clears its flag on a vehicle it cannot sprint. From 1.21.5
      * shouldStopRunSprinting does for every such vehicle, and 1.21.4's shouldStopSprinting for every vehicle but a
-     * camel, or when blind. Otherwise only the on-foot stop runs, which clears a flag without forward impulse; the
-     * rider's water and collision it also reads are not modelled at the seat, so forward keeps the flag. Without
-     * reported keys the flag counts as cleared.
+     * camel, or when blind. Otherwise only the on-foot stop runs: it clears a flag without forward impulse (the food
+     * test passes for a passenger and isSwimming is false, Entity#updateSwimming clears it for a passenger), and with
+     * forward held after a hard horizontal collision or in water with the eyes above it, which the ride tick decides
+     * for each state it holds. Without reported keys the flag counts as cleared.
      */
-    private boolean passengerStopsSprinting(PacketEntity vehicle) {
+    private DesyncStatus passengerStopsSprinting(PacketEntity vehicle) {
         ClientVersion version = getClientVersion();
-        if (version.isNewerThanOrEquals(ClientVersion.V_1_21_5) || !JavaTravelInputs.reportsKeys(this)) return true;
+        if (version.isNewerThanOrEquals(ClientVersion.V_1_21_5) || !JavaTravelInputs.reportsKeys(this))
+            return DesyncStatus.TRUE;
         if (version == ClientVersion.V_1_21_4
                 && (!EntityTypeUtil.isCamelFamily(vehicle.type)
-                        || compensatedEntities.hasPotionEffect(MovementEffect.BLINDNESS))) return true;
-        return packetStateData.knownInput.forwardImpulse() <= 0;
+                        || compensatedEntities.hasPotionEffect(MovementEffect.BLINDNESS))) return DesyncStatus.TRUE;
+        if (packetStateData.knownInput.forwardImpulse() <= 0) return DesyncStatus.TRUE;
+        return checkManager.getSimulationProcessor().passengerRideTick().stopsSprintingHoldingForward(this);
     }
 
     /** A client tick on foot: LocalPlayer#sendPosition ends it in LocalPlayer#sendIsSprintingIfNeeded. */
     public void onFootClientTick() {
         sprintClearedAsPassenger = false;
+        sprintMaybeClearedAsPassenger = false;
     }
 
     @Override
