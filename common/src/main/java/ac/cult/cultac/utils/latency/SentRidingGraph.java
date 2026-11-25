@@ -3,6 +3,7 @@ package ac.cult.cultac.utils.latency;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import java.util.Arrays;
 
 /**
@@ -17,6 +18,9 @@ final class SentRidingGraph {
     // Integer.MAX_VALUE until provenAt names it.
     private final Int2IntOpenHashMap changeProvenAt = new Int2IntOpenHashMap();
     private final IntArrayList unproven = new IntArrayList();
+    // Each proof provenAt named, as its transaction in the high half and the entity in the low half, in the order
+    // named.
+    private final LongArrayFIFOQueue proofs = new LongArrayFIFOQueue();
     // As changeProvenAt, for every entity: the last clear.
     private int clearProvenAt = Integer.MIN_VALUE;
 
@@ -51,6 +55,7 @@ final class SentRidingGraph {
         passengersOf.clear();
         changeProvenAt.clear();
         unproven.clear();
+        proofs.clear();
         clearProvenAt = Integer.MAX_VALUE;
     }
 
@@ -59,11 +64,20 @@ final class SentRidingGraph {
      * client already held when it answered {@code answered} are forgotten.
      */
     void provenAt(int transaction, int answered) {
-        for (int i = 0; i < unproven.size(); i++) changeProvenAt.put(unproven.getInt(i), transaction);
+        for (int i = 0; i < unproven.size(); i++) {
+            int entity = unproven.getInt(i);
+            changeProvenAt.put(entity, transaction);
+            proofs.enqueue(((long) transaction << 32) | (entity & 0xFFFFFFFFL));
+        }
         unproven.clear();
         if (clearProvenAt == Integer.MAX_VALUE) clearProvenAt = transaction;
-        if (changeProvenAt.size() > 256)
-            changeProvenAt.int2IntEntrySet().removeIf(change -> change.getIntValue() <= answered);
+        // Proofs are named in transaction order, so the answered ones are at the front; each is dropped once.
+        while (!proofs.isEmpty() && (int) (proofs.firstLong() >> 32) <= answered) {
+            long proof = proofs.dequeueLong();
+            int entity = (int) proof;
+            // A later change to the entity holds its own proof.
+            if (changeProvenAt.get(entity) == (int) (proof >> 32)) changeProvenAt.remove(entity);
+        }
     }
 
     /**
