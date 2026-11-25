@@ -382,6 +382,40 @@ class RidingInteractTest {
         }
     }
 
+    /**
+     * R-5 for the AttackRange pick: on the first tick after a mount, Minecraft#tick's pick still runs from the eye on
+     * foot, 0.08 short of the horse, so a 0.1 reach item selects it; from the seat it cannot.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("itemPickPairings")
+    void anItemPickOnTheFirstTickAfterMountingRunsFromTheEyeOnFoot(Pairing pairing) throws Exception {
+        for (boolean item : new boolean[] {true, false}) {
+            try (var setup = new Setup(pairing)) {
+                setup.entity(MOUNT, EntityTypeIds.HORSE, new Vec3(.5, 64.1, 0));
+                PacketEntity horse = setup.entity(MOUNT);
+                SimpleCollisionBox box =
+                        horse.getPositionCollisionBoxCandidates().getFirst();
+                // The horse's near face 0.08 beyond the eye, which lies between its bottom and top.
+                horse.setPositionRaw(box.copy().offset(0, 0, setup.player.z + .08 - box.minZ));
+                box = horse.getPositionCollisionBoxCandidates().getFirst();
+                double eyeY = setup.player.y + setup.player.getEyeHeight();
+                assertTrue(box.minY < eyeY && eyeY < box.maxY, box.toString());
+                if (item) setup.hold("{\"max_reach\":0.1,\"hitbox_margin\":0}");
+                setup.tickEnd();
+                setup.self().mount(horse);
+                for (var action : ACTIONS)
+                    assertEquals(!item, setup.route(MOUNT, action).isCancelled(), item + " " + action);
+                // Seated, the eye is beyond the item's reach.
+                setup.tickEnd();
+                assertTrue(setup.route(MOUNT, InteractAction.INTERACT_AT).isCancelled(), "seated " + item);
+            }
+        }
+    }
+
+    static Stream<Pairing> itemPickPairings() {
+        return nativePairings().filter(pairing -> pairing.client().isNewerThanOrEquals(ClientVersion.V_1_21_11));
+    }
+
     /** R-13: a spectator's AttackRange pick exists on 1.21.11 only; LivingEntity#getActiveItem empties from 26.1. */
     @ParameterizedTest(name = "{0}")
     @MethodSource("nativePairings")

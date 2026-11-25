@@ -489,12 +489,19 @@ public final class ClientVisibility {
                 player, entity.getPossibleCollisionBoxes().union(entity.getPossibleMovementCollisionBoxes()));
     }
 
-    // Whether no eye's AttackRange pick selects the target under the active selection.
+    // Whether no eye the tick's pick may have run from, current or left by the last tick end, selects the target with
+    // the active selection's AttackRange.
     private boolean itemPickHidden(SimpleCollisionBox target, double positionError) {
         ItemComponents.AttackRange attack = selectionAttackRange();
         if (attack == null) return true;
         double range = Math.sqrt(3) * nativeItemRayScale(attack);
-        for (Vec3 eye : eyes(positionError, List.of(target.copy().expand(attack.hitboxMargin())), null, range)) {
+        for (Vec3 eye : eyes(
+                positionError,
+                List.of(target.copy().expand(attack.hitboxMargin())),
+                null,
+                range,
+                player.cameraEntity.getPossibilities(),
+                tickStartEyes())) {
             if (selectable(eye, target, attack.hitboxMargin(), range)) return false;
         }
         return true;
@@ -563,6 +570,17 @@ public final class ClientVisibility {
             BlockPos excluded,
             double range,
             Iterable<? extends PacketEntity> cameras) {
+        return eyes(positionError, targets, excluded, range, cameras, List.of());
+    }
+
+    /** {@code earlier} adds the local player's eyes from before its latest move, checked like its untracked poses. */
+    private Iterable<Vec3> eyes(
+            double positionError,
+            List<SimpleCollisionBox> targets,
+            BlockPos excluded,
+            double range,
+            Iterable<? extends PacketEntity> cameras,
+            List<Vec3> earlier) {
         List<Vec3> eyes = new ArrayList<>();
         List<Vec3> trackedEyes = new ArrayList<>();
         var self = player.compensatedEntities.getSelf();
@@ -582,6 +600,7 @@ public final class ClientVisibility {
                 }
             }
         }
+        for (Vec3 eye : earlier) addEye(eyes, eye);
         // Ordinary visible picks need no local shape queries or buffered origins.
         return () -> {
             double radius = EyePositionTolerance.BUFFER + positionError;
