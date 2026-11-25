@@ -389,6 +389,84 @@ class MultiActionsUPickLeaveBedTest {
         }
     }
 
+    /**
+     * ClientCommonPacketListenerImpl#clearDialog does nothing once the debug options key has replaced the dialog, so
+     * the chest stays gone after the clear.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource(RELEASES)
+    void aClearDialogAfterTheDebugOptionsKeyMayHaveReplacedADialogOverAChestDoesNotRestoreTheChest(
+            String release, ClientVersion version) throws Exception {
+        assumeTrue(version.isNewerThanOrEquals(ClientVersion.V_1_21_9));
+        try (var f = chestOpen(version)) {
+            showDialog(f);
+            f.pongThrough(f.player.sendTransactionAndGetId());
+            f.pongThrough(clearDialog(f));
+            pick(f);
+            assertEquals(0, violations(f));
+        }
+    }
+
+    /** Before 1.21.9 ClientCommonPacketListenerImpl#clearDialog sets the chest back on top. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource(RELEASES)
+    void aClearDialogOverAChestRestoresTheChestBeforeTheDebugOptionsKey(String release, ClientVersion version)
+            throws Exception {
+        assumeTrue(version.isNewerThanOrEquals(ClientVersion.V_1_21_6) && version.isOlderThan(ClientVersion.V_1_21_9));
+        try (var f = chestOpen(version)) {
+            showDialog(f);
+            f.pongThrough(f.player.sendTransactionAndGetId());
+            f.pongThrough(clearDialog(f));
+            pick(f);
+            assertEquals(1, violations(f));
+        }
+    }
+
+    /** A container click after the clear proves the chest is back on top. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource(RELEASES)
+    void aChestClickAfterAClearDialogProvesTheChestIsOpen(String release, ClientVersion version) throws Exception {
+        assumeTrue(version.isNewerThanOrEquals(ClientVersion.V_1_21_6));
+        try (var f = chestOpen(version)) {
+            showDialog(f);
+            f.pongThrough(f.player.sendTransactionAndGetId());
+            f.pongThrough(clearDialog(f));
+            f.player.openWindow.onClientContainerScreen();
+            pick(f);
+            assertEquals(1, violations(f));
+        }
+    }
+
+    /** ClientPacketListener#handleOpenScreen sets the next chest in place of whatever the debug options key left. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource(RELEASES)
+    void aChestOpenedAfterAClearDialogIsOpen(String release, ClientVersion version) throws Exception {
+        assumeTrue(version.isNewerThanOrEquals(ClientVersion.V_1_21_6));
+        try (var f = chestOpen(version)) {
+            showDialog(f);
+            f.pongThrough(f.player.sendTransactionAndGetId());
+            f.pongThrough(clearDialog(f));
+            f.pongThrough(openChestUnanswered(f));
+            pick(f);
+            assertEquals(1, violations(f));
+        }
+    }
+
+    /**
+     * A LecternScreen opens a page's show_dialog itself (Screen#defaultHandleGameClickEvent), with no packet, and the
+     * debug options key then replaces the lectern with no container_close: from 1.21.9 a pick may follow.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource(RELEASES)
+    void aPickWithALecternOpenFlagsOnlyBeforeTheDebugOptionsKey(String release, ClientVersion version)
+            throws Exception {
+        try (var f = fixture(version)) {
+            f.pongThrough(openScreenUnanswered(f, LECTERN, "minecraft:lectern"));
+            pick(f);
+            assertEquals(version.isOlderThan(ClientVersion.V_1_21_9) ? 1 : 0, violations(f));
+        }
+    }
+
     /** Until the client has handled the dialog the chest is on top, so a pick still flags. */
     @ParameterizedTest(name = "{0}")
     @MethodSource(RELEASES)
@@ -470,10 +548,11 @@ class MultiActionsUPickLeaveBedTest {
     void aPickAfterAPortalClosedTheLecternDoesNotFlag(String release, ClientVersion version) throws Exception {
         try (var f = fixture(version)) {
             f.pongThrough(openScreenUnanswered(f, LECTERN, "minecraft:lectern"));
-            assertEquals(1, flagsOf(f, () -> pick(f)));
+            int flags = version.isOlderThan(ClientVersion.V_1_21_9) ? 1 : 0;
+            assertEquals(flags, flagsOf(f, () -> pick(f)));
             f.player.openWindow.onPortalClosedScreen();
             pick(f);
-            assertEquals(1, violations(f));
+            assertEquals(flags, violations(f));
         }
     }
 
@@ -652,6 +731,16 @@ class MultiActionsUPickLeaveBedTest {
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SHOW_DIALOG, packet, false);
         window.onShowDialog(event, f.player, packet);
         event.getTasksAfterSend().forEach(Runnable::run);
+    }
+
+    /** The transaction of the ping after clear_dialog. */
+    private int clearDialog(JavaTickFixture f) {
+        var packet = ClientboundPackets.CLEAR_DIALOG.opaqueValue();
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.CLEAR_DIALOG, packet, false);
+        window.onClearDialog(event, f.player, packet);
+        event.getTasksAfterSend().forEach(Runnable::run);
+        return f.player.lastTransactionSent.get();
     }
 
     private void combatKill(JavaTickFixture f, int playerId) {

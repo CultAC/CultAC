@@ -27,6 +27,8 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
     // A show_dialog that may cover a container screen, and the newest transaction written before it.
     private boolean dialogMayCover;
     private int dialogTransaction;
+    // A container screen a handled show_dialog covered, which the debug options key may since have replaced.
+    private boolean coveredContainerMayBeGone;
     // An acknowledged open_sign_editor whose editor has not yet sent its sign_update.
     private boolean signEditorOpen;
     private int signEditorTransaction;
@@ -79,7 +81,11 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
             if (signEditorTransaction < before.transaction()) signEditorOpen = false;
             closeBefore(before.transaction(), window != null);
             closeDialogBefore(before.transaction());
-            if (window != null) player.serverOpenedInventoryThisTick = true;
+            if (window != null) {
+                // ClientPacketListener#handleOpenScreen sets the new container screen over whatever was shown.
+                coveredContainerMayBeGone = false;
+                player.serverOpenedInventoryThisTick = true;
+            }
         });
     }
 
@@ -201,6 +207,7 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
         possibleOpenWindows.add(null);
         closeTransaction = player.lastTransactionReceived.get();
         dialogMayCover = false;
+        coveredContainerMayBeGone = false;
         signEditorOpen = false;
         onClose();
     }
@@ -257,15 +264,19 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
     }
 
     /**
-     * KeyboardHandler's debug options key (1.21.9+) runs a handled dialog's Screen#onClose, which sets the covered
-     * container screen back, then sets a DebugOptionsScreen in its place: Minecraft#setScreen only calls
-     * AbstractContainerScreen#removed, which sends no container_close. A container click or close after the dialog
-     * proves the container screen is back on top.
+     * KeyboardHandler's debug options key (1.21.9+) runs a dialog's Screen#onClose, which sets the covered container
+     * screen back, then sets a DebugOptionsScreen in its place: Minecraft#setScreen only calls
+     * AbstractContainerScreen#removed (and LecternScreen#removed), which send no container_close. The client shows no
+     * container screen again until the server opens one, so a later clear_dialog, which
+     * ClientCommonPacketListenerImpl#clearDialog ignores without a dialog on top, proves nothing. A container click or
+     * close after the dialog proves the container screen is back on top. A LecternScreen opens a page's show_dialog
+     * itself, with no packet, so the debug options key may replace any lectern.
      */
     private boolean debugOptionsKeyMayReplaceCoveredContainer() {
-        return dialogMayCover
-                && player.lastTransactionReceived.get() > dialogTransaction
-                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_9);
+        if (!player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_9)) return false;
+        return coveredContainerMayBeGone
+                || dialogMayCover && player.lastTransactionReceived.get() > dialogTransaction
+                || mayShowBookDialog();
     }
 
     /**
@@ -295,11 +306,15 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
         if (!dialogMayCover) return;
         CultPlayer.TrackedTransaction proof = player.appendTrailingProofTransaction(event);
         if (proof == null) return;
-        player.latencyUtils.addRealTimeTask(proof.transaction(), () -> closeDialogBefore(proof.transaction()));
+        player.latencyUtils.addRealTimeTask(proof.transaction(), () -> {
+            if (dialogMayCover && dialogTransaction < proof.transaction()) coveredContainerMayBeGone = true;
+            closeDialogBefore(proof.transaction());
+        });
     }
 
     /** Only a container screen on top sends container_click and container_close. */
     public void onClientContainerScreen() {
+        coveredContainerMayBeGone = false;
         closeDialogBefore(player.lastTransactionReceived.get());
     }
 

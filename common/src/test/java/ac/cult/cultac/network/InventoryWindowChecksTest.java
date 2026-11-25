@@ -413,7 +413,8 @@ class InventoryWindowChecksTest {
         try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
             serverOpen(f, 1, "minecraft:lectern", MenuType.LECTERN);
             acknowledge(f, 2);
-            assertTrue(f.player.openWindow.mustBeOpen());
+            // From 1.21.9 the debug options key may replace the book's dialog and the lectern behind it unseen.
+            assertFalse(f.player.openWindow.mustBeOpen());
             var check = spy(new ChatE(f.player));
             doReturn(true).when(check).flag();
             doReturn(true).when(check).shouldModifyPackets();
@@ -425,7 +426,7 @@ class InventoryWindowChecksTest {
             var chat = new ServerboundChat("list");
             var chatEvent = new PacketReceiveEvent<>(f.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT, chat);
             check.onChat(chatEvent, f.player, chat);
-            assertTrue(chatEvent.isCancelled());
+            assertFalse(chatEvent.isCancelled());
 
             serverOpen(f, 2);
             acknowledge(f, 4);
@@ -462,6 +463,9 @@ class InventoryWindowChecksTest {
             assertFalse(sendCommand(f, check));
             assertEquals(1, clearDialog(f).getWritesAfterSend().size());
             acknowledge(f, 4);
+            // The debug options key may have replaced the dialog and the chest behind it before the clear.
+            assertFalse(sendCommand(f, check));
+            clickChest(f);
             assertTrue(sendCommand(f, check));
         }
     }
