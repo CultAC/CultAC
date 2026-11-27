@@ -142,7 +142,7 @@ public class Riptide implements UncertaintyHandler {
 
     /** How far the grounded lift moves {@code box}, scaled by a consumed stuck multiplier's {@code stuckY}. */
     public static double groundLift(CultPlayer player, SimpleCollisionBox box, double stuckY) {
-        double lift = Collisions.collide(player, box, 0, LIFT * stuckY, 0).y;
+        double lift = Collisions.collide(player, box, 0, LIFT * stuckY, 0, false).y;
         // Entity#move keeps the position for a collided movement whose squared length is at most 1.0E-7.
         return lift * lift > 1.0E-7 ? lift : 0;
     }
@@ -161,7 +161,7 @@ public class Riptide implements UncertaintyHandler {
         } else {
             int state = player.compensatedWorld.getBlockStateIdAt(
                     CultMath.floor(position.x), CultMath.floor(position.y - 0.2F), CultMath.floor(position.z));
-            double clipped = Collisions.collide(player, context.getFromActualPose(), 0, LIFT, 0).y;
+            double clipped = Collisions.collide(player, context.getFromActualPose(), 0, LIFT, 0, false).y;
             double y = VelocityCandidates.afterVerticalCollision(
                     player, state, context.isLastSneaking(), true, false, velocity.y, clipped);
             moved.add(new Vec3(velocity.x, y, velocity.z));

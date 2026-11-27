@@ -60,8 +60,26 @@ class JavaSneakEdgePressTest {
         }
     }
 
-    /** The fixture at the capture's tick before the press, walking with Speed II. */
+    @Test
+    void aTickAfterAPressFromAnAirborneClaimTakesNoSteppedCarry() throws Exception {
+        try (var f = start(false)) {
+            tick(f, 9.105514526367188F, 67.8520736694336F, 0.782098951135, 0.317263363135);
+            // Off the ground the hold tick cannot step, so it leaves no carry for the stepped move.
+            PredictionResult result =
+                    tick(f, 32.15744400024414F, 72.5227279663086F, 0.91825391302, 0.481571041728);
+            assertTrue(
+                    result.getFlags().stream()
+                            .anyMatch(flag -> flag.getCheck().getCheckName().equals("NoSneakSlow")),
+                    describe(result));
+        }
+    }
+
     private static JavaTickFixture start() throws Exception {
+        return start(true);
+    }
+
+    /** The fixture at the capture's tick before the press, walking with Speed II; that tick claims {@code onGround}. */
+    private static JavaTickFixture start(boolean onGround) throws Exception {
         var f = new JavaTickFixture();
         for (int z = 0; z <= 1; z++) {
             f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y - 1, z), BlockIds.AIR.defaultState());
@@ -83,7 +101,13 @@ class JavaSneakEdgePressTest {
         // The tick's ground state lives in the simulation context.
         f.player.lastOnGround = false;
         f.input(WALK);
-        assertExact(f, -11.987753868103027F, 61.37342834472656F, 0.556428238542, 0.317263363135);
+        if (onGround) {
+            assertExact(f, -11.987753868103027F, 61.37342834472656F, 0.556428238542, 0.317263363135);
+        } else {
+            f.player.xRot = -11.987753868103027F;
+            f.player.yRot = 61.37342834472656F;
+            f.tick(at(0.556428238542, 0.317263363135), false);
+        }
         f.input(WALK_SNEAK);
         return f;
     }

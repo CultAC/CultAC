@@ -411,7 +411,13 @@ class PredictionScratchEquivalenceTest {
                 List<SimpleCollisionBox> colliders) {
             if (order == null) {
                 return Collisions.collideWithAdditionalCollisionBoxes(
-                        player, box, desiredX, desiredY, desiredZ, colliders);
+                        player,
+                        box,
+                        desiredX,
+                        desiredY,
+                        desiredZ,
+                        colliders,
+                        result.getSimulationContext().getLastOnGround().determineOptimistically());
             }
 
             return Collisions.collideWithAdditionalCollisionBoxes(

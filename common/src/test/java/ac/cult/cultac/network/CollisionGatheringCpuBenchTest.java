@@ -125,7 +125,7 @@ class CollisionGatheringCpuBenchTest {
             Collisions.getCollisionBoxes(player, swept, boxes, false, query.box.minY, actor);
             sink += boxes.size();
             if (!Collisions.isEmpty(player, query.box, query.box.minY)) sink++;
-            Vec3 moved = Collisions.collide(player, query.box, query.dx, query.dy, query.dz);
+            Vec3 moved = Collisions.collide(player, query.box, query.dx, query.dy, query.dz, false);
             sink += Double.doubleToRawLongBits(moved.x + moved.y + moved.z) & 1;
         }
         return sink;

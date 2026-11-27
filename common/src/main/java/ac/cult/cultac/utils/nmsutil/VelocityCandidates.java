@@ -357,7 +357,7 @@ public final class VelocityCandidates {
         SimpleCollisionBox start = result.getSimulationContext().getFromActualPose().copy();
         double rise = trace.position().y + SimpleCollisionBox.COLLISION_EPSILON;
         return Collisions.collideWithAdditionalCollisionBoxes(
-                                player, start, 0.0D, rise, 0.0D, player.entityCollisionBoxes())
+                                player, start, 0.0D, rise, 0.0D, player.entityCollisionBoxes(), false)
                         .y
                 != rise;
     }
@@ -434,7 +434,7 @@ public final class VelocityCandidates {
                 ? Math.min(trace.preCollisionMovement().y - trace.position().y, -SimpleCollisionBox.COLLISION_EPSILON)
                 : -SimpleCollisionBox.COLLISION_EPSILON;
         return Collisions.collideWithAdditionalCollisionBoxes(
-                                player, end, 0.0D, probe, 0.0D, player.entityCollisionBoxes())
+                                player, end, 0.0D, probe, 0.0D, player.entityCollisionBoxes(), false)
                         .y
                 > -SimpleCollisionBox.COLLISION_EPSILON;
     }

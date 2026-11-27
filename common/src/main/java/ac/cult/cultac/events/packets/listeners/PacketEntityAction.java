@@ -38,7 +38,7 @@ public class PacketEntityAction {
                 player.vehicleData.camelSprintingState = SprintingState.STOPPED;
                 break;
             case START_FLYING_WITH_ELYTRA:
-                boolean grounded = player.onGround || player.lastOnGround;
+                boolean grounded = player.onGround;
                 // Only a TridentItem#releaseUsing spin lifts a player on ground before LocalPlayer#aiStep reads
                 // onGround, so a glide start after a release on the ground follows a spin.
                 boolean released = RiptideUtil.releasedOnTheGround(player);

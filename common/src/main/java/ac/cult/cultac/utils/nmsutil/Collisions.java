@@ -46,13 +46,10 @@ public class Collisions {
 
     private static final boolean IS_FOURTEEN = true; // Current runtime is newer than 1.14.
 
-    public static Vec3 collide(CultPlayer player, double desiredX, double desiredY, double desiredZ) {
-        return collide(player, player.boundingBox, desiredX, desiredY, desiredZ);
-    }
-
+    /** {@link #collide(CultPlayer, SimpleCollisionBox, double, double, double, boolean)} from the player's box. */
     public static Vec3 collide(
-            CultPlayer player, SimpleCollisionBox box, double desiredX, double desiredY, double desiredZ) {
-        return collide(player, box, desiredX, desiredY, desiredZ, getAxisStepOrder(desiredX, desiredZ), true);
+            CultPlayer player, double desiredX, double desiredY, double desiredZ, boolean onGroundForStep) {
+        return collide(player, player.boundingBox, desiredX, desiredY, desiredZ, onGroundForStep);
     }
 
     /** {@code onGroundForStep} is Entity#onGround at the move's start, which lets Entity#collide step upwards. */
@@ -98,25 +95,6 @@ public class Collisions {
                 additionalCollisionBoxes,
                 onGroundForStep,
                 null);
-    }
-
-    public static Vec3 collideWithAdditionalCollisionBoxes(
-            CultPlayer player,
-            SimpleCollisionBox box,
-            double desiredX,
-            double desiredY,
-            double desiredZ,
-            List<SimpleCollisionBox> additionalCollisionBoxes) {
-        return collide(
-                player,
-                box,
-                desiredX,
-                desiredY,
-                desiredZ,
-                getAxisStepOrder(desiredX, desiredZ),
-                true,
-                box.minY,
-                additionalCollisionBoxes);
     }
 
     public static Vec3 collideWithAdditionalCollisionBoxes(
@@ -179,44 +157,10 @@ public class Collisions {
             double desiredY,
             double desiredZ,
             List<Axis> order,
-            boolean allowStepping) {
-        return collide(player, box, desiredX, desiredY, desiredZ, order, allowStepping, box.minY);
-    }
-
-    private static Vec3 collide(
-            CultPlayer player,
-            SimpleCollisionBox box,
-            double desiredX,
-            double desiredY,
-            double desiredZ,
-            List<Axis> order,
             boolean allowStepping,
-            double entityBottom) {
-        return collide(player, box, desiredX, desiredY, desiredZ, order, allowStepping, entityBottom, null);
-    }
-
-    private static Vec3 collide(
-            CultPlayer player,
-            SimpleCollisionBox box,
-            double desiredX,
-            double desiredY,
-            double desiredZ,
-            List<Axis> order,
-            boolean allowStepping,
-            double entityBottom,
-            List<SimpleCollisionBox> additionalCollisionBoxes) {
+            boolean onGroundForStep) {
         return collide(
-                player,
-                box,
-                desiredX,
-                desiredY,
-                desiredZ,
-                order,
-                allowStepping,
-                entityBottom,
-                additionalCollisionBoxes,
-                player.lastOnGround,
-                null);
+                player, box, desiredX, desiredY, desiredZ, order, allowStepping, box.minY, null, onGroundForStep, null);
     }
 
     private static Vec3 collide(
