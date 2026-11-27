@@ -119,6 +119,8 @@ public final class CompensatedVehicleState implements Debuggable {
     private void decayUncontrolledRootVelocity(PacketEntity root) {
         boolean interpolating = hasActiveInterpolationTarget(root);
         root.deltaMovement = uncontrolledLivingAiStep(root.deltaMovement, interpolating);
+        // Until the client handles the mount, its tick is LocalPlayer's own travel, not a passenger's.
+        if (root != entities.playerEntity.getRiding()) return;
         List<Vec3> velocities = new ArrayList<>();
         for (Vec3 velocity : player.checkManager.getSimulationProcessor().getValidPlayerStartingVels()) {
             Vec3 decayed = uncontrolledLivingAiStep(velocity, interpolating);
