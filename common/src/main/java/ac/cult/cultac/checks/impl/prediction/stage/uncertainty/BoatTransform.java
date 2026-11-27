@@ -380,9 +380,9 @@ public class BoatTransform implements UncertaintyHandler {
         // sends player Rot separately from ServerboundMoveVehiclePacket, so boat
         // thrust must follow the controlled boat yaw, not the passenger look yaw.
         Vec3 controlled = vector.add(new Vec3(
-                player.trigHandler.sin(-postControlYaw * ((float) Math.PI / 180F)) * f,
+                player.trigHandler.clientSin(-postControlYaw * ((float) Math.PI / 180F)) * f,
                 0,
-                player.trigHandler.cos(postControlYaw * ((float) Math.PI / 180F)) * f));
+                player.trigHandler.clientCos(postControlYaw * ((float) Math.PI / 180F)) * f));
         return new BoatControlResult(controlled, deltaRotation, startYaw, postControlYaw);
     }
 

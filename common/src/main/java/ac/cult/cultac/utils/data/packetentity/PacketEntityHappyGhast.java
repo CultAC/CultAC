@@ -52,8 +52,8 @@ public class PacketEntityHappyGhast extends PacketEntityTrackXRot {
         Vec3 scaled =
                 (lengthSqr > 1.0D ? riddenInput.normalize() : riddenInput).scale(flyingSpeedAttribute * 5.0F / 3.0F);
         float yawRadians = yaw * ((float) Math.PI / 180F);
-        float sin = player.trigHandler.sin(yawRadians);
-        float cos = player.trigHandler.cos(yawRadians);
+        float sin = player.trigHandler.clientSin(yawRadians);
+        float cos = player.trigHandler.clientCos(yawRadians);
         return new Vec3(scaled.x * cos - scaled.z * sin, scaled.y, scaled.z * cos + scaled.x * sin);
     }
 

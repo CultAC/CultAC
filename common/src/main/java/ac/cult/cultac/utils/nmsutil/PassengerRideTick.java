@@ -131,8 +131,8 @@ public final class PassengerRideTick {
                 + jumpBoostPower(self);
 
         float yawRadians = player.xRot * ((float) Math.PI / 180F);
-        float sin = player.trigHandler.sin(yawRadians);
-        float cos = player.trigHandler.cos(yawRadians);
+        float sin = player.trigHandler.clientSin(yawRadians);
+        float cos = player.trigHandler.clientCos(yawRadians);
         int index = inputIndex(
                 (keys.left() ? 1 : 0) - (keys.right() ? 1 : 0), (keys.forward() ? 1 : 0) - (keys.backward() ? 1 : 0));
         double inputX = INPUTS[index];
