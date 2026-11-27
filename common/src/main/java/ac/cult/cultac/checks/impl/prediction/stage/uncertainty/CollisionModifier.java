@@ -48,6 +48,7 @@ public class CollisionModifier implements UncertaintyHandler {
     private final SimpleCollisionBox probeEntityScratch = new SimpleCollisionBox();
     private final SimpleCollisionBox probeEntityRegion = new SimpleCollisionBox();
     private final SimpleCollisionBox probeGrabBox = new SimpleCollisionBox();
+    private final SimpleCollisionBox probeStartBox = new SimpleCollisionBox();
     private final AxisResult positiveResult = new AxisResult(0, false);
     private final AxisResult negativeResult = new AxisResult(0, false);
     // An axis step's tests and move depend only on its axis, position and movements within one probe.
@@ -774,6 +775,34 @@ public class CollisionModifier implements UncertaintyHandler {
                 blocks.setUnknown(List.copyOf(found));
                 return blocks;
             }
+            if (worlds == null
+                    && !player.isBedrockMovement()
+                    && !context.getLastOnGround().determineOptimistically()
+                    && !pushedBeforeTravel(player, context)) {
+                // Entity#collide moves an airborne player along Y first, against shapes over its starting footprint.
+                SimpleCollisionBox start = context.getFromMaximumExtent(probeStartBox);
+                if (clientShove != null) start.offset(clientShove);
+                if (!overlapsFootprint(found, start)) {
+                    CollideAxisData blocks = probeAxes(
+                            context,
+                            minY,
+                            candidateY,
+                            target,
+                            beforeCollision,
+                            playerPos,
+                            attemptedMovementExtents,
+                            dimensions,
+                            followCandidateVerticalMovement,
+                            collisions,
+                            null);
+                    return new CollideAxisData(
+                            new CollideAxisData.CollideResult(true, 0),
+                            blocks.getYPos(),
+                            blocks.getYNeg(),
+                            new CollideAxisData.CollideResult(true, 0),
+                            List.copyOf(found));
+                }
+            }
             if (worlds == null) {
                 return new CollideAxisData(
                         new CollideAxisData.CollideResult(true, 0),
@@ -1293,6 +1322,37 @@ public class CollisionModifier implements UncertaintyHandler {
             case Y -> epsilon.y();
             case Z -> epsilon.z();
         };
+    }
+
+    /** Whether a piston or shulker push may move the player between its reported position and this travel. */
+    private static boolean pushedBeforeTravel(CultPlayer player, SimulationContext context) {
+        PistonPushes pushes = pushes(context);
+        if (pushes != null && (present(pushes.getPistonPush()) || present(pushes.getShulkerPush()))) return true;
+        PredictionResult last = player.checkManager.getSimulationProcessor().getLastPrediction();
+        PistonPushes lastPushes = last == null || last.getSimulationContext() == null
+                ? null
+                : pushes(last.getSimulationContext());
+        return lastPushes != null && present(lastPushes.getShulkerPush());
+    }
+
+    private static PistonPushes pushes(SimulationContext context) {
+        WorldData worldData = context.getWorldData();
+        return worldData == null ? null : worldData.getPistonPushes();
+    }
+
+    private static boolean present(SimpleCollisionBox push) {
+        return push != null && !push.isEmpty();
+    }
+
+    /** Whether any of {@code boxes} overlaps {@code box} along both X and Z, so that a vertical move can meet it. */
+    private static boolean overlapsFootprint(List<SimpleCollisionBox> boxes, SimpleCollisionBox box) {
+        for (int i = 0, size = boxes.size(); i < size; i++) {
+            SimpleCollisionBox other = boxes.get(i);
+            if (other.minX < box.maxX && other.maxX > box.minX && other.minZ < box.maxZ && other.maxZ > box.minZ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static double maxEpsilon(SimpleCollisionBox.AxisEpsilon epsilon) {
