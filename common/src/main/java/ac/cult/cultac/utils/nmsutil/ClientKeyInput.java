@@ -120,8 +120,8 @@ public final class ClientKeyInput {
         double movementX = x * speed;
         double movementZ = z * speed;
         float yawRadians = context.getXRot() * ((float) Math.PI / 180F);
-        float sin = context.getTrig().sin(yawRadians);
-        float cos = context.getTrig().cos(yawRadians);
+        float sin = context.getTrig().clientSin(yawRadians);
+        float cos = context.getTrig().clientCos(yawRadians);
         out[at] = movementX * cos - movementZ * sin;
         out[at + 1] = movementZ * cos + movementX * sin;
     }
@@ -132,8 +132,8 @@ public final class ClientKeyInput {
         if (lengthSqr < 1.0E-7D) return Vec3.ZERO;
         Vec3 movement = (lengthSqr > 1.0D ? input.normalize() : input).scale(speed);
         float yawRadians = context.getXRot() * ((float) Math.PI / 180F);
-        float sin = context.getTrig().sin(yawRadians);
-        float cos = context.getTrig().cos(yawRadians);
+        float sin = context.getTrig().clientSin(yawRadians);
+        float cos = context.getTrig().clientCos(yawRadians);
         return new Vec3(movement.x * cos - movement.z * sin, movement.y, movement.z * cos + movement.x * sin);
     }
 }
