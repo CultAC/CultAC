@@ -145,10 +145,15 @@ public final class Friction {
     }
 
     public static List<Double> getSwimFriction(SimulationContext context) {
+        return getSwimFriction(context, context.getWaterMovementEfficiency());
+    }
+
+    /** {@link #getSwimFriction(SimulationContext)} at the water movement efficiency {@code waterMovementEfficiency}. */
+    public static List<Double> getSwimFriction(SimulationContext context, float waterMovementEfficiency) {
         boolean skeletonHorse =
                 context.getVehicle() != null && context.getVehicle().type == EntityTypeIds.SKELETON_HORSE;
         boolean dolphinsGrace = context.getEntities().getPotionLevelForPlayer(MovementEffect.DOLPHINS_GRACE) != null;
-        List<Double> frictions = getSwimFriction(skeletonHorse, dolphinsGrace, context.getWaterMovementEfficiency());
+        List<Double> frictions = getSwimFriction(skeletonHorse, dolphinsGrace, waterMovementEfficiency);
         List<Boolean> sprinting = context.getIsSprinting().getStates();
         if (context.getVehicle() != null || frictions.size() != 2 || sprinting.size() != 1) return frictions;
         // LivingEntity#travelInWater slows a player sprinting at travel by 0.9F and any other by 0.8F.
