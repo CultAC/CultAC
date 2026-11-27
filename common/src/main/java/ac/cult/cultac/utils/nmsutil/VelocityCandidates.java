@@ -328,7 +328,7 @@ public final class VelocityCandidates {
     }
 
     /**
-     * Whether a 1.21.11 client's rise is decided by its own pose box: Entity#collide resolves Y first
+     * Whether a 1.21.11 or 26.1 client's rise is decided by its own pose box: Entity#collide resolves Y first
      * (Direction#axisStepOrder) from Entity#getBoundingBox, the box Player#updatePlayerPose left last tick, unless a
      * shulker box shove moved that box first or a stepping move changes Y on its own.
      */
@@ -336,7 +336,8 @@ public final class VelocityCandidates {
         CultPlayer player = result.getPlayer();
         SimulationContext context = result.getSimulationContext();
         PistonPushes pushes = context.getWorldData().getPistonPushes();
-        return player.getClientVersion() == ClientVersion.V_1_21_11
+        ClientVersion version = player.getClientVersion();
+        return (version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_1)
                 && context.getVehicle() == null
                 && (pushes == null || pushes.getShulkerBoxShoveResult() == null)
                 && !result.getValidMovements().isCanStep();
