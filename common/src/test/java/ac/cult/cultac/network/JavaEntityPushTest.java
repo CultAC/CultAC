@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -16,19 +17,24 @@ import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPush;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
+import ac.cult.cultac.network.packet.EntityPositionPath;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveEntities;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateAttributes;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
+import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.EntityPose;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
@@ -709,6 +715,187 @@ class JavaEntityPushTest {
     }
 
     @Test
+    void aChangedSyncBeforeTheEntityTickKeepsOnlyTheOtherPlayersPush() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(STANDING, Vec3.ZERO);
+            f.input(NONE);
+            assertExact(f.tick(STANDING, true));
+            Vec3 synced = STANDING.add(0.45, 0, 0);
+            PacketEntity moving = startRemotePlayerPath(f, synced);
+            f.addRemotePlayer(101, STANDING.add(0, 0, 0.5), GameMode.SURVIVAL);
+
+            steppedPositionSync(f, synced, -90.0F, 0.0F, true);
+            steppedPositionSync(f, synced, -146.38482666015625F, 13.008872985839844F, false);
+            assertExact(f.tick(STANDING, true));
+            assertTrue(moving.clientPhysicalPosition.z > 64.0, () -> moving.clientPhysicalPosition.toString());
+
+            // The old step is still 80 blocks away. Only the second player's late push is in the next travel.
+            PredictionResult next = f.tick(STANDING.add(0, 0, PUSH), true);
+            assertTrue(exact(next), () -> describe(next) + ", accepted " + next.getAcceptedClosestToTarget());
+            assertEquals(1, next.getSimulationContext().getWorldData().getNumColliding());
+        }
+    }
+
+    @Test
+    void aDuplicateRotationUpdateKeepsTheSnapDeltaThroughTheEntityTick() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(STANDING, Vec3.ZERO);
+            f.input(NONE);
+            Vec3 synced = STANDING.add(0.95, 0, 0);
+            PacketEntity moving = startRemotePlayerPath(f, synced);
+            Vec3 previousTarget = moving.newPacketLocation.targetPosition();
+            Vec3 previousPhysical = moving.clientPhysicalPosition;
+
+            steppedPositionSync(f, synced, 30.0F, 0.0F, true);
+            assertEquals(synced, moving.clientPhysicalPosition);
+            assertEquals(previousTarget, moving.newPacketLocation.targetPosition());
+            moving.onPositionPath(EntityPositionPath.linear(Vec3.ZERO), false, 0.0F, 0.0F, f.player);
+            assertEquals(previousTarget, moving.newPacketLocation.targetPosition());
+            // Until it ticks, the entity stands where the snap put it.
+            SimpleCollisionBox shown = moving.getExactMovementCollisionBox();
+            assertEquals(synced.x, (shown.minX + shown.maxX) / 2.0D, 1.0E-12);
+            assertEquals(synced.z, (shown.minZ + shown.maxZ) / 2.0D, 1.0E-12);
+
+            moving.onMovement(f.player, true);
+            // The wire step spans three ticks and the player's interpolation interval is two. The first advance
+            // is 1.25 ticks, so this tick samples at 2.25 / 3 of the translated step.
+            double translatedStartX = synced.x - (previousPhysical.x - synced.x);
+            double translatedTargetX = previousTarget.x + (synced.x - previousPhysical.x);
+            assertEquals(translatedStartX + 0.3 * (2.25F / 3.0F), moving.clientPhysicalPosition.x, 1.0E-12);
+            assertEquals(synced.z, moving.clientPhysicalPosition.z, 1.0E-12);
+            assertEquals(
+                    previousTarget.add(synced.subtract(previousPhysical)), moving.newPacketLocation.targetPosition());
+            assertEquals(30.0F, moving.newPacketLocation.getCurrentYaw());
+
+            // A changed sync arriving after that tick appends to the path already translated by the first tick.
+            steppedPositionSync(f, synced, 60.0F, 0.0F, true);
+            moving.onMovement(f.player, true);
+            // The previous step advanced 1.125 more ticks, so the appended step begins with 0.375 ticks elapsed.
+            assertEquals(
+                    translatedTargetX + (synced.x - translatedTargetX) * (0.375F / 3.0F),
+                    moving.clientPhysicalPosition.x,
+                    1.0E-12);
+            assertEquals(synced.z, moving.clientPhysicalPosition.z, 1.0E-12);
+        }
+    }
+
+    @Test
+    void aBlockAtTheTranslatedTargetPreventsPositionCarryButKeepsRotationCarry() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(STANDING, Vec3.ZERO);
+            f.input(NONE);
+            Vec3 synced = STANDING.add(2.08, 0, 0);
+            PacketEntity moving = startRemotePlayerPath(f, synced);
+            Vec3 originalTarget = moving.newPacketLocation.targetPosition();
+
+            steppedPositionSync(f, synced, 30.0F, 0.0F, true);
+            f.player.compensatedWorld.updateBlock(new BlockPos(3, FLOOR_Y, 0), BlockIds.STONE.defaultState());
+            moving.onMovement(f.player, true);
+
+            assertEquals(synced.z + 80.0, moving.clientPhysicalPosition.z, 1.0E-12);
+            assertEquals(originalTarget, moving.newPacketLocation.targetPosition());
+            assertEquals(30.0F, moving.newPacketLocation.getCurrentYaw());
+        }
+    }
+
+    @Test
+    void aDuplicateTargetBeforeTheEntityTickKeepsTheSnapDeltaOnAnInterpolationHandlerClient() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            PacketEntity moving = startLinearRemotePlayerPath(f);
+            Vec3 stepped = moving.clientPhysicalPosition;
+            assertEquals(LINEAR_FROM.z + (LINEAR_TARGET.z - LINEAR_FROM.z) / 3.0, stepped.z, 1.0E-12);
+
+            linearPositionSync(f, LINEAR_SNAPPED, 30.0F);
+            assertEquals(LINEAR_SNAPPED, moving.clientPhysicalPosition);
+            // Within 64 blocks of the snapped position and equal to the running target: the path is kept.
+            linearPositionSync(f, LINEAR_TARGET, 0.0F);
+            assertEquals(LINEAR_TARGET, moving.newPacketLocation.targetPosition());
+            SimpleCollisionBox shown = moving.getExactMovementCollisionBox();
+            assertEquals(LINEAR_SNAPPED.z, (shown.minZ + shown.maxZ) / 2.0D, 1.0E-12);
+
+            moving.onMovement(f.player, true);
+            double shiftedZ = LINEAR_TARGET.z + (LINEAR_SNAPPED.z - stepped.z);
+            assertEquals(shiftedZ, moving.newPacketLocation.targetPosition().z, 1.0E-12);
+            assertEquals(LINEAR_TARGET.x, moving.newPacketLocation.targetPosition().x, 1.0E-12);
+            assertEquals(30.0F, moving.newPacketLocation.getCurrentYaw());
+            assertEquals(
+                    LINEAR_SNAPPED.z + (shiftedZ - LINEAR_SNAPPED.z) / 2.0, moving.clientPhysicalPosition.z, 1.0E-12);
+        }
+    }
+
+    @Test
+    void aBlockAtTheTranslatedTargetKeepsTheUnshiftedTargetOnAnInterpolationHandlerClient() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            PacketEntity moving = startLinearRemotePlayerPath(f);
+            Vec3 stepped = moving.clientPhysicalPosition;
+
+            linearPositionSync(f, LINEAR_SNAPPED, 30.0F);
+            linearPositionSync(f, LINEAR_TARGET, 0.0F);
+            int shiftedZ = (int) Math.floor(LINEAR_TARGET.z + (LINEAR_SNAPPED.z - stepped.z));
+            for (int z = shiftedZ - 1; z <= shiftedZ + 1; z++) {
+                f.player.compensatedWorld.updateBlock(
+                        new BlockPos((int) Math.floor(LINEAR_TARGET.x), FLOOR_Y, z), BlockIds.STONE.defaultState());
+            }
+            moving.onMovement(f.player, true);
+
+            assertEquals(LINEAR_TARGET, moving.newPacketLocation.targetPosition());
+            assertEquals(30.0F, moving.newPacketLocation.getCurrentYaw());
+            assertEquals(
+                    LINEAR_SNAPPED.z + (LINEAR_TARGET.z - LINEAR_SNAPPED.z) / 2.0,
+                    moving.clientPhysicalPosition.z,
+                    1.0E-12);
+        }
+    }
+
+    @Test
+    void aChangedTargetBeforeTheEntityTickIsNotShiftedOnAnInterpolationHandlerClient() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            PacketEntity moving = startLinearRemotePlayerPath(f);
+
+            linearPositionSync(f, LINEAR_SNAPPED, 30.0F);
+            Vec3 changed = LINEAR_SNAPPED.add(0, 0, 1.5);
+            linearPositionSync(f, changed, 30.0F);
+            moving.onMovement(f.player, true);
+
+            assertEquals(changed, moving.newPacketLocation.targetPosition());
+            assertEquals(LINEAR_SNAPPED.x, moving.clientPhysicalPosition.x, 1.0E-12);
+            assertEquals(
+                    LINEAR_SNAPPED.z + (changed.z - LINEAR_SNAPPED.z) / 3.0, moving.clientPhysicalPosition.z, 1.0E-12);
+        }
+    }
+
+    /** Where the linear remote player spawns. */
+    private static final Vec3 LINEAR_FROM = new Vec3(3.5, FLOOR_Y, 90.5);
+    /** The first sync's target, which the first tick reaches a third of the way to. */
+    private static final Vec3 LINEAR_TARGET = LINEAR_FROM.add(0, 0, -4);
+    /** More than 64 blocks from the first step and less than 64 from {@link #LINEAR_TARGET}. */
+    private static final Vec3 LINEAR_SNAPPED = new Vec3(3.5, FLOOR_Y, 24.5);
+
+    private static PacketEntity startLinearRemotePlayerPath(JavaTickFixture f) {
+        f.place(STANDING, Vec3.ZERO);
+        f.input(NONE);
+        f.addRemotePlayer(100, LINEAR_FROM, GameMode.SURVIVAL);
+        PacketEntity entity = f.player.compensatedEntities.getEntity(100);
+        linearPositionSync(f, LINEAR_TARGET, 0.0F);
+        assertExact(f.tick(STANDING, true));
+        return entity;
+    }
+
+    private static void linearPositionSync(JavaTickFixture f, Vec3 position, float yaw) {
+        var path = new PositionPath.Linear(new Vec3d(position.x, position.y, position.z));
+        positionSync(f, new ClientboundEntityPositionSync(100, path, yaw, 0.0F, true));
+    }
+
+    private static PacketEntity startRemotePlayerPath(JavaTickFixture f, Vec3 synced) {
+        Vec3 from = synced.add(0, 0, 80);
+        f.addRemotePlayer(100, from, GameMode.SURVIVAL);
+        PacketEntity entity = f.player.compensatedEntities.getEntity(100);
+        steppedPositionSync(f, from.add(0.3, 0, 0), 0.0F, 0.0F, false);
+        assertExact(f.tick(STANDING, true));
+        return entity;
+    }
+
+    @Test
     void anEntityKeptThroughARespawnPushesThePlayerOnFirstContact() throws Exception {
         try (var f = new JavaTickFixture()) {
             PacketEntity kept = entity(f, 100, AWAY);
@@ -1002,8 +1189,18 @@ class JavaEntityPushTest {
 
     /** An entity_position_sync of entity {@code id} to {@code position}, answered through its pings. */
     private static void positionSync(JavaTickFixture f, int id, Vec3 position) {
-        var sync = new ClientboundEntityPositionSync(
-                id, new PositionPath.Linear(new Vec3d(position.x, position.y, position.z)), 0.0F, 0.0F, true);
+        var path = new PositionPath.Linear(new Vec3d(position.x, position.y, position.z));
+        positionSync(f, new ClientboundEntityPositionSync(id, path, 0.0F, 0.0F, true));
+    }
+
+    private static void steppedPositionSync(
+            JavaTickFixture f, Vec3 position, float yaw, float pitch, boolean onGround) {
+        var step = new PositionPath.Step(new Vec3d(position.x, position.y, position.z), 3);
+        var path = new PositionPath.Stepped(List.of(step));
+        positionSync(f, new ClientboundEntityPositionSync(100, path, yaw, pitch, onGround));
+    }
+
+    private static void positionSync(JavaTickFixture f, ClientboundEntityPositionSync sync) {
         var event = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, sync, false);
         f.player.packetEntityReplication.onEntityPositionSync(event, f.player, sync);

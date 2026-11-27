@@ -938,14 +938,39 @@ class ReachInteractionRangeTest {
         assertEquals(
                 List.of(),
                 teleportThenMoveFlags(
-                        new Vec3(.5, 64, 21.3),
+                        new Vec3(.5, 64, 5.3),
                         (setup, id) -> {
-                            setup.teleport(id, new Vec3(.5, 64, 31.3));
+                            setup.teleport(id, new Vec3(.5, 64, 8.3));
+                            // The teleport's steps end first; a sync landing on steps still owed would send the
+                            // zombie back along them.
+                            for (int tick = 0; tick < 6; tick++) setup.tickEnd();
                             setup.sendPositionSync(id, new Vec3(.5, 64, 1.3));
                             setup.pongThrough(setup.player.lastTransactionSent.get() + 1);
                         },
                         new Vec3(.5, 64, 11.3),
                         List.of()));
+    }
+
+    // From 1.21.5 a snap keeps the teleport's owed steps, which carry the zombie out of reach; before it, the zombie
+    // stays on the synced base.
+    @Test
+    void aPositionSyncOnStepsATeleportStillOwesSendsTheZombieBackAlongThem() throws Exception {
+        List<String> outcomes = new ArrayList<>();
+        for (ProtocolVersion version : CODEC_BASE_VERSIONS) {
+            try (var setup = new Setup(version)) {
+                int id = setup.spawn(new Vec3(.5, 64, 21.3));
+                setup.teleport(id, new Vec3(.5, 64, 31.3));
+                setup.sendPositionSync(id, new Vec3(.5, 64, 1.3));
+                setup.pongThrough(setup.player.lastTransactionSent.get() + 1);
+                setup.teleport(id, new Vec3(.5, 64, 11.3));
+                setup.moveRelative(id, 0, 0, 1024);
+                PacketEntity entity = setup.player.compensatedEntities.getEntity(id);
+                for (int tick = 0; tick < 100 && entity.newPacketLocation.hasActiveInterpolationTarget(); tick++)
+                    setup.tickEnd();
+                outcomes.add(version + ": " + setup.attackOutcome(id));
+            }
+        }
+        assertEquals(List.of("V26_3: exempt []", "V1_21_4: measured []"), outcomes);
     }
 
     // ClientPacketListener#handleMoveEntity leaves the position and the base of a rotation-only move.
@@ -1773,6 +1798,24 @@ class ReachInteractionRangeTest {
                     flagged.add(checks.get(i).getCheckName());
             }
             return flagged;
+        }
+
+        // One client tick attacking this zombie; returns whether ReachCheck measured it and the checks that flagged.
+        private String attackOutcome(int id) {
+            double[] before =
+                    checks.stream().mapToDouble(check -> check.violations).toArray();
+            var packet = new ServerboundInteract(id, InteractAction.ATTACK, Hand.MAIN_HAND, Optional.empty(), false);
+            player.checkManager.dispatchReceiveHandlers(
+                    new PacketReceiveEvent<>(fixture.user, ConnectionPhase.PLAY, ServerboundPackets.INTERACT, packet));
+            tickEnd();
+            boolean measured = player.checkManager.getCheck(EntityReach.class).measuredAttacks().stream()
+                    .anyMatch(attack -> attack.entityId() == id);
+            List<String> flagged = new ArrayList<>();
+            for (int i = 0; i < checks.size(); i++) {
+                if (checks.get(i).violations > before[i])
+                    flagged.add(checks.get(i).getCheckName());
+            }
+            return (measured ? "measured " : "exempt ") + flagged;
         }
 
         // CultPlayer keeps yaw in xRot and pitch in yRot; headYaw is the yaw the last tick ended with.
