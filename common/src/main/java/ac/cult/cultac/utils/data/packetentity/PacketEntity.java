@@ -384,8 +384,8 @@ public class PacketEntity {
 
         float targetYaw = interpolationTargetYaw(hasYaw, yaw);
         float targetPitch = interpolationTargetPitch(hasPitch, pitch);
-        if (matchesActiveInterpolationTarget(
-                desyncClientPos.x, desyncClientPos.y, desyncClientPos.z, targetYaw, targetPitch)) {
+        Vec3 target = hasPos ? desyncClientPos : rotationOnlyTarget(player);
+        if (matchesActiveInterpolationTarget(target.x, target.y, target.z, targetYaw, targetPitch)) {
             return;
         }
 
@@ -398,9 +398,9 @@ public class PacketEntity {
                 nextInterpolation(
                         player,
                         startingLocation,
-                        desyncClientPos.x,
-                        desyncClientPos.y,
-                        desyncClientPos.z,
+                        target.x,
+                        target.y,
+                        target.z,
                         placed ? targetYaw : clientPhysicalYaw,
                         placed ? targetPitch : clientPhysicalPitch,
                         targetYaw,
@@ -625,6 +625,29 @@ public class PacketEntity {
                 player);
     }
 
+    /**
+     * Where a packet without a position interpolates this entity. On 1.21.11 and 26.2,
+     * ClientPacketListener#handleMoveEntity takes InterpolationHandler#position: the running target, else the entity's
+     * position. A far sync's Entity#snapTo moves the codec base without ending that interpolation, so the two differ
+     * until it ends. 26.3 takes the running target too, through AbstractInterpolationHandler#interpolateTo, which
+     * onPositionPath models for stepped paths without this method. Only 1.21.11 and 26.2 are modelled here: they are
+     * the InterpolationHandler clients whose ClientPacketListener this rule is verified on. Every other client takes the
+     * codec base, which equals the running target or a finished interpolation's end unless a snap moved it.
+     */
+    private Vec3 rotationOnlyTarget(CultPlayer player) {
+        ClientVersion version = player.getClientVersion();
+        if (player.isBedrockMovement() || (version != ClientVersion.V_1_21_11 && version != ClientVersion.V_26_2)) {
+            return desyncClientPos;
+        }
+        ReachInterpolationData target = newPacketLocation;
+        if (target == null || !target.hasActiveInterpolationTarget()) return clientPhysicalPosition;
+        return target.targetCenterX() == desyncClientPos.x
+                        && target.targetMinY() == desyncClientPos.y
+                        && target.targetCenterZ() == desyncClientPos.z
+                ? desyncClientPos
+                : target.targetPosition();
+    }
+
     private void applyEntityPositionUpdate(boolean relative, boolean hasPos, double relX, double relY, double relZ) {
         if (!hasPos) {
             return;
@@ -707,8 +730,8 @@ public class PacketEntity {
             setPositionRaw(packetPositionBox(player), targetYaw, targetPitch);
             return;
         }
-        if (matchesActiveInterpolationTarget(
-                desyncClientPos.x, desyncClientPos.y, desyncClientPos.z, targetYaw, targetPitch)) {
+        Vec3 target = hasPos ? desyncClientPos : rotationOnlyTarget(player);
+        if (matchesActiveInterpolationTarget(target.x, target.y, target.z, targetYaw, targetPitch)) {
             return;
         }
         ReachInterpolationData replaced = newPacketLocation;
@@ -716,9 +739,9 @@ public class PacketEntity {
         this.newPacketLocation = nextInterpolation(
                 player,
                 interpolationStartingLocation(player, interpolationStart()),
-                desyncClientPos.x,
-                desyncClientPos.y,
-                desyncClientPos.z,
+                target.x,
+                target.y,
+                target.z,
                 clientPhysicalYaw,
                 clientPhysicalPitch,
                 targetYaw,
