@@ -152,6 +152,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private boolean rideTicksSinceLastPrediction;
     /** The multipliers the first move after that dismount can take, as RideTickStuckContact bits. */
     private int dismountStuckSpeeds = RideTickStuckContact.ANY;
+    /** Whether the last prediction was a Java LocalPlayer that a login or respawn has since replaced. */
+    private boolean lastPredictionOfReplacedPlayer;
 
     private final RideTickStuckContact rideTickStuckContact = new RideTickStuckContact();
     private final PassengerRideTick passengerRideTick = new PassengerRideTick();
@@ -1187,6 +1189,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.supportAfterCorrection = null;
             this.carriedPush = CarriedPush.IDENTITY;
             this.rideTicksSinceLastPrediction = false;
+            this.lastPredictionOfReplacedPlayer = false;
             this.pushesWhileLoadingLevel = null;
             this.ticksWhileLoadingLevel = 0;
             this.lastXRot = xRot;
@@ -1686,6 +1689,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (!this.player.isBedrockMovement()) {
             this.bedrockSleepingStateObserved = false;
             this.profileCarry = null;
+            // Entity#stuckSpeedMultiplier starts at Vec3.ZERO on the new LocalPlayer.
+            this.lastPredictionOfReplacedPlayer =
+                    this.player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
         }
     }
 
@@ -2459,7 +2465,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     private boolean shouldCarryLastRequiredStuckSpeed(PredictionResult lastPrediction) {
-        if (this.rideTicksSinceLastPrediction) {
+        if (this.rideTicksSinceLastPrediction || this.lastPredictionOfReplacedPlayer) {
             return false;
         } else if (lastPrediction != null && lastPrediction.getSimulationContext() != null) {
             PacketEntity lastVehicle = lastPrediction.getSimulationContext().getVehicle();
