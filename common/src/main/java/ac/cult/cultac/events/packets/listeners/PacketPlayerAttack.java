@@ -4,6 +4,7 @@ import ac.cult.blocksim.data.ItemComponents;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.packet.InventoryPackets.CreativeSlot;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
@@ -139,7 +140,17 @@ public class PacketPlayerAttack {
 
         boolean sprintKnockbackCertain =
                 sprintKnown && player.sprintState.flag() && player.attackStrength.isFullStrength(delay);
-        boolean damageCertain = current.attackDamage() > 0.0;
+        boolean damageCertain;
+        // During isAutoSpinAttack the base damage is autoSpinAttackDmg, which the client's getEnchantedDamage
+        // leaves as it is.
+        if (player.isRiptidePose
+                && !player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) {
+            if (!player.riptideSpinDamage) return AttackReset.NONE;
+            damageCertain = true;
+        } else {
+            damageCertain = current.attackDamage() > 0.0;
+        }
         return hurt == AttackReset.CERTAIN && damageCertain && (knockback || sprintKnockbackCertain)
                 ? AttackReset.CERTAIN
                 : AttackReset.POSSIBLE;

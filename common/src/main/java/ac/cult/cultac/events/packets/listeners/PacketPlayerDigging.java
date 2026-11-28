@@ -52,6 +52,8 @@ public class PacketPlayerDigging {
             int other = Math.min(held, used);
 
             if (j > 0 && RiptideUtil.isValidRiptideRelease(player, hand)) {
+                // TridentItem#releaseUsing -> Player#startAutoSpinAttack(20, 8.0F, stack).
+                player.riptideSpinDamage = true;
                 // Entity#rideTick zeroes a passenger's delta before its tick, so its release pushes nothing.
                 if (!player.compensatedEntities.getSelf().inVehicle()) {
                     state.riptideLevel = j;

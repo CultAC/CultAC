@@ -192,6 +192,9 @@ public class PacketPlayerRespawn {
                     player.packetStateData.respawnShiftPending = false;
                     player.isGliding = false;
                     player.isInBed = false;
+                    // A fresh LocalPlayer starts with default living flags and no spin attack damage.
+                    player.isRiptidePose = false;
+                    player.riptideSpinDamage = false;
                     player.packetStateData.packetPlayerOnGround = false;
                     player.packetStateData.sentPositionCache.onNewLocalPlayer();
                     player.checkManager.getSimulationProcessor().handleRespawn();
@@ -399,6 +402,9 @@ public class PacketPlayerRespawn {
             player.sprintState.onRespawn(keepEntityData, keepAttributeModifiers);
             player.swimState.onRespawn(keepEntityData);
             player.attackStrength.reset();
+            // The new LocalPlayer's autoSpinAttackDmg starts at 0; only KEEP_ENTITY_DATA copies the old living flags.
+            player.riptideSpinDamage = false;
+            if (!keepEntityData && !player.isBedrockMovement()) player.isRiptidePose = false;
             player.combatAttributes.onRespawn(keepAttributeModifiers);
             player.isSprinting = !player.isBedrockMovement() && player.sprintState.flag();
             player.vehicleData.camelSprintingState = SprintingState.STOPPED;
