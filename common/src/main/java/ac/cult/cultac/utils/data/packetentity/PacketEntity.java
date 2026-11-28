@@ -77,6 +77,8 @@ public class PacketEntity {
     private final boolean living;
     // AntiStutter and Interpolation Fix give a living entity LinearInterpolationHandler when it is created.
     private boolean linearInterpolationHandler;
+    // 1.21.11 to 26.2 run a living entity's InterpolationHandler from LivingEntity#aiStep, before its travel.
+    private boolean aiStepInterpolationHandler;
     private final boolean boat;
     private final boolean minecart;
     private final boolean happyGhast;
@@ -191,6 +193,11 @@ public class PacketEntity {
                 && !cultPlayer.isBedrockMovement()
                 && cultPlayer.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
                 && cultPlayer.interpolationOptIn.linearForNewEntities();
+        this.aiStepInterpolationHandler = living
+                && type != EntityTypeIds.SHULKER
+                && !cultPlayer.isBedrockMovement()
+                && cultPlayer.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && cultPlayer.getClientVersion().isOlderThan(ClientVersion.V_26_3);
         SimpleCollisionBox spawnBox = GetBoundingBox.getPacketEntityBoundingBox(cultPlayer, x, y, z, this);
         this.newPacketLocation = ReachInterpolationData.takingStart(
                 cultPlayer,
@@ -1133,7 +1140,20 @@ public class PacketEntity {
                 || ((boat || linearInterpolationHandler)
                         && newPacketLocation != null
                         && newPacketLocation.followsInterpolationHandler()
-                        && newPacketLocation.hasActiveInterpolationTarget());
+                        && newPacketLocation.hasActiveInterpolationTarget())
+                || hasActiveAiStepInterpolation();
+    }
+
+    /**
+     * Whether a 1.21.11 to 26.2 living entity still lerps to its target from a known step:
+     * InterpolationHandler#interpolate moves it one step from its position before LivingEntity#travel.
+     */
+    public boolean hasActiveAiStepInterpolation() {
+        return aiStepInterpolationHandler
+                && oldPacketLocation == null
+                && newPacketLocation != null
+                && !newPacketLocation.usesSteppedInterpolation()
+                && newPacketLocation.interpolatesFromPhysicalAfterClientTick();
     }
 
     private boolean hasActiveSteppedInterpolation() {

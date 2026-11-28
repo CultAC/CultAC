@@ -1020,6 +1020,7 @@ public final class CompensatedVehicleState implements Debuggable {
         return hasActiveInterpolationTarget(vehicle)
                 && (vehicle.newPacketLocation.usesSteppedInterpolation()
                         || (vehicle.usesLinearInterpolationHandler()
-                                && vehicle.newPacketLocation.followsInterpolationHandler()));
+                                && vehicle.newPacketLocation.followsInterpolationHandler())
+                        || vehicle.hasActiveAiStepInterpolation());
     }
 }
