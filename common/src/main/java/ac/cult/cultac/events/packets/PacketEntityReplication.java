@@ -1302,7 +1302,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         boolean delayedVehicleCanStillBeCurrent = immediateVehicle == null
                 ? removedPlayerVehicleId != packet.vehicleId()
                 : immediateVehicle == packet.vehicleId();
+        // ClientPacketListener#handleSetEntityPassengersPacket changes nothing for a list it already applied.
         boolean removesLocalPlayer = !mountsLocalPlayer
+                && !player.compensatedEntities.vehicles.hasPendingServerDismountOf(packet.vehicleId())
                 && (player.compensatedEntities.vehicles.isServerPlayerPassengerOf(packet.vehicleId())
                         || delayedVehicleCanStillBeCurrent
                                 && vehicle != null
@@ -1347,7 +1349,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         }
 
         VehicleMountResyncState mountResyncState = null;
-        if (mountsLocalPlayer) {
+        if (mountsLocalPlayer
+                && !player.compensatedEntities.vehicles.isServerPassengerListOf(packet.vehicleId(), passengers)) {
             if (!player.isObserveOnly()
                     && player.compensatedEntities.vehicles.shouldProtocolResyncOnMount(vehicle, passengers)) {
                 mountResyncState = vehicleMountResyncState(packet.vehicleId());

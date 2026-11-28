@@ -745,6 +745,16 @@ public final class CompensatedVehicleState implements Debuggable {
                 && serverPlayerVehicleTransaction != null;
     }
 
+    /** Whether the last set_passengers of {@code vehicleId} the server sent already took the player off it. */
+    public boolean hasPendingServerDismountOf(int vehicleId) {
+        return hasPendingServerDismount() && serverPlayerVehicle == vehicleId;
+    }
+
+    /** Whether {@code passengers} is the list the server last seated the player in on {@code vehicleId}. */
+    public boolean isServerPassengerListOf(int vehicleId, int[] passengers) {
+        return isServerPlayerPassengerOf(vehicleId) && Arrays.equals(serverPlayerVehiclePassengers, passengers);
+    }
+
     public boolean isServerPlayerPassengerOf(int vehicleId) {
         return serverPlayerVehicle != null
                 && serverPlayerVehicle == vehicleId
