@@ -2306,10 +2306,12 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
      * Entity#positionRider on the player at once. ClientPacketListener#handleTeleportEntity interpolates a root the
      * client does not move unless the jump exceeds 64 blocks (setValuesFromPositionPacket); #handleEntityPositionSync
      * seats the player whenever the root is not interpolating afterwards: snapped, or without a running path.
+     * Entity#positionRider seats only a direct passenger (read from 1.21.11; older clients keep the previous model),
+     * so a player riding another passenger of {@code entity} stays where its last ride tick left it.
      */
     private boolean seatsLocalRiderAtOnce(PacketEntity entity, EntityMovement movement) {
         if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_2)) return false;
-        if (!movement.hasPosition || !ridesIndirectly(entity)) return false;
+        if (!movement.hasPosition || !handlerSeatsLocalRider(entity)) return false;
         // A root the client moves answers its teleport with a MoveVehicle (ControlledRootTeleport).
         if (player.compensatedEntities.vehicles.canClientAuthoritativelyMoveVisibleRoot(entity)) return false;
         return switch (movement.kind) {
@@ -2328,9 +2330,15 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         };
     }
 
+    /** Whether Entity#positionRider on {@code entity} reaches the local player: a direct rider (read from 1.21.11). */
+    private boolean handlerSeatsLocalRider(PacketEntity entity) {
+        if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)) return ridesIndirectly(entity);
+        return player.compensatedEntities.getSelf().getRiding() == entity;
+    }
+
     /** Entity#positionRider on the local player from the position the handler set; its next ride tick starts there. */
     private void seatLocalRider(PacketEntity entity, EntityMovement movement) {
-        if (!ridesIndirectly(entity)) return;
+        if (!handlerSeatsLocalRider(entity)) return;
         Vec3 seat = BoundingBoxSize.getRidingOffsetFromVehicle(
                 entity,
                 player.compensatedEntities.getSelf(),
@@ -2418,7 +2426,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         applyDeltaMovementUpdate(entity, movement);
         clearPacketHandlerDeltaMovement(movement);
         entity.onSecondTransaction();
-        player.compensatedEntities.updatePassengerPositions();
+        // A passenger moves outside Entity#rideTick only by the handler's positionRider (read from 1.21.11).
+        if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11))
+            player.compensatedEntities.updatePassengerPositions();
         if (seatsLocalRider) seatLocalRider(entity, movement);
     }
 
