@@ -90,6 +90,8 @@ public class PacketStateData {
     public boolean vehicleMovedThisClientTick = false;
     // A MoveVehicle this client tick came from LocalPlayer#tick, checked or not.
     public boolean clientTickVehicleMoveThisClientTick = false;
+    // The root took this client tick's Entity#commonTick interpolation step.
+    public boolean rootInterpolatedThisClientTick = false;
     public boolean carriedItemChangedThisClientTick = false;
     public boolean carriedItemClaimedThisClientTick = false;
     // A player_input, player_command or player_abilities LocalPlayer#tick sent this client tick.

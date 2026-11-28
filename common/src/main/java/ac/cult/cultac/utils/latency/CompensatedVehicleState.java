@@ -261,6 +261,41 @@ public final class CompensatedVehicleState implements Debuggable {
         }
     }
 
+    /**
+     * Whether this client's ClientPacketListener#handleMoveVehicle compares the target with Entity#getClientPosition,
+     * as the 1.21.11 to 26.3 handlers do. Geyser places the vehicle itself.
+     */
+    public boolean comparesMoveVehicleWithClientPosition() {
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
+    }
+
+    /**
+     * Whether ClientPacketListener#handleMoveVehicle moves {@code root} to {@code target}: where
+     * {@link #comparesMoveVehicleWithClientPosition()}, it cancels the interpolation and snaps only to a target more
+     * than 1.0E-5 from Entity#getClientPosition, the interpolation target while one runs.
+     */
+    public boolean moveVehicleSnaps(PacketEntity root, Vec3 target) {
+        if (!comparesMoveVehicleWithClientPosition()) return true;
+        Vec3 clientPosition = hasActiveInterpolationTarget(root)
+                ? root.newPacketLocation.targetPosition()
+                : root.clientPhysicalPosition;
+        return clientPosition == null || target.distanceTo(clientPosition) > 1.0E-5F;
+    }
+
+    /** {@link #applyAcceptedVehicleTeleportEntityState} for a ClientboundMoveVehicle the client handled. */
+    public void applyAcceptedMoveVehicleEntityState(
+            int entityId, Vec3 position, float yaw, float pitch, @Nullable Boolean onGround, Vec3 deltaMovement) {
+        PacketEntity entity = entities.getEntity(entityId);
+        if (entity == null || moveVehicleSnaps(entity, position)) {
+            applyAcceptedVehicleTeleportEntityState(entityId, position, yaw, pitch, onGround, deltaMovement, false);
+            return;
+        }
+        if (entity == getVelocityMovementVehicle()) {
+            entity.deltaMovement = deltaMovement;
+            player.checkManager.getSimulationProcessor().seedVehicleStartingVelocity(deltaMovement);
+        }
+    }
+
     public void applyAcceptedVehiclePositionState(
             int entityId, Vec3 position, float yaw, float pitch, Vec3 deltaMovement) {
         PacketEntity entity = entities.getEntity(entityId);
@@ -805,6 +840,14 @@ public final class CompensatedVehicleState implements Debuggable {
         }
         entities.updatePassengerPositions();
         seedStartingVelocityIfRootChanged(previousRoot);
+        // ServerboundMoveVehiclePacket#fromEntity reports a newly controlled root's interpolation target while it runs.
+        PacketEntity root = entities.playerEntity.getRiding();
+        if (!player.isBedrockMovement()
+                && root != null
+                && root != previousRoot
+                && canClientAuthoritativelyMoveVisibleRoot(root)) {
+            startSaddleHandOver(root);
+        }
         if (player.isBedrockMovement() && previousRoot == null && !containsLocalPlayer(passengerIds)) {
             player.getSetbackTeleportUtil().vehicleTeleports().transferBedrockVehicleSetback(vehicleId);
         }

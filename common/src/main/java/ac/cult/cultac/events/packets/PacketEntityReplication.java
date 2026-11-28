@@ -116,6 +116,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         private DeltaMovementChange deltaMovement;
         private boolean relativeToClientPosition;
         private int proofTransaction;
+        // Whether the player rode this entity when the client's handler ran, in packet order.
+        private boolean ridingWhenHandled;
         // The movement's index in movementSlots, or -1 when it is not reused.
         private final int slot;
 
@@ -154,6 +156,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             if (this.deltaMovement != deltaMovement) this.deltaMovement = deltaMovement;
             this.relativeToClientPosition = relativeToClientPosition;
             this.proofTransaction = 0;
+            this.ridingWhenHandled = false;
             return this;
         }
 
@@ -390,6 +393,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         private boolean shouldSkip(PacketEntityReplication replication, int entityId) {
             return skipLocalAuthoritativeRoot && replication.isLocalAuthoritativeRootVehicle(entityId);
         }
+
+        private boolean shouldSkip(PacketEntityReplication replication, EntityMovement movement) {
+            return skipLocalAuthoritativeRoot && replication.isLocalAuthoritativeRootVehicle(movement);
+        }
     }
 
     /** A packet-handler transform read from TrackerData or the client's current state. */
@@ -466,7 +473,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 && entity
                         == ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl.controlledVehicle(
                                 player)) return false;
-        if (entity == velocityVehicle && player.compensatedEntities.vehicles.isLocallyTickedVelocityRoot(entity)) {
+        // Entity#commonTick steps a root the player rides only from LocalPlayer's travel, once the client seats it.
+        if (entity == velocityVehicle
+                && entity == player.compensatedEntities.selfRidingRoot()
+                && player.compensatedEntities.vehicles.isLocallyTickedVelocityRoot(entity)) {
             return false;
         }
         if (player.isBedrockMovement() && player.compensatedEntities.isInBedrockLimbo(entity)) return false;
@@ -1495,6 +1505,16 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                             transaction);
             return;
         }
+        if (!resyncState.interpolates()) {
+            player.compensatedEntities.vehicles.applyAcceptedMoveVehicleEntityState(
+                    resyncState.vehicleId(),
+                    resyncState.position(),
+                    resyncState.yaw(),
+                    resyncState.pitch(),
+                    resyncState.onGround(),
+                    resyncState.velocity());
+            return;
+        }
         player.compensatedEntities.vehicles.applyAcceptedVehicleTeleportEntityState(
                 resyncState.vehicleId(),
                 resyncState.position(),
@@ -1877,6 +1897,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             }
         }
 
+        movement.ridingWhenHandled = player.compensatedEntities.vehicles.serverPlayerVehicle != null
+                && player.compensatedEntities.vehicles.serverPlayerVehicle == movement.entityId;
         boolean ignoredMovement = movement.kind.shouldSkip(this, movement.entityId);
         // ClientPacketListener#handleTeleportEntity can echo a MoveVehicle packet for local-authoritative ridden
         // roots. EntityPositionSync only updates the position codec for those roots and sends no response.
@@ -2072,7 +2094,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     }
 
     private boolean shouldIgnoreEntityMovement(EntityMovement movement) {
-        return movement.entityId == player.entityID || movement.kind.shouldSkip(this, movement.entityId);
+        return movement.entityId == player.entityID || movement.kind.shouldSkip(this, movement);
     }
 
     private void recordPacketHandlerTransform(
@@ -2108,6 +2130,13 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 && player.compensatedEntities.vehicles.serverPlayerVehicle == entityId
                 && player.compensatedEntities.vehicles.canClientAuthoritativelyMoveVisibleRoot(
                         player.compensatedEntities.getEntity(entityId));
+    }
+
+    /** ClientPacketListener#handleMoveEntity ignores the position of a root the player rode when it handled it. */
+    private boolean isLocalAuthoritativeRootVehicle(EntityMovement movement) {
+        return movement.ridingWhenHandled
+                && player.compensatedEntities.vehicles.canClientAuthoritativelyMoveVisibleRoot(
+                        player.compensatedEntities.getEntity(movement.entityId));
     }
 
     private void applyDeltaMovementUpdate(PacketEntity entity, DeltaMovementChange update) {

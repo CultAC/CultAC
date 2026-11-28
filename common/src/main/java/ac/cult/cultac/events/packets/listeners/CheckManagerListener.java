@@ -658,7 +658,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         state.vehicleMovementStartOnGround = root == null ? packet.onGround() : root.onGround;
         state.vehicleMovementOnGroundPresent = clientReportsOnGround;
         if (root != null) {
-            if (tickMove && firstTickMove) root.interpolateBeforeLocalTravel(player);
+            if (tickMove) interpolateBeforeLocalTravel(player, root);
             Vec3 from = currentVehiclePhysicalPosition(root, new Vec3(player.x, player.y, player.z));
             if (tickMove && root.isBoat()) player.boatData.tick(player);
             float yaw = vehicles.saddleHandOverTravelYaw(root, packet.yaw());
@@ -715,6 +715,14 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         player.checkManager.dispatchReceiveHandlers(event);
     }
 
+    /** Entity#commonTick steps the root once per client tick, before its travel; a handler's answer takes no step. */
+    private static void interpolateBeforeLocalTravel(CultPlayer player, PacketEntity root) {
+        PacketStateData state = player.packetStateData;
+        if (state.rootInterpolatedThisClientTick) return;
+        state.rootInterpolatedThisClientTick = true;
+        root.interpolateBeforeLocalTravel(player);
+    }
+
     /** A MoveVehicle that is neither a teleport answer nor a checkable LocalPlayer#tick move of this client's root. */
     private static void rejectVehicleMove(
             PacketReceiveEvent<ServerboundMoveVehicle> event,
@@ -736,7 +744,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             player.checkManager.getCheck(BadPacketsVehicle.class).handleInvalidVehiclePacket(fromClientTick);
         }
         if (fromClientTick) {
-            if (root != null && !state.clientTickVehicleMoveThisClientTick) root.interpolateBeforeLocalTravel(player);
+            if (root != null) interpolateBeforeLocalTravel(player, root);
             state.clientTickVehicleMoveThisClientTick = true;
             state.receivedMovementThisClientTick = true;
             state.sentPositionCache.onTickVehicleMovement();
@@ -777,8 +785,12 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.fromBoolean(onGround));
                 }
             }
-            player.compensatedEntities.vehicles.applyVehiclePacketPosition(
-                    packetRoot, position, onGround, vehiclePacket.yaw(), vehiclePacket.pitch());
+            if (player.compensatedEntities.vehicles.moveVehicleSnaps(packetRoot, position)) {
+                player.compensatedEntities.vehicles.applyVehiclePacketPosition(
+                        packetRoot, position, onGround, vehiclePacket.yaw(), vehiclePacket.pitch());
+            } else {
+                packetRoot.onGround = onGround;
+            }
         }
     }
 
@@ -1043,6 +1055,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         state.localPlayerTickInputOrCommandThisClientTick = false;
         state.vehicleMovedThisClientTick = false;
         state.clientTickVehicleMoveThisClientTick = false;
+        state.rootInterpolatedThisClientTick = false;
         return true;
     }
 

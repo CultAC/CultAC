@@ -311,7 +311,10 @@ public class PacketServerTeleport {
 
             PacketEntity controlledRoot = player.compensatedEntities.getEntity(rootVehicleId);
             if (controlledRoot != null) {
-                if (snaps) {
+                // The handler compares with the root as every earlier packet left it, which its proof shows.
+                if (player.compensatedEntities.vehicles.comparesMoveVehicleWithClientPosition()
+                        ? player.compensatedEntities.vehicles.moveVehicleSnaps(controlledRoot, finalPos)
+                        : snaps) {
                     controlledRoot.setPositionRaw(
                             GetBoundingBox.getPacketEntityBoundingBox(
                                     player, finalPos.x, finalPos.y, finalPos.z, controlledRoot),
