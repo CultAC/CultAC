@@ -164,8 +164,8 @@ public final class PassengerRideTick {
                         aboveMinY);
                 // LivingEntity#jumpFromGround, which a noJumpDelay left by an earlier jump can hold back.
                 if (onGround && jump && jumpPower > 1.0E-5F) {
-                    double boostX = sprinting ? -sin * 0.2F : 0.0D;
-                    double boostZ = sprinting ? cos * 0.2F : 0.0D;
+                    double boostX = sprinting ? -sin * 0.2D : 0.0D;
+                    double boostZ = sprinting ? cos * 0.2D : 0.0D;
                     this.air(
                             player,
                             self,
@@ -348,8 +348,8 @@ public final class PassengerRideTick {
                     // LivingEntity#jumpFromGround in shallow water
                     y = Math.max(jumpPower, y);
                     if (sprinting) {
-                        x += -sin * 0.2F;
-                        z += cos * 0.2F;
+                        x += -sin * 0.2D;
+                        z += cos * 0.2D;
                     }
                 }
                 double gravity = effectiveGravity(self, y);
@@ -398,8 +398,8 @@ public final class PassengerRideTick {
                 } else if (jumpCase == 2) {
                     y = Math.max(jumpPower, y);
                     if (sprinting) {
-                        x += -sin * 0.2F;
-                        z += cos * 0.2F;
+                        x += -sin * 0.2D;
+                        z += cos * 0.2D;
                     }
                 }
                 double gravity = effectiveGravity(self, y);

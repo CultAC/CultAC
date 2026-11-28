@@ -124,9 +124,11 @@ public class Riptide implements UncertaintyHandler {
     }
 
     private static Vec3 push(TrigHandler trig, float yRot, float xRot, float strength) {
-        float xd = -trig.sin(yRot * (float) (Math.PI / 180.0)) * trig.cos(xRot * (float) (Math.PI / 180.0));
-        float yd = -trig.sin(xRot * (float) (Math.PI / 180.0));
-        float zd = trig.cos(yRot * (float) (Math.PI / 180.0)) * trig.cos(xRot * (float) (Math.PI / 180.0));
+        float xd = -trig.clientSin(yRot * (float) (Math.PI / 180.0))
+                * trig.clientCos(xRot * (float) (Math.PI / 180.0));
+        float yd = -trig.clientSin(xRot * (float) (Math.PI / 180.0));
+        float zd = trig.clientCos(yRot * (float) (Math.PI / 180.0))
+                * trig.clientCos(xRot * (float) (Math.PI / 180.0));
         float dist = (float) Math.sqrt(xd * xd + yd * yd + zd * zd);
         xd *= strength / dist;
         yd *= strength / dist;

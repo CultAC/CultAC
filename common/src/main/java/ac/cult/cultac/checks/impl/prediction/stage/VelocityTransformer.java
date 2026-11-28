@@ -312,7 +312,7 @@ public class VelocityTransformer {
 
         if (vehicle instanceof PacketEntityHappyGhast happyGhast) {
             return getExactHappyGhastRiddenInput(
-                    simulationContext.getHorseInputs(), player.boatData.vehicleJump, player.yRot, happyGhast);
+                    player, simulationContext.getHorseInputs(), player.boatData.vehicleJump, player.yRot, happyGhast);
         }
 
         if (vehicle instanceof PacketEntityNautilus) {
@@ -449,8 +449,12 @@ public class VelocityTransformer {
     }
 
     private Vec3 getExactHappyGhastRiddenInput(
-            Vec3 rawInputState, boolean jumping, float controllerPitch, PacketEntityHappyGhast happyGhast) {
-        return happyGhast.getRiddenInput(rawInputState, jumping, controllerPitch);
+            CultPlayer player,
+            Vec3 rawInputState,
+            boolean jumping,
+            float controllerPitch,
+            PacketEntityHappyGhast happyGhast) {
+        return happyGhast.getRiddenInput(player, rawInputState, jumping, controllerPitch);
     }
 
     static Vec3 getExactNautilusRiddenInput(Vec3 rawInputState, float controllerPitch) {
@@ -747,13 +751,13 @@ public class VelocityTransformer {
             }
 
             final float xRotRadians = simulationContext.getXRot() * ((float) Math.PI / 180F);
-            final float f2 = simulationContext.getTrig().sin(xRotRadians);
-            final float f3 = simulationContext.getTrig().cos(xRotRadians);
+            final float f2 = simulationContext.getTrig().clientSin(xRotRadians);
+            final float f3 = simulationContext.getTrig().clientCos(xRotRadians);
 
             input = input.withY(d1, "Horse jump");
             if (simulationContext.getHorseInputs().z > 0.0F) {
                 input = input.add(
-                        new Vec3(-0.4F * f2 * horse.horseJump, 0.0D, 0.4F * f3 * horse.horseJump),
+                        new Vec3(-0.4F * f2 * (float) horse.horseJump, 0.0D, 0.4F * f3 * (float) horse.horseJump),
                         "Horse horizontal jump");
             }
         }
@@ -772,9 +776,12 @@ public class VelocityTransformer {
 
             final double f = horse.horseJump;
 
-            final float xRotRadians = simulationContext.getXRot() * ((float) Math.PI / 180F);
-            final float f2 = simulationContext.getTrig().sin(xRotRadians);
-            final float f3 = simulationContext.getTrig().cos(xRotRadians);
+            // Entity#calculateViewVector of the camel's own rotation.
+            final float yawRadians = -simulationContext.getXRot() * ((float) Math.PI / 180F);
+            final float pitchCos =
+                    simulationContext.getTrig().clientCos(simulationContext.getYRot() * ((float) Math.PI / 180F));
+            final float f2 = simulationContext.getTrig().clientSin(yawRadians) * pitchCos;
+            final float f3 = simulationContext.getTrig().clientCos(yawRadians) * pitchCos;
 
             final double blockSpeedFactor = CultMath.lerp(
                     (float) horse.movementEfficiency,
@@ -785,7 +792,7 @@ public class VelocityTransformer {
                     1.0F);
 
             final double scale = 22.2222F * f * horse.movementSpeedAttribute * blockSpeedFactor;
-            Vec3 dashVec = new Vec3(-f2, 0.0, f3)
+            Vec3 dashVec = new Vec3(f2, 0.0, f3)
                     .multiply(1.0, 0.0, 1.0)
                     .normalize()
                     .multiply(scale, scale, scale)
@@ -835,9 +842,9 @@ public class VelocityTransformer {
                     for (int shitMath = 0; shitMath < 2; shitMath++) {
                         float f2 = simulationContext.getXRot() * ((float) Math.PI / 180F);
                         Vec3 jumpBonus = new Vec3(
-                                -simulationContext.getTrig().sin(f2) * 0.2f,
+                                -simulationContext.getTrig().clientSin(f2) * 0.2D,
                                 0.0,
-                                simulationContext.getTrig().cos(f2) * 0.2f);
+                                simulationContext.getTrig().clientCos(f2) * 0.2D);
                         // ensure to not change the original vector
                         outputs.add(modified.add(jumpBonus, SPRINT_JUMP_REASON));
                         // By doing this twice, we brute-force FastMath

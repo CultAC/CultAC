@@ -707,8 +707,8 @@ public class SuperDebug extends CultProcessor implements PostPredictionListener 
     private Vec3 inputVectorForSpeed(SimulationContext context, Vec3 riddenInput, float speed) {
         Vec3 scaled = riddenInput.scale(speed);
         float yawRadians = context.getXRot() * ((float) Math.PI / 180F);
-        float sin = player.trigHandler.sin(yawRadians);
-        float cos = player.trigHandler.cos(yawRadians);
+        float sin = player.trigHandler.clientSin(yawRadians);
+        float cos = player.trigHandler.clientCos(yawRadians);
         return new Vec3(scaled.x * cos - scaled.z * sin, scaled.y, scaled.z * cos + scaled.x * sin);
     }
 

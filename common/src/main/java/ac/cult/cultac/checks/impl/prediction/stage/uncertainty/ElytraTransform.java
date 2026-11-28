@@ -175,7 +175,10 @@ public class ElytraTransform implements UncertaintyHandler {
 
         // Handle accelerating the player when they are looking down
         if (yRotRadians < 0.0F && horizontalLookLength > 0.0D) {
-            double d5 = velocityHorizLength * (double) (-player.trigHandler.sin(yRotRadians)) * 0.04D;
+            float sinPitch = player.isBedrockMovement()
+                    ? player.trigHandler.sin(yRotRadians)
+                    : player.trigHandler.clientSin(yRotRadians);
+            double d5 = velocityHorizLength * (double) (-sinPitch) * 0.04D;
             vector = vector.add(new Vec3(
                     -lookVector.getX() * d5 / horizontalLookLength,
                     d5 * 3.2D,

@@ -19,7 +19,7 @@ public class PacketEntityHappyGhast extends PacketEntityTrackXRot {
         return rootYaw + CultMath.wrapDegrees(controllerYaw - rootYaw) * 0.08F;
     }
 
-    public Vec3 getRiddenInput(Vec3 rawInputState, boolean jumping, float controllerPitch) {
+    public Vec3 getRiddenInput(CultPlayer player, Vec3 rawInputState, boolean jumping, float controllerPitch) {
         Vec3 controllerInput = getExactControllerModifiedInput(rawInputState);
         float xxa = (float) controllerInput.x;
         float zza = (float) controllerInput.z;
@@ -28,8 +28,8 @@ public class PacketEntityHappyGhast extends PacketEntityTrackXRot {
 
         if (zza != 0.0F) {
             float pitchRadians = controllerPitch * ((float) Math.PI / 180F);
-            vertical = -CultMath.sin(pitchRadians);
-            forward = CultMath.cos(pitchRadians);
+            vertical = -player.trigHandler.clientSin(pitchRadians);
+            forward = player.trigHandler.clientCos(pitchRadians);
             if (zza < 0.0F) {
                 vertical *= -0.5F;
                 forward *= -0.5F;
