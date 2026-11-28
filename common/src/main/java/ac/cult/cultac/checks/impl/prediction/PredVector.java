@@ -168,6 +168,13 @@ public class PredVector extends Vec3 implements DebugText.Recordable {
         return null;
     }
 
+    /** The vector this lineage started from: the carried velocity its uncertainties built on. */
+    public PredVector carriedStart() {
+        PredVector current = this;
+        while (current.lastVector != null) current = current.lastVector;
+        return current;
+    }
+
     /** The latest step with {@code reason} in this lineage, null when none. */
     public PredVector latestWithReason(String reason) {
         for (PredVector current = this; current != null && current.lastVector != null; current = current.lastVector) {

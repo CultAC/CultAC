@@ -5,6 +5,7 @@ import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -14,6 +15,7 @@ import ac.cult.cultac.utils.data.ClientSprintState;
 import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -124,6 +126,8 @@ public final class SneakEdgeBackoff {
      * multiplier the client allows moves to the accepted position is not a state the client can be in, so it counts
      * for neither. From an {@code exactStart}, neither does a zero-flag reality that starts from a tick skip: the
      * client's CLIENT_TICK_END proves LocalPlayer#tick ran every tick, so its start is the committed deltaMovement.
+     * Besides the result's own, one other carry is kept: the best by candidate order from the result's own carried
+     * start, else from any start, so the carried states stay bounded.
      */
     static Carry addDeltaMovements(PredictionResult result, Vec3 accepted, Set<Vec3> out, boolean exactStart) {
         // Every reality of a result belongs to the result's player.
@@ -132,13 +136,33 @@ public final class SneakEdgeBackoff {
         int[] counts = new int[5];
         int own = addDeltaMovement(result, accepted, out);
         counts[own == NOT_REPRODUCED ? UNKNOWN : own]++;
+        PredVector initial = result.getInitialStartingVel();
+        Vec3 start = initial == null ? null : initial.carriedStart();
+        Set<Vec3> carry = new HashSet<>(2);
+        PredictionResult ownStart = null;
+        Vec3 ownStartCarry = null;
+        PredictionResult best = null;
+        Vec3 bestCarry = null;
         List<PredictionResult> realities = result.getRealities();
         for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
             PredictionResult reality = realities.get(i);
             if (reality == result || reality.getFlagSeverity() != 0.0) continue;
             if (exactStart && reality.getInitialStartingVel().isTickSkip()) continue;
-            counts[addDeltaMovement(reality, accepted, out)]++;
+            carry.clear();
+            counts[addDeltaMovement(reality, accepted, carry)]++;
+            if (carry.isEmpty() || out.containsAll(carry)) continue;
+            if (start != null && start.equals(reality.getInitialStartingVel().carriedStart())) {
+                if (JavaMovementEngine.INSTANCE.isBetterCandidate(reality, ownStart)) {
+                    ownStart = reality;
+                    ownStartCarry = carry.iterator().next();
+                }
+            } else if (JavaMovementEngine.INSTANCE.isBetterCandidate(reality, best)) {
+                best = reality;
+                bestCarry = carry.iterator().next();
+            }
         }
+        if (ownStartCarry != null) out.add(ownStartCarry);
+        else if (bestCarry != null) out.add(bestCarry);
         boolean others = counts[WHOLE] > 0 || counts[UNKNOWN] > 0;
         if (counts[CARRIED] > 0 || counts[CARRIED_OR_WHOLE] > 0) {
             return others || counts[CARRIED_OR_WHOLE] > 0 ? Carry.PARTIAL : Carry.EVERY;
