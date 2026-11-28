@@ -29,6 +29,7 @@ import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.codec.entity.EntityPositionSyncCodec;
 import ac.cult.cultac.protocol.codec.entity.MoveEntityCodec;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundDamageEvent;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityEvent;
@@ -451,7 +452,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
 
     private void tickEntityInterpolationAtClientTickEnd() {
         player.compensatedEntities.onClientTick();
-        boolean tickingReliably = player.isTickingReliablyFor(3);
+        boolean tickingReliably = receivedClientTickEnd() || player.isTickingReliablyFor(3);
         PacketEntity velocityVehicle = player.compensatedEntities.vehicles.getVelocityMovementVehicle();
         java.util.function.Consumer<PacketEntity> tick = entity -> {
             if (entity instanceof PacketEntityHorse horse && !player.isBedrockMovement()) {
@@ -465,6 +466,13 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         } else {
             player.compensatedEntities.forEachTrackedEntity(tick);
         }
+    }
+
+    /** Minecraft#tick sends ServerboundClientTickEndPacket after every ClientLevel#tickEntities. */
+    private boolean receivedClientTickEnd() {
+        return !player.isBedrockMovement()
+                && player.checkManager.isDispatchingTickEnd()
+                && player.user.getCultConnection().runtime().supports(ServerboundPackets.CLIENT_TICK_END);
     }
 
     /** Whether the entity took its interpolation step here. */
