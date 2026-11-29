@@ -1281,7 +1281,12 @@ public class CultPlayer implements GrimUser {
     }
 
     public void refreshPlayerPose() {
-        pose = determineCurrentPoseLikeVanilla();
+        refreshPlayerPose(determineCurrentPoseLikeVanilla());
+    }
+
+    /** Installs a pose the client already holds without recomputing Player#updatePlayerPose. */
+    public void refreshPlayerPose(Pose chosenPose) {
+        pose = chosenPose;
         dimensionScale = getScale();
 
         if (isInBed) {
