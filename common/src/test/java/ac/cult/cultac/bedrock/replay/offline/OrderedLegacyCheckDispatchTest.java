@@ -18,7 +18,6 @@ import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsE;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderB;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderH;
-import ac.cult.cultac.checks.impl.packetorder.PacketOrderO;
 import ac.cult.cultac.checks.impl.post.PostCheck;
 import ac.cult.cultac.checks.impl.sprint.SprintB;
 import ac.cult.cultac.checks.impl.sprint.SprintE;
@@ -70,8 +69,6 @@ public final class OrderedLegacyCheckDispatchTest {
                     .scanner();
             assertTrue(records.hasReceiveHandlerDeclaration(MultiActionsE.class));
             assertTrue(records.hasReceiveHandlerDeclaration(PacketOrderB.class));
-            // PacketOrderO flags any packet between movement and tick end, so it observes the whole stream.
-            assertFalse(records.hasReceiveHandlerDeclaration(PacketOrderO.class));
         } finally {
             OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
         }
@@ -128,26 +125,6 @@ public final class OrderedLegacyCheckDispatchTest {
             player.checkManager.dispatchEarlyReceive(
                     receiveEvent(player, new ServerboundMovePlayer(0, 0, 0, 0, 0, true, false, false, false)));
             assertFalse(booleanField(check, "sentAttack"));
-        } finally {
-            OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
-        }
-    }
-
-    @Test
-    public void packetOrderOTracksMovementUntilTickEnd() throws Exception {
-        CultPlayer player = offlineJavaPlayer();
-        player.setDisabled(true);
-        try {
-            PacketOrderO check = player.checkManager.getListener(PacketOrderO.class);
-            ServerboundMovePlayer movement = new ServerboundMovePlayer(0, 0, 0, 0, 0, true, false, false, false);
-            player.checkManager.dispatchNonAsyncReceive(receiveEvent(player, movement));
-            assertTrue(booleanField(check, "flying"));
-
-            player.checkManager.dispatchNonAsyncReceive(receiveEvent(player, new ServerboundKeepAlive(21L)));
-            assertTrue(booleanField(check, "flying"));
-
-            player.checkManager.dispatchNonAsyncReceive(RecordReceiveTestEvents.tickEnd(player));
-            assertFalse(booleanField(check, "flying"));
         } finally {
             OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
         }

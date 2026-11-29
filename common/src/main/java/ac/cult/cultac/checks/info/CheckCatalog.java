@@ -147,7 +147,6 @@ import ac.cult.cultac.checks.impl.packetorder.PacketOrderK;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderL;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderM;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderN;
-import ac.cult.cultac.checks.impl.packetorder.PacketOrderO;
 import ac.cult.cultac.checks.impl.ping.PingA;
 import ac.cult.cultac.checks.impl.ping.TransactionOrder;
 import ac.cult.cultac.checks.impl.post.PostCheck;
@@ -406,7 +405,6 @@ public final class CheckCatalog {
             check(PacketOrderL.class, PACKETS),
             check(PacketOrderM.class, PACKETS),
             check(PacketOrderN.class, PACKETS),
-            check(PacketOrderO.class, PACKETS),
             check(PingA.class, PACKETS),
             check(PostCheck.INFO, PACKETS),
             check(SkinBlinker.class, PACKETS),

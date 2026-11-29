@@ -404,7 +404,6 @@ public class CheckManager {
                 new PacketOrderK(player),
                 new PacketOrderL(player),
                 new PacketOrderM(player),
-                new PacketOrderO(player),
                 new SelfInteract(player),
                 new MultiActionsA(player),
                 new MultiActionsB(player),
@@ -620,8 +619,6 @@ public class CheckManager {
         registerEarlyReceive(registrations, packetChecks.get(MultiBreak.class));
         registerEarlyReceive(registrations, packetChecks.get(NoSwingBreak.class));
 
-        var packetOrder = packetChecks.getInstance(PacketOrderO.class);
-        registerNonAsyncReceive(packetOrder, packetOrder::onNonAsyncPacket);
         registerDecodedReceive(packetChecks.get(MultiActionsS.class));
         registerCameraDetach(packetChecks.get(BadPacketsJ.class));
         registerDecodedReceive(packetChecks.get(PacketOrderProcessor.class));
