@@ -991,6 +991,7 @@ public class CompensatedEntities {
         if (PacketEntityHurtingProjectile.isHurtingProjectile(entityType)) {
             return new PacketEntityHurtingProjectile(player, entityID, entityType, position, data);
         }
+        if (entityType == EntityTypeIds.SHULKER_BULLET) return new PacketEntityShulkerBullet(player, entityID, position);
         if (entityType == EntityTypeIds.FALLING_BLOCK) {
             return new PacketEntityFallingBlock(player, entityID, position);
         }

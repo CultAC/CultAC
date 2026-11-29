@@ -50,6 +50,7 @@ public final class EntityTypeIds {
     public static final int RAVAGER = id("ravager");
     public static final int SALMON = id("salmon");
     public static final int SHULKER = id("shulker");
+    public static final int SHULKER_BULLET = id("shulker_bullet");
     public static final int SILVERFISH = id("silverfish");
     public static final int SKELETON = id("skeleton");
     public static final int SKELETON_HORSE = id("skeleton_horse");

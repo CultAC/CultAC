@@ -411,6 +411,67 @@ class EntityInteractionVisibilityTest {
         }
     }
 
+    @ParameterizedTest
+    @MethodSource("clients")
+    void aShulkerBulletMovesAlongItsDeltaMovementEachClientTick(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            // A shulker's bullet, 70 and -92 nearer the origin. Two client ticks after its last server position, 3.88
+            // from the eye, it is 2.98 away, inside the 3-block interaction range.
+            setup.spawn(
+                    42,
+                    "minecraft:shulker_bullet",
+                    new Vec3d(6.84148167780026, 66.37319998528957, 2.93993505667456),
+                    Vec3d.ZERO);
+            setup.sync(42, new Vec3d(6.37244946544493, 66.24321946089833, 2.825419350101));
+            setup.motion(42, new Vec3d(-.4690227675028994, -.1299517792834035, -.11450894219617902));
+            for (int tick = 0; tick < 3; tick++) setup.clientTick();
+            setup.sync(42, new Vec3d(4.96533203125, 65.853271484375, 2.48193359375));
+            for (int tick = 0; tick < 3; tick++) setup.clientTick();
+            setup.sync(42, new Vec3d(3.558349609375, 65.46337890625, 2.138427734375));
+            setup.place(.08387304225465, 64, -.03149350039108);
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            for (int tick = 0; tick < 2; tick++) setup.clientTick();
+            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            var bullet = setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition;
+            assertEquals(3.558349609375 - 2 * .4690227675028994, bullet.x, 1.0E-9);
+            assertEquals(65.46337890625 - 2 * .1299517792834035, bullet.y, 1.0E-9);
+            assertEquals(2.138427734375 - 2 * .11450894219617902, bullet.z, 1.0E-9);
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void aShulkerBulletMovingAwayLeavesRangeWhileItsServerPositionIsInRange(ProtocolVersion version)
+            throws Exception {
+        try (var setup = new Setup(version)) {
+            // 2.34 from the eye at its server position, 3.34 after two client ticks.
+            setup.spawn(42, "minecraft:shulker_bullet", new Vec3d(.5, 65.5, 1), new Vec3d(0, 0, .5));
+            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            for (int tick = 0; tick < 2; tick++) setup.clientTick();
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+        }
+    }
+
+    @Test
+    void clientsBefore1_21_11And26_1ClientsKeepAShulkerBulletAtItsServerPosition() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.spawn(42, "minecraft:shulker_bullet", new Vec3d(.5, 65.5, 1), new Vec3d(0, 0, .5));
+            var bullet = setup.player.compensatedEntities.getEntity(42);
+            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_1_21_5);
+            for (int tick = 0; tick < 2; tick++) setup.clientTick();
+            assertEquals(1, bullet.clientPhysicalPosition.z, 1.0E-9);
+            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_1_21_11);
+            for (int tick = 0; tick < 2; tick++) setup.clientTick();
+            assertEquals(2, bullet.clientPhysicalPosition.z, 1.0E-9);
+            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_26_1);
+            for (int tick = 0; tick < 2; tick++) setup.clientTick();
+            assertEquals(2, bullet.clientPhysicalPosition.z, 1.0E-9);
+            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_26_2);
+            for (int tick = 0; tick < 2; tick++) setup.clientTick();
+            assertEquals(3, bullet.clientPhysicalPosition.z, 1.0E-9);
+        }
+    }
+
     @Test
     void clientsBefore1_21_2KeepAProjectileAtItsServerPosition() throws Exception {
         try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
