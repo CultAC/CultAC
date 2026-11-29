@@ -15,17 +15,23 @@ import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.nmsutil.BlockBreakSpeed;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import org.jetbrains.annotations.Nullable;
 
 /** Reject client actions without admitting their writes to the simulation world. Owner-thread only. */
 public final class BlockActionReconciler {
+    /** The sequence of a correction no client action carries, which writes no acknowledgement. */
+    private static final int NO_SEQUENCE = Integer.MIN_VALUE;
+
     private final CultPlayer player;
     private final ArrayDeque<Correction> pending = new ArrayDeque<>();
     private int lastForwarded = -1;
     private int lastConfirmedServerAck = -1;
     private @Nullable BlockPos serverDestroyPos;
+    private final Set<Integer> rejectedInteractionSlots = new LinkedHashSet<>();
+    private int interactionCorrectionTick = -1;
 
     public BlockActionReconciler(CultPlayer player) {
         this.player = player;
@@ -71,6 +77,30 @@ public final class BlockActionReconciler {
                 .inventory()
                 .keySet()
                 .forEach(slot -> correction.slots.add(BlockSimulatorInventory.storageSlot(slot)));
+        enqueue(correction);
+    }
+
+    /**
+     * An entity interaction withheld from the server: the player storage slots the client can have changed get the
+     * server's values once the server has handled every action forwarded before it. ServerPlayer#tick broadcasts menu
+     * changes once a tick, and these corrections are written at most once a tick; later ones wait for the tick's end.
+     */
+    public void rejectInteract(Collection<Integer> storageSlots) {
+        if (player.isBedrockMovement() || player.isObserveOnly() || storageSlots.isEmpty()) return;
+        rejectedInteractionSlots.addAll(storageSlots);
+        if (interactionCorrectionTick != player.getTick()) correctRejectedInteractions();
+    }
+
+    /** The server tick ended. */
+    public void tickEnded() {
+        if (!rejectedInteractionSlots.isEmpty()) correctRejectedInteractions();
+    }
+
+    private void correctRejectedInteractions() {
+        interactionCorrectionTick = player.getTick();
+        Correction correction = correction(NO_SEQUENCE);
+        correction.slots.addAll(rejectedInteractionSlots);
+        rejectedInteractionSlots.clear();
         enqueue(correction);
     }
 
@@ -169,11 +199,13 @@ public final class BlockActionReconciler {
             slots.add(new InventoryPackets.Slot(
                     0, inventory.serverStateId(), menuSlot, inventory.serverSlotForCorrection(slot)));
         }
-        BlockPredictionAckSender.sendCorrections(player, correction.sequence, true, updates, slots);
+        BlockPredictionAckSender.sendCorrections(
+                player, correction.sequence, correction.sequence != NO_SEQUENCE, updates, slots);
     }
 
     public void reset() {
         pending.clear();
+        rejectedInteractionSlots.clear();
         lastForwarded = -1;
         lastConfirmedServerAck = -1;
         serverDestroyPos = null;

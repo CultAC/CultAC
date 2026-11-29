@@ -96,6 +96,7 @@ class ObserveOnlyCallSiteTest {
             "rejectPlace",
             "rejectDig",
             "rejectEarly",
+            "rejectInteract",
             "sendServerStates",
             "resyncFromServerView",
             "inject",
