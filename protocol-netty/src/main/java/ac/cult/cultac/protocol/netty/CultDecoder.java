@@ -168,7 +168,8 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             boolean tickInput = hold.takeTickInputMark();
             if (!forwards) {
                 hold.notForwarded();
-                if (endsHold(readType)) hold.settle(true);
+                // A use whose rejected tick end no check judged does not reach the server
+                if (endsHold(readType)) hold.settle(readType != ServerboundPackets.CLIENT_TICK_END);
                 if (releasesTickInput(readType)) hold.releaseTickInput(this);
                 hold.drain(this);
                 return;
