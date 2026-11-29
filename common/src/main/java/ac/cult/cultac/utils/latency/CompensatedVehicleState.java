@@ -5,6 +5,7 @@ import ac.cult.cultac.bedrock.prediction.integration.BedrockVehiclePredictionSta
 import ac.cult.cultac.bedrock.prediction.state.BedrockHorseProperties;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
@@ -61,6 +62,8 @@ public final class CompensatedVehicleState implements Debuggable {
 
     @Nullable
     private Vec3 saddleHandOverPhysicalEnd;
+
+    private float saddleHandOverBoatYaw = Float.NaN;
 
     @Nullable
     public Integer serverPlayerVehicle;
@@ -345,10 +348,12 @@ public final class CompensatedVehicleState implements Debuggable {
             return;
         }
 
-        Vec3 physical = isSaddleHandOverTravelFor(vehicle) ? saddleHandOverPhysicalEnd : to;
+        boolean handOver = isSaddleHandOverTravelFor(vehicle);
+        Vec3 physical = handOver ? saddleHandOverPhysicalEnd : to;
+        float yaw = handOver && !Float.isNaN(saddleHandOverBoatYaw) ? saddleHandOverBoatYaw : physicalYaw;
         vehicle.moveLocallyControlledRoot(
                 GetBoundingBox.getPacketEntityBoundingBox(player, physical.x, physical.y, physical.z, vehicle),
-                physicalYaw,
+                yaw,
                 physicalPitch);
         vehicle.onGround = onGround;
     }
@@ -471,11 +476,14 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     /**
-     * The yaw the root travels at: its tickRidden turns it to the controller's yaw before LivingEntity#travel, while a
-     * move sent during the hand-over carries the interpolation target's rotation.
+     * The yaw the root travels at: a living root's tickRidden turns it to the controller's yaw before
+     * LivingEntity#travel, while a move sent during the hand-over carries the interpolation target's rotation. A boat
+     * has no tickRidden.
      */
     public float saddleHandOverTravelYaw(@Nullable PacketEntity vehicle, float reportedYaw) {
-        return isSaddleHandOverActiveFor(vehicle) && hasActiveServerPath(vehicle) ? player.xRot : reportedYaw;
+        return isSaddleHandOverActiveFor(vehicle) && !isAiStepBoat(vehicle) && hasActiveServerPath(vehicle)
+                ? player.xRot
+                : reportedYaw;
     }
 
     /** The pitch a living root's tickRidden turns it to before travel: getRiddenRotation's half of the rider's. */
@@ -516,6 +524,16 @@ public final class CompensatedVehicleState implements Debuggable {
         saddleHandOverTravelClientTick = player.packetStateData.acceptedClientTick;
         saddleHandOverTravel = new Vec3(travel.x, travel.y, travel.z);
         saddleHandOverPhysicalEnd = start.add(saddleHandOverTravel);
+        saddleHandOverBoatYaw =
+                isAiStepBoat(vehicle) ? BoatTransform.predictedBoatYaw(player, result) : Float.NaN;
+    }
+
+    /**
+     * A 1.21.11 to 26.2 boat: AbstractBoat#tick steps its InterpolationHandler before floatBoat, and controlBoat turns
+     * the interpolated yaw by deltaRotation while the move reports the target's.
+     */
+    private static boolean isAiStepBoat(PacketEntity vehicle) {
+        return vehicle.isBoat() && vehicle.usesAiStepInterpolationHandler();
     }
 
     private boolean isSaddleHandOverTravelFor(PacketEntity vehicle) {
@@ -1052,7 +1070,7 @@ public final class CompensatedVehicleState implements Debuggable {
         return vehicle.newPacketLocation != null && vehicle.newPacketLocation.hasActiveInterpolationTarget();
     }
 
-    /** Whether the root still follows a server path that its living entity's handler keeps stepping under a rider. */
+    /** Whether the root still follows a server path that its handler keeps stepping under a rider. */
     private boolean hasActiveServerPath(PacketEntity vehicle) {
         return hasActiveInterpolationTarget(vehicle)
                 && (vehicle.newPacketLocation.usesSteppedInterpolation()

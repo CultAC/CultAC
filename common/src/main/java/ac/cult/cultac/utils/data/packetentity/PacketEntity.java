@@ -77,7 +77,8 @@ public class PacketEntity {
     private final boolean living;
     // AntiStutter and Interpolation Fix give a living entity LinearInterpolationHandler when it is created.
     private boolean linearInterpolationHandler;
-    // 1.21.11 to 26.2 run a living entity's InterpolationHandler from LivingEntity#aiStep, before its travel.
+    // 1.21.11 to 26.2 run a living entity's InterpolationHandler from LivingEntity#aiStep, before its travel, and a
+    // boat's from AbstractBoat#tick, before floatBoat, also while its rider controls it.
     private boolean aiStepInterpolationHandler;
     private final boolean boat;
     private final boolean minecart;
@@ -193,8 +194,7 @@ public class PacketEntity {
                 && !cultPlayer.isBedrockMovement()
                 && cultPlayer.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
                 && cultPlayer.interpolationOptIn.linearForNewEntities();
-        this.aiStepInterpolationHandler = living
-                && type != EntityTypeIds.SHULKER
+        this.aiStepInterpolationHandler = (living && type != EntityTypeIds.SHULKER || boat)
                 && !cultPlayer.isBedrockMovement()
                 && cultPlayer.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
                 && cultPlayer.getClientVersion().isOlderThan(ClientVersion.V_26_3);
@@ -223,6 +223,11 @@ public class PacketEntity {
     /** Whether this living entity interpolates with LinearInterpolationHandler instead of the stepped handler. */
     public boolean usesLinearInterpolationHandler() {
         return linearInterpolationHandler;
+    }
+
+    /** Whether this entity's 1.21.11 to 26.2 InterpolationHandler steps it before its own travel. */
+    public boolean usesAiStepInterpolationHandler() {
+        return aiStepInterpolationHandler;
     }
 
     /**
@@ -1145,8 +1150,9 @@ public class PacketEntity {
     }
 
     /**
-     * Whether a 1.21.11 to 26.2 living entity still lerps to its target from a known step:
-     * InterpolationHandler#interpolate moves it one step from its position before LivingEntity#travel.
+     * Whether a 1.21.11 to 26.2 living entity or boat still lerps to its target from a known step:
+     * InterpolationHandler#interpolate moves it one step from its position before LivingEntity#travel, or before
+     * AbstractBoat#tick floats and moves it.
      */
     public boolean hasActiveAiStepInterpolation() {
         return aiStepInterpolationHandler
@@ -1396,13 +1402,15 @@ public class PacketEntity {
 
     private float exactYawAfterClientTick() {
         return exactRotationAfterClientTick()
-                ? newPacketLocation.getExactYawAfterClientTickFromPhysical(clientPhysicalYaw)
+                ? newPacketLocation.getExactYawAfterClientTickFromPhysical(
+                        clientPhysicalYaw, aiStepInterpolationHandler)
                 : clientPhysicalYaw;
     }
 
     private float exactPitchAfterClientTick() {
         return exactRotationAfterClientTick()
-                ? newPacketLocation.getExactPitchAfterClientTickFromPhysical(clientPhysicalPitch)
+                ? newPacketLocation.getExactPitchAfterClientTickFromPhysical(
+                        clientPhysicalPitch, aiStepInterpolationHandler)
                 : clientPhysicalPitch;
     }
 

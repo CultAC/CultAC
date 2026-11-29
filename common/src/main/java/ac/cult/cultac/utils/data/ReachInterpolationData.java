@@ -1112,7 +1112,10 @@ public class ReachInterpolationData {
         targetPitch += physicalPitch - currentPitch;
     }
 
-    public float getExactYawAfterClientTickFromPhysical(float physicalYaw) {
+    /**
+     * {@code lerpsInDouble} for a 1.21.11 to 26.2 InterpolationHandler, whose interpolate lerps the rotation in double.
+     */
+    public float getExactYawAfterClientTickFromPhysical(float physicalYaw, boolean lerpsInDouble) {
         if (interpolationQueue != null) return nextSteppedYaw();
         int remainingSteps = getInterpolationSteps() - interpolationStepsLowBound;
         if (remainingSteps <= 0) {
@@ -1120,12 +1123,12 @@ public class ReachInterpolationData {
         }
 
         // LinearInterpolationHandler#doInterpolate lerps the yaw in double.
-        if (followsInterpolationHandler() && !usesSteppedInterpolation())
+        if (lerpsInDouble || (followsInterpolationHandler() && !usesSteppedInterpolation()))
             return (float) CultMath.rotLerp(1.0 / remainingSteps, physicalYaw, targetYaw);
         return CultMath.rotLerp(1.0F / remainingSteps, physicalYaw, targetYaw);
     }
 
-    public float getExactPitchAfterClientTickFromPhysical(float physicalPitch) {
+    public float getExactPitchAfterClientTickFromPhysical(float physicalPitch, boolean lerpsInDouble) {
         if (interpolationQueue != null) return nextSteppedPitch();
         int remainingSteps = getInterpolationSteps() - interpolationStepsLowBound;
         if (remainingSteps <= 0) {
@@ -1133,7 +1136,7 @@ public class ReachInterpolationData {
         }
 
         // LinearInterpolationHandler#doInterpolate lerps the pitch in double.
-        if (followsInterpolationHandler())
+        if (lerpsInDouble || followsInterpolationHandler())
             return (float) CultMath.lerp(1.0 / remainingSteps, physicalPitch, targetPitch);
         return lerp(physicalPitch, targetPitch, 1.0F / remainingSteps);
     }
