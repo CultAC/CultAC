@@ -136,7 +136,7 @@ public final class CloudCapture implements PlayerObserver {
     private static final List<Class<? extends ReachCheck>> REACH_CHECKS =
             List.of(PlayerReach.class, EntityReach.class, BedrockPlayerReach.class, BedrockEntityReach.class);
     /** The checks whose flags carry their verbose; none of their verbose holds text a player wrote. */
-    static final Set<String> VERBOSE_CHECKS = Set.of("BadPacketsH", "PacketOrderO", "Timer");
+    static final Set<String> VERBOSE_CHECKS = Set.of("BadPacketsH", "Timer");
 
     private static volatile SegmentBinder binder = SegmentBinder.NONE;
     private static volatile Uplinks uplinks = Uplinks.NONE;

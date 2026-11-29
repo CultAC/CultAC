@@ -505,9 +505,6 @@ checks:
   PacketOrderN:
     summary: "Mixed block placing with item use in an impossible way"
     details: "A cheat client placing blocks or using items for the player does this."
-  PacketOrderO:
-    summary: "Sent actions in a way Minecraft can't"
-    details: "This is a sign of a cheat client acting on its own."
   PingA:
     summary: "Held back answers to the server's connection checks"
     details: "The server keeps checking the connection, and the player's game answers each check. PingSpoof and fake-lag cheats hold the answers back on purpose to make their connection look worse than it is."
