@@ -57,6 +57,15 @@ public class PacketEntitySelf extends PacketEntity {
         isDead = old.isDead;
     }
 
+    /**
+     * A respawn or a server switch's LOGIN replaces the Java player, but Geyser keeps its session player: the Bedrock
+     * actor keeps its runtime ID and the attributes last written to it until wire updates replace them.
+     */
+    public void keepBedrockActorFrom(PacketEntitySelf old) {
+        bedrockRuntimeId = old.bedrockRuntimeId;
+        bedrockAttributes = old.bedrockAttributes;
+    }
+
     // Player#blockInteractionRange and #entityInteractionRange read these attributes. Only server
     // attribute packets change them: ServerPlayer#updatePlayerAttributes owns the creative modifiers.
     public final ClientAttributeInstance blockInteractionRange = new ClientAttributeInstance(4.5D, 0.0D, 64.0D);
