@@ -21,7 +21,7 @@ public final class SectionSnapshot {
     private static final int COPIES = -1;
 
     private final short nonEmpty, fluids;
-    /** The fluid count when the wire (26.1+) or a pooled section with these contents supplied it; -1 otherwise. */
+    /** The wire's fluid count (26.1+), else the fluid count of a pooled section's equal contents; -1 when neither. */
     private final int knownFluids;
 
     private final PalettedSection blocks, biomes;
@@ -125,7 +125,7 @@ public final class SectionSnapshot {
         return nonEmpty;
     }
 
-    /** The wire's fluid count (26.1+), else a pooled section's with the same contents; -1 when neither is known. */
+    /** The wire's fluid count (26.1+), else the fluid count of a pooled section's equal contents; -1 when neither. */
     public int knownFluidCount() {
         return knownFluids;
     }

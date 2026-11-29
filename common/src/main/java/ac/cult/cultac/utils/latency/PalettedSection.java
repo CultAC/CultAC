@@ -146,12 +146,15 @@ public final class PalettedSection {
                 .states();
     }
 
-    /** A block container read; {@code pooledFluidCount} is that of the pooled section it shares storage with, or -1. */
+    /**
+     * A block container read; {@code pooledFluidCount} is the fluid count of the contents of the pooled section it shares
+     * storage with, on a wire before 26.1, or -1.
+     */
     public record PooledRead(PalettedSection states, int pooledFluidCount) {}
 
     /**
      * As {@link #readBlocks(ByteBuf, ProtocolVersion, int, IntUnaryOperator, int, SectionPool)}, also giving a matched
-     * pooled section's fluid count, which wires before 26.1 do not carry.
+     * pooled section's fluid count by its contents, which wires before 26.1 do not carry.
      */
     private static PooledRead readBlocksPooled(
             ByteBuf input,
@@ -187,7 +190,13 @@ public final class PalettedSection {
             boolean canonical) {
         boolean lengthPrefixed = !version.atLeast(ProtocolVersion.V1_21_5);
         if (pool != null) {
-            var shared = pool.sharedBlocks(input, lengthPrefixed, registrySize, mapper, targetRegistrySize);
+            var shared = pool.sharedBlocks(
+                    input,
+                    lengthPrefixed,
+                    registrySize,
+                    mapper,
+                    targetRegistrySize,
+                    !version.atLeast(ProtocolVersion.V26_1));
             if (shared != null) return shared;
         }
         long fingerprint = SectionStore.fingerprint(input, lengthPrefixed);
