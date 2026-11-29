@@ -396,6 +396,8 @@ public final class ClientComponentRegistries {
             var projected = actionTags(source, client, ProtocolVersion.V26_3);
             var received = new HashMap<String, Set<String>>();
             projected.blocks().forEach((key, members) -> received.put("block:" + key, Set.copyOf(members)));
+            if (!client.atLeast(ProtocolVersion.V26_1) && tags.containsKey("minecraft:block"))
+                received.putAll(LegacySupportTags.of(actionTags(source, client, client).blocks(), client));
             projected.items().forEach((key, members) -> received.put("item:" + key, Set.copyOf(members)));
             projected.fluids().forEach((key, members) -> received.put("fluid:" + key, Set.copyOf(members)));
             projected.entities().forEach((key, members) -> received.put("entity_type:" + key, Set.copyOf(members)));
