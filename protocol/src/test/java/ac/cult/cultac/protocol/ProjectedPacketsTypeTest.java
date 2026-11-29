@@ -41,11 +41,10 @@ class ProjectedPacketsTypeTest {
             ProtocolRuntime observed, ProtocolRuntime model, ConnectionPhase phase, PacketDirection direction, int id) {
         try {
             var bound = observed.binding(phase, direction, id);
-            PacketType<?> type = bound != null
-                    ? bound.type()
-                    : model.typeForKey(direction.name().toLowerCase(Locale.ROOT) + "."
-                            + observed.data().packets(phase, direction).name(id).replace("minecraft:", ""));
-            return describe(type);
+            if (bound != null) return describe(bound.type());
+            PacketType<?> type = model.typeForKey(direction.name().toLowerCase(Locale.ROOT) + "."
+                    + observed.data().packets(phase, direction).name(id).replace("minecraft:", ""));
+            return describe(type != null && type.phases().contains(phase) ? type : null);
         } catch (RuntimeException failure) {
             return "!" + failure.getClass().getName() + ": " + failure.getMessage();
         }

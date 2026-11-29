@@ -70,8 +70,10 @@ public final class ProjectedPackets implements AutoCloseable {
     }
 
     private PacketType<?> modelType(ConnectionPhase phase, PacketDirection direction, int id) {
-        return model.typeForKey(direction.name().toLowerCase(Locale.ROOT) + "."
+        var type = model.typeForKey(direction.name().toLowerCase(Locale.ROOT) + "."
                 + observed.data().packets(phase, direction).name(id).replace("minecraft:", ""));
+        // A wire name shared across phases, such as show_dialog, is a separate packet in each phase.
+        return type != null && type.phases().contains(phase) ? type : null;
     }
 
     /** Borrows the physical frame; no generated frames or mirrored observations exist. */
