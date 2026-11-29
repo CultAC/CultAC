@@ -2,6 +2,7 @@ package ac.cult.cultac.events.packets.listeners;
 
 import ac.cult.blocksim.data.FluidTags;
 import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsQ;
 import ac.cult.cultac.checks.impl.elytra.ElytraA;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.CultPacketHandler;
@@ -11,13 +12,16 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.RidingJumpCharge;
 import ac.cult.cultac.utils.data.SprintingState;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.inventory.ClientGlider;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.RiptideUtil;
+import org.jetbrains.annotations.Nullable;
 
 public class PacketEntityAction {
 
@@ -75,8 +79,17 @@ public class PacketEntityAction {
                 PacketEntityHorse horse = player.compensatedEntities.vehicles.getClientVisibleHorseRoot();
                 // Camel#onPlayerJump also needs no dash cooldown and the ground, as Camel#tick's move and cooldown
                 // tail leave them before this release. The client tick end judges them after both have run.
+                int data = packet.data();
+                if (horse != null && !(horse instanceof PacketEntityCamel)) {
+                    Integer charged = chargedReleaseData(event, player, packet);
+                    if (charged != null && charged == RidingJumpCharge.NO_RELEASE) break;
+                    if (charged != null) data = charged;
+                }
                 if (horse != null && horse.hasSaddle) {
-                    double jumpScale = packet.data() >= 90 ? 1.0F : 0.4F + 0.4F * packet.data() / 90.0F;
+                    // AbstractHorse#onPlayerJump clamps a negative amount to 0, and only a non-negative one allows
+                    // stand sliding and calls standIfPossible().
+                    int jumpAmount = Math.max(data, 0);
+                    double jumpScale = jumpAmount >= 90 ? 1.0F : 0.4F + 0.4F * jumpAmount / 90.0F;
                     // MCP-Reborn ClientLevel#tickNonPassenger ticks the root
                     // horse before tickPassenger runs LocalPlayer#rideTick.
                     // LocalPlayer#aiStep calls onPlayerJump(...) during that
@@ -87,16 +100,43 @@ public class PacketEntityAction {
                     // sets AbstractHorse#allowStandSliding and calls
                     // standIfPossible() for that next tick.
                     horse.nextHorseJump = jumpScale;
-                    horse.nextAllowStandSliding = true;
-                    // Before 1.21.5, Entity#isEffectiveAi is !level().isClientSide, so the client horse never stands.
-                    if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_5)) {
-                        horse.armClientRidingJumpStand();
+                    if (data >= 0) {
+                        horse.nextAllowStandSliding = true;
+                        // Before 1.21.5, Entity#isEffectiveAi is !level().isClientSide, so the client horse never
+                        // stands.
+                        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_5)) {
+                            horse.armClientRidingJumpStand();
+                        }
                     }
                 }
                 break;
             default:
                 break;
         }
+    }
+
+    /**
+     * The START_RIDING_JUMP data LocalPlayer#aiStep's charge lets this release send, when it differs from the packet's;
+     * NO_RELEASE when no release can be sent now, null when the server receives the packet's data: it is that charge,
+     * the charge is not known, or the packet is left unmodified.
+     */
+    @Nullable
+    private static Integer chargedReleaseData(
+            PacketReceiveEvent<ServerboundPlayerCommand> event, CultPlayer player, ServerboundPlayerCommand packet) {
+        if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21_2)) return null;
+        Integer charged =
+                player.ridingJumpCharge.releaseData(player.compensatedEntities.vehicles.ridingJumpable());
+        if (charged == null || charged == packet.data()) return null;
+        if (!player.checkManager.getCheck(BadPacketsQ.class).onReleaseBeyondCharge(packet.data(), charged)) {
+            return null;
+        }
+        if (charged == RidingJumpCharge.NO_RELEASE) {
+            event.setCancelled(true);
+            player.onPacketCancel();
+        } else {
+            event.replace(new ServerboundPlayerCommand(packet.entityId(), packet.action(), charged));
+        }
+        return charged;
     }
 
     static boolean lavaPreventsGlideActivation(CultPlayer player) {

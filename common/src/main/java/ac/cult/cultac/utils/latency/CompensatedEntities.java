@@ -887,7 +887,8 @@ public class CompensatedEntities {
         player.z = seat.z;
         player.packetStateData.clientSidePosition = seat;
         player.boundingBox = GetBoundingBox.getCollisionBoxForPlayer(player, seat.x, seat.y, seat.z);
-        player.onGround = false;
+        // A tick that sends no movement keeps LocalPlayer#lastOnGround, which a ridden tick never writes.
+        player.onGround = player.packetStateData.lastSendPositionOnGround;
         player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.FALSE);
     }
 

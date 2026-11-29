@@ -208,7 +208,10 @@ class ObserveOnlyCallSiteTest {
             events/packets/listeners/CheckManagerListener.java#processMovePlayerReceive(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) replace x2
             events/packets/listeners/CheckManagerListener.java#processMovePlayerReceive(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) setCancelled x3
             events/packets/listeners/CheckManagerListener.java#processMoveVehicleReceive(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle) setCancelled x5
+            events/packets/listeners/CheckManagerListener.java#receiveJavaMoveVehicle(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,Vec3) replace
             events/packets/listeners/CheckManagerListener.java#withholdDroppedAction(PacketReceiveEvent,CultPlayer) setCancelled
+            events/packets/listeners/PacketEntityAction.java#chargedReleaseData(PacketReceiveEvent,CultPlayer,ServerboundPlayerCommand) replace
+            events/packets/listeners/PacketEntityAction.java#chargedReleaseData(PacketReceiveEvent,CultPlayer,ServerboundPlayerCommand) setCancelled
             events/packets/listeners/PacketServerTeleport.java#onAcceptTeleportation(PacketReceiveEvent,CultPlayer,ServerboundAcceptTeleportation) setCancelled
             manager/player/PluginChannelManager.java#handle(String,byte[],PacketReceiveEvent) setCancelled
             utils/latency/CompensatedInventory.java#onContainerClick(PacketReceiveEvent,CultPlayer,InventoryClick) setCancelled x2

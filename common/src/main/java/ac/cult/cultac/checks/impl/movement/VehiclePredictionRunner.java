@@ -10,6 +10,7 @@ import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
 import ac.cult.cultac.checks.type.VehicleListener;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.update.VehiclePositionUpdate;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -48,11 +49,19 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             vehicleVelocitySettledTransaction = settled;
         });
     }
+    private float correctedYaw = Float.NaN;
 
     /** The onGround a disproven claim of the last processed packet is replaced with, once; null if none. */
     public Boolean takeCorrectedOnGround() {
         Boolean corrected = correctedOnGround;
         correctedOnGround = null;
+        return corrected;
+    }
+
+    /** The yaw the root's tick gave it for the last processed packet when that packet claimed another, once. */
+    public float takeCorrectedYaw() {
+        float corrected = correctedYaw;
+        correctedYaw = Float.NaN;
         return corrected;
     }
 
@@ -126,6 +135,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         PredictionResult previous = player.checkManager.getSimulationProcessor().getLastPrediction();
         PredictionResult carried = zeroVerticalCarry;
         zeroVerticalCarry = null;
+        correctedYaw = Float.NaN;
         // We previously didn't do vehicle setbacks because vehicle netcode sucks
         // But the only solution is to fix mojang's bugs, as otherwise bypasses and falses will occur
         PredictionResult result = player.checkManager.getSimulationProcessor().onVehiclePositionUpdate(vehicleUpdate);
@@ -236,7 +246,15 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             // deltaRotation on the root entity. A packet accepted from
             // LocalPlayer#tick proves that AbstractBoat#tick completed, so carry
             // those exact post-tick fields into the next vehicle prediction.
-            BoatTransform.commitAcceptedBoatTickState(player, result);
+            // ServerboundMoveVehiclePacket#fromEntity reports the yaw AbstractBoat#controlBoat left, unless it
+            // reports an interpolation target's rotation.
+            boolean reportsOwnYaw = !reportsInterpolationRotation(riding);
+            float claimed = reportsOwnYaw ? vehicleUpdate.getXRot() : Float.NaN;
+            float yaw = reportsOwnYaw && riding.clientPhysicalYawCurrent
+                    ? BoatTransform.acceptedBoatYaw(player, result, claimed)
+                    : Float.NaN;
+            if (!Float.isNaN(yaw) && Float.compare(yaw, claimed) != 0) correctedYaw = yaw;
+            BoatTransform.commitAcceptedBoatTickState(player, result, Float.isNaN(yaw) ? claimed : yaw);
         } else if (riding instanceof PacketEntityHappyGhast) {
             Vec3 velocity =
                     uniqueVelocity(player.checkManager.getSimulationProcessor().getValidPlayerStartingVels());
@@ -377,6 +395,15 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             return moves.minY >= 0.0D ? DesyncStatus.FALSE : DesyncStatus.UNKNOWN;
         }
         return moves.minY < 0.0D ? DesyncStatus.UNKNOWN : collision;
+    }
+
+    /** From 1.21.5 MoveVehicle reports the handler's target rotation while an active path remains. */
+    private boolean reportsInterpolationRotation(PacketEntity vehicle) {
+        return !player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_5)
+                && player.packetStateData.isVehicleMovementFromClientTick()
+                && vehicle.newPacketLocation != null
+                && vehicle.newPacketLocation.hasActiveInterpolationTarget();
     }
 
     private Vec3 uniqueVelocity(Set<Vec3> velocities) {

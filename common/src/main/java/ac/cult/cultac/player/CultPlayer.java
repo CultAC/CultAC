@@ -56,6 +56,7 @@ import ac.cult.cultac.utils.data.ClientSprintState;
 import ac.cult.cultac.utils.data.ClientSwimState;
 import ac.cult.cultac.utils.data.LocalPortalProcess;
 import ac.cult.cultac.utils.data.PacketStateData;
+import ac.cult.cultac.utils.data.RidingJumpCharge;
 import ac.cult.cultac.utils.data.ServerSwingEcho;
 import ac.cult.cultac.utils.data.VehicleData;
 import ac.cult.cultac.utils.data.packetentity.HorseMountLook;
@@ -355,6 +356,7 @@ public class CultPlayer implements GrimUser {
 
     public long lastRotated;
     public final @NotNull VehicleData vehicleData = new VehicleData();
+    public final RidingJumpCharge ridingJumpCharge = new RidingJumpCharge();
     public boolean serverOpenedInventoryThisTick;
     // Whether this tick's movement intersected a nether portal block (see MultiActionsD)
     public boolean intersectedWithNetherPortal;
@@ -448,9 +450,11 @@ public class CultPlayer implements GrimUser {
         packetStateData.lastSentTickPitch = 0;
         packetStateData.lastSendPositionYaw = 0;
         packetStateData.lastSendPositionPitch = 0;
+        packetStateData.lastSendPositionOnGround = false;
         headArcFrom = Float.NaN;
         unclampedHeadYaw = Float.NaN;
         boatYawBeforeTurn = Float.NaN;
+        ridingJumpCharge.forget();
     }
 
     /**

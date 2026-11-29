@@ -1707,7 +1707,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         // A resync teleport, accepted before the proof, already set the position.
         if (resync != DismountResync.TELEPORT && seat != null) player.compensatedEntities.commitDismountSeat(seat);
         if (hadRideTick) {
-            player.onGround = false;
+            // A tick that sends no movement keeps LocalPlayer#lastOnGround, which a ridden tick never writes.
+            player.onGround = player.packetStateData.lastSendPositionOnGround;
             simulation.setLastOnGround(DesyncStatus.FALSE);
         }
         // Leaving the vehicle reseeds from the velocity the player held; the resync's zero motion follows it.

@@ -10,6 +10,7 @@ import ac.cult.cultac.checks.impl.movement.SetbackBlocker;
 import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
 import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.checks.type.LegacyPacketEventSemantics;
 import ac.cult.cultac.events.packets.blockplace.PlaceHandler;
@@ -302,6 +303,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             state.playerLoadedIntoLevel = true;
             onAiStepStarted(player);
             if (packet.hasPosition()) state.lastSentTickPosition = position;
+            if (!passengerRotation) state.lastSendPositionOnGround = packet.onGround();
             if (!laterMovementThisClientTick) state.sentPositionCache.onTickMovement(packet.hasPosition(), position);
             if (packet.hasRotation()) {
                 state.lastSentTickYaw = packet.yaw();
@@ -633,6 +635,18 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (teleport.isTeleport()) {
             event.setAnswersTeleport(true);
             state.teleportedThisClientTick = true;
+            Vec3 forwarded = teleport.getForwardedPosition();
+            if (forwarded != null && (forwarded.x != newPos.x || forwarded.y != newPos.y || forwarded.z != newPos.z)) {
+                // The engine and the server take the queued target, never the client's coordinates near it.
+                packet = new ServerboundMoveVehicle(
+                        new Vec3d(forwarded.x, forwarded.y, forwarded.z),
+                        packet.yaw(),
+                        packet.pitch(),
+                        packet.onGround(),
+                        packet.hasOnGround());
+                event.replace(packet);
+                newPos = forwarded;
+            }
         }
         state.markVehicleMove(tickMove);
         if (fromClientTick) {
@@ -694,9 +708,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 } finally {
                     setbacks.releaseSafePosition();
                 }
-                Boolean correctedOnGround = player.checkManager
-                        .getListener(VehiclePredictionRunner.class)
-                        .takeCorrectedOnGround();
+                VehiclePredictionRunner runner = player.checkManager.getListener(VehiclePredictionRunner.class);
+                Boolean correctedOnGround = runner.takeCorrectedOnGround();
+                float correctedYaw = runner.takeCorrectedYaw();
                 if (setbackBlocksVehicleMovement(player)) {
                     event.setCancelled(true);
                     player.lastX = lastX;
@@ -706,6 +720,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     player.y = y;
                     player.z = z;
                     return;
+                }
+                if (!Float.isNaN(correctedYaw)) {
+                    // The boat's yaw is the one AbstractBoat#controlBoat turned it to, which the next tick turns on.
+                    yaw = correctedYaw;
+                    packet = correctYawClaim(event, player, packet, yaw);
                 }
                 boolean onGround = correctedOnGround != null
                         ? correctedOnGround
@@ -800,6 +819,20 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 packetRoot.onGround = onGround;
             }
         }
+    }
+
+    /** Forwards {@code packet} with the yaw the engine holds for the root when the claim differs; the packet sent on. */
+    private static ServerboundMoveVehicle correctYawClaim(
+            PacketReceiveEvent<ServerboundMoveVehicle> event,
+            CultPlayer player,
+            ServerboundMoveVehicle packet,
+            float yaw) {
+        if (Float.compare(packet.yaw(), yaw) == 0
+                || !player.checkManager.getCheck(VehicleOffset.class).shouldModifyPackets()) return packet;
+        ServerboundMoveVehicle corrected = new ServerboundMoveVehicle(
+                packet.position(), yaw, packet.pitch(), packet.onGround(), packet.hasOnGround());
+        event.replace(corrected);
+        return corrected;
     }
 
     /** Forwards {@code packet} with the onGround the engine holds for the root when the claim differs. */
@@ -1061,6 +1094,12 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (aiStep) {
             player.localPortalProcess.onAiStep(
                     player.intersectedWithNetherPortal && player.gamemode != GameMode.SPECTATOR && !player.inVehicle());
+        }
+        if (aiStep && !event.isSynthetic() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
+            player.ridingJumpCharge.onClientTick(
+                    player.compensatedEntities.vehicles.ridingJumpable(), player.boatData.nextVehicleJump);
+        } else {
+            player.ridingJumpCharge.forget();
         }
         player.sprintState.onClientTickEnd();
         // A synthetic tick end is a timeout, not a client tick that runs LocalPlayer#sendPosition.
