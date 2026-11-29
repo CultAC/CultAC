@@ -40,6 +40,49 @@ class ConfigPatcherTest {
         assertEquals("kept", patched.get("other"));
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void aReplacedListKeepsTheCommentsAfterIt() throws Exception {
+        String yaml = """
+                group:
+                    checks:
+                      - "Simulation"
+                      - "NoFall"
+                    # Threshold:Interval Command
+                    #
+                    commands:
+                      - "1:1 [log]"
+                """;
+        String patched =
+                replaceList(yaml, List.of("group", "checks"), List.of("Simulation", "NoFall", "Phase"));
+        assertTrue(patched.contains("    # Threshold:Interval Command\n    #\n    commands:"), patched);
+        Map<String, Object> group = (Map<String, Object>)
+                new Yaml().<Map<String, Object>>load(patched).get("group");
+        assertEquals(List.of("Simulation", "NoFall", "Phase"), group.get("checks"));
+        assertEquals(List.of("1:1 [log]"), group.get("commands"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aListAtItsKeysIndentIsReplaced() throws Exception {
+        String yaml = "group:\n  checks:\n  - Simulation\n  - NoFall\n  commands:\n  - \"1:1 [log]\"\n";
+        String patched = replaceList(yaml, List.of("group", "checks"), List.of("Simulation", "Phase"));
+        Map<String, Object> group = (Map<String, Object>)
+                new Yaml().<Map<String, Object>>load(patched).get("group");
+        assertEquals(List.of("Simulation", "Phase"), group.get("checks"));
+        assertEquals(List.of("1:1 [log]"), group.get("commands"));
+    }
+
+    private String replaceList(String yaml, List<String> path, List<String> value) throws Exception {
+        Path file = directory.resolve("punishments.yml");
+        Files.writeString(file, yaml);
+        ConfigPatcher patcher = new ConfigPatcher(file.toFile());
+        patcher.applyChange(new ConfigPatcher.PendingChange(patcher.getNodePosition(path), value));
+        patcher.save();
+        // The patcher writes the platform's line separator.
+        return Files.readString(file).replace("\r\n", "\n");
+    }
+
     private Map<String, Object> insert(String yaml, String path, Object value) throws Exception {
         Path file = directory.resolve("config.yml");
         Files.writeString(file, yaml);
