@@ -970,10 +970,17 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         breakPassengerRotationPair(event, player);
         try {
             player.checkManager.dispatchPrePredictionReceive(event);
+            boolean restart = player.usesModernJavaItemUse()
+                    && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                    && player.clientItemUse.restartsBeforeCompletion();
+            SimItemStack restartStack = restart ? player.getInventory().getHandItem(packet.hand()) : null;
             PlaceHandler.handleQueuedUseItem(player, packet);
             player.lastBlockPlaceUseItem = System.currentTimeMillis();
             player.checkManager.dispatchReceiveHandlers(event);
-            if (reachesServer(event, player)) player.blockActionReconciler.forwarded(packet.sequence());
+            if (reachesServer(event, player)) {
+                player.blockActionReconciler.forwarded(packet.sequence());
+                if (restart) player.clientItemUse.restarted(packet.hand(), restartStack, packet.sequence());
+            }
         } finally {
             endPacket(player);
         }

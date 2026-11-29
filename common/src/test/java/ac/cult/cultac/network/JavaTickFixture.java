@@ -68,6 +68,7 @@ import org.mockito.Mockito;
 /** A 26.3 survival client over a stone floor at {@link #FLOOR_Y}, fed packets through the receive listeners. */
 final class JavaTickFixture implements AutoCloseable {
     static final int FLOOR_Y = 64;
+    static final double RESTING_Y = (0.0 - 0.08) * (double) 0.98F;
 
     final RecordConsumerServices services;
     final RecordReceiveFixture fixture;

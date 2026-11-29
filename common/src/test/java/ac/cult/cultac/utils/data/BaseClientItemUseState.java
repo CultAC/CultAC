@@ -79,6 +79,8 @@ final class BaseClientItemUseState {
     private Snapshot prepared = Snapshot.NONE;
     private final Map<SimItemStack, Integer> possiblyChanged = new IdentityHashMap<>();
     private boolean possiblyFull;
+    private final List<?> restarts = new ArrayList<>();
+    private final int completionsInFlight = 0;
     private List<SimItemStack> ended = List.of();
     private int endedFrom;
     private boolean endedPending;
