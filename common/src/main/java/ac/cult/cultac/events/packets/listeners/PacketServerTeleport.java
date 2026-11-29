@@ -181,6 +181,8 @@ public class PacketServerTeleport {
         Integer serverVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
         if (vehicle == null || serverVehicle == null || serverVehicle != vehicle.getEntityId() || event.isCancelled())
             return;
+        // Observing sends no correction of its own, so the server's answer goes to the client as it is.
+        if (player.isObserveOnly()) return;
         event.setCancelled(true);
         int vehicleId = vehicle.getEntityId();
         Vec3 position = new Vec3(
