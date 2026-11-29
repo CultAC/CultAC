@@ -213,6 +213,20 @@ final class BedrockMovementInputFactory {
                     mobJumpComponent,
                     actorMovementTick);
         }
+
+        /** The tick with its riptide spin rebounding off {@code hits} mobs. */
+        public Input withSpinHits(int hits) {
+            if (movementContext().spinHits() == hits) return this;
+            return new Input(
+                    authFrame,
+                    previousState,
+                    tickInput,
+                    inputIntent,
+                    worldSnapshot.withMovementContext(movementContext().withSpinHits(hits)),
+                    maxUpStep,
+                    mobJumpComponent,
+                    actorMovementTick);
+        }
     }
 
     private BedrockCollisionOverrideCatalog geometryCatalog() {

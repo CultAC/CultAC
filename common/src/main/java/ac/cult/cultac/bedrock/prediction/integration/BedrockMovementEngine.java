@@ -52,6 +52,7 @@ import java.util.Set;
 import org.cloudburstmc.protocol.bedrock.data.PlayerAuthInputData;
 
 public final class BedrockMovementEngine implements MovementEngine {
+    private static final int SPIN_REBOUND_VARIANTS = 8;
     public static final BedrockMovementEngine INSTANCE = new BedrockMovementEngine();
     public static final List<UncertaintyHandler> UNCERTAINTY_HANDLERS =
             List.of(new PistonShulkerPush(), new CollisionModifier(false), new StepTransform());
@@ -120,58 +121,89 @@ public final class BedrockMovementEngine implements MovementEngine {
         for (PredVector vector : input) {
             for (Entry previousEntry : BedrockStartingVelocityProfiles.previousEntriesForJavaStartingVelocity(
                     context, bedrockInput, vector)) {
-                BedrockMovementState boundingBoxState =
-                        player.bedrockState == null || previousEntry.state().isVehicle()
-                                ? previousEntry.state()
-                                : player.bedrockState.applyConfirmedBoundingBoxSize(
-                                        previousEntry.state(), bedrockInput.inputFrame());
-                Input selectedInput =
-                        bedrockInput.withPreviousState(boundingBoxState, previousEntry.mobJumpComponent());
-                BedrockSimulation.Input simulationInput = new BedrockSimulation.Input(
-                        selectedInput.previousState(),
-                        selectedInput.inputFrame(),
-                        selectedInput.inputIntent(),
-                        selectedInput.worldSnapshot(),
-                        true,
-                        selectedInput.maxUpStep(),
-                        selectedInput.mobJumpComponent(),
-                        selectedInput.actorMovementTick(),
-                        context.isBedrockTeleportTick(),
-                        BedrockControlInput.control(selectedInput.authFrame(), selectedInput.previousState()),
-                        !selectedInput.previousState().isVehicle()
-                                && player.bedrockState.movementEffects.glideBoost(
-                                        selectedInput.authFrame(), selectedInput.actorMovementTick()));
-                simulationInput = player.bedrockState.movementCorrections.prepareInput(simulationInput);
-                selectedInput = selectedInput.withPreviousState(
-                        simulationInput.previousState(), simulationInput.mobJumpComponent());
-                for (Candidate movementCandidate : BedrockForwardTick.simulate(simulationInput)) {
-                    BedrockMovementResult movementResult = movementCandidate.movementResult();
-                    addCandidate(
-                            output,
-                            selectedInput,
-                            simulationInput,
-                            movementCandidate,
-                            vector,
-                            movementResult,
-                            candidateDelta(movementResult));
-                    if (!movementResult.steppedUp()) {
-                        Vec3d previous = movementResult.previousState().physicalFeetPosition();
-                        addCandidate(
-                                output,
-                                selectedInput,
-                                simulationInput,
-                                movementCandidate,
-                                vector,
-                                movementResult,
-                                BedrockVectorAdapter.toJava(
-                                        movementResult.predictedPosition().subtract(previous)));
-                    }
-                }
+                addEntryCandidates(output, player, context, bedrockInput, previousEntry, vector);
+                addSpinRebounds(output, player, context, bedrockInput, previousEntry, vector);
             }
         }
         return output.isEmpty()
                 ? BedrockStartingVelocityProfiles.profileStateVelocities(input)
                 : new ArrayList<>(output.values());
+    }
+
+    private static void addEntryCandidates(
+            LinkedHashMap<CandidateKey, PredVector> output,
+            CultPlayer player,
+            SimulationContext context,
+            Input bedrockInput,
+            Entry previousEntry,
+            PredVector vector) {
+        BedrockMovementState boundingBoxState = player.bedrockState == null || previousEntry.state().isVehicle()
+                ? previousEntry.state()
+                : player.bedrockState.applyConfirmedBoundingBoxSize(previousEntry.state(), bedrockInput.inputFrame());
+        // A tick that does not move the actor does not run its spin either.
+        if (!bedrockInput.actorMovementTick()) bedrockInput = bedrockInput.withSpinHits(0);
+        Input selectedInput = bedrockInput.withPreviousState(boundingBoxState, previousEntry.mobJumpComponent());
+        BedrockSimulation.Input simulationInput = new BedrockSimulation.Input(
+                selectedInput.previousState(),
+                selectedInput.inputFrame(),
+                selectedInput.inputIntent(),
+                selectedInput.worldSnapshot(),
+                true,
+                selectedInput.maxUpStep(),
+                selectedInput.mobJumpComponent(),
+                selectedInput.actorMovementTick(),
+                context.isBedrockTeleportTick(),
+                BedrockControlInput.control(selectedInput.authFrame(), selectedInput.previousState()),
+                !selectedInput.previousState().isVehicle()
+                        && player.bedrockState.movementEffects.glideBoost(
+                                selectedInput.authFrame(), selectedInput.actorMovementTick()));
+        simulationInput = player.bedrockState.movementCorrections.prepareInput(simulationInput);
+        selectedInput =
+                selectedInput.withPreviousState(simulationInput.previousState(), simulationInput.mobJumpComponent());
+        for (Candidate movementCandidate : BedrockForwardTick.simulate(simulationInput)) {
+            BedrockMovementResult movementResult = movementCandidate.movementResult();
+            addCandidate(
+                    output,
+                    selectedInput,
+                    simulationInput,
+                    movementCandidate,
+                    vector,
+                    movementResult,
+                    candidateDelta(movementResult));
+            if (!movementResult.steppedUp()) {
+                Vec3d previous = movementResult.previousState().physicalFeetPosition();
+                addCandidate(
+                        output,
+                        selectedInput,
+                        simulationInput,
+                        movementCandidate,
+                        vector,
+                        movementResult,
+                        BedrockVectorAdapter.toJava(movementResult.predictedPosition().subtract(previous)));
+            }
+        }
+    }
+
+    /**
+     * A spin that ends on this tick may have met more mobs than Cult's boxes prove: the tick is also its move off each
+     * count up to every mob that may stand within its reach. A count past {@link #SPIN_REBOUND_VARIANTS} more leaves
+     * no velocity a move could tell from the last one tried.
+     */
+    private static void addSpinRebounds(
+            LinkedHashMap<CandidateKey, PredVector> output,
+            CultPlayer player,
+            SimulationContext context,
+            Input bedrockInput,
+            Entry previousEntry,
+            PredVector vector) {
+        var contact = bedrockInput.movementContext().entityContactState().spinContact();
+        if (contact.possible() == contact.hits()
+                || !bedrockInput.actorMovementTick()
+                || !bedrockInput.inputIntent().riptide().stopSpinAttack()) return;
+        int most = Math.min(contact.possible(), contact.hits() + SPIN_REBOUND_VARIANTS);
+        for (int hits = contact.hits() + 1; hits <= most; hits++) {
+            addEntryCandidates(output, player, context, bedrockInput.withSpinHits(hits), previousEntry, vector);
+        }
     }
 
     private static void addCandidate(
