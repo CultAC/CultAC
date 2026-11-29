@@ -16,7 +16,7 @@ public final class UpdateMobEffectCodec implements PacketCodec<ClientboundUpdate
     @Override
     public ClientboundUpdateMobEffect read(ByteBuf input, ProtocolContext context) {
         int entityId = Wire.readVarInt(input);
-        String effect = context.data().registry("minecraft:mob_effect").name(Wire.readVarInt(input));
+        String effect = MobEffectIds.name(Wire.readVarInt(input), context);
         // Since 1.20.5, amplifier is a VarInt and there is no factor-data NBT tail.
         int amplifier = Wire.readVarInt(input);
         Wire.readVarInt(input); // Duration is not consumed; validate the complete packet.
