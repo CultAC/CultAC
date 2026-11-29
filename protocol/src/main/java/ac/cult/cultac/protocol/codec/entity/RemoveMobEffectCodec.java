@@ -16,7 +16,6 @@ public final class RemoveMobEffectCodec implements PacketCodec<ClientboundRemove
     @Override
     public ClientboundRemoveMobEffect read(ByteBuf input, ProtocolContext context) {
         return new ClientboundRemoveMobEffect(
-                Wire.readVarInt(input),
-                context.data().registry("minecraft:mob_effect").name(Wire.readVarInt(input)));
+                Wire.readVarInt(input), MobEffectIds.name(Wire.readVarInt(input), context));
     }
 }

@@ -2290,6 +2290,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     }
 
     private static MovementEffect toMovementEffect(String effect) {
+        if (effect == null) return null;
         return switch (effect) {
             case "minecraft:blindness" -> MovementEffect.BLINDNESS;
             case "minecraft:conduit_power" -> MovementEffect.CONDUIT_POWER;
