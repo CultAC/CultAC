@@ -1196,6 +1196,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.commitSprintOutcomes(result);
             this.player.minPlayerAttackSlow = 0;
             this.player.maxPlayerAttackSlow = 0;
+            this.player.attackSlowsAfterTravel = 0;
+            this.player.travelPredictedThisClientTick = true;
             if (this.player.isFlying) {
                 this.lastFlying.reset();
             }
@@ -1536,6 +1538,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             // LocalPlayer#aiStep crouches the next tick from this tick's shift, whether or not it sends a position.
             this.lastSneaking = this.player.isSneaking;
             this.player.checkManager.getListener(JavaAutoJump.class).onExemptNoPositionTick(result);
+            // An exempt tick completes no prediction, yet the client's tick still passes.
+            this.player.lastInstanceManager.tick();
+            if (this.player.isFlying) this.lastFlying.reset();
         }
         if (flyingThroughTravel) {
             this.stopFlyingAfterTravel();

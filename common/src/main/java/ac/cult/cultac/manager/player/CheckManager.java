@@ -744,8 +744,6 @@ public class CheckManager {
                 PacketOrderL.class,
                 PacketOrderM.class,
                 BadPacketsX.class,
-                SprintD.class,
-                SprintE.class,
                 MultiInteractA.class,
                 MultiInteractB.class,
                 ElytraB.class,

@@ -367,6 +367,10 @@ public class CultPlayer implements GrimUser {
 
     public int minPlayerAttackSlow = 0;
     public int maxPlayerAttackSlow = 0;
+    // Certain dampings from attacks after this tick's travel, which the next travel carries.
+    public int attackSlowsAfterTravel = 0;
+    // A prediction committed since the last tick end packet, accepted or not.
+    public boolean travelPredictedThisClientTick = false;
     public @MonotonicNonNull GameMode gamemode;
     /** The mode of the last packet the server sent, which the client only adopts once it acknowledges that packet. */
     public @MonotonicNonNull GameMode serverGamemode;

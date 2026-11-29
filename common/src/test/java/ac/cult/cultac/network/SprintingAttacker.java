@@ -8,7 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.cultac.checks.impl.combat.KeepSprint;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerAttack;
+import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveEntities;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSwing;
@@ -18,6 +23,7 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.SwingKind;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Optional;
@@ -108,6 +114,27 @@ final class SprintingAttacker implements AutoCloseable {
     void swing() {
         var packet = new ServerboundSwing(Hand.MAIN_HAND, SwingKind.PUNCH);
         attacks.onSwing(f.event(ServerboundPackets.SWING, packet), f.player, packet);
+    }
+
+    /** Spawns {@code type} as {@code id} beside the attacker; the client holds it once it answers the trailing ping. */
+    void spawn(int id, String type) {
+        var add = new ClientboundAddEntity(id, type, new Vec3d(at.x, at.y, at.z + 1.5), 0, 0, 0);
+        var event = new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ADD_ENTITY, add, false);
+        f.player.packetEntityReplication.onAddEntity(event, f.player, add);
+        event.tasksAfter().forEach(Runnable::run);
+    }
+
+    void remove(int id) {
+        var remove = new ClientboundRemoveEntities(List.of(id));
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.REMOVE_ENTITIES, remove, false);
+        f.player.packetEntityReplication.onRemoveEntities(event, f.player, remove);
+        event.tasksAfter().forEach(Runnable::run);
+    }
+
+    /** The client answers every ping sent so far. */
+    void pong() {
+        f.pongThrough(f.player.lastTransactionSent.get());
     }
 
     double keepSprint() {

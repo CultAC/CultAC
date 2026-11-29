@@ -11,6 +11,7 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
+import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.RidingJumpCharge;
 import ac.cult.cultac.utils.data.SprintingState;
@@ -48,7 +49,10 @@ public class PacketEntityAction {
                 // onGround, so a glide start after a release on the ground follows a spin.
                 boolean released = RiptideUtil.releasedOnTheGround(player);
                 if (released) player.packetStateData.riptideReleaseCertain = true;
-                if (grounded && !released || lavaPreventsGlideActivation(player)) {
+                if (grounded && !released
+                        || lavaPreventsGlideActivation(player)
+                        || RiptideUtil.glideStartsInWater(player)
+                        || provenStateForbidsGlide(player)) {
                     rejectGlideStart(event, player);
                     break;
                 }
@@ -148,6 +152,15 @@ public class PacketEntityAction {
             if (ClientFluidQueries.depth(player, box, FluidTags.LAVA) <= 0.0D) return false;
         }
         return true;
+    }
+
+    /**
+     * LivingEntity#canGlide: an effect or a vehicle applies at the ping that trails its packet, which the client answers
+     * before its next tick, so the applied state is the client's.
+     */
+    private static boolean provenStateForbidsGlide(CultPlayer player) {
+        return player.compensatedEntities.hasPotionEffect(MovementEffect.LEVITATION)
+                || player.inVehicle();
     }
 
     /** Whether this call left a correction pending that the resent flags precede. */

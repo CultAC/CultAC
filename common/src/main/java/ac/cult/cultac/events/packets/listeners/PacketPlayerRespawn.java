@@ -150,6 +150,7 @@ public class PacketPlayerRespawn {
         // Geyser's JavaLoginTranslator keeps the session player for a server switch and resends only its movement
         // speed (SessionPlayerEntity#resetAttributes). The first LOGIN precedes the actor's creation.
         if (player.isBedrockMovement()) freshSelf.keepBedrockActorFrom(player.compensatedEntities.playerEntity);
+        player.compensatedEntities.loginsSent++;
         player.compensatedEntities.playerEntity = freshSelf;
         // ClientPacketListener#handleLogin clears clientLoaded until ServerboundPlayerLoadedPacket.
         player.packetStateData.playerLoadedIntoLevel = false;
