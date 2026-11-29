@@ -250,7 +250,9 @@ public class CultPlayer implements GrimUser {
      * The last poll before the first ping or during a protocol switch. A client attached in configuration
      * gets no ping until play traffic starts one, so the timeout runs from no earlier than this.
      */
-    private long pingsHeldAt = playerClockAtLeast;
+    private volatile long pingsHeldAt = playerClockAtLeast;
+    /** When the last Java movement or client tick end arrived, System#nanoTime; 0 before the first. */
+    public volatile long lastClientTickArrivedAt;
 
     public int powderSnowFrozenTicks = 0;
     public double x;
@@ -1874,6 +1876,16 @@ public class CultPlayer implements GrimUser {
 
     public long getClockBehindInMs() {
         return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - playerClockAtLeast);
+    }
+
+    /** Since when a Java client owes its oldest unanswered ping, as {@link #pollData} times it; 0 while it owes none. */
+    public synchronized long oldestPendingPingSince() {
+        if (isBedrockMovement() || protocolSwitchPending()) return 0;
+        if (transactionsSent == null) {
+            return writtenPings.isEmpty() ? 0 : Math.max(writtenPings.headSentAt(), pingsHeldAt);
+        }
+        SentTransaction oldest = transactionsSent.peek();
+        return oldest == null ? 0 : Math.max(oldest.sentAt(), pingsHeldAt);
     }
 
     public SetbackTeleportUtil getSetbackTeleportUtil() {

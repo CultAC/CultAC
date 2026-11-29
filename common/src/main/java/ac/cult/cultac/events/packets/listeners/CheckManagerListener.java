@@ -241,6 +241,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
 
     private static void receiveJavaMovePlayer(
             PacketReceiveEvent<ServerboundMovePlayer> event, CultPlayer player, ServerboundMovePlayer packet) {
+        player.lastClientTickArrivedAt = System.nanoTime();
         PacketStateData state = player.packetStateData;
         SetbackTeleportUtil setbacks = player.getSetbackTeleportUtil();
         // Through 26.2 the intercepted wire carries an ID acknowledgement followed by PosRot; 26.3 carries the
@@ -999,7 +1000,10 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         player.blockActionReconciler.clientTickEnded();
         player.horseMountLook.clear();
         player.interpolationOptIn.clientTickEnded();
-        if (!event.isSynthetic()) player.clientTickEndTimeout.onTickEnd(System.nanoTime());
+        if (!event.isSynthetic()) {
+            player.clientTickEndTimeout.onTickEnd(System.nanoTime());
+            player.lastClientTickArrivedAt = System.nanoTime();
+        }
         breakPassengerRotationPair(event, player);
         PacketStateData state = player.packetStateData;
         try {

@@ -13,6 +13,7 @@ import ac.cult.cultac.checks.impl.breaking.AirLiquidBreak;
 import ac.cult.cultac.checks.impl.breaking.FastBreak;
 import ac.cult.cultac.checks.impl.combat.FairReach;
 import ac.cult.cultac.checks.impl.elytra.ElytraC;
+import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.events.packets.PacketChangeGameState;
 import ac.cult.cultac.events.packets.RegistryGenerationAlerts;
@@ -117,6 +118,8 @@ public class PacketPlayerRespawn {
             // before new self metadata can start another use; receipt resets only client state.
             // reset() preserves accumulated debt.
             if (newJavaLocalPlayer) player.itemUseBurst.reset();
+            // A Java login places a new LocalPlayer, whose ticks start with it.
+            if (!player.isBedrockMovement()) player.checkManager.getListener(DumbTimer.class).resetTimerWindow();
         });
 
         var spawnInfo = packet.spawnInfo();

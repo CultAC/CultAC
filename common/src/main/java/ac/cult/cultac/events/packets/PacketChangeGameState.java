@@ -29,6 +29,7 @@ public class PacketChangeGameState extends CultProcessor implements CheckListene
             case 3 -> GameMode.SPECTATOR;
             default -> GameMode.SURVIVAL;
         };
+        GameMode sentBefore = player.serverGamemode;
         player.serverGamemode = next;
         PlayerObserver observer = player.observer;
         if (observer != null) observer.gameModeSent(next);
@@ -39,6 +40,9 @@ public class PacketChangeGameState extends CultProcessor implements CheckListene
 
         player.sendTransaction();
         int preceding = player.lastTransactionSent.get();
+        // Leaving spectator revokes unsimulated movement at this ping.
+        if (sentBefore == GameMode.SPECTATOR && next != GameMode.SPECTATOR)
+            PacketPlayerAbilities.limitRevocation(player, preceding);
         player.latencyUtils.addRealTimeTaskNow(() -> {
             GameMode previous = player.gamemode;
             player.gamemode = next;
