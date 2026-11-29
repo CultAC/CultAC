@@ -1909,9 +1909,13 @@ public class Collisions {
 
     public static boolean doesBlockSuffocate(CultPlayer player, int x, int y, int z) {
         int state = player.compensatedWorld.getBlockStateIdAt(x, y, z);
-        // BlockBehaviour's predicate uses generated state/full-shape facts. The
-        // shulker predicate sees no block entity in CompensatedWorld, as before.
-        return DataTables.defaults().registry().facts(state).has(StateFacts.SUFFOCATING);
+        // BlockBehaviour's predicate uses generated state/full-shape facts.
+        if (!DataTables.defaults().registry().facts(state).has(StateFacts.SUFFOCATING)) return false;
+        if (!ClientBlockProperties.isShulkerBox(state)) return true;
+        // ShulkerBoxBlock suffocates only while its ShulkerBoxBlockEntity#isClosed.
+        var shulker = player.compensatedWorld.getClientBlockEntityData(new BlockPos(x, y, z));
+        var status = shulker == null ? null : shulker.data().get("animation_status");
+        return status == null || status.getAsString().equals("CLOSED");
     }
 
     @FunctionalInterface

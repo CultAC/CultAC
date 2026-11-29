@@ -248,10 +248,10 @@ public class PointThree implements UncertaintyHandler {
         DesyncStatus onGround = start.getLastOnGround();
         double inertia = 0.0D;
         if (data.getInWater().determineOptimistically()) {
-            inertia = swimInertia(start, start.getWaterMovementEfficiency());
+            inertia = swimInertia(player, start, start.getWaterMovementEfficiency());
             // LivingEntity#travelInWater halves the water movement efficiency off the ground.
             if (onGround == DesyncStatus.UNKNOWN) {
-                inertia = Math.max(inertia, swimInertia(start, start.getWaterMovementEfficiency() * 0.5F));
+                inertia = Math.max(inertia, swimInertia(player, start, start.getWaterMovementEfficiency() * 0.5F));
             }
         }
         if (data.getInLava().determineOptimistically()) inertia = Math.max(inertia, 0.5D);
@@ -266,9 +266,9 @@ public class PointThree implements UncertaintyHandler {
         return onGround == DesyncStatus.TRUE ? inertia : Math.max(inertia, air);
     }
 
-    private static double swimInertia(SimulationContext start, float waterMovementEfficiency) {
+    private static double swimInertia(CultPlayer player, SimulationContext start, float waterMovementEfficiency) {
         double inertia = 0.0D;
-        for (double slowDown : Friction.getSwimFriction(start, waterMovementEfficiency)) {
+        for (double slowDown : Friction.getSwimFriction(player, start, waterMovementEfficiency)) {
             inertia = Math.max(inertia, slowDown);
         }
         return inertia;
