@@ -98,6 +98,19 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
         }
     }
 
+    /** Passes a frame cultac could not process on to the server, behind every packet still held. */
+    private void forwardUnprocessed(ChannelHandlerContext ctx, ByteBuf frame) {
+        ForwardHold hold = connection.forwardHold();
+        if (!hold.holds()) {
+            ctx.fireChannelRead(frame);
+            return;
+        }
+        ModelRead read = new ModelRead();
+        read.ctx = ctx;
+        hold.add(frame, null, null);
+        hold.drain(read);
+    }
+
     @Override
     public void channelRead(ChannelHandlerContext ctx, Object message) {
         // An empty frame is a packet a handler ahead of cultac cancelled (PacketEvents leaves one); vanilla skips it.
@@ -113,7 +126,7 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             }
         } catch (Throwable failure) {
             CultNetworkManager.reportFailure("inbound packet owner", failure);
-            ctx.fireChannelRead(frame);
+            forwardUnprocessed(ctx, frame);
             return;
         }
         ModelRead read = idleRead;
@@ -126,7 +139,7 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             connection.runInModel(read);
         } catch (Throwable failure) {
             CultNetworkManager.reportFailure("inbound model context", failure);
-            if (!read.consumed) ctx.fireChannelRead(frame);
+            if (!read.consumed) forwardUnprocessed(ctx, frame);
             return;
         }
         read.ctx = null;
