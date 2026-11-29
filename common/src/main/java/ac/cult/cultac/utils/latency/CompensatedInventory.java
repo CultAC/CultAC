@@ -262,8 +262,12 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         ItemDefinition mainHand = getClientSelectedHeldItem().getItem();
         ItemDefinition offHand = getOffHand().getItem();
         update.run();
-        if (getClientSelectedHeldItem().getItem() != mainHand || getOffHand().getItem() != offHand)
-            player.compensatedEntities.vehicles.onServerHandChange();
+        boolean mainChanged = getClientSelectedHeldItem().getItem() != mainHand;
+        boolean offChanged = getOffHand().getItem() != offHand;
+        if (mainChanged || offChanged) player.compensatedEntities.vehicles.onServerHandChange();
+        if (!player.usesModernJavaItemUse()) return;
+        if (mainChanged) player.clientItemUse.serverHandSet(Hand.MAIN_HAND, getClientSelectedHeldItem());
+        if (offChanged) player.clientItemUse.serverHandSet(Hand.OFF_HAND, getOffHand());
     }
 
     private void setClientCarried(SimItemStack stack) {

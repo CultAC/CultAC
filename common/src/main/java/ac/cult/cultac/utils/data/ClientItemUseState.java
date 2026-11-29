@@ -216,6 +216,14 @@ public final class ClientItemUseState {
     }
 
     /**
+     * The server's inventory contents put {@code stack} in {@code hand}. LivingEntity#updatingUsingItem has stopped the
+     * server's use of any other item there, which it reports in no living flags if it had not set them.
+     */
+    public void serverHandSet(Hand hand, SimItemStack stack) {
+        if (obligation != null && obligation.hand() == hand && !sameItem(obligation.stack(), stack)) obligation = null;
+    }
+
+    /**
      * ServerboundPlayerCommand START_SPRINTING: LocalPlayer#canStartSprinting requires !isSlowDueToUsingItem, so the
      * client holds no restarted use whose item blocks sprinting.
      */

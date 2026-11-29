@@ -5,10 +5,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.event.PacketListenerPriority;
+import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
+import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
@@ -17,6 +22,7 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
@@ -73,6 +79,51 @@ class ItemUseDesyncSetbackTest {
                 acceptInOrder(f);
             }
         }
+    }
+
+    /**
+     * A server that puts another item in the used hand ends its use there (LivingEntity#updatingUsingItem), and so
+     * does the client once it handles the slot, without a release or a living-flags update. The unslowed client is
+     * not corrected.
+     */
+    @Test
+    void aUseEndsWhenItsHandHoldsAnotherItem() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.player.nettyScheduler.removeScheduler();
+            var bow = ItemUtil.modelItems().stack("minecraft:bow", 1);
+            f.player.getInventory().inventory.setHeldItem(bow);
+            Vec3 position = new Vec3(0.5, FLOOR_Y + 200, 0.5);
+            Vec3 velocity = Vec3.ZERO;
+            f.place(position, velocity);
+            f.player.sendTransaction();
+            f.pongThrough(f.player.lastTransactionSent.get());
+            SetbackTeleportUtil teleports = f.player.getSetbackTeleportUtil();
+            f.player.clientItemUse.start(Hand.MAIN_HAND, bow, ClientItemUseState.duration(bow), true);
+            int menuSlot = f.player.getInventory().inventory.menuSlotForStorage(Inventory.HOTBAR_OFFSET);
+            var slot = new InventoryPackets.Slot(0, 1, menuSlot, ItemUtil.modelItems().stack("minecraft:blaze_rod", 1));
+            var event = new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, slotType(), slot, false);
+            f.player.getInventory().onContainerSetSlot(event, f.player, slot);
+            event.tasksAfter().forEach(Runnable::run);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.input(FORWARD);
+            for (int tick = 0; tick < 40; tick++) {
+                Vec3 move = velocity.add(ClientMoveInput.of(f, FORWARD, 1.0F, AIR_SPEED, f.player.yRot));
+                position = position.add(move);
+                PredictionResult result = f.tick(position, false);
+                assertTrue(JavaTickFixture.exact(result), "tick " + tick + ": " + JavaTickFixture.describe(result));
+                SetBackData setback = teleports.getRequiredSetBack();
+                assertTrue(setback == null || setback.isComplete(), "tick " + tick + ": corrected");
+                velocity = new Vec3(move.x * 0.91F, (move.y - 0.08) * 0.98F, move.z * 0.91F);
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static PacketType<InventoryPackets.Slot> slotType() {
+        return (PacketType<InventoryPackets.Slot>) TestProtocolRuntime.catalog().stream()
+                .filter(type -> type.recordClass() == InventoryPackets.Slot.class)
+                .findFirst()
+                .orElseThrow();
     }
 
     /** The client handles every sent packet in order, accepting each teleport where it puts it. */
