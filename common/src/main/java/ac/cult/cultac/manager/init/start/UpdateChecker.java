@@ -6,6 +6,6 @@ import ac.cult.cultac.command.commands.CultVersion;
 public class UpdateChecker implements StartableInitable {
     @Override
     public void start() {
-        CultVersion.checkForUpdatesAsync(CultAPI.INSTANCE.getPlatformServer().getConsoleSender());
+        CultVersion.sendVersion(CultAPI.INSTANCE.getPlatformServer().getConsoleSender());
     }
 }

@@ -24,7 +24,6 @@ import ac.cult.cultac.manager.LastInstanceManager;
 import ac.cult.cultac.manager.PunishmentManager;
 import ac.cult.cultac.manager.player.ActionManager;
 import ac.cult.cultac.manager.player.CheckManager;
-import ac.cult.cultac.manager.player.MovementData;
 import ac.cult.cultac.manager.player.PluginChannelManager;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.manager.player.features.FeatureManagerImpl;
@@ -364,9 +363,6 @@ public class CultPlayer implements GrimUser {
     public boolean intersectedWithNetherPortal;
     public final LocalPortalProcess localPortalProcess = new LocalPortalProcess();
 
-    @Getter
-    private final @NotNull MovementData movementData;
-
     public int minPlayerAttackSlow = 0;
     public int maxPlayerAttackSlow = 0;
     // Certain dampings from attacks after this tick's travel, which the next travel carries.
@@ -659,7 +655,6 @@ public class CultPlayer implements GrimUser {
         this.ghostBlockMitigator = new GhostBlockMitigator(this);
         this.itemUseDesync = new ItemUseDesync(this);
         this.itemUseBurst = new ItemUseBurst(this);
-        this.movementData = new MovementData(this);
         this.knockbackHandler = new KnockbackHandler(this);
         this.explosionHandler = new ExplosionHandler(this);
         this.keepSprint = new KeepSprint(this);
