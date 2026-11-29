@@ -169,8 +169,8 @@ final class NetStateFile {
                 if (!writes.isEmpty()) {
                     ConfigPatcher patcher = new ConfigPatcher(staged.toFile());
                     for (Map.Entry<String, Object> value : writes.entrySet()) {
-                        NodePosition position = patcher.getNodePosition(value.getKey());
-                        if (position == null) patcher.addMissingValue(value.getKey(), value.getValue());
+                        NodePosition position = patcher.getNodePosition(List.of(value.getKey()));
+                        if (position == null) patcher.addMissingValue(List.of(value.getKey()), value.getValue());
                         else patcher.applyChange(new PendingChange(position, value.getValue()));
                     }
                     patcher.save();

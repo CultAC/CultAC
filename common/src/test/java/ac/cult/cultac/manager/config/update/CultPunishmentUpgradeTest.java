@@ -2,10 +2,13 @@ package ac.cult.cultac.manager.config.update;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import ac.cult.cultac.manager.PunishmentRules;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Logger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -267,6 +270,38 @@ class CultPunishmentUpgradeTest {
                 commands:
                   - "1:1 [alert]"
             """;
+
+    private static final String DOTTED_GROUP = """
+            cult-config-version: 3
+            Punishments:
+              Misc.Java:
+                remove-violations-after: 300
+                checks:
+                  - Chat
+                  - Exploit
+                  - Vehicle
+                commands:
+                  - "10:5 [alert]"
+            """;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Misc.Java", "\"Misc.Java\"", "'Misc.Java'"})
+    void extendsAGroupWhoseNameHasDotsWithoutLosingItsChecks(String key) throws Exception {
+        Path file = write(DOTTED_GROUP.replace("Misc.Java", key));
+        upgrade(file);
+        var data = read(file);
+        Map<?, ?> groups = (Map<?, ?>) data.get("Punishments");
+        assertEquals(Set.of("Misc.Java", "Cloud"), groups.keySet());
+        assertEquals(List.of("Chat", "Exploit", "SkinBlinker", "Vehicle"), checks(data, "Misc.Java"));
+        assertEquals(List.of("10:5 [alert]"), group(data, "Misc.Java").get("commands"));
+        // PunishmentManager reads the groups as Configuralize's list of their values.
+        var rules = PunishmentRules.parse(new ArrayList<>(groups.values()));
+        assertNull(rules.failure());
+        var misc = rules.groups().get(new ArrayList<>(groups.keySet()).indexOf("Misc.Java"));
+        for (String check : List.of("chat", "exploit", "skinblinker", "vehicle")) {
+            assertTrue(misc.holds(check, null), check);
+        }
+    }
 
     @Test
     void excludesTheCloudChecksFromAnUnmodifiedDefaultMisc() throws Exception {

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -32,7 +33,7 @@ class ConfigPatcherTest {
         Path file = directory.resolve("messages.yml");
         Files.writeString(file, "format: \"old\"\nother: kept\n");
         ConfigPatcher patcher = new ConfigPatcher(file.toFile());
-        patcher.applyChange(new ConfigPatcher.PendingChange(patcher.getNodePosition("format"), value));
+        patcher.applyChange(new ConfigPatcher.PendingChange(patcher.getNodePosition(List.of("format")), value));
         patcher.save();
         Map<String, Object> patched = new Yaml().load(Files.readString(file));
         assertEquals(value, patched.get("format"));
@@ -43,7 +44,7 @@ class ConfigPatcherTest {
         Path file = directory.resolve("config.yml");
         Files.writeString(file, yaml);
         ConfigPatcher patcher = new ConfigPatcher(file.toFile());
-        patcher.addMissingValue(path, value);
+        patcher.addMissingValue(List.of(path.split("\\.")), value);
         patcher.save();
         return new Yaml().load(Files.readString(file));
     }
