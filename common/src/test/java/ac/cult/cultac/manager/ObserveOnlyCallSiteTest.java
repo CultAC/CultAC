@@ -94,6 +94,7 @@ class ObserveOnlyCallSiteTest {
             "resyncCancelledClick",
             "sendCorrections",
             "rejectPlace",
+            "rejectUse",
             "rejectDig",
             "rejectEarly",
             "rejectInteract",
@@ -139,7 +140,7 @@ class ObserveOnlyCallSiteTest {
      */
     private static final String ALLOWED = """
             [isExempt()] SetbackPolicy.isExempt() is true in observe-only
-            manager/player/setback/SetbackPolicy.java#executeTooHighLatencySetback(String) blockMovementsUntilResync
+            manager/player/setback/SetbackPolicy.java#executeTooHighLatencySetback(String,boolean) blockMovementsUntilResync
             manager/player/setback/SetbackPolicy.java#executeViolationSetback(PredictionResult,Check) blockMovementsUntilResync
             [shouldBlockMovement()] true in observe-only only before the world loads; the codec forwards the client's packet
             checks/impl/combat/ReachCheck.java#handleInteract(PacketReceiveEvent,ServerboundInteract) setCancelled
@@ -168,6 +169,8 @@ class ObserveOnlyCallSiteTest {
             [reachesServer(] CheckManagerListener.reachesServer(PacketReceiveEvent) is true in observe-only
             events/packets/listeners/CheckManagerListener.java#handle(PacketReceiveEvent,CultPlayer,Object) rejectEarly
             events/packets/listeners/CheckManagerListener.java#onContainerClick(PacketReceiveEvent,CultPlayer,InventoryClick) resyncCancelledClick
+            events/packets/listeners/CheckManagerListener.java#onUseItem(PacketReceiveEvent,CultPlayer,ServerboundUseItem) rejectUse
+            events/packets/listeners/CheckManagerListener.java#onUseItemOn(PacketReceiveEvent,CultPlayer,ServerboundUseItemOn) rejectPlace
             events/packets/listeners/CheckManagerListener.java#processPlayerActionReceive(PacketReceiveEvent,CultPlayer,ServerboundPlayerAction) rejectDig
             [] sends the correction its caller decided on; each caller is listed
             events/packets/patch/ResyncWorldUtil.java#sendServerStates(CultPlayer,Collection,int) sendCorrections x2
@@ -205,9 +208,10 @@ class ObserveOnlyCallSiteTest {
             events/packets/listeners/CheckManagerListener.java#processMovePlayerReceive(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) replace x2
             events/packets/listeners/CheckManagerListener.java#processMovePlayerReceive(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) setCancelled x3
             events/packets/listeners/CheckManagerListener.java#processMoveVehicleReceive(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle) setCancelled x5
+            events/packets/listeners/CheckManagerListener.java#withholdDroppedAction(PacketReceiveEvent,CultPlayer) setCancelled
             events/packets/listeners/PacketServerTeleport.java#onAcceptTeleportation(PacketReceiveEvent,CultPlayer,ServerboundAcceptTeleportation) setCancelled
             manager/player/PluginChannelManager.java#handle(String,byte[],PacketReceiveEvent) setCancelled
-            utils/latency/CompensatedInventory.java#onContainerClick(PacketReceiveEvent,CultPlayer,InventoryClick) setCancelled
+            utils/latency/CompensatedInventory.java#onContainerClick(PacketReceiveEvent,CultPlayer,InventoryClick) setCancelled x2
             [] CultAC stays the only source of the linear interpolation channel it offers
             events/packets/listeners/PacketServerChannels.java#onCustomPayload(PacketSendEvent,ClientboundCustomPayload) cancelFinally
             events/packets/listeners/PacketServerChannels.java#onCustomPayload(PacketSendEvent,ClientboundCustomPayload) replace

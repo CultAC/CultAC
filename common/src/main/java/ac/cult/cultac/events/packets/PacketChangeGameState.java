@@ -19,6 +19,7 @@ public class PacketChangeGameState extends CultProcessor implements CheckListene
     @CultPacketHandler
     public void onGameEvent(
             PacketSendEvent<ClientboundGameEvent> event, CultPlayer player, ClientboundGameEvent packet) {
+        if (packet.event() == GameEventType.WIN_GAME) player.blockActionReconciler.wonGameSent();
         if (packet.event() != GameEventType.CHANGE_GAME_MODE) {
             return;
         }

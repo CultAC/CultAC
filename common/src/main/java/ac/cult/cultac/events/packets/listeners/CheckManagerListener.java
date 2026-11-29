@@ -151,6 +151,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         return !event.isCancelled() || player.isObserveOnly();
     }
 
+    // The server drops this sequenced action without acknowledging it; withheld, it is answered like any other.
+    private static void withholdDroppedAction(PacketReceiveEvent<?> event, CultPlayer player) {
+        if (player.blockActionReconciler.serverDropsActions()) event.setCancelled(true);
+    }
+
     @CultPacketHandler
     public void onAcceptTeleportation(
             PacketReceiveEvent<ServerboundAcceptTeleportation> event,
@@ -219,6 +224,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         // ClientPacketListener#notifyPlayerLoaded sends this as it sets clientLoaded, before this tick's player tick.
         player.packetStateData.playerLoadedIntoLevel = true;
         receiveGeneric(event, player);
+        if (reachesServer(event, player)) player.blockActionReconciler.loadReachedServer();
     }
 
     @CultPacketHandler
@@ -853,10 +859,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (event.getPhase() != ConnectionPhase.PLAY) return;
         PlayerAction action = packet.action();
         boolean predictedDig = action == PlayerAction.START_DESTROY_BLOCK || action == PlayerAction.STOP_DESTROY_BLOCK;
-        if (predictedDig) player.compensatedWorld.advanceClientPredictionSequence();
+        if (predictedDig) player.compensatedWorld.advanceClientPredictionSequence(packet.sequence());
         breakPassengerRotationPair(event, player);
         try {
             player.checkManager.dispatchPrePredictionReceive(event);
+            if (predictedDig) withholdDroppedAction(event, player);
             if (predictsBreak(player, packet)) {
                 player.compensatedWorld.startPredicting();
                 try {
@@ -900,10 +907,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
     public void onUseItemOn(
             PacketReceiveEvent<ServerboundUseItemOn> event, CultPlayer player, ServerboundUseItemOn packet) {
         if (event.getPhase() != ConnectionPhase.PLAY) return;
-        player.compensatedWorld.advanceClientPredictionSequence();
+        player.compensatedWorld.advanceClientPredictionSequence(packet.sequence());
         breakPassengerRotationPair(event, player);
         try {
             player.checkManager.dispatchPrePredictionReceive(event);
+            withholdDroppedAction(event, player);
             Hand hand = packet.hand();
             player.lastBlockPlaceUseItem = System.currentTimeMillis();
 
@@ -934,6 +942,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             }
             // The player tried placing blocks in air/water or failed other checks
             // Or the player tried playing blocks while pending a teleport
+            ClientBlockActions.Prediction applied = null;
             if (!player.isObserveOnly()
                     && (blockPlace.isCancelled()
                             || event.isCancelled()
@@ -954,11 +963,12 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 BlockPos relative = placedAgainst.offset(normal.getX(), normal.getY(), normal.getZ());
                 ghostBlockMitigator.handlePseudoPlace(new GhostBlock(relative, placedWith, blockPlace.isBlock()));
                 player.compensatedWorld.markForBlockPrediction(relative);
-                PlaceHandler.handleQueuedUseItemOn(player, packet);
+                applied = PlaceHandler.handleQueuedUseItemOn(player, packet);
             }
 
             player.checkManager.dispatchReceiveHandlers(event);
             if (reachesServer(event, player)) player.blockActionReconciler.forwarded(packet.sequence());
+            else if (applied != null) player.blockActionReconciler.rejectPlace(packet, applied);
         } finally {
             endPacket(player);
         }
@@ -967,15 +977,16 @@ public class CheckManagerListener implements OpaqueReceiveListener {
     @CultPacketHandler
     public void onUseItem(PacketReceiveEvent<ServerboundUseItem> event, CultPlayer player, ServerboundUseItem packet) {
         if (event.getPhase() != ConnectionPhase.PLAY) return;
-        player.compensatedWorld.advanceClientPredictionSequence();
+        player.compensatedWorld.advanceClientPredictionSequence(packet.sequence());
         breakPassengerRotationPair(event, player);
         try {
             player.checkManager.dispatchPrePredictionReceive(event);
+            withholdDroppedAction(event, player);
             boolean restart = player.usesModernJavaItemUse()
                     && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
                     && player.clientItemUse.restartsBeforeCompletion();
             SimItemStack restartStack = restart ? player.getInventory().getHandItem(packet.hand()) : null;
-            PlaceHandler.handleQueuedUseItem(player, packet);
+            var applied = PlaceHandler.handleQueuedUseItem(player, packet);
             player.lastBlockPlaceUseItem = System.currentTimeMillis();
             player.checkManager.dispatchReceiveHandlers(event);
             if (reachesServer(event, player)) {
@@ -983,7 +994,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 if (restart)
                     player.clientItemUse.restarted(
                             packet.hand(), restartStack, packet.sequence(), player.packetStateData.acceptedClientTick);
-            }
+            } else if (applied != null) player.blockActionReconciler.rejectUse(packet, applied);
         } finally {
             endPacket(player);
         }

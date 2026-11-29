@@ -172,7 +172,7 @@ class VersionedBlockActionConsumerTest {
             // nor the vertical component supplies an azimuth in the first two cases.
             var packet = new ServerboundUseItemOn(
                     Hand.OFF_HAND, new BlockPos(3, 63, 3), Direction.UP, new Vec3d(cursorX, 1, .3F), false, false, 1);
-            player.compensatedWorld.advanceClientPredictionSequence();
+            player.compensatedWorld.advanceClientPredictionSequence(packet.sequence());
             PlaceHandler.handleQueuedUseItemOn(player, packet);
 
             assertEquals(

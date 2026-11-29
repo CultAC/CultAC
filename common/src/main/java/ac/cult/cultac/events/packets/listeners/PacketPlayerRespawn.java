@@ -25,6 +25,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundLogin;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerCombatKill;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHealth;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -40,6 +41,12 @@ import ac.cult.cultac.utils.nmsutil.FlightToggle;
 import org.jetbrains.annotations.Nullable;
 
 public class PacketPlayerRespawn {
+
+    @CultPacketHandler
+    public void onPlayerCombatKill(
+            PacketSendEvent<ClientboundPlayerCombatKill> event, CultPlayer player, ClientboundPlayerCombatKill packet) {
+        if (packet.playerId() == player.entityID) player.blockActionReconciler.deathSent();
+    }
 
     // HIGH
     @CultPacketHandler
@@ -237,6 +244,7 @@ public class PacketPlayerRespawn {
         player.compensatedWorld.clientSeaLevel(spawnInfo.seaLevel());
         player.compensatedWorld.clientBiomeZoomSeed(spawnInfo.biomeZoomSeed());
         player.compensatedWorld.resetClientPredictions();
+        player.blockActionReconciler.loginSent();
         player.checkManager.getListener(BadPacketsH.class).resetLevel();
         player.getGhostBlockMitigator().clearLevel();
         final long joinedAt = System.currentTimeMillis();
@@ -312,6 +320,9 @@ public class PacketPlayerRespawn {
             });
         }
         event.getTasksAfterSend().add(player::sendTrailingTransaction);
+        if (player.blockActionReconciler.isServerRespawn()) {
+            event.getTasksAfterSend().add(() -> player.blockActionReconciler.serverRespawned(!worldChange));
+        }
 
         final boolean keepEntityData = packet.shouldKeep(ClientboundRespawn.KEEP_ENTITY_DATA);
         final boolean keepAttributeModifiers = packet.shouldKeep(ClientboundRespawn.KEEP_ATTRIBUTE_MODIFIERS);

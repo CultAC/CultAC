@@ -124,8 +124,10 @@ public class CompensatedWorld {
     private final ServerBlockView serverBlockView = new ServerBlockView();
     // Blocks the client changed while placing or breaking blocks
     private List<BlockPos> currentlyChangedBlocks = new LinkedList<>();
-    private final Map<Integer, List<BlockPos>> serverIsCurrentlyProcessingThesePredictions = new LinkedHashMap<>();
+    private final Map<Integer, PredictionBatch> serverIsCurrentlyProcessingThesePredictions = new LinkedHashMap<>();
     private int clientPredictionSequence;
+    /** The sequence the client sent with its newest sequenced action; the server acknowledges this value. */
+    private int clientWireSequence;
     /** The newest block-changed ack sequence sent to the client: the server answered every prediction up to it. */
     private int answeredPredictionSequence = -1;
     /** BlockStatePredictionHandler#lastTeleportSequence: the prediction sequence when the client last took a teleport. */
@@ -631,15 +633,17 @@ public class CompensatedWorld {
                         "Block changes " + (debugBlockChanges ? "enabled" : "disabled") + ".", NamedTextColor.GRAY)));
     }
 
-    public void advanceClientPredictionSequence() {
+    /** BlockStatePredictionHandler#startPredicting; a vanilla client sends the new counter as {@code wireSequence}. */
+    public void advanceClientPredictionSequence(int wireSequence) {
         if (player.isBedrockMovement()) return;
         clientPredictionSequence++;
+        clientWireSequence = wireSequence;
     }
 
     /** ClientPacketListener#handleMovePlayer -> BlockStatePredictionHandler#onTeleport. */
     public void onClientTeleport() {
         if (!tracksTeleportSequence()) return;
-        lastTeleportPredictionSequence = clientPredictionSequence;
+        lastTeleportPredictionSequence = clientWireSequence;
     }
 
     public void onClientPositionSet() {
@@ -667,6 +671,7 @@ public class CompensatedWorld {
         player.blockActionReconciler.reset();
         endSelectionSnapshot();
         clientPredictionSequence = 0;
+        clientWireSequence = 0;
         answeredPredictionSequence = -1;
         lastTeleportPredictionSequence = -1;
         isCurrentlyPredicting = false;
@@ -682,12 +687,14 @@ public class CompensatedWorld {
 
     public void handlePredictionConfirmation(int prediction, int transaction) {
         answeredPredictionSequence = Math.max(answeredPredictionSequence, prediction);
-        for (Iterator<Map.Entry<Integer, List<BlockPos>>> it =
-                        serverIsCurrentlyProcessingThesePredictions.entrySet().iterator();
+        // The server acknowledges the sequence each action carried; a vanilla client sends its prediction counter
+        // there, so a batch ends at the acknowledgement of its own sequence. Every batch is scanned.
+        for (Iterator<PredictionBatch> it =
+                        serverIsCurrentlyProcessingThesePredictions.values().iterator();
                 it.hasNext(); ) {
-            Map.Entry<Integer, List<BlockPos>> iter = it.next();
-            if (iter.getKey() <= prediction) {
-                applyBlockChanges(iter.getValue(), transaction, prediction);
+            PredictionBatch batch = it.next();
+            if (batch.wireSequence() <= prediction) {
+                applyBlockChanges(batch.blocks(), transaction, prediction);
                 it.remove();
             }
         }
@@ -695,17 +702,7 @@ public class CompensatedWorld {
     }
 
     public void handlePredictionConfirmation(int prediction, CultPlayer.TrackedTransaction transaction) {
-        answeredPredictionSequence = Math.max(answeredPredictionSequence, prediction);
-        for (Iterator<Map.Entry<Integer, List<BlockPos>>> it =
-                        serverIsCurrentlyProcessingThesePredictions.entrySet().iterator();
-                it.hasNext(); ) {
-            Map.Entry<Integer, List<BlockPos>> iter = it.next();
-            if (iter.getKey() <= prediction) {
-                applyBlockChanges(iter.getValue(), transaction, prediction);
-                it.remove();
-            }
-        }
-        endGhostPositionsUpTo(prediction, transaction.transaction());
+        handlePredictionConfirmation(prediction, transaction.transaction());
     }
 
     /** ClientLevel#handleBlockChangedAck: the client has ended every prediction up to this sequence. */
@@ -718,6 +715,11 @@ public class CompensatedWorld {
     /** BlockStatePredictionHandler#currentSequence: the client's local block prediction counter. */
     public int clientPredictionSequence() {
         return clientPredictionSequence;
+    }
+
+    /** The sequence the client sent with its newest sequenced action. */
+    public int clientWireSequence() {
+        return clientWireSequence;
     }
 
     public void handleServerBlockUpdate(BlockPos pos, int state, CultPlayer.TrackedTransaction transaction) {
@@ -825,11 +827,6 @@ public class CompensatedWorld {
         });
     }
 
-    private void applyBlockChanges(
-            List<BlockPos> toApplyBlocks, CultPlayer.TrackedTransaction transaction, int sequence) {
-        applyBlockChanges(toApplyBlocks, transaction.transaction(), sequence);
-    }
-
     private void handleAck(BlockPos vector3i, int originalBlockId, Vec3 playerPosition, boolean snapsBack) {
         // make sure that this "delayed" block update is always known to the ghost block mitigator
         final GhostBlockMitigator mitigator = player.getGhostBlockMitigator();
@@ -860,7 +857,7 @@ public class CompensatedWorld {
         }
     }
 
-    public void stopPredicting(int ignoredWireSequence) {
+    public void stopPredicting(int wireSequence) {
         this.isCurrentlyPredicting = false; // We aren't in a block place or use item
 
         if (this.currentlyChangedBlocks.isEmpty()) return; // Nothing to change
@@ -869,17 +866,38 @@ public class CompensatedWorld {
                 this.currentlyChangedBlocks; // We must now track the client applying the server predicted blocks
         this.currentlyChangedBlocks = new LinkedList<>(); // Reset variable without changing original
 
-        // Only a client whose wire sequence stops advancing reaches this; its oldest prediction reverts to the server.
+        // Only a client whose actions go unacknowledged reaches this; its oldest prediction reverts to the server.
         if (serverIsCurrentlyProcessingThesePredictions.size() >= MAX_PENDING_PREDICTIONS) {
-            Iterator<Map.Entry<Integer, List<BlockPos>>> oldest =
-                    serverIsCurrentlyProcessingThesePredictions.entrySet().iterator();
-            Map.Entry<Integer, List<BlockPos>> entry = oldest.next();
-            applyBlockChanges(entry.getValue(), player.lastTransactionSent.get() + 1, entry.getKey());
+            Iterator<PredictionBatch> oldest =
+                    serverIsCurrentlyProcessingThesePredictions.values().iterator();
+            PredictionBatch batch = oldest.next();
+            applyBlockChanges(batch.blocks(), player.lastTransactionSent.get() + 1, batch.wireSequence());
             oldest.remove();
         }
-        // Vanilla stores predictions under its local monotonic counter, not the untrusted packet sequence.
-        serverIsCurrentlyProcessingThesePredictions.put(clientPredictionSequence, toApplyBlocks);
+        // Keyed by the local counter so a repeated wire sequence cannot replace a pending batch.
+        serverIsCurrentlyProcessingThesePredictions.put(
+                clientPredictionSequence, new PredictionBatch(wireSequence, toApplyBlocks));
     }
+
+    /** The highest sequence among predictions no acknowledgement has ended, or -1 when there are none. */
+    public int highestUnacknowledgedPredictionSequence() {
+        int highest = -1;
+        for (PredictionBatch batch : serverIsCurrentlyProcessingThesePredictions.values()) {
+            highest = Math.max(highest, batch.wireSequence());
+        }
+        return highest;
+    }
+
+    /** The positions of every prediction no acknowledgement has ended. */
+    public List<BlockPos> unacknowledgedPredictionPositions() {
+        List<BlockPos> positions = new ArrayList<>();
+        for (PredictionBatch batch : serverIsCurrentlyProcessingThesePredictions.values()) {
+            positions.addAll(batch.blocks());
+        }
+        return positions;
+    }
+
+    private record PredictionBatch(int wireSequence, List<BlockPos> blocks) {}
 
     public static long chunkPositionToLong(int x, int z) {
         return ((x & 0xFFFFFFFFL) << 32L) | (z & 0xFFFFFFFFL);
@@ -1281,13 +1299,13 @@ public class CompensatedWorld {
                                 serverState,
                                 newState,
                                 isPlayerTryingToDisableCult ? null : new Vec3(player.x, player.y, player.z),
-                                clientPredictionSequence)); // Remember server controlled block type
+                                clientWireSequence)); // Remember server controlled block type
             } else {
                 prediction.setForBlockUpdate(
                         currentlyChangedBlocks); // Block existing there was placed by client, mark block to have a new
                 // prediction
                 prediction.setPredictedBlockId(newState);
-                prediction.setSequence(clientPredictionSequence);
+                prediction.setSequence(clientWireSequence);
             }
             currentlyChangedBlocks.add(asVector);
         }
