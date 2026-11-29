@@ -441,6 +441,13 @@ public record BedrockMovementState(
         return new BedrockMovementState(motion, actor, memory.withCameraWater(value), hasTeleported, attributes);
     }
 
+    public BedrockMovementState withRiptideChargeTicks(long ticks) {
+        return ticks == riptideChargeTicks()
+                ? this
+                : new BedrockMovementState(
+                        motion, actor, memory.withRiptideChargeTicks(ticks), hasTeleported, attributes);
+    }
+
     public BedrockMovementState withTeleportPending() {
         return hasTeleported ? this : new BedrockMovementState(motion, actor, memory, true, attributes);
     }
@@ -1068,6 +1075,22 @@ public record BedrockMovementState(
                     fallDistance,
                     swimAmount,
                     riptideChargeTicks,
+                    riptideSpinActive,
+                    riptideSpinTicks,
+                    sneakingTicks,
+                    itemUseSlowdownTicks,
+                    dolphinBoost,
+                    cameraWater);
+        }
+
+        TickMemory withRiptideChargeTicks(long value) {
+            return new TickMemory(
+                    simulationTick,
+                    powderSnowTicks,
+                    fallFlyTicks,
+                    fallDistance,
+                    swimAmount,
+                    value,
                     riptideSpinActive,
                     riptideSpinTicks,
                     sneakingTicks,
