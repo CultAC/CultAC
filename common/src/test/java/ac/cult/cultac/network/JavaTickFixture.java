@@ -45,6 +45,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAbilities;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -406,6 +407,14 @@ final class JavaTickFixture implements AutoCloseable {
         var event = event(ServerboundPackets.USE_ITEM, packet);
         digging.onUseItem(event, player, packet);
         listener.onUseItem(event, player, packet);
+    }
+
+    /** ServerboundSetCarriedItem through PacketPlayerDigging, then the check listeners. */
+    void selectHotbarSlot(int slot) {
+        var packet = new ServerboundSetCarriedItem(slot);
+        var event = event(ServerboundPackets.SET_CARRIED_ITEM, packet);
+        digging.onSetCarriedItem(event, player, packet);
+        CheckManagerListener.receiveGeneric(event, player);
     }
 
     /** The client answers every ping up to {@code transaction}. */
