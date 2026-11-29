@@ -136,6 +136,8 @@ public class PacketPlayerDigging {
 
     /** A release that spins at one of {@code levels}, or may also not spin. */
     private static void spin(CultPlayer player, List<Integer> levels, boolean mayNotSpin) {
+        // TridentItem#releaseUsing -> Player#startAutoSpinAttack(20, 8.0F, stack).
+        player.riptideSpinDamage = true;
         if (player.compensatedEntities.getSelf().inVehicle()) {
             // Entity#rideTick zeroes a passenger's delta before its tick and Entity#positionRider replaces the lift,
             // so a passenger's release only starts the spin.

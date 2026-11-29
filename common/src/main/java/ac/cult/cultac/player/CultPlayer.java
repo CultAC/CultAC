@@ -240,6 +240,11 @@ public class CultPlayer implements GrimUser {
     public int riptideSpinAttackTicks;
     /** Whether the client is certainly in a riptide spin attack. */
     public boolean riptideSpinCertain;
+    /**
+     * Whether this LocalPlayer's autoSpinAttackDmg is positive: only Player#startAutoSpinAttack sets it, to 8, and
+     * nothing clears it client-side.
+     */
+    public boolean riptideSpinDamage;
 
     private @MonotonicNonNull PacketTracker packetTracker;
     public final @NotNull PacketOrderProcessor packetOrderProcessor = new PacketOrderProcessor(this);

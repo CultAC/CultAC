@@ -220,6 +220,7 @@ public class PacketPlayerRespawn {
                     player.isRiptidePose = false;
                     player.riptideSpinAttackTicks = 0;
                     player.riptideSpinCertain = false;
+                    player.riptideSpinDamage = false;
                     // Its synched data starts at the defaults: DATA_TICKS_FROZEN is 0 until the server sends more.
                     player.powderSnowFrozenTicks = 0;
                     player.packetStateData.packetPlayerOnGround = false;
@@ -367,6 +368,7 @@ public class PacketPlayerRespawn {
                 }
                 player.riptideSpinAttackTicks = 0;
                 player.riptideSpinCertain = false;
+                player.riptideSpinDamage = false;
             } else {
                 player.isInBed = false;
             }

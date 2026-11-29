@@ -195,6 +195,7 @@ class JavaRiptideReleaseTest {
             f.pongThrough(f.player.lastTransactionSent.get());
             release(f);
             assertEquals(spins, f.player.riptideSpinAttackTicks == 20);
+            assertEquals(spins, f.player.riptideSpinDamage);
         }
     }
 
