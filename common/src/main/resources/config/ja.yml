@@ -54,21 +54,6 @@ launch-safety:
 # Do not enable this if you are not sure what you are doing.
 disable-pong-cancelling: false
 
-# デフォルトのブロック再同期ハンドラーを無効にしますか？
-# デフォルトでは、Cultはサーバーワールドからブロックを読み取り、非同期（Desync）を修正するためにクライアントに送信します。
-# パケットベースの偽のブロック（サーバーワールドには存在しない）を作成するプラグインを使用している場合、
-# Cultがそれらを空気や実際のブロックで上書きしないように、これを true に設定する必要があります。
-# これにより、API経由でカスタムハンドラーが提供されない限り、"NoOp"（何もしない）ハンドラーの使用が強制されます。
-disable-default-resync-handler: false
-
-# 重複した移動パケットをキャンセルしますか？
-# 1.21でこの問題は修正されました。重複パケットの問題は、Mojangが「バケツの同期ズレ」を修正しようとしたことに起因するものでした。 https://bugs.mojang.com/browse/MC-12363
-# この設定は、V1.17-1.20.5クライアントが、V1.8サーバーに接続している際にのみ適用されます。
-cancel-duplicate-packet: true
-
-# 重複パケットの回転を無視するかどうか。
-ignore-duplicate-packet-rotation: false
-
 # On a Velocity proxy, offer clients the 26.2-style linear entity interpolation that AntiStutter and Interpolation Fix
 # use, over the antistutter:linear_3 channel.
 # Cult is the only component that offers it: registrations of that channel by other plugins are not passed on.
@@ -119,9 +104,6 @@ Simulation:
     # これは、プレイヤーが違反を蓄積しすぎて、違反を解消できなくなるのを防ぐためです。
     # デフォルトのアドバンテージの上限 (x軸 = 秒, y軸 = 1/1000ブロック): https://www.desmos.com/calculator/4lovswdarj
     max-ceiling: 4
-    # セットバックの違反レベル閾値
-    # 旧仕様の挙動は 1 です
-    setback-violation-threshold: 1
 
 # プレイヤーが移動中にブロックに入ったかどうかをチェックします。
 Phase:
@@ -165,11 +147,6 @@ TimerA:
     # プレイヤーがネットワーク遅延やラグの影響で操作がサーバーの予測より遅れている場合、
     drift: 120
 
-NegativeTimer:
-    # プレイヤーが移動中にどれだけミリ秒の遅延が発生した場合にフラグを立て始めるかを指定します
-    # ここで指定した遅延量（ミリ秒）を超えると、違反として検知される可能性があります
-    drift: 1200
-
 PacketOrderI:
     # プレイヤーが1.7のアニメーションMODを使用したことで検出されている場合に有効にします
     exempt-placing-while-digging: false
@@ -184,13 +161,6 @@ Reach:
     # 不可能なヒット（距離的に届かない攻撃）をキャンセルするか
     # 3.00〜3.03のリーチによるヒットが通る場合がありますが、パケット順序の制限によりフラグが立つこともあります
     block-impossible-hits: true
-    # チート検出の可能性を高めるため、各ティックの終わりに追加のパケットを送信します
-    # これはサーバーの接続リストに挿入され、サーバーがフラッシュする直前に送信されます
-    # 有効にすると全プレイヤーの帯域幅使用量が増加しますが、サーバーのパフォーマンスは低下しません
-    # 有効にすることでさらに多くのチーターを検出できますが、
-    # 無効のままでもチーターを検出でき、誤検知も発生しません
-    # PvP特化の1.8サーバーでない限り、この追加パケットの有効化は推奨されません
-    enable-post-packet: false
 
 exploit:
     # エリトラでダッシュジャンプを行うと非常に高い速度を得られるエクスプロイト（意図しない挙動）があります。
@@ -210,11 +180,6 @@ exploit:
 # 実験的なチェックを有効にします
 experimental-checks: false
 
-reset-item-usage-on-item-update: true
-reset-item-usage-on-attack: true
-reset-item-usage-on-slot-change: true
-reset-item-usage-on-item-use: true
-
 # Cultは "Timer" のような違反パケットをキャンセルすることがありますが、1秒間にキャンセルされたパケット数がXを超えた場合、
 # プレイヤーを強制的にキックしますか？これは、いくつかのパケットリミッターがCultによってキャンセルされたパケットをカウントしないためです。
 packet-spam-threshold: 100
@@ -223,10 +188,6 @@ packet-spam-threshold: 100
 # これは、現在Cultが飛行中のプレイヤーをチェックしていないためです
 # 無効にするには、-1を設定してください
 max-ping-out-of-flying: 1000
-
-# プレイヤーから、ロケット花火による加速効果を削除する際の最大ピン値
-# これにより、レイテンシの高いプレイヤーが1つのロケット花火による加速でエリトラを永久に使用するのを防ぎます。
-max-ping-firework-boost: 1000
 
 # スキーマ用マーカー — 内容を理解した上でのみ変更してください。
 #   config-flavor:  V2 = Cult 2.x ビルド、V3 = Cult 3.x。プラグインは自身の
@@ -452,9 +413,6 @@ cult:
     strip-pattern: ' \(Velocity\)$'
 
   diagnostics:
-    # 現在は未使用です。この値を変更しても詳細アラートは自動的に有効になりません。
-    auto-enable-verbose: false
-
     # テレポート、位置補正、再同期の診断情報をコンソールに出力します。
     teleports: false
 

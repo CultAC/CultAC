@@ -52,21 +52,6 @@ launch-safety:
 # Do not enable this if you are not sure what you are doing.
 disable-pong-cancelling: false
 
-# Moet de standaard block resynchronization handler worden uitgeschakeld?
-# Standaard leest Cult blokken van de serverwereld en stuurt ze naar de client om desync op te lossen.
-# Als je plugins gebruikt die neppe packet-based blokken maken (die niet in de serverwereld bestaan),
-# moet je dit op true zetten om te voorkomen dat Cult ze overschrijft met lucht/echte blokken.
-# Dit forceert het gebruik van een "NoOp" (No Operation) handler tenzij er een aangepaste via de API wordt geleverd.
-disable-default-resync-handler: false
-
-# Moet het dubbele bewegingspakket worden geannuleerd?
-# Mojang heeft dit probleem opgelost in 1.21. Dit was hun poging om de "bucket desync" op te lossen. https://bugs.mojang.com/browse/MC-12363
-# Deze instelling geldt alleen voor 1.17-1.20.5 clients op 1.8 servers
-cancel-duplicate-packet: true
-
-# Whether or not to ignore the rotation in duplicate packets
-ignore-duplicate-packet-rotation: false
-
 # On a Velocity proxy, offer clients the 26.2-style linear entity interpolation that AntiStutter and Interpolation Fix
 # use, over the antistutter:linear_3 channel.
 # Cult is the only component that offers it: registrations of that channel by other plugins are not passed on.
@@ -117,9 +102,6 @@ Simulation:
     # Dit is om te voorkomen dat de speler te veel schendingen verzamelt en ze nooit allemaal kan opruimen
     # Standaard voordelenplatform (x-as = seconden, y-as = 1/1000 blok): https://www.desmos.com/calculator/4lovswdarj
     max-ceiling: 4
-    # Drempelwaarde voor het schendingenniveau voor de terugslag
-    # 1 voor het oude gedrag
-    setback-violation-threshold: 1
 
 # Controleert of een speler een blok is binnengegaan tijdens een beweging
 Phase:
@@ -163,10 +145,6 @@ TimerA:
     # Milliseconden die de speler kan verzamelen om later te gebruiken als hij achterop raakt
     drift: 120
 
-NegativeTimer:
-    # Aantal milliseconden dat verloren gaat tijdens het bewegen voordat we moeten beginnen met flaggen
-    drift: 1200
-
 PacketOrderI:
     # Inschakelen als spelers worden gemarkeerd vanwege het gebruik van 1.7-animatiemods
     exempt-placing-while-digging: false
@@ -180,14 +158,6 @@ Reach:
     # Moeten we hits annuleren waarvan we weten dat ze onmogelijk zijn?
     # 3.00-3.03 hits kunnen doorkomen, maar toch gemarkeerd worden, vanwege pakketvolgorderbeperkingen
     block-impossible-hits: true
-    # Dit stuurt een extra pakket aan het eind van elke tick om de kans op het vangen van valsspelers te vergroten
-    # Dit injecteert in de verbindingslijst van de server om een laatste pakket te sturen net voordat de server doorspoelt
-    # Door dit in te schakelen zal het bandbreedtegebruik voor alle spelers toenemen
-    # Dit zal de algehele serverprestaties niet verlagen
-    # Door dit in te schakelen worden meer valsspelers gepakt
-    # Als je dit uitgeschakeld laat, worden nog steeds valsspelers gepakt en zullen er geen valse positieven ontstaan
-    # Tenzij je een 1.8 PvP server bent, wordt dit extra pakket niet aangeraden
-    enable-post-packet: false
 
 exploit:
     # Je kunt hoge snelheden krijgen als je sprint met een elytra, dit voorkomt de exploit als het op false staat
@@ -203,11 +173,6 @@ exploit:
 # Experimentele controles inschakelen
 experimental-checks: false
 
-reset-item-usage-on-item-update: true
-reset-item-usage-on-attack: true
-reset-item-usage-on-slot-change: true
-reset-item-usage-on-item-use: true
-
 # Cult annuleert soms illegale pakketten zoals met timer, na X pakketten in een seconde geannuleerd, wanneer moeten
 # we de speler gewoon schoppen? Dit is nodig omdat sommige pakket-begrenzers pakketten die door cult worden geannuleerd niet tellen
 packet-spam-threshold: 100
@@ -216,10 +181,6 @@ packet-spam-threshold: 100
 # Dit komt doordat Cult momenteel vliegende spelers niet controleert
 # Om uit te schakelen, gebruik -1
 max-ping-out-of-flying: 1000
-
-# Maximale ping wanneer een vuurwerkboost van de speler wordt verwijderd.
-# Dit voorkomt dat spelers met hoge latency oneindig één vuurwerkboost met een elytra kunnen gebruiken.
-max-ping-firework-boost: 1000
 
 # Schemamarkers — alleen aanpassen als je weet wat je doet.
 #   config-flavor:  V2 = Cult 2.x-build, V3 = Cult 3.x. De plugin weigert een
@@ -447,9 +408,6 @@ cult:
     strip-pattern: ' \(Velocity\)$'
 
   diagnostics:
-    # Momenteel ongebruikt: deze waarde wijzigen schakelt uitgebreide meldingen niet automatisch in.
-    auto-enable-verbose: false
-
     # Schrijf diagnostiek over teleportaties, positiecorrecties en hersynchronisatie naar de console.
     teleports: false
 

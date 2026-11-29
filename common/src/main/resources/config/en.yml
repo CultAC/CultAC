@@ -56,21 +56,6 @@ launch-safety:
 # Do not enable this if you are not sure what you are doing.
 disable-pong-cancelling: false
 
-# Should the default block resynchronization handler be disabled?
-# By default, Cult reads blocks from the server world and sends them to the client to fix desync.
-# If you use plugins that create fake packet-based blocks (which don't exist in the server world),
-# you should set this to true to prevent Cult from overwriting them with air/real blocks.
-# This forces the use of a "NoOp" (No Operation) handler unless a custom one is provided via API.
-disable-default-resync-handler: false
-
-# Should the duplicate movement packet be cancelled?
-# Mojang has fixed this issue in 1.21. This was their attempt to fix the "bucket desync". https://bugs.mojang.com/browse/MC-12363
-# This setting only applies to 1.17-1.20.5 clients on 1.8 servers.
-cancel-duplicate-packet: true
-
-# Whether or not to ignore the rotation in duplicate packets
-ignore-duplicate-packet-rotation: false
-
 # On a Velocity proxy, offer clients the 26.2-style linear entity interpolation that AntiStutter and Interpolation Fix
 # use, over the antistutter:linear_3 channel.
 # Cult is the only component that offers it: registrations of that channel by other plugins are not passed on.
@@ -121,9 +106,6 @@ Simulation:
     # This is to stop the player from gathering too many violations and never being able to clear them all
     # Default advantage ceiling (x axis = seconds, y axis = 1/1000 block): https://www.desmos.com/calculator/4lovswdarj
     max-ceiling: 4
-    # Violation level threshold for setback
-    # 1 for old behavior
-    setback-violation-threshold: 1
 
 # Checks to see if a player entered a block during a movement
 Phase:
@@ -167,10 +149,6 @@ TimerA:
     # Milliseconds that the player can accumulate for later use when they fall behind
     drift: 120
 
-NegativeTimer:
-    # Number of milliseconds lost while moving before we should start flagging
-    drift: 1200
-
 PacketOrderI:
     # enable if players are getting flagged for using 1.7 animations mods
     exempt-placing-while-digging: false
@@ -184,14 +162,6 @@ Reach:
     # Should we cancel hits that we know are impossible?
     # 3.00-3.03 hits may go through but still be flagged, due to packet order limitations
     block-impossible-hits: true
-    # This will send an additional packet at the end of every tick to increase the likelihood of catching cheats
-    # This injects into server's connection list to send a final packet just before the server flushes
-    # Enabling this will increase bandwidth usage for all players
-    # This will not decrease overall server performance
-    # Enabling this will catch more cheaters.
-    # Leaving this disabled will still catch cheaters and will not cause false positives
-    # Unless you are a 1.8 PvP focused server, this additional packet is not recommended
-    enable-post-packet: false
 
 exploit:
     # You can gain high speeds when sprint jumping with an elytra, this prevents the exploit when set to false
@@ -207,11 +177,6 @@ exploit:
 # Enables experimental checks
 experimental-checks: false
 
-reset-item-usage-on-item-update: true
-reset-item-usage-on-attack: true
-reset-item-usage-on-slot-change: true
-reset-item-usage-on-item-use: true
-
 # Cult sometimes cancels illegal packets such as with timer, after X packets in a second cancelled, when should
 # we simply kick the player? This is required as some packet limiters don't count packets cancelled by cult.
 packet-spam-threshold: 100
@@ -220,10 +185,6 @@ packet-spam-threshold: 100
 # This is due to Cult not currently checking flying players
 # To disable, use -1
 max-ping-out-of-flying: 1000
-
-# Maximum ping when a firework boost is removed from the player.
-# This prevents high latency players from being able to use 1 firework boost with an elytra forever.
-max-ping-firework-boost: 1000
 
 # Cult always refreshes cached permissions when a player joins and when Cult reloads,
 # whether or not LuckPerms is installed.
@@ -440,9 +401,6 @@ cult:
     strip-pattern: ' \(Velocity\)$'
 
   diagnostics:
-    # Currently unused: changing this does not automatically enable verbose alerts.
-    auto-enable-verbose: false
-
     # Write teleport, setback, and resynchronization diagnostics to the console.
     teleports: false
 
