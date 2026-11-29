@@ -143,6 +143,30 @@ class ItemUseBurstTest {
     }
 
     @Test
+    void theServerRefillingAHandItEmptiedResendsItsUseFlagsBehindTheRefill() {
+        run(f -> {
+            f.start();
+            f.ticks(2);
+            // A kit reload empties and refills the used hand between two server entity
+            // ticks. The refill is sent before the client's empty-handed tick reaches the server.
+            f.serverSlot(SimItemStack.EMPTY);
+            var refill = f.serverSlot(f.apple.copy());
+            // The flags restart the use only once the client holds the item again.
+            verify(f.player, never()).resyncItemUse();
+            refill.getTasksAfterSend().forEach(Runnable::run);
+            verify(f.player).resyncItemUse();
+            // LivingEntity#updatingUsingItem stopped the client on the emptied hand.
+            f.clickAppleOut();
+            f.ticks(1);
+            // It restarts on the flags and Minecraft#handleKeybinds releases an unheld use on its next tick.
+            f.check.onPlayerAction(null, f.player, f.release());
+            f.ticks(30);
+            assertEquals(0, f.check.violations);
+            assertFalse(f.check.tracking());
+        });
+    }
+
+    @Test
     void aUseTheServerStartedIsFlaggedWhenItsTicksAreNeverClaimed() {
         run(f -> {
             f.inventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, f.apple.copy());
@@ -151,6 +175,43 @@ class ItemUseBurstTest {
             f.check.serverComplete(null);
             assertEquals(1, f.check.violations);
             verify(f.setbacks).executeNonSimulatingSetback();
+        });
+    }
+
+    @Test
+    void aClientThatIgnoresTheResentUseFlagsStillOwesTheUse() {
+        run(f -> {
+            f.start();
+            f.ticks(2);
+            f.serverSlot(SimItemStack.EMPTY);
+            f.serverSlot(f.apple.copy()).getTasksAfterSend().forEach(Runnable::run);
+            verify(f.player).resyncItemUse();
+            f.clickAppleOut();
+            f.now.addAndGet(30 * TICK);
+            f.check.serverComplete(null);
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    @Test
+    void aSlotRepeatingTheHeldItemResendsNoUseFlags() {
+        run(f -> {
+            f.start();
+            f.ticks(2);
+            f.serverSlot(f.apple.copy()).getTasksAfterSend().forEach(Runnable::run);
+            verify(f.player, never()).resyncItemUse();
+        });
+    }
+
+    @Test
+    void theServerCorrectingARefusedClickResendsItsUseFlags() {
+        run(f -> {
+            f.start();
+            f.ticks(2);
+            // No tick end has shown the emptied hand yet.
+            f.clickAppleOut();
+            f.serverSlot(f.apple.copy()).getTasksAfterSend().forEach(Runnable::run);
+            verify(f.player).resyncItemUse();
         });
     }
 
@@ -181,6 +242,14 @@ class ItemUseBurstTest {
         /** MultiPlayerGameMode#handleContainerInput applies the click locally before sending it. */
         void clickAppleOut() {
             inventory().inventory.getInventoryStorage().setItem(HOTBAR_0, SimItemStack.EMPTY);
+        }
+
+        /** A player-inventory slot of the used hand as the server sends it. */
+        PacketSendEvent<InventoryPackets.Slot> serverSlot(SimItemStack item) {
+            var slot = new InventoryPackets.Slot(0, 1, HOTBAR_0, item);
+            var event = send(slot);
+            inventory().onContainerSetSlot(event, original, slot);
+            return event;
         }
 
         ServerboundPlayerAction release() {
@@ -216,6 +285,7 @@ class ItemUseBurstTest {
             f.setbacks = mock(SetbackTeleportUtil.class);
             doReturn(f.setbacks).when(f.player).getSetbackTeleportUtil();
             doReturn(true).when(f.player).usesModernJavaItemUse();
+            doNothing().when(f.player).resyncItemUse();
             // No transaction is acknowledged, so no client time is proven while using.
             doReturn(0L).when(f.player).playerClockAtLeast();
             f.player.packetStateData.lastSlotSelected = 0;
