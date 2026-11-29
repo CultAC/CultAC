@@ -406,6 +406,35 @@ public class Collisions {
             SimpleCollisionBox wantedBB,
             List<SimpleCollisionBox> listOfBlocks,
             boolean onlyCheckCollide) {
+        return addWorldBorder(player, wantedBB, listOfBlocks, onlyCheckCollide, player.lastX, player.lastZ);
+    }
+
+    /**
+     * Whether {@link #addWorldBorder} adds the border's planes for Bedrock movement and a border the client may still
+     * lerp on its clock, to a query from {@code entityX}, {@code entityZ} against a border of {@code diameter}: the
+     * entity is strictly inside the planes and within 16 blocks of one.
+     */
+    public static boolean gathersBorderWithinSixteen(
+            PacketWorldBorder border, double diameter, double entityX, double entityZ) {
+        double size = diameter / 2;
+        double absoluteMaxSize = border.getAbsoluteMaxSize();
+        double minX = Math.floor(CultMath.clamp(border.getCenterX() - size, -absoluteMaxSize, absoluteMaxSize));
+        double minZ = Math.floor(CultMath.clamp(border.getCenterZ() - size, -absoluteMaxSize, absoluteMaxSize));
+        double maxX = Math.ceil(CultMath.clamp(border.getCenterX() + size, -absoluteMaxSize, absoluteMaxSize));
+        double maxZ = Math.ceil(CultMath.clamp(border.getCenterZ() + size, -absoluteMaxSize, absoluteMaxSize));
+        double distanceToBorder =
+                Math.min(Math.min(entityX - minX, maxX - entityX), Math.min(entityZ - minZ, maxZ - entityZ));
+        return entityX > minX && entityX < maxX && entityZ > minZ && entityZ < maxZ && distanceToBorder < 16;
+    }
+
+    /** The same border shape queried by an autonomously moving entity at its own feet. */
+    public static boolean addWorldBorder(
+            CultPlayer player,
+            SimpleCollisionBox wantedBB,
+            List<SimpleCollisionBox> listOfBlocks,
+            boolean onlyCheckCollide,
+            double entityX,
+            double entityZ) {
         // Both 26.2 and 26.3 still add the border in the Entity overload of
         // collectCollidersIgnoringWorldBorder. Only its CollisionContext
         // overload omits it; ordinary entity travel uses the former.
@@ -414,7 +443,8 @@ public class Collisions {
         double centerZ = border.getCenterZ();
 
         // For some reason, the game limits the border to 29999984 blocks wide
-        double size = border.getCurrentDiameter() / 2;
+        double diameter = border.getCurrentDiameter();
+        double size = diameter / 2;
         double absoluteMaxSize = border.getAbsoluteMaxSize();
 
         double minX = Math.floor(CultMath.clamp(centerX - size, -absoluteMaxSize, absoluteMaxSize));
@@ -422,23 +452,18 @@ public class Collisions {
         double maxX = Math.ceil(CultMath.clamp(centerX + size, -absoluteMaxSize, absoluteMaxSize));
         double maxZ = Math.ceil(CultMath.clamp(centerZ + size, -absoluteMaxSize, absoluteMaxSize));
 
-        // If the player is fully within the worldborder
-        double toMinX = player.lastX - minX;
-        double toMaxX = maxX - player.lastX;
-        double minimumInXDirection = Math.min(toMinX, toMaxX);
-
-        double toMinZ = player.lastZ - minZ;
-        double toMaxZ = maxZ - player.lastZ;
-        double minimumInZDirection = Math.min(toMinZ, toMaxZ);
-
-        double distanceToBorder = Math.min(minimumInXDirection, minimumInZDirection);
-
-        // If the player's is within 16 blocks of the worldborder, add the worldborder to the collisions (optimization)
-        if (distanceToBorder < 16
-                && player.lastX > minX
-                && player.lastX < maxX
-                && player.lastZ > minZ
-                && player.lastZ < maxZ) {
+        // Entity#collectCollidersIgnoringWorldBorder gathers the border by the queried box; Bedrock, and a border the
+        // client may still lerp on its clock, reach 16 blocks.
+        if (player.isBedrockMovement() || border.holdsClockLerp()
+                ? gathersBorderWithinSixteen(border, diameter, entityX, entityZ)
+                : entityX > minX
+                        && entityX < maxX
+                        && entityZ > minZ
+                        && entityZ < maxZ
+                        && border.gathers(
+                                entityX,
+                                entityZ,
+                                Math.max(wantedBB.maxX - wantedBB.minX, wantedBB.maxZ - wantedBB.minZ))) {
             if (listOfBlocks == null) {
                 return onlyCheckCollide
                         && (isIntersected(
@@ -552,6 +577,29 @@ public class Collisions {
             double entityBottom,
             JavaCollisionState actor,
             CollisionBoxPool pool) {
+        return getCollisionBoxes(
+                player,
+                wantedBB,
+                listOfBlocks,
+                onlyCheckCollide,
+                entityBottom,
+                actor,
+                pool,
+                player.lastX,
+                player.lastZ);
+    }
+
+    /** The same colliders queried by an autonomously moving entity at {@code entityX}, {@code entityZ}. */
+    public static boolean getCollisionBoxes(
+            CultPlayer player,
+            SimpleCollisionBox wantedBB,
+            List<SimpleCollisionBox> listOfBlocks,
+            boolean onlyCheckCollide,
+            double entityBottom,
+            JavaCollisionState actor,
+            CollisionBoxPool pool,
+            double entityX,
+            double entityZ) {
         boolean modernJava = !player.isBedrockMovement();
         if (modernJava)
             ac.cult.blocksim.data.Box.validateBounds(
@@ -560,7 +608,7 @@ public class Collisions {
         boolean direct = false;
         var registry = DataTables.defaults().registry();
 
-        boolean collided = addWorldBorder(player, wantedBB, listOfBlocks, onlyCheckCollide);
+        boolean collided = addWorldBorder(player, wantedBB, listOfBlocks, onlyCheckCollide, entityX, entityZ);
         if (onlyCheckCollide && collided) return true;
 
         int minBlockX = (int) Math.floor(wantedBB.minX - COLLISION_EPSILON) - 1;

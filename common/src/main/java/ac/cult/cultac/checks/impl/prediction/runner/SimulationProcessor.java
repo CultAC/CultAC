@@ -1692,6 +1692,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             // Entity#stuckSpeedMultiplier starts at Vec3.ZERO on the new LocalPlayer.
             this.lastPredictionOfReplacedPlayer =
                     this.player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
+            this.player.checkManager.getWorldBorder().setUncertainGather(false);
         }
     }
 
@@ -1741,7 +1742,70 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         collisionProbe.openGatherMemo(memoise);
         scratch.openKeptHandlers();
         try {
-            return predict(
+            return predictBorderGathers(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    lastTickSkip,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile,
+                    memoise);
+        } finally {
+            stepCollisionMemo.close();
+            collisionProbe.closeGatherMemo();
+            scratch.closeKeptHandlers();
+        }
+    }
+
+    /**
+     * The prediction with the border gather the last prediction followed where the border the client holds leaves
+     * WorldBorder#isInsideCloseToBorder open, and with the other gather when that one fails. An accepted movement keeps
+     * its gather for the next predictions.
+     */
+    private PredictionResult predictBorderGathers(
+            CultPlayer player,
+            Set<Vec3> startingVel,
+            PredictionResult lastPrediction,
+            Vec3 target,
+            Vec3 start,
+            Vec3 end,
+            LastInstance lastTickSkip,
+            boolean testing,
+            float xRot,
+            float yRot,
+            AuthoredMovementFrame authoredMovementFrame,
+            MovementProfile movementProfile,
+            boolean memoise) {
+        var border = player.checkManager.getWorldBorder();
+        boolean preferred = border.getUncertainGather();
+        border.watchUncertainGather();
+        PredictionResult selected = predict(
+                player,
+                startingVel,
+                lastPrediction,
+                target,
+                start,
+                end,
+                lastTickSkip,
+                testing,
+                xRot,
+                yRot,
+                authoredMovementFrame,
+                movementProfile);
+        if (!border.readUncertainGather() || selected.getFlags().isEmpty() || selected.isExempt()) return selected;
+        boolean chosen = preferred;
+        // Both memos hold colliders gathered with the other border gather.
+        stepCollisionMemo.open(memoise);
+        collisionProbe.openGatherMemo(memoise);
+        border.setUncertainGather(!preferred);
+        try {
+            PredictionResult other = predict(
                     player,
                     startingVel,
                     lastPrediction,
@@ -1754,11 +1818,14 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     yRot,
                     authoredMovementFrame,
                     movementProfile);
+            if (JavaMovementEngine.INSTANCE.isBetterCandidate(other, selected)) {
+                selected = other;
+                chosen = !preferred;
+            }
         } finally {
-            stepCollisionMemo.close();
-            collisionProbe.closeGatherMemo();
-            scratch.closeKeptHandlers();
+            border.setUncertainGather(!testing && selected.getFlags().isEmpty() ? chosen : preferred);
         }
+        return selected;
     }
 
     private PredictionResult predict(
