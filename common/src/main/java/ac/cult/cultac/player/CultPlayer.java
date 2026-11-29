@@ -31,6 +31,7 @@ import ac.cult.cultac.manager.player.features.FeatureManagerImpl;
 import ac.cult.cultac.manager.player.handlers.NoOpResyncHandler;
 import ac.cult.cultac.network.CultWrite;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.network.protocol.util.viaversion.ViaVersionUtil;
@@ -77,6 +78,7 @@ import ac.cult.cultac.utils.nmsutil.BoatRiderYaw;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import ac.cult.cultac.utils.visibility.VisibilityDebug;
 import ac.grim.grimac.api.AbstractCheck;
 import ac.grim.grimac.api.GrimUser;
@@ -2128,6 +2130,39 @@ public class CultPlayer implements GrimUser {
             }
             user.write(new ac.cult.cultac.network.packet.EntityMetadata(entityID, List.of(flags)));
         });
+    }
+
+    // The player's own DATA_LIVING_ENTITY_FLAGS entry as most recently sent by the server.
+    public volatile EntityMetadata.Entry serverSentSelfLivingFlags;
+    // Whether the self living flags being written are resyncItemUse's resend rather than the server's.
+    public boolean resendingSelfLivingFlags;
+
+    /**
+     * Resends the server's living flags for this player. SynchedEntityData#assignValues calls
+     * LocalPlayer#onSyncedDataUpdated even for an unchanged byte, which starts or stops the client's use to match the
+     * server's, so an item use the client and Cult disagree on ends at this packet's proof.
+     */
+    public void resyncItemUse() {
+        runSafely(this::writeSelfLivingFlags);
+    }
+
+    /** Dispatches at the outbound position, where the send handlers run inside the write and see the flag. */
+    private void writeSelfLivingFlags() {
+        if (!canSendPlayPackets()) return;
+        if (!user.isPreparingWrites()) {
+            user.executeAfterWrites(this::writeSelfLivingFlags);
+            return;
+        }
+        var flags = serverSentSelfLivingFlags;
+        if (flags == null) {
+            flags = EntityMetadata.Entry.byteValue(WatchableIndexUtil.LIVING_ENTITY_FLAGS, (byte) 0);
+        }
+        resendingSelfLivingFlags = true;
+        try {
+            user.write(new EntityMetadata(entityID, List.of(flags)));
+        } finally {
+            resendingSelfLivingFlags = false;
+        }
     }
 
     @Nullable
