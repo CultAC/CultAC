@@ -117,9 +117,21 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
                     flagged = onTickPacket(
                             player.packetStateData.lastSendPositionYaw, player.packetStateData.lastSendPositionPitch);
                 }
+            } else if (levelLoadingScreenShown()) {
+                ended(shouldModifyPackets());
+                return;
             }
             judged(flagged);
         }
+    }
+
+    // Minecraft#tick runs handleKeybinds, which alone sends use_item, only without a screen; the LevelLoadingScreen
+    // stays until the tick that sends player_loaded, unless a server packet set another screen in its place
+    private boolean levelLoadingScreenShown() {
+        return !player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && !player.packetStateData.playerLoadedIntoLevel
+                && player.openWindow.levelLoadingScreenShown();
     }
 
     private PacketEntity riddenBoat() {
