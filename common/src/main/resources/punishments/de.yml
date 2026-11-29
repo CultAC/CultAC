@@ -1,6 +1,7 @@
 # %check_name% - Name der Prüfung
 # %description% - description of the check
 # %vl% - Verstöße
+# %group_flags% - die Verstöße der Gruppe im Zeitfenster je Prüfung, z. B. SprintD x15, Timer x2
 # %verbose% - zusätzliche Informationen
 # %player% - Spielername
 # [alert] - spezieller Befehl zur Alarmierung

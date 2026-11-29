@@ -1,7 +1,9 @@
 package ac.cult.cultac.manager;
 
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import java.util.ArrayDeque;
+import java.util.function.ObjIntConsumer;
 
 /** The flags a punishment group counts, oldest first; each flag counts once until it is older than the window. */
 final class ViolationWindow {
@@ -51,6 +53,13 @@ final class ViolationWindow {
     /** The flags in the window of the check with {@code checkKey}. */
     int count(String checkKey) {
         return counts.getInt(checkKey);
+    }
+
+    /** Hands {@code action} each check key in the window with its flag count. */
+    void forEachCount(ObjIntConsumer<String> action) {
+        for (Object2IntMap.Entry<String> entry : counts.object2IntEntrySet()) {
+            action.accept(entry.getKey(), entry.getIntValue());
+        }
     }
 
     /** Consecutive flags of one check at one instant. */

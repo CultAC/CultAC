@@ -1,6 +1,7 @@
 # %check_name% - Kontrolün ismi
 # %description% - Kontrolün açıklaması
 # %vl% - Yapılan ihlaller
+# %group_flags% - Grubun penceresindeki ihlaller, kontrol başına, ör. SprintD x15, Timer x2
 # %verbose% - Ekstra bilgilendirme
 # %player% - Oyuncu ismi
 # [alert] - Uyarılar için bunu kullanın

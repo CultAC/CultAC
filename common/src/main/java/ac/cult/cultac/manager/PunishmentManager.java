@@ -188,10 +188,11 @@ public class PunishmentManager implements ConfigReloadable {
      * MessageUtil#miniMessage} when {@code asText}; {@code verbose} is rendered only for a %verbose% in it.
      */
     private String replaceAlertPlaceholders(
-            ParsedCommand command, int vl, Check check, Supplier<String> verbose, boolean asText) {
+            PunishGroup group, ParsedCommand command, int vl, Check check, Supplier<String> verbose, boolean asText) {
         String original = command.alertFormat != null
                 ? command.alertFormat
                 : command.command.replace("[alert]", alertString).replace("[proxy]", proxyAlertString);
+        if (original.contains("%group_flags%")) original = original.replace("%group_flags%", groupFlags(group));
         String filled = original.replace("%check_name%", check.getDisplayName())
                 .replace("%experimental%", check.isExperimental() ? experimentalSymbol : "")
                 .replace("%vl%", Integer.toString(vl))
@@ -203,6 +204,27 @@ public class PunishmentManager implements ConfigReloadable {
         if (!replaced.contains("%verbose%")) return replaced;
         String text = safeGet(verbose);
         return replaced.replace("%verbose%", asText ? MessageUtil.plainText(text) : MessageUtil.miniMessageSafe(text));
+    }
+
+    /**
+     * The flags in {@code group}'s window as {@code <check> x<count>} by check display name, most flags first, joined
+     * by ", ". A check the group does not hold shows by its stable key.
+     */
+    static String groupFlags(PunishGroup group) {
+        Map<String, Integer> byKey = new HashMap<>();
+        synchronized (group.violations) {
+            group.violations.forEachCount(byKey::put);
+        }
+        Map<String, Integer> counts = new HashMap<>();
+        for (Map.Entry<String, Integer> entry : byKey.entrySet()) {
+            Check check = heldCheck(group, entry.getKey());
+            counts.merge(check != null ? check.getDisplayName() : entry.getKey(), entry.getValue(), Integer::sum);
+        }
+        List<Map.Entry<String, Integer>> sorted = new ArrayList<>(counts.entrySet());
+        sorted.sort(Map.Entry.<String, Integer>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()));
+        StringJoiner joined = new StringJoiner(", ");
+        for (Map.Entry<String, Integer> entry : sorted) joined.add(entry.getKey() + " x" + entry.getValue());
+        return joined.toString();
     }
 
     public boolean handleAlert(CultPlayer player, String verbose, Check check) {
@@ -240,7 +262,7 @@ public class PunishmentManager implements ConfigReloadable {
                             && CultAPI.INSTANCE.getAlertManager().hasVerboseListeners(player)) {
                         sentDebug = true;
                         try {
-                            String listenerCmd = replaceAlertPlaceholders(command, vl, check, verbose, true);
+                            String listenerCmd = replaceAlertPlaceholders(group, command, vl, check, verbose, true);
                             verboseListeners = CultAPI.INSTANCE
                                     .getAlertManager()
                                     .sendVerbose(
@@ -268,7 +290,7 @@ public class PunishmentManager implements ConfigReloadable {
                         boolean canceled = false;
                         if (!builtin || !COMMAND_CHANNEL.isEmpty()) {
                             try {
-                                cmd = replaceAlertPlaceholders(command, vl, check, shown, false);
+                                cmd = replaceAlertPlaceholders(group, command, vl, check, shown, false);
                                 canceled = COMMAND_CHANNEL.fire(
                                         RuntimeEnvironment.outwardUser(player),
                                         RuntimeEnvironment.outwardCheck(check),
@@ -308,12 +330,12 @@ public class PunishmentManager implements ConfigReloadable {
                                     CultAPI.INSTANCE
                                             .getAlertManager()
                                             .forwardAlert(MessageUtil.relayed(MessageUtil.miniMessage(
-                                                    replaceAlertPlaceholders(command, vl, check, shown, true))));
+                                                    replaceAlertPlaceholders(group, command, vl, check, shown, true))));
                                 case "[alert]" -> {
                                     sentDebug = true;
                                     Component message = CheckNameLink.link(
                                             MessageUtil.miniMessage(
-                                                    replaceAlertPlaceholders(command, vl, check, shown, true)),
+                                                    replaceAlertPlaceholders(group, command, vl, check, shown, true)),
                                             check);
                                     if (testMode) { // secret test mode
                                         if (verboseListeners == null

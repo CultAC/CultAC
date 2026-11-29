@@ -1,6 +1,7 @@
 # %check_name% - name of the check
 # %description% - description of the check
 # %vl% - violations
+# %group_flags% - the flags in the group's window by check, e.g. SprintD x15, Timer x2
 # %verbose% - extra information
 # %player% - player name
 # [alert] - special command to alert
