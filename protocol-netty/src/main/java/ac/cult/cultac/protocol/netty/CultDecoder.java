@@ -154,7 +154,10 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             ForwardHold hold = connection.forwardHold();
             boolean tickInput = hold.takeTickInputMark();
             if (!forwards) {
+                hold.notForwarded();
+                if (endsHold(readType)) hold.settle(true);
                 if (releasesTickInput(readType)) hold.releaseTickInput(this);
+                hold.drain(this);
                 return;
             }
             ByteBuf output = forwardFrame;
@@ -168,7 +171,13 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                 return;
             }
             if (releasesTickInput(readType)) hold.releaseTickInput(this);
-            send(output, type, packet);
+            if (!hold.holds()) {
+                send(output, type, packet);
+                return;
+            }
+            hold.add(output, type, packet);
+            if (endsHold(readType)) hold.settle(true);
+            hold.drain(this);
         }
 
         @Override
@@ -194,15 +203,20 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
         }
     }
 
+    /** No packet stays held past the client tick it was sent in, or across a phase change. */
+    private boolean endsHold(PacketType<?> type) {
+        return type == ServerboundPackets.CLIENT_TICK_END
+                || type == ServerboundPackets.CONFIGURATION_ACKNOWLEDGED
+                || connection.phase(PacketDirection.SERVERBOUND) != ConnectionPhase.PLAY;
+    }
+
     /**
      * LocalPlayer sends the tick's movement, or else Minecraft#tick its tick end, right after the tick's input.
      * Observe-only forwards in the client's order, so an input kept before it started goes ahead of the next packet.
      */
     private boolean releasesTickInput(PacketType<?> type) {
         var observed = connection.player();
-        return type == ServerboundPackets.CLIENT_TICK_END
-                || type == ServerboundPackets.CONFIGURATION_ACKNOWLEDGED
-                || connection.phase(PacketDirection.SERVERBOUND) != ConnectionPhase.PLAY
+        return endsHold(type)
                 || type == ServerboundPackets.MOVE_PLAYER
                 || type == ServerboundPackets.MOVE_VEHICLE
                 || observed != null && observed.isObserveOnly();
