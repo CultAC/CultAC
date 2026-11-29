@@ -176,7 +176,9 @@ public final class JavaTeleportTracker {
                             || (receivedTransaction == teleportPos.getTransaction() && idSentAhead(teleportPos)))) {
                 pendingTeleports.poll();
                 player.compensatedWorld.onClientPositionSet();
-                TeleportAcceptData accepted = answers.complete(teleportPos, clamped, true);
+                // The rotation this response replaces is the one the client handled the teleport with.
+                TeleportAcceptData accepted =
+                        answers.complete(teleportPos.resolvePositionRotation(player.xRot, player.yRot), clamped, true);
                 accepted.setForwardedPosition(clamped);
                 return accepted;
             } else if (teleportPos.isPositionOnly() && receivedTransaction <= teleportPos.getTransaction()) {
@@ -324,6 +326,40 @@ public final class JavaTeleportTracker {
                 sourcePitch,
                 finalYaw,
                 finalPitch,
+                Float.NaN,
+                Float.NaN);
+    }
+
+    /**
+     * {@code packetYaw}/{@code packetPitch} are a player_position's own rotation, whose source the acceptance
+     * resolves; NaN keeps {@code sourceYaw}/{@code sourcePitch}.
+     */
+    public void addSentTeleport(
+            Vec3 position,
+            Vec3 deltaMovement,
+            int transaction,
+            RelativeFlag flags,
+            boolean plugin,
+            int teleportId,
+            float sourceYaw,
+            float sourcePitch,
+            float finalYaw,
+            float finalPitch,
+            float packetYaw,
+            float packetPitch) {
+        addSentTeleport(
+                position,
+                deltaMovement,
+                transaction,
+                flags,
+                plugin,
+                teleportId,
+                sourceYaw,
+                sourcePitch,
+                finalYaw,
+                finalPitch,
+                packetYaw,
+                packetPitch,
                 null);
     }
 
@@ -335,7 +371,19 @@ public final class JavaTeleportTracker {
     public void addSentCorrection(
             Vec3 position, Vec3 deltaMovement, int transaction, RelativeFlag flags, int teleportId, boolean onGround) {
         addSentTeleport(
-                position, deltaMovement, transaction, flags, false, teleportId, 0.0F, 0.0F, 0.0F, 0.0F, onGround);
+                position,
+                deltaMovement,
+                transaction,
+                flags,
+                false,
+                teleportId,
+                0.0F,
+                0.0F,
+                0.0F,
+                0.0F,
+                Float.NaN,
+                Float.NaN,
+                onGround);
     }
 
     private void addSentTeleport(
@@ -349,9 +397,12 @@ public final class JavaTeleportTracker {
             float sourcePitch,
             float finalYaw,
             float finalPitch,
+            float packetYaw,
+            float packetPitch,
             Boolean sentOnGround) {
         TeleportData data = new TeleportData(
                 position, flags, deltaMovement, transaction, teleportId, sourceYaw, sourcePitch, finalYaw, finalPitch);
+        data.setPacketRotation(packetYaw, packetPitch);
         data.setSentOnGround(sentOnGround);
         data.setSentWhileVehicle(player.compensatedEntities.vehicles.serverPlayerVehicle != null
                 || player.compensatedEntities.getSelf().inVehicle());

@@ -43,6 +43,10 @@ public class TeleportData {
     float sourcePitch;
     float finalYaw;
     float finalPitch;
+    /** A player_position's own rotation, absolute or relative by {@link #flags}; NaN when the source is given. */
+    private float packetYaw = Float.NaN;
+
+    private float packetPitch = Float.NaN;
 
     @Setter
     int transaction;
@@ -132,10 +136,32 @@ public class TeleportData {
         copy.playerRotation = playerRotation;
         copy.sentWhileVehicle = sentWhileVehicle;
         copy.sentDuringVehicleDismount = sentDuringVehicleDismount;
+        copy.packetYaw = packetYaw;
+        copy.packetPitch = packetPitch;
         copy.bedrockOnGround = bedrockOnGround;
         copy.sentOnGround = sentOnGround;
         copy.bedrockTransportRevision = bedrockTransportRevision;
         copy.bedrockOperation = bedrockOperation;
+        return copy;
+    }
+
+    public void setPacketRotation(float yaw, float pitch) {
+        packetYaw = yaw;
+        packetPitch = pitch;
+    }
+
+    /**
+     * ClientPacketListener#handleMovePlayer builds PositionMoveRotation#of from the rotation the client holds when it
+     * handles the packet, not the one it had reported when the packet was sent: {@code yaw}/{@code pitch}, its last
+     * report or what an earlier teleport it handled since left.
+     */
+    public TeleportData resolvePositionRotation(float yaw, float pitch) {
+        if (Float.isNaN(packetYaw)) return this;
+        TeleportData copy = copyWithLocation(location);
+        copy.sourceYaw = yaw;
+        copy.sourcePitch = pitch;
+        copy.finalYaw = (flags.isSet(RelativeFlag.Y_ROT.getMask()) ? yaw : 0.0F) + packetYaw;
+        copy.finalPitch = clampPitch((flags.isSet(RelativeFlag.X_ROT.getMask()) ? pitch : 0.0F) + packetPitch);
         return copy;
     }
 
