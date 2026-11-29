@@ -303,6 +303,41 @@ class CultPunishmentUpgradeTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "  Misc: {checks: [Chat, Exploit, Vehicle], commands: ['10:5 [alert]']}\n",
+                "  Misc: {\n    checks: [Chat, Exploit,\n      Vehicle],\n    commands: ['10:5 [alert]']\n  }\n",
+                "  Misc:\n    checks: [Chat, Exploit,\n      Vehicle]\n    commands: ['10:5 [alert]']\n"
+            })
+    void extendsAFlowStyleGroupAsValidYaml(String misc) throws Exception {
+        Path file = write("cult-config-version: 3\nPunishments:\n" + misc
+                + "  Combat:\n    checks: [Reach]  # kept\n    commands: ['1:1 [log]']\n");
+        upgrade(file);
+        var data = read(file);
+        assertEquals(List.of("Chat", "Exploit", "SkinBlinker", "Vehicle"), checks(data, "Misc"));
+        assertEquals(List.of("10:5 [alert]"), group(data, "Misc").get("commands"));
+        assertEquals(List.of("Reach"), checks(data, "Combat"));
+        assertTrue(Files.readString(file).contains("# kept"));
+        assertNull(PunishmentRules.parse(new ArrayList<>(((Map<?, ?>) data.get("Punishments")).values()))
+                .failure());
+    }
+
+    @Test
+    void addsGroupsInsideAFlowStylePunishmentsMap() throws Exception {
+        Path file = write("cult-config-version: 1\n"
+                + "Punishments: {Custom: {checks: [Reach], commands: ['1:1 custom']}}  # compact\n");
+        upgrade(file);
+        var data = read(file);
+        assertEquals(List.of("Reach"), checks(data, "Custom"));
+        assertEquals(List.of("1:1 custom"), group(data, "Custom").get("commands"));
+        assertEquals(List.of("KeepSprint"), checks(data, "Knockback"));
+        assertEquals(List.of("Cloud"), checks(data, "Cloud"));
+        assertEquals(1800, group(data, "Cloud").get("remove-violations-after"));
+        assertEquals(5, data.get("cult-config-version"));
+        assertTrue(Files.readString(file).contains("# compact"));
+    }
+
     @Test
     void excludesTheCloudChecksFromAnUnmodifiedDefaultMisc() throws Exception {
         Path file = write(REVISION_4);
