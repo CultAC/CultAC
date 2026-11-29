@@ -1,6 +1,7 @@
 # %check_name% - nombre de la comprobación
 # %description% - description of the check
 # %vl% - violaciones
+# %group_flags% - las violaciones del grupo en su ventana por check, p. ej. SprintD x15, Timer x2
 # %verbose% - informacion extra
 # %player% - nombre del jugador
 # [alert] - comando especial para alertar

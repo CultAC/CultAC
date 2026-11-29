@@ -1,6 +1,7 @@
 # %check_name% – チェックの名前
 # %description% - チェックの説明
 # %vl% - 違反回数
+# %group_flags% - グループの期間内の違反をチェックごとに表示 (例: SprintD x15, Timer x2)
 # %verbose% - 追加情報
 # %player% - プレイヤー名
 # [alert] - アラート通知を行う特別なコマンド

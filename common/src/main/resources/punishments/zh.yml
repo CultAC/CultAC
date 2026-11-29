@@ -1,6 +1,7 @@
 # %check_name% - 检查名称
 # %description% - 检查的介绍
 # %vl% - 违规
+# %group_flags% - 组窗口内各检查的违规次数，例如 SprintD x15, Timer x2
 # %verbose% - 额外信息
 # %player% - 玩家名字
 # [alert] - 警告的特殊命令

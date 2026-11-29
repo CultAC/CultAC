@@ -1,6 +1,7 @@
 # %check_name% - название проверки
 # %description% - description of the check
 # %vl% - нарушения
+# %group_flags% - нарушения группы в её окне по проверкам, напр. SprintD x15, Timer x2
 # %verbose% - дополнительная информация
 # %player% - имя игрока
 # [alert] - специальная команда для оповещения

@@ -1,6 +1,7 @@
 # %check_name% - naam van de controle
 # %description% - description of the check
 # %vl% - overtredingen
+# %group_flags% - de overtredingen van de groep in het venster per check, bijv. SprintD x15, Timer x2
 # %verbose% - extra informatie
 # %player% - spelersnaam
 # [alert] - speciaal commando om te waarschuwen
