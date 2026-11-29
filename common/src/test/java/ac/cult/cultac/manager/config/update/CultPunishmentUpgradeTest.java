@@ -3,6 +3,7 @@ package ac.cult.cultac.manager.config.update;
 import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.cultac.manager.PunishmentRules;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -336,6 +337,61 @@ class CultPunishmentUpgradeTest {
         assertEquals(1800, group(data, "Cloud").get("remove-violations-after"));
         assertEquals(5, data.get("cult-config-version"));
         assertTrue(Files.readString(file).contains("# compact"));
+    }
+
+    @Test
+    void extendsAFlowStyleGroupWhoseCommandsAliasAnAnchorElsewhere() throws Exception {
+        Path file = write("""
+                cult-config-version: 3
+                base-commands: &commands
+                  - '1:1 [alert]'
+                Punishments:
+                  Misc: {checks: [Exploit], commands: *commands}
+                """);
+        assertTrue(upgrade(file).migrated);
+        var data = read(file);
+        assertEquals(5, data.get("cult-config-version"));
+        assertEquals(List.of("Exploit", "SkinBlinker"), checks(data, "Misc"));
+        assertEquals(List.of("1:1 [alert]"), group(data, "Misc").get("commands"));
+        assertTrue(Files.readString(file).contains("commands: *commands}"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                // Block-style selectors aliasing a list written elsewhere, in either style.
+                "base-checks: &checks\n  - Exploit\nPunishments:\n  Misc:\n    checks: *checks\n"
+                        + "    commands: ['1:1 [alert]']\n",
+                "base-checks: &checks [Exploit]\nPunishments:\n  Misc:\n    checks: *checks\n"
+                        + "    commands: ['1:1 [alert]']\n",
+                // A flow-style group holding an anchor another group aliases.
+                "Punishments:\n  Misc: {checks: [Exploit], commands: &commands ['1:1 [alert]']}\n"
+                        + "  Combat: {checks: [Reach], commands: *commands}\n",
+                // An anchored flow-style group, and anchored inline selectors.
+                "Punishments:\n  Misc: &misc {checks: [Exploit], commands: ['1:1 [alert]']}\n  Copy: *misc\n",
+                "Punishments:\n  Misc:\n    checks: &misc [Exploit]\n    commands: ['1:1 [alert]']\n"
+                        + "  Copy:\n    checks: *misc\n    commands: ['1:1 [log]']\n"
+            })
+    void extendsAGroupAsYamlWhoseAnchorsAndAliasesStillResolve(String punishments) throws Exception {
+        Path file = write("cult-config-version: 3\n" + punishments);
+        assertTrue(upgrade(file).migrated);
+        var data = read(file);
+        assertEquals(5, data.get("cult-config-version"));
+        assertEquals(List.of("Exploit", "SkinBlinker"), checks(data, "Misc"));
+        assertEquals(List.of("1:1 [alert]"), group(data, "Misc").get("commands"));
+    }
+
+    @Test
+    void leavesTheFileAndItsVersionAsTheyWereWhenAPatchWouldBreakIt() throws Exception {
+        // The new groups rewrite the one-line Punishments map, which cannot keep the anchor `other` names.
+        String original = """
+                cult-config-version: 3
+                Punishments: {Custom: {checks: [Reach], commands: &cmds ['1:1 custom']}}
+                other: *cmds
+                """;
+        Path file = write(original);
+        assertThrows(IOException.class, () -> upgrade(file));
+        assertEquals(original, Files.readString(file));
     }
 
     @Test
