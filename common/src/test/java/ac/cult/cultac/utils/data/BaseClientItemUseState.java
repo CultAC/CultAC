@@ -122,6 +122,8 @@ final class BaseClientItemUseState {
     private List<Use> candidates = List.of();
     private boolean inactive = true;
     private Use obligation;
+    private boolean serverReplacedMain;
+    private boolean serverReplacedOff;
     private long session;
     private int lastPreparedTick = Integer.MIN_VALUE;
     private Snapshot prepared = Snapshot.NONE;
@@ -215,9 +217,13 @@ final class BaseClientItemUseState {
         if (candidates.isEmpty()) inactive = true;
         if (obligation != null) {
             SimItemStack held = obligation.hand() == Hand.MAIN_HAND ? main : off;
+            boolean serverReplaced = obligation.hand() == Hand.MAIN_HAND ? serverReplacedMain : serverReplacedOff;
             if (sameItem(obligation.stack(), held))
                 obligation = new Use(obligation.hand(), held.copy(), nextRemaining(obligation.remaining()), held);
+            else if (serverReplaced) obligation = null;
         }
+        serverReplacedMain = false;
+        serverReplacedOff = false;
         float legal = inactive ? 1 : 0;
         // LocalPlayer#modifyInput slows by any use the client may hold, including one it may have refused.
         float slowest = 1;
@@ -384,6 +390,8 @@ final class BaseClientItemUseState {
 
     public void reset() {
         release();
+        serverReplacedMain = false;
+        serverReplacedOff = false;
         lastPreparedTick = Integer.MIN_VALUE;
         prepared = Snapshot.NONE;
     }

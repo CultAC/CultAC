@@ -1,10 +1,13 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.nbt.CanonicalSnbt;
+import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
@@ -83,39 +86,97 @@ class ItemUseDesyncSetbackTest {
 
     /**
      * A server that puts another item in the used hand ends its use there (LivingEntity#updatingUsingItem), and so
-     * does the client once it handles the slot, without a release or a living-flags update. The unslowed client is
-     * not corrected.
+     * does the client at its next tick, without a release or a living-flags update. The unslowed client is not
+     * corrected.
      */
     @Test
     void aUseEndsWhenItsHandHoldsAnotherItem() throws Exception {
         try (var f = new JavaTickFixture()) {
-            f.player.nettyScheduler.removeScheduler();
-            var bow = ItemUtil.modelItems().stack("minecraft:bow", 1);
-            f.player.getInventory().inventory.setHeldItem(bow);
-            Vec3 position = new Vec3(0.5, FLOOR_Y + 200, 0.5);
-            Vec3 velocity = Vec3.ZERO;
-            f.place(position, velocity);
-            f.player.sendTransaction();
-            f.pongThrough(f.player.lastTransactionSent.get());
-            SetbackTeleportUtil teleports = f.player.getSetbackTeleportUtil();
-            f.player.clientItemUse.start(Hand.MAIN_HAND, bow, ClientItemUseState.duration(bow), true);
-            int menuSlot = f.player.getInventory().inventory.menuSlotForStorage(Inventory.HOTBAR_OFFSET);
-            var slot = new InventoryPackets.Slot(0, 1, menuSlot, ItemUtil.modelItems().stack("minecraft:blaze_rod", 1));
+            useBow(f, Hand.MAIN_HAND, ItemUtil.modelItems().stack("minecraft:bow", 1));
+            serverSlots(f, Inventory.HOTBAR_OFFSET, ItemUtil.modelItems().stack("minecraft:blaze_rod", 1));
+            assertEquals(-1, firstCorrection(f, true));
+            assertFalse(f.player.clientItemUse.hasObligation());
+        }
+    }
+
+    @Test
+    void anOffhandUseEndsWhenItsHandHoldsAnotherItem() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            useBow(f, Hand.OFF_HAND, ItemUtil.modelItems().stack("minecraft:bow", 1));
+            serverSlots(f, Inventory.SLOT_OFFHAND, ItemUtil.modelItems().stack("minecraft:blaze_rod", 1));
+            assertEquals(-1, firstCorrection(f, true));
+            assertFalse(f.player.clientItemUse.hasObligation());
+        }
+    }
+
+    /** The hand holds the used item again at the client's next tick, so LivingEntity#updatingUsingItem keeps the use. */
+    @Test
+    void aUseOutlivesAnotherItemReplacedBeforeTheNextTick() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            useBow(f, Hand.MAIN_HAND, ItemUtil.modelItems().stack("minecraft:bow", 1));
+            serverSlots(
+                    f,
+                    Inventory.HOTBAR_OFFSET,
+                    ItemUtil.modelItems().stack("minecraft:blaze_rod", 1),
+                    ItemUtil.modelItems().stack("minecraft:bow", 1));
+            assertTrue(firstCorrection(f, false) >= 0, "no correction");
+            assertTrue(f.player.clientItemUse.hasObligation());
+        }
+    }
+
+    /** ItemStack#isSameItem compares the item alone, so other components keep the use. */
+    @Test
+    void aUseOutlivesTheSameItemWithOtherComponents() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            useBow(f, Hand.MAIN_HAND, ItemUtil.modelItems().stack("minecraft:bow", 1));
+            var modelled = ItemUtil.modelItems().stack("minecraft:bow", 1);
+            modelled.setComponent("minecraft:custom_model_data", CanonicalSnbt.parse("{floats:[7.0f]}"));
+            serverSlots(f, Inventory.HOTBAR_OFFSET, modelled);
+            assertTrue(firstCorrection(f, false) >= 0, "no correction");
+            assertTrue(f.player.clientItemUse.hasObligation());
+        }
+    }
+
+    /** An airborne player holding {@code bow} in {@code hand} whose use the client has certainly started. */
+    private static void useBow(JavaTickFixture f, Hand hand, SimItemStack bow) {
+        f.player.nettyScheduler.removeScheduler();
+        if (hand == Hand.MAIN_HAND) f.player.getInventory().inventory.setHeldItem(bow);
+        else f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, bow);
+        f.place(new Vec3(0.5, FLOOR_Y + 200, 0.5), Vec3.ZERO);
+        f.player.sendTransaction();
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.player.clientItemUse.start(hand, bow, ClientItemUseState.duration(bow), true);
+    }
+
+    /** The server sets {@code storageSlot} to each of {@code items}; the client handles all before its next tick. */
+    private static void serverSlots(JavaTickFixture f, int storageSlot, SimItemStack... items) {
+        int menuSlot = f.player.getInventory().inventory.menuSlotForStorage(storageSlot);
+        for (SimItemStack item : items) {
+            var slot = new InventoryPackets.Slot(0, 1, menuSlot, item);
             var event = new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, slotType(), slot, false);
             f.player.getInventory().onContainerSetSlot(event, f.player, slot);
             event.tasksAfter().forEach(Runnable::run);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.input(FORWARD);
-            for (int tick = 0; tick < 40; tick++) {
-                Vec3 move = velocity.add(ClientMoveInput.of(f, FORWARD, 1.0F, AIR_SPEED, f.player.yRot));
-                position = position.add(move);
-                PredictionResult result = f.tick(position, false);
-                assertTrue(JavaTickFixture.exact(result), "tick " + tick + ": " + JavaTickFixture.describe(result));
-                SetBackData setback = teleports.getRequiredSetBack();
-                assertTrue(setback == null || setback.isComplete(), "tick " + tick + ": corrected");
-                velocity = new Vec3(move.x * 0.91F, (move.y - 0.08) * 0.98F, move.z * 0.91F);
-            }
         }
+        f.pongThrough(f.player.lastTransactionSent.get());
+    }
+
+    /** The first of 40 unslowed forward ticks that is corrected, or -1. */
+    private static int firstCorrection(JavaTickFixture f, boolean requireExact) {
+        SetbackTeleportUtil teleports = f.player.getSetbackTeleportUtil();
+        Vec3 position = new Vec3(f.player.x, f.player.y, f.player.z);
+        Vec3 velocity = Vec3.ZERO;
+        f.input(FORWARD);
+        for (int tick = 0; tick < 40; tick++) {
+            Vec3 move = velocity.add(ClientMoveInput.of(f, FORWARD, 1.0F, AIR_SPEED, f.player.yRot));
+            position = position.add(move);
+            PredictionResult result = f.tick(position, false);
+            SetBackData setback = teleports.getRequiredSetBack();
+            if (setback != null && !setback.isComplete()) return tick;
+            if (requireExact)
+                assertTrue(JavaTickFixture.exact(result), "tick " + tick + ": " + JavaTickFixture.describe(result));
+            velocity = new Vec3(move.x * 0.91F, (move.y - 0.08) * 0.98F, move.z * 0.91F);
+        }
+        return -1;
     }
 
     @SuppressWarnings("unchecked")
