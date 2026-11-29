@@ -1654,7 +1654,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         }
 
         VehicleMountResyncState mountResyncState = null;
-        if (mountsLocalPlayer) {
+        // ClientPacketListener#handleSetEntityPassengersPacket changes nothing for a list it already applied.
+        if (mountsLocalPlayer
+                && !player.compensatedEntities.vehicles.isServerPassengerListOf(packet.vehicleId(), passengers)) {
             if (!player.isObserveOnly()
                     && player.compensatedEntities.vehicles.shouldProtocolResyncOnMount(vehicle, passengers)) {
                 mountResyncState = vehicleMountResyncState(packet.vehicleId());

@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
  */
 class VehicleMountSnapNudgeTest {
     private static final int VEHICLE = 100;
+    private static final int SECOND_PASSENGER = 101;
     private static final double SNAP_DISTANCE = 1.0E-5F;
 
     @Test
@@ -74,16 +75,21 @@ class VehicleMountSnapNudgeTest {
         }
     }
 
-    /** A boat the client already drives as sent stays where the client moved it, which the resync alone snaps. */
+    /**
+     * A boat the client already drives as sent stays where the client moved it, which the resync alone snaps: here a
+     * second passenger boards behind the player.
+     */
     @Test
     void aResyncThatAlreadySnapsADrivenVehicleIsSentAlone() throws Exception {
         try (var f = new JavaTickFixture()) {
             Vec3 tracked = new Vec3(0.75, FLOOR_Y, 0.5);
             addVehicle(f, EntityTypeIds.OAK_BOAT, new Vec3(0.5, FLOOR_Y, 0.5), tracked);
+            f.addEntity(SECOND_PASSENGER, "minecraft:pig", new Vec3(1.5, FLOOR_Y, 0.5));
+            f.pongThrough(f.player.lastTransactionSent.get());
             mountMoves(f);
             int queued = f.player.getSetbackTeleportUtil().vehicleTeleports().queuedVehicleTeleportCount();
 
-            List<ClientboundMoveVehicle> moves = mountMoves(f);
+            List<ClientboundMoveVehicle> moves = mountMoves(f, List.of(f.player.entityID, SECOND_PASSENGER));
 
             assertEquals(1, moves.size());
             assertEquals(tracked, position(moves.get(0)));
@@ -156,7 +162,11 @@ class VehicleMountSnapNudgeTest {
 
     /** The MoveVehicle packets a set_passengers mounting the local player writes after itself, in order. */
     private static List<ClientboundMoveVehicle> mountMoves(JavaTickFixture f) {
-        var packet = new ClientboundSetPassengers(VEHICLE, List.of(f.player.entityID));
+        return mountMoves(f, List.of(f.player.entityID));
+    }
+
+    private static List<ClientboundMoveVehicle> mountMoves(JavaTickFixture f, List<Integer> passengers) {
+        var packet = new ClientboundSetPassengers(VEHICLE, passengers);
         var event = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_PASSENGERS, packet, false);
         f.player.packetEntityReplication.onSetPassengers(event, f.player, packet);

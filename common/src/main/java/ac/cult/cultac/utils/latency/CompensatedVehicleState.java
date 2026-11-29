@@ -990,6 +990,11 @@ public final class CompensatedVehicleState implements Debuggable {
                 && serverPlayerVehiclePassengers[0] == player.entityID;
     }
 
+    /** Whether {@code passengers} is the list the server last seated the player in on {@code vehicleId}. */
+    public boolean isServerPassengerListOf(int vehicleId, int[] passengers) {
+        return isServerPlayerPassengerOf(vehicleId) && Arrays.equals(serverPlayerVehiclePassengers, passengers);
+    }
+
     public boolean isServerPlayerPassengerOf(int vehicleId) {
         return serverPlayerVehicle != null
                 && serverPlayerVehicle == vehicleId
