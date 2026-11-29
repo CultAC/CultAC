@@ -347,6 +347,8 @@ public class CompensatedWorld {
         private final PalettedSection states;
         private int nonEmptyBlockCount;
         private int fluidCount;
+        /** The fluid count of these contents, which a received count may differ from; -1 until counted. */
+        private int countedFluidCount = -1;
         private volatile boolean shared;
         private long lastMutatedNanos;
         private int poolReferences;
@@ -430,7 +432,9 @@ public class CompensatedWorld {
         public CachedSection mutableCopy() {
             mutableCopyCounter.incrementAndGet();
             // An exact copy: its counts are this section's.
-            return new CachedSection(states.copy(), nonEmptyBlockCount, fluidCount);
+            var copy = new CachedSection(states.copy(), nonEmptyBlockCount, fluidCount);
+            copy.countedFluidCount = countedFluidCount;
+            return copy;
         }
 
         public static CachedSection createAirSection() {
@@ -462,6 +466,12 @@ public class CompensatedWorld {
 
         int fluidCount() {
             return fluidCount;
+        }
+
+        /** The fluid count of these contents, counted on the first call; callers hold the lock of a pool holding it. */
+        int countedFluidCount() {
+            if (countedFluidCount < 0) countedFluidCount = (int) (counts(states) >>> 32);
+            return countedFluidCount;
         }
 
         public long getLastMutatedNanos() {
@@ -521,32 +531,36 @@ public class CompensatedWorld {
         }
 
         private void recalcCounts() {
-            long counts = states.weightSumWithin(COUNT_WEIGHTS);
-            if (counts >= 0) {
-                nonEmptyBlockCount = (int) counts;
-                fluidCount = (int) (counts >>> 32);
-                return;
-            }
-            nonEmptyBlockCount = 0;
-            fluidCount = 0;
-            int lone = states.loneEntry();
-            if (lone >= 0) addCounts(lone, states.size());
-            else states.forEachCountWithin(DataTables.defaults().registry().stateCount(), this::addCounts);
+            long counts = counts(states);
+            nonEmptyBlockCount = (int) counts;
+            fluidCount = (int) (counts >>> 32);
+            countedFluidCount = fluidCount;
         }
 
-        private void addCounts(int state, int count) {
-            var facts = facts(state);
-            if (!facts.has(ac.cult.blocksim.data.StateFacts.AIR)) {
-                nonEmptyBlockCount += count;
-                if (!facts.fluid().equals("minecraft:empty")) fluidCount += count;
-            }
+        /** The non-air block count of {@code states} in the low 32 bits, its fluid count in the high 32. */
+        private static long counts(PalettedSection states) {
+            long counts = states.weightSumWithin(COUNT_WEIGHTS);
+            if (counts >= 0) return counts;
+            long[] sum = new long[1];
+            PalettedSection.CountConsumer add = (state, count) -> {
+                var facts = facts(state);
+                if (!facts.has(ac.cult.blocksim.data.StateFacts.AIR))
+                    sum[0] += facts.fluid().equals("minecraft:empty") ? count : count + ((long) count << 32);
+            };
+            int lone = states.loneEntry();
+            if (lone >= 0) add.accept(lone, states.size());
+            else states.forEachCountWithin(DataTables.defaults().registry().stateCount(), add);
+            return sum[0];
         }
 
         private void decrementCounts(int state) {
             var facts = facts(state);
             if (!facts.has(ac.cult.blocksim.data.StateFacts.AIR)) {
                 nonEmptyBlockCount--;
-                if (!facts.fluid().equals("minecraft:empty")) fluidCount--;
+                if (!facts.fluid().equals("minecraft:empty")) {
+                    fluidCount--;
+                    if (countedFluidCount >= 0) countedFluidCount--;
+                }
             }
         }
 
@@ -554,7 +568,10 @@ public class CompensatedWorld {
             var facts = facts(state);
             if (!facts.has(ac.cult.blocksim.data.StateFacts.AIR)) {
                 nonEmptyBlockCount++;
-                if (!facts.fluid().equals("minecraft:empty")) fluidCount++;
+                if (!facts.fluid().equals("minecraft:empty")) {
+                    fluidCount++;
+                    if (countedFluidCount >= 0) countedFluidCount++;
+                }
             }
         }
     }
@@ -1792,8 +1809,9 @@ public class CompensatedWorld {
     }
 
     /**
-     * Whether a section holding part of the inclusive block range has fluid, as 26.1+
-     * EntityFluidInteraction#hasFluidAndLoaded asks before it scans for fluid. False proves every cell in the range
+     * Whether a section holding part of the inclusive block range, or of the cells beside it in X and Z, has fluid, as
+     * 26.1+ EntityFluidInteraction#hasFluidAndLoaded asks for the fluid interaction box before it scans it, by the
+     * counts its chunk packet carried. Where those are the counts of the cells, false proves every cell in the range
      * reads without fluid: cells of unloaded columns and outside the height read as air. While the selection snapshot
      * is read, cells can hold original states their sections no longer do, so nothing is ruled out.
      */
@@ -1802,7 +1820,8 @@ public class CompensatedWorld {
         if (readingSelectionSnapshot) return true;
         long top = (long) y1 - minHeight;
         if (top < 0) return false;
-        int chunkX0 = x0 >> 4, chunkX1 = x1 >> 4, chunkZ0 = z0 >> 4, chunkZ1 = z1 >> 4;
+        int chunkX0 = (int) (((long) x0 - 1) >> 4), chunkX1 = (int) (((long) x1 + 1) >> 4);
+        int chunkZ0 = (int) (((long) z0 - 1) >> 4), chunkZ1 = (int) (((long) z1 + 1) >> 4);
         // An entity's box spans a few columns; a larger range keeps its cell scan rather than a column walk.
         if ((long) chunkX1 - chunkX0 >= 8 || (long) chunkZ1 - chunkZ0 >= 8) return true;
         int section0 = (int) (Math.max(0L, (long) y0 - minHeight) >> 4);

@@ -222,8 +222,14 @@ public final class ClientFluidQueries {
         double maxX = bodyMaxX + inflate, maxY = bodyMaxY + inflate, maxZ = bodyMaxZ + inflate;
         int x = (int) Math.floor(feetX), z = (int) Math.floor(feetZ);
         if (x < Math.floor(minX) || x >= Math.ceil(maxX) || z < Math.floor(minZ) || z >= Math.ceil(maxZ)) return false;
-        if (!player.compensatedWorld.mayHaveFluid(x, (int) Math.floor(minY), z, x, (int) Math.ceil(maxY) - 1, z))
-            return false;
+        // 26.1+ reads the eye inside EntityFluidInteraction#update, behind the gate on the whole body's cells.
+        if (!player.compensatedWorld.mayHaveFluid(
+                (int) Math.floor(minX),
+                (int) Math.floor(minY),
+                (int) Math.floor(minZ),
+                (int) Math.ceil(maxX) - 1,
+                (int) Math.ceil(maxY) - 1,
+                (int) Math.ceil(maxZ) - 1)) return false;
         for (int y = (int) Math.floor(minY); y < Math.ceil(maxY); y++) {
             BlockPos pos = new BlockPos(x, y, z);
             SimFluidState fluid = fluidAt(player.compensatedWorld, pos);
