@@ -382,6 +382,28 @@ class CultPunishmentUpgradeTest {
     }
 
     @Test
+    void extendsAGroupThatAliasesAWholeGroupWrittenElsewhere() throws Exception {
+        Path file = write("""
+                cult-config-version: 3
+                base-group: &rules
+                  checks: [Exploit, Vehicle]
+                  commands: ['1:1 [alert]']
+                Punishments:
+                  Misc: *rules  # shared
+                  Copy: *rules
+                """);
+        assertTrue(upgrade(file).migrated);
+        var data = read(file);
+        assertEquals(5, data.get("cult-config-version"));
+        assertEquals(List.of("Exploit", "SkinBlinker", "Vehicle"), checks(data, "Misc"));
+        assertEquals(List.of("1:1 [alert]"), group(data, "Misc").get("commands"));
+        // The anchor and the other group naming it keep their own selectors.
+        assertEquals(List.of("Exploit", "Vehicle"), ((Map<?, ?>) data.get("base-group")).get("checks"));
+        assertEquals(List.of("Exploit", "Vehicle"), checks(data, "Copy"));
+        assertTrue(Files.readString(file).contains("# shared"));
+    }
+
+    @Test
     void leavesTheFileAndItsVersionAsTheyWereWhenAPatchWouldBreakIt() throws Exception {
         // The new groups rewrite the one-line Punishments map, which cannot keep the anchor `other` names.
         String original = """
