@@ -191,6 +191,10 @@ public class PacketPlayerRespawn {
         // Its replacement player has no prior travel carry, ground state or active use.
         // Apply only when the ping after LOGIN proves that ordered client processing.
         if (!player.isBedrockMovement()) {
+            // Minecraft#clearClientLevel leaves a reconfigured client without a MultiPlayerGameMode until
+            // ClientPacketListener#handleLogin creates one, so every set_carried_item from here on comes from the new
+            // one. Its echo of the server's set_held_slot can arrive ahead of the answer to the ping after LOGIN.
+            if (newJavaLocalPlayer) player.checkManager.getListener(BadPacketsA.class).resetCarriedIndex();
             player.latencyUtils.addRealTimeTaskNext(() -> {
                 player.compensatedWorld.clearChunks();
                 player.compensatedWorld.clearPistonLikeState();
@@ -199,7 +203,8 @@ public class PacketPlayerRespawn {
                 // ClientPacketListener#handleLogin's LocalPlayer#resetPos zeroes the new player's velocity.
                 player.compensatedFireworks.localPlayerReplaced(false);
                 player.compensatedWorld.isRaining = false;
-                player.checkManager.getListener(BadPacketsA.class).resetCarriedIndex();
+                // A LOGIN without a reconfiguration replaces a game mode whose slots can still be on their way.
+                if (!newJavaLocalPlayer) player.checkManager.getListener(BadPacketsA.class).resetCarriedIndex();
                 player.checkManager.getListener(AirLiquidBreak.class).resetPending();
                 player.checkManager.getListener(FastBreak.class).resetDestroyDelay();
                 player.openWindow.closeFromLogin();
