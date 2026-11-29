@@ -36,9 +36,7 @@ import ac.cult.cultac.checks.impl.badpackets.BadPacketsO;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsP;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsQ;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsR;
-import ac.cult.cultac.checks.impl.badpackets.BadPacketsS;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsT;
-import ac.cult.cultac.checks.impl.badpackets.BadPacketsU;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsV;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsVehicle;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsW;
@@ -50,7 +48,6 @@ import ac.cult.cultac.checks.impl.bedrock.BedrockMovement;
 import ac.cult.cultac.checks.impl.breaking.AirLiquidBreak;
 import ac.cult.cultac.checks.impl.breaking.FarBreak;
 import ac.cult.cultac.checks.impl.breaking.FastBreak;
-import ac.cult.cultac.checks.impl.breaking.InvalidBreak;
 import ac.cult.cultac.checks.impl.breaking.MultiBreak;
 import ac.cult.cultac.checks.impl.breaking.NoSwingBreak;
 import ac.cult.cultac.checks.impl.breaking.PositionBreakA;
@@ -111,10 +108,8 @@ import ac.cult.cultac.checks.impl.groundspoof.NoFallExecutor;
 import ac.cult.cultac.checks.impl.misc.BrandSpoofA;
 import ac.cult.cultac.checks.impl.misc.BrandSpoofB;
 import ac.cult.cultac.checks.impl.misc.SkinBlinker;
-import ac.cult.cultac.checks.impl.movement.EntityControl;
 import ac.cult.cultac.checks.impl.movement.GhostFriction;
 import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
-import ac.cult.cultac.checks.impl.movement.timer.NegativeTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.TickTimer;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
@@ -180,7 +175,6 @@ import ac.cult.cultac.checks.impl.scaffolding.DuplicateRotPlace;
 import ac.cult.cultac.checks.impl.scaffolding.FabricatedPlace;
 import ac.cult.cultac.checks.impl.scaffolding.FarPlace;
 import ac.cult.cultac.checks.impl.scaffolding.InvalidPlaceA;
-import ac.cult.cultac.checks.impl.scaffolding.InvalidPlaceB;
 import ac.cult.cultac.checks.impl.scaffolding.MultiPlace;
 import ac.cult.cultac.checks.impl.scaffolding.RotationPlace;
 import ac.cult.cultac.checks.impl.sprint.SprintA;
@@ -191,8 +185,6 @@ import ac.cult.cultac.checks.impl.sprint.SprintE;
 import ac.cult.cultac.checks.impl.sprint.SprintF;
 import ac.cult.cultac.checks.impl.sprint.SprintG;
 import ac.cult.cultac.checks.impl.sprint.SprintH;
-import ac.cult.cultac.checks.impl.vehicle.VehicleA;
-import ac.cult.cultac.checks.impl.vehicle.VehicleB;
 import ac.cult.cultac.checks.impl.vehicle.VehicleC;
 import ac.cult.cultac.checks.impl.vehicle.VehicleD;
 import ac.cult.cultac.checks.impl.vehicle.VehicleE;
@@ -291,7 +283,6 @@ public final class CheckCatalog {
             check(InputKeys.INFO, MOVEMENT),
             check(InvalidStep.INFO, MOVEMENT),
             check(ItemUseBurst.INFO, MOVEMENT),
-            check(NegativeTimerCheck.INFO, MOVEMENT),
             check(NoFallExecutor.INFO, MOVEMENT),
             check(NoSlow.INFO, MOVEMENT),
             check(NoSneakSlow.INFO, MOVEMENT),
@@ -324,12 +315,9 @@ public final class CheckCatalog {
             check(ElytraI.class, ELYTRA),
             check(ElytraJ.class, ELYTRA),
             check(BoatPseudo.INFO, VEHICLES),
-            check(EntityControl.INFO, VEHICLES),
             check(HappyGhastPseudo.INFO, VEHICLES),
             check(MultiActionsG.class, VEHICLES),
             check(VehicleTimer.INFO, VEHICLES),
-            check(VehicleA.class, VEHICLES),
-            check(VehicleB.class, VEHICLES),
             check(VehicleC.class, VEHICLES),
             check(VehicleD.class, VEHICLES),
             check(VehicleE.class, VEHICLES),
@@ -346,9 +334,7 @@ public final class CheckCatalog {
             check(FarBreak.class, BUILDING),
             check(FarPlace.class, BUILDING),
             check(FastBreak.class, BUILDING),
-            check(InvalidBreak.class, BUILDING),
             check(InvalidPlaceA.class, BUILDING),
-            check(InvalidPlaceB.class, BUILDING),
             check(MultiActionsB.class, BUILDING),
             check(MultiBreak.class, BUILDING),
             check(MultiPlace.class, BUILDING),
@@ -397,9 +383,7 @@ public final class CheckCatalog {
             check(BadPacketsP.class, PACKETS),
             check(BadPacketsQ.class, PACKETS),
             check(BadPacketsR.class, PACKETS),
-            check(BadPacketsS.class, PACKETS),
             check(BadPacketsT.class, PACKETS),
-            check(BadPacketsU.class, PACKETS),
             check(BadPacketsV.class, PACKETS),
             check(BadPacketsVehicle.class, PACKETS),
             check(BadPacketsW.class, PACKETS),
