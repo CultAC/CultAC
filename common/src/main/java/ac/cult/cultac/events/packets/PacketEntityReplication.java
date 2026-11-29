@@ -583,8 +583,14 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (removedPlayerVehicleId == packet.entityId()) {
             removedPlayerVehicleId = Integer.MIN_VALUE;
         }
+        // ClientLevel#addEntity first discards the entity holding this ID, which leaves the player without it as a
+        // passenger.
+        boolean changesSelfPassengers = !player.isBedrockMovement()
+                && packet.entityId() != player.entityID
+                && player.compensatedEntities.mayChangeSelfPassengers(List.of(packet.entityId()));
         // A removal and a respawn of one id in the same flush share its ping and apply in packet order.
         int transaction = proveHandled(event, Proof.SAME_TASK);
+        if (changesSelfPassengers) player.compensatedEntities.markSelfPassengersChange(transaction);
         var model =
                 player.user.getCultConnection().dispatcher().runtime().data().version();
         var client = player.getClientProtocol();
