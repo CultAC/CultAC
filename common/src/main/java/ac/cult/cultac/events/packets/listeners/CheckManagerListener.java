@@ -285,6 +285,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             if (packet.hasRotation() && player.horseMountLook.reports(packet.yaw(), packet.pitch()))
                 player.snapLook(packet.yaw(), packet.pitch());
             player.horseMountLook.clear();
+            player.blockActionReconciler.clientTickEnded();
             laterMovementThisClientTick = state.sentPositionCache.tickSentMovement()
                     && player.user.getCultConnection().runtime().supports(ServerboundPackets.CLIENT_TICK_END);
             // Before the pre-prediction checks: a setback they raise rejects this movement.
@@ -986,6 +987,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
     /** Minecraft#tick ends every client tick with this packet; ClientTickEndTimeout also closes a stalled one. */
     public static void processClientTickEndReceive(PacketReceiveEvent<?> event, CultPlayer player) {
         if (event.getPhase() != ConnectionPhase.PLAY) return;
+        player.blockActionReconciler.clientTickEnded();
         player.horseMountLook.clear();
         player.interpolationOptIn.clientTickEnded();
         if (!event.isSynthetic()) player.clientTickEndTimeout.onTickEnd(System.nanoTime());
