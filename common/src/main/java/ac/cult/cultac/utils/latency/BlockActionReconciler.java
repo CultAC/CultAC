@@ -237,13 +237,37 @@ public final class BlockActionReconciler {
      * as an ABORT with its sequence, which ends the session without destroying the block and acknowledges the sequence.
      */
     public void abortServerDestroy(PacketReceiveEvent<ServerboundPlayerAction> event, ServerboundPlayerAction packet) {
-        if (player.isBedrockMovement() || player.isObserveOnly()) return;
-        if (serverDropsActions()) return;
-        if (packet.action() != PlayerAction.STOP_DESTROY_BLOCK
-                || !packet.position().equals(serverDestroyPos)) return;
+        if (player.isObserveOnly()) return;
+        ServerboundPlayerAction abort = abortInPlaceOf(packet);
+        if (abort == null) return;
         event.setCancelled(false);
-        event.replace(new ServerboundPlayerAction(
-                PlayerAction.ABORT_DESTROY_BLOCK, packet.position(), packet.direction(), packet.sequence()));
+        event.replace(abort);
+    }
+
+    /** The ABORT that goes to the server in place of {@code packet} when the server must not receive it, or null. */
+    public @Nullable ServerboundPlayerAction abortInPlaceOf(ServerboundPlayerAction packet) {
+        if (player.isBedrockMovement() || player.isObserveOnly()) return null;
+        if (serverDropsActions()) return null;
+        if (packet.action() != PlayerAction.STOP_DESTROY_BLOCK
+                || !packet.position().equals(serverDestroyPos)) return null;
+        return new ServerboundPlayerAction(
+                PlayerAction.ABORT_DESTROY_BLOCK, packet.position(), packet.direction(), packet.sequence());
+    }
+
+    /** ServerPlayerGameMode#destroyPos while a destroy session runs, as the digs counted so far leave it. */
+    public @Nullable BlockPos serverDestroyPos() {
+        return serverDestroyPos;
+    }
+
+    /**
+     * A START_DESTROY_BLOCK that {@link #digReachedServer} counted did not reach the server, which keeps the session
+     * {@code before} it unless a later dig has replaced it.
+     */
+    public void digDidNotReachServer(ServerboundPlayerAction packet, @Nullable BlockPos before) {
+        if (packet.action() == PlayerAction.START_DESTROY_BLOCK
+                && packet.position().equals(serverDestroyPos)) {
+            serverDestroyPos = before;
+        }
     }
 
     public void rejectDig(ServerboundPlayerAction packet) {

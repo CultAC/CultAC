@@ -18,8 +18,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The use-ons of a player looking straight up at a block beside its feet: the ray of every look misses. A use-on check
- * that flagged judges the next use-on as it arrives, before its tick's look; one that runs again missed the use-ons in
- * between.
+ * that flagged holds the next use-on for its tick's look; one that runs again missed the use-ons in between.
  */
 class RotationPlaceResumeTest {
     private static final Vec3 FEET = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 0.5);
@@ -27,15 +26,15 @@ class RotationPlaceResumeTest {
 
     @Test
     void aUseOnCheckThatRunsAgainJudgesItsNextUseOnByThatUseOnsTick() throws Exception {
-        assertFalse(secondUseOnJudgedOnArrival(true));
+        assertFalse(secondUseOnHeld(true));
     }
 
     @Test
-    void aUseOnCheckThatKeepsRunningJudgesTheUseOnAfterAFlagAsItArrives() throws Exception {
-        assertTrue(secondUseOnJudgedOnArrival(false));
+    void aUseOnCheckThatKeepsRunningHoldsTheUseOnAfterAFlagForItsTicksLook() throws Exception {
+        assertTrue(secondUseOnHeld(false));
     }
 
-    private static boolean secondUseOnJudgedOnArrival(boolean stopsInBetween) throws Exception {
+    private static boolean secondUseOnHeld(boolean stopsInBetween) throws Exception {
         try (var f = new JavaTickFixture()) {
             f.player.checkManager.allChecks.values().forEach(check -> check.setEnabled(false));
             RotationPlace check = f.player.checkManager.getCheck(RotationPlace.class);
@@ -59,10 +58,12 @@ class RotationPlaceResumeTest {
             }
             BlockPlace second = useOn(f);
             check.onBlockPlace(second);
-            boolean judgedOnArrival = check.getViolations() == 2;
+            assertEquals(1, check.getViolations());
+            boolean held = f.player.user.getCultConnection().forwardHold().gating(second);
             check.onPostFlyingBlockPlace(second);
             assertEquals(2, check.getViolations());
-            return judgedOnArrival;
+            assertFalse(f.player.user.getCultConnection().forwardHold().gating(second));
+            return held;
         }
     }
 

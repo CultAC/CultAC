@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The digs of a player looking straight up at a block beside its feet: the ray of every look misses. A dig check that
- * flagged judges the next dig as it arrives, before its tick's look; one that runs again missed the digs in between.
+ * flagged holds the next dig for its tick's look; one that runs again missed the digs in between.
  */
 class RotationBreakResumeTest {
     private static final Vec3 FEET = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 0.5);
@@ -27,15 +27,15 @@ class RotationBreakResumeTest {
 
     @Test
     void aDigCheckThatRunsAgainJudgesItsNextDigByThatDigsTick() throws Exception {
-        assertFalse(secondDigCancelled(true));
+        assertFalse(secondDigHeld(true));
     }
 
     @Test
-    void aDigCheckThatKeepsRunningJudgesTheDigAfterAFlagAsItArrives() throws Exception {
-        assertTrue(secondDigCancelled(false));
+    void aDigCheckThatKeepsRunningHoldsTheDigAfterAFlagForItsTicksLook() throws Exception {
+        assertTrue(secondDigHeld(false));
     }
 
-    private static boolean secondDigCancelled(boolean stopsInBetween) throws Exception {
+    private static boolean secondDigHeld(boolean stopsInBetween) throws Exception {
         try (var f = new JavaTickFixture()) {
             f.player.checkManager.allChecks.values().forEach(check -> check.setEnabled(false));
             RotationBreak check = f.player.checkManager.getCheck(RotationBreak.class);
@@ -55,10 +55,12 @@ class RotationBreakResumeTest {
                 check.hold(false, true);
                 check.hold(true, true);
             }
-            boolean cancelled = dig(f, 2).isCancelled();
+            assertFalse(dig(f, 2).isCancelled());
+            boolean held = f.player.user.getCultConnection().forwardHold().gating();
             move(f);
             assertEquals(2, check.getViolations());
-            return cancelled;
+            assertFalse(f.player.user.getCultConnection().forwardHold().gating());
+            return held;
         }
     }
 
