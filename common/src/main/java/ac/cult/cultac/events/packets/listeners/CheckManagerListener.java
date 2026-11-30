@@ -1123,13 +1123,40 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 // BlockStatePredictionHandler keeps the predicted break until a block-changed ack reaches its sequence.
                 // abortServerDestroy can forward a rejected STOP as an ABORT, so reaching the server is read after it.
                 if (!reachesServer(event, player)) reconciler.abortServerDestroy(event, packet);
-                if (reachesServer(event, player)) reconciler.forwarded(packet.sequence());
-                else reconciler.rejectDig(packet);
+                if (!reachesServer(event, player)) reconciler.rejectDig(packet);
+                else if (!settlesWithHold(player, packet, event.getPacket())) reconciler.forwarded(packet.sequence());
             }
             if (reachesServer(event, player)) reconciler.digReachedServer(event.getPacket());
         } finally {
             endPacket(player);
         }
+    }
+
+    /**
+     * A dig a check holds for the look its client tick sends reaches the server only if that look judges it so. Until
+     * then the server's destroy session is tracked as if it had: {@code sent}, the dig or the ABORT that already took
+     * its place, is counted at receipt, and a START that never arrives is taken back. A held STOP that would end the
+     * session goes as an ABORT when dropped, which ends the session and acknowledges the sequence. False when no check
+     * holds the dig.
+     */
+    private static boolean settlesWithHold(
+            CultPlayer player, ServerboundPlayerAction packet, ServerboundPlayerAction sent) {
+        var connection = player.user.getCultConnection();
+        var reconciler = player.blockActionReconciler;
+        ServerboundPlayerAction abort =
+                sent.action() == PlayerAction.ABORT_DESTROY_BLOCK ? sent : reconciler.abortInPlaceOf(sent);
+        BlockPos destroying = reconciler.serverDestroyPos();
+        boolean held = connection.forwardHold().whenSettled(forwarded -> {
+            // Observe-only holds no dig.
+            if (forwarded || abort != null || player.isObserveOnly()) {
+                reconciler.forwarded(packet.sequence());
+                return;
+            }
+            reconciler.digDidNotReachServer(sent, destroying);
+            reconciler.rejectDig(packet);
+        });
+        if (held && abort != null) connection.forwardIfHeldPacketDropped(ServerboundPackets.PLAYER_ACTION, abort);
+        return held;
     }
 
     // The client destroys the block at once when STOP finishes a breakable block, or START breaks it instantly. No
@@ -1211,11 +1238,19 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             }
 
             player.checkManager.dispatchReceiveHandlers(event);
-            if (reachesServer(event, player)) player.blockActionReconciler.forwarded(packet.sequence());
-            else if (applied != null) {
-                player.blockActionReconciler.rejectPlace(packet, applied);
-                player.lookPlaceRecheck.withheld(packet);
-            }
+            ClientBlockActions.Prediction appliedPlace = applied;
+            ForwardHold.Settlement settlement = forwarded -> {
+                // Observe-only forwards every use-on.
+                if (forwarded || player.isObserveOnly()) player.blockActionReconciler.forwarded(packet.sequence());
+                else if (appliedPlace != null) {
+                    player.blockActionReconciler.rejectPlace(packet, appliedPlace);
+                    player.lookPlaceRecheck.withheld(packet);
+                }
+            };
+            // A use-on a check holds for the look its client tick sends reaches the server once that look has judged
+            // it.
+            if (!reachesServer(event, player)) settlement.settled(false);
+            else if (!player.user.getCultConnection().forwardHold().whenSettled(settlement)) settlement.settled(true);
         } finally {
             endPacket(player);
         }

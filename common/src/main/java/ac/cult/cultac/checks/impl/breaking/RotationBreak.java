@@ -3,13 +3,15 @@ package ac.cult.cultac.checks.impl.breaking;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.EyePositions;
-import ac.cult.cultac.checks.RiderPickYaw;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.checks.type.BlockBreakListener;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
 import ac.cult.cultac.checks.type.PostFlyingBlockBreakListener;
+import ac.cult.cultac.network.ForwardHold;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -31,46 +33,29 @@ public class RotationBreak extends Check
         implements BlockBreakListener, PostFlyingBlockBreakListener, ClientTickEndListener {
     private static final Verbose V = Verbose.of("[pre-flying|post-flying], action={digging}");
 
-    private double flagBuffer =
-            0; // If the player flags once, force them to play legit, or we will cancel the tick before.
-    private boolean ignorePost = false;
+    // Once the player has flagged, its digs wait for the look they were made with and reach the server only if it hits.
+    private double flagBuffer = 0;
     private final ClientVisibilityProcessor visibility;
     // From 26.3, a boat rider's breaks of this client tick and where its pick saw it from.
     private final List<TurnedBreak> turnedBreaks = new ArrayList<>();
-    private final RiderPickYaw pickYaw = new RiderPickYaw();
 
     public RotationBreak(CultPlayer player, ClientVisibilityProcessor visibility) {
         super(player);
         this.visibility = visibility;
     }
 
+    // Minecraft#tick sends a dig from handleKeybinds, before LocalPlayer#sendPosition sends the look Minecraft#pick
+    // made it with: no look held when the dig arrives can judge it.
     public void onBlockBreak(BlockBreak blockBreak) {
         if (!player.cameraEntity.isSelf()) return; // you don't send flying packets when spectating entities
         if (blockBreak.action == PlayerAction.ABORT_DESTROY_BLOCK) return; // falses
 
-        if (flagBuffer <= 0) return;
-        float yaw = pickYaw.beforeRot(player);
-        if (!Float.isNaN(yaw)
-                && !didRayTraceHit(
-                        blockBreak, player.compensatedEntities.pickPositions(), player.getPoseEyeHeights(), yaw)) {
-            ignorePost = true;
-            // If the player hit and has flagged this check recently
-            if (flag(V.write(verbose()).bool(true).uint(VerboseCodecs.digging(blockBreak.action)))
-                    && shouldModifyPackets()) {
-                blockBreak.cancel();
-            }
-        }
+        if (flagBuffer > 0 && holdsDigs()) hold().gate(blockBreak);
     }
 
     public void onPostFlyingBlockBreak(BlockBreak blockBreak) {
         if (!player.cameraEntity.isSelf()) return; // you don't send flying packets when spectating entities
         if (blockBreak.action == PlayerAction.ABORT_DESTROY_BLOCK) return; // falses
-
-        // Don't flag twice
-        if (ignorePost) {
-            ignorePost = false;
-            return;
-        }
 
         List<Vec3> origins = player.compensatedEntities.pickPositions();
         if (player.rotationTurnedAfterPick()) {
@@ -83,7 +68,6 @@ public class RotationBreak extends Check
     // After the tick's vehicle move and the riding tree's interpolation, which give the boat's turn and yaw.
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
-        pickYaw.onTickEnd(player);
         if (turnedBreaks.isEmpty()) return;
         float yaw = player.yawBeforeRideTurn(player.xRot);
         if (!Float.isNaN(yaw)) {
@@ -93,12 +77,30 @@ public class RotationBreak extends Check
     }
 
     private void judge(BlockBreak blockBreak, List<Vec3> origins, float yaw) {
+        boolean held = hold().gating(blockBreak);
         if (didRayTraceHit(blockBreak, origins, blockBreak.eyeHeights, yaw)) {
             flagBuffer = Math.max(0, flagBuffer - 0.1);
-        } else {
-            flagBuffer = 1;
-            flag(V.write(verbose()).bool(false).uint(VerboseCodecs.digging(blockBreak.action)));
+            hold().settle(blockBreak, true);
+            return;
         }
+        flagBuffer = 1;
+        boolean drop = flag(V.write(verbose()).bool(held).uint(VerboseCodecs.digging(blockBreak.action)))
+                && shouldModifyPackets();
+        if (!held) return;
+        hold().settle(blockBreak, !drop);
+        if (drop) player.onPacketCancel();
+    }
+
+    // Minecraft#tick ends every client tick with ServerboundClientTickEndPacket, which bounds the hold
+    private boolean holdsDigs() {
+        return shouldModifyPackets()
+                && !player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)
+                && player.user.getCultConnection().packets().observed().supports(ServerboundPackets.CLIENT_TICK_END);
+    }
+
+    private ForwardHold hold() {
+        return player.user.getCultConnection().forwardHold();
     }
 
     private boolean didRayTraceHit(BlockBreak blockBreak, List<Vec3> origins, List<Double> eyeHeights, float yaw) {

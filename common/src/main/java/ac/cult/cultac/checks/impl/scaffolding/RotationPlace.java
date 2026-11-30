@@ -3,11 +3,13 @@ package ac.cult.cultac.checks.impl.scaffolding;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.EyePositions;
-import ac.cult.cultac.checks.RiderPickYaw;
 import ac.cult.cultac.checks.type.BlockPlaceCheck;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
+import ac.cult.cultac.network.ForwardHold;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
@@ -27,34 +29,25 @@ import org.joml.Vector3f;
 public class RotationPlace extends BlockPlaceCheck implements ClientTickEndListener {
     private static final Verbose V = Verbose.of("[pre-flying|post-flying]");
 
-    private double flagBuffer =
-            0; // If the player flags once, force them to play legit, or we will cancel the tick before.
-    private boolean ignorePost = false;
+    // Once the player has flagged, its use-ons wait for the look they were made with and reach the server only if it
+    // hits.
+    private double flagBuffer = 0;
     private final ClientVisibilityProcessor visibility;
     // From 26.3, a boat rider's places of this client tick and where its pick saw it from.
     private final List<TurnedPlace> turnedPlaces = new ArrayList<>();
-    private final RiderPickYaw pickYaw = new RiderPickYaw();
 
     public RotationPlace(CultPlayer player, ClientVisibilityProcessor visibility) {
         super(player);
         this.visibility = visibility;
     }
 
+    // Minecraft#tick sends a use-on from handleKeybinds, before LocalPlayer#sendPosition sends the look Minecraft#pick
+    // made it with: no look held when the use-on arrives can judge it.
     @Override
     public void onBlockPlace(final BlockPlace place) {
         if (place.getMaterial() == BlockIds.SCAFFOLDING) return;
         if (!player.cameraEntity.isSelf()) return; // you don't send flying packets when spectating entities
-        if (flagBuffer <= 0) return;
-        float yaw = pickYaw.beforeRot(player);
-        if (!Float.isNaN(yaw)
-                && !didRayTraceHit(
-                        place, player.compensatedEntities.pickPositions(), player.getPoseEyeHeights(), yaw)) {
-            ignorePost = true;
-            // If the player hit and has flagged this check recently
-            if (flag(V.write(verbose()).bool(true)) && shouldModifyPackets() && shouldCancel()) {
-                place.resync(); // Deny the block placement.
-            }
-        }
+        if (flagBuffer > 0 && holdsPlaces()) hold().gate(place);
     }
 
     // Use post flying because it has the correct rotation, and can't false easily.
@@ -62,12 +55,6 @@ public class RotationPlace extends BlockPlaceCheck implements ClientTickEndListe
     public void onPostFlyingBlockPlace(BlockPlace place) {
         if (place.getMaterial() == BlockIds.SCAFFOLDING) return;
         if (!player.cameraEntity.isSelf()) return; // you don't send flying packets when spectating entities
-
-        // Don't flag twice
-        if (ignorePost) {
-            ignorePost = false;
-            return;
-        }
 
         List<Vec3> origins = player.compensatedEntities.pickPositions();
         if (player.rotationTurnedAfterPick()) {
@@ -80,7 +67,6 @@ public class RotationPlace extends BlockPlaceCheck implements ClientTickEndListe
     // After the tick's vehicle move and the riding tree's interpolation, which give the boat's turn and yaw.
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
-        pickYaw.onTickEnd(player);
         if (turnedPlaces.isEmpty()) return;
         float yaw = player.yawBeforeRideTurn(player.xRot);
         if (!Float.isNaN(yaw)) {
@@ -90,15 +76,31 @@ public class RotationPlace extends BlockPlaceCheck implements ClientTickEndListe
     }
 
     private void judge(BlockPlace place, List<Vec3> origins, float yaw) {
+        boolean held = hold().gating(place);
         // Ray trace to try and hit the target block.
-        boolean hit = didRayTraceHit(place, origins, place.eyeHeights, yaw);
-        // This can false with rapidly moving yaw in 1.8+ clients
-        if (!hit) {
-            flagBuffer = 1;
-            flag(V.write(verbose()).bool(false));
-        } else {
+        if (didRayTraceHit(place, origins, place.eyeHeights, yaw)) {
             flagBuffer = Math.max(0, flagBuffer - 0.1);
+            hold().settle(place, true);
+            return;
         }
+        flagBuffer = 1;
+        boolean drop = flag(V.write(verbose()).bool(held)) && shouldModifyPackets() && shouldCancel();
+        if (!held) return;
+        hold().settle(place, !drop);
+        if (drop) player.onPacketCancel();
+    }
+
+    // Minecraft#tick ends every client tick with ServerboundClientTickEndPacket, which bounds the hold
+    private boolean holdsPlaces() {
+        return shouldModifyPackets()
+                && cancelVL >= 0
+                && !player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)
+                && player.user.getCultConnection().packets().observed().supports(ServerboundPackets.CLIENT_TICK_END);
+    }
+
+    private ForwardHold hold() {
+        return player.user.getCultConnection().forwardHold();
     }
 
     private boolean didRayTraceHit(
