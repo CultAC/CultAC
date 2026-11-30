@@ -2,12 +2,14 @@ package ac.cult.cultac.utils.latency;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import java.nio.ByteBuffer;
 import java.util.SplittableRandom;
 import org.junit.jupiter.api.Test;
 
@@ -70,6 +72,23 @@ class PalettedSectionReadTest {
                 IndexOutOfBoundsException.class,
                 () -> PalettedSection.readBlocks(wire, ProtocolVersion.V26_3, REGISTRY));
         assertEquals(4 + 255 * Long.BYTES, wire.readerIndex());
+    }
+
+    @Test
+    void aDirectBufferWithoutAnAddressReadsBackTheWrittenSection() {
+        var random = new SplittableRandom(0xD1EC7L);
+        var wire = Unpooled.buffer();
+        wire.writeByte(5);
+        Wire.writeVarInt(wire, 32);
+        for (int i = 0; i < 32; i++) Wire.writeVarInt(wire, random.nextInt(REGISTRY));
+        for (int i = 0; i < 4096 / 12 + 1; i++) wire.writeLong(random.nextLong() & (1L << 60) - 1);
+        byte[] bytes = written(PalettedSection.readBlocks(wire, ProtocolVersion.V26_3, REGISTRY));
+
+        ByteBuf direct = Unpooled.wrappedBuffer(
+                ByteBuffer.allocateDirect(bytes.length).put(bytes).flip().asReadOnlyBuffer());
+        assertFalse(direct.hasArray() || direct.hasMemoryAddress());
+        assertArrayEquals(bytes, written(PalettedSection.readBlocks(direct, ProtocolVersion.V26_3, REGISTRY)));
+        assertEquals(bytes.length, direct.readerIndex());
     }
 
     private static byte[] written(PalettedSection section) {
