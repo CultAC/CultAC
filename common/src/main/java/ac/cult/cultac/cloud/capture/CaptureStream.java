@@ -905,6 +905,7 @@ public final class CaptureStream {
             frame = spareRecords[--spares];
             spareRecords[spares] = null;
             spareCapacity -= frame.capacity();
+            frame.reserve(Math.min(records.size(), MAX_PRESIZED_RECORDS));
         } else frame = new CaptureRecords(Math.clamp(records.size(), MIN_FRAME_RECORDS, MAX_PRESIZED_RECORDS));
         Tick tick = new Tick(records, frameBytes, nanos, index, overflow);
         tick.reserved = frameReserved;
