@@ -1126,18 +1126,16 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 if (!reachesServer(event, player)) reconciler.rejectDig(packet);
                 else if (!settlesWithHold(player, packet, event.getPacket())) reconciler.forwarded(packet.sequence());
             }
-            if (reachesServer(event, player)) reconciler.digReachedServer(event.getPacket());
         } finally {
             endPacket(player);
         }
     }
 
     /**
-     * A dig a check holds for the look its client tick sends reaches the server only if that look judges it so. Until
-     * then the server's destroy session is tracked as if it had: {@code sent}, the dig or the ABORT that already took
-     * its place, is counted at receipt, and a START that never arrives is taken back. A held STOP that would end the
-     * session goes as an ABORT when dropped, which ends the session and acknowledges the sequence. False when no check
-     * holds the dig.
+     * A dig a check holds for the look its client tick sends reaches the server only if that look judges it so.
+     * {@code sent} is the dig, or the ABORT that already took its place. A held STOP that would end the server's
+     * destroy session goes as an ABORT when dropped, which ends the session and acknowledges the sequence. False when
+     * no check holds the dig.
      */
     private static boolean settlesWithHold(
             CultPlayer player, ServerboundPlayerAction packet, ServerboundPlayerAction sent) {
@@ -1145,14 +1143,12 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         var reconciler = player.blockActionReconciler;
         ServerboundPlayerAction abort =
                 sent.action() == PlayerAction.ABORT_DESTROY_BLOCK ? sent : reconciler.abortInPlaceOf(sent);
-        BlockPos destroying = reconciler.serverDestroyPos();
         boolean held = connection.forwardHold().whenSettled(forwarded -> {
             // Observe-only holds no dig.
             if (forwarded || abort != null || player.isObserveOnly()) {
                 reconciler.forwarded(packet.sequence());
                 return;
             }
-            reconciler.digDidNotReachServer(sent, destroying);
             reconciler.rejectDig(packet);
         });
         if (held && abort != null) connection.forwardIfHeldPacketDropped(ServerboundPackets.PLAYER_ACTION, abort);

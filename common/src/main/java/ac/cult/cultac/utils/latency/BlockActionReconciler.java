@@ -218,7 +218,7 @@ public final class BlockActionReconciler {
 
     /**
      * Tracks ServerPlayerGameMode#destroyPos: a START_DESTROY_BLOCK sets it, a STOP_DESTROY_BLOCK at that position or
-     * any ABORT_DESTROY_BLOCK ends the session.
+     * any ABORT_DESTROY_BLOCK ends the session. Called as each dig is passed on to the server, in that order.
      */
     public void digReachedServer(ServerboundPlayerAction packet) {
         switch (packet.action()) {
@@ -252,22 +252,6 @@ public final class BlockActionReconciler {
                 || !packet.position().equals(serverDestroyPos)) return null;
         return new ServerboundPlayerAction(
                 PlayerAction.ABORT_DESTROY_BLOCK, packet.position(), packet.direction(), packet.sequence());
-    }
-
-    /** ServerPlayerGameMode#destroyPos while a destroy session runs, as the digs counted so far leave it. */
-    public @Nullable BlockPos serverDestroyPos() {
-        return serverDestroyPos;
-    }
-
-    /**
-     * A START_DESTROY_BLOCK that {@link #digReachedServer} counted did not reach the server, which keeps the session
-     * {@code before} it unless a later dig has replaced it.
-     */
-    public void digDidNotReachServer(ServerboundPlayerAction packet, @Nullable BlockPos before) {
-        if (packet.action() == PlayerAction.START_DESTROY_BLOCK
-                && packet.position().equals(serverDestroyPos)) {
-            serverDestroyPos = before;
-        }
     }
 
     public void rejectDig(ServerboundPlayerAction packet) {
