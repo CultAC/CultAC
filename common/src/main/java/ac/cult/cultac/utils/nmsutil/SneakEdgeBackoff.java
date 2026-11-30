@@ -446,7 +446,7 @@ public final class SneakEdgeBackoff {
                 && !start.isTickSkip()
                 && !start.isJump()
                 && !start.isKnockback()
-                && !(start.y > 0.0D)
+                && !(deltaY(start) > 0.0D)
                 && isAboveGround(player, start, context)
                 && world.getInLava() == DesyncStatus.FALSE
                 && world.getClimbingAtStart() == DesyncStatus.FALSE
@@ -457,6 +457,14 @@ public final class SneakEdgeBackoff {
                 // LivingEntity#travelInWater moves by moveRelative(0.02F) when no water_movement_efficiency raises it.
                 && (world.getInWater() == DesyncStatus.FALSE
                         || world.getInWater() == DesyncStatus.TRUE && context.getWaterMovementEfficiency() == 0.0F);
+    }
+
+    /**
+     * The y of the delta Player#maybeBackOffFromEdge reads: Entity#move backs off before Entity#collide steps, so a
+     * step's rise is not in it.
+     */
+    private static double deltaY(PredVector start) {
+        return start.isBoundedStep() ? start.vectorBeforeFirstReason("step").y : start.y;
     }
 
     private static boolean appliesTo(CultPlayer player) {
