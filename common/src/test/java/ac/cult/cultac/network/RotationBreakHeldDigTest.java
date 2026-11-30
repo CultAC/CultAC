@@ -34,6 +34,7 @@ class RotationBreakHeldDigTest {
     private static final BlockPos SOUTH = new BlockPos(0, FLOOR_Y + 1, 3);
     private static final BlockPos WEST = new BlockPos(-3, FLOOR_Y + 1, 0);
     private static final BlockPos EAST = new BlockPos(3, FLOOR_Y + 1, 0);
+    private static final BlockPos NORTH = new BlockPos(0, FLOOR_Y + 1, -3);
     private static final float SOUTH_YAW = 0f;
     private static final float WEST_YAW = 90f;
     private static final float EAST_YAW = -90f;
@@ -123,6 +124,34 @@ class RotationBreakHeldDigTest {
             t.tickEnd();
             assertEquals(List.of("abort_destroy_block " + EAST, "client_tick_end"), t.forwarded());
             assertEquals(2, t.check.getViolations());
+        }
+    }
+
+    // The server handles only the digs that reach it: two dropped STARTs leave its session where the last one that
+    // did reach it put it.
+    @Test
+    void startsThatNeverReachTheServerLeaveItsDestroySessionWhereItWas() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var t = new Ticks(f);
+            f.player.compensatedWorld.updateBlock(NORTH, BlockIds.STONE.defaultState());
+            // The flagged START left the server destroying EAST.
+            t.flag();
+
+            t.dig(PlayerAction.START_DESTROY_BLOCK, WEST);
+            t.dig(PlayerAction.START_DESTROY_BLOCK, NORTH);
+            t.rot(EAST_YAW);
+            t.tickEnd();
+            assertEquals(List.of("move_player", "client_tick_end"), t.forwarded());
+
+            // Two ticks of other looks, so that neither the look nor the one before it hits EAST.
+            t.rot(WEST_YAW);
+            t.tickEnd();
+            t.rot(SOUTH_YAW);
+            t.tickEnd();
+            t.forwarded();
+            t.dig(PlayerAction.STOP_DESTROY_BLOCK, EAST);
+            t.tickEnd();
+            assertEquals(List.of("abort_destroy_block " + EAST, "client_tick_end"), t.forwarded());
         }
     }
 

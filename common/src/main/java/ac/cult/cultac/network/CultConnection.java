@@ -11,6 +11,7 @@ import ac.cult.cultac.protocol.codec.entity.EntityPositionSyncCodec;
 import ac.cult.cultac.protocol.codec.entity.MoveEntityCodec;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.LogUtil;
@@ -620,6 +621,10 @@ public final class CultConnection
             if (values != null) values.beginConfiguration();
         }
         if (packet instanceof ServerboundPlayerInput input && player != null) player.forwardedShift = input.shift();
+        // ServerPlayerGameMode handles the digs in the order they leave here; a dropped one never reaches it.
+        if (packet instanceof ServerboundPlayerAction dig && player != null) {
+            player.blockActionReconciler.digReachedServer(dig);
+        }
         if (type == ServerboundPackets.CLIENT_TICK_END || serverbound != ConnectionPhase.PLAY) clientTickEnded();
         else if (type == ServerboundPackets.MOVE_PLAYER
                 && packets.observed().supports(ServerboundPackets.CLIENT_TICK_END)) midClientTick = true;
