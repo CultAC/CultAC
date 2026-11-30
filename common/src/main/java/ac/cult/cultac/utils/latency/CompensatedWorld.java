@@ -1561,6 +1561,11 @@ public class CompensatedWorld {
         return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
     }
 
+    /** Whether {@link #getBlockStateIdAt} reads every cell of {@code section} as air. */
+    public boolean readsAsAir(CachedSection section) {
+        return section.isEmpty() && emptySectionsHoldOnlyAir();
+    }
+
     public String dimensionForChunk(int chunkX, int chunkZ) {
         return chunkDimensions.getOrDefault(chunkPositionToLong(chunkX, chunkZ), visibleDimension);
     }
