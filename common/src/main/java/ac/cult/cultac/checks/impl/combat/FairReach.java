@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.combat;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -53,6 +54,7 @@ import lombok.AllArgsConstructor;
 // I have never seen a cheat, even private cheats, which have accomplishes this
 // Therefore, I will only patch it (and slightly hurt player experience -_-) after I see it.
 //
+@RunsUnheld
 public class FairReach extends Check implements CheckListener {
 
     private static final Object MOVE_APPLIED = new Object();

@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.crash;
 
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.type.BlockBreakListener;
 import ac.cult.cultac.checks.type.BlockPlaceCheck;
 import ac.cult.cultac.network.CultPacketHandler;
@@ -11,6 +12,7 @@ import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 
 @CheckData(name = "CrashG", stableKey = "cult.crash.negative_sequence", description = "Sent negative sequence id")
+@RunsUnheld
 public class CrashG extends BlockPlaceCheck implements BlockBreakListener {
     public CrashG(CultPlayer player) {
         super(player);

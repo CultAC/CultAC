@@ -28,6 +28,11 @@ public class BadPacketsM extends Check implements CheckListener {
     private int exempt;
     private boolean menu;
 
+    @Override
+    protected void onResume() {
+        menu = true;
+    }
+
     @CultPacketHandler
     public void onClientCommand(
             PacketReceiveEvent<ServerboundClientCommand> event, CultPlayer player, ServerboundClientCommand packet) {

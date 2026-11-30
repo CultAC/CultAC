@@ -23,6 +23,11 @@ public class ElytraC extends Check implements PostPredictionListener, CameraDeta
     }
 
     @Override
+    protected void onResume() {
+        glideThisTick = glideLastTick = setback = false;
+    }
+
+    @Override
     public void onCameraDetached() {
         glideThisTick = glideLastTick = false;
     }

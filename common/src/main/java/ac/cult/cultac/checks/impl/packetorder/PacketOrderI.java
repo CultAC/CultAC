@@ -50,6 +50,12 @@ public class PacketOrderI extends Check implements PostPredictionListener {
     private int startedDiggingState;
     private boolean digging;
 
+    @Override
+    protected void onResume() {
+        setback = false;
+        resetDiggingState();
+    }
+
     static String typeName(int type) {
         return switch (type) {
             case TYPE_INTERACT -> "interact";

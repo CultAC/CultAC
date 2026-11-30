@@ -29,6 +29,16 @@ public class FastBreak extends Check implements BlockBreakListener {
         super(player);
     }
 
+    // A stop whose start went by unseen is not judged.
+    @Override
+    protected void onResume() {
+        targetBlockPosition = null;
+        maximumBlockDamage = 0;
+        startTickSwings = 0;
+        blockBreakBalance = 0;
+        resetDestroyDelay();
+    }
+
     // MultiPlayerGameMode#continueDestroyBlock waits this many ticks after each STOP before it progresses again
     private static final int DESTROY_DELAY_TICKS = 5;
     private static final double MILLISECONDS_PER_TICK = 50;

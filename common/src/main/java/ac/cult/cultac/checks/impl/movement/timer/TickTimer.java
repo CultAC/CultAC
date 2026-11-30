@@ -36,6 +36,13 @@ public final class TickTimer extends Check implements CheckListener {
                 .supports(ServerboundPackets.CLIENT_TICK_END);
     }
 
+    @Override
+    protected void onResume() {
+        receivedTickEnd = true;
+        flyingPackets = 0;
+        vehiclePackets = 0;
+    }
+
     private boolean hasClientTickEnd() {
         return serverSupportsClientTickEnd
                 && !player.isBedrockMovement()

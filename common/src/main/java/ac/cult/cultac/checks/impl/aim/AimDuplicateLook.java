@@ -21,6 +21,12 @@ public class AimDuplicateLook extends Check implements RotationListener {
     }
 
     @Override
+    protected void onResume() {
+        lastReported = null;
+        exempt = true;
+    }
+
+    @Override
     public void process(final RotationUpdate rotationUpdate) {
         HeadRotation reported = lastReported;
         lastReported = rotationUpdate.getTo();

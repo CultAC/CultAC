@@ -318,6 +318,24 @@ class UseItemTickRotationForwardTest {
     }
 
     @Test
+    void aCheckThatStopsRunningLetsTheUseItHoldsReachTheServer() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var t = new Ticks(f);
+            t.start();
+
+            t.use(1, YAW, 90);
+            assertEquals(List.of(), t.forwarded(), "the use went to the server before its tick's rotation");
+            t.check.hold(false, true);
+            t.carry(1);
+            assertEquals(List.of("use_item 1", "set_carried_item"), t.forwarded());
+            t.use(2, YAW, 90);
+            t.tickEnd();
+            assertEquals(List.of("use_item 2", "client_tick_end"), t.forwarded());
+            assertEquals(0, t.check.getViolations());
+        }
+    }
+
+    @Test
     void aUseFollowedByMorePacketsThanAClientTickHoldsIsDroppedAndTheRestReachTheServer() throws Exception {
         try (var f = new JavaTickFixture()) {
             var t = new Ticks(f);

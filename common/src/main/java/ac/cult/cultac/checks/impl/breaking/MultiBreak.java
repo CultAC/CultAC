@@ -31,6 +31,11 @@ public class MultiBreak extends Check implements BlockBreakListener {
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        hasBroken = false;
+    }
+
     public void onBlockBreak(BlockBreak blockBreak) {
         if (!player.cameraEntity.isSelf()) {
             hasBroken = false;
