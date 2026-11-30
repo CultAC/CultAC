@@ -66,7 +66,7 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
         if (this.rotations != Integer.MAX_VALUE) this.rotations++;
         this.yaw = yaw;
         this.pitch = pitch;
-        if (holdsUses()) hold().gate();
+        if (holdsUses()) hold().gate(this);
     }
 
     // isTickPacket: movement packets count unless they answered a teleport
@@ -89,7 +89,7 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
         // The timeout's tick end ends no client tick: the held use waits for its own tick's rotation
-        if (event.isSynthetic() && hold().gating()) return;
+        if (event.isSynthetic() && hold().gating(this)) return;
         judgeTickEnd();
     }
 
@@ -189,8 +189,8 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
 
     private void ended(boolean drop) {
         this.rotations = 0;
-        if (!hold().gating()) return;
-        hold().settle(!drop);
+        if (!hold().gating(this)) return;
+        hold().settle(this, !drop);
         if (drop) player.onPacketCancel();
     }
 
