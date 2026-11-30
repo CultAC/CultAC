@@ -39,6 +39,7 @@ import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.IntPredicate;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 
@@ -469,6 +470,11 @@ public class CompensatedWorld {
             return nonEmptyBlockCount == 0;
         }
 
+        /** False only when no index holds a state matching {@code predicate}. */
+        public boolean maybeHas(IntPredicate predicate) {
+            return states.maybeHas(predicate);
+        }
+
         public boolean hasFluid() {
             return fluidCount > 0;
         }
@@ -522,6 +528,10 @@ public class CompensatedWorld {
         void cacheContentHash(int hash) {
             this.cachedContentHash = hash;
             this.cachedContentHashValid = true;
+        }
+
+        static boolean isNotAir(int state) {
+            return !facts(state).has(StateFacts.AIR);
         }
 
         private static ac.cult.blocksim.data.StateFacts facts(int state) {
@@ -1378,6 +1388,10 @@ public class CompensatedWorld {
             int sectionIndex = offsetY >> 4;
             CachedSection section = column.getOrCreateSection(sectionIndex);
             if (section == null) return;
+            // LevelChunk#setBlockState drops an air write into a section whose count is 0 and keeps its contents.
+            if (section.isEmpty()
+                    && emptySectionsHoldOnlyAir()
+                    && DataTables.defaults().registry().facts(combinedState).has(StateFacts.AIR)) return;
             if (section.isShared()) {
                 section = prepareSectionForWrite(chunkX, sectionIndex, chunkZ, section);
                 column.setSection(sectionIndex, section);
@@ -1524,7 +1538,9 @@ public class CompensatedWorld {
     }
 
     private CachedSection prepareSectionForWrite(int chunkX, int sectionIndex, int chunkZ, CachedSection section) {
-        if (section.isEmpty() && !section.hasFluid()) {
+        if (section.isEmpty()
+                && !section.hasFluid()
+                && !(emptySectionsHoldOnlyAir() && section.maybeHas(CachedSection::isNotAir))) {
             return CachedSection.createAirSection();
         }
 
@@ -1534,6 +1550,11 @@ public class CompensatedWorld {
         }
         SectionPool.releaseSectionReference(dimension, chunkX, sectionIndex, chunkZ, section);
         return section.mutableCopy();
+    }
+
+    /** LevelChunk#getBlockState and #setBlockState read a section whose received count reached 0 as air. */
+    private boolean emptySectionsHoldOnlyAir() {
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
     }
 
     public String dimensionForChunk(int chunkX, int chunkZ) {
@@ -1854,7 +1875,8 @@ public class CompensatedWorld {
             if (column == null || y < 0 || (y >> 4) >= column.sectionCount()) return 0;
 
             CachedSection section = column.getSection(y >> 4);
-            if (section != null) return section.getStateId(CachedChunk.index(x & 0xF, y & 0xF, z & 0xF));
+            if (section != null && !(section.isEmpty() && emptySectionsHoldOnlyAir()))
+                return section.getStateId(CachedChunk.index(x & 0xF, y & 0xF, z & 0xF));
         } catch (Exception ignored) {
         }
 
