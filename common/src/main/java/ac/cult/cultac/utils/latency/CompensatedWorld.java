@@ -1508,7 +1508,11 @@ public class CompensatedWorld {
                 SectionPool pool = SectionPool.forChunk(
                         dimension, candidate.key().chunkX, candidate.key().sectionIndex, candidate.key().chunkZ);
                 SectionPool.ReinternResult result =
-                        pool.tryReinternRetained(section, candidate.state().nextComparisonIndex(), comparisonBudget);
+                        pool.tryReinternRetained(
+                        section,
+                        candidate.state().nextComparisonIndex(),
+                        comparisonBudget,
+                        emptySectionsHoldOnlyAir());
                 if (!result.complete()) {
                     candidate.state().nextComparisonIndex = result.nextComparisonIndex();
                     break;
@@ -2253,7 +2257,7 @@ public class CompensatedWorld {
             CachedSection section = sections[sectionIndex];
             if (section != null) {
                 sections[sectionIndex] = SectionPool.forChunk(dimension, chunkX, sectionIndex, chunkZ)
-                        .internRetained(section);
+                        .internRetained(section, emptySectionsHoldOnlyAir());
             }
         }
     }

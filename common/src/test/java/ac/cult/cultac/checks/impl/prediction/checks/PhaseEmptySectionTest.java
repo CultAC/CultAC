@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
@@ -24,6 +25,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -82,6 +84,25 @@ class PhaseEmptySectionTest {
 
         assertEquals(STONE, player.compensatedWorld.getBlockStateIdAt(0, 64, 0));
         assertEquals(STONE, player.compensatedWorld.getBlockStateIdAt(TRAP[2][0], TRAP[2][1], TRAP[2][2]));
+        assertEquals(1, phaseFlagsOnFall());
+    }
+
+    @Test
+    void aPooledEmptySectionKeepsItsContentsForTheNextBlockWrite() {
+        receiveFloorAndTrap(2);
+        revealTrap();
+        CompensatedWorld world = player.compensatedWorld;
+        CachedChunk column = world.getChunk(0, 0);
+        int sectionIndex = (64 - world.getMinHeight()) >> 4;
+        column.getSection(sectionIndex).setLastMutatedNanos(System.nanoTime() - TimeUnit.SECONDS.toNanos(6));
+        world.onClientTickEnd();
+        assertTrue(column.getSection(sectionIndex).isShared());
+        assertEquals(AIR, world.getBlockStateIdAt(0, 64, 0));
+
+        world.updateBlock(1, 70, 1, STONE);
+
+        assertEquals(STONE, world.getBlockStateIdAt(0, 64, 0));
+        assertEquals(STONE, world.getBlockStateIdAt(TRAP[2][0], TRAP[2][1], TRAP[2][2]));
         assertEquals(1, phaseFlagsOnFall());
     }
 
