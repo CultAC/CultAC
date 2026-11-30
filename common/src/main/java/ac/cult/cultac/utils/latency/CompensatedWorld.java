@@ -1476,6 +1476,11 @@ public class CompensatedWorld {
         return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
     }
 
+    /** Whether {@link #getBlockStateIdAt} reads every cell of {@code section} as air. */
+    public boolean readsAsAir(CachedSection section) {
+        return section.isEmpty() && emptySectionsHoldOnlyAir();
+    }
+
     public String dimensionForChunk(int chunkX, int chunkZ) {
         return chunkDimensions.getOrDefault(chunkPositionToLong(chunkX, chunkZ), visibleDimension);
     }
@@ -1556,7 +1561,7 @@ public class CompensatedWorld {
             if (column == null || y < 0 || (y >> 4) >= column.sectionCount()) return 0;
 
             CachedSection section = column.getSection(y >> 4);
-            if (section != null && !(section.isEmpty() && emptySectionsHoldOnlyAir()))
+            if (section != null && !readsAsAir(section))
                 return section.getStateId(CachedChunk.index(x & 0xF, y & 0xF, z & 0xF));
         } catch (Exception ignored) {
         }
@@ -1612,7 +1617,7 @@ public class CompensatedWorld {
         int fromZ = Math.max(minZ, chunkZ << 4), toZ = Math.min(maxZ, chunkZ << 4 | 15);
         for (long sectionY = low >> 4; sectionY <= high >> 4; sectionY++) {
             CachedSection section = column.getSection((int) sectionY);
-            if (section == null || !section.maybeHas(matches) || section.isEmpty() && emptySectionsHoldOnlyAir())
+            if (section == null || !section.maybeHas(matches) || readsAsAir(section))
                 continue;
             int fromY = (int) Math.max(low, sectionY << 4), toY = (int) Math.min(high, sectionY << 4 | 15);
             for (int x = fromX; x <= toX; x++)
@@ -1636,7 +1641,7 @@ public class CompensatedWorld {
         int y = pos.getY() - minHeight;
         if (y < 0 || (y >> 4) >= column.sectionCount()) return 0;
         CachedSection section = column.getSection(y >> 4);
-        return section == null || section.isEmpty() && emptySectionsHoldOnlyAir()
+        return section == null || readsAsAir(section)
                 ? 0
                 : section.getStateId(CachedChunk.index(pos.getX() & 0xF, y & 0xF, pos.getZ() & 0xF));
     }
