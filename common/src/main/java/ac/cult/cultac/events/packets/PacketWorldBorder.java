@@ -13,6 +13,7 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundInitializeBorder;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetBorderCenter;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetBorderLerpSize;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetBorderSize;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import java.util.function.IntConsumer;
@@ -236,6 +237,24 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
         if (lerpDurationTicks <= 0L) return newDiameter;
         double progress = (double) updates / (double) lerpDurationTicks;
         return progress < 1.0D ? CultMath.lerp(progress, oldDiameter, newDiameter) : newDiameter;
+    }
+
+    /**
+     * CollisionGetter#noBorderCollision failing for {@code box} queried by an entity at {@code x}, {@code z}: where
+     * WorldBorder#isInsideCloseToBorder admits the entity, up to bbMax past the edge, the border's shape fills
+     * everything outside its floored and ceiled box. True only where every border the client can hold collides.
+     */
+    public boolean collides(double x, double z, SimpleCollisionBox box) {
+        double bbMax = Math.max(Math.max(box.maxX - box.minX, box.maxZ - box.minZ), 1.0D);
+        if (isInsideCloseToBorder(x, z, bbMax, bbMax) != DesyncStatus.TRUE) return false;
+        // The widest border the client can hold has the smallest outside shape.
+        double diameter = tickBasedLerp
+                ? Math.max(lerpDiameter(lerpElapsedTicks), lerpDiameter(Math.max(0L, lerpElapsedTicks - 1L)))
+                : newDiameter;
+        return box.minX < Math.floor(borderMin(centerX, diameter))
+                || box.maxX > Math.ceil(borderMax(centerX, diameter))
+                || box.minZ < Math.floor(borderMin(centerZ, diameter))
+                || box.maxZ > Math.ceil(borderMax(centerZ, diameter));
     }
 
     /** WorldBorder#getDistanceToBorder against a border of {@code diameter}. */
