@@ -517,6 +517,10 @@ public class CompensatedWorld {
             this.cachedContentHashValid = true;
         }
 
+        static boolean isNotAir(int state) {
+            return !facts(state).has(StateFacts.AIR);
+        }
+
         private static StateFacts facts(int state) {
             return DataTables.defaults().registry().facts(state);
         }
@@ -1184,6 +1188,10 @@ public class CompensatedWorld {
             int sectionIndex = offsetY >> 4;
             CachedSection section = column.getOrCreateSection(sectionIndex);
             if (section == null) return;
+            // LevelChunk#setBlockState drops an air write into a section whose count is 0 and keeps its contents.
+            if (section.isEmpty()
+                    && emptySectionsHoldOnlyAir()
+                    && DataTables.defaults().registry().facts(combinedState).has(StateFacts.AIR)) return;
             if (section.isShared()) {
                 section = prepareSectionForWrite(chunkX, sectionIndex, chunkZ, section);
                 column.setSection(sectionIndex, section);
@@ -1415,7 +1423,11 @@ public class CompensatedWorld {
                 SectionPool pool = SectionPool.forChunk(
                         dimension, candidate.key().chunkX, candidate.key().sectionIndex, candidate.key().chunkZ);
                 SectionPool.ReinternResult result =
-                        pool.tryReinternRetained(section, candidate.state().nextComparisonIndex(), comparisonBudget);
+                        pool.tryReinternRetained(
+                        section,
+                        candidate.state().nextComparisonIndex(),
+                        comparisonBudget,
+                        emptySectionsHoldOnlyAir());
                 if (!result.complete()) {
                     candidate.state().nextComparisonIndex = result.nextComparisonIndex();
                     break;
@@ -1445,7 +1457,9 @@ public class CompensatedWorld {
     }
 
     private CachedSection prepareSectionForWrite(int chunkX, int sectionIndex, int chunkZ, CachedSection section) {
-        if (section.isEmpty() && !section.hasFluid()) {
+        if (section.isEmpty()
+                && !section.hasFluid()
+                && !(emptySectionsHoldOnlyAir() && section.maybeHas(CachedSection::isNotAir))) {
             return CachedSection.createAirSection();
         }
 
@@ -1455,6 +1469,11 @@ public class CompensatedWorld {
         }
         SectionPool.releaseSectionReference(dimension, chunkX, sectionIndex, chunkZ, section);
         return section.mutableCopy();
+    }
+
+    /** LevelChunk#getBlockState and #setBlockState read a section whose received count reached 0 as air. */
+    private boolean emptySectionsHoldOnlyAir() {
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
     }
 
     public String dimensionForChunk(int chunkX, int chunkZ) {
@@ -1537,7 +1556,8 @@ public class CompensatedWorld {
             if (column == null || y < 0 || (y >> 4) >= column.sectionCount()) return 0;
 
             CachedSection section = column.getSection(y >> 4);
-            if (section != null) return section.getStateId(CachedChunk.index(x & 0xF, y & 0xF, z & 0xF));
+            if (section != null && !(section.isEmpty() && emptySectionsHoldOnlyAir()))
+                return section.getStateId(CachedChunk.index(x & 0xF, y & 0xF, z & 0xF));
         } catch (Exception ignored) {
         }
 
@@ -1592,7 +1612,8 @@ public class CompensatedWorld {
         int fromZ = Math.max(minZ, chunkZ << 4), toZ = Math.min(maxZ, chunkZ << 4 | 15);
         for (long sectionY = low >> 4; sectionY <= high >> 4; sectionY++) {
             CachedSection section = column.getSection((int) sectionY);
-            if (section == null || !section.maybeHas(matches)) continue;
+            if (section == null || !section.maybeHas(matches) || section.isEmpty() && emptySectionsHoldOnlyAir())
+                continue;
             int fromY = (int) Math.max(low, sectionY << 4), toY = (int) Math.min(high, sectionY << 4 | 15);
             for (int x = fromX; x <= toX; x++)
                 for (int y = fromY; y <= toY; y++)
@@ -1615,7 +1636,9 @@ public class CompensatedWorld {
         int y = pos.getY() - minHeight;
         if (y < 0 || (y >> 4) >= column.sectionCount()) return 0;
         CachedSection section = column.getSection(y >> 4);
-        return section == null ? 0 : section.getStateId(CachedChunk.index(pos.getX() & 0xF, y & 0xF, pos.getZ() & 0xF));
+        return section == null || section.isEmpty() && emptySectionsHoldOnlyAir()
+                ? 0
+                : section.getStateId(CachedChunk.index(pos.getX() & 0xF, y & 0xF, pos.getZ() & 0xF));
     }
 
     /**
@@ -2057,7 +2080,7 @@ public class CompensatedWorld {
             CachedSection section = sections[sectionIndex];
             if (section != null) {
                 sections[sectionIndex] = SectionPool.forChunk(dimension, chunkX, sectionIndex, chunkZ)
-                        .internRetained(section);
+                        .internRetained(section, emptySectionsHoldOnlyAir());
             }
         }
     }
