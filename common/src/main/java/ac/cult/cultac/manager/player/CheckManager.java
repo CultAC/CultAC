@@ -1110,43 +1110,45 @@ public class CheckManager {
     }
 
     public void doChecksWithKnownLook() {
-        if (!placesToCheck.isEmpty()) {
-            for (BlockPlace place : placesToCheck) {
-                for (BlockPlaceCheck check : blockPlaceListeners) {
-                    if (!shouldDispatch(check)) {
-                        continue;
-                    }
-                    check.onPostFlyingBlockPlace(place);
+        if (placesToCheck.isEmpty() && breaksToCheck.isEmpty()) return;
+        // Evaluate places and breaks at the position claimed when they were queued.
+        double lastX = player.x;
+        double lastY = player.y;
+        double lastZ = player.z;
+
+        for (BlockPlace place : placesToCheck) {
+            Vec3 claimed = place.clientPosition;
+            player.x = claimed.x;
+            player.y = claimed.y;
+            player.z = claimed.z;
+
+            for (BlockPlaceCheck check : blockPlaceListeners) {
+                if (!shouldDispatch(check)) {
+                    continue;
                 }
+                check.onPostFlyingBlockPlace(place);
             }
         }
         placesToCheck.clear();
 
-        // Evaluate breaks at the position claimed when they were queued.
-        if (!breaksToCheck.isEmpty()) {
-            double lastX = player.x;
-            double lastY = player.y;
-            double lastZ = player.z;
+        for (BlockBreak blockBreak : breaksToCheck) {
+            Vec3 claimed = blockBreak.clientPosition;
+            player.x = claimed.x;
+            player.y = claimed.y;
+            player.z = claimed.z;
 
-            for (BlockBreak blockBreak : breaksToCheck) {
-                Vec3 claimed = blockBreak.clientPosition;
-                player.x = claimed.x;
-                player.y = claimed.y;
-                player.z = claimed.z;
-
-                for (CheckListener check : postFlyingBlockBreakListeners) {
-                    if (!shouldDispatch(check)) {
-                        continue;
-                    }
-                    ((PostFlyingBlockBreakListener) check).onPostFlyingBlockBreak(blockBreak);
+            for (CheckListener check : postFlyingBlockBreakListeners) {
+                if (!shouldDispatch(check)) {
+                    continue;
                 }
+                ((PostFlyingBlockBreakListener) check).onPostFlyingBlockBreak(blockBreak);
             }
-            breaksToCheck.clear();
-
-            player.x = lastX;
-            player.y = lastY;
-            player.z = lastZ;
         }
+        breaksToCheck.clear();
+
+        player.x = lastX;
+        player.y = lastY;
+        player.z = lastZ;
     }
 
     public void onPositionUpdate(final PositionUpdate position) {
