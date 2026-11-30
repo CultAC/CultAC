@@ -646,6 +646,19 @@ public final class CultConnection
         return forwardHold;
     }
 
+    /**
+     * Names {@code packet} to go to the server in place of the held packet being received if that one is dropped.
+     * False when the packet being received is not held. On the owner.
+     */
+    public <R> boolean forwardIfHeldPacketDropped(PacketType<R> type, R packet) {
+        var encoded = packets.encode(ConnectionPhase.PLAY, type, packet, channel.alloc(), this);
+        if (encoded.frames().size() != 1) {
+            encoded.frames().forEach(ByteBuf::release);
+            throw new IllegalStateException("Inbound replacement must encode one physical frame");
+        }
+        return forwardHold.forwardIfDropped(encoded.frames().getFirst(), type, packet);
+    }
+
     /** Runs {@code task} once, right after the next tick end is forwarded or the client leaves play. On the owner. */
     public void afterClientTick(Runnable task) {
         afterClientTick.add(Objects.requireNonNull(task));

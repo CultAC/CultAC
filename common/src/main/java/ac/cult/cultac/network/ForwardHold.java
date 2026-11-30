@@ -11,10 +11,10 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Serverbound packets the decoder has processed and not yet passed to the server, in receipt order. A gated packet
  * waits until it is settled, then is forwarded or dropped; every packet received after it waits behind it, so the
- * server receives the client's order without the dropped packets. Processing stays at receipt: only the forwarding
- * waits. A hold past {@link #MAX_PACKETS} packets or {@link #MAX_BYTES} bytes settles its gates as dropped. The tick
- * input waits apart from that order: a later one replaces it, and it is forwarded right before the packet that
- * releases it. Owner loop only.
+ * server receives the client's order without the dropped packets. A dropped packet can name one that goes in its
+ * place. Processing stays at receipt: only the forwarding waits. A hold past {@link #MAX_PACKETS} packets or
+ * {@link #MAX_BYTES} bytes settles its gates as dropped. The tick input waits apart from that order: a later one
+ * replaces it, and it is forwarded right before the packet that releases it. Owner loop only.
  */
 @ApiStatus.Internal
 public final class ForwardHold {
@@ -35,11 +35,34 @@ public final class ForwardHold {
     }
 
     private static final class Gate {
+        // Who settles this gate ahead of the settlement every gate gets; null for the hold's own.
+        final @Nullable Object owner;
+
         @Nullable
         Settlement settlement;
 
+        // Forwarded in the gated packet's place when it settles as dropped.
+        @Nullable
+        Held substitute;
+
         boolean settled;
         boolean forwarded;
+
+        Gate(@Nullable Object owner) {
+            this.owner = owner;
+        }
+
+        @Nullable
+        Held takeSubstitute() {
+            Held taken = substitute;
+            substitute = null;
+            return taken;
+        }
+
+        void releaseSubstitute() {
+            Held unused = takeSubstitute();
+            if (unused != null) unused.frame.release();
+        }
 
         void settle(boolean forward) {
             settled = true;
@@ -113,9 +136,33 @@ public final class ForwardHold {
 
     /** Gates the packet being received: it and everything after it wait until {@link #settle}. */
     public void gate() {
-        if (receiving != null) return;
-        receiving = new Gate();
+        gate(null);
+    }
+
+    /**
+     * Gates the packet being received for {@code owner}, whose {@link #settle(Object, boolean)} settles it apart from
+     * the other gates. False when the packet is gated already.
+     */
+    public boolean gate(@Nullable Object owner) {
+        if (receiving != null) return false;
+        receiving = new Gate(owner);
         open.add(receiving);
+        return true;
+    }
+
+    /**
+     * Names the packet that goes to the server in place of the gated packet being received if that one settles as
+     * dropped; its frame is released otherwise. False, and the frame is released, when the packet is not gated.
+     */
+    public boolean forwardIfDropped(ByteBuf frame, @Nullable PacketType<?> type, @Nullable Object packet) {
+        Gate gate = receiving;
+        if (gate == null) {
+            frame.release();
+            return false;
+        }
+        gate.releaseSubstitute();
+        gate.substitute = new Held(frame, type, packet, null);
+        return true;
     }
 
     /**
@@ -133,6 +180,21 @@ public final class ForwardHold {
     /** Whether a gate waits for its settlement. */
     public boolean gating() {
         return !open.isEmpty();
+    }
+
+    /** Whether a gate of {@code owner} waits for its settlement. */
+    public boolean gating(Object owner) {
+        for (Gate gate : open) if (gate.owner == owner) return true;
+        return false;
+    }
+
+    /** Settles the open gates of {@code owner}, the one on the packet being received included. */
+    public void settle(Object owner, boolean forward) {
+        if (!gating(owner)) return;
+        List<Gate> gates = new ArrayList<>();
+        for (Gate gate : open) if (gate.owner == owner) gates.add(gate);
+        open.removeAll(gates);
+        for (Gate gate : gates) gate.settle(forward);
     }
 
     /** Settles every open gate, the one on the packet being received included. */
@@ -162,6 +224,7 @@ public final class ForwardHold {
         if (gate == null) return;
         receiving = null;
         open.remove(gate);
+        gate.releaseSubstitute();
         if (!gate.settled) gate.settle(false);
     }
 
@@ -170,8 +233,15 @@ public final class ForwardHold {
         while (!held.isEmpty() && !held.peekFirst().waits()) {
             Held next = held.pollFirst();
             heldBytes -= next.frame.readableBytes();
-            if (next.gate == null || next.gate.forwarded) sink.send(next.frame, next.type, next.packet);
-            else next.frame.release();
+            if (next.gate == null) sink.send(next.frame, next.type, next.packet);
+            else if (next.gate.forwarded) {
+                next.gate.releaseSubstitute();
+                sink.send(next.frame, next.type, next.packet);
+            } else {
+                next.frame.release();
+                Held substitute = next.gate.takeSubstitute();
+                if (substitute != null) sink.send(substitute.frame, substitute.type, substitute.packet);
+            }
         }
     }
 
@@ -185,12 +255,16 @@ public final class ForwardHold {
     /** Releases every held packet of a connection the server no longer reads. */
     public void discard() {
         open.clear();
+        if (receiving != null) receiving.releaseSubstitute();
         receiving = null;
         receivingTickInput = false;
         if (tickInput != null) tickInput.frame.release();
         tickInput = null;
         heldBytes = 0;
         Held next;
-        while ((next = held.pollFirst()) != null) next.frame.release();
+        while ((next = held.pollFirst()) != null) {
+            if (next.gate != null) next.gate.releaseSubstitute();
+            next.frame.release();
+        }
     }
 }
