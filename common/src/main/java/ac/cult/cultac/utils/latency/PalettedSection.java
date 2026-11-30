@@ -375,8 +375,8 @@ public final class PalettedSection {
     }
 
     /**
-     * This thread's copy of the {@code length} bytes at {@code index}, null when they exceed the scratch; only the
-     * calling method reads it.
+     * This thread's copy of the {@code length} bytes, a whole number of longs, at {@code index}, null when they exceed
+     * the scratch; only the calling method reads it.
      */
     private static byte[] copiedBytes(ByteBuf input, int index, int length) {
         if (length > SCRATCH_BYTES) return null;
@@ -385,7 +385,9 @@ public final class PalettedSection {
             bytes = new byte[SCRATCH_BYTES];
             WORD_BYTES.set(new WeakReference<>(bytes));
         }
-        input.getBytes(index, bytes, 0, length);
+        // Without a memory address, a direct buffer's getBytes into an array allocates an NIO view per call.
+        if (!input.isDirect() || input.hasMemoryAddress()) input.getBytes(index, bytes, 0, length);
+        else for (int i = 0; i < length; i += Long.BYTES) BIG_ENDIAN_LONGS.set(bytes, i, input.getLong(index + i));
         return bytes;
     }
 
