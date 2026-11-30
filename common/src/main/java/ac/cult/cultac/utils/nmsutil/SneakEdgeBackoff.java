@@ -15,6 +15,7 @@ import ac.cult.cultac.utils.data.ClientSprintState;
 import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -126,8 +127,10 @@ public final class SneakEdgeBackoff {
      * multiplier the client allows moves to the accepted position is not a state the client can be in, so it counts
      * for neither. From an {@code exactStart}, neither does a zero-flag reality that starts from a tick skip: the
      * client's CLIENT_TICK_END proves LocalPlayer#tick ran every tick, so its start is the committed deltaMovement.
-     * Besides the result's own, one other carry is kept: the best by candidate order from the result's own carried
-     * start, else from any start, so the carried states stay bounded.
+     * Each other carried start keeps its best carry by candidate order. The result's own start keeps the result's
+     * carry, or, when the result carries nothing or no other start carries, its best other carry. Each start keeps
+     * at most one carry, and two when only the result's own start carries, so the carried states never outnumber the
+     * larger of two and this tick's starts.
      */
     static Carry addDeltaMovements(PredictionResult result, Vec3 accepted, Set<Vec3> out, boolean exactStart) {
         // Every reality of a result belongs to the result's player.
@@ -141,8 +144,9 @@ public final class SneakEdgeBackoff {
         Set<Vec3> carry = new HashSet<>(2);
         PredictionResult ownStart = null;
         Vec3 ownStartCarry = null;
-        PredictionResult best = null;
-        Vec3 bestCarry = null;
+        List<Vec3> otherStarts = null;
+        List<PredictionResult> otherBest = null;
+        List<Vec3> otherCarries = null;
         List<PredictionResult> realities = result.getRealities();
         for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
             PredictionResult reality = realities.get(i);
@@ -151,18 +155,33 @@ public final class SneakEdgeBackoff {
             carry.clear();
             counts[addDeltaMovement(reality, accepted, carry)]++;
             if (carry.isEmpty() || out.containsAll(carry)) continue;
-            if (start != null && start.equals(reality.getInitialStartingVel().carriedStart())) {
+            Vec3 realityStart = reality.getInitialStartingVel().carriedStart();
+            if (start != null && start.equals(realityStart)) {
                 if (JavaMovementEngine.INSTANCE.isBetterCandidate(reality, ownStart)) {
                     ownStart = reality;
                     ownStartCarry = carry.iterator().next();
                 }
-            } else if (JavaMovementEngine.INSTANCE.isBetterCandidate(reality, best)) {
-                best = reality;
-                bestCarry = carry.iterator().next();
+                continue;
+            }
+            if (otherStarts == null) {
+                otherStarts = new ArrayList<>(4);
+                otherBest = new ArrayList<>(4);
+                otherCarries = new ArrayList<>(4);
+            }
+            int index = otherStarts.indexOf(realityStart);
+            if (index < 0) {
+                otherStarts.add(realityStart);
+                otherBest.add(reality);
+                otherCarries.add(carry.iterator().next());
+            } else if (JavaMovementEngine.INSTANCE.isBetterCandidate(reality, otherBest.get(index))) {
+                otherBest.set(index, reality);
+                otherCarries.set(index, carry.iterator().next());
             }
         }
-        if (ownStartCarry != null) out.add(ownStartCarry);
-        else if (bestCarry != null) out.add(bestCarry);
+        if (otherCarries != null) out.addAll(otherCarries);
+        if (ownStartCarry != null && (otherCarries == null || (own != CARRIED && own != CARRIED_OR_WHOLE))) {
+            out.add(ownStartCarry);
+        }
         boolean others = counts[WHOLE] > 0 || counts[UNKNOWN] > 0;
         if (counts[CARRIED] > 0 || counts[CARRIED_OR_WHOLE] > 0) {
             return others || counts[CARRIED_OR_WHOLE] > 0 ? Carry.PARTIAL : Carry.EVERY;
