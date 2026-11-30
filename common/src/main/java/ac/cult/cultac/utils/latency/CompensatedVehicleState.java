@@ -108,23 +108,28 @@ public final class CompensatedVehicleState implements Debuggable {
                 && !hasActiveInterpolationTarget(root)) {
             snapToTrackedServerPosition(root);
         }
-        if (!player.isBedrockMovement()
-                && root != null
-                && root.isLivingEntity()
-                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
-                && !canClientAuthoritativelyMoveVisibleRoot(root)) {
+        if (decaysAsUncontrolledRoot(root)) {
             decayUncontrolledRootVelocity(root);
         }
 
         entities.updatePassengerPositions();
     }
 
+    /** Whether {@link #onClientTickEnd} takes this root's LivingEntity#aiStep damping. */
+    private boolean decaysAsUncontrolledRoot(@Nullable PacketEntity root) {
+        return !player.isBedrockMovement()
+                && root != null
+                && root.isLivingEntity()
+                && !canClientAuthoritativelyMoveVisibleRoot(root);
+    }
+
     /**
      * LivingEntity#aiStep of a living root the client does not move: it scales the delta movement by 0.98 while the
-     * root is not interpolating, then zeroes each component below 0.003.
+     * root is not interpolating, then zeroes each component below 0.003. Every release does this for every living
+     * type: through 1.21.4 behind !isEffectiveAi, then behind !canSimulateMovement.
      */
     private void decayUncontrolledRootVelocity(PacketEntity root) {
-        boolean interpolating = hasActiveInterpolationTarget(root);
+        boolean interpolating = aiStepInterpolates(root);
         root.deltaMovement = uncontrolledLivingAiStep(root.deltaMovement, interpolating);
         // Until the client handles the mount, its tick is LocalPlayer's own travel, not a passenger's.
         if (root != entities.playerEntity.getRiding()) return;
@@ -136,12 +141,43 @@ public final class CompensatedVehicleState implements Debuggable {
         player.checkManager.getSimulationProcessor().seedStartingVelocities(velocities);
     }
 
+    /**
+     * The same LivingEntity#aiStep damping for a remote living entity outside any riding tree, after its interpolation
+     * step this client tick. Its delta movement is what a later mount inherits until the server sends another. Riders
+     * and vehicles keep their own rules: Entity#rideTick zeroes a rider, and travelRidden zeroes a root a player steers.
+     * A root the client is not yet seated on takes its single aiStep from {@link #onClientTickEnd}.
+     */
+    public void tickRemoteLivingVelocity(PacketEntity entity, @Nullable PacketEntity velocityVehicle) {
+        if (player.isBedrockMovement()
+                || !entity.isLivingEntity()
+                || entity.type == EntityTypeIds.PLAYER
+                || entity.getRiding() != null
+                || !entity.passengers.isEmpty()
+                || entity.deltaMovement.equals(Vec3.ZERO)
+                || (entity == velocityVehicle && decaysAsUncontrolledRoot(entity))) return;
+        entity.deltaMovement = uncontrolledLivingAiStep(entity.deltaMovement, aiStepInterpolates(entity));
+    }
+
+    /** Through 26.2 aiStep tests the active path BEFORE stepping it; 26.3 tests AFTER Entity#commonTick. */
+    private boolean aiStepInterpolates(PacketEntity entity) {
+        return player.getClientVersion().isOlderThan(ClientVersion.V_26_3)
+                ? entity.aiStepInterpolatedBeforeStep()
+                : hasActiveInterpolationTarget(entity);
+    }
+
     private static Vec3 uncontrolledLivingAiStep(Vec3 velocity, boolean interpolating) {
-        Vec3 scaled = interpolating ? velocity : velocity.multiply(0.98D, 0.98D, 0.98D);
-        return new Vec3(
-                Math.abs(scaled.x) < 0.003D ? 0.0D : scaled.x,
-                Math.abs(scaled.y) < 0.003D ? 0.0D : scaled.y,
-                Math.abs(scaled.z) < 0.003D ? 0.0D : scaled.z);
+        double scale = interpolating ? 1.0D : 0.98D;
+        double x = velocity.x * scale;
+        double y = velocity.y * scale;
+        double z = velocity.z * scale;
+        if (Math.abs(x) < 0.003D) x = 0.0D;
+        if (Math.abs(y) < 0.003D) y = 0.0D;
+        if (Math.abs(z) < 0.003D) z = 0.0D;
+        return Double.compare(x, velocity.x) == 0
+                        && Double.compare(y, velocity.y) == 0
+                        && Double.compare(z, velocity.z) == 0
+                ? velocity
+                : new Vec3(x, y, z);
     }
 
     public void updateServerControlledSafeSetbackPositionOnTickEnd() {

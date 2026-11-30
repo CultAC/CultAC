@@ -481,6 +481,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 && entity
                         == ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl.controlledVehicle(
                                 player)) return false;
+        entity.recordAiStepInterpolation();
         // Entity#commonTick steps a root the player rides only from LocalPlayer's travel, once the client seats it.
         if (entity == velocityVehicle
                 && entity == player.compensatedEntities.selfRidingRoot()
@@ -489,6 +490,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         }
         if (player.isBedrockMovement() && player.compensatedEntities.isInBedrockLimbo(entity)) return false;
         entity.onMovement(player, highBound);
+        player.compensatedEntities.vehicles.tickRemoteLivingVelocity(entity, velocityVehicle);
         return true;
     }
 

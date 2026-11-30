@@ -147,6 +147,9 @@ public class PacketEntity {
     private @Nullable ReachInterpolationData settledInterpolation;
     // True only while settledInterpolation is settled; that state names this entity its settled owner.
     private boolean settledFlag;
+    private boolean aiStepInterpolating;
+    // The constructor's zero-distance path: Entity#recreateFromPacket snaps the entity, so no handler steps it.
+    private @Nullable ReachInterpolationData spawnInterpolation;
     private @Nullable Vec3 settledPhysicalPosition;
     private @Nullable ReachInterpolationData spareInterpolation;
     private @Nullable SimpleCollisionBox interpolationStart;
@@ -210,6 +213,7 @@ public class PacketEntity {
                 clientPhysicalYaw,
                 clientPhysicalPitch,
                 this);
+        this.spawnInterpolation = this.newPacketLocation;
     }
 
     public int getType() {
@@ -906,6 +910,7 @@ public class PacketEntity {
             settledInterpolation = null;
             settledFlag = false;
         }
+        if (dropped == spawnInterpolation) spawnInterpolation = null;
         spareInterpolation = dropped;
     }
 
@@ -1147,6 +1152,24 @@ public class PacketEntity {
                         && newPacketLocation.followsInterpolationHandler()
                         && newPacketLocation.hasActiveInterpolationTarget())
                 || hasActiveAiStepInterpolation();
+    }
+
+    /** Takes, before this client tick's interpolation step, whether that step is still ahead. */
+    public void recordAiStepInterpolation() {
+        if (newPacketLocation != spawnInterpolation && oldPacketLocation != spawnInterpolation) {
+            spawnInterpolation = null;
+        }
+        aiStepInterpolating = newPacketLocation != null
+                && newPacketLocation != spawnInterpolation
+                && newPacketLocation.hasActiveInterpolationTarget();
+    }
+
+    /**
+     * Whether LivingEntity#aiStep through 26.2 entered its interpolation branch in the last recorded client tick: it
+     * tests InterpolationHandler#hasActiveInterpolation before the step, so the tick of the last step counts.
+     */
+    public boolean aiStepInterpolatedBeforeStep() {
+        return aiStepInterpolating;
     }
 
     /**
