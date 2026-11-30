@@ -6,6 +6,7 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.BoatData;
 import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
@@ -218,7 +219,7 @@ public class BoatTransform implements UncertaintyHandler {
         double gravity = doubleGravity ? 0.04D : (double) 0.04F;
         double d1 = player.compensatedEntities.getEntityInControl().hasGravity ? -gravity : 0;
         double d2 = 0.0D;
-        float invFriction = 0.05F;
+        float invFriction = invFriction(state.status(), state.landFriction());
 
         if (state.oldStatus() == BoatEntityStatus.IN_AIR
                 && state.status() != BoatEntityStatus.IN_AIR
@@ -241,17 +242,10 @@ public class BoatTransform implements UncertaintyHandler {
         } else {
             if (state.status() == BoatEntityStatus.IN_WATER) {
                 d2 = (state.waterLevel() - boatY) / boatHeight;
-                invFriction = 0.9F;
             } else if (state.status() == BoatEntityStatus.UNDER_FLOWING_WATER) {
                 d1 = -7.0E-4D;
-                invFriction = 0.9F;
             } else if (state.status() == BoatEntityStatus.UNDER_WATER) {
                 d2 = 0.01F;
-                invFriction = 0.45F;
-            } else if (state.status() == BoatEntityStatus.IN_AIR) {
-                invFriction = 0.9F;
-            } else if (state.status() == BoatEntityStatus.ON_LAND) {
-                invFriction = state.landFriction();
             }
 
             vector = new Vec3(vector.x * invFriction, vector.y + d1, vector.z * invFriction);
@@ -433,6 +427,33 @@ public class BoatTransform implements UncertaintyHandler {
                 0,
                 player.trigHandler.clientCos(postControlYaw * ((float) Math.PI / 180F)) * f));
         return new BoatControlResult(controlled, deltaRotation, startYaw, postControlYaw);
+    }
+
+    /**
+     * The turn AbstractBoat#tick gives the driven boat on a client tick whose move a setback withholds: floatBoat's
+     * friction for the status sampled where the boat is held, then controlBoat's keys.
+     * ClientPacketListener#handleMoveVehicle's snap sets the yaw and keeps that deltaRotation.
+     */
+    public static void turnWithheldTick(CultPlayer player) {
+        BoatData data = player.boatData;
+        data.tick(player);
+        float deltaRotation = data.deltaRotation;
+        if (data.usesWaterEntryPositionSnap()) {
+            data.status = BoatEntityStatus.IN_WATER;
+        } else {
+            deltaRotation *= invFriction(data.status, data.landFriction);
+        }
+        data.deltaRotation = applyBoatControlDelta(deltaRotation, data.vehicleKeys);
+    }
+
+    /** AbstractBoat#floatBoat's invFriction for {@code status}; it starts at 0.05 before any status sets it. */
+    private static float invFriction(BoatEntityStatus status, float landFriction) {
+        if (status == null) return 0.05F;
+        return switch (status) {
+            case IN_WATER, UNDER_FLOWING_WATER, IN_AIR -> 0.9F;
+            case UNDER_WATER -> 0.45F;
+            case ON_LAND -> landFriction;
+        };
     }
 
     private static float getControlledBoatYaw(SimulationContext context) {

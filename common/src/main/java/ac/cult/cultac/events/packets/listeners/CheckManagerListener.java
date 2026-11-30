@@ -12,6 +12,7 @@ import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.checks.type.LegacyPacketEventSemantics;
 import ac.cult.cultac.events.packets.blockplace.PlaceHandler;
@@ -663,9 +664,15 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             }
         }
 
+        // The first move of a client tick an earlier setback withholds still ran its tick; a move rejected on its own
+        // ran none, and LocalPlayer#tick sends one vehicle move per tick.
+        boolean withheldTick = tickMove && firstTickMove && setbackBlocksVehicleMovement(player);
         player.checkManager.dispatchPrePredictionReceive(event);
         // A timer rejection must take effect before interpolation, boat state, or pig/strider boost advances.
-        if (event.isCancelled() && !teleport.isTeleport()) return;
+        if (event.isCancelled() && !teleport.isTeleport()) {
+            if (withheldTick && root.isBoat()) BoatTransform.turnWithheldTick(player);
+            return;
+        }
         // A paired move is a client tick move, never a teleport answer, so it has a root.
         if (paired
                 && root instanceof PacketEntityRideable rideable
