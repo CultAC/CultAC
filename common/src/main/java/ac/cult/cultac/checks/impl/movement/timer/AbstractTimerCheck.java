@@ -103,6 +103,7 @@ public abstract class AbstractTimerCheck extends Check implements CheckListener 
             if (player.shouldEnforceMovementSetbacks()
                     && player.getSetbackTeleportUtil().shouldBlockMovement()) {
                 event.setCancelled(true);
+                if (firstMovement) event.setTimerRejected(true);
             }
         }
         if (firstMovement) clientTickMovementRejected = rejected && event.isCancelled();
@@ -166,6 +167,7 @@ public abstract class AbstractTimerCheck extends Check implements CheckListener 
                 if (shouldModifyPackets()) {
                     if (event != null) {
                         event.setCancelled(true);
+                        event.setTimerRejected(true);
                     }
                     player.onPacketCancel();
                     rejected = true;
