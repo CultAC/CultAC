@@ -345,6 +345,7 @@ public class CompensatedWorld {
         private int fluidCount;
         /** The fluid count of these contents, which a received count may differ from; -1 until counted. */
         private int countedFluidCount = -1;
+
         private volatile boolean shared;
         private long lastMutatedNanos;
         private int poolReferences;
@@ -874,6 +875,9 @@ public class CompensatedWorld {
                 player.y = playerPosition.y;
                 player.z = playerPosition.z;
                 player.boundingBox = GetBoundingBox.getCollisionBoxForPlayer(player, player.x, player.y, player.z);
+                // ClientLevel#syncBlockState snaps with Entity#absSnapTo and sends nothing: the client picks its next
+                // use-on or dig from here, before any movement reports it.
+                player.packetStateData.clientSidePosition = playerPosition;
             }
         }
     }
