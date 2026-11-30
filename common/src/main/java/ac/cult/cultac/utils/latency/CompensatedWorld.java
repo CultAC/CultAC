@@ -187,6 +187,7 @@ public class CompensatedWorld {
     public static final class CachedChunk {
         private final CachedSection[] sections;
         private final int transaction;
+        private int loadedTransaction;
         private MotionHeightmap motionHeightmap;
         private final List<ac.cult.cultac.network.packet.WorldPackets.BlockEntityUpdate> blockEntities;
         private static final AtomicReferenceArray<int[]> UNIFORM_BIOMES = new AtomicReferenceArray<>(1024);
@@ -203,6 +204,7 @@ public class CompensatedWorld {
                 int[][] biomes) {
             this.sections = sections;
             this.transaction = transaction;
+            this.loadedTransaction = transaction;
             this.blockEntities = List.copyOf(blockEntities);
             replaceBiomes(biomes);
         }
@@ -299,6 +301,11 @@ public class CompensatedWorld {
 
         public int getTransaction() {
             return transaction;
+        }
+
+        /** The transaction from which the client has held a column at this position without a gap. */
+        public int getLoadedTransaction() {
+            return loadedTransaction;
         }
 
         public void setSection(int sectionIndex, CachedSection section) {
@@ -2151,6 +2158,9 @@ public class CompensatedWorld {
                     && dimension.equals(previousDimension)
                     && previous.sectionCount() == chunk.sectionCount())
                 chunk.motionHeightmap = previous.motionHeightmap;
+            // ClientChunkCache#replaceWithPacketData refills the loaded LevelChunk: the column never unloads.
+            if (previous != null && dimension.equals(previousDimension))
+                chunk.loadedTransaction = previous.loadedTransaction;
 
             sectionPoolLeases.retain(dimension, chunkX, chunkZ, chunk.sectionCount());
             internChunkSections(chunk, dimension, chunkX, chunkZ);

@@ -144,6 +144,6 @@ public final class MovementGate {
 
         // If true, the player is in an unloaded chunk
         return !player.isDisabled()
-                && (column == null || column.getTransaction() >= player.lastTransactionReceived.get());
+                && (column == null || column.getLoadedTransaction() >= player.lastTransactionReceived.get());
     }
 }
