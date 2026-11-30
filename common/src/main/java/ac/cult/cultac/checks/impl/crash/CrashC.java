@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.crash;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
@@ -10,6 +11,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.grim.grimac.api.storage.verbose.Verbose;
 
 @CheckData(name = "CrashC", stableKey = "cult.crash.nan_position", description = "Sent non-finite position or rotation")
+@RunsUnheld
 public class CrashC extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("xyzYP={f64}, {f64}, {f64}, {f32}, {f32}");
 

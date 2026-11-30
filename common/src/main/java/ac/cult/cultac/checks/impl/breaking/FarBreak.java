@@ -32,6 +32,11 @@ public class FarBreak extends Check implements BlockBreakListener {
         this.visibility = visibility;
     }
 
+    @Override
+    protected void onResume() {
+        didLastMovementIncludePosition = true;
+    }
+
     @CultPacketHandler
     public void onMovePlayer(
             PacketReceiveEvent<ServerboundMovePlayer> event, CultPlayer player, ServerboundMovePlayer packet) {

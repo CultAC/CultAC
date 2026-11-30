@@ -22,9 +22,16 @@ public class VehicleF extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("sent=({bool}, {bool}), expected=({bool}, {bool})");
 
     private PacketEntity lastTickVehicle;
+    // False until a tick packet records the vehicle, after tick packets went by unseen.
+    private boolean tickVehicleKnown = true;
 
     public VehicleF(CultPlayer player) {
         super(player);
+    }
+
+    @Override
+    protected void onResume() {
+        tickVehicleKnown = false;
     }
 
     @CultPacketHandler
@@ -32,7 +39,7 @@ public class VehicleF extends Check implements CheckListener {
             PacketReceiveEvent<ServerboundPaddleBoat> event, CultPlayer player, ServerboundPaddleBoat packet) {
         // lastVehicleSwitch isn't updated by this time.
         PacketEntity riding = player.compensatedEntities.getSelf().getRiding();
-        if (lastTickVehicle != riding) return;
+        if (!tickVehicleKnown || lastTickVehicle != riding) return;
 
         // AbstractBoat#controlBoat paddles by the keys of the boat's last AbstractBoat#setInput.
         KnownInput input = riding == null ? KnownInput.DEFAULT : riding.boatInput;
@@ -59,6 +66,7 @@ public class VehicleF extends Check implements CheckListener {
             PacketReceiveEvent<ServerboundMovePlayer> event, CultPlayer player, ServerboundMovePlayer packet) {
         if (!event.answersTeleport()) {
             lastTickVehicle = player.compensatedEntities.getSelf().getRiding();
+            tickVehicleKnown = true;
         }
     }
 
@@ -67,6 +75,7 @@ public class VehicleF extends Check implements CheckListener {
     public void onClientTickEnd(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {
         if (!player.packetStateData.receivedMovementThisClientTick) {
             lastTickVehicle = player.compensatedEntities.getSelf().getRiding();
+            tickVehicleKnown = true;
         }
     }
 }

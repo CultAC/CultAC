@@ -26,6 +26,12 @@ public class DuplicateRotPlace extends BlockPlaceCheck implements RotationListen
     }
 
     @Override
+    protected void onResume() {
+        rotated = false;
+        turns.reset();
+    }
+
+    @Override
     public void process(final RotationUpdate rotationUpdate) {
         deltaX = rotationUpdate.getDeltaXRotABS();
         deltaY = rotationUpdate.getDeltaYRotABS();
@@ -76,6 +82,11 @@ public class DuplicateRotPlace extends BlockPlaceCheck implements RotationListen
 
         int repeats() {
             return repeats;
+        }
+
+        /** Ends the run: the places in between went by uncounted. */
+        void reset() {
+            repeats = 0;
         }
     }
 }

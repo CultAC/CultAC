@@ -36,6 +36,12 @@ public class RotationBreak extends Check implements BlockBreakListener, PostFlyi
         this.visibility = visibility;
     }
 
+    @Override
+    protected void onResume() {
+        flagBuffer = 0;
+        ignorePost = false;
+    }
+
     public void onBlockBreak(BlockBreak blockBreak) {
         if (!player.cameraEntity.isSelf()) return; // you don't send flying packets when spectating entities
         if (player.inVehicle()) return; // falses

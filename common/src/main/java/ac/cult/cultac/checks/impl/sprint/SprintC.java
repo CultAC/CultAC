@@ -25,6 +25,12 @@ public class SprintC extends Check implements PostPredictionListener {
     }
 
     @Override
+    protected void onResume() {
+        flaggedLastTick = false;
+        sprintStartedWhileUsing = false;
+    }
+
+    @Override
     public void onPredictionComplete(final PredictionComplete predictionComplete) {
         // Teleport results carry no simulation context; there is nothing to read.
         if (predictionComplete.isTeleport()) return;

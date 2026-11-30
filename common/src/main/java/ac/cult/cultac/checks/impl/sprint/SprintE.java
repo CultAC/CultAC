@@ -25,6 +25,13 @@ public final class SprintE extends Check implements PostPredictionListener {
     }
 
     @Override
+    protected void onResume() {
+        wasHardHorizontalCollision = false;
+        previousPredictionChecked = false;
+        previousInput = null;
+    }
+
+    @Override
     public void onPredictionComplete(PredictionComplete complete) {
         if (complete.isTeleport()) {
             wasHardHorizontalCollision = false;

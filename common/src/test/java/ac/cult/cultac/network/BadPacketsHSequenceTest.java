@@ -123,6 +123,19 @@ class BadPacketsHSequenceTest {
         assertTrue(use(Hand.MAIN_HAND, 4), "a skipped id still cancels");
     }
 
+    @Test
+    void theIdsSentWhileTheCheckDidNotRunAreNotJudged() {
+        useThrough(5);
+        check().hold(false, true);
+        assertFalse(use(Hand.MAIN_HAND, 6));
+        assertFalse(use(Hand.MAIN_HAND, 7));
+        check().hold(true, true);
+        assertFalse(use(Hand.MAIN_HAND, 9));
+        assertFalse(use(Hand.MAIN_HAND, 10));
+        assertEquals(0, check().violations);
+        assertTrue(use(Hand.MAIN_HAND, 12), "a skipped id still cancels");
+    }
+
     /** Holds two stone facing the west side of a stone block at (2, 64, 0); returns its state. */
     private int holdStoneFacingABlock() {
         var stone = DataTables.defaults().registry().block("minecraft:stone").defaultState();

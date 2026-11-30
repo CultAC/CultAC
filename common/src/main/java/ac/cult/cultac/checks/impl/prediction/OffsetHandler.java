@@ -42,6 +42,11 @@ public class OffsetHandler extends Check implements PostPredictionListener {
     }
 
     @Override
+    protected void onResume() {
+        advantageGained = 0;
+    }
+
+    @Override
     public void onPredictionComplete(final PredictionComplete predictionComplete) {
         PredictionResult predictionResult = predictionComplete.getPredictionResult();
         if (!MovementProfiles.forPlayer(player).usesSharedOffsetSetbacks(player)) return;

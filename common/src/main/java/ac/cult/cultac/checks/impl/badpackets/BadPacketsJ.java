@@ -30,6 +30,12 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
         super(player);
     }
 
+    // No handler of this check would settle the uses it holds back.
+    @Override
+    protected void onStop() {
+        if (this.rotations > 0) ended(false);
+    }
+
     @Override
     public void onCameraDetached() {
         judged(false);

@@ -35,6 +35,12 @@ public class RotationPlace extends BlockPlaceCheck {
     }
 
     @Override
+    protected void onResume() {
+        flagBuffer = 0;
+        ignorePost = false;
+    }
+
+    @Override
     public void onBlockPlace(final BlockPlace place) {
         if (place.getMaterial() == BlockIds.SCAFFOLDING) return;
         if (!player.cameraEntity.isSelf()) return; // you don't send flying packets when spectating entities

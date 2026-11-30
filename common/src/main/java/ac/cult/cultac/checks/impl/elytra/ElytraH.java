@@ -22,6 +22,11 @@ public class ElytraH extends Check implements PostPredictionListener {
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        setback = false;
+    }
+
     @CultPacketHandler
     public void onPlayerCommand(
             PacketReceiveEvent<ServerboundPlayerCommand> event, CultPlayer player, ServerboundPlayerCommand packet) {

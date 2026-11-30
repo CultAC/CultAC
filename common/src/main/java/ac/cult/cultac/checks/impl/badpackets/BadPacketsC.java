@@ -24,6 +24,11 @@ public class BadPacketsC extends Check implements CheckListener {
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        inBedAtLastTick = true;
+    }
+
     @CultPacketHandler("serverbound.client_tick_end")
     public void onClientTickEnd(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {
         inBedAtLastTick = player.isInBed;

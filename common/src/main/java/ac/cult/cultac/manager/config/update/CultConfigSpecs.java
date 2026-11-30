@@ -91,9 +91,11 @@ public final class CultConfigSpecs {
      *
      * <p>v20 → v21: adds {@code linear-interpolation-opt-in} and {@code linear-interpolation-channels}; default
      * rewriting adds the keys.
+     *
+     * <p>v21 → v22: adds {@code skip-unheld-checks}; default rewriting adds the key.
      */
     public static @NotNull ConfigUpdater.Spec mainConfig() {
-        return ConfigUpdater.Spec.builder("/config/", 21, ConfigUpdater.ConfigFlavor.V2)
+        return ConfigUpdater.Spec.builder("/config/", 22, ConfigUpdater.ConfigFlavor.V2)
                 .operatorStamp(CheckNames.CONFIG_KEY, CheckNames.FIRST)
                 .migration(10, ctx -> {
                     String typeRaw = ctx.input().getString("history.database.type");

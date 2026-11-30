@@ -33,9 +33,19 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
     private PacketEntity rideTickBoat;
     private float rideTickFromYaw;
     private float rideTickYaw;
+    // False until a tick end records the ride tick, after tick ends went by unseen.
+    private boolean rideTickKnown = true;
 
     public MultiActionsO(CultPlayer player) {
         super(player);
+    }
+
+    @Override
+    protected void onResume() {
+        boatLookPending = false;
+        boatLookSeen = false;
+        rideTickBoat = null;
+        rideTickKnown = false;
     }
 
     @Override
@@ -50,8 +60,9 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
             boatLookSeen = true;
             if (player.getClientVersion().isOlderThan(ClientVersion.V_26_3)) {
                 float pitchFrom = rotationUpdate.getFrom().pitch();
-                if (rotationUpdate.getTo().yaw() != rideTurnedYaw()
-                        || rotationUpdate.getTo().pitch() != pitchFrom) {
+                if (rideTickKnown
+                        && (rotationUpdate.getTo().yaw() != rideTurnedYaw()
+                                || rotationUpdate.getTo().pitch() != pitchFrom)) {
                     flagRotation();
                 }
                 return;
@@ -80,6 +91,7 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
         rideTickBoat = ridesBoat() ? player.compensatedEntities.getSelf().getRiding() : null;
         rideTickFromYaw = player.xRot;
         rideTickYaw = rideTickBoat == null ? Float.NaN : player.yawAfterRideTick();
+        rideTickKnown = true;
     }
 
     // The yaw a Rot before 26.3 sends without a mouse turn. ClientPacketListener#handleSetEntityPassengersPacket

@@ -65,6 +65,12 @@ linear-interpolation-opt-in: false
 linear-interpolation-channels:
   - antistutter:linear_3
 
+# Nie uruchamiaj kontroli, których nie wymienia żadna grupa w punishments.yml: nie zapisują flag, nie cofają graczy
+# i nie anulują pakietów. Niektóre kontrole działają dalej, bo polega na nich inna logika, i nadal cofają graczy za
+# własne flagi. Pluginy nasłuchujące zdarzeń flag nie widzą flag kontroli, których nie wymienia żadna grupa.
+# Zmiana obowiązuje po przeładowaniu.
+skip-unheld-checks: false
+
 # How many inventory clicks should we allow per server tick?
 # Any clicks after this threshold is reached will be cancelled.
 # Set to -1 to disable.
@@ -442,4 +448,4 @@ cult:
 check-name-version: 3
 
 config-flavor: V2
-config-version: 21
+config-version: 22

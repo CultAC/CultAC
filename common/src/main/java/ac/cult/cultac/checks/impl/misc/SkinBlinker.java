@@ -24,6 +24,11 @@ public class SkinBlinker extends Check implements CheckListener {
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        skinParts = -1;
+    }
+
     @CultPacketHandler
     public void onClientInformation(
             PacketReceiveEvent<ServerboundClientInformation> event,
