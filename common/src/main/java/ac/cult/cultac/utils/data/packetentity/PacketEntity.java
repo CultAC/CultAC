@@ -152,6 +152,7 @@ public class PacketEntity {
     private @Nullable ReachInterpolationData spawnInterpolation;
     private @Nullable Vec3 settledPhysicalPosition;
     private @Nullable ReachInterpolationData spareInterpolation;
+    private @Nullable ReachInterpolationData spareFinishedInterpolation;
     private @Nullable SimpleCollisionBox interpolationStart;
     // Interpolation bounds of the snapshots holding the New/Old stamps (0 for none); either snapshot invalidates
     // them on change or owner change.
@@ -902,7 +903,10 @@ public class PacketEntity {
         recycleInterpolation(dropped);
     }
 
-    /** Keeps a snapshot that no field references any more for {@link #nextInterpolation} to restart. */
+    /**
+     * Keeps a snapshot that no field references any more for {@link #nextInterpolation} or, when finished,
+     * {@link #nextFinishedInterpolation} to restart.
+     */
     private void recycleInterpolation(@Nullable ReachInterpolationData dropped) {
         if (dropped == null || dropped.usesSteppedInterpolation()) return;
         if (dropped == newPacketLocation || dropped == oldPacketLocation) return;
@@ -911,7 +915,19 @@ public class PacketEntity {
             settledFlag = false;
         }
         if (dropped == spawnInterpolation) spawnInterpolation = null;
-        spareInterpolation = dropped;
+        if (dropped.isFinished()) spareFinishedInterpolation = dropped;
+        else spareInterpolation = dropped;
+    }
+
+    /** {@code new ReachInterpolationData(box)}, resetting the spare finished snapshot when there is one. */
+    private ReachInterpolationData nextFinishedInterpolation(SimpleCollisionBox box) {
+        ReachInterpolationData spare = spareFinishedInterpolation;
+        spareFinishedInterpolation = null;
+        // The constructor stores no Bedrock feet, and resetFinished keeps them.
+        if (spare != null && spare.bedrockStoredFeet() == null && spare.resetFinished(box)) {
+            return spare;
+        }
+        return new ReachInterpolationData(box);
     }
 
     /**
@@ -930,6 +946,7 @@ public class PacketEntity {
             float targetPitch) {
         ReachInterpolationData spare = spareInterpolation;
         spareInterpolation = null;
+        spareFinishedInterpolation = null;
         if (spare != null
                 && spare.restart(
                         player, startingLocation, x, y, z, currentYaw, currentPitch, targetYaw, targetPitch, this)) {
@@ -1514,7 +1531,9 @@ public class PacketEntity {
         if (newPacketLocation == null
                 || newPacketLocation == oldPacketLocation
                 || !newPacketLocation.resetFinished(box)) {
-            this.newPacketLocation = new ReachInterpolationData(box);
+            ReachInterpolationData replaced = newPacketLocation;
+            this.newPacketLocation = nextFinishedInterpolation(box);
+            recycleInterpolation(replaced);
         }
         keepPositionCertainty();
     }

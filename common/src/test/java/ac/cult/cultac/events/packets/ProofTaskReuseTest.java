@@ -1,6 +1,7 @@
 package ac.cult.cultac.events.packets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -19,6 +20,7 @@ import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.UUID;
 import net.kyori.adventure.text.Component;
 import org.junit.jupiter.api.Test;
@@ -69,14 +71,36 @@ class ProofTaskReuseTest {
     void reuseIsBounded() throws Exception {
         CultPlayer player = player();
         try {
-            for (int i = 0; i < 100; i++) {
+            for (int i = 0; i < 600; i++) {
                 ping(player);
                 move(player, ENTITY);
             }
             assertEquals(0, free(player));
-            assertEquals(64, (int) field(player, "filledMovementSlots"));
+            assertEquals(448, (int) field(player, "filledBurstMovementSlots"));
             acknowledge(player);
+            assertEquals(512, free(player), "a drain right after a burst keeps the burst slots");
+            Object stale = ((Object[]) field(player, "burstMovementSlots"))[0];
+
+            for (int i = 0; i < 200; i++) {
+                ping(player);
+                move(player, ENTITY);
+                acknowledge(player);
+            }
+            assertNull(field(player, "burstMovementSlots"), "the burst slots go after quiet drains");
             assertEquals(64, free(player));
+
+            for (int i = 0; i < 65; i++) {
+                ping(player);
+                move(player, ENTITY);
+            }
+            assertEquals(0, free(player), "a new burst slot is in flight");
+            Method recycle = PacketEntityReplication.class.getDeclaredMethod("recycle", stale.getClass());
+            recycle.setAccessible(true);
+            recycle.invoke(player.packetEntityReplication, stale);
+            assertEquals(0, free(player), "a movement from dropped burst slots frees nothing");
+            assertEquals(65, (int) field(player, "movementsInFlight"));
+            acknowledge(player);
+            assertEquals(65, free(player));
         } finally {
             close(player);
         }
@@ -103,7 +127,10 @@ class ProofTaskReuseTest {
     }
 
     private static int free(CultPlayer player) throws ReflectiveOperationException {
-        return Long.bitCount((long) field(player, "freeMovementSlots"));
+        int free = Long.bitCount((long) field(player, "freeMovementSlots"));
+        long[] burst = (long[]) field(player, "freeBurstMovementSlots");
+        if (burst != null) for (long word : burst) free += Long.bitCount(word);
+        return free;
     }
 
     private static Object firstFree(CultPlayer player) throws ReflectiveOperationException {

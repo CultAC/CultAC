@@ -606,6 +606,11 @@ public class ReachInterpolationData {
         this.positionExact = true;
     }
 
+    /** Whether this state was built by {@link #ReachInterpolationData(SimpleCollisionBox)} or copied from one. */
+    public boolean isFinished() {
+        return !reachesUsePacketPositionUncertainty;
+    }
+
     /**
      * Puts a state built by {@link #ReachInterpolationData(SimpleCollisionBox)}, or copied from one, back to the state
      * that constructor builds from {@code finishedLoc}. Returns false, changing nothing, for any other state.
