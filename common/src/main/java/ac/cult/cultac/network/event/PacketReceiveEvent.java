@@ -17,6 +17,7 @@ public final class PacketReceiveEvent<R extends ServerboundPacket> extends Packe
     private boolean teleportPositionResponse;
     private boolean authoredTeleportResponse;
     private boolean answersTeleport;
+    private boolean timerRejected;
 
     public PacketReceiveEvent(User user, ConnectionPhase phase, PacketType<R> type, R packet) {
         this(user, phase, type, packet, false);
@@ -53,6 +54,7 @@ public final class PacketReceiveEvent<R extends ServerboundPacket> extends Packe
         teleportPositionResponse = false;
         authoredTeleportResponse = false;
         answersTeleport = false;
+        timerRejected = false;
     }
 
     /** An internal recovery event, with no packet received from the client. */
@@ -93,5 +95,17 @@ public final class PacketReceiveEvent<R extends ServerboundPacket> extends Packe
 
     public void setAnswersTeleport(boolean answers) {
         answersTeleport = answers;
+    }
+
+    /**
+     * A timer check rejected the client tick this packet charges. The client ran that tick; only its rate is refused,
+     * unlike a packet no client tick sends.
+     */
+    public boolean isTimerRejected() {
+        return timerRejected;
+    }
+
+    public void setTimerRejected(boolean rejected) {
+        timerRejected = rejected;
     }
 }

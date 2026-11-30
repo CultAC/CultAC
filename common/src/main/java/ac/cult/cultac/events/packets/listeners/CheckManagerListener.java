@@ -337,7 +337,14 @@ public class CheckManagerListener implements OpaqueReceiveListener {
 
         // The player flagged crasher or timer checks, therefore we must protect predictions against these attacks
         // and not a teleport (it's dangerous to prevent teleports from going through simulation processors)
-        if (event.isCancelled() && !teleport.isTeleport()) return;
+        if (event.isCancelled() && !teleport.isTeleport()) {
+            // Only LocalPlayer#sendPosition's movement, the tick's first, carries the tick's look and position, and
+            // only a timer rejects a movement the client's tick did send.
+            if (event.isTimerRejected() && !laterMovementThisClientTick) {
+                claimRejectedTickMovement(player, packet, position, teleport);
+            }
+            return;
+        }
         // A client tick's further movement advances no tick.
         if (laterMovementThisClientTick && packet.hasPosition()) state.sentPositionCache.onPositionSent(position);
 
@@ -418,6 +425,28 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             // A position packet breaks the mounted Rot/MoveVehicle pair.
             state.clearPendingVehicleMoveAfterPassengerRotation();
         }
+    }
+
+    /**
+     * The movement of a client tick that a timer check rejected. The client ran that tick: Minecraft#tick
+     * picked its use-ons and digs with the look LocalPlayer#sendPosition then sent, and picks the next tick's from the
+     * position it sent. Both are taken here; prediction, which the rejection protects, takes no part of the movement.
+     */
+    private static void claimRejectedTickMovement(
+            CultPlayer player, ServerboundMovePlayer packet, Vec3 position, TeleportAcceptData teleport) {
+        PacketStateData state = player.packetStateData;
+        boolean lastSentLook = !packet.hasRotation() && keepsLastSentRotation(player, teleport);
+        if (packet.hasRotation() || lastSentLook) {
+            float yaw = lastSentLook ? state.lastSendPositionYaw : packet.yaw();
+            float pitch = lastSentLook ? state.lastSendPositionPitch : packet.pitch();
+            if (player.xRot != yaw || player.yRot != pitch) {
+                player.lastTickXRot = player.xRot;
+                player.lastTickYRot = player.yRot;
+            }
+            applyRotation(player, yaw, pitch, teleport);
+        }
+        player.checkManager.doChecksWithKnownLook();
+        if (packet.hasPosition()) state.clientSidePosition = position;
     }
 
     // LocalPlayer#sendPosition sends no rotation while the player's equals the last one it sent; a teleport
@@ -1273,6 +1302,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (event.isCancelled() && !event.isSynthetic()) {
             // The client ran the tick whose end the timer rejects.
             state.sentPositionCache.onClientTickEnd();
+            // Its use-ons and digs that no movement followed were picked with the look the client still holds.
+            player.checkManager.doChecksWithKnownLook();
             BadPacketsJ useRotation = player.checkManager.getListener(BadPacketsJ.class);
             if (useRotation != null) useRotation.onRejectedTickEnd();
             return false;
