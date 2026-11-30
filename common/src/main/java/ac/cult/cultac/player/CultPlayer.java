@@ -1373,7 +1373,19 @@ public class CultPlayer implements GrimUser {
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         fitBox, x, y, z, newPose.width * getScale(), newPose.height * getScale())
                 .expand(-1.0E-7D);
-        return Collisions.isEmpty(this, box, y) && hasNoEntityCollision(box);
+        return Collisions.isEmpty(this, box, y)
+                && hasNoEntityCollision(box)
+                && !outsideBorderCollides(box, x, z);
+    }
+
+    /**
+     * The border's shape outside its box for a fit query from just past the edge, which Collisions#isEmpty reads only
+     * from inside. CollisionGetter#noCollision tests it for Java clients from 1.21.11.
+     */
+    private boolean outsideBorderCollides(SimpleCollisionBox box, double x, double z) {
+        return !isBedrockMovement()
+                && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && checkManager.getWorldBorder().collides(x, z, box);
     }
 
     /**
@@ -1438,14 +1450,14 @@ public class CultPlayer implements GrimUser {
 
     /**
      * {@link #canPlayerFitWithinBlocksAndEntitiesWhen} for the crouching pose where the crouching box at the position
-     * is known to be empty of blocks: only its entity part is left to test.
+     * is known to be empty of blocks: only its entity and outside-border parts are left to test.
      * Call on this player's packet thread only: the query uses per-player scratch boxes.
      */
     public boolean crouchFitsGivenBlocksEmpty(double x, double y, double z) {
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         fitBox, x, y, z, Pose.CROUCHING.width * getScale(), Pose.CROUCHING.height * getScale())
                 .expand(-1.0E-7D);
-        return hasNoEntityCollision(box);
+        return hasNoEntityCollision(box) && !outsideBorderCollides(box, x, z);
     }
 
     /**
