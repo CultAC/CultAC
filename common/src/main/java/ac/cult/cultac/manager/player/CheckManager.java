@@ -1138,51 +1138,53 @@ public class CheckManager {
     }
 
     public void doChecksWithKnownLook() {
+        if (placesToCheck.isEmpty() && breaksToCheck.isEmpty()) return;
         boolean skips = skipsUnheld;
-        if (!placesToCheck.isEmpty()) {
-            for (BlockPlace place : placesToCheck) {
-                for (BlockPlaceCheck check : blockPlaceListeners) {
-                    if (skips && !runs(check) || !shouldDispatch(check)) {
-                        continue;
-                    }
-                    check.onPostFlyingBlockPlace(place);
+        // Evaluate places and breaks at the position claimed when they were queued.
+        double lastX = player.x;
+        double lastY = player.y;
+        double lastZ = player.z;
+
+        for (BlockPlace place : placesToCheck) {
+            placeAtClaimedPosition(place.clientPosition);
+
+            for (BlockPlaceCheck check : blockPlaceListeners) {
+                if (skips && !runs(check) || !shouldDispatch(check)) {
+                    continue;
                 }
+                check.onPostFlyingBlockPlace(place);
             }
         }
         placesToCheck.clear();
 
-        // Evaluate breaks at the position claimed when they were queued.
-        if (!breaksToCheck.isEmpty()) {
-            double lastX = player.x;
-            double lastY = player.y;
-            double lastZ = player.z;
+        for (BlockBreak blockBreak : breaksToCheck) {
+            placeAtClaimedPosition(blockBreak.clientPosition);
 
-            for (BlockBreak blockBreak : breaksToCheck) {
-                Vec3 claimed = blockBreak.clientPosition;
-                player.x = claimed.x;
-                player.y = claimed.y;
-                player.z = claimed.z;
-
-                if (player.inVehicle()) {
-                    Vec3 posFromVehicle = BoundingBoxSize.getRidingOffsetFromVehicle(
-                            player.compensatedEntities.getSelf().getRiding(), player);
-                    player.x = posFromVehicle.x;
-                    player.y = posFromVehicle.y;
-                    player.z = posFromVehicle.z;
+            for (CheckListener check : postFlyingBlockBreakListeners) {
+                if (skips && !runs(check) || !shouldDispatch(check)) {
+                    continue;
                 }
-
-                for (CheckListener check : postFlyingBlockBreakListeners) {
-                    if (skips && !runs(check) || !shouldDispatch(check)) {
-                        continue;
-                    }
-                    ((PostFlyingBlockBreakListener) check).onPostFlyingBlockBreak(blockBreak);
-                }
+                ((PostFlyingBlockBreakListener) check).onPostFlyingBlockBreak(blockBreak);
             }
-            breaksToCheck.clear();
+        }
+        breaksToCheck.clear();
 
-            player.x = lastX;
-            player.y = lastY;
-            player.z = lastZ;
+        player.x = lastX;
+        player.y = lastY;
+        player.z = lastZ;
+    }
+
+    private void placeAtClaimedPosition(Vec3 claimed) {
+        player.x = claimed.x;
+        player.y = claimed.y;
+        player.z = claimed.z;
+
+        if (player.inVehicle()) {
+            Vec3 posFromVehicle = BoundingBoxSize.getRidingOffsetFromVehicle(
+                    player.compensatedEntities.getSelf().getRiding(), player);
+            player.x = posFromVehicle.x;
+            player.y = posFromVehicle.y;
+            player.z = posFromVehicle.z;
         }
     }
 
