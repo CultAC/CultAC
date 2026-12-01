@@ -457,6 +457,13 @@ public class PunishmentManager implements ConfigReloadable {
                 command.nextBoundary = command.threshold;
                 return false;
             }
+            if (violationCount <= command.nextBoundary - command.interval) {
+                // Flags left the window since the last run, so the count is back at or under a boundary that already
+                // ran; it runs again on reaching it. The count is never under the threshold here, so the "1:1 [log]"
+                // that stores text flags would otherwise skip flags until the count passed its old high again.
+                command.nextBoundary = command.threshold
+                        + Math.ceilDiv(violationCount - command.threshold, command.interval) * command.interval;
+            }
             command.executeCount++;
             if (violationCount < command.nextBoundary) return false;
             advanceBoundary(command, violationCount);

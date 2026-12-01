@@ -230,6 +230,46 @@ class PunishmentThresholdsTest {
     }
 
     @Test
+    void aRecurringCommandRunsForFlagsAfterTheWindowEmptied() {
+        PunishmentManager punishments = punishments("1:1 [alert]");
+        for (int i = 0; i < 3; i++) flag(punishments);
+
+        now += 301_000;
+        flag(punishments);
+
+        assertEquals(List.of("vl 1", "vl 2", "vl 3", "vl 1"), alerts());
+    }
+
+    @Test
+    void aRecurringCommandRunsForALaterConnectionsFlagsAfterTheWindowEmptied() {
+        when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        PunishmentManager first = punishments("1:1 [alert]");
+        for (int i = 0; i < 3; i++) flag(first);
+        now += 5_000;
+        first.release();
+
+        PunishmentManager second = punishments("1:1 [alert]");
+        now += 301_000;
+        for (int i = 0; i < 3; i++) flag(second);
+
+        assertEquals(List.of("vl 1", "vl 2", "vl 3", "vl 1", "vl 2", "vl 3"), alerts());
+    }
+
+    @Test
+    void aRecurringCommandRunsAgainAtABoundaryTheCountFellBackTo() {
+        PunishmentManager punishments = punishments("2:3 [alert]");
+        for (int i = 0; i < 5; i++) flag(punishments);
+        now += 200_000;
+        flag(punishments);
+        flag(punishments);
+
+        now += 101_000;
+        for (int i = 0; i < 3; i++) flag(punishments);
+
+        assertEquals(List.of("vl 2", "vl 5", "vl 5"), alerts());
+    }
+
+    @Test
     void overlappingConnectionsCountInOneWindowAndRunACommandOnce() throws Exception {
         List<String> ran = new ArrayList<>();
         when(player.getUniqueId()).thenReturn(UUID.randomUUID());
