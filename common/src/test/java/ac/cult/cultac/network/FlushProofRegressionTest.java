@@ -126,7 +126,7 @@ class FlushProofRegressionTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V1_21_3", "V1_21_11", "V26_2", "V26_3"})
+            names = {"V1_21_3", "V1_21_11", "V26_2", "V26_3", "V26_4"})
     void projectileMotionWaitsForReceiptAndSharesTheFlushPing(ProtocolVersion version) {
         try (var f = RecordReceiveFixture.olderHost(version)) {
             prepare(f);
@@ -151,7 +151,7 @@ class FlushProofRegressionTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V1_21_3", "V1_21_11", "V26_2", "V26_3"})
+            names = {"V1_21_3", "V1_21_11", "V26_2", "V26_3", "V26_4"})
     void windowProofsAreAcknowledgedInMonotonicWireOrder(ProtocolVersion version) {
         try (var f = RecordReceiveFixture.olderHost(version)) {
             prepare(f);

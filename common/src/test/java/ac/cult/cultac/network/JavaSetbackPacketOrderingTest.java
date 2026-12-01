@@ -76,7 +76,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3"})
+            names = {"V26_2", "V26_3", "V26_4"})
     void aProvenTeleportResponseCompletesTheSetbackWithoutBeingBlocked(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             var teleports = setup.player.getSetbackTeleportUtil();
@@ -111,7 +111,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3"})
+            names = {"V26_2", "V26_3", "V26_4"})
     void everyRelativeTeleportOfABurstSentBeforeTheFirstResponseIsAccepted(ProtocolVersion version)
             throws Exception {
         try (var setup = new Setup(version)) {
@@ -152,7 +152,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3"})
+            names = {"V26_2", "V26_3", "V26_4"})
     void aTeleportProcessedWithoutItsResponseIsWithheld(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             var teleports = setup.player.getSetbackTeleportUtil();
@@ -204,7 +204,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3"})
+            names = {"V26_2", "V26_3", "V26_4"})
     void blockedReminderIsPredictedAndResetsTheCounter(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             setup.pendingSetback();
