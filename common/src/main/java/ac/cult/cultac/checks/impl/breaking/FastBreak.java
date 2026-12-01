@@ -1,8 +1,8 @@
 package ac.cult.cultac.checks.impl.breaking;
 
-import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.checks.type.BlockBreakListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -99,7 +99,7 @@ public class FastBreak extends Check implements BlockBreakListener {
             }
 
             if (blockBreakBalance > 1000) { // If more than a second of advantage
-                int type = DataTables.defaults().registry().blockIndex(blockBreak.block);
+                int type = VerboseCodecs.block(blockBreak.block);
                 if (flag(V.write(verbose())
                                 .bool(false)
                                 .ulong(0)
