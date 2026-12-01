@@ -91,6 +91,8 @@ public class CompensatedEntities {
     // ClientboundLogin packets sent; ClientPacketListener#handleLogin discards every entity the earlier ones made.
     public int loginsSent;
     private Vec3 rideTickSeat;
+    private List<Vec3> pickSeats = List.of();
+    private PacketEntity pickSeatsVehicle;
     // Until the client answers this transaction, it may hold no passenger on the local player.
     private int selfPassengersMayEmptyUntil = Integer.MIN_VALUE;
     // The passengers the last set_passengers for the local player named.
@@ -841,6 +843,55 @@ public class CompensatedEntities {
                         playerEntity,
                         player,
                         riding.getPossibleMovementCollisionBoxes(seatVehicleBox, seatVehicleScratch));
+        recordPickSeats();
+    }
+
+    /** Records every seat the local player's vehicle may hold it in now as the seats its next pick starts from. */
+    public void recordPickSeats() {
+        pickSeatsVehicle = playerEntity.getRiding();
+        pickSeats = pickSeatsVehicle == null ? List.of() : List.copyOf(seatCandidates(pickSeatsVehicle));
+    }
+
+    /**
+     * The seats a Java client's GameRenderer#pick may start from while it rides: Minecraft#tick picks before
+     * ClientLevel#tickEntities, so the pick sees the player where the last Entity#positionRider left it. Empty unless
+     * the player still rides the vehicle they were recorded on.
+     */
+    public List<Vec3> pickSeats() {
+        PacketEntity riding = playerEntity.getRiding();
+        return riding != null && riding == pickSeatsVehicle ? pickSeats : List.of();
+    }
+
+    /** The seat the local player takes on {@code riding} for each position the vehicle may hold. */
+    public List<Vec3> seatCandidates(PacketEntity riding) {
+        List<Vec3> seats = new ArrayList<>();
+        for (SimpleCollisionBox vehicleBox : riding.getPossibleMovementCollisionBoxCandidates()) {
+            seats.add(BoundingBoxSize.getRidingOffsetFromVehicle(riding, playerEntity, player, vehicleBox));
+        }
+        if (seats.isEmpty()) seats.add(BoundingBoxSize.getRidingOffsetFromVehicle(riding, playerEntity, player));
+        return seats;
+    }
+
+    /**
+     * Whether this client seats the riders of its riding trees only at Entity#rideTick, and at a movement packet only
+     * through the handler's Entity#positionRider on itself, which reaches a direct rider from 1.21.11.
+     */
+    public boolean seatsRidersAtRideTick() {
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
+    }
+
+    /**
+     * After the client applied a movement of {@code moved}: reseats the riding trees, except on a Java client from
+     * 1.21.11 when {@code moved} does not carry the local player directly, whose handler's positionRider seats
+     * nobody; every rider then keeps its seat until its Entity#rideTick.
+     */
+    public void onRiderVehicleMoved(PacketEntity moved) {
+        if (!seatsRidersAtRideTick()) {
+            updatePassengerPositions();
+        } else if (playerEntity.getRiding() == moved) {
+            updatePassengerPositions();
+            recordPickSeats();
+        }
     }
 
     /** The seat the last client tick's Entity#rideTick ended on, or null when it ended off a vehicle. */

@@ -2146,7 +2146,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         applyDeltaMovementUpdate(entity, movement.deltaMovement);
         clearPacketHandlerDeltaMovement(movement);
         entity.onSecondTransaction();
-        player.compensatedEntities.updatePassengerPositions();
+        player.compensatedEntities.onRiderVehicleMoved(entity);
         positionApplied(movement, movement.proofTransaction);
     }
 

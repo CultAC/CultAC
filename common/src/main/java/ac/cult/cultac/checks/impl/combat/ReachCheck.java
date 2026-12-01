@@ -525,25 +525,18 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
         if (riding == null) {
             return List.of(new Vec3(player.x, player.y, player.z));
         }
+        if (player.compensatedEntities.seatsRidersAtRideTick()) {
+            List<Vec3> pickSeats = player.compensatedEntities.pickSeats();
+            if (!pickSeats.isEmpty()) return pickSeats;
+        }
 
-        List<Vec3> packetDerivedOrigins = getMountedPacketDerivedOrigins(self, riding);
+        List<Vec3> packetDerivedOrigins = player.compensatedEntities.seatCandidates(riding);
 
         // Each mounted candidate comes from packet/transaction-proven vehicle
         // interpolation state. Do not keep a separate vehicle-id latch for the
         // local passenger body unless validation proves the server cannot derive
         // the current origin from the mounted packet state.
         return packetDerivedOrigins;
-    }
-
-    private List<Vec3> getMountedPacketDerivedOrigins(PacketEntity self, PacketEntity riding) {
-        List<Vec3> candidates = new ArrayList<>();
-        for (SimpleCollisionBox vehicleBox : riding.getPossibleMovementCollisionBoxCandidates()) {
-            candidates.add(BoundingBoxSize.getRidingOffsetFromVehicle(riding, self, player, vehicleBox));
-        }
-        if (candidates.isEmpty()) {
-            candidates.add(BoundingBoxSize.getRidingOffsetFromVehicle(riding, self, player));
-        }
-        return candidates;
     }
 
     private String checkReach(
