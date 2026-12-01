@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.badpackets;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -10,6 +11,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.grim.grimac.api.storage.verbose.Verbose;
 
 @CheckData(name = "BadPacketsA", stableKey = "cult.badpackets.duplicate_slot", description = "Sent duplicate slot id")
+@RunsUnheld
 public class BadPacketsA extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("slot={sint}");
 

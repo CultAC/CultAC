@@ -37,9 +37,17 @@ public class PacketOrderC extends Check implements CheckListener {
     private int requiredEntity;
     private Hand requiredHand;
     private boolean requiredSneaking;
+    // False while the INTERACT_AT before the next INTERACT may have gone by unseen.
+    private boolean orderKnown = true;
 
     public PacketOrderC(final CultPlayer player) {
         super(player);
+    }
+
+    @Override
+    protected void onResume() {
+        sentInteractAt = false;
+        orderKnown = false;
     }
 
     @Override
@@ -72,7 +80,7 @@ public class PacketOrderC extends Check implements CheckListener {
             // INTERACT_AT then INTERACT
             case INTERACT:
                 if (!sentInteractAt) {
-                    if (flag(writeKind(KIND_SKIPPED_INTERACT_AT)) && shouldModifyPackets()) {
+                    if (orderKnown && flag(writeKind(KIND_SKIPPED_INTERACT_AT)) && shouldModifyPackets()) {
                         event.setCancelled(true);
                         player.onPacketCancel();
                     }
@@ -93,6 +101,7 @@ public class PacketOrderC extends Check implements CheckListener {
                 }
 
                 sentInteractAt = false;
+                orderKnown = true;
                 break;
             case INTERACT_AT:
                 if (sentInteractAt) {
@@ -106,6 +115,7 @@ public class PacketOrderC extends Check implements CheckListener {
                 requiredEntity = packet.entityId();
                 requiredSneaking = sneaking;
                 sentInteractAt = true;
+                orderKnown = true;
                 break;
             default:
                 break;
@@ -117,6 +127,7 @@ public class PacketOrderC extends Check implements CheckListener {
             PacketReceiveEvent<ServerboundMovePlayer> event, CultPlayer player, ServerboundMovePlayer packet) {
         if (!isApplicable()) return;
 
+        orderKnown = true;
         if (sentInteractAt) {
             sentInteractAt = false;
             flag(writeKind(KIND_SKIPPED_INTERACT_TICK));

@@ -35,10 +35,25 @@ public class RotationPlace extends BlockPlaceCheck implements ClientTickEndListe
     private final ClientVisibilityProcessor visibility;
     // From 26.3, a boat rider's places of this client tick and where its pick saw it from.
     private final List<TurnedPlace> turnedPlaces = new ArrayList<>();
+    private final List<BlockPlace> heldPlaces = new ArrayList<>();
 
     public RotationPlace(CultPlayer player, ClientVisibilityProcessor visibility) {
         super(player);
         this.visibility = visibility;
+    }
+
+    // No handler of this check would judge the use-ons it holds; unjudged, each reaches the server.
+    @Override
+    protected void onStop() {
+        for (BlockPlace place : heldPlaces) hold().settle(place, true);
+        heldPlaces.clear();
+        turnedPlaces.clear();
+    }
+
+    @Override
+    protected void onResume() {
+        flagBuffer = 0;
+        turnedPlaces.clear();
     }
 
     // Minecraft#tick sends a use-on from handleKeybinds, before LocalPlayer#sendPosition sends the look Minecraft#pick
@@ -47,7 +62,7 @@ public class RotationPlace extends BlockPlaceCheck implements ClientTickEndListe
     public void onBlockPlace(final BlockPlace place) {
         if (place.getMaterial() == BlockIds.SCAFFOLDING) return;
         if (!player.cameraEntity.isSelf()) return; // you don't send flying packets when spectating entities
-        if (flagBuffer > 0 && holdsPlaces()) hold().gate(place);
+        if (flagBuffer > 0 && holdsPlaces() && hold().gate(place) && mayStop()) heldPlaces.add(place);
     }
 
     // Use post flying because it has the correct rotation, and can't false easily.
@@ -67,6 +82,7 @@ public class RotationPlace extends BlockPlaceCheck implements ClientTickEndListe
     // After the tick's vehicle move and the riding tree's interpolation, which give the boat's turn and yaw.
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
+        if (!heldPlaces.isEmpty()) heldPlaces.removeIf(place -> !hold().gating(place));
         if (turnedPlaces.isEmpty()) return;
         float yaw = player.yawBeforeRideTurn(player.xRot);
         if (!Float.isNaN(yaw)) {
@@ -77,6 +93,7 @@ public class RotationPlace extends BlockPlaceCheck implements ClientTickEndListe
 
     private void judge(BlockPlace place, List<Vec3> origins, float yaw) {
         boolean held = hold().gating(place);
+        if (!heldPlaces.isEmpty()) heldPlaces.remove(place);
         // Ray trace to try and hit the target block.
         if (didRayTraceHit(place, origins, place.eyeHeights, yaw)) {
             flagBuffer = Math.max(0, flagBuffer - 0.1);

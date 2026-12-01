@@ -72,6 +72,35 @@ public class DeferredFlagVerdictTest {
     }
 
     @Test
+    public void aVerdictCommittedOnceNoGroupHoldsTheCheckRecordsNothing() {
+        withPlayer((player, check) -> {
+            RecordingArbiter arbiter = install(player);
+            check.hold(true, true);
+            check.flagWithSetback("offset");
+            check.hold(false, true);
+
+            arbiter.outcomes.getFirst().commit();
+
+            assertEquals(0, check.getViolations());
+            assertEquals(0, check.getLastViolationTime());
+            assertFalse(check.shouldSetback());
+        });
+    }
+
+    @Test
+    public void aVerdictCommittedWhileAGroupHoldsTheCheckAppliesTheViolation() {
+        withPlayer((player, check) -> {
+            RecordingArbiter arbiter = install(player);
+            check.hold(true, true);
+            check.flagWithSetback("offset");
+
+            arbiter.outcomes.getFirst().commit();
+
+            assertEquals(1, check.getViolations());
+        });
+    }
+
+    @Test
     public void discardedVerdictKeepsTheSetback() {
         withPlayer((player, check) -> {
             RecordingArbiter arbiter = install(player);

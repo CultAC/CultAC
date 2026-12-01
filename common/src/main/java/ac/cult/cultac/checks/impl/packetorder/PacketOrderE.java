@@ -36,6 +36,11 @@ public class PacketOrderE extends Check implements PostPredictionListener {
 
     private boolean setback;
 
+    @Override
+    protected void onResume() {
+        setback = false;
+    }
+
     /** Expands the flag bitmask into the template's individual bool fields. */
     private Verbose.Writer write(int flags) {
         return V.write(verbose())

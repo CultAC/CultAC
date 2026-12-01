@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.movement.timer;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.impl.prediction.ItemUseBurstResult;
 import ac.cult.cultac.checks.impl.prediction.checks.ItemUseInput;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
@@ -40,6 +41,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
  * most 10 due ticks per frame and drops the rest, so one late frame at the end of a use is within
  * the default limit, while a client frozen during a use accrues real debt.
  */
+@RunsUnheld
 public final class ItemUseBurst extends Check implements PostPredictionListener, ClientTickEndListener {
     public static final CheckInfo INFO = CheckInfo.builder()
             .name("ItemUseBurst")

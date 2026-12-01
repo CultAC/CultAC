@@ -25,6 +25,13 @@ public class WrongBreak extends Check implements BlockBreakListener {
         super(player);
     }
 
+    // The digging that began unseen is judged as an instant break until the next start.
+    @Override
+    protected void onResume() {
+        lastBlockWasInstantBreak = true;
+        lastBlock = lastCancelledBlock = lastLastBlock = null;
+    }
+
     // The client sometimes sends a weird cancel packet
     private boolean shouldExempt(final int block) {
         // lastLastBlock is always null when this happens, and lastBlock isn't

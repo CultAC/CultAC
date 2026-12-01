@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.prediction.runner;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.EngineCheck;
 import ac.cult.cultac.checks.impl.prediction.profile.MovementProfiles;
@@ -25,6 +26,7 @@ import lombok.Setter;
 import lombok.ToString;
 
 @ToString
+@RunsUnheld
 public class PacketModHandler extends Check implements EngineCheck, PostPredictionListener {
     /** A later velocity replaces the client's delta movement, so only the newest overridden ones stay candidates. */
     static final int MAX_OVERRIDDEN_VELS = 16;

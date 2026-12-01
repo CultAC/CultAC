@@ -22,6 +22,11 @@ public class MultiActionsM extends Check implements CheckListener {
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        wasInputSneaking = player.packetStateData.knownInput.shift();
+    }
+
     private static final Verbose V = Verbose.of("tick").or("start").or("stop");
     private boolean wasInputSneaking;
 

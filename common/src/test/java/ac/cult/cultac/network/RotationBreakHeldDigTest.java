@@ -181,6 +181,75 @@ class RotationBreakHeldDigTest {
         }
     }
 
+    @Test
+    void aCheckThatStopsRunningLetsTheDigItHoldsReachTheServerOnce() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var t = new Ticks(f);
+            t.check.hold(true, true);
+            t.flag();
+
+            t.dig(PlayerAction.START_DESTROY_BLOCK, WEST);
+            assertEquals(List.of(), t.forwarded(), "the dig went to the server before its tick's look");
+            t.check.hold(false, true);
+            t.carry(1);
+            assertEquals(List.of("start_destroy_block " + WEST, "set_carried_item"), t.forwarded());
+            t.rot(EAST_YAW);
+            t.tickEnd();
+            assertEquals(List.of("move_player", "client_tick_end"), t.forwarded());
+            assertFalse(f.fixture.connection.forwardHold().holds());
+            assertEquals(1, t.check.getViolations());
+        }
+    }
+
+    @Test
+    void aCheckThatStopsRunningBeforeATickWithNoLookLetsTheDigReachTheServerAtTheTickEnd() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var t = new Ticks(f);
+            t.check.hold(true, true);
+            t.flag();
+
+            t.dig(PlayerAction.START_DESTROY_BLOCK, SOUTH);
+            t.check.hold(false, true);
+            t.tickEnd();
+            assertEquals(List.of("start_destroy_block " + SOUTH, "client_tick_end"), t.forwarded());
+            assertFalse(f.fixture.connection.forwardHold().holds());
+        }
+    }
+
+    @Test
+    void aCheckThatRunsAgainHoldsNoDigForAFlagFromBeforeItStopped() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var t = new Ticks(f);
+            t.check.hold(true, true);
+            t.flag();
+            t.check.hold(false, true);
+            t.check.hold(true, true);
+
+            t.dig(PlayerAction.START_DESTROY_BLOCK, WEST);
+            assertEquals(List.of("start_destroy_block " + WEST), t.forwarded());
+            t.rot(WEST_YAW);
+            t.tickEnd();
+            assertEquals(List.of("move_player", "client_tick_end"), t.forwarded());
+            assertEquals(1, t.check.getViolations());
+        }
+    }
+
+    @Test
+    void anUnheldCheckWithTheKeyOffJudgesTheDigItHoldsByItsTicksLookAndDropsNothing() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var t = new Ticks(f);
+            t.flag();
+
+            t.dig(PlayerAction.START_DESTROY_BLOCK, WEST);
+            t.check.hold(false, false);
+            t.carry(1);
+            assertEquals(List.of(), t.forwarded(), "the dig went to the server before its tick's look");
+            t.rot(EAST_YAW);
+            assertEquals(List.of("start_destroy_block " + WEST, "set_carried_item", "move_player"), t.forwarded());
+            assertEquals(2, t.check.getViolations());
+        }
+    }
+
     private static final class Ticks {
         final JavaTickFixture f;
         final RotationBreak check;

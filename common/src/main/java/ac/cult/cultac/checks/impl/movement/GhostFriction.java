@@ -50,6 +50,11 @@ public class GhostFriction extends Check implements PostPredictionListener {
     }
 
     @Override
+    protected void onResume() {
+        clear();
+    }
+
+    @Override
     public void onReload(@NotNull ConfigManager config) {
         threshold = config.getDoubleElse(getConfigName() + ".threshold", 0.05);
     }

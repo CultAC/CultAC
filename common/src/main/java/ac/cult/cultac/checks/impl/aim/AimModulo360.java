@@ -35,6 +35,11 @@ public class AimModulo360 extends Check implements RotationListener, ClientTickE
     }
 
     @Override
+    protected void onResume() {
+        lastDeltaYaw = Float.NaN;
+    }
+
+    @Override
     public void process(final RotationUpdate rotationUpdate) {
         // Exempt for teleport or entering a vehicle due to rotation reset
         if (rotationUpdate.isTeleport() || player.vehicleData.wasVehicleSwitch) {

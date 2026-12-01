@@ -70,6 +70,23 @@ final class CaptureRecords {
         size++;
     }
 
+    /** Makes an empty one hold {@code capacity} records before it grows; its columns are replaced, not copied. */
+    void reserve(int capacity) {
+        if (size != 0 || capacity <= kinds.length) return;
+        kinds = new int[capacity];
+        nanos = new long[capacity];
+        ids = new int[capacity];
+        bytes = new byte[capacity][];
+        offsets = new int[capacity];
+        lengths = new int[capacity];
+        minYs = new int[capacity];
+        heights = new int[capacity];
+        sessions = new CaptureStream.Session[capacity];
+        serverTicks = new long[capacity];
+        pingKinds = new int[capacity];
+        unstripped = new boolean[capacity];
+    }
+
     private void grow() {
         int capacity = Math.max(16, kinds.length * 2);
         kinds = Arrays.copyOf(kinds, capacity);

@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.badpackets;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -17,6 +18,7 @@ import java.util.LinkedList;
         name = "BadPacketsO",
         stableKey = "cult.badpackets.invalid_keepalive",
         description = "Responded with a keepalive ID that was not sent by the server")
+@RunsUnheld
 public class BadPacketsO extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("id={slong}");
     private final LinkedList<PendingKeepAlive> keepalives = new LinkedList<>();

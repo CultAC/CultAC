@@ -70,7 +70,7 @@ class LinearInterpolationOptInUpgradeTest {
         try (var source = CultConfigSpecs.class.getResourceAsStream("/config/" + language + ".yml")) {
             assertNotNull(source);
             Map<String, Object> data = new Yaml().load(source);
-            assertEquals(21, data.get("config-version"));
+            assertEquals(22, data.get("config-version"));
             assertEquals(false, data.get("linear-interpolation-opt-in"));
             assertEquals(List.of("antistutter:linear_3"), data.get("linear-interpolation-channels"));
         }
@@ -84,7 +84,7 @@ class LinearInterpolationOptInUpgradeTest {
                 .update(file.toFile(), CultConfigSpecs.mainConfig())
                 .migrated);
         Map<String, Object> data = new Yaml().load(Files.readString(file));
-        assertEquals(21, data.get("config-version"));
+        assertEquals(22, data.get("config-version"));
         return data;
     }
 }

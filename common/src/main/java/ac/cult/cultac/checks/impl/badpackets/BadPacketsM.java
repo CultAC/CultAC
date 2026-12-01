@@ -29,6 +29,11 @@ public class BadPacketsM extends Check implements CheckListener {
     // Whether a DeathScreen, or the confirmation its "Title Screen" button opens, may be the client's screen.
     private boolean menu;
 
+    @Override
+    protected void onResume() {
+        menu = true;
+    }
+
     @CultPacketHandler
     public void onClientCommand(
             PacketReceiveEvent<ServerboundClientCommand> event, CultPlayer player, ServerboundClientCommand packet) {

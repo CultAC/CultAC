@@ -24,9 +24,17 @@ public class BadPacketsH extends BlockPlaceCheck implements BlockBreakListener {
 
     private int lastSequence;
     private int placedSequence = -1;
+    // False after ids went by unseen: the next id is taken as it comes.
+    private boolean sequenceKnown = true;
 
     public BadPacketsH(final CultPlayer player) {
         super(player);
+    }
+
+    @Override
+    protected void onResume() {
+        sequenceKnown = false;
+        placedSequence = -1;
     }
 
     @CultPacketHandler
@@ -103,6 +111,10 @@ public class BadPacketsH extends BlockPlaceCheck implements BlockBreakListener {
     private boolean outOfOrder(int sequence) {
         int expected = lastSequence + 1;
         lastSequence = sequence;
+        if (!sequenceKnown) {
+            sequenceKnown = true;
+            return false;
+        }
         return sequence != expected && flagSequence(expected, sequence);
     }
 
@@ -119,5 +131,6 @@ public class BadPacketsH extends BlockPlaceCheck implements BlockBreakListener {
     public void resetLevel() {
         lastSequence = 0;
         placedSequence = -1;
+        sequenceKnown = true;
     }
 }

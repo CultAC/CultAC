@@ -20,9 +20,17 @@ import ac.cult.cultac.utils.nmsutil.BlockBreakSpeed;
 public class MultiActionsL extends Check implements BlockBreakListener {
     // MultiPlayerGameMode#destroyBlockPos while isDestroying, null otherwise.
     private BlockPos destroying;
+    // False until a dig action shows what the client destroys, after dig actions went by unseen.
+    private boolean destroyKnown = true;
 
     public MultiActionsL(CultPlayer player) {
         super(player);
+    }
+
+    @Override
+    protected void onResume() {
+        destroying = null;
+        destroyKnown = false;
     }
 
     private boolean flagAction() {
@@ -38,8 +46,9 @@ public class MultiActionsL extends Check implements BlockBreakListener {
         boolean stopsDestroy = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
                 && blockBreak.action == PlayerAction.ABORT_DESTROY_BLOCK
                 && blockBreak.face == Direction.DOWN
-                && blockBreak.position.equals(destroying);
+                && (!destroyKnown || blockBreak.position.equals(destroying));
         trackDestroy(blockBreak);
+        destroyKnown = true;
 
         if (!player.openWindow.mustBeOpen()) return;
 

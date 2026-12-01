@@ -28,6 +28,8 @@ public class Check extends CultProcessor implements AbstractCheck {
     private static final FlagEvent.Channel FLAG_CHANNEL =
             CultAPI.INSTANCE.getEventBus().get(FlagEvent.class);
 
+    public static final String SKIP_UNHELD_KEY = "skip-unheld-checks";
+
     // violations
     public double violations;
     private long lastViolationTime;
@@ -62,8 +64,17 @@ public class Check extends CultProcessor implements AbstractCheck {
     private double decay;
     private double setbackVL;
 
-    @Setter
     private boolean isEnabled;
+
+    @Getter(AccessLevel.NONE)
+    private final boolean runsUnheld;
+
+    /** config.yml's {@value #SKIP_UNHELD_KEY}: a check no punishments.yml group holds stops running and recording. */
+    @Getter(AccessLevel.NONE)
+    private boolean skipUnheld;
+
+    @Getter(AccessLevel.NONE)
+    private boolean runs = true;
 
     /** A network check switch holds this check off: no flags, setbacks or packet changes, whatever punishments.yml says. */
     @Setter
@@ -97,6 +108,7 @@ public class Check extends CultProcessor implements AbstractCheck {
             this.declaredConfigName = null;
             this.experimental = false;
         }
+        this.runsUnheld = runsUnheld(names, getClass());
 
         reload();
     }
@@ -114,8 +126,81 @@ public class Check extends CultProcessor implements AbstractCheck {
         this.experimental = checkInfo.isExperimental();
         this.defaultDescription = checkInfo.getDescription();
         this.stableKey = Objects.requireNonNull(checkInfo.getStableKey(), "checkInfo.stableKey");
+        this.runsUnheld = runsUnheld(names, getClass());
 
         reload();
+    }
+
+    /** No group can hold a check without a name. */
+    private static boolean runsUnheld(@Nullable CheckNames names, Class<?> type) {
+        return names == null || type.isAnnotationPresent(RunsUnheld.class);
+    }
+
+    /**
+     * Whether the check's handlers run: {@value #SKIP_UNHELD_KEY} is off, a punishments.yml group holds it, or other
+     * logic depends on it running ({@link RunsUnheld}, or a check no group can hold).
+     */
+    public final boolean runs() {
+        return runs;
+    }
+
+    /**
+     * Holds or releases the check as a punishments.yml group does, {@value #SKIP_UNHELD_KEY} unchanged. While the key
+     * is on the hold applies on the player's packet owner, where the check starts and stops.
+     */
+    @Override
+    public void setEnabled(boolean held) {
+        if (!skipUnheld) {
+            isEnabled = held;
+            return;
+        }
+        player.runSafely(() -> hold(held, skipUnheld));
+    }
+
+    /**
+     * Applies punishments.yml's hold and {@value #SKIP_UNHELD_KEY} together, on the player's packet owner. A check that
+     * stops running settles what it leaves pending ({@link #onStop}); one that runs again forgets what its handlers
+     * kept ({@link #onResume}). Flags a check that runs unheld counted while no group held it do not carry over into a
+     * hold.
+     */
+    public final void hold(boolean held, boolean skipUnheld) {
+        boolean recorded = records();
+        this.isEnabled = held;
+        this.skipUnheld = skipUnheld;
+        boolean records = records();
+        if (runsUnheld && records && !recorded) violations = 0;
+        boolean running = records || runsUnheld;
+        if (running == runs) return;
+        runs = running;
+        if (running) onResume();
+        else onStop();
+    }
+
+    /** Called on the player's packet owner when the check stops running; it settles anything the check holds open. */
+    protected void onStop() {}
+
+    /**
+     * Called on the player's packet owner when the check runs again: its handlers missed the packets in between, so
+     * state they keep across packets starts over.
+     */
+    protected void onResume() {}
+
+    /** Whether punishments.yml lets the check record flags: a group holds it, or {@value #SKIP_UNHELD_KEY} is off. */
+    private boolean records() {
+        return isEnabled || !skipUnheld;
+    }
+
+    /** Whether the check runs whatever punishments.yml holds. */
+    public final boolean runsUnheld() {
+        return runsUnheld;
+    }
+
+    /**
+     * Whether a punishments reload under the current {@value #SKIP_UNHELD_KEY} may stop the check. What a check holds
+     * when the reload that turns the key on stops it reaches the server at the client's tick end.
+     */
+    protected final boolean mayStop() {
+        return skipUnheld && !runsUnheld;
     }
 
     /** The prefix of a check's config keys: the declared config name, or the check name when it declares none. */
@@ -242,14 +327,25 @@ public class Check extends CultProcessor implements AbstractCheck {
     }
 
     /**
-     * Whether a flag of this check reaches its consumers: false while the player is disabled or exempt from it, or the
-     * check is switched off.
+     * Whether a flag of this check reaches its consumers: false while {@value #SKIP_UNHELD_KEY} is on and no
+     * punishments.yml group holds it, the player is disabled or exempt from it, or the check is switched off.
      */
     public final boolean canRecordFlags() {
+        return records() && flagsApply();
+    }
+
+    private boolean flagsApply() {
         return !switchedOff
                 && !player.isDisabled()
                 && (!experimental || player.isExperimentalChecks())
                 && !exemptPermission;
+    }
+
+    /** A flag of an unheld check that runs counts toward the check's own setbacks and reaches no consumer. */
+    private boolean countUnheldFlag() {
+        if (records() || !runsUnheld || !flagsApply()) return false;
+        violations++;
+        return true;
     }
 
     private boolean recordFlag(@NotNull Supplier<String> verbose, @NotNull Supplier<String> alertText) {
@@ -261,7 +357,7 @@ public class Check extends CultProcessor implements AbstractCheck {
             @NotNull Supplier<String> verbose,
             @NotNull Supplier<String> alertText,
             @Nullable Supplier<String> recorded) {
-        if (!canRecordFlags()) return false; // Avoid calling event if disabled
+        if (!canRecordFlags()) return countUnheldFlag(); // Avoid calling event if disabled
 
         if (FLAG_CHANNEL.fire(RuntimeEnvironment.outwardUser(player), RuntimeEnvironment.outwardCheck(this), verbose))
             return false;
@@ -277,7 +373,7 @@ public class Check extends CultProcessor implements AbstractCheck {
         Supplier<String> rendered = verbose.rendered();
         byte[] verboseData = verbose.data();
 
-        if (!canRecordFlags()) return false; // Avoid calling event if disabled
+        if (!canRecordFlags()) return countUnheldFlag(); // Avoid calling event if disabled
 
         if (FLAG_CHANNEL.fire(
                 RuntimeEnvironment.outwardUser(player),
@@ -485,7 +581,7 @@ public class Check extends CultProcessor implements AbstractCheck {
         @Override
         public void commit() {
             deferredFlags--;
-            if (!switchedOff) commitFlag(verboseData, verbose, alertText, recorded);
+            if (!switchedOff && records()) commitFlag(verboseData, verbose, alertText, recorded);
         }
 
         @Override

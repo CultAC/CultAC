@@ -180,17 +180,29 @@ public final class SectionPool {
     }
 
     CachedSection internRetained(CachedSection section) {
-        return intern(section, 0, ComparisonBudget.unlimited(), true).section();
+        return internRetained(section, false);
+    }
+
+    /**
+     * The pooled section for {@code section}. With {@code emptyKeepsContents}, an empty section without fluid that
+     * holds a non-air state keeps its contents; without it, that section becomes the canonical air section.
+     */
+    CachedSection internRetained(CachedSection section, boolean emptyKeepsContents) {
+        return intern(section, 0, ComparisonBudget.unlimited(), true, emptyKeepsContents)
+                .section();
     }
 
     private ReinternResult intern(
             CachedSection section,
             int startComparisonIndex,
             ComparisonBudget comparisonBudget,
-            boolean retainReference) {
+            boolean retainReference,
+            boolean emptyKeepsContents) {
         internCallCounter.incrementAndGet();
 
-        if (section.isEmpty() && !section.hasFluid()) {
+        if (section.isEmpty()
+                && !section.hasFluid()
+                && !(emptyKeepsContents && section.maybeHas(CachedSection::isNotAir))) {
             internDedupCounter.incrementAndGet();
             return new ReinternResult(CANONICAL_AIR, true, 0);
         }
@@ -252,15 +264,19 @@ public final class SectionPool {
     }
 
     ReinternResult tryReinternRetained(
-            CachedSection section, int startComparisonIndex, ComparisonBudget comparisonBudget) {
-        return tryReintern(section, startComparisonIndex, comparisonBudget, true);
+            CachedSection section,
+            int startComparisonIndex,
+            ComparisonBudget comparisonBudget,
+            boolean emptyKeepsContents) {
+        return tryReintern(section, startComparisonIndex, comparisonBudget, true, emptyKeepsContents);
     }
 
     private ReinternResult tryReintern(
             CachedSection section,
             int startComparisonIndex,
             ComparisonBudget comparisonBudget,
-            boolean retainReference) {
+            boolean retainReference,
+            boolean emptyKeepsContents) {
         if (section.isShared()) {
             return new ReinternResult(section, true, 0);
         }
@@ -268,7 +284,8 @@ public final class SectionPool {
             return new ReinternResult(section, true, 0);
         }
 
-        ReinternResult result = intern(section, startComparisonIndex, comparisonBudget, retainReference);
+        ReinternResult result =
+                intern(section, startComparisonIndex, comparisonBudget, retainReference, emptyKeepsContents);
         if (result.complete() && result.section() != section) {
             tryReinternSuccessCounter.incrementAndGet();
         }
@@ -377,7 +394,10 @@ public final class SectionPool {
     private static boolean contentEquals(CachedSection a, CachedSection b) {
         if (a.isEmpty() != b.isEmpty()) return false;
         if (a.fluidCount() != b.fluidCount()) return false;
-        if (a.isEmpty() && !a.hasFluid()) return true;
+        if (a.isEmpty()
+                && !a.hasFluid()
+                && !a.maybeHas(CachedSection::isNotAir)
+                && !b.maybeHas(CachedSection::isNotAir)) return true;
 
         return a.states().sameContents(b.states());
     }

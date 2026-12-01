@@ -65,6 +65,11 @@ linear-interpolation-opt-in: false
 linear-interpolation-channels:
   - antistutter:linear_3
 
+# Stop running the checks no punishments.yml group names: they record no flags and no longer set players back or
+# cancel packets. Some checks keep running because other logic relies on them, and they keep setting players back on
+# their own flags. Plugins that listen for flag events see no flag of a check no group names. A reload applies a change.
+skip-unheld-checks: false
+
 # How many inventory clicks should we allow per server tick?
 # Any clicks after this threshold is reached will be cancelled.
 # Set to -1 to disable.
@@ -442,4 +447,4 @@ cult:
 check-name-version: 3
 
 config-flavor: V2
-config-version: 21
+config-version: 22

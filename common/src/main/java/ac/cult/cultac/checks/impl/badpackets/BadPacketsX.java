@@ -28,6 +28,12 @@ public class BadPacketsX extends Check implements PostPredictionListener, Camera
     }
 
     @Override
+    protected void onResume() {
+        sprint = sneak = false;
+        flags = 0;
+    }
+
+    @Override
     public void onCameraDetached() {
         sprint = sneak = false;
     }

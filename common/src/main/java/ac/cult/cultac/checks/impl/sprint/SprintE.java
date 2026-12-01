@@ -24,6 +24,12 @@ public final class SprintE extends Check implements PostPredictionListener {
     }
 
     @Override
+    protected void onResume() {
+        wasHardHorizontalCollision = false;
+        previousPredictionChecked = false;
+    }
+
+    @Override
     public void onPredictionComplete(PredictionComplete complete) {
         // A pass replayed since the last travel (a block entity after the report before 26.3, a shulker ticking before
         // the player) ran Entity#move after it, which set both flags again from its own movement: LocalPlayer#aiStep

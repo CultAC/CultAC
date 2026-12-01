@@ -31,6 +31,14 @@ public class PacketOrderD extends Check implements CheckListener {
     private boolean sentMainhand;
     private int requiredEntity;
     private boolean requiredSneaking;
+    // False while the main hand interact before the next off hand one may have gone by unseen.
+    private boolean mainhandKnown = true;
+
+    @Override
+    protected void onResume() {
+        sentMainhand = false;
+        mainhandKnown = false;
+    }
 
     @CultPacketHandler
     public void onInteract(
@@ -45,6 +53,7 @@ public class PacketOrderD extends Check implements CheckListener {
         final int entity = packet.entityId();
 
         if (packet.hand() == Hand.OFF_HAND) {
+            if (!mainhandKnown) return;
             if (action == InteractAction.INTERACT
                     || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_1)) {
                 if (!sentMainhand) {
@@ -80,6 +89,7 @@ public class PacketOrderD extends Check implements CheckListener {
             requiredEntity = entity;
             requiredSneaking = sneaking;
             sentMainhand = true;
+            mainhandKnown = true;
         }
     }
 
@@ -89,6 +99,7 @@ public class PacketOrderD extends Check implements CheckListener {
             PacketReceiveEvent<ServerboundMovePlayer> event, CultPlayer player, ServerboundMovePlayer packet) {
         if (!event.answersTeleport()) {
             sentMainhand = false;
+            mainhandKnown = true;
         }
     }
 
@@ -97,6 +108,7 @@ public class PacketOrderD extends Check implements CheckListener {
     public void onClientTickEnd(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {
         if (!player.packetStateData.receivedMovementThisClientTick) {
             sentMainhand = false;
+            mainhandKnown = true;
         }
     }
 }

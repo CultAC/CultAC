@@ -37,6 +37,11 @@ public class MultiActionsF extends BlockPlaceCheck implements BlockBreakListener
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        block = entity = false;
+    }
+
     private Verbose.Writer writeAction(int action) {
         return V.write(verbose(), action);
     }

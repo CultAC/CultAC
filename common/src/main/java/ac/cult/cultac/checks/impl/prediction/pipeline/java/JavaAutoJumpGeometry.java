@@ -132,7 +132,8 @@ final class JavaAutoJumpGeometry {
                     int edge =
                             (x == x0 || x == x1 ? 1 : 0) + (y == y0 || y == y1 ? 1 : 0) + (z == z0 || z == z1 ? 1 : 0);
                     if (edge == 3) continue;
-                    int state = snapshot ? world.getBlockStateIdAt(x, y, z) : stateAt(column, x, y - minHeight, z);
+                    int state =
+                            snapshot ? world.getBlockStateIdAt(x, y, z) : stateAt(world, column, x, y - minHeight, z);
                     var facts = DataTables.defaults().registry().facts(state);
                     if (edge == 1 && !facts.has(StateFacts.LARGE_COLLISION)
                             || edge == 2 && !BlockIds.is(state, BlockIds.MOVING_PISTON)) continue;
@@ -181,11 +182,12 @@ final class JavaAutoJumpGeometry {
     }
 
     // CompensatedWorld#getBlockStateIdAt for a loaded column, {@code y} above the world's minimum height.
-    private static int stateAt(CachedChunk column, int x, int y, int z) {
+    private static int stateAt(CompensatedWorld world, CachedChunk column, int x, int y, int z) {
         try {
             if (y < 0 || (y >> 4) >= column.sectionCount()) return 0;
             CachedSection section = column.getSection(y >> 4);
-            if (section != null) return section.getStateId(CachedChunk.index(x & 0xF, y & 0xF, z & 0xF));
+            if (section != null && !world.readsAsAir(section))
+                return section.getStateId(CachedChunk.index(x & 0xF, y & 0xF, z & 0xF));
         } catch (Exception ignored) {
         }
         return 0;
