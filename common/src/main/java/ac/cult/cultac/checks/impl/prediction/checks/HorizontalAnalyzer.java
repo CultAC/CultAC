@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 
 import ac.cult.cultac.bedrock.prediction.BedrockPredictionResult;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.impl.prediction.ClientHorizontalCollision;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.ItemUseTickResult;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -159,18 +160,24 @@ public class HorizontalAnalyzer implements EngineCheck {
                     playerSpeed,
                     sprintMultiplier,
                     player.compensatedEntities.getSelf().sneakingSpeed.value());
+            MovementTrace trace = result.getValidMovements().getClosestTrace();
+            Vec3 clampRemoved = trace == null
+                    ? null
+                    : ClientHorizontalCollision.climbableClampRemoved(result.getSimulationContext(), trace);
+            int climbX = climbClampedSide(clampRemoved, target.x);
+            int climbZ = climbClampedSide(clampRemoved, target.z);
             double requiredAxis = Math.min(
                     Math.max(absInputX, absInputZ),
                     minimumClippedInputAxis(
-                            horizDiffX,
-                            horizDiffZ,
+                            climbX != 0 ? horizDiffX - clampRemoved.x : horizDiffX,
+                            climbZ != 0 ? horizDiffZ - clampRemoved.z : horizDiffZ,
                             result.getSimulationContext().getXRot(),
                             result.getSimulationContext().getVersion(),
                             result.getCollideAxisData(),
                             target,
                             preCollisionMovement(result),
-                            touchedFaces(player, result, Collisions.Axis.X),
-                            touchedFaces(player, result, Collisions.Axis.Z)));
+                            touchedFaces(player, result, Collisions.Axis.X) | faces(climbX),
+                            touchedFaces(player, result, Collisions.Axis.Z) | faces(climbZ)));
             speedFlagAmount = requiredAxis - maxDirLength;
 
             if (speedFlagAmount > 0.001) {
@@ -518,6 +525,17 @@ public class HorizontalAnalyzer implements EngineCheck {
             faces |= NEGATIVE_FACE;
         }
         return faces;
+    }
+
+    /**
+     * The side of an axis whose move ends at LivingEntity#handleOnClimbable's 0.15F bound, which clamps the delta after
+     * LivingEntity#travel adds the input: any further input toward that side is clamped away, so the input there is a
+     * one-sided range from the movement with only the clamp's own step undone. 0 without a clamp or off the bound.
+     */
+    private static int climbClampedSide(Vec3 clampRemoved, double movement) {
+        if (clampRemoved == null
+                || Math.abs(Math.abs(movement) - (double) 0.15F) > SimpleCollisionBox.COLLISION_EPSILON) return 0;
+        return movement > 0 ? 1 : -1;
     }
 
     /** A convex cost of an input-space vector. */

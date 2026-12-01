@@ -156,6 +156,16 @@ public final class ClientHorizontalCollision {
     }
 
     /**
+     * What LivingEntity#handleOnClimbable's clamp took off the deltaMovement in the travel of {@code trace} (the delta
+     * before the clamp minus the delta after it), or null when that travel does not clamp before the movement
+     * Entity#move collides. The steps the travel takes after the clamp stay in the trace's movement.
+     */
+    public static Vec3 climbableClampRemoved(SimulationContext context, MovementTrace trace) {
+        PredVector clamp = climbableClamp(context, trace);
+        return clamp == null ? null : clamp.lastVector.subtract(clamp);
+    }
+
+    /**
      * The keys and yaw of an accepted move's client tick, by which LocalPlayer#isHorizontalCollisionMinor judges every
      * Entity#move of that tick, the block entities' after the travel too.
      */

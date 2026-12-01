@@ -49,6 +49,28 @@ public final class ClientKeyInput {
     }
 
     /**
+     * {@link #travelInput} for a player neither flying, swimming nor riding. Where the standing pose does not fit and
+     * the crouching pose fits blocks and entities, LocalPlayer#aiStep crouches it whatever the keys, so
+     * LocalPlayer#modifyInput scales the input by sneaking_speed. Null where neither pose fits.
+     */
+    public static Vec3 onFootTravelInput(
+            CultPlayer player,
+            SimulationContext context,
+            KnownInput keys,
+            float itemUseMultiplier,
+            float movingSlowlyFactor,
+            float speed) {
+        Vec3 input = travelInput(player, context, keys, itemUseMultiplier, movingSlowlyFactor, speed);
+        if (input != null) return input;
+        Vec3 start = context.getStart();
+        if (!player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, start.x, start.y, start.z)) return null;
+        float sneakingSpeed = (float) player.compensatedEntities.getSelf().sneakingSpeed.value();
+        Vec3 modified = VelocityTransformer.getExactControllerModifiedInputStatic(
+                new Vec3(keys.strafeImpulse(), 0.0D, keys.forwardImpulse()), itemUseMultiplier, sneakingSpeed);
+        return inputVector(context, modified, speed);
+    }
+
+    /**
      * {@link #travelInput} for a player Entity#updateSwimming left swimming in water, where no pose slows the input:
      * LocalPlayer#aiStep never crouches a swimming player, and Entity#isVisuallyCrawling is false in water.
      */
