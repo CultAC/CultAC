@@ -403,6 +403,11 @@ public class CompensatedEntities {
         if (serverRoot != null && serverRoot != selfRoot) positionTree(serverRoot, keptSeats);
     }
 
+    /** Updates the riders below {@code vehicle} only; {@code vehicle} and every rider outside it keep their seats. */
+    public void updatePassengerPositionsBelow(PacketEntity vehicle, List<PacketEntity> keptSeats) {
+        positionTree(vehicle, keptSeats);
+    }
+
     private void positionTree(PacketEntity root, List<PacketEntity> keptSeats) {
         for (PacketEntity passenger : root.passengers) {
             tickPassenger(root, passenger, keptSeats);

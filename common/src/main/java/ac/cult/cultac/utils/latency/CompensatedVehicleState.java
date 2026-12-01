@@ -1088,6 +1088,12 @@ public final class CompensatedVehicleState implements Debuggable {
         PacketEntity previousRoot = entities.playerEntity.getRiding();
         PacketEntity vehicle = entities.getEntity(vehicleId);
         if (vehicle == null) return false;
+        // ClientPacketListener#handleSetEntityPassengersPacket moves no entity: a vehicle seated in a committed riding
+        // tree keeps its seat, and so does every rider outside it, until their next Entity#rideTick.
+        boolean vehicleSeated = !player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && vehicle.getRiding() != null
+                && !entities.isUntrackedRider(vehicle);
         List<PacketEntity> keptSeats = new ArrayList<>(0);
         for (PacketEntity passenger : vehicle.passengers) {
             if (!containsId(passengerIds, passenger.getEntityId())) entities.settleIfUntrackedRider(passenger);
@@ -1128,7 +1134,11 @@ public final class CompensatedVehicleState implements Debuggable {
                 return Integer.MAX_VALUE;
             }));
         }
-        entities.updatePassengerPositions(keptSeats);
+        if (vehicleSeated) {
+            entities.updatePassengerPositionsBelow(vehicle, keptSeats);
+        } else {
+            entities.updatePassengerPositions(keptSeats);
+        }
         seedStartingVelocityIfRootChanged(previousRoot);
         if (player.isBedrockMovement() && previousRoot == null && !containsLocalPlayer(passengerIds)) {
             player.getSetbackTeleportUtil().vehicleTeleports().transferBedrockVehicleSetback(vehicleId);
