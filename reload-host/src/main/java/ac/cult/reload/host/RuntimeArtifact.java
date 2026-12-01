@@ -22,12 +22,7 @@ public record RuntimeArtifact(String build, String entrypoint, String digest) {
             var fields = archive.getManifest().getMainAttributes();
             String minimum = fields.getValue("Cult-Runtime-Host-Min");
             String maximum = fields.getValue("Cult-Runtime-Host-Max");
-            if (minimum == null || maximum == null) {
-                String required = fields.getValue("Cult-Runtime-Host-Version");
-                if (required == null || !required.equals(hostVersion))
-                    throw new IOException("Runtime host version " + required + " does not match " + hostVersion);
-                return;
-            }
+            if (minimum == null || maximum == null) throw new IOException("Runtime names no supported host versions");
             if (!supports(minimum, maximum, hostVersion))
                 throw new IOException(
                         "Runtime supports host versions " + minimum + " to " + maximum + ", not " + hostVersion);

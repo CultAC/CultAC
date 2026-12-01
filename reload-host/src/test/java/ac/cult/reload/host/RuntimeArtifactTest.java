@@ -34,19 +34,15 @@ class RuntimeArtifactTest {
 
     @Test
     void loadsAnOlderHostThanTheBuildBundle() throws Exception {
-        var jar = jar(Map.of(
-                "Cult-Runtime-Host-Version", "26.3",
-                "Cult-Runtime-Host-Min", "1.21.2",
-                "Cult-Runtime-Host-Max", "26.3"));
+        var jar = jar(Map.of("Cult-Runtime-Host-Min", "1.21.2", "Cult-Runtime-Host-Max", "26.3"));
         RuntimeArtifact.validateHost(jar, "26.2");
         assertThrows(IOException.class, () -> RuntimeArtifact.validateHost(jar, "26.4"));
     }
 
     @Test
-    void requiresAnExactHostWithoutARange() throws Exception {
-        var jar = jar(Map.of("Cult-Runtime-Host-Version", "26.3"));
-        RuntimeArtifact.validateHost(jar, "26.3");
-        assertThrows(IOException.class, () -> RuntimeArtifact.validateHost(jar, "26.2"));
+    void refusesARuntimeThatNamesNoRange() throws Exception {
+        var jar = jar(Map.of("Cult-Runtime-Host-Max", "26.3"));
+        assertThrows(IOException.class, () -> RuntimeArtifact.validateHost(jar, "26.3"));
     }
 
     private Path jar(Map<String, String> attributes) throws Exception {
