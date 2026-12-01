@@ -65,7 +65,8 @@ public final class FluidCurrent {
                         continue;
                     }
 
-                    double fluidTop = blockY + ClientFluidQueries.height(player.compensatedWorld, this.pos, fluidState);
+                    double fluidTop = ClientFluidQueries.fluidSurfaceY(
+                            player, blockY, ClientFluidQueries.height(player.compensatedWorld, this.pos, fluidState));
                     if (fluidTop < fluidMinY) {
                         continue;
                     }

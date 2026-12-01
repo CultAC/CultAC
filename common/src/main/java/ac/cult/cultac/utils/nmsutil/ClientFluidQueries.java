@@ -62,6 +62,19 @@ public final class ClientFluidQueries {
                 : fluid.height(modelFluid(world.getBlockStateIdAt(pos.getX(), pos.getY() + 1, pos.getZ())));
     }
 
+    /** 1.21.2–1.21.11's Entity#updateFluidHeightAndDoFluidPushing measures fluid depth from the deflated box. */
+    public static boolean usesLegacyFluidDepth(CultPlayer player) {
+        ClientVersion version = player.getClientVersion();
+        return !player.isBedrockMovement()
+                && version.isNewerThanOrEquals(ClientVersion.V_1_21_2)
+                && version.isOlderThan(ClientVersion.V_26_1);
+    }
+
+    /** 1.21.2–1.21.11 add the block Y and float fluid height before widening to double. */
+    public static double fluidSurfaceY(CultPlayer player, int blockY, double fluidHeight) {
+        return usesLegacyFluidDepth(player) ? (double) ((float) blockY + (float) fluidHeight) : blockY + fluidHeight;
+    }
+
     public static boolean usesTagBasedFluidRules(CultPlayer player) {
         return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3);
     }

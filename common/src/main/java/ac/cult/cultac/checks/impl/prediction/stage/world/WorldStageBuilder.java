@@ -444,31 +444,29 @@ public class WorldStageBuilder {
                 (int) Math.floor(box.maxY),
                 (int) Math.floor(box.maxZ))) return state;
 
+        double depthMinY = ClientFluidQueries.usesLegacyFluidDepth(player) ? box.minY : entityBoundingBoxMinY;
         Collisions.hasState(player, box, (block, x, y, z) -> {
             ClientFluidQueries.Sample fluid = ClientFluidQueries.sample(player, block, x, y, z);
             if (!fluid.water() && !fluid.lava()) return false;
             BlockPos pos = new BlockPos(x, y, z);
+            double fluidTop = ClientFluidQueries.fluidSurfaceY(player, y, fluid.height());
             boolean isInsideFluid = false;
             if (fluid.water()) {
-                double fluidHeight = fluid.height();
-                boolean status = calculateStatusForFluid(player, box, fluidHeight, pos);
+                boolean status = calculateStatusForFluid(box, fluidTop, pos);
                 state.setInWater(status || state.isInWater());
                 if (status) {
-                    state.setMaxWaterHeight(Math.max(
-                            state.getMaxWaterHeight(),
-                            getFluidHeightAboveMinY(entityBoundingBoxMinY, fluidHeight, pos)));
+                    state.setMaxWaterHeight(
+                            Math.max(state.getMaxWaterHeight(), getFluidHeightAboveMinY(depthMinY, fluidTop)));
                 }
                 isInsideFluid = status;
             }
 
             if (fluid.lava()) {
-                double fluidHeight = fluid.height();
-                boolean status = calculateStatusForFluid(player, box, fluidHeight, pos);
+                boolean status = calculateStatusForFluid(box, fluidTop, pos);
                 state.setInLava(status || state.isInLava());
                 if (status) {
-                    state.setMaxLavaHeight(Math.max(
-                            state.getMaxLavaHeight(),
-                            getFluidHeightAboveMinY(entityBoundingBoxMinY, fluidHeight, pos)));
+                    state.setMaxLavaHeight(
+                            Math.max(state.getMaxLavaHeight(), getFluidHeightAboveMinY(depthMinY, fluidTop)));
                 }
                 isInsideFluid |= status;
             }
@@ -486,10 +484,10 @@ public class WorldStageBuilder {
         return state;
     }
 
-    private double getFluidHeightAboveMinY(double entityBoundingBoxMinY, double fluidHeight, BlockPos fluidPos) {
-        // MCP-Reborn EntityFluidInteraction#update measures tracker.height from
-        // entity.getBoundingBox().minY, not from the deflated fluid-interaction box.
-        return Math.max(0.0D, fluidPos.getY() + fluidHeight - entityBoundingBoxMinY);
+    private double getFluidHeightAboveMinY(double depthMinY, double fluidTop) {
+        // MCP-Reborn EntityFluidInteraction#update measures tracker.height from entity.getBoundingBox().minY;
+        // 1.21.2–1.21.11 Entity#updateFluidHeightAndDoFluidPushing measures it from the deflated box.
+        return Math.max(0.0D, fluidTop - depthMinY);
     }
 
     private boolean mightBeSuffocating(CultPlayer player, SimulationContext context) {
@@ -598,10 +596,9 @@ public class WorldStageBuilder {
         return direction != null;
     }
 
-    private boolean calculateStatusForFluid(
-            CultPlayer player, SimpleCollisionBox box, double fluidHeight, BlockPos fluidPos) {
+    private boolean calculateStatusForFluid(SimpleCollisionBox box, double fluidTop, BlockPos fluidPos) {
         SimpleCollisionBox fluidCollision = new SimpleCollisionBox(fluidPos);
-        fluidCollision.maxY = fluidCollision.minY + fluidHeight;
+        fluidCollision.maxY = fluidTop;
 
         return box.isCollided(fluidCollision);
     }

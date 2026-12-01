@@ -34,9 +34,12 @@ class WaterCurrentFluidHeightTest {
         Vec3 legacy = current(ProtocolVersion.V1_21_11);
         Vec3 modern = current(ProtocolVersion.V26_3);
 
-        // Water at level 7 stands 1/9 above its block; the deflated box starts 0.001 higher.
-        double height = 1.0D / 9.0D;
-        assertEquals((height - 0.001D) / height, legacy.x / modern.x, 1.0E-6D);
+        // Entity sums int Y + float height, then measures from the deflated box. The newer
+        // interaction sums double Y + float height and measures from the entity's actual box.
+        float height = 1 / 9.0F;
+        double legacyHeight = (double) (64 + height) - (64.0D + .001D);
+        double modernHeight = (64.0D + height) - 64.0D;
+        assertEquals(legacyHeight / modernHeight, legacy.x / modern.x, 1.0E-12D);
         assertEquals(legacy.z / legacy.x, modern.z / modern.x, 1.0E-12D);
     }
 
