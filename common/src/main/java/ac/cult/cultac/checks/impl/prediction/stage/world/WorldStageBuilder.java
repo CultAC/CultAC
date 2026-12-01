@@ -239,12 +239,18 @@ public class WorldStageBuilder {
                                 ClientFluidQueries.fluidAt(
                                         player.compensatedWorld, BlockPos.containing(from.x, from.y, from.z)),
                                 FluidTags.WATER);
+        // From 26.4 a swim starts on isEyeInFluid, the eye this Entity#baseTick just sampled, where LocalPlayer's
+        // isUnderWater is the eye the previous one left.
+        boolean swimStartEye =
+                !player.isBedrockMovement() && simulationContext.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
+                        ? eyeInWater
+                        : underwater;
         boolean swimming = simulationContext.getVehicle() == null
                 && (player.isBedrockMovement() || !FlightToggle.flyingBeforeAiStep(player))
                 && player.sprintState.flagBeforeAiStep()
                 && (player.swimState.swimming() && player.gamemode != GameMode.SPECTATOR
                         ? (bedrockFluidBounds == null ? isInWater : bedrockFluidBounds.water())
-                        : underwater && waterAtFeet);
+                        : swimStartEye && waterAtFeet);
         // Portal contact uses the swept inside-block volume.
         player.intersectedWithNetherPortal = player.isBedrockMovement()
                 ? Collisions.hasState(

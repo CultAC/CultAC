@@ -1816,6 +1816,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 && (!sprintAnnounced || this.wasUnderwater(result, carryBefore, eyeContactBefore, false));
         Pose exit = swim.exitPose();
         boolean stayed = false;
+        Boolean exitEye = null;
         Vec3 from = context.getStart();
         if (exit != null) {
             // A swimming client's updateSwimming needs only isInWater, which its taller box has where the engine swims.
@@ -1828,33 +1829,42 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                                             this.player.compensatedWorld,
                                             BlockPos.containing(from.x, from.y, from.z)),
                                     FluidTags.WATER));
-            stayed = resumable
-                    ? !swim.exitSwimming()
-                            && !sprintAnnounced
-                            && !swim.exitUnderwaterInEvery(
-                                    this.wasUnderwater(result, carryBefore, eyeContactBefore, true))
-                    : !sprintAnnounced
-                            || swim.exitUnderwaterInAny(
-                                    this.wasUnderwater(result, carryBefore, eyeContactBefore, false));
+            // Out of the swim with LocalPlayer#isUnderWater, aiStep's isInShallowWater lets the sprint stand.
+            boolean sprintStands = !sprintAnnounced
+                    || swim.exitUnderwaterInAny(this.wasUnderwater(result, carryBefore, eyeContactBefore, false));
+            if (!resumable) {
+                stayed = sprintStands;
+            } else if (context.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4)) {
+                // From 26.4 Entity#updateSwimming starts the swim on isEyeInFluid, the eye this tick's
+                // Entity#baseTick sampled in the pose the client stood out of the swim in.
+                exitEye = this.exitEyeInWater(from, exit);
+                stayed = !swim.exitSwimming() && !exitEye && sprintStands;
+            } else {
+                stayed = !swim.exitSwimming()
+                        && !sprintAnnounced
+                        && !swim.exitUnderwaterInEvery(this.wasUnderwater(result, carryBefore, eyeContactBefore, true));
+            }
         }
         if (!left && !stayed) {
             swim.endExit();
             return;
         }
-        boolean underwater = false;
-        if (stayed) {
-            float scale = this.player.dimensionScale;
-            SimpleCollisionBox body = GetBoundingBox.getBoundingBoxFromPosAndSize(
-                    new SimpleCollisionBox(), from.x, from.y, from.z, exit.width * scale, exit.height * scale);
-            underwater = ClientFluidQueries.eyesInWater(this.player, body, from, from.y + exit.eyeHeight * scale);
-        }
+        boolean underwater = stayed && (exitEye != null ? exitEye : this.exitEyeInWater(from, exit));
         swim.onPossibleExit(
                 this.exitPose(context, posePass, stayed ? exit : this.player.pose), left, stayed, underwater);
     }
 
+    /** The eye Entity#baseTick samples at {@code from} for a client standing out of the swim in {@code exit}. */
+    private boolean exitEyeInWater(Vec3 from, Pose exit) {
+        float scale = this.player.dimensionScale;
+        SimpleCollisionBox body = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                new SimpleCollisionBox(), from.x, from.y, from.z, exit.width * scale, exit.height * scale);
+        return ClientFluidQueries.eyesInWater(this.player, body, from, from.y + exit.eyeHeight * scale);
+    }
+
     /**
-     * LocalPlayer#isUnderWater as the committed tick's Entity#updateSwimming read it, in any or in {@code every} state
-     * the engine's client started that tick from.
+     * LocalPlayer#isUnderWater as the committed tick read it, in any or in {@code every} state the engine's client
+     * started that tick from: the eye Player#updateIsUnderwater took before the tick's Entity#baseTick.
      */
     private boolean wasUnderwater(
             PredictionResult result, @Nullable PredictionCarry carryBefore, int eyeContactBefore, boolean every) {

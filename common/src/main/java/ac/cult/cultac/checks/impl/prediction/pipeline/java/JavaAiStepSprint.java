@@ -8,14 +8,17 @@ import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.MovementEffect;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.ClientKeyInput;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -214,11 +217,35 @@ public final class JavaAiStepSprint {
 
     /**
      * Whether Entity#updateSwimming may leave the player swimming before this tick's aiStep: a swimmer keeps the swim in
-     * water, and a set flag starts one with the eye in water where the previous tick left the player.
+     * water, and a set flag starts one with the eye in water. From 26.4 that eye is sampled where the tick starts, which
+     * a shove before the travel leaves open.
      */
     private static boolean maySwim(CultPlayer player) {
         SimulationProcessor simulation = player.checkManager.getSimulationProcessor();
-        return player.swimState.swimming() && simulation.mayBeLastInWater() || simulation.isLastWorldEyeInWater();
+        return player.swimState.swimming() && simulation.mayBeLastInWater()
+                || eyeInWaterBeforeAiStep(player)
+                || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
+                        && !simulation.nextAiStepStartsAtPlayer();
+    }
+
+    /**
+     * The eye Entity#updateSwimming and canStartSprinting read in the tick whose position has not arrived yet:
+     * LocalPlayer#isUnderWater, the eye the previous tick's Entity#baseTick read, through 26.3; from 26.4
+     * isEyeInFluid, which this tick's Entity#baseTick samples where the previous tick left the player.
+     */
+    private static boolean eyeInWaterBeforeAiStep(CultPlayer player) {
+        if (player.getClientVersion().isOlderThan(ClientVersion.V_26_4))
+            return player.checkManager.getSimulationProcessor().isLastWorldEyeInWater();
+        float scale = player.dimensionScale;
+        SimpleCollisionBox body = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                new SimpleCollisionBox(),
+                player.x,
+                player.y,
+                player.z,
+                player.pose.width * scale,
+                player.pose.height * scale);
+        return ClientFluidQueries.eyesInWater(
+                player, body, new Vec3(player.x, player.y, player.z), player.y + player.pose.eyeHeight * scale);
     }
 
     /**
@@ -229,7 +256,7 @@ public final class JavaAiStepSprint {
      */
     private static boolean crouchedAtStart(CultPlayer player) {
         SimulationProcessor simulation = player.checkManager.getSimulationProcessor();
-        return !simulation.isLastWorldEyeInWater()
+        return !eyeInWaterBeforeAiStep(player)
                 && !FlightToggle.flyingBeforeAiStep(player)
                 && !player.inVehicle()
                 && simulation.nextAiStepStartsAtPlayer()
@@ -312,7 +339,10 @@ public final class JavaAiStepSprint {
         WorldData world = context.getWorldData();
         boolean inWater = world.isInWater();
         boolean underwater = world.isUnderwater();
-        DesyncStatus notSlowly = underwater ? DesyncStatus.TRUE : not(slowly);
+        // From 26.4 canStartSprinting reads isEyeInFluid, the eye this tick's Entity#baseTick sampled, for the gliding
+        // and slow-moving terms; isInShallowWater keeps LocalPlayer#isUnderWater.
+        boolean eye = version.isNewerThanOrEquals(ClientVersion.V_26_4) ? world.isEyeInWater() : underwater;
+        DesyncStatus notSlowly = eye ? DesyncStatus.TRUE : not(slowly);
         DesyncStatus canStart;
         boolean keyStart;
         if (version.isNewerThanOrEquals(ClientVersion.V_1_21_5)) {
@@ -326,7 +356,7 @@ public final class JavaAiStepSprint {
             boolean water = !inWater
                     || underwater
                     || version.isNewerThanOrEquals(ClientVersion.V_1_21_9) && FlightToggle.flyingBeforeAiStep(player);
-            canStart = and(DesyncStatus.fromBoolean(water && (!gliding || underwater)), and(not(item), notSlowly));
+            canStart = and(DesyncStatus.fromBoolean(water && (!gliding || eye)), and(not(item), notSlowly));
             keyStart = keys.sprint();
         } else {
             // hasEnoughImpulseToStartSprinting reads forwardImpulse after isMovingSlowly's sneaking-speed slowdown.
