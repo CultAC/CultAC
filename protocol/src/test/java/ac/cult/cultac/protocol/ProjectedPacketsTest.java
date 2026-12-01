@@ -80,7 +80,7 @@ class ProjectedPacketsTest {
             })) {
                 ByteBuf input = frame(wire, PLAY, SERVERBOUND, "accept_teleportation");
                 Wire.writeVarInt(input, 42);
-                if (version == ProtocolVersion.V26_3) input.writeZero(32);
+                if (version.atLeast(ProtocolVersion.V26_3)) input.writeZero(32);
                 byte[] original = ByteBufUtil.getBytes(input);
                 try {
                     var values = packets.read(PLAY, SERVERBOUND, input, CodecState.EMPTY, ignored -> true);
@@ -91,7 +91,7 @@ class ProjectedPacketsTest {
                     assertEquals(
                             new ServerboundAcceptTeleportation(
                                     42,
-                                    version == ProtocolVersion.V26_3
+                                    version.atLeast(ProtocolVersion.V26_3)
                                             ? new ac.cult.cultac.protocol.value.Vec3d(0, 0, 0)
                                             : null,
                                     0,
