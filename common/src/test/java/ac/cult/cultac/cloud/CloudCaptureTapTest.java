@@ -243,7 +243,9 @@ class CloudCaptureTapTest {
             fixture.serverbound("player_loaded");
             fixture.serverbound(
                     "player_action",
-                    (byte) 7,
+                    // ServerboundPlayerActionPacket.Action.SWAP_ITEM_WITH_OFFHAND, which follows 26.4's
+                    // CANCEL_USE_ITEM.
+                    (byte) 8,
                     (byte) 0,
                     (byte) 0,
                     (byte) 0,

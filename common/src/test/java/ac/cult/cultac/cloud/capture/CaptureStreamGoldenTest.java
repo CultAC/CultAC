@@ -147,7 +147,7 @@ class CaptureStreamGoldenTest {
         assertEquals(EXPECTED, hash);
     }
 
-    private static final String TERRAIN_EXPECTED = "1961016d5edab473bebbc0e1f1ea76860ed83760db9eb3c32d2848166015ab79";
+    private static final String TERRAIN_EXPECTED = "59dbf3c94402cbafd13d52c3c9b15faeed839e47c04aae82118ff6373dc4e75a";
     private static final int STATES = DataTables.defaults().registry().stateCount();
 
     /** A socket for terrain: sections within three columns and one index, frames of 64 KiB, budget refused at times. */
