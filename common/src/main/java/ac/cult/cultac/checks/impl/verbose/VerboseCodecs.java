@@ -61,8 +61,12 @@ public final class VerboseCodecs {
         // Static initializer has run by the time this returns.
     }
 
-    /** Keep stored action IDs aligned with the server's existing verbose decoder. */
+    /**
+     * Keep stored action IDs aligned with the server's existing verbose decoder: 26.3 wire IDs, then 10 for the cancel
+     * 26.4 added, which that wire lacks.
+     */
     public static int digging(@Nullable PlayerAction action) {
-        return action == null ? 0 : action.wireId(ProtocolVersion.V26_3) + 1;
+        if (action == null) return 0;
+        return action == PlayerAction.CANCEL_USE_ITEM ? 10 : action.wireId(ProtocolVersion.V26_3) + 1;
     }
 }
