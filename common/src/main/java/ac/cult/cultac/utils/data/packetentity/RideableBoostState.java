@@ -14,8 +14,16 @@ public final class RideableBoostState {
     private boolean hasTicked;
     private int lastClientTick;
 
-    public void onSynced(int duration) {
+    /**
+     * ItemBasedSteering#onSynced with the synced boost time {@code duration}. Through 26.3 every value starts a boost;
+     * from 26.4 ({@code zeroStops}) a zero, which the server writes when its boost ends, stops the one running.
+     */
+    public void onSynced(int duration, boolean zeroStops) {
         this.duration = duration;
+        if (zeroStops && duration <= 0) {
+            boosting = false;
+            return;
+        }
         elapsed = 0;
         boosting = true;
     }
