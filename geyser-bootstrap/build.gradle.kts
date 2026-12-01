@@ -46,7 +46,7 @@ tasks.processResources {
 tasks.shadowJar {
     dependsOn(engine)
     from(engine.flatMap { it.archiveFile }) { into("cult-runtime"); rename { "default.jar" } }
-    archiveFileName.set("CultAC-geyser.jar")
+    archiveFileName.set("CultAC-geyser-extension.jar")
     // Geyser ships these and its extension class loader asks Geyser first.
     dependencies {
         exclude(dependency("com.google.guava:guava:.*"))

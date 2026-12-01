@@ -21,7 +21,7 @@ Discord: https://discord.gg/nyeVp7UFau
 * Fabric 26.2 or 26.3 dedicated servers, with Fabric API (`fabric-bootstrap/build/libs/CultAC-fabric.jar` in `mods/`)
 * Sponge API 20 (SpongeVanilla 26.2 or 26.3; `sponge-bootstrap/build/libs/CultAC-sponge.jar` in `mods/`)
 * Any Geyser (Standalone, Spigot, Velocity, Fabric, ...) as a Geyser extension
-  (`geyser-bootstrap/build/libs/CultAC-geyser.jar` in Geyser's `extensions/`); it inspects Bedrock players only
+  (`geyser-bootstrap/build/libs/CultAC-geyser-extension.jar` in Geyser's `extensions/`); it inspects Bedrock players only
 
 Bedrock notes
 * GeyserFloatingPoints must be installed as a Geyser addon if players are > 3000 blocks from 0,0
@@ -187,7 +187,7 @@ Three branches publish builds, from most to least proven: `main`, `experimental`
 channels `stable`, `experimental` and `dev`: main's channel is called stable. Changes land on `dev` and are promoted to
 `experimental`, then `main`. Every push to one of them is built as build N and published as the
 GitHub release `build-N`, with `cultac-velocity.jar`, `cultac-bukkit.jar`, `cultac-fabric.jar`, `cultac-sponge.jar`,
-`cultac-geyser.jar`, the companions (`cultac-companion.jar` for Paper, `cultac-companion-fabric.jar`,
+`cultac-geyser-extension.jar`, the companions (`cultac-companion.jar` for Paper, `cultac-companion-fabric.jar`,
 `cultac-companion-sponge.jar`) and a signed `manifest.json`. The manifest and `/cult update <N>` cover the Velocity
 jar; install the others by hand. Stable builds are full releases, the newest marked latest; the others are prereleases.
 The version reads `0.1.0-b<N>-<channel>-<commit>`. From the proxy console, or with `cult.update` permission:

@@ -65,7 +65,7 @@ jobs:
                   cp bukkit/build/libs/CultAC-paper.jar dist/cultac-bukkit.jar
                   cp fabric-bootstrap/build/libs/CultAC-fabric.jar dist/cultac-fabric.jar
                   cp sponge-bootstrap/build/libs/CultAC-sponge.jar dist/cultac-sponge.jar
-                  cp geyser-bootstrap/build/libs/CultAC-geyser.jar dist/cultac-geyser.jar
+                  cp geyser-bootstrap/build/libs/CultAC-geyser-extension.jar dist/cultac-geyser-extension.jar
                   cp fabric-companion/build/libs/CultAC-companion-fabric.jar dist/cultac-companion-fabric.jar
                   cp sponge-companion/build/libs/CultAC-companion-sponge.jar dist/cultac-companion-sponge.jar
 
@@ -168,7 +168,7 @@ jobs:
                     echo "| \`cultac-velocity.jar\` | Velocity (\`plugins/\`) |"
                     echo "| \`cultac-fabric.jar\` | Fabric server (\`mods/\`, with Fabric API) |"
                     echo "| \`cultac-sponge.jar\` | SpongeVanilla (\`mods/\`) |"
-                    echo "| \`cultac-geyser.jar\` | any Geyser, as an extension (\`extensions/\`); Bedrock players only |"
+                    echo "| \`cultac-geyser-extension.jar\` | any Geyser, as an extension (\`extensions/\`); Bedrock players only |"
                     echo "| \`cultac-companion.jar\`, \`cultac-companion-fabric.jar\`, \`cultac-companion-sponge.jar\` | Paper, Fabric or Sponge servers behind the Velocity plugin or the Geyser extension |"
                     echo
                     echo "### Changes"
@@ -204,7 +204,7 @@ jobs:
                   fi
                   gh release create "build-$BUILD" \
                     dist/cultac-velocity.jar dist/cultac-companion.jar dist/cultac-bukkit.jar \
-                    dist/cultac-fabric.jar dist/cultac-sponge.jar dist/cultac-geyser.jar \
+                    dist/cultac-fabric.jar dist/cultac-sponge.jar dist/cultac-geyser-extension.jar \
                     dist/cultac-companion-fabric.jar dist/cultac-companion-sponge.jar \
                     dist/manifest.json dist/manifest.json.sig \
                     --target "$COMMIT" \
