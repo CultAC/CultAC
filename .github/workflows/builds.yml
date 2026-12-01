@@ -2,7 +2,7 @@ name: Numbered Builds
 
 # Every push to main, experimental or dev becomes build N, N being this workflow's run number: monotonic, unique across
 # branches, and kept by a re-run. With the signing key in the `builds` environment, build N is published as release
-# `build-N` with a signed manifest; `/cult update N` on a Velocity proxy installs it (README.md). Builds carry a channel
+# `build-N` with a signed manifest and every platform's jar; `/cult update N` on a Velocity proxy installs it (README.md). Builds carry a channel
 # named after the branch, except that main's is `stable`. Stable builds are full releases and the newest is marked
 # latest; experimental and dev builds are prereleases.
 
@@ -46,11 +46,13 @@ jobs:
               with:
                   cache-read-only: ${{ github.ref_name != github.event.repository.default_branch }}
 
-            - name: Build the Velocity, companion and Bukkit jars
+            - name: Build every platform's jar and the companions
               run: |
                   set -o pipefail
                   ./gradlew --console=plain printVersion \
                     :velocity-bootstrap:shadowJar :paper-companion:shadowJar :bukkit:shadowJar \
+                    :fabric-bootstrap:shadowJar :sponge-bootstrap:shadowJar :geyser-bootstrap:shadowJar \
+                    :fabric-companion:shadowJar :sponge-companion:shadowJar \
                     -x spotlessApply | tee build-output.log
                   VERSION=$(grep '^VERSION=' build-output.log | tail -n1 | cut -d'=' -f2)
                   case "$VERSION" in
@@ -61,6 +63,11 @@ jobs:
                   cp velocity-bootstrap/build/libs/CultAC-velocity.jar dist/cultac-velocity.jar
                   cp paper-companion/build/libs/CultAC-companion.jar dist/cultac-companion.jar
                   cp bukkit/build/libs/CultAC-paper.jar dist/cultac-bukkit.jar
+                  cp fabric-bootstrap/build/libs/CultAC-fabric.jar dist/cultac-fabric.jar
+                  cp sponge-bootstrap/build/libs/CultAC-sponge.jar dist/cultac-sponge.jar
+                  cp geyser-bootstrap/build/libs/CultAC-geyser.jar dist/cultac-geyser.jar
+                  cp fabric-companion/build/libs/CultAC-companion-fabric.jar dist/cultac-companion-fabric.jar
+                  cp sponge-companion/build/libs/CultAC-companion-sponge.jar dist/cultac-companion-sponge.jar
 
             - name: Upload the jars
               uses: actions/upload-artifact@v6
@@ -155,6 +162,15 @@ jobs:
                     echo
                     echo "Install it on a Velocity proxy with \`/cult update $BUILD\`."
                     echo
+                    echo "| Jar | Install on |"
+                    echo "|---|---|"
+                    echo "| \`cultac-bukkit.jar\` | Paper, Folia (\`plugins/\`) |"
+                    echo "| \`cultac-velocity.jar\` | Velocity (\`plugins/\`) |"
+                    echo "| \`cultac-fabric.jar\` | Fabric server (\`mods/\`, with Fabric API) |"
+                    echo "| \`cultac-sponge.jar\` | SpongeVanilla (\`mods/\`) |"
+                    echo "| \`cultac-geyser.jar\` | any Geyser, as an extension (\`extensions/\`); Bedrock players only |"
+                    echo "| \`cultac-companion.jar\`, \`cultac-companion-fabric.jar\`, \`cultac-companion-sponge.jar\` | Paper, Fabric or Sponge servers behind the Velocity plugin or the Geyser extension |"
+                    echo
                     echo "### Changes"
                     echo
                     if [ -n "$previous" ]; then
@@ -188,6 +204,8 @@ jobs:
                   fi
                   gh release create "build-$BUILD" \
                     dist/cultac-velocity.jar dist/cultac-companion.jar dist/cultac-bukkit.jar \
+                    dist/cultac-fabric.jar dist/cultac-sponge.jar dist/cultac-geyser.jar \
+                    dist/cultac-companion-fabric.jar dist/cultac-companion-sponge.jar \
                     dist/manifest.json dist/manifest.json.sig \
                     --target "$COMMIT" \
                     --title "build-$BUILD ($CHANNEL ${COMMIT:0:7})" \
