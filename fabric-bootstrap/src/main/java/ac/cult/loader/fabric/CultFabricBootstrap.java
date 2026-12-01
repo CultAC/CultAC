@@ -9,8 +9,11 @@ import ac.cult.reload.host.VanillaChannelHook;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -155,15 +158,42 @@ public final class CultFabricBootstrap implements DedicatedServerModInitializer 
         }
     }
 
+    /**
+     * The completion of a root's arguments. 26.4's command tree only takes the game's own suggestion types: a
+     * ServerOnlyCustomSuggestion sends the client to ask the server, which answers through {@link #suggest}.
+     */
+    @SuppressWarnings("unchecked")
+    private SuggestionProvider<CommandSourceStack> suggestions() {
+        if (!GAME_SUGGESTION_TYPES) return this::suggest;
+        try {
+            Class<?> type = Class.forName("net.minecraft.commands.suggestions.ServerOnlyCustomSuggestion");
+            Object custom =
+                    Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> {
+                        if (method.isDefault()) return InvocationHandler.invokeDefault(proxy, method, args);
+                        // generate(MinecraftServer, CommandContext, SuggestionsBuilder), the interface's one abstract
+                        // method.
+                        if (method.getName().equals("generate"))
+                            return suggest((CommandContext<CommandSourceStack>) args[1], (SuggestionsBuilder) args[2]);
+                        return switch (method.getName()) {
+                            case "hashCode" -> System.identityHashCode(proxy);
+                            case "equals" -> proxy == args[0];
+                            default -> "CultAC command suggestions";
+                        };
+                    });
+            return (SuggestionProvider<CommandSourceStack>)
+                    type.getMethod("toBrigadier").invoke(custom);
+        } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
     /** Registers the roots not registered yet; whether any was. */
     private synchronized boolean registerRoots(List<String> roots) {
         if (dispatcher == null) return false;
         boolean added = false;
         for (String root : roots) {
             if (registeredRoots.contains(root)) continue;
-            var arguments = Commands.argument("arguments", greedyString());
-            // 26.4's command tree only takes its own suggestion types; completion there is not wired yet.
-            if (!GAME_SUGGESTION_TYPES) arguments.suggests(this::suggest);
+            var arguments = Commands.argument("arguments", greedyString()).suggests(suggestions());
             dispatcher.register(Commands.literal(root)
                     .executes(context -> run(context, ""))
                     .then(arguments.executes(
