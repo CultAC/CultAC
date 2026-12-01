@@ -1063,7 +1063,7 @@ class ReachInteractionRangeTest {
         assertEquals(
                 List.of(),
                 trackedAfterAMove(
-                        () -> new Setup(ProtocolVersion.V26_3, ProtocolVersion.V26_2),
+                        () -> new Setup(ProtocolVersion.MODEL, ProtocolVersion.V26_2),
                         "minecraft:zombie",
                         (setup, id) -> setup.teleport(id, new Vec3(.5, 64, 10)),
                         steps,
@@ -1076,7 +1076,7 @@ class ReachInteractionRangeTest {
         assertEquals(
                 List.of(),
                 trackedAfterAMove(
-                        () -> new Setup(ProtocolVersion.V26_3),
+                        () -> new Setup(ProtocolVersion.MODEL),
                         "minecraft:item_frame",
                         (setup, id) -> setup.teleport(id, new Vec3(.5, 64, 10)),
                         new EntityDelta.Linear((short) 0, (short) 0, (short) 1024),
@@ -1089,7 +1089,7 @@ class ReachInteractionRangeTest {
         assertEquals(
                 List.of(),
                 trackedAfterAMove(
-                        () -> new Setup(ProtocolVersion.V26_3),
+                        () -> new Setup(ProtocolVersion.MODEL),
                         "minecraft:minecart",
                         (setup, id) -> setup.moveMinecart(id, new Vec3(.5, 64, 10)),
                         new EntityDelta.Linear((short) 0, (short) 0, (short) 1024),

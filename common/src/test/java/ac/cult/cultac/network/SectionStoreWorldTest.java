@@ -222,7 +222,7 @@ class SectionStoreWorldTest {
 
     /** A 26.3 connection with an attached player in a level of its own, so no section pool is shared. */
     private static final class Player {
-        final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.V26_3, true);
+        final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.MODEL, true);
         final boolean lent;
         final String level;
 

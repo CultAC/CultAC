@@ -20,7 +20,7 @@ public enum ProtocolVersion {
     V26_4(1073742174, "26.4");
 
     /** The version every observed wire is projected to; block, item and entity IDs are this version's. */
-    public static final ProtocolVersion MODEL = V26_3;
+    public static final ProtocolVersion MODEL = V26_4;
 
     private static final ProtocolVersion[] LOOKUP = values();
     private final int protocol;

@@ -84,7 +84,7 @@ class SpinAttackDamageReleaseTest {
     }
 
     private static JavaTickFixture fixture() throws Exception {
-        return new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11);
+        return new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11);
     }
 
     /** Charges a riptide 3 trident for eleven ticks on the dry floor, in rain. */

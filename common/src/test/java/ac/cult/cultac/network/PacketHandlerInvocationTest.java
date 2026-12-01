@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 
 class PacketHandlerInvocationTest {
     private final PacketHandlerScanner scanner =
-            new PacketHandlerScanner(TestProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3)));
+            new PacketHandlerScanner(TestProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL)));
 
     @Test
     @SuppressWarnings({"rawtypes", "unchecked"})

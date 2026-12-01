@@ -23,8 +23,13 @@ class BlockSimClientVersionOfTest {
 
     @Test
     void resolvesAsTheWalk() {
+        // Release numbers, then each version's own number and its neighbours: a pre-release's lies far above them.
+        var protocols = new java.util.TreeSet<Integer>();
+        for (int protocol = -2; protocol < 1200; protocol++) protocols.add(protocol);
+        for (var version : BlockSimClientVersion.values())
+            for (int offset = -1; offset <= 1; offset++) protocols.add(version.protocol() + offset);
         int resolved = 0;
-        for (int protocol = -2; protocol < 1200; protocol++) {
+        for (int protocol : protocols) {
             Object expected = walk(protocol);
             Object actual = resolve(protocol);
             if (expected instanceof BlockSimClientVersion) {

@@ -46,7 +46,7 @@ class JavaSprintRestartTest {
 
     @Test
     void aServerModifierDoesNotSurviveTheSilentRestart() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_4)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_4)) {
             Vec3 position = crouchOnSlabUnderWater(f);
             f.command(PlayerCommandAction.START_SPRINTING);
             f.input(CROUCH_SPRINT);
@@ -74,7 +74,7 @@ class JavaSprintRestartTest {
 
     @Test
     void theServersModifierSpeedIsNotTheRestartedTravel() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_4)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_4)) {
             Vec3 position = crouchOnSlabUnderWater(f);
             f.command(PlayerCommandAction.START_SPRINTING);
             f.input(CROUCH_SPRINT);

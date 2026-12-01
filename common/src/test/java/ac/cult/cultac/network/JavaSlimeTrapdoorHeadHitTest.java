@@ -75,7 +75,7 @@ class JavaSlimeTrapdoorHeadHitTest {
             value = ClientVersion.class,
             names = {"V_26_2", "V_26_3"})
     void aSlowLandingZeroesTheVerticalVelocityBeforeStepOn(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             start(f, (0.0 - 0.08) * (double) 0.98F);
 
             check(f, "T1", 269.47195455945223, 62.0, 149.36523198388656, true);
@@ -103,7 +103,7 @@ class JavaSlimeTrapdoorHeadHitTest {
      */
     @Test
     void aZeroYMoveOnTheTrapdoorLeavesTheGroundWithoutStepOn() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
             var registry = DataTables.defaults().registry();
             int trapdoor = registry.block("minecraft:iron_trapdoor").defaultState();
             int slab = registry.with(

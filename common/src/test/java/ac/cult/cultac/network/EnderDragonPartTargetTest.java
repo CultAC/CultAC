@@ -44,7 +44,7 @@ class EnderDragonPartTargetTest {
 
     @Test
     void attacksOnTheDragonsPartsAreKnownTargets() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var check = check(f);
             var reach = reach(f);
             spawn(f, DRAGON, "minecraft:ender_dragon", true);
@@ -58,7 +58,7 @@ class EnderDragonPartTargetTest {
     /** ClientLevel#onTrackingStart adds the parts only once the client has processed the dragon's spawn. */
     @Test
     void attacksOnThePartsOfAnUnansweredDragonSpawnAreCancelledLikeItsOwnId() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var check = check(f);
             var reach = reach(f);
             spawn(f, DRAGON, "minecraft:ender_dragon", false);
@@ -71,7 +71,7 @@ class EnderDragonPartTargetTest {
 
     @Test
     void idsBesideTheDragonsPartsStayUnknown() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var check = check(f);
             spawn(f, DRAGON, "minecraft:ender_dragon", true);
             spawn(f, ENDERMAN, "minecraft:enderman", true);

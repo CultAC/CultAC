@@ -39,7 +39,7 @@ class RiderUnseatInterpolationTest {
     @CsvSource({"V_1_21_11, 0", "V_1_21_11, 1", "V_1_21_11, 2", "V_26_3, 0", "V_26_3, 1", "V_26_3, 2"})
     void anUnseatedRiderTakesTheRemainingStepsOfItsPositionPacket(ClientVersion version, int ridingSteps)
             throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version);
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
                 var ignored = observeOnly()) {
             Vec3 position = new Vec3(0.5, FLOOR_Y + 40, 0.5);
             Vec3 server = new Vec3(3.5, FLOOR_Y, 3.5);

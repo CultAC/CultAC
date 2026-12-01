@@ -49,7 +49,7 @@ class JavaAttackSlowWaterCurrentTest {
             value = ClientVersion.class,
             names = {"V_1_21_2", "V_1_21_4", "V_1_21_11", "V_26_3"})
     void theAttackDampsOnlyTheVelocityBeforeTheCurrent(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             Vec3 position = standInCurrent(f);
             double velocity = 0;
             for (int tick = 0; tick < 2; tick++) {
@@ -76,7 +76,7 @@ class JavaAttackSlowWaterCurrentTest {
             value = ClientVersion.class,
             names = {"V_1_21_4", "V_26_3"})
     void aDampedCurrentIsNotTheMove(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             Vec3 position = standInCurrent(f);
             double velocity = 0;
             for (int tick = 0; tick < 2; tick++) {

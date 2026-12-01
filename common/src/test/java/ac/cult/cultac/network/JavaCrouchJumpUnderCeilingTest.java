@@ -231,7 +231,7 @@ class JavaCrouchJumpUnderCeilingTest {
      * {@code ceiling} blocks up, so Player#updatePlayerPose has crouched it, then holding jump.
      */
     private static JavaTickFixture sneakingUnder(int ceiling) throws Exception {
-        JavaTickFixture f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11);
+        JavaTickFixture f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11);
         for (int x = -3; x <= 3; x++) {
             for (int z = -3; z <= 3; z++) {
                 f.player.compensatedWorld.updateBlock(

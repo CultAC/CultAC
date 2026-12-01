@@ -43,7 +43,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void aMismatchedAcceptTeleportationReachesTheServerOnlyInObserveOnly(boolean observeOnly) throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3);
+        try (var setup = new Setup(ProtocolVersion.MODEL);
                 var ignored = RecordReceiveFixture.observeOnly(observeOnly)) {
             setup.fixture.registrar.register(routes -> routes.receive(
                     ServerboundPackets.ACCEPT_TELEPORTATION,
@@ -238,7 +238,7 @@ class JavaSetbackPacketOrderingTest {
      */
     @Test
     void movementAfterLocalPlayerTickDeathCannotChangeThePredictionAnchor() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             PacketEntitySelf self = setup.player.compensatedEntities.getSelf();
             self.isDead = true;
             self.setHealth(0);
@@ -264,7 +264,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @ValueSource(strings = {"Timer", "TickTimer", "DumbTimer"})
     void timerRejectedPositionNeverReachesPrediction(String timer) throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             if (timer.equals("DumbTimer")) {
                 var dumb = setup.player.checkManager.getListener(DumbTimer.class);
                 setField(DumbTimer.class, dumb, "balance", (double) System.nanoTime() + 1_000_000_000L);

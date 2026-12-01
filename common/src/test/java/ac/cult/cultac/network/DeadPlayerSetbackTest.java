@@ -108,7 +108,7 @@ class DeadPlayerSetbackTest {
      */
     @Test
     void theRotationSentOnTheRemovalTickPredictsNoTravel() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
             f.player.nettyScheduler.removeScheduler();
             Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
             Vec3 position = new Vec3(.5, JavaTickFixture.FLOOR_Y + 40, .5);
@@ -484,7 +484,7 @@ class DeadPlayerSetbackTest {
     }
 
     private static JavaTickFixture groundedPlayer(ClientVersion version, Vec3 velocity) throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V26_3, version);
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
         f.player.nettyScheduler.removeScheduler();
         Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
         f.place(STANDING, velocity);

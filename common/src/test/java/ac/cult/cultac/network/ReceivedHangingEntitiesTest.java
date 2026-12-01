@@ -30,7 +30,7 @@ class ReceivedHangingEntitiesTest {
     @Test
     void compensatedFramesAndPaintingsUseReceivedDimensionsAndUniqueFrameOutput() throws Exception {
         OfflineCultTestBootstrap.installConfig();
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var type = ac.cult.blocksim.entity.EntityTypes.defaults()
                     .byKey("minecraft:item_frame")
@@ -40,7 +40,7 @@ class ReceivedHangingEntitiesTest {
             var frame = (PacketEntityHanging) player.compensatedEntities.getEntity(42);
             assertEquals(new Box(1.125, 64.125, 1.9375, 1.875, 64.875, 2), frame.actionBounds());
             var codec = new CodecFixture(ProtocolRuntime.create(
-                    ProtocolData.load(ProtocolVersion.V26_3), OfflineCultTestBootstrap.catalog()));
+                    ProtocolData.load(ProtocolVersion.MODEL), OfflineCultTestBootstrap.catalog()));
             codec.phase(ConnectionPhase.PLAY);
             var metadata = Unpooled.buffer();
             try {
@@ -126,7 +126,7 @@ class ReceivedHangingEntitiesTest {
     }
 
     private static EntityMetadata decodedMetadata(CodecFixture codec, io.netty.buffer.ByteBuf input) {
-        int id = ProtocolData.load(ProtocolVersion.V26_3)
+        int id = ProtocolData.load(ProtocolVersion.MODEL)
                 .packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND)
                 .id("minecraft:set_entity_data");
         return (EntityMetadata) codec.read(PacketDirection.CLIENTBOUND, id, input);

@@ -101,7 +101,7 @@ class JavaTamedPushTeamTest {
     private static JavaTickFixture fixture(boolean legacy) throws Exception {
         var f = legacy
                 ? new JavaTickFixture(ProtocolVersion.V1_21_4, ClientVersion.V_1_21_4)
-                : new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3);
+                : new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3);
         f.place(START, Vec3.ZERO);
         f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
         assertTrue(exact(f.tick(START, false)));

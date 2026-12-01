@@ -46,7 +46,7 @@ class UnknownClientLightTest {
     }
 
     private static RecordReceiveFixture fixture(String held, String clicked) {
-        var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL);
         var player = fixture.player;
         player.x = .5;
         player.y = 64;
