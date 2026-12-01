@@ -112,6 +112,7 @@ public final class CultACBukkitLoaderPlugin implements PlatformLoader {
             new TickEndEvent(),
             new ChannelManager(),
             new GeyserBedrockBridgeInit(),
+            new PaperCompanionBridge(),
             (StartableInitable) ProxyAlertMessenger::new,
             new BukkitEventManager(),
             new BukkitLuckPermsInitable(),

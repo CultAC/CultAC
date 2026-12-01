@@ -13,6 +13,7 @@ import java.util.Base64;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.jetbrains.annotations.Nullable;
@@ -35,8 +36,17 @@ public final class UpstreamInspection {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Map<String, Long> SEEN = new LinkedHashMap<>();
     private static volatile boolean warnedTooLong;
+    private static volatile @Nullable Consumer<CultConnection> inspected;
 
     private UpstreamInspection() {}
+
+    /**
+     * Calls {@code listener} for each connection left to a Geyser extension, on that connection's thread while its
+     * handshake is read; null stops the calls.
+     */
+    public static void onInspected(@Nullable Consumer<CultConnection> listener) {
+        inspected = listener;
+    }
 
     /**
      * The handshake frame to process in place of {@code frame} (packet ID then payload, as CultAC's decoder reads
@@ -49,23 +59,44 @@ public final class UpstreamInspection {
         byte[] key = secret();
         if (CultAPI.INSTANCE.getPlatform() == Platform.GEYSER) {
             if (key == null || connection.bedrockBridge() == null || handshake.intent < 2) return frame;
-            String marked = handshake.host + MARKER + token(key, handshake, handshake.host, System.currentTimeMillis());
-            if (marked.length() > MAX_HOST) {
-                if (!warnedTooLong)
-                    LogUtil.warn("Not marking Bedrock sessions as inspected: the server address is too long");
-                warnedTooLong = true;
-                return frame;
-            }
-            return handshake.rewrite(frame, marked);
+            return mark(frame, handshake, key);
         }
+        return unmark(connection, frame, handshake, key);
+    }
+
+    /** The extension's side: the handshake with its server address marked. */
+    static ByteBuf mark(ByteBuf frame, Handshake handshake, byte[] key) {
+        String marked = handshake.host + MARKER + token(key, handshake, handshake.host, System.currentTimeMillis());
+        if (marked.length() > MAX_HOST) {
+            if (!warnedTooLong)
+                LogUtil.warn("Not marking Bedrock sessions as inspected: the server address is too long");
+            warnedTooLong = true;
+            return frame;
+        }
+        return handshake.rewrite(frame, marked);
+    }
+
+    /** The receiving side: the handshake with any mark stripped, the connection left to the extension when valid. */
+    static ByteBuf unmark(CultConnection connection, ByteBuf frame, Handshake handshake, byte @Nullable [] key) {
         int marker = handshake.host.indexOf(MARKER);
         if (marker < 0) return frame;
         String host = handshake.host.substring(0, marker);
         String token = handshake.host.substring(marker + MARKER.length());
         if (key != null && valid(key, handshake, host, token)) {
-            connection.exclude();
+            connection.excludeInspectedUpstream();
             LogUtil.info("Leaving " + connection.channel().remoteAddress()
                     + " to the CultAC Geyser extension that inspects its Bedrock session");
+            Consumer<CultConnection> listener = inspected;
+            if (listener != null) {
+                try {
+                    listener.accept(connection);
+                } catch (RuntimeException failure) {
+                    LogUtil.error(
+                            "Could not serve the companion bridge to "
+                                    + connection.channel().remoteAddress(),
+                            failure);
+                }
+            }
         } else {
             LogUtil.warn("Inspecting " + connection.channel().remoteAddress()
                     + ", whose handshake claims an inspected Bedrock session without a valid mark");
@@ -74,7 +105,7 @@ public final class UpstreamInspection {
     }
 
     /** The explicitly configured network secret; a derived one never marks or accepts a session. */
-    private static byte @Nullable [] secret() {
+    static byte @Nullable [] secret() {
         String environment = System.getenv("CULTAC_NETWORK_SECRET");
         String configured = environment != null && !environment.isBlank()
                 ? environment
@@ -142,7 +173,7 @@ public final class UpstreamInspection {
     }
 
     /** The handshake's fields, read without moving the frame's indices. */
-    private record Handshake(int protocol, String host, int port, int intent, int end) {
+    record Handshake(int protocol, String host, int port, int intent, int end) {
         static @Nullable Handshake read(ByteBuf frame) {
             try {
                 int index = frame.readerIndex();

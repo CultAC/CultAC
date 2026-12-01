@@ -46,6 +46,9 @@ opens one bridge session per Bedrock player each time the server puts that playe
   companion's config to the same long random value. The extension has no forwarding secret to fall back on.
 - With the CultAC Velocity plugin between the extension and this server, the proxy owns the bridge for the players it
   inspects. Bridging from an extension through such a proxy, for the sessions it leaves to the extension, is untested.
+- A server that runs the CultAC plugin or mod itself needs no companion: with the same `network.secret` and
+  `bridge.secret` as the extension, it serves the bridge for the sessions the extension marks as inspected (see the
+  [root README](../README.md)), with the server actions listed here but without the Grim API events for those players.
 - The Grim API and its flag and command events cover the Bedrock players the extension inspects. `/cult` on the
   backend, Lunar Client mods and the cloud upload's server facts are served to the Velocity plugin only.
 

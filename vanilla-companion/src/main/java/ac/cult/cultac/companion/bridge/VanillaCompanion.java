@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.WeakHashMap;
+import java.util.function.Predicate;
 import java.util.logging.Logger;
 import net.minecraft.network.Connection;
 import net.minecraft.server.MinecraftServer;
@@ -49,7 +50,8 @@ public final class VanillaCompanion {
     private final BridgeService service;
     private final VanillaPlatform platform;
     private final VanillaActions actions;
-    /** Connections the handler was placed on, or is about to be. Main thread only. */
+    private final Predicate<Channel> serves;
+    /** Connections the handler was placed on or is about to be; those not served map to null. Main thread only. */
     private final Map<Connection, VanillaBridgeHandler> handlers = new WeakHashMap<>();
     /** Each READY session's last reported level. Main thread only. */
     private final Map<UUID, UUID> levels = new java.util.HashMap<>();
@@ -57,9 +59,11 @@ public final class VanillaCompanion {
     private volatile boolean stopped;
     private int ticks;
 
-    private VanillaCompanion(MinecraftServer server, Logger logger, byte[] secret, boolean debug) {
+    private VanillaCompanion(
+            MinecraftServer server, Logger logger, byte[] secret, boolean debug, Predicate<Channel> serves) {
         this.server = server;
         this.logger = logger;
+        this.serves = serves;
         this.platform = new VanillaPlatform(server);
         this.service = new BridgeService(secret, platform, logger, debug);
         this.actions = new VanillaActions(server, platform, service);
@@ -94,10 +98,21 @@ public final class VanillaCompanion {
             logger.warning("The secret in " + file + " is shorter than " + MIN_SECRET_BYTES
                     + " bytes; use a long random value");
         var companion =
-                new VanillaCompanion(server, logger, key, Boolean.parseBoolean(config.getProperty("debug", "false")));
+                serve(server, key, logger, Boolean.parseBoolean(config.getProperty("debug", "false")), channel -> true);
+        logger.info("Bridge enabled; waiting for the CultAC proxy or Geyser extension");
+        return companion;
+    }
+
+    /**
+     * Starts the bridge for the connections {@code serves} accepts, asked once per connection when it has passed
+     * login; call on the server thread once the server has started. The CultAC mod serves it this way to a CultAC
+     * Geyser extension in front of the server.
+     */
+    public static VanillaCompanion serve(
+            MinecraftServer server, byte[] key, Logger logger, boolean debug, Predicate<Channel> serves) {
+        var companion = new VanillaCompanion(server, logger, key, debug, serves);
         // The server never removes a tickable; a stopped companion's stays inert.
         server.addTickable(companion::tick);
-        logger.info("Bridge enabled; waiting for the CultAC proxy or Geyser extension");
         return companion;
     }
 
@@ -129,7 +144,7 @@ public final class VanillaCompanion {
         if (stopped) return;
         injectNew();
         for (VanillaBridgeHandler handler : handlers.values()) {
-            if (handler.attachedOnce || handler.playerId() == null) continue;
+            if (handler == null || handler.attachedOnce || handler.playerId() == null) continue;
             handler.attachedOnce = true;
             channel(handler.connection()).eventLoop().execute(handler::attached);
         }
@@ -155,6 +170,10 @@ public final class VanillaCompanion {
                         && !(packets instanceof ServerGamePacketListenerImpl)) continue;
                 Channel channel = channel(connection);
                 if (channel == null || !channel.isOpen()) continue;
+                if (!serves.test(channel)) {
+                    handlers.put(connection, null);
+                    continue;
+                }
                 var handler = new VanillaBridgeHandler(service, server, connection, channel);
                 handlers.put(connection, handler);
                 channel.eventLoop().execute(handler::install);

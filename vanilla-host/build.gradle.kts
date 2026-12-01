@@ -30,6 +30,7 @@ dependencies {
     compileOnly(vanillaServerClasspath(providers.gradleProperty("vanillaHostVersion").get()))
     api(project(":common"))
     api(project(":protocol-netty"))
+    implementation(project(":vanilla-companion"))
     compileOnly(project(":reload-host"))
     compileOnly("net.kyori:adventure-text-serializer-gson:4.23.0")
     compileOnly("net.kyori:adventure-text-serializer-legacy:4.23.0")

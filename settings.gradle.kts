@@ -75,6 +75,6 @@ include("geyser-bootstrap", "geyser-platform")
 include("protocol", "protocol-netty")
 include("protocol-codec")
 include("bridge-protocol", "proxy-bridge", "companion-core", "vanilla-companion", "fabric-companion", "sponge-companion")
-include("paper-companion")
+include("paper-bridge", "paper-companion")
 
 if (file("workspace.gradle.kts").exists()) apply(from = "workspace.gradle.kts")

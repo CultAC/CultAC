@@ -1,0 +1,41 @@
+package ac.cult.cultac.platform.bukkit;
+
+import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.companion.bridge.PaperBridge;
+import ac.cult.cultac.manager.init.start.StartableInitable;
+import ac.cult.cultac.manager.init.stop.StoppableInitable;
+import ac.cult.cultac.network.UpstreamInspection;
+import ac.cult.cultac.network.CompanionBridgeSettings;
+
+/**
+ * The companion bridge for a CultAC Geyser extension in front of this server: the Bedrock sessions it inspects, and
+ * which this server leaves to it, get the server actions the companion plugin would give them. Only connections whose
+ * handshake carried the extension's valid mark are served.
+ */
+final class PaperCompanionBridge implements StartableInitable, StoppableInitable {
+    private volatile PaperBridge bridge;
+
+    @Override
+    public void start() {
+        byte[] key = CompanionBridgeSettings.backendKey();
+        if (key == null) return;
+        var loader = CultACBukkitLoaderPlugin.LOADER;
+        var started = PaperBridge.start(loader, key, loader.getLogger(), false, false);
+        if (started == null) return;
+        bridge = started;
+        UpstreamInspection.onInspected(connection -> started.attach(connection.channel()));
+        // Connections marked before the bridge started.
+        for (var connection : CultAPI.INSTANCE.getNetworkManager().connections()) {
+            if (connection.inspectedUpstream()) started.attach(connection.channel());
+        }
+        CompanionBridgeSettings.logEnabled();
+    }
+
+    @Override
+    public void stop() {
+        UpstreamInspection.onInspected(null);
+        var running = bridge;
+        bridge = null;
+        if (running != null) running.stop();
+    }
+}

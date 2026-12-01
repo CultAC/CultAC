@@ -70,6 +70,7 @@ public abstract class VanillaLoader implements PlatformLoader {
         var list = new ArrayList<Initable>();
         list.add(new VanillaTickEnd());
         list.add(new VanillaGeyserBridgeInit());
+        list.add(new VanillaCompanionBridge());
         list.add((StartableInitable) () -> NetworkModule.platform(new VanillaNetwork(senders)));
         list.add((StartableInitable) this::registerCheckPermissions);
         return list;

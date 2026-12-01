@@ -223,10 +223,13 @@ max-ping-out-of-flying: 1000
 # Defina -1 para desativar a verificação periódica. Use um valor positivo para atualizar a cada X ticks.
 update-permission-ticks: -1
 
-# Velocity only: shared secret for the bridge to the CultAC companion on backend servers.
-# Leave empty to use Velocity's modern-forwarding secret; the companion must use the same value.
+# Shared secret for the CultAC bridge: on Velocity and in the Geyser extension, to the CultAC companion on backend
+# servers; on a server or mod, to a CultAC Geyser extension in front of it, which then gets the companion's server
+# actions for the Bedrock players it inspects (needs the same network.secret on both too).
+# On Velocity, leave empty to use Velocity's modern-forwarding secret; everywhere else it must be set.
+# The other end must use the same value.
 # Use a long random value (at least 32 characters): a short one can be guessed offline.
-# Set enabled to false to open no bridge and send backend servers nothing on its channel; a change needs a proxy restart.
+# Set enabled to false to open no bridge and send backend servers nothing on its channel; a change needs a restart.
 bridge:
   enabled: true
   secret: ""

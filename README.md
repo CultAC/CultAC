@@ -38,6 +38,9 @@ Bedrock notes
   connections of the Bedrock sessions it inspects and the server leaves them to it instead of inspecting Geyser's Java
   projection a second time. Keep the secret as private as a proxy forwarding secret: a valid mark leaves a connection
   uninspected by the server. Without a secret on both sides, every connection is inspected where it arrives.
+* That server or mod then also acts as the extension's companion for those sessions: set the same `bridge.secret` in
+  both CultAC configs and leave the companion out (it refuses to start next to CultAC). It serves only connections
+  that carried a valid mark, and starts when the server starts; a change of either secret needs a restart.
 
 ## Pull Requests
 

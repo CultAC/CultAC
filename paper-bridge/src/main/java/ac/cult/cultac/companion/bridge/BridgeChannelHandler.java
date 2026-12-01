@@ -63,7 +63,7 @@ final class BridgeChannelHandler extends ChannelInboundHandlerAdapter {
         }
     }
 
-    private final BridgeService service;
+    final BridgeService service;
     private final ConnectionEndpoint endpoint;
 
     BridgeChannelHandler(BridgeService service, Connection connection) {
