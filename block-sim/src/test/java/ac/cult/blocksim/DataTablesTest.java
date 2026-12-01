@@ -18,6 +18,17 @@ import java.util.zip.GZIPInputStream;
 import org.junit.jupiter.api.Test;
 
 class DataTablesTest {
+    @Test void everyGeneratedBlockHandleNamesItsOwnBlock() throws Exception {
+        int handles = 0;
+        for (var field : ac.cult.blocksim.data.BlockIds.class.getFields()) {
+            if (field.getType() != ac.cult.blocksim.data.BlockDefinition.class) continue;
+            var block = (ac.cult.blocksim.data.BlockDefinition) field.get(null);
+            assertEquals("minecraft:" + field.getName().toLowerCase(java.util.Locale.ROOT), block.key());
+            handles++;
+        }
+        assertTrue(handles > 60);
+    }
+
     @Test void everyWireStateAndPropertyTransitionMatchesVanillaReport() throws Exception {
         var data = DataTables.load(DataTables.VERSION);
         try (var reportStream = getClass().getResourceAsStream("/block-sim/" + DataTables.VERSION + "/blocks.json.gz")) {
