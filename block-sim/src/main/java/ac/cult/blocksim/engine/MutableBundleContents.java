@@ -15,12 +15,13 @@ public final class MutableBundleContents {
     private Fraction weight = Fraction.ZERO;
     private int selectedItem = -1;
 
-    public MutableBundleContents(BundleContents contents, ItemRegistry registry) {
+    /** {@code version} is the client whose ItemStackTemplate#create turns the stored templates into stacks. */
+    public MutableBundleContents(BundleContents contents, ItemRegistry registry, BlockSimClientVersion version) {
         this.registry = Objects.requireNonNull(registry);
         var initial = contents.weight(registry);
         if (initial.valid()) {
             var templates = new ItemTemplates(registry);
-            contents.items().forEach(item -> items.add(templates.create(item)));
+            contents.items().forEach(item -> items.add(templates.create(item, version)));
             weight = initial.value();
             selectedItem = contents.selectedItem();
         }

@@ -4,6 +4,7 @@ import ac.cult.blocksim.engine.MutableBundleContents;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 
@@ -83,7 +84,7 @@ public final class ClientBundleDrops {
         if (contents == null || contents.items().isEmpty()) return;
         // BundleItem#removeOneItemFromBundle: the selected stack, or the first.
         SimItemStack after = bundle.copy();
-        var mutable = new MutableBundleContents(contents, ItemUtil.modelItems());
+        var mutable = new MutableBundleContents(contents, ItemUtil.modelItems(), ClientBlockActions.rules(player));
         if (mutable.removeOne() == null) return;
         after.bundleContents(mutable.toImmutable());
         var storage = player.getInventory().inventory;

@@ -49,7 +49,7 @@ final class ContainerEntityComponents {
             var item = bySlot.get(i);
             result.add(item == null ? templates.decode(new JsonPrimitive("minecraft:air"))
                 : templates.create(ItemTemplate.fromNbt(nbtBySlot.get(i),
-                    ComponentLayout.child(input.components, "minecraft:container", Integer.toString(i)))));
+                    ComponentLayout.child(input.components, "minecraft:container", Integer.toString(i))), input.version));
         }
         return result;
     }

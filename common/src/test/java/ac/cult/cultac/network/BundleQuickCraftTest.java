@@ -3,6 +3,7 @@ package ac.cult.cultac.network;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.MutableBundleContents;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -76,7 +77,8 @@ class BundleQuickCraftTest {
 
     private static SimItemStack bundle(SimItemStack... items) {
         var bundle = ItemUtil.modelItems().stack("minecraft:bundle", 1);
-        var contents = new MutableBundleContents(bundle.components().bundle(), ItemUtil.modelItems());
+        var contents = new MutableBundleContents(
+                bundle.components().bundle(), ItemUtil.modelItems(), BlockSimClientVersion.MODEL);
         for (var item : items) contents.tryInsert(item.copy());
         bundle.bundleContents(contents.toImmutable());
         return bundle;
