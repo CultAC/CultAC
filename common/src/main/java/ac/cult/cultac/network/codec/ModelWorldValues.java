@@ -65,7 +65,7 @@ final class ModelWorldValues {
     }
 
     /**
-     * A pinned 26.3 chunk, its sections decoded in the dimension of the attached player when {@code state} lends the
+     * A model wire chunk, its sections decoded in the dimension of the attached player when {@code state} lends the
      * frame and that dimension is resolved, see {@link #chunk(ByteBuf, RegistryNames, ClientboundDimensionData)}.
      */
     static WorldPackets.Chunk chunk(ByteBuf input, RegistryNames names, CodecState state) {
@@ -77,7 +77,7 @@ final class ModelWorldValues {
     }
 
     /**
-     * A pinned 26.3 chunk; without a {@code dimension} the sections stay bytes. With one, once the rest of the packet
+     * A model wire chunk; without a {@code dimension} the sections stay bytes. With one, once the rest of the packet
      * has read and nothing trails it, the sections decode as the world reader decodes them in that dimension; a column
      * that does not decode keeps its bytes, which the reader then decodes.
      */
