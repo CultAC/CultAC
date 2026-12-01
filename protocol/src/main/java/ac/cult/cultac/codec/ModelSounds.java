@@ -59,7 +59,9 @@ final class ModelSounds {
         if (sound == null && !optional()) return Holder.of(id(registries, "sound_event", fallback));
         // The silent event is registered through 26.3 only; an inline event of its name is sent as it is.
         boolean silent = sound == null
-                || optional(version) && sound instanceof StringTag name && Key.namespaced(name.getValue()).equals(EMPTY);
+                || optional(version)
+                        && sound instanceof StringTag name
+                        && Key.namespaced(name.getValue()).equals(EMPTY);
         if (!silent) return ComponentSimpleWrites.sound(sound, registries);
         return optional(version) ? null : Holder.of(id(registries, "sound_event", EMPTY));
     }
