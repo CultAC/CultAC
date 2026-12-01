@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 import lombok.AccessLevel;
 import lombok.Getter;
 
@@ -31,6 +32,16 @@ public class PluginChannelManager extends CultProcessor implements CheckListener
     static final int MAX_PAYLOAD_CHANNELS = 96;
     /** Declared channels kept; Velocity accepts up to 1024 from one client, and declaring many is legitimate. */
     static final int MAX_REGISTERED_CHANNELS = 1024;
+    /** Longest declared channel name kept, so declared names hold at most a bounded amount of memory. */
+    static final int MAX_REGISTERED_CHANNEL_LENGTH = 256;
+    /** Largest payload accepted on an ordinary channel before ExploitC flags it. */
+    static final int MAX_PAYLOAD_BYTES = 8192;
+    /** Vanilla's {@code ServerboundCustomPayloadPacket} payload bound, which a channel list is judged by. */
+    static final int MAX_CHANNEL_LIST_BYTES = 32767;
+
+    private static final int MAX_VERBOSE_CHANNEL_LENGTH = 64;
+    /** A namespaced identifier in the characters vanilla allows. */
+    private static final Pattern IDENTIFIER = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
 
     public PluginChannelManager(CultPlayer cultPlayer) {
         super(cultPlayer);
@@ -76,10 +87,11 @@ public class PluginChannelManager extends CultProcessor implements CheckListener
             }
         }
 
-        final int length = payload.length;
-        // check if the data sent is too large
-        if (length > 8192) {
-            player.checkManager.getListener(ExploitC.class).flag("Plugin message data too large: " + length);
+        boolean channelList = isRegister(channelName) || isUnregister(channelName);
+        if (payload.length > (channelList ? MAX_CHANNEL_LIST_BYTES : MAX_PAYLOAD_BYTES)) {
+            player.checkManager
+                    .getListener(ExploitC.class)
+                    .flag(() -> oversizedVerbose(channelName, payload, channelList));
             event.setCancelled(true);
             player.onPacketCancel();
             return;
@@ -92,6 +104,7 @@ public class PluginChannelManager extends CultProcessor implements CheckListener
                 }
                 handleChannelRegistered(channel);
             }
+            withholdLargeChannelList(payload, event);
             return;
         }
         if (isUnregister(channelName)) {
@@ -99,9 +112,10 @@ public class PluginChannelManager extends CultProcessor implements CheckListener
                 if (play) player.interpolationOptIn.channelChanged(channel, false);
                 handleChannelUnregistered(channel);
             }
+            withholdLargeChannelList(payload, event);
             return;
         }
-        if (!isBrand(channelName) && !handlePayloadChannel(channelName)) {
+        if (!isBrand(channelName) && !handlePayloadChannel(channelName, payload.length)) {
             return;
         }
         // handle the brand
@@ -115,9 +129,22 @@ public class PluginChannelManager extends CultProcessor implements CheckListener
         }
     }
 
+    /**
+     * A channel list over the ordinary payload cap is recorded here but not forwarded: a backend limits how many channels
+     * one client may register and disconnects past that limit, and lists of this size can exceed it.
+     */
+    private void withholdLargeChannelList(byte[] payload, PacketReceiveEvent event) {
+        if (event == null || payload.length <= MAX_PAYLOAD_BYTES) return;
+        event.setCancelled(true);
+        player.onPacketCancel();
+    }
+
     /** A channel the client declared it listens on. */
     public void handleChannelRegistered(String channel) {
-        if (channel == null || channel.isBlank() || registeredChannels.size() >= MAX_REGISTERED_CHANNELS) {
+        if (channel == null
+                || channel.isBlank()
+                || channel.length() > MAX_REGISTERED_CHANNEL_LENGTH
+                || registeredChannels.size() >= MAX_REGISTERED_CHANNELS) {
             return;
         }
         if (registeredChannels.add(channel)) updateChannelType(channel, 1);
@@ -156,13 +183,16 @@ public class PluginChannelManager extends CultProcessor implements CheckListener
     }
 
     /** Records a channel the client sent a payload on; false when ExploitC flagged it instead. */
-    private boolean handlePayloadChannel(String channel) {
+    private boolean handlePayloadChannel(String channel, int length) {
         if (channel.isBlank() || payloadChannels.contains(channel)) {
             return true;
         }
         int total = payloadChannels.size() + 1;
         if (total > MAX_PAYLOAD_CHANNELS) {
-            player.checkManager.getListener(ExploitC.class).flag("Too many plugin channels used: " + total);
+            player.checkManager
+                    .getListener(ExploitC.class)
+                    .flag(() -> "Too many plugin channels used: " + total + ", " + verboseChannel(channel) + ", "
+                            + length + " bytes");
             return false;
         }
         payloadChannels.add(channel);
@@ -195,6 +225,37 @@ public class PluginChannelManager extends CultProcessor implements CheckListener
             if (!channel.isBlank()) channels.add(channel);
         }
         return channels;
+    }
+
+    static String oversizedVerbose(String channel, byte[] payload, boolean channelList) {
+        StringBuilder verbose = new StringBuilder("Plugin message data too large: ")
+                .append(payload.length)
+                .append(" bytes");
+        if (channelList) verbose.append(", ").append(channelCount(payload)).append(" channels");
+        return verbose.append(", ").append(channelList ? channel : verboseChannel(channel)).toString();
+    }
+
+    /** The channel as a verbose shows it: a well-formed identifier, cut to a bounded length. */
+    private static String verboseChannel(String channel) {
+        if (!IDENTIFIER.matcher(channel).matches()) return "malformed channel";
+        return channel.length() <= MAX_VERBOSE_CHANNEL_LENGTH
+                ? channel
+                : channel.substring(0, MAX_VERBOSE_CHANNEL_LENGTH) + "...";
+    }
+
+    /** The non-empty NUL-separated entries of a register or unregister payload. */
+    static int channelCount(byte[] payload) {
+        int count = 0;
+        boolean inEntry = false;
+        for (byte b : payload) {
+            if (b == 0) {
+                inEntry = false;
+            } else if (!inEntry) {
+                inEntry = true;
+                count++;
+            }
+        }
+        return count;
     }
 
     private void updateBrand(String brand) {
