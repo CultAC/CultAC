@@ -35,7 +35,7 @@ class BridgeRoutesTest {
     @Test
     void bridgeHooksRegisterOnTheProxyRuntime() {
         var dispatcher = new PacketDispatcher(ProtocolRuntime.create(
-                ProtocolData.load(ProtocolVersion.V26_3), ClientPacketCodecs.connectionCatalog(), 32767));
+                ProtocolData.load(ProtocolVersion.MODEL), ClientPacketCodecs.connectionCatalog(), 32767));
         var service = new BridgeService(
                 mock(ProxyServer.class),
                 new Object(),
@@ -57,7 +57,7 @@ class BridgeRoutesTest {
     @Test
     void disabledBridgeOnlyStripsClientPayloads() {
         var dispatcher = new PacketDispatcher(ProtocolRuntime.create(
-                ProtocolData.load(ProtocolVersion.V26_3), ClientPacketCodecs.connectionCatalog(), 32767));
+                ProtocolData.load(ProtocolVersion.MODEL), ClientPacketCodecs.connectionCatalog(), 32767));
         var service = new BridgeService(
                 mock(ProxyServer.class),
                 new Object(),
@@ -80,7 +80,7 @@ class BridgeRoutesTest {
     @Test
     void switchedOffBridgeStillStripsClientPayloads() {
         var dispatcher = new PacketDispatcher(ProtocolRuntime.create(
-                ProtocolData.load(ProtocolVersion.V26_3), ClientPacketCodecs.connectionCatalog(), 32767));
+                ProtocolData.load(ProtocolVersion.MODEL), ClientPacketCodecs.connectionCatalog(), 32767));
         var service = new BridgeService(
                 mock(ProxyServer.class),
                 new Object(),
@@ -112,7 +112,7 @@ class BridgeRoutesTest {
     @Test
     void sessionRoutesRunForConnectionsWithoutAPlayer() {
         var dispatcher = new PacketDispatcher(ProtocolRuntime.create(
-                ProtocolData.load(ProtocolVersion.V26_3), ClientPacketCodecs.connectionCatalog(), 32767));
+                ProtocolData.load(ProtocolVersion.MODEL), ClientPacketCodecs.connectionCatalog(), 32767));
         var service = new BridgeService(
                 mock(ProxyServer.class),
                 new Object(),
@@ -148,7 +148,7 @@ class BridgeRoutesTest {
 
     private static void assertStripHolds(CultPlayer player) {
         var dispatcher = new PacketDispatcher(ProtocolRuntime.create(
-                ProtocolData.load(ProtocolVersion.V26_3), ClientPacketCodecs.connectionCatalog(), 32767));
+                ProtocolData.load(ProtocolVersion.MODEL), ClientPacketCodecs.connectionCatalog(), 32767));
         var service = new BridgeService(
                 mock(ProxyServer.class),
                 new Object(),

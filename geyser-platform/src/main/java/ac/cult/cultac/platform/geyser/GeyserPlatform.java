@@ -83,7 +83,7 @@ final class GeyserPlatform implements PlatformLoader {
         });
         // Vanilla's command packet uses FriendlyByteBuf.readUtf() (32767 characters).
         var runtime = ProtocolRuntime.create(
-                ProtocolData.load(ProtocolVersion.V26_3), ClientPacketCodecs.connectionCatalog(), 32767);
+                ProtocolData.load(ProtocolVersion.MODEL), ClientPacketCodecs.connectionCatalog(), 32767);
         manager.configureTransport(runtime, () -> accepting = true, () -> {}, this::detachAll);
         var bridge = new GeyserBridge(runtime, plugin.getLogger());
         companions = bridge;
