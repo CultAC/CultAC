@@ -1,5 +1,6 @@
 package ac.cult.cultac.utils.math;
 
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import lombok.Getter;
 
@@ -15,6 +16,11 @@ public class TrigHandler {
 
     public void toggleShitMath() {
         isVanillaMath = !isVanillaMath;
+    }
+
+    /** Whether this client's Mth rounds its table index, as a Java client's does from 26.4. */
+    public boolean roundsMth() {
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4);
     }
 
     public float sin(float f) {

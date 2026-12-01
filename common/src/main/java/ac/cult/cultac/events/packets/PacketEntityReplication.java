@@ -960,7 +960,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 accepted.setTeleport(true);
                 // Before 26.3 the PosRot echo of this exact position is the matched response.
                 accepted.setMatchedTeleportPosition(true);
-                accepted.setTeleportData(new TeleportData(
+                TeleportData data = new TeleportData(
                         position,
                         packetFlags,
                         change.deltaMovement(),
@@ -969,7 +969,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                         sourceYaw,
                         sourcePitch,
                         yaw,
-                        pitch));
+                        pitch);
+                data.setRoundedMth(player.trigHandler.roundsMth());
+                accepted.setTeleportData(data);
                 CheckManagerListener.applyTeleportResponse(player, accepted, yaw, pitch);
             };
             player.latencyUtils.addRealTimeTask(proofTransaction, apply);
@@ -1847,8 +1849,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             RelativeFlag flags) {
         Vec3 transformed = currentDelta;
         if (flags.isSet(RelativeFlag.ROTATE_DELTA.getMask())) {
-            transformed = transformed.xRot((float) Math.toRadians(sourcePitch - finalPitch));
-            transformed = transformed.yRot((float) Math.toRadians(sourceYaw - finalYaw));
+            // Vec3#xRot and #yRot read Mth, whose table rounds its index for a Java client from 26.4.
+            boolean roundedMth = player.trigHandler.roundsMth();
+            transformed = transformed.xRot((float) Math.toRadians(sourcePitch - finalPitch), roundedMth);
+            transformed = transformed.yRot((float) Math.toRadians(sourceYaw - finalYaw), roundedMth);
         }
 
         return new Vec3(

@@ -28,26 +28,27 @@ public final class EntityTypes {
         }
         /** EntityAttachments#getClamped(PASSENGER), after EntityDimensions#scale. */
         public Vec3 passengerAttachment(int index, float scale, float yaw) {
-            return passengerAttachment(index, 1.0F, scale, yaw);
+            return passengerAttachment(index, 1.0F, scale, yaw, false);
         }
         /**
          * EntityAttachments#getClamped(PASSENGER) after the getDefaultDimensions scale ({@code dimensionScale}, e.g.
          * Phantom's size) and then LivingEntity#getDimensions' getScale.
          */
-        public Vec3 passengerAttachment(int index, float dimensionScale, float scale, float yaw) {
+        public Vec3 passengerAttachment(int index, float dimensionScale, float scale, float yaw, boolean roundedMth) {
             if (passengers.isEmpty()) throw new IllegalStateException("No passenger attachment for " + key);
             Vec3 point = passengers.get(Math.clamp(index, 0, passengers.size() - 1));
             if (!fixed && dimensionScale != 1.0F) point = point.scale(dimensionScale);
-            return attachment(point, scale, yaw);
+            return attachment(point, scale, yaw, roundedMth);
         }
         /** EntityAttachments#get(VEHICLE, 0), after EntityDimensions#scale. */
-        public Vec3 vehicleAttachment(float scale, float yaw) {
+        public Vec3 vehicleAttachment(float scale, float yaw, boolean roundedMth) {
             if (vehicle.isEmpty()) throw new IllegalStateException("No vehicle attachment for " + key);
-            return attachment(vehicle.get(0), scale, yaw);
+            return attachment(vehicle.get(0), scale, yaw, roundedMth);
         }
-        private Vec3 attachment(Vec3 point, float scale, float yaw) {
+        /** {@code roundedMth}: Vec3#yRot reads Mth, whose table rounds its index for a client from 26.4. */
+        private Vec3 attachment(Vec3 point, float scale, float yaw, boolean roundedMth) {
             if (!fixed && scale != 1.0F) point = point.scale(scale);
-            return point.yRot(-yaw * (float) (Math.PI / 180.0));
+            return point.yRot(-yaw * (float) (Math.PI / 180.0), roundedMth);
         }
         public Box boxAt(Vec3 position) {
             double radius = width / 2.0F;
