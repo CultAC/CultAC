@@ -12,12 +12,12 @@ import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.ProtocolCodecs;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
@@ -32,43 +32,50 @@ import org.mockito.Mockito;
 /** A summoned interaction resized by its pairing data, clicked from a superflat floor (CultAC#55). */
 class ResizedInteractionVisibilityTest {
     private static final int ID = 36;
-    private static final ProtocolVersion VERSION = ProtocolVersion.V26_3;
 
     @Test
     void aSummonedInteractionIsClickedThroughItsReceivedSize() throws Exception {
-        for (boolean bundled : List.of(true, false)) {
-            try (var setup = new Setup()) {
-                setup.pair(bundled);
-                boolean interacted = setup.passes(setup.interactAt());
-                // Minecraft#handleKeybinds attacks before it uses within a tick.
-                assertTrue(setup.passes(setup.tickEnd()));
-                boolean attacked = setup.passes(setup.attack());
-                assertAll(
-                        "bundled=" + bundled,
-                        () -> assertTrue(interacted, "INTERACT_AT dropped"),
-                        () -> assertTrue(attacked, "attack dropped"),
-                        () -> assertEquals(0, setup.interact.violations),
-                        () -> assertEquals(0, setup.attackCheck.violations));
-                var entity = setup.player.compensatedEntities.getEntity(ID);
-                var box = entity.toBoundingBox(setup.player, entity.getPossibleMovementCollisionBoxes());
-                assertEquals(2, box.minX, 1.0E-6);
-                assertEquals(5, box.maxX, 1.0E-6);
-                assertEquals(-60, box.minY, 1.0E-6);
-                assertEquals(-54.4, box.maxY, 1.0E-5);
-                assertEquals(-1, box.minZ, 1.0E-6);
-                assertEquals(2, box.maxZ, 1.0E-6);
+        // The model's own wire, and a 26.3 host under the model.
+        for (var version : List.of(ProtocolVersion.MODEL, ProtocolVersion.V26_3)) {
+            for (boolean bundled : List.of(true, false)) {
+                try (var setup = new Setup(version)) {
+                    setup.pair(bundled);
+                    boolean interacted = setup.passes(setup.interactAt());
+                    // Minecraft#handleKeybinds attacks before it uses within a tick.
+                    assertTrue(setup.passes(setup.tickEnd()));
+                    boolean attacked = setup.passes(setup.attack());
+                    assertAll(
+                            version + " bundled=" + bundled,
+                            () -> assertTrue(interacted, "INTERACT_AT dropped"),
+                            () -> assertTrue(attacked, "attack dropped"),
+                            () -> assertEquals(0, setup.interact.violations),
+                            () -> assertEquals(0, setup.attackCheck.violations));
+                    var entity = setup.player.compensatedEntities.getEntity(ID);
+                    var box = entity.toBoundingBox(setup.player, entity.getPossibleMovementCollisionBoxes());
+                    assertEquals(2, box.minX, 1.0E-6);
+                    assertEquals(5, box.maxX, 1.0E-6);
+                    assertEquals(-60, box.minY, 1.0E-6);
+                    assertEquals(-54.4, box.maxY, 1.0E-5);
+                    assertEquals(-1, box.minZ, 1.0E-6);
+                    assertEquals(2, box.maxZ, 1.0E-6);
+                }
             }
         }
     }
 
     private static final class Setup implements AutoCloseable {
         final RecordConsumerServices services = new RecordConsumerServices();
-        final RecordReceiveFixture fixture = new RecordReceiveFixture(VERSION, false);
+        final ProtocolVersion version;
+        final RecordReceiveFixture fixture;
         final CultPlayer player;
         final InteractEntityVisibility interact;
         final AttackEntityVisibility attackCheck;
 
-        Setup() throws Exception {
+        Setup(ProtocolVersion version) throws Exception {
+            this.version = version;
+            fixture = version == ProtocolVersion.MODEL
+                    ? new RecordReceiveFixture(version, false)
+                    : RecordReceiveFixture.olderHost(version, false);
             services.useNetwork(fixture.manager);
             var platformPlayer = Mockito.mock(PlatformPlayer.class);
             var platformWorld = Mockito.mock(PlatformWorld.class);
@@ -122,12 +129,15 @@ class ResizedInteractionVisibilityTest {
         }
 
         private void answerPings() {
+            int ping = fixture.data
+                    .packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND)
+                    .id("minecraft:ping");
             ByteBuf frame;
             while ((frame = fixture.channel.readOutbound()) != null) {
                 try {
-                    int id = Wire.readVarInt(frame);
-                    if (fixture.codec.read(PacketDirection.CLIENTBOUND, id, frame) instanceof ClientboundPing ping)
-                        assertFalse(fixture.channel.writeInbound(fixture.pong(ping.id())));
+                    // The frame is on the host's wire; ClientboundPingPacket carries its int ID alone.
+                    if (Wire.readVarInt(frame) == ping)
+                        assertFalse(fixture.channel.writeInbound(fixture.pong(frame.readInt())));
                 } finally {
                     frame.release();
                 }
@@ -147,16 +157,16 @@ class ResizedInteractionVisibilityTest {
                     frame, fixture.data.registry("minecraft:entity_type").id("minecraft:interaction"));
             frame.writeDouble(3.5).writeDouble(-60).writeDouble(.5);
             Wire.writeLpVec3(frame, new Vec3d(0, 0, 0));
-            Wire.writeAngle(frame, VERSION, 0);
-            Wire.writeAngle(frame, VERSION, 0);
-            Wire.writeAngle(frame, VERSION, 0);
+            Wire.writeAngle(frame, version, 0);
+            Wire.writeAngle(frame, version, 0);
+            Wire.writeAngle(frame, version, 0);
             Wire.writeVarInt(frame, 0);
             return frame;
         }
 
         /** Interaction#DATA_WIDTH_ID and DATA_HEIGHT_ID. */
         private ByteBuf size(float width, float height) {
-            int serializer = ProtocolCodecs.decoder().floatSerializer(VERSION);
+            int serializer = ProtocolCodecs.decoder().floatSerializer(version);
             var frame = clientbound("set_entity_data");
             Wire.writeVarInt(frame, ID);
             frame.writeByte(8);
