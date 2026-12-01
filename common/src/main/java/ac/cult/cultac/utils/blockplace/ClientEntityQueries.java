@@ -56,7 +56,7 @@ public final class ClientEntityQueries {
         var client = player.isBedrockMovement()
                 ? source
                 : ProtocolVersion.of(player.getClientVersion().getProtocolVersion());
-        clientVersion = BlockSimClientVersion.of(client.protocol());
+        clientVersion = ClientBlockActions.rules(player);
         tags = player.registryState == null
                 ? HolderSets.Overlay.EMPTY
                 : player.registryState.blockSimulatorTags(source, client, DataTables.defaults());
