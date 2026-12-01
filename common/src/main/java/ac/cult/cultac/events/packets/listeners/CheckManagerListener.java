@@ -1219,6 +1219,12 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     && (blockPlace.isCancelled()
                             || event.isCancelled()
                             || player.getSetbackTeleportUtil().withholdsClientActions())) {
+                // MultiPlayerGameMode#useItemOn places a use-on that only withheld movement stops; it stands until the
+                // client applies the correction's acknowledgement.
+                boolean clientPlaces = !blockPlace.isCancelled()
+                        && !event.isCancelled()
+                        && !player.isBedrockMovement()
+                        && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
                 // Invalid block place due to placing on a ghost block
                 blockPlace.resync();
 
@@ -1227,7 +1233,10 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     player.onPacketCancel();
                 }
 
-                player.blockActionReconciler.rejectPlace(packet);
+                ClientBlockActions.Prediction withheld =
+                        clientPlaces ? PlaceHandler.handleQueuedUseItemOn(player, packet) : null;
+                if (withheld != null) player.blockActionReconciler.rejectPlace(packet, withheld);
+                else player.blockActionReconciler.rejectPlace(packet);
             } else { // Legit place
                 ghostBlockMitigator.handlePseudoPlace(new GhostBlock(placedAgainst, placedWith));
                 player.compensatedWorld.markForBlockPrediction(placedAgainst);
