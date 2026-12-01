@@ -5,6 +5,7 @@ import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl;
 import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.impl.combat.FairReach;
+import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.runner.ExplosionHandler;
@@ -31,6 +32,7 @@ import ac.cult.cultac.protocol.codec.entity.EntityPositionSyncCodec;
 import ac.cult.cultac.protocol.codec.entity.MoveEntityCodec;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundDamageEvent;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityEvent;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
@@ -735,6 +737,36 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 }
             }
             clearPacketHandlerDeltaMovement(motion.entityId(), packetHandlerDeltaSequence);
+        });
+    }
+
+    /**
+     * ClientPacketListener#handleAddEntityMotion: Entity#lerpMotion of the entity's delta movement plus the impulse,
+     * which ServerExplosion#hurtEntities sends for the entity its receiver moves. ExplosionHandler owns the local
+     * player's.
+     */
+    @CultPacketHandler
+    public void onAddEntityMotion(
+            PacketSendEvent<ClientboundAddEntityMotion> event, CultPlayer player, ClientboundAddEntityMotion packet) {
+        int entityId = packet.entityId();
+        if (entityId == player.entityID || player.isBedrockMovement()) return;
+        Vec3 impulse = new Vec3(
+                packet.impulse().x(), packet.impulse().y(), packet.impulse().z());
+        PacketEntity controlled = player.compensatedEntities.vehicles.getVelocityMovementVehicle();
+        if (controlled != null && controlled.getEntityId() == entityId) {
+            player.checkManager.getListener(VehiclePredictionRunner.class).onVehicleVelocity();
+        }
+        int transaction = readsVelocityOnReceipt(entityId)
+                ? proveHandled(event, entityProof())
+                : player.lastTransactionSent.get();
+        Vec3 sent = packetHandlerDeltaMovementSource(player.compensatedEntities.getEntity(entityId));
+        int packetHandlerDeltaSequence = recordPacketHandlerDeltaMovement(entityId, sent.add(impulse));
+        player.latencyUtils.addRealTimeTask(transaction, () -> {
+            PacketEntity entity = player.compensatedEntities.getEntity(entityId);
+            if (entity != null && !player.compensatedEntities.vehicles.addClientboundVehicleVelocity(entity, impulse)) {
+                entity.deltaMovement = entity.deltaMovement.add(impulse);
+            }
+            clearPacketHandlerDeltaMovement(entityId, packetHandlerDeltaSequence);
         });
     }
 
