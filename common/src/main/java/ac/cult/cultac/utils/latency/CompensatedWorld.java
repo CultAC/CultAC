@@ -204,9 +204,17 @@ public class CompensatedWorld {
             replaceBiomes(biomes);
         }
 
+        /**
+         * The biome of a section's 4x4x4 quart cell, which a client before 26.4 reads. Of a section that
+         * {@link #holdsBlockBiomes} it is the block at the cell's low corner: what such a client is sent for a
+         * per-block section is not known until ViaBackwards publishes its 26.4 data.
+         */
         public int biomeAt(int section, int quartX, int quartY, int quartZ) {
             if (biomes == null) throw new IllegalStateException("Chunk has no received biome palette");
-            return biomes[Math.clamp(section, 0, sections.length - 1)][(quartY << 4) | (quartZ << 2) | quartX];
+            int[] cells = biomes[Math.clamp(section, 0, sections.length - 1)];
+            return cells.length == 4096
+                    ? cells[(quartY << 10) | (quartZ << 6) | (quartX << 2)]
+                    : cells[(quartY << 4) | (quartZ << 2) | quartX];
         }
 
         /** Whether the sections hold a biome cell per block, as LevelChunkSection does from 26.4. */
