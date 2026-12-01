@@ -13,6 +13,7 @@ import ac.cult.cultac.protocol.codec.connection.PingCodec;
 import ac.cult.cultac.protocol.codec.connection.SetHeldSlotCodec;
 import ac.cult.cultac.protocol.codec.connection.ShowDialogCodec;
 import ac.cult.cultac.protocol.codec.entity.AddEntityCodec;
+import ac.cult.cultac.protocol.codec.entity.AddEntityMotionCodec;
 import ac.cult.cultac.protocol.codec.entity.AnimateCodec;
 import ac.cult.cultac.protocol.codec.entity.CooldownCodec;
 import ac.cult.cultac.protocol.codec.entity.DamageEventCodec;
@@ -52,6 +53,7 @@ import ac.cult.cultac.protocol.codec.world.SetBorderSizeCodec;
 import ac.cult.cultac.protocol.codec.world.TickingStateCodec;
 import ac.cult.cultac.protocol.codec.world.TickingStepCodec;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAnimate;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockChangedAck;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockEvent;
@@ -191,6 +193,9 @@ public final class ClientboundPackets {
             "move_minecart", "move_minecart_along_track", ClientboundMoveMinecart.class, new MoveMinecartCodec());
     public static final PacketType<ClientboundEntityMotion> ENTITY_MOTION =
             PLAY.add("entity_motion", "set_entity_motion", ClientboundEntityMotion.class, new EntityMotionCodec());
+    /** Sent from 26.4, where explosions push the player with it. */
+    public static final PacketType<ClientboundAddEntityMotion> ADD_ENTITY_MOTION =
+            PLAY.add("add_entity_motion", ClientboundAddEntityMotion.class, new AddEntityMotionCodec());
     public static final PacketType<ClientboundSetPassengers> SET_PASSENGERS =
             PLAY.add("set_passengers", ClientboundSetPassengers.class, new SetPassengersCodec());
     public static final PacketType<ClientboundSetCamera> SET_CAMERA =
