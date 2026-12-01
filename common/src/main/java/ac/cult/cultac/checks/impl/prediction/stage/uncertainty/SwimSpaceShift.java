@@ -32,7 +32,7 @@ public class SwimSpaceShift implements UncertaintyHandler {
             double baseY = applyLivingEntityThresholdBeforeWaterJump(start.y);
             return start.withY(CultMath.clamp(end.y, baseY, baseY + 0.04F), "swim space");
         } else if (context.isSneaking()) {
-            double sinkY = start.y + carryCutBeforeSink(context, start) - 0.04F;
+            double sinkY = sunk(start.y + carryCutBeforeSink(context, start));
             return start.withY(CultMath.clamp(end.y, start.y, sinkY), "swim sneak");
         }
 
@@ -59,8 +59,14 @@ public class SwimSpaceShift implements UncertaintyHandler {
             double baseY = applyLivingEntityThresholdBeforeWaterJump(y);
             xyz[1] = CultMath.clamp(endY, baseY, baseY + 0.04F);
         } else if (context.isSneaking()) {
-            xyz[1] = CultMath.clamp(endY, y, y + carryCutBeforeSink(context, carrier) - 0.04F);
+            xyz[1] = CultMath.clamp(endY, y, sunk(y + carryCutBeforeSink(context, carrier)));
         }
+    }
+
+    /** LivingEntity#goDownInWater's sink from {@code y}, then the LivingEntity#aiStep movement threshold after it. */
+    private static double sunk(double y) {
+        double sinkY = y - 0.04F;
+        return Math.abs(sinkY) < 0.003D ? 0.0D : sinkY;
     }
 
     /**
