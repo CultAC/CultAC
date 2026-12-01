@@ -710,6 +710,7 @@ public class CheckManager {
         registerTickEnd(packetChecks.get(MultiActionsH.class));
         registerTickEnd(postPredictionCheck.get(SprintH.class));
         registerTickEnd(rotationCheck.get(MultiActionsO.class));
+        registerTickEnd(rotationCheck.get(AimModulo360.class));
         registerTickEnd(packetChecks.get(BadPacketsJ.class));
         registerTickEnd(blockPlaceCheck.get(RotationPlace.class));
         registerTickEnd(packetChecks.get(RotationBreak.class));
