@@ -103,7 +103,8 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
             PacketReceiveEvent<ServerboundPlayerAction> event, CultPlayer player, ServerboundPlayerAction packet) {
         if (!player.usesModernJavaItemUse()) return;
         PlayerAction action = packet.action();
-        if (action == PlayerAction.RELEASE_USE_ITEM) {
+        // Player#cancelUsingItem stops the server's use as LivingEntity#releaseUsingItem does.
+        if (action.endsItemUse()) {
             view.release(now.getAsLong());
         } else if (action == PlayerAction.SWAP_ITEM_WITH_OFFHAND && player.gamemode != GameMode.SPECTATOR) {
             // ServerGamePacketListenerImpl#handlePlayerAction ignores spectator swaps.

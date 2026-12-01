@@ -77,8 +77,6 @@ public class PacketOrderG extends Check implements CheckListener {
     }
 
     private boolean canCancel(PlayerAction action) {
-        return action != PlayerAction.RELEASE_USE_ITEM
-                && action != PlayerAction.DROP_ITEM
-                && action != PlayerAction.DROP_ALL_ITEMS;
+        return !action.endsItemUse() && action != PlayerAction.DROP_ITEM && action != PlayerAction.DROP_ALL_ITEMS;
     }
 }
