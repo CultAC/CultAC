@@ -18,6 +18,8 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
+import ac.cult.cultac.utils.nmsutil.FluidTypeFlowing;
 import ac.cult.cultac.utils.nmsutil.Friction;
 import java.util.ArrayList;
 import java.util.List;
@@ -181,6 +183,28 @@ class JavaFluidInteractionVersionsTest {
         Friction.applyTravelDrag(
                 player, false, Vec3.ZERO, new Vec3(0.3, -0.2, 0.1), context, true, 0.08D, water, lava, false, out);
         return out;
+    }
+
+    /**
+     * WaterloggedTransparentBlock#getFluidState beside a wall: a falling source through 26.3, whose
+     * FlowingFluid#getFlow points down, and a plain source without a flow from 26.4.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_3", "V_26_4"})
+    void aWaterloggedGrateFlowsDownOnlyThroughTwentySixThree(ClientVersion version) throws Exception {
+        try (var f = fixture(version)) {
+            var registry = DataTables.defaults().registry();
+            BlockPos grate = new BlockPos(0, FLOOR_Y, 0);
+            f.player.compensatedWorld.updateBlock(
+                    grate,
+                    registry.with(registry.block("minecraft:copper_grate").defaultState(), "waterlogged", "true"));
+            f.player.compensatedWorld.updateBlock(grate.east(), BlockIds.STONE.defaultState());
+            Vec3 flow = FluidTypeFlowing.flow(
+                    f.player, grate, ClientFluidQueries.fluidAt(f.player.compensatedWorld, grate));
+            assertEquals(version == ClientVersion.V_26_4 ? Vec3.ZERO : new Vec3(0, -1, 0), flow);
+        }
     }
 
     private static JavaTickFixture fixture(ClientVersion version) throws Exception {
