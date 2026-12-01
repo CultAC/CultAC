@@ -1231,7 +1231,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         return switch (menuType) {
             case GENERIC_9x1 -> new GenericContainerMenu(player, inventory, 9);
             case GENERIC_9x2 -> new GenericContainerMenu(player, inventory, 18);
-            case GENERIC_9x3, SHULKER_BOX -> new GenericContainerMenu(player, inventory, 27);
+            case GENERIC_9x3, SHULKER_BOX, JUKEBOX -> new GenericContainerMenu(player, inventory, 27);
             case GENERIC_9x4 -> new GenericContainerMenu(player, inventory, 36);
             case GENERIC_9x5 -> new GenericContainerMenu(player, inventory, 45);
             case GENERIC_9x6 -> new GenericContainerMenu(player, inventory, 54);
