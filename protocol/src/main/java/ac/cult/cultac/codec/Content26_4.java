@@ -20,62 +20,62 @@ final class Content26_4 {
 
     /** {@code registry, 26.4 entry, 26.3 entry}; a trailing {@code *} maps every unlisted entry with that prefix. */
     private static final Map<String, Map<String, String>> ADDED = table("""
-            block brittle_ice frosted_ice
-            block calcite_pillar quartz_pillar
-            block calcite_slab diorite_slab
-            block calcite_stairs diorite_stairs
-            block calcite_wall diorite_wall
-            block chiseled_packed_ice prismarine_bricks
-            block chiseled_soulshale chiseled_nether_bricks
-            block ice_crystal amethyst_cluster
-            block icicle pointed_dripstone
-            block packed_ice_bricks prismarine_bricks
-            block packed_ice_brick_slab prismarine_brick_slab
-            block packed_ice_brick_stairs prismarine_brick_stairs
-            block packed_ice_brick_wall prismarine_wall
-            block polished_calcite calcite
-            block polished_calcite_slab polished_diorite_slab
-            block polished_calcite_stairs polished_diorite_stairs
-            block polished_calcite_wall diorite_wall
-            block polished_calcite_bricks quartz_bricks
-            block polished_calcite_brick_slab quartz_slab
-            block polished_calcite_brick_stairs quartz_stairs
-            block polished_calcite_brick_wall diorite_wall
-            block snow_bricks snow_block
-            block snow_brick_slab smooth_quartz_slab
-            block snow_brick_stairs smooth_quartz_stairs
-            block snow_brick_wall diorite_wall
-            item brittle_ice ice
-            item frostbite_spawn_egg zombie_spawn_egg
-            item ice_ball snowball
-            item music_disc_flurry music_disc_13
-            entity_type frostbite zombie
-            entity_type ice_ball snowball
-            particle_type freezing snowflake
-            sound_event block.blue_ice.* block.glass.*
-            sound_event block.brittle_ice.crack block.glass.break
-            sound_event block.brittle_ice.* block.glass.*
-            sound_event block.chiseled_soulshale.* block.nether_bricks.*
-            sound_event block.frosted_ice.* block.glass.*
-            sound_event block.ice.ambient block.amethyst_block.chime
-            sound_event block.ice.* block.glass.*
-            sound_event block.ice_crystal.ambient block.amethyst_block.chime
-            sound_event block.ice_crystal.* block.amethyst_cluster.*
-            sound_event block.icicle.* block.pointed_dripstone.*
-            sound_event block.packed_ice.* block.glass.*
-            sound_event entity.chicken_picky.step entity.chicken.step
-            sound_event entity.drowned.converted_to_zombie entity.husk.converted_to_zombie
-            sound_event entity.frostbite.converted_to_zombie entity.husk.converted_to_zombie
-            sound_event entity.frostbite.throw entity.snowball.throw
-            sound_event entity.frostbite.* entity.zombie.*
-            sound_event entity.ice_ball.break block.glass.break
-            sound_event entity.ice_ball.throw entity.snowball.throw
-            sound_event entity.parrot.imitate.frostbite entity.parrot.imitate.zombie
-            sound_event entity.zombie.converted_to_frostbite entity.zombie.converted_to_drowned
-            sound_event entity.zombie_nautilus.riding entity.nautilus.riding
-            sound_event event.mob_effect.freezing entity.player.hurt_freeze
-            sound_event music_disc.flurry music_disc.13
-            """);
+        block brittle_ice frosted_ice
+        block calcite_pillar quartz_pillar
+        block calcite_slab diorite_slab
+        block calcite_stairs diorite_stairs
+        block calcite_wall diorite_wall
+        block chiseled_packed_ice prismarine_bricks
+        block chiseled_soulshale chiseled_nether_bricks
+        block ice_crystal amethyst_cluster
+        block icicle pointed_dripstone
+        block packed_ice_bricks prismarine_bricks
+        block packed_ice_brick_slab prismarine_brick_slab
+        block packed_ice_brick_stairs prismarine_brick_stairs
+        block packed_ice_brick_wall prismarine_wall
+        block polished_calcite calcite
+        block polished_calcite_slab polished_diorite_slab
+        block polished_calcite_stairs polished_diorite_stairs
+        block polished_calcite_wall diorite_wall
+        block polished_calcite_bricks quartz_bricks
+        block polished_calcite_brick_slab quartz_slab
+        block polished_calcite_brick_stairs quartz_stairs
+        block polished_calcite_brick_wall diorite_wall
+        block snow_bricks snow_block
+        block snow_brick_slab smooth_quartz_slab
+        block snow_brick_stairs smooth_quartz_stairs
+        block snow_brick_wall diorite_wall
+        item brittle_ice ice
+        item frostbite_spawn_egg zombie_spawn_egg
+        item ice_ball snowball
+        item music_disc_flurry music_disc_13
+        entity_type frostbite zombie
+        entity_type ice_ball snowball
+        particle_type freezing snowflake
+        sound_event block.blue_ice.* block.glass.*
+        sound_event block.brittle_ice.crack block.glass.break
+        sound_event block.brittle_ice.* block.glass.*
+        sound_event block.chiseled_soulshale.* block.nether_bricks.*
+        sound_event block.frosted_ice.* block.glass.*
+        sound_event block.ice.ambient block.amethyst_block.chime
+        sound_event block.ice.* block.glass.*
+        sound_event block.ice_crystal.ambient block.amethyst_block.chime
+        sound_event block.ice_crystal.* block.amethyst_cluster.*
+        sound_event block.icicle.* block.pointed_dripstone.*
+        sound_event block.packed_ice.* block.glass.*
+        sound_event entity.chicken_picky.step entity.chicken.step
+        sound_event entity.drowned.converted_to_zombie entity.husk.converted_to_zombie
+        sound_event entity.frostbite.converted_to_zombie entity.husk.converted_to_zombie
+        sound_event entity.frostbite.throw entity.snowball.throw
+        sound_event entity.frostbite.* entity.zombie.*
+        sound_event entity.ice_ball.break block.glass.break
+        sound_event entity.ice_ball.throw entity.snowball.throw
+        sound_event entity.parrot.imitate.frostbite entity.parrot.imitate.zombie
+        sound_event entity.zombie.converted_to_frostbite entity.zombie.converted_to_drowned
+        sound_event entity.zombie_nautilus.riding entity.nautilus.riding
+        sound_event event.mob_effect.freezing entity.player.hurt_freeze
+        sound_event music_disc.flurry music_disc.13
+        """);
 
     /**
      * {@code registry, 26.3 entry, 26.4 entry}. 26.4 has no silent sound event: a sound that may be absent there is
@@ -83,59 +83,59 @@ final class Content26_4 {
      * item in 26.4.
      */
     private static final Map<String, Map<String, String>> REMOVED = table("""
-            sound_event intentionally_empty block.wool.step
-            particle_type item_snowball item
-            """);
+        sound_event intentionally_empty block.wool.step
+        particle_type item_snowball item
+        """);
 
     /** {@code block, property, value}: the value of a block state property that only 26.4 has. */
     private static final Map<String, Map<String, String>> STATE_DEFAULTS = table("""
-            jukebox playlist_mode false
-            """);
+        jukebox playlist_mode false
+        """);
 
     /** The 26.3 entity type tags 26.4 renamed, with every 26.4 tag that took over each one's members. */
     static final Map<String, List<String>> ENTITY_TAGS = entityTags();
 
     /** {@code registry, tag, members}: the vanilla members of each 26.4 tag that 26.3 has no tag for. */
     static final Map<String, Map<String, List<String>>> TAGS = tags("""
-            block face_occluding_ice_blocks ice brittle_ice frosted_ice
-            block ice_cave_ore_replaceables calcite packed_ice
-            block ice_crevasse_replaceables stone granite diorite andesite deepslate tuff calcite packed_ice
-            block jukebox_containers chest trapped_chest copper_chest exposed_copper_chest weathered_copper_chest \
-            oxidized_copper_chest waxed_copper_chest waxed_exposed_copper_chest waxed_weathered_copper_chest \
-            waxed_oxidized_copper_chest
-            block large_icicle_replaceable calcite stone deepslate packed_ice
-            block melts_icicle_above magma_block
-            block pathfinding/avoid_in_air cocoa
-            block pathfinding/damage_cautious wither_rose icicle pointed_dripstone sulfur_spike
-            block pathfinding/damaging cactus sweet_berry_bush
-            block pathfinding/drop_down acacia_trapdoor birch_trapdoor dark_oak_trapdoor pale_oak_trapdoor \
-            jungle_trapdoor oak_trapdoor spruce_trapdoor crimson_trapdoor warped_trapdoor mangrove_trapdoor \
-            bamboo_trapdoor cherry_trapdoor poplar_trapdoor iron_trapdoor copper_trapdoor exposed_copper_trapdoor \
-            weathered_copper_trapdoor oxidized_copper_trapdoor waxed_copper_trapdoor waxed_exposed_copper_trapdoor \
-            waxed_weathered_copper_trapdoor waxed_oxidized_copper_trapdoor lily_pad big_dripleaf
-            block pathfinding/leaves jungle_leaves oak_leaves spruce_leaves pale_oak_leaves dark_oak_leaves \
-            acacia_leaves birch_leaves azalea_leaves flowering_azalea_leaves mangrove_leaves cherry_leaves \
-            red_poplar_leaves orange_poplar_leaves yellow_poplar_leaves
-            block pathfinding/open air void_air cave_air
-            block pathfinding/powder_snow powder_snow
-            block pathfinding/rails rail powered_rail detector_rail activator_rail
-            block pathfinding/sticky honey_block
-            block triggers_ambient_ice_block_sounds ice
-            block triggers_ambient_ice_crystal_sounds packed_ice
-            block wall_side_shape_override honey_block
-            item frostbite_preferred_weapons ice_ball
-            item jukebox_containers chest trapped_chest copper_chest exposed_copper_chest weathered_copper_chest \
-            oxidized_copper_chest waxed_copper_chest waxed_exposed_copper_chest waxed_weathered_copper_chest \
-            waxed_oxidized_copper_chest
-            item knocks_back_players_even_with_zero_damage snowball
-            item sheep_wool_dyes white_dye orange_dye magenta_dye light_blue_dye yellow_dye lime_dye pink_dye \
-            gray_dye light_gray_dye cyan_dye purple_dye blue_dye brown_dye green_dye red_dye black_dye
-            item sulfur_cube_archetype/cold blue_ice
-            fluid swimmable water
-            entity_type does_not_break_brittle_ice frostbite stray
-            entity_type immune_to_weakness parched
-            entity_type immune_to_wither wither wither_skeleton
-            """);
+        block face_occluding_ice_blocks ice brittle_ice frosted_ice
+        block ice_cave_ore_replaceables calcite packed_ice
+        block ice_crevasse_replaceables stone granite diorite andesite deepslate tuff calcite packed_ice
+        block jukebox_containers chest trapped_chest copper_chest exposed_copper_chest weathered_copper_chest \
+        oxidized_copper_chest waxed_copper_chest waxed_exposed_copper_chest waxed_weathered_copper_chest \
+        waxed_oxidized_copper_chest
+        block large_icicle_replaceable calcite stone deepslate packed_ice
+        block melts_icicle_above magma_block
+        block pathfinding/avoid_in_air cocoa
+        block pathfinding/damage_cautious wither_rose icicle pointed_dripstone sulfur_spike
+        block pathfinding/damaging cactus sweet_berry_bush
+        block pathfinding/drop_down acacia_trapdoor birch_trapdoor dark_oak_trapdoor pale_oak_trapdoor \
+        jungle_trapdoor oak_trapdoor spruce_trapdoor crimson_trapdoor warped_trapdoor mangrove_trapdoor \
+        bamboo_trapdoor cherry_trapdoor poplar_trapdoor iron_trapdoor copper_trapdoor exposed_copper_trapdoor \
+        weathered_copper_trapdoor oxidized_copper_trapdoor waxed_copper_trapdoor waxed_exposed_copper_trapdoor \
+        waxed_weathered_copper_trapdoor waxed_oxidized_copper_trapdoor lily_pad big_dripleaf
+        block pathfinding/leaves jungle_leaves oak_leaves spruce_leaves pale_oak_leaves dark_oak_leaves \
+        acacia_leaves birch_leaves azalea_leaves flowering_azalea_leaves mangrove_leaves cherry_leaves \
+        red_poplar_leaves orange_poplar_leaves yellow_poplar_leaves
+        block pathfinding/open air void_air cave_air
+        block pathfinding/powder_snow powder_snow
+        block pathfinding/rails rail powered_rail detector_rail activator_rail
+        block pathfinding/sticky honey_block
+        block triggers_ambient_ice_block_sounds ice
+        block triggers_ambient_ice_crystal_sounds packed_ice
+        block wall_side_shape_override honey_block
+        item frostbite_preferred_weapons ice_ball
+        item jukebox_containers chest trapped_chest copper_chest exposed_copper_chest weathered_copper_chest \
+        oxidized_copper_chest waxed_copper_chest waxed_exposed_copper_chest waxed_weathered_copper_chest \
+        waxed_oxidized_copper_chest
+        item knocks_back_players_even_with_zero_damage snowball
+        item sheep_wool_dyes white_dye orange_dye magenta_dye light_blue_dye yellow_dye lime_dye pink_dye \
+        gray_dye light_gray_dye cyan_dye purple_dye blue_dye brown_dye green_dye red_dye black_dye
+        item sulfur_cube_archetype/cold blue_ice
+        fluid swimmable water
+        entity_type does_not_break_brittle_ice frostbite stray
+        entity_type immune_to_weakness parched
+        entity_type immune_to_wither wither wither_skeleton
+        """);
 
     private Content26_4() {}
 
