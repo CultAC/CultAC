@@ -34,7 +34,8 @@ public enum ClientVersion {
     V_26_1(775, "26.1"),
     V_26_2(776, "26.2"),
     V_26_3(777, "26.3"),
-    HIGHER_THAN_SUPPORTED_VERSIONS(777, "HIGHER_THAN_SUPPORTED");
+    V_26_4(1073742174, "26.4"),
+    HIGHER_THAN_SUPPORTED_VERSIONS(1073742174, "HIGHER_THAN_SUPPORTED");
 
     private final int protocolVersion;
     private final String releaseName;

@@ -35,7 +35,7 @@ public final class BedrockClientBlockShapeMappings {
 
     public static void initialize() {
         BedrockCollisionOverrideCatalog artifact = BedrockCollisionOverrideCatalog.bundled();
-        int nativeModelProtocol = ProtocolVersion.V26_3.protocol();
+        int nativeModelProtocol = ProtocolVersion.MODEL.protocol();
         int[] mappings = BedrockServerStateMappings.create(
                 nativeModelProtocol,
                 ac.cult.blocksim.data.DataTables.defaults().registry().stateCount(),

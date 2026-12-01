@@ -113,7 +113,7 @@ public final class ViaClientBlockShapeMappings {
 
     private static Snapshot build() {
         EnumMap<ClientVersion, VersionMappings> mappings = new EnumMap<>(ClientVersion.class);
-        int nativeModelProtocol = ProtocolVersion.V26_3.protocol();
+        int nativeModelProtocol = ProtocolVersion.MODEL.protocol();
 
         for (ClientVersion version : ClientVersion.values()) {
             if (version.isOlderThan(MINIMUM_SUPPORTED_VERSION) || version.getProtocolVersion() >= nativeModelProtocol) {

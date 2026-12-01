@@ -57,7 +57,7 @@ public enum MenuType {
             return -1;
         }
 
-        return ModelRegistryData.load(ProtocolVersion.V26_3)
+        return ModelRegistryData.load(ProtocolVersion.MODEL)
                 .registry("minecraft:menu")
                 .id(registryKey);
     }
