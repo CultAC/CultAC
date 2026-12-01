@@ -27,7 +27,7 @@ class ReceivedActionQueriesTest {
         return new BlockSimulatorWorldView(
                 fixture.player.compensatedWorld,
                 fixture.player.checkManager.getListener(ac.cult.cultac.events.packets.PacketWorldBorder.class),
-                ModelBlockStates.project(ProtocolVersion.V26_3, ProtocolVersion.V26_3));
+                ModelBlockStates.project(ProtocolVersion.MODEL, ProtocolVersion.MODEL));
     }
 
     private static EntityMetadata.Entry field(int index, Object value) {
@@ -148,7 +148,7 @@ class ReceivedActionQueriesTest {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             player.boundingBox = new SimpleCollisionBox(.2, 64, -.3, .8, 65.8, .3, false);
-            var items = new ItemRegistry(DataTables.load("26.3"));
+            var items = new ItemRegistry(DataTables.defaults());
             var inventory = new SimInventory(Collections.nCopies(43, items.empty()), 0, false, items.empty());
             var from = new Vec3(.5, 65.62, 0);
             var owner = new SimPlayer(
