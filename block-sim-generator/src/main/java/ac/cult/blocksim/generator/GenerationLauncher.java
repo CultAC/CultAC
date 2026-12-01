@@ -10,13 +10,15 @@ import java.util.HexFormat;
 
 /** Game code runs in a loader whose parent is the JDK, following CultJavaGenerator's isolation. */
 public final class GenerationLauncher {
-    public static final String CLIENT_26_3_SHA256 = "4508d006323f24fa02876310c192d739af56516eb259000ac50f0909a68c9a2d";
+    /** The model version of the bundled tables and the one client build they are generated from (26.4-pre-2). */
+    public static final String VERSION = "26.4";
+    public static final String CLIENT_SHA256 = "4f77fa8865287d764790947d441ce49ef4c3e7d1f9c68f200b00cee6aad4b900";
 
     public static void main(String[] args) throws Exception {
         if (args.length < 5 || args.length > 7) throw new IllegalArgumentException("output, vanilla jar, libraries, worker classes, reports and optional block/property handles required");
         Path jar = Path.of(args[1]);
         String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(jar)));
-        if (!hash.equals(CLIENT_26_3_SHA256)) throw new IllegalArgumentException("Refusing unpinned 26.3 vanilla jar: " + hash);
+        if (!hash.equals(CLIENT_SHA256)) throw new IllegalArgumentException("Refusing unpinned " + VERSION + " vanilla jar: " + hash);
         ArrayList<URL> urls = new ArrayList<>();
         urls.add(Path.of(args[3]).toUri().toURL());
         urls.add(jar.toUri().toURL());
@@ -28,7 +30,7 @@ public final class GenerationLauncher {
         var thread = Thread.currentThread();
         var context = thread.getContextClassLoader();
         boolean worldOnly = args.length == 6 && args[5].equals("--world-registries-only");
-        try (var loader = new URLClassLoader("block-sim-vanilla-26.3", urls.toArray(URL[]::new), ClassLoader.getPlatformClassLoader())) {
+        try (var loader = new URLClassLoader("block-sim-vanilla-" + VERSION, urls.toArray(URL[]::new), ClassLoader.getPlatformClassLoader())) {
             thread.setContextClassLoader(loader);
             if (!worldOnly) Class.forName("net.minecraft.data.Main", true, loader).getMethod("main", String[].class)
                     .invoke(null, (Object) new String[]{"--reports", "--output", args[4]});

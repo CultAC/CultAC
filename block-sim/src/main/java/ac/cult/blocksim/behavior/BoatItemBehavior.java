@@ -14,8 +14,8 @@ public final class BoatItemBehavior implements ItemBehavior {
     @Override public SimInteraction use(UseContext context) {
         var pick = BlockRaycast.playerPick(context.level(), context.player(), BlockRaycast.Fluid.ANY);
         if (pick.miss() || context.level().hasPickableEntityAtEye(context.player())) return SimInteraction.PASS;
-        var type = types.byKey(context.usedItem().bindings().get("BoatItem.entityType"));
-        if (!context.level().canSpawn(type) || !context.level().noBoatCollision(type.boxAt(pick.hit().location()), pick.hit().location()))
+        var type = PlacedEntityType.of(context, types, EntityTypes.BOAT);
+        if (type == null || !context.level().canSpawn(type) || !context.level().noBoatCollision(type.boxAt(pick.hit().location()), pick.hit().location()))
             return SimInteraction.FAIL;
         return SimInteraction.SUCCESS;
     }

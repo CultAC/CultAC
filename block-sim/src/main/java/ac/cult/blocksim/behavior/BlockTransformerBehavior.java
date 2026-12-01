@@ -33,7 +33,8 @@ public final class BlockTransformerBehavior {
             }
             if (componentTool && context.stack().isStackable()) context.stack().consume(!rule.has("consume_on_use") || NbtJson.booleanValue(rule.get("consume_on_use")) ? 1 : 0, context.player());
             // ItemStack.hurtAndBreak requires ServerLevel; the client does not change damage.
-            context.level().setBlock(context.clickedPos(), state, 11);
+            // BlockTransformer#transformBlock sets the block on both sides until 26.3 and only on the server from 26.4.
+            if (context.level().clientVersion().before(BlockSimClientVersion.V26_4)) context.level().setBlock(context.clickedPos(), state, 11);
             return SimInteraction.SUCCESS;
         }
         return SimInteraction.PASS;

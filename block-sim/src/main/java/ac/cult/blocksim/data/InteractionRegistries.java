@@ -9,7 +9,7 @@ import java.nio.charset.StandardCharsets;
 public final class InteractionRegistries {
     private static final class Defaults {
         static final InteractionRegistries VALUE;
-        static { try { VALUE = load("26.3"); } catch (IOException e) { throw new ExceptionInInitializerError(e); } }
+        static { try { VALUE = load(DataTables.VERSION); } catch (IOException e) { throw new ExceptionInInitializerError(e); } }
     }
     public static InteractionRegistries defaults() { return Defaults.VALUE; }
     private final JsonObject values;

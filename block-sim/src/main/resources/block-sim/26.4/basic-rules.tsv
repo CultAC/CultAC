@@ -66,7 +66,7 @@ DragonEggBlock	-	-	SUCCESS	0	NONE	NONE
 DriedGhastBlock	waterlogged=water,facing=horizontal_opposite	-	PASS	0	NONE	NONE
 BaseCoralPlantTypeBlock	waterlogged=full_water	floor_full	PASS	0	DOWN	NONE
 BaseCoralWallFanBlock	waterlogged=full_water,facing=wall_support	wall_full	PASS	0	BEHIND	NONE
-AmethystClusterBlock	waterlogged=water,facing=clicked_face	wall_full	PASS	0	BEHIND	NONE
+AbstractCrystalClusterBlock	waterlogged=water,facing=clicked_face	wall_full	PASS	0	BEHIND	NONE
 ShelfBlock	facing=horizontal_opposite,powered=powered,waterlogged=water	-	SHELF	0	NONE	NONE
 EndRodBlock	facing=end_rod	-	PASS	0	NONE	NONE
 RedstoneTorchBlock	-	floor_center	PASS	lit_except_up	DOWN	DOWN

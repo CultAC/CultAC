@@ -52,7 +52,7 @@ public final class ScaffoldingBehavior extends BlockBehavior {
     @Override
     public int placementState(BlockDefinition block, PlacementContext context) {
         var level = context.level(); var pos = context.clickedPos(); int distance = distance(level, pos);
-        int state = level.registry().with(block.defaultState(), "waterlogged", Boolean.toString(level.fluidAt(pos).is("minecraft:water")));
+        int state = level.registry().with(block.defaultState(), "waterlogged", Boolean.toString(level.fluidAt(pos).isSourceOfType("minecraft:water")));
         state = level.registry().with(state, "distance", Integer.toString(distance));
         return level.registry().with(state, "bottom", Boolean.toString(isBottom(block, level, pos, distance)));
     }

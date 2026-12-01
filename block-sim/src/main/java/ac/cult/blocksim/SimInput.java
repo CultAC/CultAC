@@ -15,7 +15,7 @@ public record SimInput(SimWorldView world, SimPlayer player, SimCooldowns cooldo
     }
     public SimInput(SimWorldView world, SimPlayer player, SimCooldowns cooldowns,
                     MiningSpeed.State mining, BreakSession.State breaking, ac.cult.blocksim.data.HolderSets.Overlay tags) {
-        this(world, player, cooldowns, mining, breaking, tags, BlockSimClientVersion.V26_3);
+        this(world, player, cooldowns, mining, breaking, tags, BlockSimClientVersion.MODEL);
     }
     public SimInput(SimWorldView world, SimPlayer player, SimCooldowns cooldowns,
                     MiningSpeed.State mining, BreakSession.State breaking) {

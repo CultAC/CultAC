@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class GeometryAllocationTest {
     @Test void orderedDecompositionAndCollisionMatchPreRefactorBits() throws Exception {
-        assertEquals("237208f9b99a51d0f4485970ae8ee4e58d5438b7e5d417852e3611770d5625da", GeometryCharacterization.fingerprint());
+        assertEquals("cd29661764dfad38d88f81c8f08449ba2d44873b938ed746507c46a0d2519486", GeometryCharacterization.fingerprint());
     }
 
     @Test void singleCellTraversalRetainsPaddedGridAndSignedZeroBounds() {

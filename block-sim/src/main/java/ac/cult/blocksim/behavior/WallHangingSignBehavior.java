@@ -23,7 +23,7 @@ public final class WallHangingSignBehavior extends SignBehavior {
         for (Direction direction : context.nearestLookingDirections()) {
             if (!direction.horizontal() || direction.axisName().equals(context.clickedFace().axisName())) continue;
             int state = level.registry().with(block.defaultState(), "facing", direction.opposite().name().toLowerCase(java.util.Locale.ROOT));
-            if (canSurvive(level, state, context.clickedPos()) && canPlace(level, state, context.clickedPos())) return level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(context.clickedPos()).type().equals("minecraft:water")));
+            if (canSurvive(level, state, context.clickedPos()) && canPlace(level, state, context.clickedPos())) return level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(context.clickedPos()).isSourceOfType("minecraft:water")));
         }
         return -1;
     }

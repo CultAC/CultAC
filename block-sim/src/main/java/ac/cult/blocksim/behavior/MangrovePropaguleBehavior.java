@@ -17,7 +17,7 @@ public final class MangrovePropaguleBehavior extends VegetationBehavior {
 
     @Override
     public int placementState(BlockDefinition block, PlacementContext context) {
-        int state = context.level().registry().with(super.placementState(block, context), "waterlogged", Boolean.toString(context.level().fluidAt(context.clickedPos()).is("minecraft:water")));
+        int state = context.level().registry().with(super.placementState(block, context), "waterlogged", Boolean.toString(context.level().fluidAt(context.clickedPos()).isSourceOfType("minecraft:water")));
         return context.level().registry().with(state, "age", "4");
     }
 
