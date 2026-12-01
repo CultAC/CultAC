@@ -89,7 +89,7 @@ class SentStackReuseTest {
             Mockito.when(platform.registryNames()).thenAnswer(ignored -> values.registryNames());
             var data = ProtocolData.load(ProtocolVersion.MODEL);
             var runtime = ProtocolRuntime.create(data, ClientPacketCodecs.connectionCatalog());
-            var writer = writer(ProtocolVersion.V26_3);
+            var writer = writer(ProtocolVersion.MODEL);
             var sword = sword();
 
             var first = decode(runtime, fixture, content(data, writer, sword, sword, apple()));

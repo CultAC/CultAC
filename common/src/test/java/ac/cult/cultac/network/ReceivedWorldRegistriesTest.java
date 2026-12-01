@@ -154,12 +154,12 @@ class ReceivedWorldRegistriesTest {
                 List.of(
                         new RegistryEntry("minecraft:the_nether", null),
                         new RegistryEntry("minecraft:overworld", null)));
-        worlds.finish(entries, ProtocolVersion.V26_3, Map.of(), true);
+        worlds.finish(entries, ProtocolVersion.MODEL, Map.of(), true);
         assertEquals("minecraft:the_nether", worlds.dimension(0).dimension().key());
         assertTrue(worlds.dimension(0).dimension().hasFastLava());
         assertEquals(-64, worlds.dimension(1).dimension().minY());
         var published = worlds.snapshot().registries();
-        worlds.finish(entries, ProtocolVersion.V26_3, Map.of(), false);
+        worlds.finish(entries, ProtocolVersion.MODEL, Map.of(), false);
         assertSame(published, worlds.snapshot().registries());
         assertThrows(UnsupportedOperationException.class, () -> published.clear());
     }
@@ -228,7 +228,7 @@ class ReceivedWorldRegistriesTest {
                 .toList();
         worlds.finish(
                 received,
-                ProtocolVersion.V26_3,
+                ProtocolVersion.MODEL,
                 Map.of(
                         ClientWorldRegistries.TIMELINES,
                         new RegistryTags.Payload(Map.of("minecraft:in_overworld", members))),
@@ -259,7 +259,7 @@ class ReceivedWorldRegistriesTest {
         var raw = new NbtValue.Compound(fields);
         received.put(ClientWorldRegistries.DIMENSIONS, List.of(new RegistryEntry("test:custom_dimension", wire(raw))));
         var worlds = new ClientWorldRegistries(initial);
-        worlds.finish(received, ProtocolVersion.V26_3, Map.of(), true);
+        worlds.finish(received, ProtocolVersion.MODEL, Map.of(), true);
         assertEquals(raw, worlds.dimension(0).dimension().data());
         assertFalse(worlds.dimension(0).dimension().hasFastLava());
     }

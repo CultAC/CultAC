@@ -29,9 +29,10 @@ import org.junit.jupiter.api.Test;
 class BorrowedMetadataPipelineTest {
     @Test
     void anUnchangedFrameIsForwardedAndItsEntriesAreUnreadableAfterward() throws Exception {
-        for (ProtocolVersion version : new ProtocolVersion[] {ProtocolVersion.V26_3, ProtocolVersion.V1_21_11}) {
+        for (ProtocolVersion version :
+                new ProtocolVersion[] {ProtocolVersion.MODEL, ProtocolVersion.V26_3, ProtocolVersion.V1_21_11}) {
             try (var services = new RecordConsumerServices();
-                    var fixture = version == ProtocolVersion.V26_3
+                    var fixture = version == ProtocolVersion.MODEL
                             ? new RecordReceiveFixture(version)
                             : RecordReceiveFixture.olderHost(version)) {
                 var kept = new ArrayList<EntityMetadata.Entry>();
