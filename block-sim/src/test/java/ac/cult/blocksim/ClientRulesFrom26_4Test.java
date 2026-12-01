@@ -365,6 +365,55 @@ class ClientRulesFrom26_4Test {
         }
     }
 
+    /** Whether a rule-based transformer whose only rule tests {@code predicate} at the clicked block transforms it. */
+    private static boolean matches(World world, BlockSimClientVersion version, String predicate) {
+        world.states.put(FLOOR, state("dirt"));
+        var player = owner("stick", 1);
+        player.hand(Hand.MAIN_HAND).components(player.hand(Hand.MAIN_HAND).components().with("minecraft:block_transformer",
+                com.google.gson.JsonParser.parseString("""
+                [{"update_from_neighbors":false,"block_state_provider":{"type":"rule_based",
+                  "rules":[{"if_true":%s,"then":{"id":"stone"}}]}}]
+                """.formatted(predicate))));
+        return run(world, player, version, click(FLOOR, Direction.UP)).interaction().kind() == InteractionKind.SUCCESS;
+    }
+
+    @Test void aFluidPredicateReadsOneTypePerLiquidAndItsStateFrom26_4() {
+        // MatchingFluidsPredicate#test: fluidState.is(fluids) && statePredicate.matches(fluidState) from 26.4.
+        // Before, a flowing liquid was its own fluid type and the predicate had no state.
+        String above = "\"offset\":[0,1,0]";
+        int source = state("water"), flowing = with(state("water"), "level", "3"), falling = with(state("water"), "level", "8");
+        for (var version : new BlockSimClientVersion[]{OLD, NEW}) {
+            var world = new World();
+            world.states.put(ABOVE, source);
+            assertTrue(matches(world, version, "{\"type\":\"matching_fluids\",\"fluids\":\"minecraft:water\"," + above + "}"), version.toString());
+            assertTrue(matches(world, version, "{\"type\":\"matching_fluids\",\"fluids\":\"#minecraft:water\"," + above + "}"), version.toString());
+            assertFalse(matches(world, version, "{\"type\":\"matching_fluids\",\"fluids\":\"minecraft:lava\"," + above + "}"), version.toString());
+            world.states.put(ABOVE, flowing);
+            assertEquals(from26_4(version),
+                    matches(world, version, "{\"type\":\"matching_fluids\",\"fluids\":\"minecraft:water\"," + above + "}"), version.toString());
+            assertEquals(from26_4(version),
+                    matches(world, version, "{\"type\":\"matching_fluids\",\"fluids\":[\"minecraft:water\"]," + above + "}"), version.toString());
+            assertTrue(matches(world, version, "{\"type\":\"matching_fluids\",\"fluids\":\"#minecraft:water\"," + above + "}"), version.toString());
+        }
+        String water = "{\"type\":\"matching_fluids\",\"fluids\":\"minecraft:water\"," + above + ",\"state\":";
+        var world = new World();
+        world.states.put(ABOVE, source);
+        assertTrue(matches(world, NEW, water + "{\"source\":\"true\"}}"));
+        assertFalse(matches(world, NEW, water + "{\"source\":\"false\"}}"));
+        assertTrue(matches(world, NEW, water + "{\"level\":\"8\"}}"));
+        assertFalse(matches(world, NEW, water + "{\"waterlogged\":\"true\"}}"));
+        world.states.put(ABOVE, flowing);
+        assertFalse(matches(world, NEW, water + "{\"source\":\"true\"}}"));
+        assertTrue(matches(world, NEW, water + "{\"source\":\"false\",\"level\":{\"min\":\"4\",\"max\":\"6\"}}}"));
+        assertFalse(matches(world, NEW, water + "{\"level\":{\"min\":\"6\"}}}"));
+        assertFalse(matches(world, NEW, water + "{\"level\":{\"max\":\"nine\"}}}"));
+        world.states.put(ABOVE, falling);
+        assertTrue(matches(world, NEW, water + "{\"source\":\"false\",\"level\":\"8\"}}"));
+        world.states.put(ABOVE, state("air"));
+        assertFalse(matches(world, NEW, "{\"type\":\"matching_fluids\",\"fluids\":\"minecraft:empty\"," + above + ",\"state\":{\"source\":\"false\"}}"));
+        assertTrue(matches(world, NEW, "{\"type\":\"matching_fluids\",\"fluids\":\"minecraft:empty\"," + above + "}"));
+    }
+
     private static final class World implements StubWorldView {
         final Map<BlockPos, Integer> states = new HashMap<>();
         World() { for (int x = 0; x < 7; x++) for (int z = 0; z < 7; z++) states.put(new BlockPos(x, 63, z), state("stone")); }
