@@ -64,8 +64,8 @@ class SlimeSizeMetadataTest {
             int sulfurCube = EntityTypes.defaults().byKey("sulfur_cube").id();
             entities.addEntity(1076, sulfurCube, new Vec3(412.5, 67.0, -181.5), 0, 0, 0);
             entities.addEntity(1077, sulfurCube, new Vec3(420.5, 67.0, -181.5), 0, 0, 0);
-            size(entities, 1076, 2, ProtocolVersion.V26_3);
-            int sizeIndex = WatchableIndexUtil.forModel(ProtocolVersion.V26_3).slimeSize();
+            size(entities, 1076, 2, ProtocolVersion.MODEL);
+            int sizeIndex = WatchableIndexUtil.forModel(ProtocolVersion.MODEL).slimeSize();
             entities.updateEntityMetadata(
                     1077,
                     List.of(
@@ -89,7 +89,7 @@ class SlimeSizeMetadataTest {
             entities.positionPassenger(boat, slime);
             SimpleCollisionBox seated = slime.getPossibleMovementCollisionBoxes();
 
-            size(entities, 4343, 4, ProtocolVersion.V26_3);
+            size(entities, 4343, 4, ProtocolVersion.MODEL);
             assertBox(
                     slime.getPossibleMovementCollisionBoxes(),
                     (seated.minX + seated.maxX) / 2.0,
