@@ -34,7 +34,7 @@ class BubbleColumnVelocityTest {
     static Stream<Arguments> versions() {
         return Stream.of(
                 Arguments.of(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11),
-                Arguments.of(ProtocolVersion.V26_3, ClientVersion.V_26_3));
+                Arguments.of(ProtocolVersion.MODEL, ClientVersion.V_26_3));
     }
 
     @ParameterizedTest
