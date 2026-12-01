@@ -77,6 +77,38 @@ class ClientRulesFrom26_4Test {
         }
     }
 
+    @Test void aBrokenStackIsNoStackFrom26_4() {
+        // ItemStack#validateStrict rejects isBroken from 26.4, so ItemStackTemplate#create gives the empty stack.
+        var templates = new ItemTemplates(ITEMS);
+        var worn = ITEMS.stack("minecraft:diamond_pickaxe", 1);
+        worn.damage(worn.maxDamage() - 1);
+        var broken = ITEMS.stack("minecraft:diamond_pickaxe", 1);
+        broken.damage(broken.maxDamage());
+        var unbreakable = broken.copy();
+        unbreakable.setComponent("minecraft:unbreakable", CanonicalSnbt.parse("{}"));
+        for (var version : BlockSimClientVersion.values()) {
+            assertTrue(templates.valid(worn, version), version.toString());
+            assertTrue(templates.valid(unbreakable, version), version.toString());
+            assertEquals(!from26_4(version), templates.valid(broken, version), version.toString());
+
+            var contents = new MutableBundleContents(new BundleContents(List.of(ItemTemplate.fromNonEmptyStack(broken))), ITEMS, version);
+            assertEquals(from26_4(version) ? "minecraft:air" : "minecraft:diamond_pickaxe", contents.removeOne().itemKey(), version.toString());
+        }
+    }
+
+    @Test void aBrokenUseRemainderLeavesTheHandEmptyFrom26_4() {
+        // UseRemainder#convertIntoRemainder returns ItemStackTemplate#create for the used-up stack.
+        for (var version : new BlockSimClientVersion[]{OLD, NEW}) {
+            var player = owner("stone", 1);
+            player.hand(Hand.MAIN_HAND).setComponent("minecraft:use_remainder",
+                    CanonicalSnbt.parse("{id:\"minecraft:diamond_pickaxe\",count:1,components:{\"minecraft:damage\":1561}}"));
+            var result = run(new World(), player, version, click(FLOOR, Direction.UP));
+            assertEquals(InteractionKind.SUCCESS, result.interaction().kind(), version.toString());
+            assertEquals(from26_4(version) ? "minecraft:air" : "minecraft:diamond_pickaxe",
+                    result.player().hand(Hand.MAIN_HAND).itemKey(), version.toString());
+        }
+    }
+
     private static final class World implements StubWorldView {
         final Map<BlockPos, Integer> states = new HashMap<>();
         World() { for (int x = 0; x < 7; x++) for (int z = 0; z < 7; z++) states.put(new BlockPos(x, 63, z), state("stone")); }
