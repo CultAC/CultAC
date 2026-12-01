@@ -28,4 +28,16 @@ class ClientVersionTest {
     void aProtocolAboveTheNewestSupportedIsHigherThanSupported() {
         assertEquals(ClientVersion.HIGHER_THAN_SUPPORTED_VERSIONS, ClientVersion.fromProtocolVersion(778));
     }
+
+    @Test
+    void aPreReleaseProtocolResolvesOnlyToItsOwnBuild() {
+        assertEquals(
+                ClientVersion.V_26_4, ClientVersion.fromProtocolVersion(ClientVersion.V_26_4.getProtocolVersion()));
+        assertEquals(
+                ClientVersion.HIGHER_THAN_SUPPORTED_VERSIONS,
+                ClientVersion.fromProtocolVersion(ClientVersion.V_26_4.getProtocolVersion() + 1));
+        assertEquals(
+                ClientVersion.HIGHER_THAN_SUPPORTED_VERSIONS,
+                ClientVersion.fromProtocolVersion(ClientVersion.V_26_4.getProtocolVersion() - 1));
+    }
 }
