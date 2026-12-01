@@ -86,7 +86,7 @@ public final class ConnectionModelValues {
      * binds its configuration tags against them. Nothing is published until {@link #publish}.
      */
     public Staged stage(ProtocolVersion decoded) {
-        if (decoded == ProtocolVersion.V26_3) return new Staged(names.staged(false), null);
+        if (decoded == ProtocolVersion.MODEL) return new Staged(names.staged(false), null);
         var generation = names.staged(true);
         return new Staged(generation, values == null ? null : values.bindConfigurationTags(names.contentsReceived()));
     }

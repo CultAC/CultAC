@@ -395,10 +395,12 @@ final class ComponentValues {
         if (!WireValueDecoder.PROJECTED_COMPONENTS.contains(name))
             return TextValues.component(
                     name, NbtOps.serialize(context, (Type) data.key().type(), value));
-        int id = ac.cult.cultac.protocol.data.ModelRegistryData.load(ac.cult.cultac.protocol.ProtocolVersion.V26_3)
+        int id = ac.cult.cultac.protocol.data.ModelRegistryData.load(ac.cult.cultac.protocol.ProtocolVersion.MODEL)
                 .registry("minecraft:data_component_type")
                 .id(Key.namespaced(name));
-        var key = VersionedTypes.V26_3.structuredData().key(id);
+        var key = PrivateCodecService.types(ac.cult.cultac.protocol.ProtocolVersion.MODEL)
+                .structuredData()
+                .key(id);
         if (key == null) throw new IllegalArgumentException("Missing model component " + name);
         return NbtOps.serialize(context, (Type) key.type(), value);
     }

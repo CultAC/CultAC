@@ -34,7 +34,7 @@ public final class VerboseCodecs {
         var blocks = DataTables.defaults().registry().blocks();
         SharedVerboseTags.register(
                 "block", blocks.stream().map(BlockDefinition::key).toList(), false, "unknown", BlockIds.AIR.key());
-        var items = ModelRegistryData.load(ProtocolVersion.V26_3).registry("minecraft:item");
+        var items = ModelRegistryData.load(ProtocolVersion.MODEL).registry("minecraft:item");
         SharedVerboseTags.register(
                 "item", IntStream.range(0, items.size()).mapToObj(items::name).toList(), false, "", null);
         var entities = EntityTypes.defaults();

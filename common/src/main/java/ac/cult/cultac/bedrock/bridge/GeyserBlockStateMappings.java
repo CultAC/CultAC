@@ -36,7 +36,7 @@ final class GeyserBlockStateMappings {
     }
 
     private static Tables create(BlockMappings mappings) {
-        int server = ProtocolVersion.V26_3.protocol();
+        int server = ProtocolVersion.MODEL.protocol();
         int geyser = GeyserBlockMappingsAccess.javaProtocolVersion();
         if (server != geyser && !ViaVersionUtil.isAvailable()) {
             // A proxy models Geyser's Java view through the forward table, as for any older client,

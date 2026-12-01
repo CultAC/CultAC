@@ -163,7 +163,7 @@ final class ValueContext implements CodecContext, CodecContext.RegistryAccess {
     String modelName(String registry, String name) {
         if (names.preserveIdentifiers()) return name;
         var source = ModelRegistryData.load(version);
-        var model = ModelRegistryData.load(ProtocolVersion.V26_3);
+        var model = ModelRegistryData.load(ProtocolVersion.MODEL);
         return switch (registry) {
             case "minecraft:item", "minecraft:block", "minecraft:entity_type" -> {
                 int id = source.registry(registry).id(name);

@@ -76,7 +76,7 @@ public final class WatchableIndexUtil {
             case V1_21_6, V1_21_7, V1_21_9 -> HAPPY_GHAST;
             case V1_21_11 -> NAUTILUS;
             case V26_1 -> AGE_LOCKED;
-            case V26_2, V26_3 -> CUBE_MOB;
+            case V26_2, V26_3, V26_4 -> CUBE_MOB;
         };
     }
     /** AgeableMob adds AGE_LOCKED in 26.1 before TamableAnimal's flags. */

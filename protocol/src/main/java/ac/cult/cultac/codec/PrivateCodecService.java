@@ -182,7 +182,7 @@ public final class PrivateCodecService implements WireValueDecoder {
             case V1_21_11 -> VersionedTypes.V1_21_11;
             case V26_1 -> VersionedTypes.V26_1;
             case V26_2 -> VersionedTypes.V26_2;
-            case V26_3 -> VersionedTypes.V26_3;
+            case V26_3, V26_4 -> VersionedTypes.V26_3;
         };
     }
 
@@ -278,7 +278,7 @@ public final class PrivateCodecService implements WireValueDecoder {
 
     private ItemValue item(Item item, Registries registries, ProtocolVersion version, byte[] wirePatch) {
         if (item == null || item.isEmpty()) return new ItemValue(0, 0, null);
-        var context = new ValueContext(registries, version, mappings(version, ProtocolVersion.V26_3));
+        var context = new ValueContext(registries, version, mappings(version, ProtocolVersion.MODEL));
         var values = ComponentValues.components(item, context);
         ByteBuf output = Unpooled.buffer();
         try {
@@ -309,7 +309,7 @@ public final class PrivateCodecService implements WireValueDecoder {
     private <T> DecodedItem<T> item(
             Item item, Registries registries, ProtocolVersion version, byte[] wirePatch, NbtFactory<T> factory) {
         if (item == null || item.isEmpty()) return new DecodedItem<>(0, 0, null, null, Map.of(), null);
-        var context = new ValueContext(registries, version, mappings(version, ProtocolVersion.V26_3));
+        var context = new ValueContext(registries, version, mappings(version, ProtocolVersion.MODEL));
         var values = ComponentValues.components(item, context);
         var encodings = values.encodings(scratchCapacity(wirePatch));
         return new DecodedItem<>(

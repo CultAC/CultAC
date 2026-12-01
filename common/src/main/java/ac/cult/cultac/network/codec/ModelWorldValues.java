@@ -84,14 +84,14 @@ final class ModelWorldValues {
     static WorldPackets.Chunk chunk(ByteBuf input, RegistryNames names, ClientboundDimensionData dimension) {
         IntFunction<String> types = blockEntityTypes(names);
         int x = input.readInt(), z = input.readInt();
-        long[] motionBlocking = MotionHeightmapValues.read(input, ProtocolVersion.V26_3);
+        long[] motionBlocking = MotionHeightmapValues.read(input, ProtocolVersion.MODEL);
         ByteBuf sections = input.readSlice(Wire.readLength(input, 2097152));
         if (dimension == null)
             return finishChunk(
-                    input, ProtocolVersion.V26_3, types, x, z, motionBlocking, ByteBufUtil.getBytes(sections), null);
+                    input, ProtocolVersion.MODEL, types, x, z, motionBlocking, ByteBufUtil.getBytes(sections), null);
         var tickers = new ArrayList<BlockPos>();
         var entities = blockEntities(input, types, x, z, tickers);
-        LightValueCodec.skip(input, ProtocolVersion.V26_3);
+        LightValueCodec.skip(input, ProtocolVersion.MODEL);
         var decoded = input.isReadable()
                 ? null
                 : SectionProjection.modelSections(
