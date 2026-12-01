@@ -13,6 +13,7 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHealth;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundClientCommand;
 import ac.cult.cultac.protocol.value.ClientCommandAction;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -49,12 +50,38 @@ class BadPacketsMDeathScreenTest {
         }
     }
 
+    /** The respawn button leaves the screen up; "Title Screen" then "Respawn" sends the one that closes it. */
     @Test
-    void aSecondRespawnFromTheSameDeathScreenStillFlags() throws Exception {
+    void aSecondRespawnFromTheSameDeathScreenIsAccepted() throws Exception {
         try (var f = new JavaTickFixture()) {
             f.pongThrough(metadataHealth(f, 0.0F));
             f.pongThrough(setHealth(f, 20.0F));
             respawn(f);
+            respawn(f);
+            assertEquals(0, flags(f));
+        }
+    }
+
+    @Test
+    void respawnAfterTheServerRespawnClosedTheDeathScreenFlags() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.pongThrough(metadataHealth(f, 0.0F));
+            f.pongThrough(setHealth(f, 20.0F));
+            respawn(f);
+            DeadPlayerSetbackTest.respawn(
+                    f, 0, f.player.compensatedWorld.getLastClientboundDimension().dimension());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            respawn(f);
+            assertEquals(1, flags(f));
+        }
+    }
+
+    @Test
+    void respawnAfterALoginReplacedTheDeathScreenFlags() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.pongThrough(metadataHealth(f, 0.0F));
+            f.pongThrough(setHealth(f, 20.0F));
+            f.pongThrough(ItemUseTestSupport.login(f.player, GameMode.SURVIVAL));
             respawn(f);
             assertEquals(1, flags(f));
         }
