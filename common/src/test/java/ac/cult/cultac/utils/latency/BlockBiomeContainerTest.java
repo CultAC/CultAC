@@ -156,6 +156,13 @@ class BlockBiomeContainerTest {
                     assertEquals(pattern(y << 8 | z << 4 | x, 9), chunk.blockBiomeAt(0, x, y, z));
                     assertEquals(12, chunk.blockBiomeAt(1, x, y, z));
                 }
+        // A client before 26.4 reads quart cells: of a per-block section, the block at each cell's low corner.
+        for (int quartY = 0; quartY < 4; quartY++)
+            for (int quartZ = 0; quartZ < 4; quartZ++)
+                for (int quartX = 0; quartX < 4; quartX++)
+                    assertEquals(
+                            chunk.blockBiomeAt(0, quartX << 2, quartY << 2, quartZ << 2),
+                            chunk.biomeAt(0, quartX, quartY, quartZ));
         assertSame(CachedChunk.uniformBiomes(12, 4096), CachedChunk.uniformBiomes(12, 4096));
         assertNotSame(CachedChunk.uniformBiomes(12), CachedChunk.uniformBiomes(12, 4096));
         assertEquals(64, CachedChunk.uniformBiomes(12).length);
