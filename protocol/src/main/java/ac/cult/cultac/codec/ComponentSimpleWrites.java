@@ -115,9 +115,8 @@ final class ComponentSimpleWrites {
     private static Equippable equipment(
             CompoundTag value, ProtocolVersion version, WireValueDecoder.Registries registries) {
         int slot = EquipmentSlot.byName(string(value.get("slot"))).componentId();
-        var equipSound = value.contains("equip_sound")
-                ? sound(value.get("equip_sound"), registries)
-                : Holder.<SoundEvent>of(id(registries, "sound_event", "minecraft:item.armor.equip_generic"));
+        var equipSound =
+                ModelSounds.wire(value, "equip_sound", "minecraft:item.armor.equip_generic", version, registries);
         String asset = identifier(value, "asset_id"), overlay = identifier(value, "camera_overlay");
         var entities = value.contains("allowed_entities")
                 ? holders(value.get("allowed_entities"), "entity_type", registries)
@@ -141,9 +140,7 @@ final class ComponentSimpleWrites {
                 damageOnHurt,
                 equipOnInteract,
                 bool(value, "can_be_sheared", false),
-                value.contains("shearing_sound")
-                        ? sound(value.get("shearing_sound"), registries)
-                        : Holder.of(id(registries, "sound_event", "minecraft:item.shears.snip")));
+                ModelSounds.wire(value, "shearing_sound", "minecraft:item.shears.snip", version, registries));
     }
 
     static HolderSet holders(Tag value, String registry, WireValueDecoder.Registries registries) {
