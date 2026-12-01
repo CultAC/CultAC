@@ -117,7 +117,11 @@ public class BoatTransform implements UncertaintyHandler {
 
         BoatTickResult tick = turnedTo(player, result, yaw);
         BoatTickState state = tick.state();
-        if (JavaFallDistance.runsFallDamageCallback(context.getVersion(), true)) {
+        if (JavaFallDistance.fallsInBlockPass(context.getVersion())) {
+            // From 26.4 AbstractBoat#checkFallDamage runs in the block pass after the move, on the deltaMovement the
+            // move's collisions and that pass's callbacks left.
+            if (result.getJavaBoatLastYd() != null) state = state.withLastYd(result.getJavaBoatLastYd());
+        } else if (JavaFallDistance.runsFallDamageCallback(context.getVersion(), true)) {
             Vec3 stuck = context.getRequiredCurrentMoveStuckSpeed();
             boolean consumesStuck = context.consumesStuckSpeed() || stuck != null && stuck.lengthSqr() > 1.0E-7;
             state = state.withLastYd(state.nullifyNextY() || consumesStuck ? 0 : tick.vector().y);

@@ -122,8 +122,17 @@ public final class JavaRiddenBoatTick {
                         && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_5);
                 var scan = JavaInsideBlockEffects.travelScan(
                         player, context, start, recorded ? from : null, after.position(), moved.delta());
+                // From 26.4 the first block pass keeps the fall distance and runs AbstractBoat#checkFallDamage.
+                JavaFallDistance.BlockPass fall = JavaFallDistance.fallsInBlockPass(player.getClientVersion())
+                        ? JavaFallDistance.BlockPass.afterTravel(
+                                context.getMovesBeforeTravel(),
+                                recorded ? from : start,
+                                after.position(),
+                                before.inWater(),
+                                before.inLava())
+                        : null;
                 var effects = JavaInsideBlockEffects.resolveAfterMove(
-                        player, context, scan, after.fallDistance(), after.velocity(), after.onGround(), slime);
+                        player, context, scan, after.fallDistance(), after.velocity(), after.onGround(), slime, fall);
                 var state = new JavaPredictionCarry.State(
                         effects.velocity(),
                         effects.fallDistance(),
@@ -136,7 +145,8 @@ public final class JavaRiddenBoatTick {
                         prior.fluidTagOrder());
                 if (!states.contains(state)) states.add(state);
                 if (firstTick == null) {
-                    if (moved.boatLastYd() != null) player.boatData.lastYd = moved.boatLastYd();
+                    Double lastYd = fall == null ? moved.boatLastYd() : fall.boatLastYd();
+                    if (lastYd != null) player.boatData.lastYd = lastYd;
                     firstTick = BoatTransform.BoatTickState.capture(player);
                     firstFluidBox = startBox;
                     postYaw = boatTick.yaw();

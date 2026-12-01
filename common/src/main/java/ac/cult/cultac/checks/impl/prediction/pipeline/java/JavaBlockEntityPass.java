@@ -792,7 +792,9 @@ public final class JavaBlockEntityPass {
                 // Entity#limitPistonMovement or a stuck multiplier makes the move a fixed distance instead.
                 record(result, axis(movement), partial && result.delta().equals(shove));
                 addMovementThisTick(previous, result);
-                state = JavaBlockEntityMove.applyEffectsFromBlocks(env, result.state(), previous);
+                JavaBlockEntityMove.Effects effects = JavaBlockEntityMove.pistonEffects(env, result.state(), previous);
+                state = effects.state();
+                if (effects.boatLastYd() != null) boatLastYd = effects.boatLastYd();
                 removeLatestMovementRecording();
             } finally {
                 pistons.setReplayNoClip(null);

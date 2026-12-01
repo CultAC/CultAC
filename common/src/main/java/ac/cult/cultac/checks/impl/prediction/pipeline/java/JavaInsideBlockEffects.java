@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.prediction.pipeline.java;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.BlockProps;
+import ac.cult.blocksim.data.BlockTags;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.shapes.Shapes;
@@ -61,7 +62,8 @@ public final class JavaInsideBlockEffects {
      * Entity#movementThisTick: the movements recorded earlier in the tick, then the scanned move from {@code from}
      * with {@code originalMovement}'s axis order. AbstractBoat#tick's second pass finds that queue empty and sweeps
      * from {@code oldFrom}, the box at Entity#oldPosition, to {@code to} without axis steps. {@code movement} is the
-     * delta the scanned move covered, or null when it is not known.
+     * delta the scanned move covered, or null when it is not known. Without {@code callbacks} no block of the passes
+     * changes movement, and the scan holds only blocks a {@link JavaFallDistance.BlockPass} reads.
      */
     public record Scan(
             PacketEntity actor,
@@ -71,7 +73,8 @@ public final class JavaInsideBlockEffects {
             Vec3 movement,
             Vec3 originalMovement,
             List<Segment> recordedBefore,
-            SimpleCollisionBox oldFrom) {}
+            SimpleCollisionBox oldFrom,
+            boolean callbacks) {}
 
     /** A recorded movement's boxes, with the scan's dimensions. */
     public record Segment(SimpleCollisionBox from, SimpleCollisionBox to, Vec3 originalMovement) {}
@@ -79,7 +82,10 @@ public final class JavaInsideBlockEffects {
     /** One Entity#move's recorded movement: its positions and the delta collision started from. */
     public record RecordedMove(Vec3 from, Vec3 to, Vec3 delta) {}
 
-    /** Returns {@code null} when no block callback can change any velocity resolved for this move. */
+    /**
+     * Returns {@code null} when no block of the pass can change a velocity or, from 26.4, the fall distance resolved
+     * for this move.
+     */
     public static Scan scan(CultPlayer player, PredictionResult result, Vec3 movement) {
         var context = result.getSimulationContext();
         Vec3 start = context.getStart();
@@ -228,8 +234,15 @@ public final class JavaInsideBlockEffects {
         // Only AbstractBoat#tick's later pass sweeps from oldPosition.
         if (!effects && oldFrom != from && actorTickPasses(actor) > 1)
             effects = InsideBlockEffectScan.mayHaveEffects(player, oldFrom, to, false);
-        if (!effects) return null;
-        return new Scan(actor, end, from, to, movement, originalMovement, recordedBefore, oldFrom);
+        if (effects) return new Scan(actor, end, from, to, movement, originalMovement, recordedBefore, oldFrom, true);
+        // The first pass of a 26.4 client also reads the fluids and fall-resetting blocks it sweeps.
+        if (player.isBedrockMovement() || !JavaFallDistance.fallsInBlockPass(player.getClientVersion())) return null;
+        boolean fall = InsideBlockEffectScan.mayAffectFall(player, from, to);
+        for (int i = 0; !fall && i < recordedBefore.size(); i++) {
+            Segment segment = recordedBefore.get(i);
+            fall = InsideBlockEffectScan.mayAffectFall(player, segment.from(), segment.to());
+        }
+        return fall ? new Scan(actor, end, from, to, movement, originalMovement, recordedBefore, oldFrom, false) : null;
     }
 
     public static State resolve(
@@ -248,7 +261,8 @@ public final class JavaInsideBlockEffects {
                 landed,
                 true,
                 false,
-                context == null ? null : context.getMovementPatch());
+                context == null ? null : context.getMovementPatch(),
+                null);
     }
 
     /**
@@ -256,11 +270,18 @@ public final class JavaInsideBlockEffects {
      * SlimeBlock#stepOn on the ground before the inside-block callbacks, and AbstractBoat#tick runs two passes.
      */
     public static State resolveAfterMove(
+            CultPlayer player, PredictionResult result, Scan scan, JavaFallDistance.Moved moved, Vec3 velocity) {
+        return resolveAfterMove(player, result, scan, moved, velocity, travelFall(result, moved));
+    }
+
+    /** {@link #resolveAfterMove} with the first pass's fall bookkeeping {@code fall}, null before 26.4. */
+    public static State resolveAfterMove(
             CultPlayer player,
             PredictionResult result,
             Scan scan,
             JavaFallDistance.Moved moved,
-            Vec3 velocity) {
+            Vec3 velocity,
+            JavaFallDistance.BlockPass fall) {
         return resolveAfterMove(
                 player,
                 result.getSimulationContext(),
@@ -268,7 +289,25 @@ public final class JavaInsideBlockEffects {
                 moved.fallDistance(),
                 velocity,
                 moved.landed(),
-                stepsOnSlime(player, result, moved));
+                stepsOnSlime(player, result, moved),
+                fall);
+    }
+
+    /**
+     * The fall bookkeeping of the travel's pass from 26.4: the movements Entity#move recorded before the travel, then
+     * the travel's own from where it began, with the fluids Entity#baseTick found. Null before 26.4.
+     */
+    public static JavaFallDistance.BlockPass travelFall(PredictionResult result, JavaFallDistance.Moved moved) {
+        SimulationContext context = result.getSimulationContext();
+        if (!JavaFallDistance.fallsInBlockPass(context.getVersion())) return null;
+        Vec3 start = context.getStart();
+        Vec3 from = recordedStart(result);
+        return JavaFallDistance.BlockPass.afterTravel(
+                context.getMovesBeforeTravel(),
+                from == null ? start : from,
+                start.add(moved.movement()),
+                moved.touchingWater(),
+                moved.touchingLava());
     }
 
     /** {@link #resolveAfterMove} for a move no prediction ran, given whether its pass steps on slime. */
@@ -279,14 +318,18 @@ public final class JavaInsideBlockEffects {
             double fallDistance,
             Vec3 velocity,
             boolean landed,
-            boolean slime) {
+            boolean slime,
+            JavaFallDistance.BlockPass fall) {
         if (scan == null) {
             PacketEntity actor =
                     context.getVehicle() == null ? context.getEntities().getSelf() : context.getVehicle();
             for (int pass = 0; slime && pass < actorTickPasses(actor); pass++) velocity = slimeStepOn(velocity);
+            // SlimeBlock#stepOn leaves the Y the first pass's checkFallDamage reads.
+            if (fall != null) fallDistance = fall.finish(actor, fallDistance, landed, velocity.y);
             return new State(fallDistance, velocity, null);
         }
-        return resolve(player, context, scan, fallDistance, velocity, landed, true, slime, context.getMovementPatch());
+        return resolve(
+                player, context, scan, fallDistance, velocity, landed, true, slime, context.getMovementPatch(), fall);
     }
 
     /** AbstractBoat#tick invokes applyEffectsFromBlocks twice; every other actor tick once. */
@@ -312,7 +355,26 @@ public final class JavaInsideBlockEffects {
             Vec3 velocity,
             boolean landed,
             JavaMovementPatch patch) {
-        return resolve(player, context, scan, distance, velocity, landed, false, false, patch);
+        return resolveBlockEntityMove(player, context, scan, distance, velocity, landed, patch, null, null);
+    }
+
+    /**
+     * {@link #resolveBlockEntityMove} with the pass's fall bookkeeping {@code fall} for {@code actor}, null where the
+     * pass keeps none: before 26.4, and for an entity the client does not control.
+     */
+    static State resolveBlockEntityMove(
+            CultPlayer player,
+            SimulationContext context,
+            Scan scan,
+            double distance,
+            Vec3 velocity,
+            boolean landed,
+            JavaMovementPatch patch,
+            PacketEntity actor,
+            JavaFallDistance.BlockPass fall) {
+        if (scan == null && fall != null)
+            return new State(fall.finish(actor, distance, landed, velocity.y), velocity, null);
+        return resolve(player, context, scan, distance, velocity, landed, false, false, patch, fall);
     }
 
     private static State resolve(
@@ -324,8 +386,13 @@ public final class JavaInsideBlockEffects {
             boolean landed,
             boolean actorTick,
             boolean slime,
-            JavaMovementPatch patch) {
+            JavaMovementPatch patch,
+            JavaFallDistance.BlockPass fall) {
         if (scan == null) return new State(distance, velocity, null);
+        // A scan without callbacks holds only what the fall bookkeeping reads, which a settled one ignores.
+        if (!scan.callbacks() && !slime && (fall == null || fall.settled(distance)))
+            return new State(
+                    fall == null ? distance : fall.finish(scan.actor(), distance, landed, velocity.y), velocity, null);
         ClientVersion version = context == null ? player.getClientVersion() : context.getVersion();
         Vec3 originalMovement = axisOrderMovement(version, scan.originalMovement(), scan.movement(), velocity);
         PacketEntity actor = scan.actor();
@@ -354,10 +421,21 @@ public final class JavaInsideBlockEffects {
                 current[0] = new State(
                         state.fallDistance(), slimeStepOn(state.velocity()), state.stuckSpeed(), state.powderContact());
             }
+            // Only the first pass of an actor tick accumulates: AbstractBoat#tick's second one does not.
+            JavaFallDistance.BlockPass falls = pass == 0 ? fall : null;
             Collisions.InsideBlockVisitor visitor = (segmentFrom, segmentTo, pos, precise) -> {
                 int block = player.compensatedWorld.getBlockStateIdAt(pos);
                 int effects = InsideBlockEffectScan.effects(block);
-                if (effects == 0) return false;
+                boolean resetting = falls != null && BlockTags.FALL_DAMAGE_RESETTING.test(block);
+                boolean fluid = falls != null && falls.sweepsFluid(player, segmentFrom, segmentTo, pos, block);
+                if (effects == 0) {
+                    // BlockBehaviour#getEntityInsideCollisionShape is the full cube, and no other callback moves.
+                    if (resetting && JavaFallDistance.BlockPass.centerPasses(segmentFrom, segmentTo, pos)) {
+                        State state = current[0];
+                        current[0] = new State(0, state.velocity(), state.stuckSpeed(), state.powderContact());
+                    }
+                    return resetting || fluid;
+                }
                 boolean powder = (effects & InsideBlockEffectScan.POWDER) != 0;
                 boolean web = (effects & InsideBlockEffectScan.WEB) != 0;
                 boolean berry = (effects & InsideBlockEffectScan.BERRY) != 0;
@@ -370,7 +448,7 @@ public final class JavaInsideBlockEffects {
                         : Shapes.block();
                 if (shape.isEmpty()) shape = Shapes.block(); // PowderSnowBlock#getEntityInsideCollisionShape
                 boolean inside = shape == Shapes.block() || intersects(segmentFrom, segmentTo, shape, pos);
-                if (!inside) return false;
+                if (!inside) return fluid;
                 State state = current[0];
                 Vec3 speed = null;
                 if (acceptsStuck) {
@@ -408,6 +486,9 @@ public final class JavaInsideBlockEffects {
                         }
                     }
                 }
+                // Entity#onInsideBlock follows the block's own entityInside.
+                if (resetting && JavaFallDistance.BlockPass.centerPasses(segmentFrom, segmentTo, pos))
+                    state = new State(0, state.velocity(), state.stuckSpeed(), state.powderContact());
                 // Shulker's velocity setter is a no-op; the next block callback reads ZERO again.
                 current[0] = shulker
                         ? new State(state.fallDistance(), Vec3.ZERO, state.stuckSpeed(), state.powderContact())
@@ -423,6 +504,14 @@ public final class JavaInsideBlockEffects {
                 visitMovement(version, from, to, originalMovement, visited, visitor);
             } else {
                 visitMovement(version, scan.oldFrom(), to, null, visited, visitor);
+            }
+            if (falls != null) {
+                State state = current[0];
+                current[0] = new State(
+                        falls.finish(actor, state.fallDistance(), landed, state.velocity().y),
+                        state.velocity(),
+                        state.stuckSpeed(),
+                        state.powderContact());
             }
         }
         return current[0];
