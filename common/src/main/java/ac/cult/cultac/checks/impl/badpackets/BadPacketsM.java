@@ -26,6 +26,7 @@ public class BadPacketsM extends Check implements CheckListener {
     // not a boolean because the server could send packets that cause
     // the client to send a respawn packet before it receives the first
     private int exempt;
+    // Whether a DeathScreen, or the confirmation its "Title Screen" button opens, may be the client's screen.
     private boolean menu;
 
     @Override
@@ -49,8 +50,9 @@ public class BadPacketsM extends Check implements CheckListener {
             flag(); // don't cancel in case of a false positive
         }
 
-        // the client closes the menu and reopens it if dead
-        menu = player.compensatedEntities.getSelf().isDead && player.packetStateData.showsDeathScreen;
+        // DeathScreen's respawn button only disables itself, and health above 0 leaves the screen up. A resize
+        // enables the button again, and "Title Screen" then "Respawn" sends one more as it closes the screen.
+        if (player.compensatedEntities.getSelf().isDead && player.packetStateData.showsDeathScreen) menu = true;
     }
 
     @CultPacketHandler
@@ -96,6 +98,10 @@ public class BadPacketsM extends Check implements CheckListener {
 
     public void onRespawn() {
         menu = false; // the client closes any open screens on respawn
+    }
+
+    public void onLogin() {
+        menu = false; // the new player's level loading screen replaces the death screen
     }
 
     // the menu is actually kept when the player's health is set to >0
