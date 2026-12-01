@@ -77,7 +77,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3"})
+            names = {"V26_2", "V26_3", "V26_4"})
     void aProvenTeleportResponseCompletesTheSetbackWithoutBeingBlocked(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             var teleports = setup.player.getSetbackTeleportUtil();
@@ -112,7 +112,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3"})
+            names = {"V26_2", "V26_3", "V26_4"})
     void everyRelativeTeleportOfABurstSentBeforeTheFirstResponseIsAccepted(ProtocolVersion version)
             throws Exception {
         try (var setup = new Setup(version)) {
@@ -153,7 +153,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3"})
+            names = {"V26_2", "V26_3", "V26_4"})
     void aTeleportProcessedWithoutItsResponseIsWithheld(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             var teleports = setup.player.getSetbackTeleportUtil();
@@ -205,7 +205,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3"})
+            names = {"V26_2", "V26_3", "V26_4"})
     void blockedReminderIsPredictedAndResetsTheCounter(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             setup.pendingSetback();
@@ -312,7 +312,7 @@ class JavaSetbackPacketOrderingTest {
         Setup(ProtocolVersion version) throws Exception {
             services = new RecordConsumerServices(version);
             // These fixtures use a 26.3 client on each host wire. Older hosts still dispatch
-            // 26.3 model values, including the received registry/tag domain, in production.
+            // model values, including the received registry/tag domain, in production.
             fixture = RecordReceiveFixture.olderHost(version);
             services.useNetwork(fixture.manager);
             player = fixture.player;

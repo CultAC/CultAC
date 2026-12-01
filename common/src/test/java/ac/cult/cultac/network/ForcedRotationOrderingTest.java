@@ -33,7 +33,7 @@ class ForcedRotationOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V1_21_9", "V1_21_11", "V26_1", "V26_2", "V26_3"})
+            names = {"V1_21_9", "V1_21_11", "V26_1", "V26_2", "V26_3", "V26_4"})
     void relativeRotationUsesThePrecedingOrderedEcho(ProtocolVersion version) {
         OfflineCultTestBootstrap.installConfig();
         try (var fixture = new RecordReceiveFixture(version)) {
@@ -57,7 +57,7 @@ class ForcedRotationOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V1_21_9", "V1_21_11", "V26_1", "V26_2", "V26_3"})
+            names = {"V1_21_9", "V1_21_11", "V26_1", "V26_2", "V26_3", "V26_4"})
     void relativeRotationUsesMovementReportedBeforeItsEcho(ProtocolVersion version) {
         OfflineCultTestBootstrap.installConfig();
         try (var fixture = new RecordReceiveFixture(version)) {
@@ -103,7 +103,7 @@ class ForcedRotationOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V1_21_9", "V1_21_11", "V26_1", "V26_2", "V26_3"})
+            names = {"V1_21_9", "V1_21_11", "V26_1", "V26_2", "V26_3", "V26_4"})
     void aRotationInAFlushBundleIsProvenByAPingAfterItsEcho(ProtocolVersion version) {
         OfflineCultTestBootstrap.installConfig();
         try (var fixture = new RecordReceiveFixture(version)) {
