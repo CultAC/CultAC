@@ -49,6 +49,14 @@ public enum PlayerAction {
         return VALUES[id == 0 ? 0 : id + 1];
     }
 
+    /**
+     * Whether the server's handling always ends the player's item use: LivingEntity#releaseUsingItem, and
+     * Player#cancelUsingItem, which stops the use without releasing it.
+     */
+    public boolean endsItemUse() {
+        return this == RELEASE_USE_ITEM || this == CANCEL_USE_ITEM;
+    }
+
     /** Also preserves native action IDs in stored check verbose data. */
     public int wireId(ProtocolVersion version) {
         if (this == CHANGE_DESTROY_DIRECTION && !version.atLeast(ProtocolVersion.V26_3)

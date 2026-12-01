@@ -50,6 +50,9 @@ public class PacketPlayerDigging {
             if (player.usesModernJavaItemUse()) releaseJavaUse(player);
             else releaseTrackedHand(player);
             RiptideUtil.clearTrackedUse(player);
+        } else if (packet.action() == PlayerAction.CANCEL_USE_ITEM) {
+            // Player#cancelUsingItem stops the use without ItemStack#releaseUsing, so a charged trident does not spin.
+            RiptideUtil.clearTrackedUse(player);
         }
 
         // Cancellation prevents post-flying checks but not movement prediction or resync.
