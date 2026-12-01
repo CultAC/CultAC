@@ -147,10 +147,11 @@ public final class SneakEdgeBackoff {
      * multiplier the client allows moves to the accepted position is not a state the client can be in, so it counts
      * for neither. From an {@code exactStart}, neither does a zero-flag reality that starts from a tick skip: the
      * client's CLIENT_TICK_END proves LocalPlayer#tick ran every tick, so its start is the committed deltaMovement.
-     * Each other carried start keeps its best carry by candidate order. The result's own start keeps the result's
-     * carry, or, when the result carries nothing or no other start carries, its best other carry. Each start keeps
-     * at most one carry, and two when only the result's own start carries, so the carried states never outnumber the
-     * larger of two and this tick's starts.
+     * Nor does one that starts with fewer of Player#causeExtraKnockback's dampings than the tick's proven hits, which
+     * each damp deltaMovement before LivingEntity#travel. Each other carried start keeps its best carry by candidate
+     * order. The result's own start keeps the result's carry, or, when the result carries nothing or no other start
+     * carries, its best other carry. Each start keeps at most one carry, and two when only the result's own start
+     * carries, so the carried states never outnumber the larger of two and this tick's starts.
      */
     static Carry addDeltaMovements(
             PredictionResult result, Vec3 accepted, Set<Vec3> out, boolean exactStart, boolean dryCurrent) {
@@ -172,10 +173,12 @@ public final class SneakEdgeBackoff {
         List<PredictionResult> otherBest = null;
         List<Vec3> otherCarries = null;
         List<PredictionResult> realities = result.getRealities();
+        int minAttackSlows = result.getSimulationContext().getMinAttackSlow();
         for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
             PredictionResult reality = realities.get(i);
             if (reality == result || reality.getFlagSeverity() != 0.0) continue;
             if (exactStart && reality.getInitialStartingVel().isTickSkip()) continue;
+            if (reality.getInitialStartingVel().getAttackSlows() < minAttackSlows) continue;
             carry.clear();
             int outcome = addDeltaMovement(reality, accepted, carry, dryCurrent);
             water |= outcome >>> STATE_SHIFT;
@@ -503,7 +506,6 @@ public final class SneakEdgeBackoff {
                 && world.getInLava() == DesyncStatus.FALSE
                 && world.getClimbingAtStart() == DesyncStatus.FALSE
                 && !world.isMightBeInBlock()
-                && context.getMaxAttackSlow() == 0
                 // LivingEntity#checkAutoSpinAttack can reset sprinting after travel when it hits a RemotePlayer.
                 && !world.isSpinAttackPlayer();
     }
