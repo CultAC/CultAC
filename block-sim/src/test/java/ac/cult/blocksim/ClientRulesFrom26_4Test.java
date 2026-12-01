@@ -1,0 +1,93 @@
+package ac.cult.blocksim;
+
+import ac.cult.blocksim.behavior.ConsumableBehavior;
+import ac.cult.blocksim.data.*;
+import ac.cult.blocksim.data.nbt.CanonicalSnbt;
+import ac.cult.blocksim.engine.*;
+import ac.cult.blocksim.interaction.*;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** The client rules 26.4 changed, each on the releases either side of the change. */
+class ClientRulesFrom26_4Test {
+    private static final DataTables DATA = DataTables.defaults();
+    private static final ItemRegistry ITEMS = new ItemRegistry(DATA);
+    private static final BlockSimulator SIM = BlockSimulator.create(DATA, ITEMS, InteractionRegistries.defaults(),
+            (context, state, shape) -> true, new ConsumableBehavior(context -> { throw new AssertionError("Not consuming food"); }));
+    private static final MiningSpeed.State MINING = new MiningSpeed.State(true, false, 0, 1, .2, -1, -1, -1);
+    private static final BlockPos FLOOR = new BlockPos(3, 63, 3), ABOVE = FLOOR.relative(Direction.UP);
+    private static final BlockSimClientVersion OLD = BlockSimClientVersion.V26_3, NEW = BlockSimClientVersion.V26_4;
+
+    private static int state(String key) { return DATA.registry().block("minecraft:" + key).defaultState(); }
+    private static int with(int state, String property, String value) { return DATA.registry().with(state, property, value); }
+    private static boolean from26_4(BlockSimClientVersion version) { return version.atLeast(NEW); }
+
+    private static SimPlayer owner(String item, int count, boolean creative, boolean sneaking, float yaw, float pitch, Vec3 position) {
+        var player = new SimPlayer(new SimPlayer.State(position, yaw, pitch, sneaking, creative, true, false,
+                creative ? SimPlayer.GameMode.CREATIVE : SimPlayer.GameMode.SURVIVAL),
+                ITEMS.stack("minecraft:" + item, count), ITEMS.empty());
+        return new SimPlayer(player.state(), player.inventory(), null,
+                new SimPlayer.Sight(position.addScaled(new Vec3(0, 1, 0), 1.62), 5.0), null, null);
+    }
+    private static SimPlayer owner(String item, int count) {
+        return owner(item, count, false, false, 0, 0, new Vec3(5.5, 64, 1.5));
+    }
+    private static SimAction.UseOn click(BlockPos pos, Direction face) {
+        return new SimAction.UseOn(Hand.MAIN_HAND, new BlockHit(pos, face,
+                new Vec3(pos.x() + .5 + face.x() * .5, pos.y() + .5 + face.y() * .5, pos.z() + .5 + face.z() * .5), false));
+    }
+    private static SimResult run(World world, SimPlayer owner, BlockSimClientVersion version, HolderSets.Overlay tags,
+                                 BreakSession.State breaking, SimAction action) {
+        var result = SIM.simulate(action, new SimInput(world, owner, new SimCooldowns(0, Map.of()), MINING, breaking, tags, version));
+        assertNull(result.decline(), version.toString());
+        return result;
+    }
+    private static SimResult run(World world, SimPlayer owner, BlockSimClientVersion version, SimAction action) {
+        return run(world, owner, version, HolderSets.Overlay.EMPTY, BreakSession.State.initial(ITEMS.empty()), action);
+    }
+
+    @Test void aNewDigTargetClearsTheDestroyDelayFrom26_4() {
+        // MultiPlayerGameMode#startDestroyBlock: destroyDelay = 0 in the branch that starts a new target.
+        for (var version : BlockSimClientVersion.values()) {
+            var world = new World(); world.states.put(ABOVE, state("stone"));
+            var afterStop = new BreakSession.State(false, FLOOR, null, ITEMS.empty(), 0.0F, 0.0F, 5);
+            var started = run(world, owner("diamond_pickaxe", 1), version, HolderSets.Overlay.EMPTY, afterStop,
+                    new SimAction.StartBreak(ABOVE, Direction.UP));
+            assertTrue(started.breaking().destroying(), version.toString());
+            assertEquals(List.of(new BreakSession.Packet(BreakSession.Action.START, ABOVE, Direction.UP)), started.breakActions());
+            assertEquals(from26_4(version) ? 0 : 5, started.breaking().delay(), version.toString());
+            var next = run(world, started.player(), version, HolderSets.Overlay.EMPTY, started.breaking(),
+                    new SimAction.ContinueBreak(ABOVE, Direction.UP));
+            assertEquals(from26_4(version), next.breaking().progress() > 0.0F, version.toString());
+            assertEquals(from26_4(version) ? 0 : 4, next.breaking().delay(), version.toString());
+        }
+    }
+
+    @Test void aCreativeDigKeepsItsDestroyDelayOnEveryClient() {
+        for (var version : BlockSimClientVersion.values()) {
+            var world = new World(); world.states.put(ABOVE, state("stone"));
+            var player = owner("diamond_pickaxe", 1, true, false, 0, 0, new Vec3(5.5, 64, 1.5));
+            var started = run(world, player, version, HolderSets.Overlay.EMPTY, BreakSession.State.initial(ITEMS.empty()),
+                    new SimAction.StartBreak(ABOVE, Direction.UP));
+            assertEquals(5, started.breaking().delay(), version.toString());
+        }
+    }
+
+    private static final class World implements StubWorldView {
+        final Map<BlockPos, Integer> states = new HashMap<>();
+        World() { for (int x = 0; x < 7; x++) for (int z = 0; z < 7; z++) states.put(new BlockPos(x, 63, z), state("stone")); }
+        public int stateAt(BlockPos pos) { return states.getOrDefault(pos, state("air")); }
+        public boolean isLoaded(BlockPos pos) { return true; }
+        public boolean isSectionEmpty(BlockPos pos) { return false; }
+        public int minY() { return -64; }
+        public int height() { return 384; }
+        public boolean isWithinBorder(BlockPos pos) { return true; }
+        public boolean creakingActiveAt(BlockPos pos) { return false; }
+        public boolean waterEvaporatesAt(BlockPos pos) { return false; }
+        public BlockEntityData blockEntityAt(BlockPos pos) { return null; }
+    }
+}
