@@ -178,7 +178,11 @@ public class WorldStageBuilder {
         DesyncStatus climbing = DesyncStatus.fromBoolean(Collisions.onClimbable(player, to.x, to.y, to.z));
 
         int toState = player.compensatedWorld.getBlockStateIdAt(BlockPos.containing(to.x, to.y, to.z));
-        if (BlockIds.is(toState, BlockIds.POWDER_SNOW)
+        // LivingEntity#handleRelativeFrictionAndCalculateMovement climbs on Entity#wasInPowderSnow, the contact the
+        // previous tick's Entity#applyEffectsFromBlocks found in the blocks it held then.
+        boolean wasInPowderSnow = lastPrediction != null
+                && lastPrediction.getSimulationContext().getWorldData().isInPowderSnow();
+        if ((BlockIds.is(toState, BlockIds.POWDER_SNOW) || wasInPowderSnow)
                 && player.getInventory().getBoots().getItem()
                         == ac.cult.cultac.utils.inventory.ItemTypes.LEATHER_BOOTS) {
             climbing = DesyncStatus.UNKNOWN;
@@ -333,7 +337,25 @@ public class WorldStageBuilder {
                 swimming,
                 simulationContext.getVehicle() != null && minFluidState.isInWater(),
                 spinTarget != SpinTarget.NONE,
-                spinTarget == SpinTarget.PLAYER);
+                spinTarget == SpinTarget.PLAYER,
+                javaPowderSnowContact(player, simulationContext));
+    }
+
+    /**
+     * Whether Entity#checkInsideBlocks of this travel may meet powder snow, whose PowderSnowBlock#entityInside applies
+     * InsideBlockEffectType.FREEZE for any living entity; its entity-inside shape is at most the full block.
+     */
+    private boolean javaPowderSnowContact(CultPlayer player, SimulationContext context) {
+        if (player.isBedrockMovement() || context.getVehicle() != null || player.gamemode == GameMode.SPECTATOR)
+            return false;
+        SimpleCollisionBox from = context.getFromActualPose(sweepFromBox);
+        SimpleCollisionBox to = context.getToActualPose(sweepToBox);
+        Vec3 movement = context.getPacketMovement();
+        return Collisions.hasState(
+                player,
+                portalReachBox.set(from).union(to),
+                block -> BlockIds.is(block, BlockIds.POWDER_SNOW),
+                (block, pos) -> Collisions.canFullBlockAffectInsideBlockMovement(from, to, movement, pos));
     }
 
     /**

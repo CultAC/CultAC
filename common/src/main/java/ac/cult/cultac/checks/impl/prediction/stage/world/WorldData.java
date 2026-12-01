@@ -99,6 +99,9 @@ public class WorldData implements DebugText.Recordable {
      */
     boolean spinAttackPlayer;
 
+    /** Whether this tick's Entity#applyEffectsFromBlocks may set Entity#isInPowderSnow, next tick's wasInPowderSnow. */
+    boolean inPowderSnow;
+
     /** Every field, as the Cult Log prints them. A new field belongs here too; CultLogContentTest checks. */
     @Override
     public void appendTo(DebugText.Builder sb) {
@@ -138,6 +141,7 @@ public class WorldData implements DebugText.Recordable {
         sb.append(", vehicleInWater=").append(vehicleInWater);
         sb.append(", spinAttackTarget=").append(spinAttackTarget);
         sb.append(", spinAttackPlayer=").append(spinAttackPlayer);
+        sb.append(", inPowderSnow=").append(inPowderSnow);
         sb.append(')');
     }
 
@@ -184,7 +188,8 @@ public class WorldData implements DebugText.Recordable {
                 swimming,
                 vehicleInWater,
                 spinAttackTarget,
-                spinAttackPlayer);
+                spinAttackPlayer,
+                inPowderSnow);
     }
 
     public boolean mustBeInLiquid() {
