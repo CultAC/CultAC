@@ -19,6 +19,8 @@ public enum MenuType {
     GENERIC_9x6,
     GENERIC_3x3,
     CRAFTER_3x3,
+    /** JukeboxMenu, from 26.4: a three-row ChestMenu. */
+    JUKEBOX,
     ANVIL,
     BEACON,
     BLAST_FURNACE,
