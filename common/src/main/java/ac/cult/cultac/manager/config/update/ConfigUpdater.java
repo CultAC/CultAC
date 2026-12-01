@@ -90,6 +90,8 @@ public final class ConfigUpdater {
         public final boolean keepsOperatorKeys;
         /** Keys only the operator moves, each with the value a file without the key stands for. */
         public final @NotNull Map<String, Object> operatorStamps;
+        /** Keyed by the version whose step moves or drops these key paths; operator keys never carry them across it. */
+        public final @NotNull Map<Integer, List<List<String>>> retiredKeys;
 
         public final @NotNull ConfigFlavor flavor;
         /** Keyed by the version this migration upgrades TO. */
@@ -103,7 +105,8 @@ public final class ConfigUpdater {
                 String versionKey,
                 boolean inPlace,
                 boolean keepsOperatorKeys,
-                @NotNull Map<String, Object> operatorStamps) {
+                @NotNull Map<String, Object> operatorStamps,
+                @NotNull Map<Integer, List<List<String>>> retiredKeys) {
             Objects.requireNonNull(resourceDirectory, "resourceDirectory");
             this.resourceDirectory = resourceDirectory.endsWith("/") ? resourceDirectory : resourceDirectory + "/";
             this.latestVersion = latestVersion;
@@ -111,6 +114,7 @@ public final class ConfigUpdater {
             this.inPlace = inPlace;
             this.keepsOperatorKeys = keepsOperatorKeys;
             this.operatorStamps = Map.copyOf(operatorStamps);
+            this.retiredKeys = Map.copyOf(retiredKeys);
             this.flavor = Objects.requireNonNull(flavor, "flavor");
             this.migrations = Map.copyOf(migrations);
         }
@@ -129,6 +133,7 @@ public final class ConfigUpdater {
             private boolean inPlace;
             private boolean keepsOperatorKeys;
             private final Map<String, Object> operatorStamps = new LinkedHashMap<>();
+            private final Map<Integer, List<List<String>>> retiredKeys = new LinkedHashMap<>();
 
             private Builder(String resourceDirectory, int latestVersion, ConfigFlavor flavor) {
                 this.resourceDirectory = resourceDirectory;
@@ -156,6 +161,16 @@ public final class ConfigUpdater {
             }
 
             /**
+             * The step to {@code toVersion} moves or drops these dotted key paths, so {@link #keepOperatorKeys} does
+             * not carry them, or anything under them, from a file older than {@code toVersion}.
+             */
+            public @NotNull Builder retires(int toVersion, @NotNull String... dottedPaths) {
+                List<List<String>> paths = retiredKeys.computeIfAbsent(toVersion, v -> new ArrayList<>());
+                for (String path : dottedPaths) paths.add(YamlMap.keys(path));
+                return this;
+            }
+
+            /**
              * {@code key} stamps the file with something only its operator moves. A file without the key stands for
              * {@code absent}, so an upgrade that copies the bundled default writes {@code absent}, not the default's
              * value.
@@ -174,7 +189,8 @@ public final class ConfigUpdater {
                         versionKey,
                         inPlace,
                         keepsOperatorKeys,
-                        operatorStamps);
+                        operatorStamps,
+                        retiredKeys);
             }
         }
     }
@@ -346,7 +362,13 @@ public final class ConfigUpdater {
         // walk records each lift in ownLog so it goes through the same
         // patcher pass as migration writes.
         autoLift(List.of(), oldData, newData, outputView);
-        if (spec.keepsOperatorKeys) keepOperatorKeys(List.of(), oldData, newData, outputView);
+        if (spec.keepsOperatorKeys) {
+            List<List<String>> retired = new ArrayList<>();
+            spec.retiredKeys.forEach((version, paths) -> {
+                if (oldVersion < version) retired.addAll(paths);
+            });
+            keepOperatorKeys(List.of(), oldData, newData, outputView, retired);
+        }
 
         // Run each version-gated migration in order.
         for (int v = oldVersion + 1; v <= spec.latestVersion; v++) {
@@ -586,16 +608,25 @@ public final class ConfigUpdater {
 
     @SuppressWarnings("unchecked")
     private static void keepOperatorKeys(
-            List<String> pathPrefix, Map<String, Object> oldData, Map<String, Object> newData, YamlMap output) {
+            List<String> pathPrefix,
+            Map<String, Object> oldData,
+            Map<String, Object> newData,
+            YamlMap output,
+            List<List<String>> retired) {
         for (Map.Entry<String, Object> entry : oldData.entrySet()) {
             List<String> currentPath = new ArrayList<>(pathPrefix);
-            currentPath.add(entry.getKey());
+            currentPath.add(String.valueOf(entry.getKey()));
+            if (retired.contains(currentPath)) continue;
             Object newValue = newData.get(entry.getKey());
             if (!newData.containsKey(entry.getKey())) {
                 output.put(currentPath, entry.getValue());
             } else if (entry.getValue() instanceof Map && newValue instanceof Map) {
                 keepOperatorKeys(
-                        currentPath, (Map<String, Object>) entry.getValue(), (Map<String, Object>) newValue, output);
+                        currentPath,
+                        (Map<String, Object>) entry.getValue(),
+                        (Map<String, Object>) newValue,
+                        output,
+                        retired);
             }
         }
     }
