@@ -173,12 +173,16 @@ class SunkPositionSyncDispatchTest {
                     Wire.writeVec3(bytes, vec(random));
                     Wire.writeVarInt(bytes, random.nextInt(4));
                 }
+                // PositionPath.Stepped.STREAM_CODEC ends with startImmediately from 26.4.
+                if (version.atLeast(ProtocolVersion.V26_4)) bytes.writeBoolean(random.nextBoolean());
             } else Wire.writeVec3(bytes, vec(random));
         } else {
             Wire.writeVec3(bytes, vec(random));
             bytes.writeZero(24);
         }
         bytes.writeFloat(random.nextFloat() * 360 - 180).writeFloat(random.nextFloat() * 180 - 90);
+        // ClientboundEntityPositionSyncPacket carries yHeadRot between xRot and onGround from 26.4.
+        if (version.atLeast(ProtocolVersion.V26_4)) bytes.writeFloat(random.nextFloat() * 360 - 180);
         bytes.writeBoolean(random.nextBoolean());
         byte[] array = ByteBufUtil.getBytes(bytes);
         bytes.release();
