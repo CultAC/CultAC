@@ -13,13 +13,13 @@ import org.junit.jupiter.api.Test;
 class LightValueCodecTest {
     @Test
     void skipConsumesExactlyTheLightPayloadForBothMaskFormats() {
-        for (var version : List.of(ProtocolVersion.V26_2, ProtocolVersion.V26_3)) {
+        for (var version : List.of(ProtocolVersion.V26_2, ProtocolVersion.V26_3, ProtocolVersion.V26_4)) {
             var input = Unpooled.buffer();
             try {
                 for (int mask = 0; mask < 4; mask++) {
                     Wire.writeVarInt(input, mask == 0 ? 1 : 0);
                     if (mask == 0) {
-                        if (version == ProtocolVersion.V26_3) input.writeByte(1);
+                        if (version.atLeast(ProtocolVersion.V26_3)) input.writeByte(1);
                         else input.writeLong(1);
                     }
                 }

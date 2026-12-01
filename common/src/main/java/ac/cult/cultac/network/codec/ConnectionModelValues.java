@@ -11,7 +11,7 @@ import java.util.function.Supplier;
 
 /**
  * One connection's model registry names and older-wire value decoder. Every platform whose
- * observed wire can differ from the 26.3 model owns one, so both use the same projection.
+ * observed wire can differ from the model wire owns one, so both use the same projection.
  */
 public final class ConnectionModelValues {
     private final ModelRegistryNamesState names = new ModelRegistryNamesState();
