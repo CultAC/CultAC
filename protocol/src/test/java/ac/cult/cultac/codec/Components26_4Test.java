@@ -8,10 +8,7 @@ import ac.cult.cultac.protocol.data.ModelRegistryData;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.shaded.vialib.api.minecraft.Holder;
 import ac.cult.shaded.vialib.api.minecraft.SoundEvent;
-import ac.cult.shaded.vialib.api.minecraft.data.StructuredData;
-import ac.cult.shaded.vialib.api.minecraft.data.StructuredDataContainer;
 import ac.cult.shaded.vialib.api.minecraft.data.StructuredDataKey;
-import ac.cult.shaded.vialib.api.minecraft.item.StructuredItem;
 import ac.cult.shaded.vialib.api.minecraft.item.data.Equippable;
 import ac.cult.shaded.vialib.api.minecraft.item.data.TooltipDisplay;
 import ac.cult.shaded.vialib.api.minecraft.item.data.consumable.Consumable1_21_2;
@@ -55,13 +52,15 @@ class Components26_4Test {
         var data = ModelRegistryData.load(version);
         return new WireValueDecoder.Registries() {
             public String name(String registry, int id) {
-                if (!registry.equals("minecraft:block_transformer")) return data.registry(registry).name(id);
+                if (!registry.equals("minecraft:block_transformer"))
+                    return data.registry(registry).name(id);
                 assertEquals(0, id);
                 return "minecraft:axe";
             }
 
             public int id(String registry, String name) {
-                if (!registry.equals("minecraft:block_transformer")) return data.registry(registry).id(name);
+                if (!registry.equals("minecraft:block_transformer"))
+                    return data.registry(registry).id(name);
                 assertEquals("minecraft:axe", name);
                 return 0;
             }
@@ -69,7 +68,9 @@ class Components26_4Test {
     }
 
     private static int id(ProtocolVersion version, String registry, String name) {
-        int id = ModelRegistryData.load(version).registry("minecraft:" + registry).id("minecraft:" + name);
+        int id = ModelRegistryData.load(version)
+                .registry("minecraft:" + registry)
+                .id("minecraft:" + name);
         assertTrue(id >= 0, version + " " + name);
         return id;
     }
@@ -111,7 +112,8 @@ class Components26_4Test {
             assertFalse(buffer.isReadable(), version + " " + component);
             // The component's own bytes stay with the stack for the same wire.
             assertArrayEquals(
-                    payload, item.componentEncodings().get("minecraft:" + component).bytes());
+                    payload,
+                    item.componentEncodings().get("minecraft:" + component).bytes());
             var patch = Unpooled.wrappedBuffer(item.components());
             try {
                 Tag value = Types.COMPOUND_TAG.read(patch).get("minecraft:" + component);
@@ -252,9 +254,7 @@ class Components26_4Test {
     @Test
     void anEquippableKeepsItsSoundsBetweenTheTwoWires() {
         byte[] older = wire(
-                OLDER,
-                "equippable",
-                equippable(sound(OLDER, "intentionally_empty"), sound(OLDER, "item.shears.snip")));
+                OLDER, "equippable", equippable(sound(OLDER, "intentionally_empty"), sound(OLDER, "item.shears.snip")));
         Tag value = returns(OLDER, "equippable", older);
         assertEquals(OPTIONAL ? null : "minecraft:intentionally_empty", field(value, "equip_sound"));
         assertEquals(OPTIONAL ? "minecraft:item.shears.snip" : null, field(value, "shearing_sound"));
@@ -353,7 +353,10 @@ class Components26_4Test {
         var older = Unpooled.buffer();
         try {
             older.writeByte(9);
-            Wire.writeVarInt(older, PrivateCodecService.metadataTypes(PrivateCodecService.types(OLDER)).particle());
+            Wire.writeVarInt(
+                    older,
+                    PrivateCodecService.metadataTypes(PrivateCodecService.types(OLDER))
+                            .particle());
             Wire.writeVarInt(older, id(OLDER, "particle_type", "current_down"));
             older.writeByte(255);
             assertEquals(1, decoder.metadata(OLDER, older, names(OLDER)).size());

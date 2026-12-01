@@ -89,7 +89,9 @@ final class TagRewriter26_4 extends TagRewriter<DummyPacketTypes> {
         for (TagData tag : tags) {
             var names = Content26_4.ENTITY_TAGS.get(Key.stripMinecraftNamespace(tag.identifier()));
             if (names == null) result.add(tag);
-            else for (String name : names) result.add(new TagData(Key.namespaced(name), tag.entries().clone()));
+            else
+                for (String name : names)
+                    result.add(new TagData(Key.namespaced(name), tag.entries().clone()));
         }
         return result;
     }

@@ -134,7 +134,8 @@ final class MappingData26_4 extends MappingDataBase {
                 target.registry("minecraft:block"));
         var values = new HashMap<String, String>();
         if (bracket >= 0)
-            for (String property : state.substring(bracket + 1, state.length() - 1).split(",")) {
+            for (String property :
+                    state.substring(bracket + 1, state.length() - 1).split(",")) {
                 int equals = property.indexOf('=');
                 values.put(property.substring(0, equals), property.substring(equals + 1));
             }
@@ -159,7 +160,8 @@ final class MappingData26_4 extends MappingDataBase {
             if (properties.containsKey(block)) continue;
             var names = new ArrayList<String>();
             if (bracket >= 0)
-                for (String property : state.substring(bracket + 1, state.length() - 1).split(","))
+                for (String property :
+                        state.substring(bracket + 1, state.length() - 1).split(","))
                     names.add(property.substring(0, property.indexOf('=')));
             properties.put(block, names);
         }

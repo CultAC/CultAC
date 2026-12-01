@@ -76,9 +76,8 @@ class Hop26_4Test {
             String state = older.blockStateName(id);
             int target = forward.blockState(id);
             // The jukebox's 26.4 playlist mode is off unless set.
-            String expected = state.startsWith("minecraft:jukebox[")
-                    ? state.replace("]", ",playlist_mode=false]")
-                    : state;
+            String expected =
+                    state.startsWith("minecraft:jukebox[") ? state.replace("]", ",playlist_mode=false]") : state;
             assertEquals(expected, newer.blockStateName(target));
             assertEquals(id, backward.blockState(target), state);
         }
@@ -112,7 +111,10 @@ class Hop26_4Test {
             String registry = entry.substring(0, entry.indexOf('/'));
             int id = newer.registry(registry).id(entry.substring(entry.indexOf('/') + 1));
             assertTrue(id >= 0, entry);
-            assertEquals(expected, older.registry(registry).name(ids(backward, registry).applyAsInt(id)), entry);
+            assertEquals(
+                    expected,
+                    older.registry(registry).name(ids(backward, registry).applyAsInt(id)),
+                    entry);
         });
         var states = Map.of(
                 "minecraft:brittle_ice[age=2]", "minecraft:frosted_ice[age=2]",
@@ -153,7 +155,8 @@ class Hop26_4Test {
         var properties = new HashMap<String, String>();
         int bracket = state.indexOf('[');
         if (bracket >= 0)
-            for (String property : state.substring(bracket + 1, state.length() - 1).split(",")) {
+            for (String property :
+                    state.substring(bracket + 1, state.length() - 1).split(",")) {
                 int equals = property.indexOf('=');
                 properties.put(property.substring(0, equals), property.substring(equals + 1));
             }
@@ -179,13 +182,19 @@ class Hop26_4Test {
                 assertTrue(state >= 0 && state < data.blockStates().size(), version + " " + id);
             }
             for (int id = 0; id < up.itemCount(); id++)
-                assertTrue(up.item(id) >= 0 && up.item(id) < newer.registry("minecraft:item").size());
+                assertTrue(up.item(id) >= 0
+                        && up.item(id) < newer.registry("minecraft:item").size());
             for (int id = 0; id < down.itemCount(); id++)
-                assertTrue(down.item(id) >= 0 && down.item(id) < data.registry("minecraft:item").size());
+                assertTrue(down.item(id) >= 0
+                        && down.item(id) < data.registry("minecraft:item").size());
             for (int id = 0; id < up.entityCount(); id++)
-                assertTrue(up.entity(id) >= -1 && up.entity(id) < newer.registry("minecraft:entity_type").size());
+                assertTrue(up.entity(id) >= -1
+                        && up.entity(id)
+                                < newer.registry("minecraft:entity_type").size());
             for (int id = 0; id < down.entityCount(); id++)
-                assertTrue(down.entity(id) >= -1 && down.entity(id) < data.registry("minecraft:entity_type").size());
+                assertTrue(down.entity(id) >= -1
+                        && down.entity(id)
+                                < data.registry("minecraft:entity_type").size());
         }
     }
 
@@ -204,7 +213,9 @@ class Hop26_4Test {
     }
 
     private static List<String> members(String... members) {
-        return java.util.Arrays.stream(members).map(member -> "minecraft:" + member).toList();
+        return java.util.Arrays.stream(members)
+                .map(member -> "minecraft:" + member)
+                .toList();
     }
 
     @Test
@@ -267,7 +278,9 @@ class Hop26_4Test {
         assertEquals(members("zombie"), backward.get("minecraft:ignores_poison_and_regen"));
         assertEquals(members("zombie", "zombie"), backward.get("minecraft:undead"));
         assertEquals(
-                tags("freeze_immune_entity_types", "ignores_poison_and_regen", "undead").keySet(), backward.keySet());
+                tags("freeze_immune_entity_types", "ignores_poison_and_regen", "undead")
+                        .keySet(),
+                backward.keySet());
     }
 
     @Test
