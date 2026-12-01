@@ -19,6 +19,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
+import ac.cult.cultac.utils.nmsutil.FluidCurrent;
 import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.util.ArrayList;
 import java.util.List;
@@ -229,9 +230,25 @@ public class VelocityTransformer {
             return input;
         }
 
+        if (WaterCurrent.sumsImpulses(player)) return applySummedFluidCurrents(player, input);
+
         List<PredVector> transformed = new ArrayList<>(input.size());
         for (PredVector vector : input) {
             transformed.add(addFluidCurrents(player, vector));
+        }
+        return transformed;
+    }
+
+    /**
+     * EntityFluidInteraction#applyCurrentsTo from 26.4: the impulses of every touched fluid as one sum, which grows to
+     * the minimum push only for a velocity it leaves under 0.003.
+     */
+    private List<PredVector> applySummedFluidCurrents(CultPlayer player, List<PredVector> input) {
+        Vec3 impulse = WaterCurrent.calculateImpulse(player, simulationContext, simulationContext.getStart());
+        if (impulse == null || !isFinite(impulse)) return input;
+        List<PredVector> transformed = new ArrayList<>(input.size());
+        for (PredVector vector : input) {
+            transformed.add(vector.add(FluidCurrent.pushedImpulse(vector.x, vector.z, impulse), "fluid current"));
         }
         return transformed;
     }

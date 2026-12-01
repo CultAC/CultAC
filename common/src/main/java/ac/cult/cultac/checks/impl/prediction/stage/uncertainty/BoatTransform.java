@@ -206,6 +206,10 @@ public class BoatTransform implements UncertaintyHandler {
     }
 
     private static Vec3 applyBoatBaseTickWaterCurrent(CultPlayer player, SimpleCollisionBox fluidBox, Vec3 vector) {
+        // From 26.4 EntityFluidInteraction#applyCurrentsTo sums every touched fluid's impulse under one minimum push.
+        if (WaterCurrent.sumsImpulses(player)) {
+            return WaterCurrent.withSummedNonPlayerCurrents(player, fluidBox, vector);
+        }
         Vec3 current = WaterCurrent.calculateNonPlayerWaterCurrent(player, fluidBox, vector);
         return current == null ? vector : vector.add(current);
     }

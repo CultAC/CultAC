@@ -193,9 +193,11 @@ public final class VelocityCandidates {
             CultPlayer player, PredictionResult result, Vec3 postMoveDelta) {
         SimulationContext context = result.getSimulationContext();
         PacketEntity vehicle = context == null ? null : context.getVehicle();
+        // From 26.4 LivingEntity#checkFallDamage refreshes no fluid: Entity#baseTick's update stands until the next tick.
         if (context == null
                 || vehicle != null && (EntityTypeUtil.isBoat(vehicle.type) || vehicle instanceof PacketEntityHappyGhast)
                 || player.getClientVersion() == ClientVersion.V_1_21_4
+                || WaterCurrent.sumsImpulses(player)
                 || context.getWorldData().getInWater().determinePessimistically()) {
             return postMoveDelta;
         }
