@@ -62,7 +62,7 @@ import org.mockito.Mockito;
 
 class EntityInteractionVisibilityTest {
     static Stream<ProtocolVersion> clients() {
-        return Stream.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_3);
+        return Stream.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_3, ProtocolVersion.MODEL);
     }
 
     static Stream<Arguments> targets() {
@@ -642,15 +642,15 @@ class EntityInteractionVisibilityTest {
     @Test
     void bundledSyncsOn263AndBedrockStartTheInterpolationAtThePreviousPosition() throws Exception {
         for (var platform : MovementPlatform.values()) {
-            for (var client : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_3}) {
-                try (var setup =
-                        new Setup(client == ClientVersion.V_26_3 ? ProtocolVersion.V26_3 : ProtocolVersion.V1_21_11)) {
+            for (var host : List.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_3, ProtocolVersion.MODEL)) {
+                var client = host == ProtocolVersion.V1_21_11 ? ClientVersion.V_1_21_11 : ClientVersion.V_26_3;
+                try (var setup = new Setup(host)) {
                     JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", client);
                     setup.player.movementPlatform = platform;
                     var fireball = afterBundledSync(setup, EntityTypeIds.FIREBALL);
                     double top = fireball.newPacketLocation.getPossibleLocationCombined(new SimpleCollisionBox()).maxY;
                     boolean placed = platform == MovementPlatform.JAVA && client == ClientVersion.V_1_21_11;
-                    assertEquals(!placed, top > SYNC_FROM.y, platform + " " + client);
+                    assertEquals(!placed, top > SYNC_FROM.y, platform + " " + client + " on " + host);
                 }
             }
         }
@@ -738,7 +738,7 @@ class EntityInteractionVisibilityTest {
 
         Setup(ProtocolVersion version) throws Exception {
             this.version = version;
-            fixture = version == ProtocolVersion.V26_3
+            fixture = version == ProtocolVersion.MODEL
                     ? new RecordReceiveFixture(version, false)
                     : RecordReceiveFixture.olderHost(version, false);
             services.useNetwork(fixture.manager);

@@ -1030,7 +1030,7 @@ class ReachInteractionRangeTest {
     }
 
     private static final List<ProtocolVersion> CODEC_BASE_VERSIONS =
-            List.of(ProtocolVersion.V26_3, ProtocolVersion.V1_21_4);
+            List.of(ProtocolVersion.MODEL, ProtocolVersion.V26_3, ProtocolVersion.V1_21_4);
 
     // ClientPacketListener#handleTeleportEntity places the entity and keeps the base relative moves decode from.
     @Test
@@ -1104,7 +1104,7 @@ class ReachInteractionRangeTest {
                 outcomes.add(version + ": " + setup.attackOutcome(id));
             }
         }
-        assertEquals(List.of("V26_3: exempt []", "V1_21_4: measured []"), outcomes);
+        assertEquals(List.of("V26_4: exempt []", "V26_3: exempt []", "V1_21_4: measured []"), outcomes);
     }
 
     // ClientPacketListener#handleMoveEntity leaves the position and the base of a rotation-only move.
@@ -1220,7 +1220,7 @@ class ReachInteractionRangeTest {
     void aLegacyTargetSyncedAwayAndBackKeepsTheMargin() throws Exception {
         List<String> failures = new ArrayList<>();
         for (ProtocolVersion version : ProtocolVersion.values()) {
-            if (version == ProtocolVersion.V26_3) continue;
+            if (version.atLeast(ProtocolVersion.V26_3)) continue;
             try (var setup = new Setup(version)) {
                 setup.bind();
                 int id = 101;
@@ -1410,10 +1410,10 @@ class ReachInteractionRangeTest {
         int nextEntity = 100;
 
         Setup() throws Exception {
-            this(ProtocolVersion.V26_3, false);
+            this(ProtocolVersion.MODEL, false);
         }
 
-        // A client that joined with this version, not one Via translates from 26.3.
+        // A client that joined with this version on a host of it, not one Via translates from the model.
         Setup(ProtocolVersion version) throws Exception {
             this(version, true);
         }
@@ -1427,7 +1427,10 @@ class ReachInteractionRangeTest {
         private Setup(ProtocolVersion version, boolean originalClient) throws Exception {
             // Simulation's flag verbose needs the tags DataStoreLifecycle registers at startup.
             VerboseCodecs.ensureRegistered();
-            fixture = new RecordReceiveFixture(version, false);
+            // A host of another version is an older host under the model, as Paper and Velocity configure it.
+            fixture = version == ProtocolVersion.MODEL
+                    ? new RecordReceiveFixture(version, false)
+                    : RecordReceiveFixture.olderHost(version, false);
             if (originalClient)
                 Mockito.when(fixture.connection.platform().getClientProtocol()).thenReturn(version);
             services.useNetwork(fixture.manager);
