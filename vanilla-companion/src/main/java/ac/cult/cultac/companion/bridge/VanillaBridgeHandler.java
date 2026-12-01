@@ -48,14 +48,20 @@ final class VanillaBridgeHandler extends ChannelInboundHandlerAdapter {
         this.endpoint = new ConnectionEndpoint(server);
     }
 
-    /** Places both handlers; on the channel's event loop, once the connection has passed login. */
+    /**
+     * Places both handlers; on the channel's event loop, once the connection has passed login. Between two protocols
+     * the game holds the codecs' places with {@code inbound_config} and {@code outbound_config}, which it replaces in
+     * place with the next codecs, so the handlers go in front of those then.
+     */
     void install() {
         ChannelPipeline pipeline = channel.pipeline();
-        if (pipeline.get(NAME) != null
-                || pipeline.get(HandlerNames.DECODER) == null
-                || pipeline.get(HandlerNames.ENCODER) == null) return;
-        pipeline.addBefore(HandlerNames.DECODER, NAME, this);
-        pipeline.addBefore(HandlerNames.ENCODER, OUTBOUND, new ChannelOutboundHandlerAdapter());
+        String decoder =
+                pipeline.get(HandlerNames.DECODER) != null ? HandlerNames.DECODER : HandlerNames.INBOUND_CONFIG;
+        String encoder =
+                pipeline.get(HandlerNames.ENCODER) != null ? HandlerNames.ENCODER : HandlerNames.OUTBOUND_CONFIG;
+        if (pipeline.get(NAME) != null || pipeline.get(decoder) == null || pipeline.get(encoder) == null) return;
+        pipeline.addBefore(decoder, NAME, this);
+        pipeline.addBefore(encoder, OUTBOUND, new ChannelOutboundHandlerAdapter());
         outbound = pipeline.context(OUTBOUND);
     }
 
