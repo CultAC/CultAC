@@ -206,6 +206,19 @@ class NewBlocksFrom26_4Test {
         assertEquals(state("air"), world.stateAt(ABOVE));
     }
 
+    @Test void anIceBallIsThrownAndConsumedLikeASnowball() {
+        // IceBallItem#use: consume(1) and SUCCESS on the client; the server spawns the projectile.
+        for (String item : new String[]{"ice_ball", "snowball"}) {
+            var result = SIM.simulate(new SimAction.Use(Hand.MAIN_HAND), new SimInput(new World(), owner(item, false),
+                    new SimCooldowns(0, Map.of()), null, BreakSession.State.initial(ITEMS.empty()), HolderSets.Overlay.EMPTY,
+                    BlockSimClientVersion.V26_4));
+            assertNull(result.decline(), item);
+            assertEquals(InteractionKind.SUCCESS, result.interaction().kind(), item);
+            assertEquals(7, result.player().hand(Hand.MAIN_HAND).count(), item);
+            assertTrue(result.writes().isEmpty(), item);
+        }
+    }
+
     private static final class World implements StubWorldView {
         final Map<BlockPos, Integer> states = new HashMap<>();
         World() { for (int x = 0; x < 7; x++) for (int z = 0; z < 7; z++) states.put(new BlockPos(x, 63, z), state("stone")); }
