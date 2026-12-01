@@ -239,6 +239,12 @@ public class WorldStageBuilder {
         // LocalPlayer#isUnderWater is the eye Player#updateIsUnderwater read before this tick's Entity#baseTick.
         boolean underwater = lastPrediction != null
                 && lastPrediction.getSimulationContext().getWorldData().isEyeInWater();
+        // From 26.4 a swim starts on isEyeInFluid, the eye this Entity#baseTick just sampled, where LocalPlayer's
+        // isUnderWater is the eye the previous one left.
+        boolean swimStartEye =
+                !player.isBedrockMovement() && simulationContext.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
+                        ? eyeInWater
+                        : underwater;
         // Entity#updateSwimming runs in Entity#baseTick, before LocalPlayer#aiStep updates the sprint and flying
         // flags; Player#updateSwimming clears it while flying, which only a flight kept since last tick proves.
         boolean swimming = simulationContext.getVehicle() == null
@@ -246,7 +252,7 @@ public class WorldStageBuilder {
                 && player.sprintState.flagBeforeAiStep()
                 && (player.swimState.swimming() && player.gamemode != GameMode.SPECTATOR
                         ? isInWater.determineOptimistically()
-                        : underwater && player.compensatedWorld.getWaterFluidLevelAt(from.x, from.y, from.z) > 0);
+                        : swimStartEye && player.compensatedWorld.getWaterFluidLevelAt(from.x, from.y, from.z) > 0);
         // Portal contact uses the swept inside-block volume.
         player.intersectedWithNetherPortal = player.isBedrockMovement()
                 ? Collisions.hasState(
