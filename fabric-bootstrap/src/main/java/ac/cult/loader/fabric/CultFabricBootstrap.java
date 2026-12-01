@@ -129,17 +129,45 @@ public final class CultFabricBootstrap implements DedicatedServerModInitializer 
         }
     }
 
+    private static final boolean GAME_SUGGESTION_TYPES = gameSuggestionTypes();
+
+    private static boolean gameSuggestionTypes() {
+        try {
+            Class.forName("net.minecraft.commands.suggestions.CustomSuggestion");
+            return true;
+        } catch (ClassNotFoundException older) {
+            return false;
+        }
+    }
+
+    /** The game's own greedy string argument from 26.4, whose command tree rejects Brigadier's; Brigadier's before. */
+    @SuppressWarnings("unchecked")
+    private static com.mojang.brigadier.arguments.ArgumentType<String> greedyString() {
+        try {
+            return (com.mojang.brigadier.arguments.ArgumentType<String>)
+                    Class.forName("net.minecraft.commands.arguments.StringArgument")
+                            .getMethod("greedyString")
+                            .invoke(null);
+        } catch (ClassNotFoundException older) {
+            return StringArgumentType.greedyString();
+        } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
     /** Registers the roots not registered yet; whether any was. */
     private synchronized boolean registerRoots(List<String> roots) {
         if (dispatcher == null) return false;
         boolean added = false;
         for (String root : roots) {
             if (registeredRoots.contains(root)) continue;
+            var arguments = Commands.argument("arguments", greedyString());
+            // 26.4's command tree only takes its own suggestion types; completion there is not wired yet.
+            if (!GAME_SUGGESTION_TYPES) arguments.suggests(this::suggest);
             dispatcher.register(Commands.literal(root)
                     .executes(context -> run(context, ""))
-                    .then(Commands.argument("arguments", StringArgumentType.greedyString())
-                            .suggests(this::suggest)
-                            .executes(context -> run(context, StringArgumentType.getString(context, "arguments")))));
+                    .then(arguments.executes(
+                            context -> run(context, StringArgumentType.getString(context, "arguments")))));
             registeredRoots.add(root);
             added = true;
         }
