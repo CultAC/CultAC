@@ -1,5 +1,6 @@
 package ac.cult.cultac.platform.vanilla;
 
+import ac.cult.cultac.companion.bridge.VanillaCommandTree;
 import ac.cult.cultac.platform.api.CommandOutcome;
 import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.platform.api.ServerFacts;
@@ -47,7 +48,7 @@ public class VanillaPlatformServer implements PlatformServer {
                 var commands = VanillaServer.get().getCommands();
                 String trimmed = command.startsWith("/") ? command.substring(1) : command;
                 String root = trimmed.split(" ", 2)[0].toLowerCase(Locale.ROOT);
-                boolean known = rootCommands(commands).getRoot().getChild(root) != null;
+                boolean known = VanillaCommandTree.has(commands, root);
                 commands.performPrefixedCommand(source, command);
                 result.complete(CommandOutcome.of(known));
             } catch (RuntimeException failure) {
@@ -123,30 +124,6 @@ public class VanillaPlatformServer implements PlatformServer {
                     .getInt(null);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unreadable) {
             return 15000;
-        }
-    }
-    /** The root command tree: {@code Commands#getDispatcher} through 26.3, the parse box's dispatcher from 26.4. */
-    private static com.mojang.brigadier.CommandDispatcher<?> rootCommands(net.minecraft.commands.Commands commands) {
-        try {
-            try {
-                return (com.mojang.brigadier.CommandDispatcher<?>)
-                        commands.getClass().getMethod("getDispatcher").invoke(commands);
-            } catch (NoSuchMethodException absent) {
-                Object box = commands.getClass().getMethod("parseBox").invoke(commands);
-                Class<?> type = box.getClass();
-                while (type != null) {
-                    try {
-                        var field = type.getDeclaredField("dispatcher");
-                        field.setAccessible(true);
-                        return (com.mojang.brigadier.CommandDispatcher<?>) field.get(box);
-                    } catch (NoSuchFieldException inherited) {
-                        type = type.getSuperclass();
-                    }
-                }
-                throw new IllegalStateException("No command dispatcher on this server version");
-            }
-        } catch (ReflectiveOperationException failure) {
-            throw new IllegalStateException(failure);
         }
     }
 }

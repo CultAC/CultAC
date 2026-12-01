@@ -183,7 +183,7 @@ final class VanillaActions implements CompanionMessageHandler {
         String line = command.startsWith("/") ? command.substring(1) : command;
         String root = line.split(" ", 2)[0];
         var commands = server.getCommands();
-        if (commands.getDispatcher().getRoot().getChild(root) == null) return false;
+        if (!VanillaCommandTree.has(commands, root)) return false;
         commands.performPrefixedCommand(server.createCommandSourceStack(), line);
         return true;
     }
