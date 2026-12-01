@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
@@ -42,7 +41,7 @@ class JavaInsideBlockEffectsAxisOrderTest {
 
     @Test
     void anUncollidedCarryReplaysTheClientsMoveAndMissesTheCobweb() {
-        Vec3 order = JavaInsideBlockEffects.axisOrderMovement(ClientVersion.V_1_21_11, ATTEMPTED, MOVED, UNCOLLIDED_CARRY);
+        Vec3 order = JavaInsideBlockEffects.axisOrderMovement(true, ATTEMPTED, MOVED, UNCOLLIDED_CARRY);
         assertEquals(MOVED.x, order.x);
         assertEquals(MOVED.z, order.z);
         assertFalse(entersWeb(order));
@@ -50,30 +49,29 @@ class JavaInsideBlockEffectsAxisOrderTest {
 
     @Test
     void aCarryOrderedUnlikeTheMoveKeepsTheAttemptedOrderAndTheCobweb() {
-        Vec3 order = JavaInsideBlockEffects.axisOrderMovement(ClientVersion.V_1_21_11, ATTEMPTED, MOVED, ENVELOPE_CARRY);
+        Vec3 order = JavaInsideBlockEffects.axisOrderMovement(true, ATTEMPTED, MOVED, ENVELOPE_CARRY);
         assertSame(ATTEMPTED, order);
         assertTrue(entersWeb(order));
     }
 
     @Test
     void aCollidedAxisKeepsTheAttemptedOrderAndTheCobweb() {
-        Vec3 order = JavaInsideBlockEffects.axisOrderMovement(ClientVersion.V_1_21_11, ATTEMPTED, MOVED, COLLIDED_CARRY);
+        Vec3 order = JavaInsideBlockEffects.axisOrderMovement(true, ATTEMPTED, MOVED, COLLIDED_CARRY);
         assertSame(ATTEMPTED, order);
         assertTrue(entersWeb(order));
     }
 
     @Test
-    void otherVersionsKeepTheAttemptedOrder() {
+    void aMoveThatBouncesOffCollidedAxesKeepsTheAttemptedOrder() {
         assertSame(
-                ATTEMPTED,
-                JavaInsideBlockEffects.axisOrderMovement(ClientVersion.V_26_2, ATTEMPTED, MOVED, UNCOLLIDED_CARRY));
+                ATTEMPTED, JavaInsideBlockEffects.axisOrderMovement(false, ATTEMPTED, MOVED, UNCOLLIDED_CARRY));
     }
 
     @Test
     void aMoveEndingInTheCobwebEntersItInEitherOrder() {
         Vec3 end = LANDING_END.add(0.0, 0.0, 0.2);
         Vec3 moved = end.subtract(WALL_END);
-        Vec3 order = JavaInsideBlockEffects.axisOrderMovement(ClientVersion.V_1_21_11, ATTEMPTED, moved, UNCOLLIDED_CARRY);
+        Vec3 order = JavaInsideBlockEffects.axisOrderMovement(true, ATTEMPTED, moved, UNCOLLIDED_CARRY);
         assertEquals(moved.x, order.x);
         assertTrue(entersWeb(end, order));
         assertTrue(entersWeb(end, ATTEMPTED));

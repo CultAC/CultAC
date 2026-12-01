@@ -62,8 +62,8 @@ public final class JavaInsideBlockEffects {
             CultPlayer player, PredictionResult result, Scan scan, double distance, Vec3 velocity, boolean landed) {
         if (scan == null) return new State(distance, velocity, null);
         var context = result.getSimulationContext();
-        Vec3 originalMovement =
-                axisOrderMovement(context.getVersion(), scan.originalMovement(), scan.movement(), velocity);
+        Vec3 originalMovement = axisOrderMovement(
+                zeroesCollidedAxes(player, context), scan.originalMovement(), scan.movement(), velocity);
         State[] current = {new State(distance, velocity, null)};
         PacketEntity actor = scan.actor();
         Vec3 end = scan.end();
@@ -174,18 +174,28 @@ public final class JavaInsideBlockEffects {
     }
 
     /**
-     * The movement whose {@code Direction#axisStepOrder} the 1.21.11 Entity#checkInsideBlocks replays for the move
-     * that leaves {@code carry}. Entity#move zeroes the deltaMovement of a collided horizontal axis, so a carry with
-     * both horizontal axes nonzero comes from a move that collided on neither and recorded the {@code moved} delta.
-     * A carry ordered unlike the moved delta did not come from that recorded move and keeps the attempted order.
+     * The movement whose {@code Direction#axisStepOrder} Entity#checkInsideBlocks replays for the move that leaves
+     * {@code carry}. When Entity#move leaves a collided horizontal axis's deltaMovement at zero, a carry with both
+     * horizontal axes nonzero comes from a move that collided on neither and recorded the {@code moved} delta. A
+     * carry ordered unlike the moved delta did not come from that recorded move and keeps the attempted order.
      */
-    static Vec3 axisOrderMovement(ClientVersion version, Vec3 attempted, Vec3 moved, Vec3 carry) {
+    static Vec3 axisOrderMovement(boolean zeroesCollidedAxes, Vec3 attempted, Vec3 moved, Vec3 carry) {
         if (attempted == null
-                || version != ClientVersion.V_1_21_11
+                || !zeroesCollidedAxes
                 || carry.x == 0.0
                 || carry.z == 0.0
                 || xStepsLast(carry) != xStepsLast(moved)) return attempted;
         return new Vec3(moved.x, attempted.y, moved.z);
+    }
+
+    /**
+     * 1.21.11 Entity#move zeroes a collided horizontal axis; from 26.2 Entity#restituteMovementAfterCollisions sets it
+     * to -v * bounciness, zero when the bounciness attribute is zero or a player not riding is sneaking.
+     */
+    private static boolean zeroesCollidedAxes(CultPlayer player, SimulationContext context) {
+        return player.getClientVersion().isOlderThan(ClientVersion.V_26_2)
+                || context.getVehicle() == null && context.isSneaking()
+                || player.compensatedEntities.getEntityInControl().bounciness == 0.0;
     }
 
     /** Direction#axisStepOrder: YZX when |x| < |z|, else YXZ. */
