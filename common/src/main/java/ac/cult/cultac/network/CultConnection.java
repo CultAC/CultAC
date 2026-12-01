@@ -323,8 +323,15 @@ public final class CultConnection
 
     @Override
     @ApiStatus.Internal
-    public void steppedMove(int entityId, int steps, float yaw, float pitch, boolean onGround, boolean hasRotation) {
-        sunkMove.holdStepped(entityId, steps, yaw, pitch, onGround, hasRotation);
+    public void steppedMove(
+            int entityId,
+            int steps,
+            boolean startImmediately,
+            float yaw,
+            float pitch,
+            boolean onGround,
+            boolean hasRotation) {
+        sunkMove.holdStepped(entityId, steps, startImmediately, yaw, pitch, onGround, hasRotation);
     }
 
     /**
@@ -343,8 +350,17 @@ public final class CultConnection
 
     @Override
     @ApiStatus.Internal
-    public void positionSync(int entityId, double x, double y, double z, float yaw, float pitch, boolean onGround) {
-        sunkPositionSync.hold(entityId, x, y, z, yaw, pitch, onGround);
+    public void positionSync(
+            int entityId,
+            double x,
+            double y,
+            double z,
+            float yaw,
+            float pitch,
+            float headYaw,
+            boolean hasHeadYaw,
+            boolean onGround) {
+        sunkPositionSync.hold(entityId, x, y, z, yaw, pitch, headYaw, hasHeadYaw, onGround);
     }
 
     /**

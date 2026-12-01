@@ -13,10 +13,18 @@ public sealed interface PositionPath permits PositionPath.Linear, PositionPath.S
         }
     }
 
-    record Stepped(List<Step> steps) implements PositionPath {
+    /**
+     * {@code startImmediately} is PositionPath.Stepped's flag, with which SteppedInterpolationHandler#startInterpolating
+     * cancels the active interpolation first; false on wires before 26.4, which carry none.
+     */
+    record Stepped(List<Step> steps, boolean startImmediately) implements PositionPath {
         public Stepped {
             steps = List.copyOf(steps);
             if (steps.isEmpty()) throw new IllegalArgumentException("A stepped position path needs an endpoint");
+        }
+
+        public Stepped(List<Step> steps) {
+            this(steps, false);
         }
 
         @Override

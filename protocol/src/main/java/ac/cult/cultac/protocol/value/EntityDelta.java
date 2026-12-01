@@ -8,9 +8,17 @@ public sealed interface EntityDelta permits EntityDelta.Linear, EntityDelta.Step
 
     record Linear(short x, short y, short z) implements EntityDelta {}
 
-    record Stepped(List<Step> steps) implements EntityDelta {
+    /**
+     * {@code startImmediately} is VecDelta.Stepped's flag, with which SteppedInterpolationHandler#startInterpolating
+     * cancels the active interpolation first; false on wires before 26.4, which carry none.
+     */
+    record Stepped(List<Step> steps, boolean startImmediately) implements EntityDelta {
         public Stepped {
             steps = List.copyOf(steps);
+        }
+
+        public Stepped(List<Step> steps) {
+            this(steps, false);
         }
     }
 
