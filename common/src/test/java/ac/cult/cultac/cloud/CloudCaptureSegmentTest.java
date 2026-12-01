@@ -243,7 +243,7 @@ class CloudCaptureSegmentTest {
     void protocolFiveJoinsNameTheRegistries() {
         try (CaptureFixture fixture = fixture()) {
             fixture.receivedRegistries(
-                    ProtocolVersion.V26_3,
+                    ProtocolVersion.MODEL,
                     Map.of("minecraft:damage_type", List.of("minecraft:arrow", "minecraft:magic")));
             fixture.uplinks.terms = CloudConnection.Terms.sections(2, 2);
             login(fixture, 7);
@@ -254,7 +254,7 @@ class CloudCaptureSegmentTest {
                     .of(IntakeMessage.KindCase.JOIN)
                     .get(0)
                     .getJoin();
-            assertEquals(777, join.getServerProtocol());
+            assertEquals(ProtocolVersion.MODEL.protocol(), join.getServerProtocol());
             assertEquals("true", join.getSettingsMap().get("send-check-flags"));
             assertEquals(
                     List.of("minecraft:arrow", "minecraft:magic"),
