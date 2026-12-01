@@ -15,11 +15,14 @@ public final class SentPositionCache {
     private double sentDistanceSquared;
     private int ticksWithoutPositionBeforeSent;
     private boolean tickSentMovement;
+    private long clientTicks;
+    private long localPlayers;
 
     /** A new LocalPlayer starts at zero; ClientPacketListener#handleMovePlayer does not write it. */
     public void onNewLocalPlayer() {
         x = y = z = 0.0;
         ticksWithoutPosition = 0;
+        localPlayers++;
     }
 
     /** The client tick's movement packet, at {@code position} when it has one. */
@@ -43,6 +46,17 @@ public final class SentPositionCache {
     public void onClientTickEnd() {
         if (!tickSentMovement) ticksWithoutPosition++;
         tickSentMovement = false;
+        clientTicks++;
+    }
+
+    /** The client ticks ended so far. */
+    public long clientTicks() {
+        return clientTicks;
+    }
+
+    /** The LocalPlayers created so far; a new one starts a new cache. */
+    public long localPlayers() {
+        return localPlayers;
     }
 
     /** A sent position, replacing the cache without counting a tick. */

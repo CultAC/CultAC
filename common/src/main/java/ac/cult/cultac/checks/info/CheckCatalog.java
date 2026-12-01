@@ -44,6 +44,7 @@ import ac.cult.cultac.checks.impl.badpackets.BadPacketsWindow;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsX;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsY;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsZ;
+import ac.cult.cultac.checks.impl.badpackets.Freecam;
 import ac.cult.cultac.checks.impl.bedrock.BedrockMovement;
 import ac.cult.cultac.checks.impl.breaking.AirLiquidBreak;
 import ac.cult.cultac.checks.impl.breaking.FarBreak;
@@ -384,6 +385,7 @@ public final class CheckCatalog {
             check(BadPacketsR.class, PACKETS),
             check(BadPacketsT.class, PACKETS),
             check(BadPacketsV.class, PACKETS),
+            check(Freecam.class, PACKETS),
             check(BadPacketsVehicle.class, PACKETS),
             check(BadPacketsW.class, PACKETS),
             check(BadPacketsWindow.class, PACKETS),
