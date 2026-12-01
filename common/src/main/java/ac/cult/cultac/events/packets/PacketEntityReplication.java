@@ -1339,7 +1339,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     PacketCodecUtil.decodeRelativeEntityPosition(position, move.stepX(i), move.stepY(i), move.stepZ(i));
             steps.add(new EntityPositionPath.Step(position, move.stepTicks(i)));
         }
-        return new EntityPositionPath(position, steps);
+        return new EntityPositionPath(position, steps, move.startImmediately());
     }
 
     @CultPacketHandler
