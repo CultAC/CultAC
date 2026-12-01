@@ -129,7 +129,9 @@ final class MappingData26_4 extends MappingDataBase {
     private String targetState(String state, ModelRegistryData target, Map<String, List<String>> properties) {
         int bracket = state.indexOf('[');
         String block = targetName(
-                "minecraft:block", bracket < 0 ? state : state.substring(0, bracket), target.registry("minecraft:block"));
+                "minecraft:block",
+                bracket < 0 ? state : state.substring(0, bracket),
+                target.registry("minecraft:block"));
         var values = new HashMap<String, String>();
         if (bracket >= 0)
             for (String property : state.substring(bracket + 1, state.length() - 1).split(",")) {
