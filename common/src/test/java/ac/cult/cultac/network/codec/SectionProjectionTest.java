@@ -15,17 +15,21 @@ import io.netty.buffer.Unpooled;
 import java.util.function.IntUnaryOperator;
 import org.junit.jupiter.api.Test;
 
-/** LevelChunkSection framing for every supported wire, read into the pinned 26.3 sections. */
+/** LevelChunkSection framing for every supported wire, read into model sections. */
 class SectionProjectionTest {
     private static final int MODEL_STATES = DataTables.defaults().registry().stateCount();
     private static final ProtocolVersion[] FRAMINGS = {
-        ProtocolVersion.V1_21_3, ProtocolVersion.V1_21_5, ProtocolVersion.V26_1, ProtocolVersion.V26_3
+        ProtocolVersion.V1_21_3,
+        ProtocolVersion.V1_21_5,
+        ProtocolVersion.V26_1,
+        ProtocolVersion.V26_3,
+        ProtocolVersion.V26_4
     };
 
     @Test
     void localPalettesKeepTheirLayoutUnderEveryFraming() {
         for (var version : FRAMINGS) {
-            var mapping = ModelIdMappings.project(version, ProtocolVersion.V26_3);
+            var mapping = ModelIdMappings.project(version, ProtocolVersion.MODEL);
             int[] blocks = {0, 10};
             int[] codes = new int[4096];
             for (int i = 0; i < codes.length; i++) codes[i] = i % 2;
@@ -40,7 +44,10 @@ class SectionProjectionTest {
                 var states = PalettedSection.readBlocks(header(output));
                 for (int i = 0; i < 4096; i++)
                     assertEquals(mapping.blockState(blocks[i % 2]), states.get(i), version.toString());
-                assertArrayEquals(filled(64, 3), PalettedSection.readBiomes(output, 64), version.toString());
+                assertArrayEquals(
+                        filled(PalettedSection.biomeCells(version), 3),
+                        biomes(output, version, 64),
+                        version.toString());
                 assertFalse(output.isReadable());
                 output.release();
             } finally {
@@ -52,7 +59,7 @@ class SectionProjectionTest {
     @Test
     void hashMapPaletteAndSingleValueSectionsProjectEachEntry() {
         var version = ProtocolVersion.V1_21_5;
-        var mapping = ModelIdMappings.project(version, ProtocolVersion.V26_3);
+        var mapping = ModelIdMappings.project(version, ProtocolVersion.MODEL);
         int[] blocks = new int[40];
         for (int i = 0; i < blocks.length; i++) blocks[i] = i * 7;
         int[] codes = new int[4096];
@@ -68,10 +75,10 @@ class SectionProjectionTest {
             var output = project(input, version, 2, mapping::blockState, 64, 64, IntUnaryOperator.identity());
             var states = PalettedSection.readBlocks(header(output));
             for (int i = 0; i < 4096; i++) assertEquals(mapping.blockState(blocks[i % blocks.length]), states.get(i));
-            PalettedSection.readBiomes(output, 64);
+            biomes(output, version, 64);
             var air = PalettedSection.readBlocks(header(output));
             assertEquals(mapping.blockState(0), air.get(4095));
-            assertArrayEquals(filled(64, 5), PalettedSection.readBiomes(output, 64));
+            assertArrayEquals(filled(64, 5), biomes(output, version, 64));
             output.release();
         } finally {
             input.release();
@@ -81,7 +88,7 @@ class SectionProjectionTest {
     @Test
     void globalBlockPalettesWidenToTheModelRegistry() {
         var version = ProtocolVersion.V1_21_3;
-        var mapping = ModelIdMappings.project(version, ProtocolVersion.V26_3);
+        var mapping = ModelIdMappings.project(version, ProtocolVersion.MODEL);
         int sourceStates = ModelRegistryData.load(version).blockStates().size();
         int sourceBits = bits(sourceStates);
         assertEquals(15, sourceBits);
@@ -116,7 +123,7 @@ class SectionProjectionTest {
                 palette(input, version, bits(70), null, codes);
                 var output = project(input, version, 1, IntUnaryOperator.identity(), 70, modelBiomes, id -> id + 1);
                 PalettedSection.readBlocks(header(output));
-                var biomes = PalettedSection.readBiomes(output, modelBiomes);
+                var biomes = biomes(output, version, modelBiomes);
                 for (int i = 0; i < 64; i++) assertEquals(i + 1, biomes[i]);
                 output.release();
             } finally {
@@ -133,7 +140,7 @@ class SectionProjectionTest {
             var output = project(input, version, 1, IntUnaryOperator.identity(), 70, 8, id -> id + 1);
             PalettedSection.readBlocks(header(output));
             assertTrue(output.getByte(output.readerIndex()) <= 3);
-            var biomes = PalettedSection.readBiomes(output, 8);
+            var biomes = biomes(output, version, 8);
             for (int i = 0; i < 64; i++) assertEquals(i % 4 + 1, biomes[i]);
             output.release();
         } finally {
@@ -269,7 +276,7 @@ class SectionProjectionTest {
                 var oldBlocks = PalettedSection.readBlocks(verification);
                 var directBlocks = section.copyBlocks();
                 for (int i = 0; i < 4096; i++) assertEquals(oldBlocks.get(i), directBlocks.get(i));
-                assertArrayEquals(PalettedSection.readBiomes(verification, modelBiomes), section.copyBiomes());
+                assertArrayEquals(biomes(verification, version, modelBiomes), section.copyBiomes());
                 int before = section.copyBlocks().get(0);
                 directBlocks.getAndSet(0, before == 0 ? 1 : 0);
                 assertEquals(before, section.copyBlocks().get(0), "Cache mutation cannot alter the packet snapshot");
@@ -278,6 +285,18 @@ class SectionProjectionTest {
             verification.release();
         }
         return Unpooled.wrappedBuffer(original);
+    }
+
+    /**
+     * The biome container of a section projected from {@code version}'s wire: its array carries no length prefix, as
+     * from 1.21.5, and it holds the cells its wire sent.
+     */
+    private static int[] biomes(ByteBuf projected, ProtocolVersion version, int registrySize) {
+        var framing = version.atLeast(ProtocolVersion.V1_21_5) ? version : ProtocolVersion.V1_21_5;
+        var section = PalettedSection.readBiomes(projected, framing, registrySize);
+        int[] values = new int[section.size()];
+        for (int i = 0; i < values.length; i++) values[i] = section.get(i);
+        return values;
     }
 
     /** Model sections always carry both counts, which the model reader recalculates. */
