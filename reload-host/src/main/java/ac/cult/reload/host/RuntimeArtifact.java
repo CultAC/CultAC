@@ -8,6 +8,9 @@ import java.util.HexFormat;
 import java.util.jar.JarFile;
 
 public record RuntimeArtifact(String build, String entrypoint, String digest) {
+    /** The package the loader's data store classes share with the engine's. */
+    static final String STORE_PACKAGE = "ac.cult.cultac.manager.datastore.";
+
     public String identity() {
         return build + "@" + digest;
     }
@@ -84,7 +87,11 @@ public record RuntimeArtifact(String build, String entrypoint, String digest) {
             var entries = archive.entries();
             while (entries.hasMoreElements()) {
                 var name = entries.nextElement().getName();
-                if (name.startsWith("ac/cult/reload/") || name.startsWith("ac/grim/grimac/api/")) {
+                if (name.startsWith("ac/cult/reload/")
+                        || name.startsWith("ac/grim/grimac/api/")
+                        || name.startsWith(STORE_PACKAGE.replace('.', '/'))
+                                && name.endsWith(".class")
+                                && RuntimeArtifact.class.getClassLoader().getResource(name) != null) {
                     throw new IOException("Runtime bundles shared ABI: " + name);
                 }
             }
