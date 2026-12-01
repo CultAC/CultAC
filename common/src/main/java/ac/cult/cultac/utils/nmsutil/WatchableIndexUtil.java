@@ -25,7 +25,11 @@ public final class WatchableIndexUtil {
 
     private WatchableIndexUtil() {}
 
-    /** Fields whose native inheritance or representation changed within protocols 768–777. */
+    /**
+     * Fields whose native inheritance or representation changed within the supported protocols. 26.4 moves none of
+     * them: its one new synced field, Zombie's DATA_FROSTBITE_CONVERSION_ID at 19, follows every Zombie field read here
+     * and shifts only ZombieVillager's three fields, to 20..22.
+     */
     public record Layout(
             int pigBoostTime,
             int striderBoostTime,

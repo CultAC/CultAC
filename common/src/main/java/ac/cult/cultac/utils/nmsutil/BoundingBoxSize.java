@@ -436,6 +436,7 @@ public class BoundingBoxSize {
             case "chicken" -> 0.3F;
             case "rabbit" -> 0.24F;
             case "zombie",
+                    "frostbite",
                     "drowned",
                     "husk",
                     "zombie_villager",
@@ -463,6 +464,7 @@ public class BoundingBoxSize {
                 case "camel", "camel_husk":
                     return 1.4F;
                 case "zombie",
+                        "frostbite",
                         "drowned",
                         "husk",
                         "zombie_villager",
@@ -478,6 +480,7 @@ public class BoundingBoxSize {
             case "chicken", "rabbit" -> 0.4F;
             case "squid", "glow_squid" -> 0.63F;
             case "zombie",
+                    "frostbite",
                     "drowned",
                     "husk",
                     "zombie_villager",
