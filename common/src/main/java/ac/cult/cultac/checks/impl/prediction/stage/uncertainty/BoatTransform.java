@@ -255,11 +255,9 @@ public class BoatTransform implements UncertaintyHandler {
         SimpleCollisionBox fluidBox = player.boatData.fluidInteractionBox == null
                 ? context.getFromMaximumExtent()
                 : player.boatData.fluidInteractionBox;
-        Vec3 water = WaterCurrent.calculateNonPlayerWaterCurrent(player, fluidBox, vector);
-        if (water != null) vector = vector.add(water);
-        // The lava current's minimum-push test reads the delta the water current already changed.
-        Vec3 lava = WaterCurrent.calculateNonPlayerLavaCurrent(player, fluidBox, vector);
-        return lava == null ? vector : vector.add(lava);
+        // The lava current's minimum-push test reads the delta the water current already changed; from 26.4
+        // EntityFluidInteraction#applyCurrentsTo sums both under one test.
+        return WaterCurrent.withNonPlayerCurrents(player, fluidBox, vector);
     }
 
     private static FloatBoatResult floatBoat(

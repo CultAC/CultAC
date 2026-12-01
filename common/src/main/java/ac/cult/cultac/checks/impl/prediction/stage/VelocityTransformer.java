@@ -11,6 +11,7 @@ import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaVelocityRange;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Riptide;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
@@ -23,6 +24,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
+import ac.cult.cultac.utils.nmsutil.FluidCurrent;
 import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.util.ArrayList;
 import java.util.List;
@@ -38,6 +40,7 @@ public class VelocityTransformer {
     private static final Vec3 attackSlowMultiplier = new Vec3(0.6, 1, 0.6);
     // A velocity outside FluidCurrent#compute's slow square.
     private static final Vec3 FAST = new Vec3(1, 0, 1);
+    private static final String FLUID_CURRENT = "fluid current";
     // The lineage step of the ridden input that the travel's LivingEntity#moveRelative adds.
     public static final String RIDDEN_INPUT = "rideable input";
 
@@ -230,11 +233,49 @@ public class VelocityTransformer {
             return input;
         }
 
+        if (!player.isBedrockMovement() && simulationContext.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4))
+            return applySummedFluidCurrents(player, input);
+
         var currents = new BaseTickCurrents(player);
         List<PredVector> transformed = new ArrayList<>(input.size());
         for (PredVector vector : input) {
             for (PredVector wet : withCurrent(currents, vector, false))
                 transformed.addAll(withCurrent(currents, wet, true));
+        }
+        return transformed;
+    }
+
+    /**
+     * EntityFluidInteraction#applyCurrentsTo from 26.4: the impulses of every touched fluid as one sum, which grows to
+     * the minimum push only for a velocity it leaves under 0.003. A range reaching across that disc carries both.
+     */
+    private List<PredVector> applySummedFluidCurrents(CultPlayer player, List<PredVector> input) {
+        Vec3 impulse =
+                WaterCurrent.calculateImpulse(player, simulationContext, simulationContext.getBaseTickStart(player));
+        if (impulse == null || !isFinite(impulse)) return input;
+        Vec3 raised = FluidCurrent.raisedImpulse(impulse);
+        List<PredVector> transformed = new ArrayList<>(input.size());
+        for (PredVector vector : input) {
+            if (raised == impulse) {
+                transformed.add(vector.add(impulse, FLUID_CURRENT));
+                continue;
+            }
+            for (PredVector part : JavaVelocityRange.splitAtSlowSquare(vector, impulse.x, impulse.z)) {
+                SimpleCollisionBox range = part.getVelocityRange();
+                double x0 = part.x + impulse.x, x1 = x0, z0 = part.z + impulse.z, z1 = z0;
+                if (range != null) {
+                    x0 += range.minX;
+                    x1 += range.maxX;
+                    z0 += range.minZ;
+                    z1 += range.maxZ;
+                }
+                double nearX = Math.max(x0, Math.min(x1, 0.0D)), nearZ = Math.max(z0, Math.min(z1, 0.0D));
+                double farX = Math.max(Math.abs(x0), Math.abs(x1)), farZ = Math.max(Math.abs(z0), Math.abs(z1));
+                boolean someSlow = nearX * nearX + nearZ * nearZ < 9.0E-6;
+                boolean allSlow = farX * farX + farZ * farZ < 9.0E-6;
+                if (!allSlow) transformed.add(part.add(impulse, FLUID_CURRENT));
+                if (someSlow) transformed.add(part.add(raised, FLUID_CURRENT));
+            }
         }
         return transformed;
     }
