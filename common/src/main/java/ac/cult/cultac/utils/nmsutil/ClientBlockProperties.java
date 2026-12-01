@@ -70,6 +70,7 @@ public final class ClientBlockProperties {
                 || BlockProps.TILT.has(material)
                 || BlockFamilies.BIG_DRIPLEAF_STEM.test(material)
                 || BlockIds.is(material, BlockIds.POINTED_DRIPSTONE)
+                || BlockIds.is(material, BlockIds.ICICLE)
                 || BlockFamilies.CHORUS_PLANT.test(material)
                 || BlockProps.CHEST_TYPE.has(material);
     }

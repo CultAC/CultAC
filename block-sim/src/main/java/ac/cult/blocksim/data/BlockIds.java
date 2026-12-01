@@ -26,6 +26,7 @@ public final class BlockIds {
     public static final BlockDefinition GLOWSTONE = REGISTRY.block(9099);
     public static final BlockDefinition GLOW_LICHEN = REGISTRY.block(10664);
     public static final BlockDefinition HONEY_BLOCK = REGISTRY.block(26002);
+    public static final BlockDefinition ICICLE = REGISTRY.block(35668);
     public static final BlockDefinition IRON_BARS = REGISTRY.block(10136);
     public static final BlockDefinition KELP = REGISTRY.block(19248);
     public static final BlockDefinition KELP_PLANT = REGISTRY.block(19274);
