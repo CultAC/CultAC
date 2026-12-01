@@ -17,6 +17,7 @@ import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.collisions.ViaClientBlockShapeMappings;
+import ac.cult.cultac.utils.latency.PalettedSection;
 import ac.cult.cultac.utils.latency.SectionStore;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
@@ -46,6 +47,10 @@ class SectionStoreWorldTest {
     private static final int STATES = DataTables.defaults().registry().stateCount();
     private static final int BIOMES = ModelRegistryNamesState.defaults().size(BIOME);
     private static final int SECTIONS = 24, MIN_Y = -64;
+    /** The model wire's biome container: a cell per block, local to eight bits. */
+    private static final int BIOME_CELLS = PalettedSection.biomeCells(ProtocolVersion.MODEL);
+
+    private static final int BIOME_LOCAL_BITS = 8;
     private static final AtomicInteger LEVELS = new AtomicInteger();
 
     private enum Write {
@@ -220,7 +225,7 @@ class SectionStoreWorldTest {
         }
     }
 
-    /** A 26.3 connection with an attached player in a level of its own, so no section pool is shared. */
+    /** A model connection with an attached player in a level of its own, so no section pool is shared. */
     private static final class Player {
         final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.MODEL, true);
         final boolean lent;
@@ -315,8 +320,8 @@ class SectionStoreWorldTest {
         }
 
         void biomes(int x, int z, SplittableRandom random) {
-            int[][] biomes = new int[SECTIONS][64];
-            for (int[] section : biomes) for (int i = 0; i < 64; i++) section[i] = random.nextInt(BIOMES);
+            int[][] biomes = new int[SECTIONS][BIOME_CELLS];
+            for (int[] section : biomes) for (int i = 0; i < BIOME_CELLS; i++) section[i] = random.nextInt(BIOMES);
             fixture.player.compensatedWorld.applyClientBiomes(level, x, z, biomes);
         }
 
@@ -483,8 +488,9 @@ class SectionStoreWorldTest {
     }
 
     /**
-     * A pinned 26.3 chunk body at ({@code x}, {@code z}): air, single states, local palettes of widths 4-8 and global
-     * ones, single, local and global biomes, empty heightmap, no block entities, empty light.
+     * A model wire chunk body at ({@code x}, {@code z}): air, single states, local palettes of widths 4-8 and global
+     * ones, single biomes and biomes in a list and in a hashed palette, empty heightmap, no block entities, empty
+     * light.
      */
     private static byte[] body(SplittableRandom random, int x, int z) {
         ByteBuf column = Unpooled.buffer();
@@ -506,10 +512,11 @@ class SectionStoreWorldTest {
                 column.writeShort(nonEmpty);
                 column.writeShort(0);
                 container(column, states, 4, 8, STATES);
-                int[] biomes = new int[64];
+                int[] biomes = new int[BIOME_CELLS];
                 Arrays.fill(biomes, random.nextInt(BIOMES));
-                if (i % 3 == 1) for (int j = 32; j < 64; j++) biomes[j] = random.nextInt(BIOMES);
-                container(column, biomes, 1, 3, BIOMES);
+                if (i % 3 == 1) for (int j = BIOME_CELLS / 2; j < BIOME_CELLS; j++) biomes[j] = random.nextInt(BIOMES);
+                if (i % 3 == 2) for (int j = 0; j < BIOME_CELLS; j += 1 + random.nextInt(600)) biomes[j] = i % BIOMES;
+                container(column, biomes, 1, BIOME_LOCAL_BITS, BIOMES);
             }
             out.writeInt(x);
             out.writeInt(z);
