@@ -8,7 +8,10 @@ import ac.cult.cultac.platform.api.manager.cloud.CloudPlatformCommandArguments;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.sender.Sender;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundExplode;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundPacket;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
 import net.kyori.adventure.text.Component;
@@ -92,9 +95,12 @@ public final class CultDebugExplosion implements BuildableCommand {
                 return;
             }
             // ClientPacketListener#handleExplosion -> LocalPlayer#addDeltaMovement adds to the
-            // client's velocity, even while riding. The center only places the sound and particle.
-            var packet = new ClientboundExplode(
-                    new Vec3d(player.x, player.y, player.z), new Vec3d(knockback.x, knockback.y, knockback.z));
+            // client's velocity, even while riding. The center only places the sound and particle. From 26.4 the
+            // knockback is an impulse of its own: ClientPacketListener#handleAddEntityMotion.
+            var impulse = new Vec3d(knockback.x, knockback.y, knockback.z);
+            ClientboundPacket packet = player.getObservedProtocol().atLeast(ProtocolVersion.V26_4)
+                    ? new ClientboundAddEntityMotion(player.entityID, impulse)
+                    : new ClientboundExplode(new Vec3d(player.x, player.y, player.z), impulse);
             player.user.write(new CultWrite(packet, silent));
             sender.sendMessage(Component.text(
                     "Sent " + (silent ? "silent " : "") + "explosion " + knockback + " via a Java packet.",

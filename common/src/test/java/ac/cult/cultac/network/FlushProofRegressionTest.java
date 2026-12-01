@@ -34,7 +34,7 @@ class FlushProofRegressionTest {
             f.place(new Vec3(.5, 64, .5), Vec3.ZERO);
             open(f.fixture);
             send(f.fixture, new ClientboundEntityMotion(f.player.entityID, new Vec3d(.5, 0, 0)));
-            send(f.fixture, new ClientboundExplode(Vec3d.ZERO, new Vec3d(.2, 0, 0)));
+            send(f.fixture, new ClientboundAddEntityMotion(f.player.entityID, new Vec3d(.2, 0, 0)));
             var kb = f.player.checkManager.getKnockbackHandler().getLastSent();
             var explosion = f.player.checkManager.getExplosionHandler().getLastSent();
             assertEquals(kb.getTransaction(), explosion.getTransaction());
@@ -54,14 +54,16 @@ class FlushProofRegressionTest {
             prepare(f.fixture);
             f.place(new Vec3(.5, 64, .5), Vec3.ZERO);
             open(f.fixture);
-            send(f.fixture, new ClientboundExplode(Vec3d.ZERO, new Vec3d(.3, 0, 0)));
+            send(f.fixture, new ClientboundAddEntityMotion(f.player.entityID, new Vec3d(.3, 0, 0)));
             send(f.fixture, new ClientboundEntityMotion(f.player.entityID, new Vec3d(.5, 0, 0)));
-            send(f.fixture, new ClientboundExplode(Vec3d.ZERO, new Vec3d(.2, 0, 0)));
+            send(f.fixture, new ClientboundAddEntityMotion(f.player.entityID, new Vec3d(.2, 0, 0)));
             f.pongThrough(f.player.lastTransactionSent.get());
             assertEquals(
-                    .2, f.player.checkManager.getExplosionHandler().secondBread.getVel().x, 1e-12);
+                    sentMotion(.2),
+                    f.player.checkManager.getExplosionHandler().secondBread.getVel().x,
+                    1e-12);
             // The motion sets a vertical speed of 0, so Entity#move finds no floor under the travel.
-            var result = f.tick(new Vec3(.5 + sentMotion(.5) + .2, 64, .5), false);
+            var result = f.tick(new Vec3(.5 + sentMotion(.5) + sentMotion(.2), 64, .5), false);
             assertTrue(JavaTickFixture.exact(result), JavaTickFixture.describe(result));
             assertEquals(0, f.player.checkManager.getExplosionHandler().violations);
             assertEquals(0, f.player.checkManager.getKnockbackHandler().violations);
@@ -74,7 +76,7 @@ class FlushProofRegressionTest {
             prepare(f.fixture);
             f.place(new Vec3(.5, 64, .5), Vec3.ZERO);
             open(f.fixture);
-            send(f.fixture, new ClientboundExplode(Vec3d.ZERO, new Vec3d(.3, 0, 0)));
+            send(f.fixture, new ClientboundAddEntityMotion(f.player.entityID, new Vec3d(.3, 0, 0)));
             send(f.fixture, new ClientboundEntityMotion(f.player.entityID, new Vec3d(.5, 0, 0)));
             f.pongThrough(f.player.lastTransactionSent.get());
             // The motion replaces the explosion's push and sets a vertical speed of 0: the travel finds no floor.
@@ -84,17 +86,20 @@ class FlushProofRegressionTest {
         }
     }
 
-    /** The speed the client reads for {@code sent}: ClientboundSetEntityMotionPacket carries it as an LpVec3. */
+    /**
+     * The speed the client reads for {@code sent}: ClientboundSetEntityMotionPacket and
+     * ClientboundAddEntityMotionPacket carry it as an LpVec3.
+     */
     private static double sentMotion(double sent) {
         return PacketCodecUtil.quantizeLpVec3(new Vec3(sent, 0, 0)).x;
     }
 
     @Test
     void aSetbackCarriesAnExplosionSentAfterAMotionInTheSameFlush() throws Exception {
-        // ClientPacketListener#handleExplosion pushes onto the motion before it, though one ping proves both. The
-        // push is sent as doubles and the motion as an LpVec3, so the sum is the motion the client read plus the push.
+        // ClientPacketListener#handleAddEntityMotion pushes onto the motion before it, though one ping proves both.
+        // Each is sent as an LpVec3, so the sum is the motion the client read plus the push it read.
         assertEquals(
-                setbackVelocityAfter(new Vec3d(.5, 0, 0), null).add(.2, 0, 0),
+                setbackVelocityAfter(new Vec3d(.5, 0, 0), null).add(sentMotion(.2), 0, 0),
                 setbackVelocityAfter(new Vec3d(.5, 0, 0), new Vec3d(.2, 0, 0)));
     }
 
@@ -107,7 +112,7 @@ class FlushProofRegressionTest {
             open(f.fixture);
             send(f.fixture, new ClientboundEntityMotion(f.player.entityID, motion));
             if (explosion != null) {
-                send(f.fixture, new ClientboundExplode(Vec3d.ZERO, explosion));
+                send(f.fixture, new ClientboundAddEntityMotion(f.player.entityID, explosion));
                 assertEquals(
                         f.player.checkManager.getKnockbackHandler().getLastSent().getTransaction(),
                         f.player.checkManager.getExplosionHandler().getLastSent().getTransaction());
@@ -287,11 +292,12 @@ class FlushProofRegressionTest {
                 if (packet.entityId() == -100) player.appendFlushProofTransaction(event);
                 else player.packetEntityReplication.onSetEntityMotion(event, player, packet);
             });
+            // An explosion's knockback, as the model wire sends it.
             routes.send(
-                    ClientboundPackets.EXPLODE,
+                    ClientboundPackets.ADD_ENTITY_MOTION,
                     PacketListenerPriority.LOW,
                     (event, player, packet) ->
-                            player.checkManager.getExplosionHandler().onExplode(event, player, packet));
+                            player.checkManager.getExplosionHandler().onAddEntityMotion(event, player, packet));
             routes.send(
                     ClientboundPackets.MOVE_VEHICLE,
                     PacketListenerPriority.LOW,
