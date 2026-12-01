@@ -126,7 +126,7 @@ class ReceivedClientActionsTest {
                     player.compensatedWorld,
                     player.checkManager.getListener(ac.cult.cultac.events.packets.PacketWorldBorder.class),
                     ac.cult.cultac.protocol.data.ModelBlockStates.project(
-                            ProtocolVersion.V26_3, ProtocolVersion.V26_3));
+                            ProtocolVersion.MODEL, ProtocolVersion.MODEL));
             var shape = ac.cult.blocksim.engine.shapes.Shapes.create(1, 64, 1, 2, 65, 2);
             var entities = player.compensatedEntities;
             var pos = new ac.cult.cultac.utils.math.Vec3(1.5, 64, 1.5);

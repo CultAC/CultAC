@@ -188,7 +188,7 @@ class JavaWithheldVehicleTickTest {
             echo(setback.getTeleportData().getLocation(), moves.getLast(), onGround);
             assertTrue(setback.isComplete(), "the setback echo was not accepted");
             return PacketCodecUtil.clientVelocityFromObserved(
-                    ProtocolVersion.V26_3, f.player.getClientVersion(), motions.getLast());
+                    ProtocolVersion.MODEL, f.player.getClientVersion(), motions.getLast());
         }
 
         void echo(Vec3 at, ClientboundMoveVehicle snap, boolean onGround) {

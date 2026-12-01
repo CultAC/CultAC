@@ -85,7 +85,7 @@ class ReceivedHangingEntitiesTest {
             var view = new BlockSimulatorWorldView(
                     player.compensatedWorld,
                     player.checkManager.getListener(PacketWorldBorder.class),
-                    ModelBlockStates.project(ProtocolVersion.V26_3, ProtocolVersion.V26_3));
+                    ModelBlockStates.project(ProtocolVersion.MODEL, ProtocolVersion.MODEL));
             assertEquals(4, view.itemFrameOutputAt(new BlockPos(1, 64, 1), Direction.NORTH));
             player.compensatedEntities.addEntity(43, type, position, 0, 0, Direction.NORTH.ordinal());
             assertEquals(Integer.MIN_VALUE, view.itemFrameOutputAt(new BlockPos(1, 64, 1), Direction.NORTH));

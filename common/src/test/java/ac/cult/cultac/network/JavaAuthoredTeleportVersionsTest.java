@@ -126,7 +126,7 @@ class JavaAuthoredTeleportVersionsTest {
     }
 
     private static final class Setup implements AutoCloseable {
-        final RecordConsumerServices services = new RecordConsumerServices(ProtocolVersion.V26_3);
+        final RecordConsumerServices services = new RecordConsumerServices(ProtocolVersion.MODEL);
         final RecordReceiveFixture fixture;
         final CultPlayer player;
         final ClientVersion version;
