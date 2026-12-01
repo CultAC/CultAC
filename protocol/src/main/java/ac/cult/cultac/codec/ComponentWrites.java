@@ -52,6 +52,12 @@ final class ComponentWrites {
                         : new DyedColor(color(tag));
             case "block_state" -> blockState(compound(tag));
             case "entity_data", "block_entity_data" -> entityData(name, compound(tag), version, registries);
+            // DispenseBehavior has no stream codec: the wire carries its persistent value.
+            case "dispense_behavior" -> tag;
+            case "tooltip_display" ->
+                version.atLeast(ProtocolVersion.V26_4)
+                        ? tooltip(compound(tag), registries)
+                        : ComponentRecordWrites.value(name, tag, registries);
             default ->
                 ComponentConsumeValues.supports(name)
                         ? ComponentConsumeValues.value(name, tag, version, registries)
@@ -82,6 +88,16 @@ final class ComponentWrites {
                         : null,
                 result,
                 value.contains("custom_name") ? string(value.get("custom_name")) : null);
+    }
+
+    /** {@code TooltipDisplay.CODEC}: lines are split and the tooltip is shown unless the value says otherwise. */
+    private static Components26_4.TooltipDisplay tooltip(CompoundTag value, WireValueDecoder.Registries registries) {
+        var hidden = value.getListTag("hidden_components");
+        var ids = new int[hidden == null ? 0 : hidden.size()];
+        for (int index = 0; index < ids.length; index++)
+            ids[index] = id(registries, "data_component_type", string(element(hidden.get(index))));
+        return new Components26_4.TooltipDisplay(
+                bool(value, "split_lines", true), bool(value, "hide_tooltip", false), ids);
     }
 
     private static LodestoneTracker lodestone(CompoundTag value) {

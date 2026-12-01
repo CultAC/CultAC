@@ -182,7 +182,8 @@ public final class PrivateCodecService implements WireValueDecoder {
             case V1_21_11 -> VersionedTypes.V1_21_11;
             case V26_1 -> VersionedTypes.V26_1;
             case V26_2 -> VersionedTypes.V26_2;
-            case V26_3, V26_4 -> VersionedTypes.V26_3;
+            case V26_3 -> VersionedTypes.V26_3;
+            case V26_4 -> Protocol26_3To26_4.TYPES;
         };
     }
 

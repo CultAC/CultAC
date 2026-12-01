@@ -82,7 +82,20 @@ class ProtocolCodecsTest {
                         assertTrue(projected.containsKey("cult:ordered"));
                         for (var values : projected.values())
                             for (String member : values) assertTrue(destination.id(member) >= 0, member);
-                        if (registry.equals("minecraft:fluid")) assertEquals(members, projected.get("cult:ordered"));
+                        if (!registry.equals("minecraft:fluid")) continue;
+                        // 26.4 has one fluid for each liquid: its 26.3 flowing fluid follows it for an older
+                        // client and has no entry on the way back.
+                        boolean flowing = source == ProtocolVersion.V26_4 && target != ProtocolVersion.V26_4;
+                        assertEquals(
+                                flowing
+                                        ? List.of(
+                                                "minecraft:empty",
+                                                "minecraft:lava",
+                                                "minecraft:flowing_lava",
+                                                "minecraft:empty")
+                                        : members,
+                                projected.get("cult:ordered"),
+                                source + " -> " + client + " -> " + target);
                     }
     }
 
