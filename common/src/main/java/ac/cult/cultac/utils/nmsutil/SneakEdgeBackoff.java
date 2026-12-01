@@ -383,7 +383,11 @@ public final class SneakEdgeBackoff {
         KnownInput keys = player.packetStateData.knownInput;
         Vec3 input = water && context.getWorldData().isSwimming()
                 ? ClientKeyInput.swimmingTravelInput(player, context, keys, itemUseMultiplier, speed)
-                : ClientKeyInput.onFootTravelInput(player, context, keys, itemUseMultiplier, movingSlowlyFactor, speed);
+                : water
+                        ? ClientKeyInput.wadingTravelInput(
+                                player, context, keys, itemUseMultiplier, movingSlowlyFactor, speed)
+                        : ClientKeyInput.onFootTravelInput(
+                                player, context, keys, itemUseMultiplier, movingSlowlyFactor, speed);
         if (input == null) return null;
         // Entity#baseTick's updateInWaterStateAndDoFluidPushing adds the water current before LocalPlayer#aiStep.
         Vec3 current = water ? WaterCurrent.calculateWaterCurrent(player, context, context.getStart(), start) : null;

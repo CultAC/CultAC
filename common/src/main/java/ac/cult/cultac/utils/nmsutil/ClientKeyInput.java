@@ -71,6 +71,27 @@ public final class ClientKeyInput {
     }
 
     /**
+     * {@link #onFootTravelInput} for a player in water that Entity#updateSwimming left not swimming. Where neither the
+     * standing nor the crouching pose fits, LocalPlayer#aiStep does not crouch it and Entity#isVisuallyCrawling is
+     * false in water, so LocalPlayer#modifyInput leaves the keys unslowed. Null where the crouching pose may fit.
+     */
+    public static Vec3 wadingTravelInput(
+            CultPlayer player,
+            SimulationContext context,
+            KnownInput keys,
+            float itemUseMultiplier,
+            float movingSlowlyFactor,
+            float speed) {
+        Vec3 input = onFootTravelInput(player, context, keys, itemUseMultiplier, movingSlowlyFactor, speed);
+        if (input != null) return input;
+        Vec3 start = context.getStart();
+        if (player.mayPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, start.x, start.y, start.z)) return null;
+        Vec3 modified = VelocityTransformer.getExactControllerModifiedInputStatic(
+                new Vec3(keys.strafeImpulse(), 0.0D, keys.forwardImpulse()), itemUseMultiplier, 1.0F);
+        return inputVector(context, modified, speed);
+    }
+
+    /**
      * {@link #travelInput} for a player Entity#updateSwimming left swimming in water, where no pose slows the input:
      * LocalPlayer#aiStep never crouches a swimming player, and Entity#isVisuallyCrawling is false in water.
      */
