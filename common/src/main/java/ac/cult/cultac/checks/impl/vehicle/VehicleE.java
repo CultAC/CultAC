@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.vehicle;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -30,7 +31,8 @@ public class VehicleE extends Check implements CheckListener {
         final int vehicle = riding == null ? -1 : riding.type;
 
         if (!EntityTypeUtil.isBoat(vehicle)) {
-            if (flag(V.write(verbose()).bool(vehicle >= 0).uint(vehicle < 0 ? 0 : vehicle)) && shouldModifyPackets()) {
+            if (flag(V.write(verbose()).bool(vehicle >= 0).uint(vehicle < 0 ? 0 : VerboseCodecs.entity(vehicle)))
+                    && shouldModifyPackets()) {
                 event.setCancelled(true);
                 player.onPacketCancel();
             }
