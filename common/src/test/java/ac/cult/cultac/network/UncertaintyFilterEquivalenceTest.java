@@ -167,7 +167,7 @@ class UncertaintyFilterEquivalenceTest {
         return (boolean[]) field.get(null);
     }
 
-    private static final int SLIME_STATE = 14379;
+    private static final int SLIME_STATE = BlockIds.SLIME_BLOCK.defaultState();
     private static final int BED_STATE = firstBedState();
 
     /** Handlers whose predicate the scenarios alone never turn false; a variant must make each one move a trace. */
