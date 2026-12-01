@@ -29,12 +29,18 @@ val blockSimVersion = "26.4"
 
 tasks.register("verifyCompleteManifest") {
     group = "verification"
-    description = "Cutover gate: fail if any audited $blockSimVersion method is still unmapped."
+    description = "Cutover gate: fail if an audited $blockSimVersion method is unmapped or reviewed for another body."
     val manifest = layout.projectDirectory.file("manifest/$blockSimVersion.tsv")
-    inputs.file(manifest)
+    val surface = layout.projectDirectory.file("manifest/$blockSimVersion-surface.tsv")
+    inputs.files(manifest, surface)
     doLast {
-        val unmapped = manifest.asFile.readLines()
-            .drop(1).filter { it.split('\t')[4] == "unmapped" }
+        val reviewed = manifest.asFile.readLines().drop(1).map { it.split('\t') }
+        val unmapped = reviewed.filter { it[4] == "unmapped" }
         check(unmapped.isEmpty()) { "Incomplete block simulator: ${unmapped.size} source methods remain unmapped." }
+        // The scanned surface holds each audited method's class, name, signature and body hash, in scan order.
+        val scanned = surface.asFile.readLines().drop(1).map { it.split('\t').take(4) }
+        check(reviewed.map { it.take(4) } == scanned) {
+            "Stale block simulator manifest: its methods or body hashes differ from the scanned $blockSimVersion surface."
+        }
     }
 }
