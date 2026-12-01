@@ -22,12 +22,16 @@ public final class RuntimeClassLoader extends URLClassLoader {
         return name.startsWith("ac.cult.cultac.") || name.startsWith("ac.cult.blocksim.");
     }
 
+    /**
+     * The data store outlives a generation, so its package is the loader's, apart from the classes an engine ships in
+     * it. {@link RuntimeArtifact#inspect} refuses an engine that ships one the loader has.
+     */
+    private boolean storeClass(String name) {
+        return name.startsWith(RuntimeArtifact.STORE_PACKAGE)
+                && findResource(name.replace('.', '/') + ".class") == null;
+    }
+
     private static boolean sharedClass(String name) {
-        if (name.startsWith("ac.cult.cultac.manager.datastore.")) {
-            String simple = name.substring(name.lastIndexOf('.') + 1).split("\\$", 2)[0];
-            return !Set.of("DataStoreLifecycle", "LiveWriteHooks", "LiveWriteHooksImpl", "ClientVersionResolver")
-                    .contains(simple);
-        }
         return name.startsWith("java.")
                 || name.startsWith("javax.")
                 || name.startsWith("jdk.")
@@ -62,7 +66,7 @@ public final class RuntimeClassLoader extends URLClassLoader {
         synchronized (getClassLoadingLock(name)) {
             var type = findLoadedClass(name);
             if (type == null) {
-                if (sharedClass(name)) type = getParent().loadClass(name);
+                if (storeClass(name) || sharedClass(name)) type = getParent().loadClass(name);
                 else if (privateClass(name)) type = findClass(name);
                 else {
                     try {
