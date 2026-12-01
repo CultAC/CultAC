@@ -211,10 +211,16 @@ public class PacketEntityShulker extends PacketEntity {
                         CultMath.floor(position.x) >> 4, CultMath.floor(position.z) >> 4);
     }
 
-    /** Shulker#updatePeekAmount's step of {@code peek} towards DATA_PEEK_ID {@code raw}. */
-    private static float step(float peek, byte raw) {
+    /**
+     * Shulker#updatePeekAmount's step of {@code peek} towards DATA_PEEK_ID {@code raw}. Through 26.3 a closing peek
+     * stays at or under 1 and an opening one at or over 0; from 26.4 Mth#approach steps a peek outside that range by
+     * 0.05 like any other.
+     */
+    private float step(float peek, byte raw) {
         float target = raw * 0.01F;
         if (peek == target) return peek;
+        if (!player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4))
+            return peek < target ? Math.clamp(peek + 0.05F, peek, target) : Math.clamp(peek - 0.05F, target, peek);
         return peek > target ? CultMath.clamp(peek - 0.05F, target, 1.0F) : CultMath.clamp(peek + 0.05F, 0.0F, target);
     }
 
