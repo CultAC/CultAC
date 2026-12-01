@@ -93,9 +93,23 @@ public final class CultConfigSpecs {
      * rewriting adds the keys.
      *
      * <p>v21 → v22: adds {@code skip-unheld-checks}; default rewriting adds the key.
+     *
+     * <p>Settings the operator added that the bundled default lacks, such as a check's {@code exempt-regex} or
+     * {@code drift}, survive every upgrade, except the keys a step moves or drops when the file predates it.
      */
     public static @NotNull ConfigUpdater.Spec mainConfig() {
         return ConfigUpdater.Spec.builder("/config/", 22, ConfigUpdater.ConfigFlavor.V2)
+                .keepOperatorKeys()
+                .retires(10, "history")
+                .retires(
+                        17,
+                        "network.transport",
+                        "network.network",
+                        "network.redis.uri",
+                        "network.nats.servers",
+                        "network.uri",
+                        "network.nats-credentials-file",
+                        "network.secret")
                 .operatorStamp(CheckNames.CONFIG_KEY, CheckNames.FIRST)
                 .migration(10, ctx -> {
                     String typeRaw = ctx.input().getString("history.database.type");
