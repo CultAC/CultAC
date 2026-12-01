@@ -109,6 +109,24 @@ class ClientRulesFrom26_4Test {
         }
     }
 
+    @Test void aTaggedNeighbourWithoutAnAxisCountsAsAnAlignedLogFrom26_4() {
+        // CreakingHeartBlock#hasRequiredLogs reads neighbour.getValueOrElse(AXIS, axis) from 26.4.
+        var tags = new HolderSets.Overlay(Map.of("block:minecraft:pale_oak_logs", Set.of("minecraft:pale_oak_log", "minecraft:stone")));
+        var world = new World();
+        world.states.put(ABOVE.relative(Direction.UP), state("stone"));
+        var placed = run(world, owner("creaking_heart", 1), NEW, tags, BreakSession.State.initial(ITEMS.empty()), click(FLOOR, Direction.UP));
+        assertEquals("dormant", DATA.registry().value(placed.writes().getFirst().newState(), "creaking_heart_state"));
+
+        for (var version : BlockSimClientVersion.values()) for (String axis : new String[]{"y", "x"}) {
+            world = new World();
+            world.states.put(FLOOR, with(state("pale_oak_log"), "axis", axis));
+            world.states.put(ABOVE.relative(Direction.UP), with(state("pale_oak_log"), "axis", axis));
+            placed = run(world, owner("creaking_heart", 1), version, tags, BreakSession.State.initial(ITEMS.empty()), click(FLOOR, Direction.UP));
+            assertEquals(axis.equals("y") ? "dormant" : "uprooted",
+                    DATA.registry().value(placed.writes().getFirst().newState(), "creaking_heart_state"), version + " " + axis);
+        }
+    }
+
     private static final class World implements StubWorldView {
         final Map<BlockPos, Integer> states = new HashMap<>();
         World() { for (int x = 0; x < 7; x++) for (int z = 0; z < 7; z++) states.put(new BlockPos(x, 63, z), state("stone")); }
