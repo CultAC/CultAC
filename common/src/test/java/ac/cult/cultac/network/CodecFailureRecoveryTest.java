@@ -14,11 +14,19 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.UnpooledByteBufAllocator;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class CodecFailureRecoveryTest {
+    /** Every wire the model values project from. */
+    static Stream<ProtocolVersion> olderHosts() {
+        return Arrays.stream(ProtocolVersion.values()).filter(version -> version != ProtocolVersion.MODEL);
+    }
+
     @ParameterizedTest
     @EnumSource(ProtocolVersion.class)
     void outboundDecodeFailurePreservesBytesPromiseAndInspection(ProtocolVersion version) {
@@ -51,7 +59,7 @@ class CodecFailureRecoveryTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = ProtocolVersion.class, names = "V26_3", mode = EnumSource.Mode.EXCLUDE)
+    @MethodSource("olderHosts")
     void unknownRegistryDecodeFailureKeepsTheSameHandlersAndLaterStateUpdates(ProtocolVersion version)
             throws Exception {
         try (var fixture = RecordReceiveFixture.olderHost(version)) {
@@ -80,7 +88,7 @@ class CodecFailureRecoveryTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = ProtocolVersion.class, names = "V26_3", mode = EnumSource.Mode.EXCLUDE)
+    @MethodSource("olderHosts")
     void untrackedPlayValuesForwardWithoutOlderWireDecoding(ProtocolVersion version) throws Exception {
         try (var fixture = RecordReceiveFixture.olderHost(version, false)) {
             var type = fixture.connection.packets().writableType(update());
@@ -101,7 +109,7 @@ class CodecFailureRecoveryTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = ProtocolVersion.class, names = "V26_3", mode = EnumSource.Mode.EXCLUDE)
+    @MethodSource("olderHosts")
     void authoredEncodeFailureFailsOnlyThatWriteAndTheNextWriteIsInspected(ProtocolVersion version) throws Exception {
         try (var fixture = RecordReceiveFixture.olderHost(version)) {
             var type = fixture.connection.packets().writableType(update());

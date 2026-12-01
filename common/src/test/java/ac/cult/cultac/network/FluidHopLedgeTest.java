@@ -54,7 +54,7 @@ class FluidHopLedgeTest {
         for (BlockDefinition fluid : new BlockDefinition[] {BlockIds.WATER, BlockIds.LAVA}) {
             cases.add(Arguments.of(ProtocolVersion.V1_21_4, ClientVersion.V_1_21_4, fluid));
             cases.add(Arguments.of(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11, fluid));
-            cases.add(Arguments.of(ProtocolVersion.V26_3, ClientVersion.V_26_3, fluid));
+            cases.add(Arguments.of(ProtocolVersion.MODEL, ClientVersion.V_26_3, fluid));
         }
         return cases.build();
     }
@@ -63,20 +63,20 @@ class FluidHopLedgeTest {
         return Stream.of(
                 Arguments.of(ProtocolVersion.V1_21_4, ClientVersion.V_1_21_4),
                 Arguments.of(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11),
-                Arguments.of(ProtocolVersion.V26_3, ClientVersion.V_26_3));
+                Arguments.of(ProtocolVersion.MODEL, ClientVersion.V_26_3));
     }
 
     static Stream<Arguments> exactEffectVersions() {
         return Stream.of(
                 Arguments.of(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11),
-                Arguments.of(ProtocolVersion.V26_3, ClientVersion.V_26_3));
+                Arguments.of(ProtocolVersion.MODEL, ClientVersion.V_26_3));
     }
 
     static Stream<Arguments> columns() {
         Stream.Builder<Arguments> cases = Stream.builder();
         for (boolean drag : new boolean[] {false, true}) {
             cases.add(Arguments.of(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11, drag));
-            cases.add(Arguments.of(ProtocolVersion.V26_3, ClientVersion.V_26_3, drag));
+            cases.add(Arguments.of(ProtocolVersion.MODEL, ClientVersion.V_26_3, drag));
         }
         return cases.build();
     }
