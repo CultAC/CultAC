@@ -55,21 +55,14 @@ class NetUpdatesTest {
         placeholders.close();
     }
 
-    /** A loader's host API from before it installed builds. */
-    interface OlderHost {
-        String build();
-    }
-
     /** A proxy on {@value #RUNNING} whose loader records each install and answers it with {@code line}. */
     private final class Proxy implements NetCommands.Local, NetUpdates.Builds {
         private final String id;
         private final LongFunction<String> line;
-        private final NetUpdates.@Nullable Builds builds;
 
-        Proxy(String id, LongFunction<String> line, NetUpdates.@Nullable Builds builds) {
+        Proxy(String id, LongFunction<String> line) {
             this.id = id;
             this.line = line;
-            this.builds = builds;
         }
 
         @Override
@@ -94,17 +87,7 @@ class NetUpdatesTest {
 
         @Override
         public NetUpdates.Builds builds() {
-            return builds == null ? this : builds;
-        }
-
-        @Override
-        public boolean installs() {
-            return true;
-        }
-
-        @Override
-        public String loader() {
-            return "0.1.0-b142-dev-1234567";
+            return this;
         }
 
         @Override
@@ -181,13 +164,9 @@ class NetUpdatesTest {
     }
 
     private NetworkService proxy(String id, LongFunction<String> line) {
-        return proxy(id, line, null);
-    }
-
-    private NetworkService proxy(String id, LongFunction<String> line, NetUpdates.@Nullable Builds builds) {
         return networks.service(id)
                 .platform(new Players().proxy(null))
-                .net(new Proxy(id, line, builds))
+                .net(new Proxy(id, line))
                 .start();
     }
 
@@ -232,19 +211,6 @@ class NetUpdatesTest {
         assertEquals(List.of("p5 b150 null Console from p3"), installs);
         assertTrue(
                 heard("canary p5 did not activate b150; the rest were not updated"),
-                console.plain().toString());
-    }
-
-    @Test
-    void aProxyWhoseLoaderPredatesInstallsAnswersThatItNeedsARestart() throws Exception {
-        NetworkService p3 = proxy("p3", ACTIVATES);
-        proxy("p5", ACTIVATES, new NetUpdates.HostBuilds(OlderHost.class, () -> null, () -> "0.1.0-b142-dev-1234567"));
-
-        update(p3, "p5", "150");
-
-        assertTrue(installs.isEmpty());
-        assertTrue(
-                console.plain().contains("p5 » needs a proxy restart (loader b142 → b149)"),
                 console.plain().toString());
     }
 }
