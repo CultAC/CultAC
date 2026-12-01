@@ -61,6 +61,7 @@ class ObserveOnlyCallSiteTest {
             "velocity-platform",
             "velocity-bootstrap",
             "paper-companion",
+            "paper-bridge",
             "bridge-protocol",
             "reload-api",
             "reload-host",
@@ -340,7 +341,7 @@ class ObserveOnlyCallSiteTest {
             cloud/transport/CloudConnection.java#onNext(List) cancel
             companion/api/ApiModule.java#disable() cancel
             companion/api/ApiModule.java#disable() shutdown
-            companion/bridge/BridgeModule.java#disable() cancel
+            companion/bridge/PaperBridge.java#stop() cancel
             companion/command/CommandModule.java#disable() cancel
             manager/portal/PortalSyncService.java#stop() cancel
             platform/bukkit/scheduler/bukkit/BukkitTaskHandle.java#cancel() cancel
@@ -384,7 +385,8 @@ class ObserveOnlyCallSiteTest {
             reload/host/BuildUpdates.java#onNext(List) cancel x2
             [] the companion runs a proxy request; each proxy caller is listed
             companion/api/ApiModule.java#dispatchConsole(JavaPlugin,String) dispatchCommand
-            companion/bridge/BridgeInjector.java#install() inject x2
+            companion/bridge/BridgeInjector.java#attach(Channel) inject x2
+            companion/bridge/BridgeInjector.java#install() inject
             companion/bridge/ServerActions.java#consoleExec(CompanionSession,ConsoleExec) dispatchCommand
             companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) clearActiveItem
             companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) closeInventory
