@@ -7,6 +7,7 @@ import ac.cult.reload.api.HostContext;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
 import net.minecraft.server.MinecraftServer;
@@ -24,7 +25,11 @@ final class FabricPlatform extends VanillaLoader {
 
         @Override
         public @Nullable PlatformPlugin getPlugin(String name) {
-            return FabricLoader.getInstance().getModContainer(name).map(Mod::new).orElse(null);
+            // Mod ids are lower case (ViaFabric's ViaVersion is "viaversion"); callers pass plugin names.
+            return FabricLoader.getInstance()
+                    .getModContainer(name.toLowerCase(Locale.ROOT))
+                    .map(Mod::new)
+                    .orElse(null);
         }
     };
 
@@ -79,7 +84,8 @@ final class FabricPlatform extends VanillaLoader {
     private static List<Method> valueMethods() {
         try {
             var methods = new ArrayList<Method>();
-            for (Method method : Class.forName("me.lucko.fabric.api.permissions.v0.Permissions").getMethods()) {
+            for (Method method : Class.forName("me.lucko.fabric.api.permissions.v0.Permissions")
+                    .getMethods()) {
                 var parameters = method.getParameterTypes();
                 if (method.getName().equals("getPermissionValue")
                         && parameters.length == 2
