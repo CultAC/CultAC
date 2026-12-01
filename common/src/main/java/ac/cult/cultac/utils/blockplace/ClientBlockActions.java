@@ -259,12 +259,15 @@ public final class ClientBlockActions {
 
     /**
      * The client whose block and item rules the simulator applies. A Bedrock session keeps the rules of the 26.3
-     * model: its client is no Java client, and a Java release does not change what it does.
+     * model: its client is no Java client, and a Java release does not change what it does. A Java client older
+     * than the rules reach takes the oldest of them.
      */
     public static BlockSimClientVersion rules(CultPlayer player) {
-        return player.isBedrockMovement()
-                ? BlockSimClientVersion.V26_3
-                : BlockSimClientVersion.of(player.getClientVersion().getProtocolVersion());
+        if (player.isBedrockMovement()) return BlockSimClientVersion.V26_3;
+        int protocol = player.getClientVersion().getProtocolVersion();
+        return protocol < BlockSimClientVersion.V1_21_2.protocol()
+                ? BlockSimClientVersion.V1_21_2
+                : BlockSimClientVersion.of(protocol);
     }
 
     /** Read-only action preparation, also usable by the off-git shadow comparison. */

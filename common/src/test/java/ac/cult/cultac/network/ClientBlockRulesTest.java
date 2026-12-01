@@ -21,6 +21,8 @@ class ClientBlockRulesTest {
     void aJavaClientIsSimulatedWithItsOwnBlockRules() throws Exception {
         try (var services = new RecordConsumerServices();
                 var record = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
+            pin(record.player, ClientVersion.V_1_21);
+            assertEquals(BlockSimClientVersion.V1_21_2, ClientBlockActions.rules(record.player));
             pin(record.player, ClientVersion.V_1_21_2);
             assertEquals(BlockSimClientVersion.V1_21_2, ClientBlockActions.rules(record.player));
             pin(record.player, ClientVersion.V_26_3);
@@ -46,6 +48,8 @@ class ClientBlockRulesTest {
                 var record = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = record.player;
             int honey = BlockIds.HONEY_BLOCK.defaultState();
+            pin(player, ClientVersion.V_1_21);
+            assertEquals(false, player.compensatedWorld.geometry().isFaceSturdy(honey, POS, Direction.DOWN));
             pin(player, ClientVersion.V_26_3);
             assertEquals(false, player.compensatedWorld.geometry().isFaceSturdy(honey, POS, Direction.DOWN));
             pin(player, ClientVersion.V_26_4);

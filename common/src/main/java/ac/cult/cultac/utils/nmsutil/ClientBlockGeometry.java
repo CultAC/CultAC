@@ -18,8 +18,8 @@ import ac.cult.blocksim.engine.shapes.VoxelShape;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.blocksim.entity.PaintingSize;
 import ac.cult.blocksim.interaction.BlockHit;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
-import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.collisions.ClientBlockShapes;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import com.google.gson.JsonElement;
@@ -52,18 +52,28 @@ public final class ClientBlockGeometry {
 
     private final CompensatedWorld world;
     private final View view;
-    // The level of the client whose rules the last query read: a block's sturdy faces and support shape depend on it.
+    // The level of the client the last query was for: a block's sturdy faces and support shape depend on it.
     private SimLevel level;
+    private ClientVersion levelClient;
 
     public ClientBlockGeometry(CompensatedWorld world) {
         this.world = world;
         view = new View(world);
     }
 
+    /**
+     * Shapes by the rules of the player's client. The 26.3 rules serve every client before 26.4, the ones the block
+     * rules do not reach and a Bedrock session included.
+     */
     private SimLevel level() {
-        BlockSimClientVersion rules = ClientBlockActions.rules(world.player);
+        CultPlayer player = world.player;
+        ClientVersion client = player.isBedrockMovement() ? null : player.getClientVersion();
         SimLevel current = level;
-        if (current == null || current.clientVersion() != rules) {
+        if (current == null || client != levelClient) {
+            BlockSimClientVersion rules = client == null || client.isOlderThan(ClientVersion.V_26_4)
+                    ? BlockSimClientVersion.V26_3
+                    : BlockSimClientVersion.of(client.getProtocolVersion());
+            levelClient = client;
             level = current = new SimLevel(view, Rules.DATA.registry(), Rules.BEHAVIORS, rules);
         }
         return current;
