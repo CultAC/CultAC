@@ -3,6 +3,7 @@ package ac.cult.cultac.utils.latency;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsM;
 import ac.cult.cultac.network.packet.EntityMetadata;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.EntityPose;
@@ -196,10 +197,12 @@ public final class BaseEntityMetadataApply {
         if (saddleData != null) {
             ((PacketEntityRideable) entity).hasSaddle = (boolean) saddleData.value();
         }
+        boolean zeroStops =
+                !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4);
         if (entity.type == EntityTypeIds.PIG) {
             EntityMetadata.Entry boostData = WatchableIndexUtil.getIndex(watchableObjects, layout.pigBoostTime());
             if (boostData != null && boostData.value() instanceof Integer boost) {
-                ((PacketEntityRideable) entity).boost.onSynced(boost);
+                ((PacketEntityRideable) entity).boost.onSynced(boost, zeroStops);
             }
             return;
         }
@@ -207,7 +210,7 @@ public final class BaseEntityMetadataApply {
         if (entity instanceof PacketEntityStrider) {
             EntityMetadata.Entry boostData = WatchableIndexUtil.getIndex(watchableObjects, layout.striderBoostTime());
             if (boostData != null && boostData.value() instanceof Integer boost) {
-                ((PacketEntityRideable) entity).boost.onSynced(boost);
+                ((PacketEntityRideable) entity).boost.onSynced(boost, zeroStops);
             }
         }
     }
