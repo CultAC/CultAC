@@ -1,6 +1,6 @@
 package ac.cult.blocksim.entity;
 
-/** Pre-resolved handles in the bundled 26.3 model; independent of host registry IDs. */
+/** Pre-resolved handles in the bundled model; independent of host registry IDs. */
 public final class EntityTypeIds {
     public static final int ARMOR_STAND = id("armor_stand");
     public static final int AXOLOTL = id("axolotl");

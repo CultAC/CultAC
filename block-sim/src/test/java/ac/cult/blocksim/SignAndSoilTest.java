@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class SignAndSoilTest {
     private static final DataTables DATA;
     private static final BlockPos POS = new BlockPos(0, 64, 0);
-    static { try { DATA = DataTables.load("26.3"); } catch (Exception e) { throw new ExceptionInInitializerError(e); } }
+    static { try { DATA = DataTables.load(DataTables.VERSION); } catch (Exception e) { throw new ExceptionInInitializerError(e); } }
     private static int state(String name) { return DATA.registry().block("minecraft:" + name).defaultState(); }
     private static int with(int state, String key, String value) { return DATA.registry().with(state, key, value); }
 

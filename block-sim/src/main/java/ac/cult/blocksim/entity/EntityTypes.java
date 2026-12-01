@@ -1,6 +1,7 @@
 package ac.cult.blocksim.entity;
 
 import ac.cult.blocksim.data.Box;
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.Vec3;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -13,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Immutable 26.3 model entity facts. Host and wire IDs are mapped before this lookup. */
+/** Immutable model-version entity facts. Host and wire IDs are mapped before this lookup. */
 public final class EntityTypes {
     public static final int LIVING = 1, ANIMAL = 2, AGEABLE = 4, PROJECTILE = 8, HORSE = 16, BOAT = 32, MINECART = 64,
         BLOCK_ATTACHED = 128, ARROW = 256, CHESTED_HORSE = 512;
@@ -62,7 +63,7 @@ public final class EntityTypes {
     }
     private static final class Defaults {
         static final EntityTypes VALUE;
-        static { try { VALUE = load("26.3"); } catch (IOException e) { throw new ExceptionInInitializerError(e); } }
+        static { try { VALUE = load(DataTables.VERSION); } catch (IOException e) { throw new ExceptionInInitializerError(e); } }
     }
     public static EntityTypes defaults() { return Defaults.VALUE; }
     private final List<Type> types;

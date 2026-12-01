@@ -12,6 +12,9 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+// The model version whose tables and audit manifests this project regenerates.
+val blockSimVersion = "26.4"
+
 // Only explicit regeneration resolves or compiles the pinned Minecraft worker.
 val vanilla by sourceSets.creating
 val vanillaJar = providers.gradleProperty("blockSimVanillaJar")
@@ -28,12 +31,12 @@ vanilla.runtimeClasspath += vanillaClasspath
 
 tasks.register<JavaExec>("regenerateBlockSimData") {
     group = "generation"
-    description = "Regenerates bundled 26.3 tables from the SHA-256 pinned client jar."
+    description = "Regenerates bundled $blockSimVersion tables from the SHA-256 pinned client jar."
     dependsOn(vanilla.classesTaskName, tasks.classes)
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("ac.cult.blocksim.generator.GenerationLauncher")
     maxHeapSize = "2g"
-    args(providers.gradleProperty("blockSimOutput").getOrElse(rootProject.file("block-sim/src/main/resources/block-sim/26.3").absolutePath))
+    args(providers.gradleProperty("blockSimOutput").getOrElse(rootProject.file("block-sim/src/main/resources/block-sim/$blockSimVersion").absolutePath))
     args(vanillaJar.getOrElse(""), vanillaLibraries.getOrElse(""))
     args(vanilla.output.classesDirs.asPath)
     args(layout.buildDirectory.dir("vanilla-report").get().asFile.absolutePath)
@@ -44,12 +47,12 @@ tasks.register<JavaExec>("regenerateBlockSimData") {
 // The world registry facts can be regenerated without rerunning block/shape probes.
 tasks.register<JavaExec>("regenerateClientWorldDefaults") {
     group = "generation"
-    description = "Regenerates bundled world registry defaults from the pinned 26.3 client."
+    description = "Regenerates bundled world registry defaults from the pinned $blockSimVersion client."
     dependsOn(vanilla.classesTaskName, tasks.classes)
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("ac.cult.blocksim.generator.GenerationLauncher")
     maxHeapSize = "1g"
-    args(providers.gradleProperty("clientWorldDefaultsOutput").getOrElse(rootProject.file("block-sim/src/main/resources/block-sim/26.3/client-world-defaults.bin.gz").absolutePath))
+    args(providers.gradleProperty("clientWorldDefaultsOutput").getOrElse(rootProject.file("block-sim/src/main/resources/block-sim/$blockSimVersion/client-world-defaults.bin.gz").absolutePath))
     args(vanillaJar.getOrElse(""), vanillaLibraries.getOrElse(""))
     args(vanilla.output.classesDirs.asPath)
     args(layout.buildDirectory.dir("vanilla-report").get().asFile.absolutePath)
@@ -62,7 +65,7 @@ tasks.register<JavaExec>("scanVanillaSources") {
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("ac.cult.blocksim.generator.SourceScanner")
     args(providers.gradleProperty("blockSimSourceRoot").getOrElse(""))
-    args(rootProject.file("block-sim/manifest/26.3-surface.tsv").absolutePath)
+    args(rootProject.file("block-sim/manifest/$blockSimVersion-surface.tsv").absolutePath)
 }
 
 tasks.register<JavaExec>("verifySourceManifest") {
@@ -72,7 +75,7 @@ tasks.register<JavaExec>("verifySourceManifest") {
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("ac.cult.blocksim.generator.SourceScanner")
     args(providers.gradleProperty("blockSimSourceRoot").getOrElse(""))
-    args(rootProject.file("block-sim/manifest/26.3-surface.tsv").absolutePath, "--verify")
+    args(rootProject.file("block-sim/manifest/$blockSimVersion-surface.tsv").absolutePath, "--verify")
 }
 
 tasks.test { useJUnitPlatform() }

@@ -86,7 +86,7 @@ public final class BasicBlockRules extends BlockBehavior {
                 case "hopper_facing" -> (context.clickedFace().horizontal() ? context.clickedFace().opposite() : Direction.DOWN).name().toLowerCase(Locale.ROOT);
                 case "clicked_axis" -> context.clickedFace().axisName();
                 case "rail_shape" -> context.horizontalDirection().axisName().equals("x") ? "east_west" : "north_south";
-                case "water" -> Boolean.toString(context.level().fluidAt(context.clickedPos()).is("minecraft:water"));
+                case "water" -> Boolean.toString(context.level().fluidAt(context.clickedPos()).isSourceOfType("minecraft:water"));
                 case "full_water" -> Boolean.toString(data.tags().get("fluid:minecraft:water").contains(context.level().fluidAt(context.clickedPos()).type())
                     && context.level().fluidAt(context.clickedPos()).amount() == 8);
                 case "powered" -> Boolean.toString(new Signals(context.level()).hasNeighborSignal(context.clickedPos()));

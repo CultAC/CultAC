@@ -1,5 +1,6 @@
 package ac.cult.blocksim.environment;
 
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.HolderSets;
 import ac.cult.blocksim.data.nbt.CanonicalSnbt;
 import ac.cult.blocksim.data.nbt.NbtValue;
@@ -59,13 +60,14 @@ public final class ClientWorldDefaults {
         return tags;
     }
     private static ClientWorldDefaults load() {
-        String path = "/block-sim/26.3/client-world-defaults.bin.gz";
+        var tables = DataTables.defaults();
+        String path = "/block-sim/" + tables.version() + "/client-world-defaults.bin.gz";
         var stream = ClientWorldDefaults.class.getResourceAsStream(path);
         if (stream == null) throw new ExceptionInInitializerError("Missing bundled world registries " + path);
         try (var input = new DataInputStream(new GZIPInputStream(stream))) {
-            if (input.readInt() != 0x43574446 || input.readInt() != 5 || !input.readUTF().equals("26.3"))
+            if (input.readInt() != 0x43574446 || input.readInt() != 5 || !input.readUTF().equals(tables.version()))
                 throw new IOException("Unsupported world registry table");
-            if (!input.readUTF().equals("4508d006323f24fa02876310c192d739af56516eb259000ac50f0909a68c9a2d"))
+            if (!input.readUTF().equals(tables.vanillaSha256()))
                 throw new IOException("Unpinned world registry table");
             var registries = new HashMap<String, Map<String, Entry>>();
             var registryTags = new HashMap<String, Map<String, List<String>>>();

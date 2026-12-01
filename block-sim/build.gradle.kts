@@ -24,12 +24,16 @@ tasks.test {
     useJUnitPlatform()
 }
 
+// The model version of the bundled tables and of the audited client sources.
+val blockSimVersion = "26.4"
+
 tasks.register("verifyCompleteManifest") {
     group = "verification"
-    description = "Cutover gate: fail if any audited 26.3 method is still unmapped."
-    inputs.file(layout.projectDirectory.file("manifest/26.3.tsv"))
+    description = "Cutover gate: fail if any audited $blockSimVersion method is still unmapped."
+    val manifest = layout.projectDirectory.file("manifest/$blockSimVersion.tsv")
+    inputs.file(manifest)
     doLast {
-        val unmapped = layout.projectDirectory.file("manifest/26.3.tsv").asFile.readLines()
+        val unmapped = manifest.asFile.readLines()
             .drop(1).filter { it.split('\t')[4] == "unmapped" }
         check(unmapped.isEmpty()) { "Incomplete block simulator: ${unmapped.size} source methods remain unmapped." }
     }

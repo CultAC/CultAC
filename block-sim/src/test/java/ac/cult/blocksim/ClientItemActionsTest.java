@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ClientItemActionsTest {
     @Test void provenCompletionConsumesOnceAndAppliesRemainderAndCooldown() throws Exception {
-        var simulator = BlockSimulator.create(DATA, ITEMS, InteractionRegistries.load("26.3"),
+        var simulator = BlockSimulator.create(DATA, ITEMS, InteractionRegistries.load(DataTables.VERSION),
                 (context, state, shape) -> true, new ConsumableBehavior(context -> {}));
         for (boolean creative : new boolean[]{false, true}) {
             var owner = player("golden_apple", 1, creative);
@@ -34,7 +34,7 @@ class ClientItemActionsTest {
     }
 
     @Test void completionDoesNotConsumeAReplacedStackOrSpyglassWithAConsumableComponent() throws Exception {
-        var simulator = BlockSimulator.create(DATA, ITEMS, InteractionRegistries.load("26.3"),
+        var simulator = BlockSimulator.create(DATA, ITEMS, InteractionRegistries.load(DataTables.VERSION),
                 (context, state, shape) -> true, new ConsumableBehavior(context -> {}));
         for (boolean replace : new boolean[]{false, true}) {
             var owner = player(replace ? "golden_apple" : "spyglass", 1, false);
@@ -56,8 +56,8 @@ class ClientItemActionsTest {
     private static final MiningSpeed.State MINING = new MiningSpeed.State(true, false, 0, 1, .2, -1, -1, -1);
     static {
         try {
-            DATA = DataTables.load("26.3"); ITEMS = new ItemRegistry(DATA);
-            SIM = BlockSimulator.create(DATA, ITEMS, InteractionRegistries.load("26.3"), (context, state, shape) -> true,
+            DATA = DataTables.load(DataTables.VERSION); ITEMS = new ItemRegistry(DATA);
+            SIM = BlockSimulator.create(DATA, ITEMS, InteractionRegistries.load(DataTables.VERSION), (context, state, shape) -> true,
                 new ConsumableBehavior(context -> { throw new AssertionError("No consumable is being used"); }));
         } catch (Exception e) { throw new ExceptionInInitializerError(e); }
     }
@@ -182,7 +182,8 @@ class ClientItemActionsTest {
             world.states.put(POS.relative(Direction.DOWN), state("dirt"));
             var result = simulator.simulate(new SimAction.UseOn(Hand.MAIN_HAND,
                     new BlockHit(POS, Direction.UP, new Vec3(.5, 64.5, .5), false)), new SimInput(world, owner,
-                    new SimCooldowns(0, Map.of()), MINING, BreakSession.State.initial(ITEMS.empty())));
+                    new SimCooldowns(0, Map.of()), MINING, BreakSession.State.initial(ITEMS.empty()),
+                    HolderSets.Overlay.EMPTY, BlockSimClientVersion.V26_3));
             assertEquals(InteractionKind.SUCCESS, result.interaction().kind());
             assertTrue(result.writes().stream().anyMatch(write -> write.pos().equals(POS)
                     && write.newState() == state(key.endsWith("forest") ? "allium" : "dandelion")));

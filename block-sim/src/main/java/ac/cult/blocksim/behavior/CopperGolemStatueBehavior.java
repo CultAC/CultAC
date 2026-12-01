@@ -19,7 +19,7 @@ public final class CopperGolemStatueBehavior extends BlockBehavior {
     public int placementState(BlockDefinition block, PlacementContext context) {
         var registry = context.level().registry();
         int state = registry.with(block.defaultState(), "facing", context.horizontalDirection().opposite().name().toLowerCase(java.util.Locale.ROOT));
-        return registry.with(state, "waterlogged", Boolean.toString(context.level().fluidAt(context.clickedPos()).is("minecraft:water")));
+        return registry.with(state, "waterlogged", Boolean.toString(context.level().fluidAt(context.clickedPos()).isSourceOfType("minecraft:water")));
     }
     @Override
     public SimInteraction useItemOn(int state, UseContext context) {

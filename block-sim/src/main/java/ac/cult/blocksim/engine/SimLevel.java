@@ -47,7 +47,7 @@ public final class SimLevel {
     }
     /** A supplied independent RNG is for reproducible oracle fixtures; production declares the vanilla value set. */
     public SimLevel(SimWorldView world, BlockRegistry registry, IntFunction<BlockBehavior> behaviors, int chainLimit, IntSupplier knownRandomPlantAges) {
-        this(world, registry, behaviors, chainLimit, knownRandomPlantAges, BlockSimClientVersion.V26_3);
+        this(world, registry, behaviors, chainLimit, knownRandomPlantAges, BlockSimClientVersion.MODEL);
     }
     public SimLevel(SimWorldView world, BlockRegistry registry, IntFunction<BlockBehavior> behaviors, BlockSimClientVersion clientVersion) {
         this(world, registry, behaviors, CLIENT_CHAIN_LIMIT, null, clientVersion);
@@ -119,7 +119,9 @@ public final class SimLevel {
     }
     public BlockBehavior behavior(int state) { return behaviors.apply(state); }
     public ShapeUpdater shapeUpdater() { return updater; }
-    public SimFluidState fluidAt(BlockPos pos) { return SimFluidState.of(registry.facts(stateAt(pos))); }
+    public SimFluidState fluidAt(BlockPos pos) { return fluid(stateAt(pos)); }
+    /** The fluid state this level's client derives from {@code state}. */
+    public SimFluidState fluid(int state) { return registry.fluid(state, clientVersion); }
     public int updateFromNeighborShapes(int state, BlockPos pos) {
         for (Direction face : SHAPE_ORDER) {
             var neighbor = pos.relative(face);
@@ -136,7 +138,7 @@ public final class SimLevel {
     public boolean isFaceSturdy(int state, BlockPos pos, Direction direction, SupportType type) {
         StateFacts facts = registry.facts(state);
         return (facts.dynamicBits() & StateFacts.DYNAMIC_STURDY) == 0
-            ? (facts.sturdyBits() & 1 << (direction.ordinal() * 3 + type.ordinal())) != 0
+            ? (registry.sturdyBits(state, clientVersion) & 1 << (direction.ordinal() * 3 + type.ordinal())) != 0
             : type.supports(behavior(state).supportShape(this, state, pos), direction);
     }
     public int stateAt(BlockPos pos) {
@@ -269,6 +271,7 @@ public final class SimLevel {
 
     // Level.isInValidBounds -> SectionPos.blockToSectionCoord -> ChunkPos.isValid.
     // ChunkPyramid's safety margin is generated from the pinned version.
+    public boolean isInValidBounds(BlockPos pos) { return inValidBounds(pos); }
     private boolean inValidBounds(BlockPos pos) {
         return pos.y() >= world.minY() && (long) pos.y() < (long) world.minY() + world.height()
             && Math.max(Math.abs(pos.x() >> 4), Math.abs(pos.z() >> 4)) <= registry.maxValidChunkCoordinate();

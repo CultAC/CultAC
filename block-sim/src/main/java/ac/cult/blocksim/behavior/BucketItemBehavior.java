@@ -47,11 +47,13 @@ public final class BucketItemBehavior implements ItemBehavior {
         if (!facts.has(StateFacts.AIR) && (!placeLiquid || bypassContainer)) {
             return hit != null && emptyContents(level, player, hit.pos().relative(hit.face()), null, content);
         }
-        if (content.equals("minecraft:water") && level.waterEvaporatesAt(pos)) return true;
+        // BucketItem#emptyContents: from 26.4 evaporating water empties the bucket only inside the valid bounds.
+        if (content.equals("minecraft:water") && level.waterEvaporatesAt(pos))
+            return level.clientVersion().before(BlockSimClientVersion.V26_4) || level.isInValidBounds(pos);
         boolean container = level.registry().block(state).bindings().get("classInterfaces").contains("net.minecraft.world.level.block.LiquidBlockContainer");
         int fluidState = level.registry().block(content).defaultState();
         if (container && content.equals("minecraft:water")) {
-            behavior.placeLiquid(level, state, pos, SimFluidState.of(level.registry().facts(fluidState)));
+            behavior.placeLiquid(level, state, pos, level.fluid(fluidState));
             return true;
         }
         return level.setBlock(pos, fluidState, 11) || facts.has(StateFacts.FLUID_SOURCE);

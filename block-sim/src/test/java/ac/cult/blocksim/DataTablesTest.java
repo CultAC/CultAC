@@ -19,8 +19,8 @@ import org.junit.jupiter.api.Test;
 
 class DataTablesTest {
     @Test void everyWireStateAndPropertyTransitionMatchesVanillaReport() throws Exception {
-        var data = DataTables.load("26.3");
-        try (var reportStream = getClass().getResourceAsStream("/block-sim/26.3/blocks.json.gz")) {
+        var data = DataTables.load(DataTables.VERSION);
+        try (var reportStream = getClass().getResourceAsStream("/block-sim/" + DataTables.VERSION + "/blocks.json.gz")) {
             assertNotNull(reportStream);
             var report = JsonParser.parseReader(new InputStreamReader(new GZIPInputStream(reportStream), StandardCharsets.UTF_8)).getAsJsonObject();
             assertEquals(report.size(), data.registry().blocks().size());
@@ -47,9 +47,9 @@ class DataTablesTest {
     }
 
     @Test void sourceEstablishedFactsCoverFluidsShapesToolsAndTags() throws Exception {
-        var data = DataTables.load("26.3");
+        var data = DataTables.load(DataTables.VERSION);
         var registry = data.registry();
-        assertEquals("4508d006323f24fa02876310c192d739af56516eb259000ac50f0909a68c9a2d", data.vanillaSha256());
+        assertEquals("4f77fa8865287d764790947d441ce49ef4c3e7d1f9c68f200b00cee6aad4b900", data.vanillaSha256());
         assertTrue(data.enabledFeatures().contains("minecraft:vanilla"));
         int stone = registry.block("minecraft:stone").defaultState();
         assertEquals(1.5f, registry.facts(stone).destroyTime());
