@@ -86,7 +86,7 @@ public final class SectionSnapshot {
     }
 
     /**
-     * For the chunk codec only: a pinned 26.3 section as the model world reads it, block states as
+     * For the chunk codec only: a pinned model wire section as the model world reads it, block states as
      * {@link PalettedSection#readCanonicalBlocks} with {@code pool}, both counts from the wire, biomes in their wire
      * registry of {@code biomeRegistrySize}; {@code counts} holds its pool counts until {@link #takeBlocks}.
      */
@@ -142,7 +142,7 @@ public final class SectionSnapshot {
     }
 
     public int[] copyBiomes() {
-        int[] values = new int[64];
+        int[] values = new int[biomes.size()];
         for (int i = 0; i < values.length; i++) values[i] = biomes.get(i);
         return values;
     }

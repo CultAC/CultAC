@@ -184,11 +184,15 @@ class SectionProjectionTest {
             var input = Unpooled.buffer();
             try {
                 single(input, version, 3);
-                int[] codes = new int[64];
+                // A cell per block from 26.4, the 4x4x4 noise cells before it. Its biome palettes stay local to
+                // eight bits, so only a registry past 256 entries has a direct container.
+                int cells = PalettedSection.biomeCells(version);
+                int sourceBiomes = version.atLeast(ProtocolVersion.V26_4) ? 300 : 70;
+                int[] codes = new int[cells];
                 for (int i = 0; i < codes.length; i++) codes[i] = i % 4;
-                palette(input, version, bits(70), null, codes);
+                palette(input, version, bits(sourceBiomes), null, codes);
                 var registries = new SectionProjection.Registries(
-                        MODEL_STATES, MODEL_STATES, 70, 8, IntUnaryOperator.identity(), id -> id + 1);
+                        MODEL_STATES, MODEL_STATES, sourceBiomes, 8, IntUnaryOperator.identity(), id -> id + 1);
                 byte[] original = SectionProjection.biomes(input, version, 2, registries);
                 input.readerIndex(0);
                 var snapshots = SectionProjection.decodedBiomes(input, version, 2, registries);
@@ -197,7 +201,7 @@ class SectionProjectionTest {
                 byte[] bytes = new byte[encoded.remaining()];
                 encoded.get(bytes);
                 assertArrayEquals(original, bytes);
-                assertArrayEquals(filled(64, 4), snapshots.getFirst().copyBiomes());
+                assertArrayEquals(filled(cells, 4), snapshots.getFirst().copyBiomes());
                 snapshots.getFirst().copyBiomes()[0] = 0;
                 assertEquals(4, snapshots.getFirst().copyBiomes()[0]);
             } finally {

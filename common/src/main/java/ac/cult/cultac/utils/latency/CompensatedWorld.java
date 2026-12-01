@@ -200,6 +200,8 @@ public class CompensatedWorld {
         private MotionHeightmap motionHeightmap;
         private final List<ac.cult.cultac.network.packet.WorldPackets.BlockEntityUpdate> blockEntities;
         private static final AtomicReferenceArray<int[]> UNIFORM_BIOMES = new AtomicReferenceArray<>(1024);
+        private static final AtomicReferenceArray<int[]> UNIFORM_BLOCK_BIOMES = new AtomicReferenceArray<>(1024);
+        /** Per section, the 4x4x4 noise cells a wire before 26.4 sends, or 26.4's cell per block. */
         private int[][] biomes;
 
         public CachedChunk(CachedSection[] sections, int transaction) {
@@ -223,6 +225,20 @@ public class CompensatedWorld {
             return biomes[Math.clamp(section, 0, sections.length - 1)][(quartY << 4) | (quartZ << 2) | quartX];
         }
 
+        /** Whether the sections hold a biome cell per block, as LevelChunkSection does from 26.4. */
+        public boolean holdsBlockBiomes() {
+            return biomes != null && biomes.length != 0 && biomes[0].length == 4096;
+        }
+
+        /**
+         * LevelChunkSection#getBiome from 26.4: the cell of the block at section-relative {@code x}, {@code y} and
+         * {@code z}. Only for a chunk that {@link #holdsBlockBiomes}.
+         */
+        public int blockBiomeAt(int section, int x, int y, int z) {
+            if (biomes == null) throw new IllegalStateException("Chunk has no received biome palette");
+            return biomes[section][(y << 8) | (z << 4) | x];
+        }
+
         /** As the constructor, but takes ownership of {@code biomes} and every array in it. */
         public static CachedChunk received(
                 CachedSection[] sections, int transaction, List<BlockEntityUpdate> blockEntities, int[][] biomes) {
@@ -242,26 +258,38 @@ public class CompensatedWorld {
             }
             if (biomes.length != sections.length) throw new IllegalArgumentException("Biome section count mismatch");
             int[][] retained = owned ? biomes : new int[biomes.length][];
+            // One wire fills a column, so every section has the same cell count: a cell per block, else noise cells.
+            int cells = biomes.length != 0 && biomes[0].length == 4096 ? 4096 : 64;
             for (int i = 0; i < biomes.length; i++) {
                 int[] values = biomes[i];
-                if (values.length != 64) throw new IllegalArgumentException("Biome section must contain 64 values");
-                retained[i] = isUniform(values) ? uniformBiomes(values[0]) : owned ? values : values.clone();
+                if (values.length != cells)
+                    throw new IllegalArgumentException("Biome section must contain " + cells + " values");
+                retained[i] = isUniform(values) ? uniformBiomes(values[0], cells) : owned ? values : values.clone();
             }
             this.biomes = retained;
         }
 
         /** 64 copies of {@code biome}; arrays are shared between chunks, so no caller may write to them. */
         public static int[] uniformBiomes(int biome) {
-            if (biome < 0 || biome >= UNIFORM_BIOMES.length()) {
-                int[] values = new int[64];
+            return uniformBiomes(biome, 64);
+        }
+
+        /**
+         * {@code cells} copies of {@code biome}, for 64 or 4096 cells; arrays are shared between chunks, so no caller
+         * may write to them.
+         */
+        public static int[] uniformBiomes(int biome, int cells) {
+            var uniform = cells == 64 ? UNIFORM_BIOMES : UNIFORM_BLOCK_BIOMES;
+            if (biome < 0 || biome >= uniform.length()) {
+                int[] values = new int[cells];
                 Arrays.fill(values, biome);
                 return values;
             }
-            int[] shared = UNIFORM_BIOMES.get(biome);
+            int[] shared = uniform.get(biome);
             if (shared != null) return shared;
-            int[] values = new int[64];
+            int[] values = new int[cells];
             Arrays.fill(values, biome);
-            return UNIFORM_BIOMES.compareAndSet(biome, null, values) ? values : UNIFORM_BIOMES.get(biome);
+            return uniform.compareAndSet(biome, null, values) ? values : uniform.get(biome);
         }
 
         private static boolean isUniform(int[] values) {
@@ -2156,14 +2184,35 @@ public class CompensatedWorld {
         var chunk = getChunk(pos.getX() >> 4, pos.getZ() >> 4);
         if (chunk == null) throw new IllegalStateException("Missing client chunk " + pos);
         int y = Math.clamp(pos.getY(), minHeight, maxHeight - 1);
+        // From 26.4 EnvironmentAttributeSystem.BiomeLayer reads LevelReader#getBiome at the block.
+        if (chunk.holdsBlockBiomes())
+            return clientEnvironment.at(
+                    chunk.blockBiomeAt((y - minHeight) >> 4, pos.getX() & 15, y & 15, pos.getZ() & 15));
         return clientEnvironment.at(
                 chunk.biomeAt((y - minHeight) >> 4, (pos.getX() >> 2) & 3, (y >> 2) & 3, (pos.getZ() >> 2) & 3));
     }
 
     public String clientBiomeKeyAt(BlockPos pos) {
-        var quart =
-                ac.cult.blocksim.engine.BiomeLookup.quartAt(clientBiomeZoomSeed, pos.getX(), pos.getY(), pos.getZ());
         var names = player.user.getCultConnection().require(ac.cult.cultac.protocol.data.RegistryNames.class);
+        // From 26.4 LevelReader#getBiome reads the block's own cell of its chunk, with no biome zoom, and
+        // ClientLevel#getUncachedBiome gives plains for a missing chunk.
+        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)) {
+            var column = getChunk(pos.getX() >> 4, pos.getZ() >> 4);
+            if (column == null || column.holdsBlockBiomes()) {
+                String received;
+                if (column == null)
+                    received = names.name(
+                            "minecraft:worldgen/biome", names.id("minecraft:worldgen/biome", "minecraft:plains"));
+                else {
+                    int y = Math.clamp(pos.getY(), minHeight, maxHeight - 1);
+                    received = names.name(
+                            "minecraft:worldgen/biome",
+                            column.blockBiomeAt((y - minHeight) >> 4, pos.getX() & 15, y & 15, pos.getZ() & 15));
+                }
+                return player.getWorldRegistries().biome(received, visibleDimensionType);
+            }
+        }
+        var quart = ac.cult.blocksim.engine.BiomeLookup.quartAt(clientBiomeZoomSeed, pos.getX(), pos.getY(), pos.getZ());
         var chunk = getChunk(quart.x() >> 2, quart.z() >> 2);
         String received;
         // LevelReader.getNoiseBiome delegates missing chunks to ClientLevel.getUncachedNoiseBiome.

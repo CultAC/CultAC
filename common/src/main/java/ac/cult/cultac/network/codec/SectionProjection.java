@@ -15,8 +15,9 @@ import java.util.List;
 import java.util.function.IntUnaryOperator;
 
 /**
- * Older LevelChunkSection framing rewritten as pinned 26.3 sections. 1.21.2-1.21.4 prefix each
- * packed array with its length, and 26.1 added the fluid count after the non-empty block count.
+ * LevelChunkSection framing of every wire as model sections. 1.21.2-1.21.4 prefix each packed array with its length,
+ * 26.1 added the fluid count after the non-empty block count, and 26.4 holds a biome cell per block where earlier
+ * wires hold 4x4x4 noise cells; a section keeps the biome cells its wire sent.
  */
 final class SectionProjection {
     private static final int COLUMN_SCRATCH = 65536;
@@ -64,7 +65,7 @@ final class SectionProjection {
     }
 
     /**
-     * The pinned 26.3 column as {@link SectionSnapshot#readModel} reads it, sharing block storage with the sections
+     * The model wire column as {@link SectionSnapshot#readModel} reads it, sharing block storage with the sections
      * pooled at the column in {@code dimension}; null, with the reader index restored, when it does not decode.
      */
     static List<SectionSnapshot> modelSections(
