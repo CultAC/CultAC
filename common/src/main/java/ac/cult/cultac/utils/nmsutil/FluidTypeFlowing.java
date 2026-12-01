@@ -1,7 +1,10 @@
 package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.data.BlockFamilies;
+import ac.cult.blocksim.data.BlockRegistry;
 import ac.cult.blocksim.data.BlockTags;
+import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.FluidQueries;
 import ac.cult.blocksim.engine.SimFluidState;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -22,16 +25,18 @@ public class FluidTypeFlowing {
     }
 
     public static Vec3 flow(CultPlayer player, BlockPos pos, SimFluidState state) {
-        // The dispatcher model is pinned to 26.3, including for older clients.
+        // The model's tables serve every client; the view reads the fluid this client holds from them.
         var view = new FlowView(player);
         var result = FluidQueries.flow(
-                view, new ac.cult.blocksim.engine.BlockPos(pos.getX(), pos.getY(), pos.getZ()), view.flowing(state));
+                view,
+                new ac.cult.blocksim.engine.BlockPos(pos.getX(), pos.getY(), pos.getZ()),
+                view.flowing(state, pos.getX(), pos.getY(), pos.getZ()));
         return new Vec3(result.x(), result.y(), result.z());
     }
 
     /** {@link #flow} at {@code x, y, z} into {@code out} as x, y, z through a {@link #view}, allocating nothing. */
     public static void flow(FluidQueries.View view, int x, int y, int z, SimFluidState state, double[] out) {
-        FluidQueries.flow(view, x, y, z, view instanceof FlowView own ? own.flowing(state) : state, out);
+        FluidQueries.flow(view, x, y, z, view instanceof FlowView own ? own.flowing(state, x, y, z) : state, out);
     }
 
     /** The world queries {@link #flow} reads for {@code player}, reusable across calls. */
@@ -39,23 +44,29 @@ public class FluidTypeFlowing {
         return new FlowView(player);
     }
 
+    private static final BlockRegistry REGISTRY = DataTables.defaults().registry();
+
     private record FlowView(CultPlayer player) implements FluidQueries.View {
         /**
-         * The fluid FlowingFluid#getFlow reads for {@code state}. Only WaterloggedTransparentBlock#getFluidState
-         * holds a falling source, and from 26.4 it is a plain source without the downward flow.
+         * The fluid FlowingFluid#getFlow reads for the model's {@code state} at a cell. Through 26.3
+         * WaterloggedTransparentBlock#getFluidState holds a falling source, whose flow points down beside a sturdy
+         * face; from 26.4 it holds the plain source of the model's tables.
          */
-        private SimFluidState flowing(SimFluidState state) {
-            return state.source()
-                            && state.falling()
-                            && !player.isBedrockMovement()
-                            && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
-                    ? new SimFluidState(state.type(), state.amount(), false, state.legacyBlock(), true)
-                    : state;
+        private SimFluidState flowing(SimFluidState state, int x, int y, int z) {
+            if (state.isEmpty() || !fallsWhenWaterlogged()) return state;
+            return REGISTRY.fluid(player.compensatedWorld.getBlockStateIdAt(x, y, z), BlockSimClientVersion.V26_3);
+        }
+
+        private boolean fallsWhenWaterlogged() {
+            return player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_26_4);
         }
 
         @Override
         public SimFluidState fluidAt(int x, int y, int z) {
-            return ClientFluidQueries.modelFluid(player.compensatedWorld.getBlockStateIdAt(x, y, z));
+            int state = player.compensatedWorld.getBlockStateIdAt(x, y, z);
+            return fallsWhenWaterlogged()
+                    ? REGISTRY.fluid(state, BlockSimClientVersion.V26_3)
+                    : ClientFluidQueries.modelFluid(state);
         }
 
         @Override
