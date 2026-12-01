@@ -7,14 +7,14 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.ModsRequest;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.SetGameMode;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Teleport;
 import ac.cult.cultac.bridge.protocol.ServerCapability;
+import ac.cult.cultac.bridge.proxy.BridgeSession;
+import ac.cult.cultac.bridge.proxy.ProxyBridge;
 import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.platform.api.ServerFacts;
 import ac.cult.cultac.platform.api.entity.CultEntity;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.sender.Sender;
 import ac.cult.cultac.platform.velocity.bridge.BackendWorld;
-import ac.cult.cultac.platform.velocity.bridge.BridgeSession;
-import ac.cult.cultac.platform.velocity.bridge.VelocityBridge;
 import ac.cult.cultac.platform.velocity.cloud.CloudBackends;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -78,7 +78,7 @@ final class VelocityPlayer implements PlatformPlayer {
     /** The player's READY bridge session when it serves {@code capability}. */
     @Nullable
     BridgeSession bridge(ServerCapability capability) {
-        var session = VelocityBridge.sessions().current(id);
+        var session = ProxyBridge.sessions().current(id);
         return session != null && session.isReady() && session.has(capability) ? session : null;
     }
 

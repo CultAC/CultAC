@@ -66,7 +66,19 @@ class ObserveOnlyCallSiteTest {
             "reload-host",
             "reload-services",
             "reload-integrations",
-            "protocol-netty");
+            "protocol-netty",
+            "vanilla-host",
+            "fabric-bootstrap",
+            "fabric-platform",
+            "sponge-bootstrap",
+            "sponge-platform",
+            "geyser-bootstrap",
+            "geyser-platform",
+            "proxy-bridge",
+            "companion-core",
+            "vanilla-companion",
+            "fabric-companion",
+            "sponge-companion");
 
     private static final Set<String> GAMEPLAY = Set.of(
             "kickPlayer",
@@ -300,6 +312,13 @@ class ObserveOnlyCallSiteTest {
             platform/bukkit/CultACBukkitLoaderPlugin.java#disconnect(Channel) disconnect
             platform/bukkit/PaperInjector.java#disconnect(Channel) disconnect
             platform/bukkit/PaperRuntimeEntrypoint.java#disconnectChannel(Channel) disconnect
+            platform/fabric/FabricRuntimeEntrypoint.java#disconnectChannel(Channel) disconnect
+            platform/geyser/GeyserPlatform.java#detachAll() disconnect
+            platform/geyser/GeyserPlatform.java#disconnect(Channel) disconnect
+            platform/geyser/GeyserRuntimeEntrypoint.java#disconnectChannel(Channel) disconnect
+            platform/sponge/SpongeRuntimeEntrypoint.java#disconnectChannel(Channel) disconnect
+            platform/vanilla/VanillaInjector.java#disconnect(Channel) disconnect
+            platform/vanilla/VanillaLoader.java#disconnect(Channel) disconnect
             platform/velocity/VelocityPlatform.java#disconnect(Channel) disconnect
             platform/velocity/VelocityRuntimeEntrypoint.java#disconnectChannel(Channel) disconnect
             reload/host/GenerationManager.java#attach(Object,Object,boolean) disconnect
@@ -308,6 +327,10 @@ class ObserveOnlyCallSiteTest {
             reload/host/GenerationManager.java#disconnect(Object) disconnect
             reload/host/GenerationManager.java#handoff(Object,Object) disconnect x2
             reload/host/GenerationManager.java#stop() shutdown
+            reload/host/HostBootstrap.java#stop(Path) shutdown
+            reload/host/VanillaChannelHook.java#admit(GenerationManager,Channel,BooleanSupplier,Consumer) disconnect
+            loader/geyser/CultGeyserExtension.java#opened(Channel,GeyserSession) disconnect x2
+            loader/geyser/HookedEventLoopGroup.java#shutdown() shutdown
             velocity/CultVelocityPlugin.java#login(PostLoginEvent) disconnect x2
             velocity/CultVelocityPlugin.java#shutdown(ProxyShutdownEvent) shutdown
             [] a dormant connection that would keep part of CultAC's handlers
@@ -323,7 +346,8 @@ class ObserveOnlyCallSiteTest {
             platform/bukkit/scheduler/bukkit/BukkitTaskHandle.java#cancel() cancel
             platform/bukkit/scheduler/folia/FoliaTaskHandle.java#cancel() cancel
             platform/velocity/VelocityScheduler.java#entity(CultEntity,GrimPlugin,Runnable,Runnable,long,long) cancel x2
-            platform/velocity/bridge/api/BridgeApiService.java#stop() cancel
+            platform/geyser/GeyserScheduler.java#entity(CultEntity,GrimPlugin,Runnable,Runnable,long,long) cancel x2
+            bridge/proxy/api/BridgeApiService.java#stop() cancel
             [] platform implementations; each caller is listed
             network/protocol/player/User.java#closeConnection() close
             platform/api/PlatformServer.java#dispatchCommand(Sender,String,PlatformPlayer) dispatchCommand
@@ -347,8 +371,12 @@ class ObserveOnlyCallSiteTest {
             platform/velocity/VelocityConnectionAdapter.java#disconnect(Component) disconnect
             platform/velocity/VelocityPlayer.java#closeInventory() inject
             platform/velocity/VelocityPlayer.java#kickPlayer(String) disconnect
-            platform/velocity/VelocityServer.java#dispatchCommand(Sender,String,PlatformPlayer) dispatchCommand
-            platform/velocity/VelocityServer.java#dispatchRouted(Sender,String,PlatformPlayer) dispatchCommand
+            platform/geyser/GeyserConnectionAdapter.java#disconnect(Component) disconnect
+            platform/geyser/GeyserPlayer.java#kickPlayer(String) disconnect
+            platform/vanilla/VanillaConnectionAdapter.java#disconnect(Component) disconnect x3
+            platform/vanilla/VanillaLoader.java#attach(Channel) inject
+            platform/vanilla/VanillaPlayer.java#kickPlayer(String) disconnect
+            platform/vanilla/VanillaPlayer.java#setGameMode(GameMode) setGameMode
             player/CultPlayer.java#closeInventorySafely() closeInventory
             player/CultPlayer.java#disconnect(Component) closeConnection
             player/CultPlayer.java#disconnect(Component) disconnectPacket
@@ -361,6 +389,9 @@ class ObserveOnlyCallSiteTest {
             companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) clearActiveItem
             companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) closeInventory
             companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) setGameMode
+            companion/bridge/VanillaActions.java#onMessage(CompanionSession,BridgeMessage) setGameMode
+            platform/geyser/GeyserServer.java#applyValidationBlock(PlatformPlayer,int,int,int,String,Runnable) applyValidationBlock
+            platform/velocity/VelocityServer.java#applyValidationBlock(PlatformPlayer,int,int,int,String,Runnable) applyValidationBlock
             companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) teleportAsync x2
             companion/bridge/ServerActions.java#validationBlock(Player,ValidationBlock) sendBlockChange
             companion/bridge/ServerActions.java#validationBlock(Player,ValidationBlock) setBlockData
@@ -373,8 +404,8 @@ class ObserveOnlyCallSiteTest {
             network/routing/RedisTransport.java#ping() disconnect x2
             platform/velocity/RedisBungeeTransport.java#close() shutdown
             [] the private Velocity companion channel is consumed by the bridge
-            platform/velocity/bridge/BridgeService.java#interceptBackendPayload(PacketEvent,ClientboundCustomPayload) cancelFinally
-            platform/velocity/bridge/BridgeService.java#stripClientPayload(PacketEvent,ServerboundCustomPayload) cancelFinally
+            bridge/proxy/BridgeHub.java#interceptBackendPayload(PacketEvent,ClientboundCustomPayload) cancelFinally
+            bridge/proxy/BridgeHub.java#stripClientPayload(PacketEvent,ServerboundCustomPayload) cancelFinally
             """;
 
     @Test

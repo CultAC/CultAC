@@ -20,6 +20,13 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.Result;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.World;
 import ac.cult.cultac.bridge.protocol.BridgeProtocol;
 import ac.cult.cultac.bridge.protocol.ServerCapability;
+import ac.cult.cultac.bridge.proxy.BridgeBackend;
+import ac.cult.cultac.bridge.proxy.BridgeMessageListener;
+import ac.cult.cultac.bridge.proxy.BridgeSession;
+import ac.cult.cultac.bridge.proxy.BridgeSessions;
+import ac.cult.cultac.bridge.proxy.ControlBudget;
+import ac.cult.cultac.bridge.proxy.ProxyBridge;
+import ac.cult.cultac.bridge.proxy.ProxyBridgeSession;
 import ac.cult.cultac.network.PacketDispatcher;
 import ac.cult.cultac.network.codec.ClientPacketCodecs;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -464,8 +471,8 @@ class BridgeServiceTest {
         service.onServerPostConnect(connect);
         service.adopted(player);
         service.rejoinedWorld(sendEvent());
-        assertNull(loop.submit(() -> service.open(
-                                playerId, server, new VelocityBackend(server, channel, s -> true, null)))
+        assertNull(loop.submit(
+                        () -> service.open(playerId, server, new VelocityBackend(server, channel, s -> true, null)))
                 .get(5, TimeUnit.SECONDS));
 
         assertNull(frames.poll(3 * BridgeService.REOPEN_POLL_MILLIS, TimeUnit.MILLISECONDS));
@@ -926,11 +933,11 @@ class BridgeServiceTest {
     @Test
     void installedServiceIsOnlyVisibleUntilReset() {
         try {
-            VelocityBridge.install(service);
-            assertSame(service, VelocityBridge.sessions());
-            assertNull(VelocityBridge.sessions().current(playerId));
+            ProxyBridge.install(service);
+            assertSame(service, ProxyBridge.sessions());
+            assertNull(ProxyBridge.sessions().current(playerId));
         } finally {
-            VelocityBridge.install(BridgeSessions.NONE);
+            ProxyBridge.install(BridgeSessions.NONE);
         }
     }
 

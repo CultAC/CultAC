@@ -11,11 +11,11 @@ import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.bridge.protocol.BridgeMessage.ClearActiveItem;
 import ac.cult.cultac.bridge.protocol.ServerCapability;
+import ac.cult.cultac.bridge.proxy.BridgeMessageListener;
+import ac.cult.cultac.bridge.proxy.BridgeSession;
+import ac.cult.cultac.bridge.proxy.BridgeSessions;
+import ac.cult.cultac.bridge.proxy.ProxyBridge;
 import ac.cult.cultac.network.CultConnection;
-import ac.cult.cultac.platform.velocity.bridge.BridgeMessageListener;
-import ac.cult.cultac.platform.velocity.bridge.BridgeSession;
-import ac.cult.cultac.platform.velocity.bridge.BridgeSessions;
-import ac.cult.cultac.platform.velocity.bridge.VelocityBridge;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.Hand;
 import com.velocitypowered.api.proxy.Player;
@@ -50,7 +50,7 @@ class VelocityPlayerBridgeTest {
         when(session.isReady()).thenReturn(true);
         when(session.has(any())).thenReturn(true);
         current = session;
-        VelocityBridge.install(new BridgeSessions() {
+        ProxyBridge.install(new BridgeSessions() {
             @Override
             public @Nullable BridgeSession current(UUID player) {
                 return id.equals(player) ? current : null;
@@ -66,7 +66,7 @@ class VelocityPlayerBridgeTest {
 
     @AfterEach
     void reset() {
-        VelocityBridge.install(BridgeSessions.NONE);
+        ProxyBridge.install(BridgeSessions.NONE);
     }
 
     private static ServerConnection server(String name) {

@@ -16,11 +16,28 @@ Discord: https://discord.gg/nyeVp7UFau
 * Java client support: 1.21.2 though 26.3
   * Older clients are not supported and are disconnected when they join (observe-only lets them join uninspected)
 * Paper 1.21.2, 1.21.11, 26.2, or 26.3.
-* Velocity; see the [CultAC Companion](paper-companion/README.md) for backend servers behind the Velocity plugin
+* Velocity; see the [CultAC Companion](paper-companion/README.md) for backend servers behind the Velocity plugin or the
+  Geyser extension (Paper, Fabric and Sponge)
+* Fabric 26.2 or 26.3 dedicated servers, with Fabric API (`fabric-bootstrap/build/libs/CultAC-fabric.jar` in `mods/`)
+* Sponge API 20 (SpongeVanilla 26.2 or 26.3; `sponge-bootstrap/build/libs/CultAC-sponge.jar` in `mods/`)
+* Any Geyser (Standalone, Spigot, Velocity, Fabric, ...) as a Geyser extension
+  (`geyser-bootstrap/build/libs/CultAC-geyser.jar` in Geyser's `extensions/`); it inspects Bedrock players only
 
 Bedrock notes
 * GeyserFloatingPoints must be installed as a Geyser addon if players are > 3000 blocks from 0,0
 * Cult must be installed on the proxy if using Geyser on the proxy
+* On Geyser-Spigot, Geyser-Velocity and Geyser-Fabric, the extension inspects Bedrock players unless the CultAC plugin
+  or mod is installed on that same server or proxy: that one then inspects Bedrock players and Java players alike, and
+  the extension stays inactive. Java players are inspected only by a CultAC plugin, mod or proxy plugin.
+* The extension reaches server-side features (punishment commands, teleports, spectating, validation blocks, ending
+  item use) through the [CultAC Companion](paper-companion/README.md) on the server behind Geyser. Set the same
+  `bridge.secret` in the extension's CultAC config and the companion's `secret`; without a companion, punishment
+  commands only run when Geyser itself has the command.
+* Where a CultAC Geyser extension is in front of a server that runs CultAC too, set the same `network.secret` (at least
+  16 characters, or the `CULTAC_NETWORK_SECRET` environment variable) on both. The extension then marks the Java
+  connections of the Bedrock sessions it inspects and the server leaves them to it instead of inspecting Geyser's Java
+  projection a second time. Keep the secret as private as a proxy forwarding secret: a valid mark leaves a connection
+  uninspected by the server. Without a secret on both sides, every connection is inspected where it arrives.
 
 ## Pull Requests
 
@@ -79,7 +96,7 @@ separately; [Geyser's mappings-generator](https://github.com/GeyserMC/mappings-g
 * Fork of Grim 3.0 engine
 * Packet driven piston simulation
 * FairReach ported from Grim 3.0 to limit latency abuse for reach
-* Loss of Fabric and Spigot support. Fabric support may be re-added eventually
+* Loss of Spigot support
 
 ## Major added checks from 2.0
 - Added visibility checks to prevent hitting through walls, placing through walls, and digging through walls
@@ -153,12 +170,14 @@ What makes Cult stand out against other anticheats?
 
 ## Updating without a restart
 
-Install `bukkit/build/libs/CultAC-paper.jar` on Paper or
-`velocity-bootstrap/build/libs/CultAC-velocity.jar` on Velocity once to enable the loader.
+Install `bukkit/build/libs/CultAC-paper.jar` on Paper,
+`velocity-bootstrap/build/libs/CultAC-velocity.jar` on Velocity, or the Fabric, Sponge or Geyser jar above once to
+enable the loader.
 The native plugin stays loaded while each anticheat generation runs in its own classloader.
 
 1. Copy a compatible plugin release or runtime jar into the plugin data directory's `updates/` folder
-   (`plugins/CultAC/updates/` on Paper, `plugins/cultac/updates/` on Velocity).
+   (`plugins/CultAC/updates/` on Paper, `plugins/cultac/updates/` on Velocity, `config/cultac/updates/` on Fabric
+   and Sponge, `extensions/cultac/updates/` on Geyser).
 2. Run `/cult update <filename.jar>` with `cult.update` permission.
 3. Run `/cult runtimes` with `cult.runtimes` permission to see current and draining generations.
 

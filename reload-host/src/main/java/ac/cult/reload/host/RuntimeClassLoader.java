@@ -3,10 +3,14 @@ package ac.cult.reload.host;
 import java.io.IOException;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.security.CodeSource;
+import java.security.ProtectionDomain;
+import java.security.cert.Certificate;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 /** Private implementation classes have no parent fallback, even on the first generation. */
 public final class RuntimeClassLoader extends URLClassLoader {
@@ -14,8 +18,18 @@ public final class RuntimeClassLoader extends URLClassLoader {
         registerAsParallelCapable();
     }
 
+    private final UnaryOperator<byte[]> transformer;
+    private final ProtectionDomain domain;
+
     public RuntimeClassLoader(URL artifact, ClassLoader parent) {
+        this(artifact, parent, null);
+    }
+
+    /** @param transformer rewrites each runtime class before it is defined, or null to define them as shipped */
+    public RuntimeClassLoader(URL artifact, ClassLoader parent, UnaryOperator<byte[]> transformer) {
         super(new URL[] {artifact}, parent);
+        this.transformer = transformer;
+        this.domain = new ProtectionDomain(new CodeSource(artifact, (Certificate[]) null), null, this, null);
     }
 
     private static boolean privateClass(String name) {
@@ -38,6 +52,9 @@ public final class RuntimeClassLoader extends URLClassLoader {
                 || name.startsWith("net.minecraft.")
                 || name.startsWith("com.mojang.")
                 || name.startsWith("com.velocitypowered.")
+                || name.startsWith("net.fabricmc.")
+                || name.startsWith("me.lucko.fabric.")
+                || name.startsWith("org.spongepowered.")
                 || name.startsWith("io.netty.")
                 || name.startsWith("com.google.gson.")
                 || name.startsWith("com.google.common.")
@@ -75,6 +92,30 @@ public final class RuntimeClassLoader extends URLClassLoader {
             if (resolve) resolveClass(type);
             return type;
         }
+    }
+
+    @Override
+    protected Class<?> findClass(String name) throws ClassNotFoundException {
+        if (transformer == null) return super.findClass(name);
+        var resource = findResource(name.replace('.', '/') + ".class");
+        if (resource == null) throw new ClassNotFoundException(name);
+        byte[] bytes;
+        try (var input = resource.openStream()) {
+            bytes = transformer.apply(input.readAllBytes());
+        } catch (IOException | RuntimeException unreadable) {
+            throw new ClassNotFoundException(name, unreadable);
+        }
+        int dot = name.lastIndexOf('.');
+        if (dot > 0) {
+            String packageName = name.substring(0, dot);
+            if (getDefinedPackage(packageName) == null) {
+                try {
+                    definePackage(packageName, null, null, null, null, null, null, null);
+                } catch (IllegalArgumentException definedConcurrently) {
+                }
+            }
+        }
+        return defineClass(name, bytes, 0, bytes.length, domain);
     }
 
     @Override

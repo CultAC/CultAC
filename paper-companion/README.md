@@ -1,6 +1,7 @@
-# CultAC Companion (Paper)
+# CultAC Companion
 
-A small Paper plugin for backend servers behind the CultAC Velocity proxy plugin. It runs no checks. It gives the
+A small plugin for backend servers behind the CultAC Velocity proxy plugin or the CultAC Geyser extension: Paper here,
+and Fabric and Sponge (see [Fabric and Sponge](#fabric-and-sponge)). It runs no checks. It gives the
 proxy the server state and server actions it cannot get from packets, serves the Grim API to plugins on the
 backend, and forwards the `/cult` commands to the proxy.
 
@@ -34,6 +35,34 @@ it is installed on.
    there until a later join reaches one`.
 
 `debug: true` in the companion config logs the bridge handshake and the bridge messages the backend receives.
+
+## Behind the CultAC Geyser extension
+
+The companion also serves the CultAC Geyser extension, for the Bedrock players that extension inspects. The extension
+sits in Geyser (Geyser-Standalone in front of the server, or Geyser-Spigot, Geyser-Fabric or Geyser-Velocity) and
+opens one bridge session per Bedrock player each time the server puts that player into a world.
+
+- Set `bridge.secret` in the extension's CultAC config (`extensions/cultac/` in Geyser's folder) and `secret` in the
+  companion's config to the same long random value. The extension has no forwarding secret to fall back on.
+- With the CultAC Velocity plugin between the extension and this server, the proxy owns the bridge for the players it
+  inspects. Bridging from an extension through such a proxy, for the sessions it leaves to the extension, is untested.
+- The Grim API and its flag and command events cover the Bedrock players the extension inspects. `/cult` on the
+  backend, Lunar Client mods and the cloud upload's server facts are served to the Velocity plugin only.
+
+## Fabric and Sponge
+
+`fabric-companion/build/libs/CultAC-companion-fabric.jar` (Fabric 26.2 or 26.3 with Fabric API, in `mods/`) and
+`sponge-companion/build/libs/CultAC-companion-sponge.jar` (Sponge API 20, in `mods/`) are the companion for those
+servers. They refuse to start next to the CultAC mod or plugin.
+
+- Their config is `config/cultac-companion/config.properties`, written on first start: set `secret` to the proxy's
+  `bridge.secret` or the extension's. They do not read a forwarding mod's secret, so the proxy needs `bridge.secret`
+  set too.
+- They serve teleports, spectating, game modes, closing inventories, validation blocks, ending item use, console
+  commands, world names, TPS, markers and player names. They have no `/cult` command and no Grim API, so the
+  features in the table below marked as the backend console's `/cult`, the Grim API and backend plugins cancelling
+  events are Paper-only.
+- Vanilla worlds have no UUID; each world is named to the proxy by a UUID derived from its dimension.
 
 ## Security
 

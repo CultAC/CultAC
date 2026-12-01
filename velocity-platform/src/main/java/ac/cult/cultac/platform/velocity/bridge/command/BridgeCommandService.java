@@ -1,9 +1,9 @@
 package ac.cult.cultac.platform.velocity.bridge.command;
 
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.bridge.proxy.BridgeSessions;
+import ac.cult.cultac.bridge.proxy.ProxyBridge;
 import ac.cult.cultac.command.CloudCommandService;
-import ac.cult.cultac.platform.velocity.bridge.BridgeSessions;
-import ac.cult.cultac.platform.velocity.bridge.VelocityBridge;
 import com.velocitypowered.api.command.CommandManager;
 import com.velocitypowered.api.command.CommandMeta;
 import com.velocitypowered.api.proxy.ProxyServer;
@@ -12,7 +12,7 @@ import java.util.logging.Logger;
 
 /**
  * Serves backend-forwarded commands and cross-server spectating; requires the bridge sessions to be installed in
- * {@link VelocityBridge}.
+ * {@link ProxyBridge}.
  */
 public final class BridgeCommandService {
     private static BridgeCommandHandler commands;
@@ -23,7 +23,7 @@ public final class BridgeCommandService {
     /** @param plugin the Velocity plugin instance that registers CultAC's command roots */
     public static synchronized void start(ProxyServer proxy, Object plugin, Logger logger) {
         if (commands != null) return;
-        BridgeSessions sessions = VelocityBridge.sessions();
+        BridgeSessions sessions = ProxyBridge.sessions();
         CommandManager manager = proxy.getCommandManager();
         commands = new BridgeCommandHandler(
                 manager,

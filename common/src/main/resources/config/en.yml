@@ -207,8 +207,9 @@ max-ping-out-of-flying: 1000
 # Set to -1 to disable polling. Set to a positive value to refresh every X ticks.
 update-permission-ticks: -1
 
-# Velocity only: shared secret for the bridge to the CultAC companion on backend servers.
-# Leave empty to use Velocity's modern-forwarding secret; the companion must use the same value.
+# Velocity plugin and Geyser extension: shared secret for the bridge to the CultAC companion on backend servers.
+# On Velocity, leave empty to use Velocity's modern-forwarding secret; the Geyser extension needs it set.
+# The companion must use the same value.
 # Use a long random value (at least 32 characters): a short one can be guessed offline.
 # Set enabled to false to open no bridge and send backend servers nothing on its channel; a change needs a proxy restart.
 bridge:

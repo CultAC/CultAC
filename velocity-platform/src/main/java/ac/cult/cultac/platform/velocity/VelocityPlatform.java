@@ -5,6 +5,12 @@ import ac.cult.cultac.bedrock.bridge.GeyserBedrockBridgeRuntime;
 import ac.cult.cultac.bridge.protocol.BridgeMessage;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.ClientMods;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.World;
+import ac.cult.cultac.bridge.proxy.BackendNames;
+import ac.cult.cultac.bridge.proxy.BridgeMessageListener;
+import ac.cult.cultac.bridge.proxy.BridgeSession;
+import ac.cult.cultac.bridge.proxy.BridgeSessions;
+import ac.cult.cultac.bridge.proxy.ProxyBridge;
+import ac.cult.cultac.bridge.proxy.api.BridgeApiService;
 import ac.cult.cultac.checks.CheckPermissions;
 import ac.cult.cultac.cloud.CloudModule;
 import ac.cult.cultac.manager.init.start.StartableInitable;
@@ -23,14 +29,8 @@ import ac.cult.cultac.platform.api.manager.PlatformPluginManager;
 import ac.cult.cultac.platform.api.player.PlatformPlayerFactory;
 import ac.cult.cultac.platform.api.scheduler.PlatformScheduler;
 import ac.cult.cultac.platform.api.sender.SenderFactory;
-import ac.cult.cultac.platform.velocity.bridge.BackendNames;
-import ac.cult.cultac.platform.velocity.bridge.BridgeMessageListener;
 import ac.cult.cultac.platform.velocity.bridge.BridgeService;
-import ac.cult.cultac.platform.velocity.bridge.BridgeSession;
-import ac.cult.cultac.platform.velocity.bridge.BridgeSessions;
 import ac.cult.cultac.platform.velocity.bridge.VelocityBackend;
-import ac.cult.cultac.platform.velocity.bridge.VelocityBridge;
-import ac.cult.cultac.platform.velocity.bridge.api.BridgeApiService;
 import ac.cult.cultac.platform.velocity.bridge.command.BridgeCommandService;
 import ac.cult.cultac.platform.velocity.cloud.CloudBackends;
 import ac.cult.cultac.protocol.ProtocolCodecs;
@@ -164,7 +164,7 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
                 (StartableInitable) () -> CheckPermissions.register(permissions),
                 new VelocityLuckPermsInitable(proxy));
         loaded = true;
-        VelocityBridge.install(bridge);
+        ProxyBridge.install(bridge);
     }
 
     public void start() {
@@ -210,7 +210,8 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
                     }
                 }
             });
-            bridge.addListener(new BackendNames(bridge, id -> CultAPI.INSTANCE.getPlayerDataManager().getPlayer(id)));
+            bridge.addListener(new BackendNames(
+                    bridge, id -> CultAPI.INSTANCE.getPlayerDataManager().getPlayer(id)));
             BridgeApiService.start();
             BridgeCommandService.start(proxy, nativePlugin, plugin.getLogger());
         } else {
@@ -393,7 +394,7 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
             if (compressedForward != null) compressedForward.close();
             if (cloudBackends != null) cloudBackends.close();
             bridge.close();
-            VelocityBridge.install(BridgeSessions.NONE);
+            ProxyBridge.install(BridgeSessions.NONE);
             scheduler.cancel(plugin);
             if (loaded) {
                 CultAPI.INSTANCE.stop();

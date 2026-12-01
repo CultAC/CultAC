@@ -73,7 +73,7 @@ final class PaperPlatform implements BridgePlatform {
 
     @Override
     public @Nullable BackendName backendNameChanged(BridgeSession session) {
-        Player player = session.player;
+        Player player = (Player) session.player;
         if (player == null) return null;
         String name = player.getName();
         return session.backendNameChanged(name) ? new BackendName(name) : null;

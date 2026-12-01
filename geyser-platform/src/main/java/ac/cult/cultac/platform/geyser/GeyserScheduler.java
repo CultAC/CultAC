@@ -1,0 +1,216 @@
+package ac.cult.cultac.platform.geyser;
+
+import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.network.CultConnection;
+import ac.cult.cultac.platform.api.entity.CultEntity;
+import ac.cult.cultac.platform.api.scheduler.AsyncScheduler;
+import ac.cult.cultac.platform.api.scheduler.EntityScheduler;
+import ac.cult.cultac.platform.api.scheduler.GlobalRegionScheduler;
+import ac.cult.cultac.platform.api.scheduler.PlatformScheduler;
+import ac.cult.cultac.platform.api.scheduler.RegionScheduler;
+import ac.cult.cultac.platform.api.scheduler.TaskHandle;
+import ac.cult.cultac.platform.api.world.PlatformWorld;
+import ac.cult.cultac.runtime.RuntimeEnvironment;
+import ac.cult.reload.host.Callbacks;
+import ac.grim.grimac.api.plugin.GrimPlugin;
+import io.netty.util.concurrent.DefaultEventExecutor;
+import io.netty.util.concurrent.EventExecutor;
+import io.netty.util.concurrent.Future;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+
+/** Entity and world work stays on the connection owner; global work is serialized separately. */
+final class GeyserScheduler
+        implements PlatformScheduler,
+                AsyncScheduler,
+                GlobalRegionScheduler,
+                EntityScheduler,
+                RegionScheduler,
+                AutoCloseable {
+    private final EventExecutor global =
+            new DefaultEventExecutor((ThreadFactory) runnable -> new Thread(runnable, "CultAC-global"));
+    private final Map<GrimPlugin, Set<Future<?>>> tasks = new ConcurrentHashMap<>();
+    private final Function<PlatformWorld, CultConnection> worldOwner;
+    private boolean closed;
+
+    GeyserScheduler(Function<PlatformWorld, CultConnection> worldOwner) {
+        this.worldOwner = worldOwner;
+    }
+
+    @Override
+    public AsyncScheduler getAsyncScheduler() {
+        return this;
+    }
+
+    @Override
+    public GlobalRegionScheduler getGlobalRegionScheduler() {
+        return this;
+    }
+
+    @Override
+    public EntityScheduler getEntityScheduler() {
+        return this;
+    }
+
+    @Override
+    public RegionScheduler getRegionScheduler() {
+        return this;
+    }
+
+    private synchronized TaskHandle schedule(
+            EventExecutor executor, GrimPlugin plugin, Runnable task, long delay, long period, TimeUnit unit) {
+        if (closed) {
+            throw new RejectedExecutionException("CultAC scheduler is closed");
+        }
+        var owned = tasks.computeIfAbsent(plugin, ignored -> ConcurrentHashMap.newKeySet());
+        Runnable guarded = RuntimeEnvironment.guard(task);
+        Future<?> future = period > 0
+                ? executor.scheduleAtFixedRate(guarded, Math.max(0, delay), period, unit)
+                : executor.schedule(guarded, Math.max(0, delay), unit);
+        owned.add(future);
+        var host = RuntimeEnvironment.host();
+        if (host == null) future.addListener(ignored -> owned.remove(future));
+        else {
+            future.addListener(Callbacks.future(host.resources(), () -> owned.remove(future)));
+            // A one-shot needs no entry: its guard disarms it at close, and Netty lets go of it once it has run.
+            if (period > 0) host.resources().track(future, () -> future.cancel(false));
+        }
+        return new TaskHandle() {
+            @Override
+            public void cancel() {
+                future.cancel(false);
+            }
+        };
+    }
+
+    @Override
+    public TaskHandle runNow(GrimPlugin plugin, Runnable task) {
+        return schedule(global, plugin, task, 0, 0, TimeUnit.MILLISECONDS);
+    }
+
+    @Override
+    public TaskHandle runDelayed(GrimPlugin plugin, Runnable task, long delay, TimeUnit unit) {
+        return schedule(global, plugin, task, delay, 0, unit);
+    }
+
+    @Override
+    public TaskHandle runAtFixedRate(GrimPlugin plugin, Runnable task, long delay, long period, TimeUnit unit) {
+        if (period <= 0) {
+            throw new IllegalArgumentException("Non-positive task period");
+        }
+        return schedule(global, plugin, task, delay, period, unit);
+    }
+
+    @Override
+    public TaskHandle run(GrimPlugin plugin, Runnable task) {
+        return runNow(plugin, task);
+    }
+
+    @Override
+    public TaskHandle runDelayed(GrimPlugin plugin, Runnable task, long delay) {
+        return runDelayed(plugin, task, ticks(delay), TimeUnit.MILLISECONDS);
+    }
+
+    @Override
+    public TaskHandle runAtFixedRate(GrimPlugin plugin, Runnable task, long delay, long period) {
+        return runAtFixedRate(plugin, task, ticks(delay), ticks(period), TimeUnit.MILLISECONDS);
+    }
+
+    @Override
+    public void cancel(GrimPlugin plugin) {
+        var owned = tasks.get(plugin);
+        if (owned != null) {
+            owned.forEach(future -> future.cancel(false));
+        }
+    }
+
+    private TaskHandle entity(
+            CultEntity entity, GrimPlugin plugin, Runnable task, Runnable retired, long delay, long period) {
+        var user = CultAPI.INSTANCE.getNetworkManager().getUser(entity.getUniqueId(), entity.getNative());
+        if (user == null || user.getCultConnection().disconnected()) {
+            if (retired != null) {
+                runNow(plugin, retired);
+            }
+            return null;
+        }
+        var connection = user.getCultConnection();
+        // Self-cancellation also retires repeating work exactly once.
+        var handle = new AtomicReference<TaskHandle>();
+        var retiredOnce = new AtomicBoolean();
+        Runnable checked = () -> {
+            if (connection.disconnected()) {
+                TaskHandle scheduled = handle.get();
+                if (scheduled != null) {
+                    scheduled.cancel();
+                }
+                if (retiredOnce.compareAndSet(false, true) && retired != null) {
+                    retired.run();
+                }
+            } else {
+                task.run();
+            }
+        };
+        TaskHandle scheduled = schedule(
+                connection.owner(),
+                plugin,
+                () -> connection.runInModel(checked),
+                ticks(delay),
+                ticks(period),
+                TimeUnit.MILLISECONDS);
+        handle.set(scheduled);
+        if (retiredOnce.get()) {
+            scheduled.cancel();
+        }
+        return scheduled;
+    }
+
+    @Override
+    public void execute(CultEntity entity, GrimPlugin plugin, Runnable task, Runnable retired, long delay) {
+        entity(entity, plugin, task, retired, delay, 0);
+    }
+
+    @Override
+    public TaskHandle run(CultEntity entity, GrimPlugin plugin, Runnable task, Runnable retired) {
+        return entity(entity, plugin, task, retired, 0, 0);
+    }
+
+    @Override
+    public TaskHandle runDelayed(CultEntity entity, GrimPlugin plugin, Runnable task, Runnable retired, long delay) {
+        return entity(entity, plugin, task, retired, delay, 0);
+    }
+
+    @Override
+    public void execute(GrimPlugin plugin, PlatformWorld world, int x, int z, Runnable task) {
+        run(plugin, world, x, z, task);
+    }
+
+    private TaskHandle run(GrimPlugin plugin, PlatformWorld world, int x, int z, Runnable task) {
+        return runDelayed(plugin, world, x, z, task, 0);
+    }
+
+    private TaskHandle runDelayed(GrimPlugin plugin, PlatformWorld world, int x, int z, Runnable task, long delay) {
+        var connection = worldOwner.apply(world);
+        return schedule(
+                connection.owner(), plugin, () -> connection.runInModel(task), ticks(delay), 0, TimeUnit.MILLISECONDS);
+    }
+
+    private static long ticks(long value) {
+        return Math.multiplyExact(value, 50);
+    }
+
+    @Override
+    public void close() {
+        synchronized (this) {
+            closed = true;
+            tasks.values().forEach(owned -> owned.forEach(future -> future.cancel(false)));
+        }
+        global.shutdownGracefully(0, 5, TimeUnit.SECONDS).syncUninterruptibly();
+    }
+}

@@ -85,7 +85,7 @@ final class ServerActions implements CompanionMessageHandler {
     }
 
     private void perform(CompanionSession session, Consumer<Player> action) {
-        Player player = session.player();
+        Player player = (Player) session.player();
         if (player == null || !player.isOnline()) return;
         try {
             action.accept(player);
@@ -96,7 +96,7 @@ final class ServerActions implements CompanionMessageHandler {
 
     private void request(CompanionSession session, int requestId, Function<Player, CompletableFuture<Boolean>> action) {
         Bukkit.getScheduler().runTask(plugin, () -> {
-            Player player = session.player();
+            Player player = (Player) session.player();
             if (player == null || !player.isOnline()) {
                 session.send(new Result(requestId, false));
                 return;
@@ -132,7 +132,7 @@ final class ServerActions implements CompanionMessageHandler {
 
     private void playerState(CompanionSession session, PlayerState query) {
         Bukkit.getScheduler().runTask(plugin, () -> {
-            Player player = session.player();
+            Player player = (Player) session.player();
             if (player == null || !player.isOnline()) {
                 session.send(new Result(query.requestId(), false));
                 return;

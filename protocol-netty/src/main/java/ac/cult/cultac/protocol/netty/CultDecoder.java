@@ -5,6 +5,7 @@ import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.CultNetworkManager;
 import ac.cult.cultac.network.ForwardHold;
 import ac.cult.cultac.network.PacketDispatcher;
+import ac.cult.cultac.network.UpstreamInspection;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.DroppedPacketException;
@@ -135,6 +136,13 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             CultNetworkManager.reportFailure("inbound packet owner", failure);
             forwardUnprocessed(ctx, frame);
             return;
+        }
+        if (connection.phase(PacketDirection.SERVERBOUND) == ConnectionPhase.HANDSHAKE) {
+            try {
+                frame = UpstreamInspection.handshake(connection, frame);
+            } catch (Throwable failure) {
+                CultNetworkManager.reportFailure("handshake inspection mark", failure);
+            }
         }
         ModelRead read = idleRead;
         if (read == null) read = new ModelRead();

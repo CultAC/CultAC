@@ -13,7 +13,12 @@ public final class SharedExtensions {
     public static GrimExtensionManager create(HostContext host) {
         var manager = new GrimExtensionManager();
         if (host.platform().equals("paper")) new BukkitResolverRegistrar().registerAll(manager);
-        else {
+        else if (!host.platform().equals("velocity")) {
+            // Hosts without a plugin registry the API can name: only the bootstrap resolves to this plugin.
+            Object plugin = host.plugin();
+            var wrapper = SharedPlugin.create(host.directory(), host.logger(), host.build());
+            manager.registerResolver(context -> context == plugin ? wrapper : null);
+        } else {
             Object plugin = host.plugin();
             Object proxy = host.server();
             Path directory = host.directory();

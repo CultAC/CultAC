@@ -27,6 +27,7 @@ public final class GenerationManager implements AutoCloseable {
     private final String loaderVersion;
     private final Object plugin, server, logger;
     private final ClassLoader parent;
+    private java.util.function.UnaryOperator<byte[]> classTransformer;
     private final Consumer<String> report;
     private final ExecutorService management;
     private final Map<String, Generation> generations = new LinkedHashMap<>();
@@ -368,7 +369,11 @@ public final class GenerationManager implements AutoCloseable {
             deleteHome(home);
             throw failure;
         }
-        var loader = new RuntimeClassLoader(artifactPath.toUri().toURL(), parent);
+        java.util.function.UnaryOperator<byte[]> transformer;
+        synchronized (this) {
+            transformer = classTransformer;
+        }
+        var loader = new RuntimeClassLoader(artifactPath.toUri().toURL(), parent, transformer);
         var generation = new Generation(id, home, descriptor, loader, ++generationOrder);
         synchronized (this) {
             generations.put(id, generation);
@@ -412,6 +417,11 @@ public final class GenerationManager implements AutoCloseable {
     /** Lets the engines install numbered builds; without one they are refused. */
     public void buildInstaller(BuildInstaller installer) {
         this.installer = Objects.requireNonNull(installer);
+    }
+
+    /** Rewrites the classes of every runtime loaded after this call, for hosts that relocate libraries it links. */
+    public synchronized void classTransformer(java.util.function.UnaryOperator<byte[]> transformer) {
+        classTransformer = Objects.requireNonNull(transformer);
     }
 
     /** Native integrations resolve the physical upstream once, before downstream admission. */

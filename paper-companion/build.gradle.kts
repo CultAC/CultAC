@@ -35,6 +35,7 @@ dependencies {
     paperweight.paperDevBundle(providers.gradleProperty("paperDevBundleVersion").get())
 
     implementation(project(":bridge-protocol"))
+    implementation(project(":companion-core"))
     implementation(libs.cult.api)
     implementation(libs.cult.internal) { isTransitive = false }
     implementation(libs.cult.bukkit.internal) { isTransitive = false }

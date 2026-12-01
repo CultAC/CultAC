@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "cultac-companion",
+  "version": "${version}",
+  "name": "CultAC Companion",
+  "description": "Backend companion for the CultAC Velocity plugin and Geyser extension; runs no checks",
+  "authors": ["GrimCult"],
+  "contact": {"sources": "https://github.com/CultAC/CultAC"},
+  "license": "GPL-3.0-only",
+  "environment": "server",
+  "entrypoints": {
+    "server": ["ac.cult.cultac.companion.fabric.FabricCompanion"]
+  },
+  "depends": {
+    "fabricloader": ">=0.17.0",
+    "minecraft": ">=26.2 <26.4",
+    "fabric-lifecycle-events-v1": "*"
+  }
+}
