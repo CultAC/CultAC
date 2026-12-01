@@ -82,12 +82,12 @@ class SentStackReuseTest {
     @Test
     void modelWireReusesStacksUntilNamesArePublished() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3, false)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL, false)) {
             var values = new ConnectionModelValues(ProtocolCodecs.decoder());
             var platform = fixture.connection.platform();
             Mockito.when(platform.modelValues()).thenReturn(values);
             Mockito.when(platform.registryNames()).thenAnswer(ignored -> values.registryNames());
-            var data = ProtocolData.load(ProtocolVersion.V26_3);
+            var data = ProtocolData.load(ProtocolVersion.MODEL);
             var runtime = ProtocolRuntime.create(data, ClientPacketCodecs.connectionCatalog());
             var writer = writer(ProtocolVersion.V26_3);
             var sword = sword();

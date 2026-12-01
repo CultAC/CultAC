@@ -81,7 +81,7 @@ class ReceivedRegistryDataTest {
     void nativeAndOlderPacketPathsRetainCustomRawNbtAndKnownPackReferences() {
         var world = new ac.cult.cultac.utils.latency.ClientWorldRegistries(
                 ac.cult.cultac.utils.latency.ClientWorldRegistries.modelDefaults());
-        var runtime = TestProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3));
+        var runtime = TestProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL));
         var type = runtime.typeForKey("clientbound.registry_data");
         byte[] raw = BinaryNbt.write(new NbtValue.Compound(Map.of(
                 "opaque", new NbtValue.PrimitiveArray(NbtValue.Kind.LONG_ARRAY, List.of(Long.MIN_VALUE, 1L << 54)),
@@ -126,7 +126,7 @@ class ReceivedRegistryDataTest {
 
     @Test
     void receivedEnchantmentEffectsReplaceHostEffectsAndInvalidateActionBindings() throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             player.registryState = new ClientComponentRegistries();
@@ -232,7 +232,7 @@ class ReceivedRegistryDataTest {
 
     @Test
     void receivedTransformerBooleanFieldsControlConsumptionWithoutHostRebinding() throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             player.x = .5;

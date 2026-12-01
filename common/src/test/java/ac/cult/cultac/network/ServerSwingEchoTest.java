@@ -171,7 +171,7 @@ class ServerSwingEchoTest {
     @Test
     void theEchoOfATranslatedMainHandSwingAnimationIsNotFlagged() throws Exception {
         for (int type : new int[] {WHACK, STAB}) {
-            try (var f = fixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
+            try (var f = fixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
                 useSpearInOffhand(f);
                 Animate animate = swingAnimation(f, 0, type);
                 pong(f, animate.lead());
@@ -184,7 +184,7 @@ class ServerSwingEchoTest {
 
     @Test
     void oneTranslatedSwingAnimationIsEchoedByOneSwing() throws Exception {
-        try (var f = fixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
+        try (var f = fixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
             useSpearInOffhand(f);
             Animate animate = swingAnimation(f, 0, WHACK);
             pong(f, animate.lead());
@@ -213,7 +213,7 @@ class ServerSwingEchoTest {
     }
 
     private static void assertSwingAnimationArmsNothing(ClientVersion client, int hand, int type) throws Exception {
-        try (var f = fixture(ProtocolVersion.V26_3, client)) {
+        try (var f = fixture(ProtocolVersion.MODEL, client)) {
             useSpearInOffhand(f);
             int before = f.player.lastTransactionSent.get();
             writeSwingAnimation(f, hand, type);

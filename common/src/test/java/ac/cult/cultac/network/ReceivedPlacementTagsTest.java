@@ -23,7 +23,7 @@ class ReceivedPlacementTagsTest {
         // ClientPacketListener#handleUpdateTags applies the received bindings before
         // VegetationBlock#mayPlaceOn reads SUPPORTS_VEGETATION during item use.
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             player.x = .5;

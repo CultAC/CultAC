@@ -530,7 +530,7 @@ class DormantDetachTest {
 
     /** One client on the proxy, inspected and registered with the network manager; null for an unknown backend. */
     private final class Client implements AutoCloseable {
-        final RecordReceiveFixture f = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        final RecordReceiveFixture f = new RecordReceiveFixture(ProtocolVersion.MODEL);
         final PlatformPlayer platformPlayer = mock(PlatformPlayer.class);
         final UUID id = f.user.getUUID();
         final int pingType = f.data.packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND)

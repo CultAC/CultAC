@@ -42,7 +42,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void aMismatchedAcceptTeleportationReachesTheServerOnlyInObserveOnly(boolean observeOnly) throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3);
+        try (var setup = new Setup(ProtocolVersion.MODEL);
                 var ignored = RecordReceiveFixture.observeOnly(observeOnly)) {
             setup.fixture.registrar.register(routes -> routes.receive(
                     ServerboundPackets.ACCEPT_TELEPORTATION,
@@ -232,7 +232,7 @@ class JavaSetbackPacketOrderingTest {
 
     @Test
     void deadMovementIsPredictedButNeverForwarded() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             setup.player.compensatedEntities.getSelf().isDead = true;
             assertTrue(setup.move(true, .5, 0).isCancelled());
             assertFalse(setup.player
@@ -245,7 +245,7 @@ class JavaSetbackPacketOrderingTest {
 
     @Test
     void invalidBedMovementCannotChangeThePredictionAnchor() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             setup.player.isInBed = true;
             setup.player.bedPosition = new Vec3(5, 64, 5);
             var reminder = setup.player.checkManager.getCheck(BadPacketsE.class);
@@ -264,7 +264,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @ValueSource(strings = {"Timer", "TickTimer", "DumbTimer"})
     void timerRejectedPositionNeverReachesPrediction(String timer) throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             if (timer.equals("DumbTimer")) {
                 var dumb = setup.player.checkManager.getListener(DumbTimer.class);
                 setField(DumbTimer.class, dumb, "balance", (double) System.nanoTime() + 1_000_000_000L);

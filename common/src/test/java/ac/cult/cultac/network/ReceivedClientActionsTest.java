@@ -17,7 +17,7 @@ class ReceivedClientActionsTest {
     @Test
     void placementAndResolvedBreakingApplyWorldWritesAndConsumptionThroughTheExistingBoundary() throws Exception {
         OfflineCultTestBootstrap.installConfig();
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             player.x = .5;
@@ -119,7 +119,7 @@ class ReceivedClientActionsTest {
     @Test
     void buildingObstructionUsesMarkerFlagsAndCachedReceivedSpectatorModes() throws Exception {
         OfflineCultTestBootstrap.installConfig();
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             var view = new ac.cult.cultac.utils.blockplace.BlockSimulatorWorldView(
@@ -176,7 +176,7 @@ class ReceivedClientActionsTest {
     @Test
     void equipmentSwapPreservesComponentsAndAppliesItsCooldownBeforeTheNextUse() throws Exception {
         OfflineCultTestBootstrap.installConfig();
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             var storage = player.getInventory().inventory.getInventoryStorage();
@@ -239,7 +239,7 @@ class ReceivedClientActionsTest {
     @Test
     void tridentChargingKeepsPacketUseInferenceWithoutPredictingInventoryEffects() throws Exception {
         OfflineCultTestBootstrap.installConfig();
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             // A trident's item override ignores these generic use/equipment components.
@@ -284,7 +284,7 @@ class ReceivedClientActionsTest {
     @Test
     void riptideTridentUseStartsOnlyInWaterOrRain() throws Exception {
         OfflineCultTestBootstrap.installConfig();
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             fixture.registrar.register(routes -> routes.registerReceiveListener(

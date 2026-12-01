@@ -16,7 +16,7 @@ class WorldAllocationTest {
     @Test
     void fixedShapeShortcutMatchesTheActualBehaviorForEveryAdmittedState() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var geometry = fixture.player.compensatedWorld.geometry();
             var registry = ac.cult.blocksim.data.DataTables.defaults().registry();
             var point = new ac.cult.blocksim.engine.BlockPos(4, 64, 4);
@@ -79,7 +79,7 @@ class WorldAllocationTest {
     @Test
     void everyWriteResetsTheExistingReinternCursorWithoutSkippingCallbacks() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var world = fixture.player.compensatedWorld;
             world.ensureValidationChunkLoaded(0, 0);
             int stone = ac.cult.blocksim.data.DataTables.defaults()
@@ -103,7 +103,7 @@ class WorldAllocationTest {
     @Test
     void unstablePendingReinternsStayPendingWithoutCollectingCandidates() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var world = fixture.player.compensatedWorld;
             world.ensureValidationChunkLoaded(0, 0);
             int gold = ac.cult.blocksim.data.DataTables.defaults()

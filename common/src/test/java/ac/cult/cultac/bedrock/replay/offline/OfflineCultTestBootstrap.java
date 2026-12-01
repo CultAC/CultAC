@@ -61,7 +61,7 @@ public final class OfflineCultTestBootstrap {
             networkConfigured = true;
             manager.configureTransport(
                     ac.cult.cultac.network.TestProtocolRuntime.create(ac.cult.cultac.protocol.data.ProtocolData.load(
-                            ac.cult.cultac.protocol.ProtocolVersion.V26_3)),
+                            ac.cult.cultac.protocol.ProtocolVersion.MODEL)),
                     () -> {},
                     () -> java.util.concurrent.CompletableFuture.completedFuture(null));
         }

@@ -54,7 +54,7 @@ class HostProtocolConfigurationTest {
                 }
             }
         });
-        var runtime = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3));
+        var runtime = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL));
         var routes = new TestTransportRoutes(runtime);
         var connection = new CultConnection(channel, routes.dispatcher, ignored -> new PacketOwner(owner, null));
         connection.resolveOwner();
@@ -119,7 +119,7 @@ class HostProtocolConfigurationTest {
                             }
                         });
                         channel.pipeline().addLast("encoder", new ChannelOutboundHandlerAdapter());
-                        var runtime = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3));
+                        var runtime = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL));
                         var routes = new TestTransportRoutes(runtime);
                         var connection = new CultConnection(
                                 channel,

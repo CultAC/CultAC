@@ -9,7 +9,7 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import org.junit.jupiter.api.Test;
 
 class PacketDispatcherTest {
-    private final ProtocolRuntime runtime = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3));
+    private final ProtocolRuntime runtime = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL));
     private final PacketDispatcher dispatcher = new PacketDispatcher(runtime);
 
     private PacketDispatcher.Route pong() {

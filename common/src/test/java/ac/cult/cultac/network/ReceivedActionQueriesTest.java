@@ -37,7 +37,7 @@ class ReceivedActionQueriesTest {
 
     @Test
     void collisionsDistinguishPushableLivingEntitiesClimbingAndReceivedHealth() throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             player.boundingBox = new SimpleCollisionBox(-3, 64, -3, -2.4, 65.8, -2.4, false);
@@ -118,7 +118,7 @@ class ReceivedActionQueriesTest {
 
     @Test
     void entityOccupancyCountsEveryNonSpectatorIncludingTheLocalPlayer() throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             player.boundingBox = new SimpleCollisionBox(-3, 64, -3, -2.4, 65.8, -2.4, false);
@@ -144,7 +144,7 @@ class ReceivedActionQueriesTest {
 
     @Test
     void brushEntryFacesAndBoatEyeContainmentUseDifferentPickingRules() throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             player.boundingBox = new SimpleCollisionBox(.2, 64, -.3, .8, 65.8, .3, false);

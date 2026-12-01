@@ -61,7 +61,7 @@ class MultiActionsLPauseAbortTest {
 
     @Test
     void theAbortOfTheDigInProgressOverAnOpenContainerFlagsBefore26_3() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_2)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_2)) {
             MultiActionsL check = enable(f);
             action(f, PlayerAction.START_DESTROY_BLOCK, DUG, Direction.UP);
             f.tick(STAND, true);

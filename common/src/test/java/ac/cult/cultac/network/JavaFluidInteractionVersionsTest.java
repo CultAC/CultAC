@@ -222,6 +222,6 @@ class JavaFluidInteractionVersionsTest {
     private static JavaTickFixture fixture(ClientVersion version) throws Exception {
         return version == ClientVersion.V_26_4
                 ? new JavaTickFixture(ProtocolVersion.V26_4, ClientVersion.V_26_4)
-                : new JavaTickFixture(ProtocolVersion.V26_3, version);
+                : new JavaTickFixture(ProtocolVersion.MODEL, version);
     }
 }

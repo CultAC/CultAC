@@ -76,8 +76,8 @@ class SentEquipmentReadersTest {
 
     @Test
     void otherEntitiesReadOnlyTheirFeetSaddleAndAHappyGhastBody() throws Exception {
-        try (var eagerFixture = new RecordReceiveFixture(ProtocolVersion.V26_3);
-                var sentFixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var eagerFixture = new RecordReceiveFixture(ProtocolVersion.MODEL);
+                var sentFixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             spawn(eagerFixture.player);
             spawn(sentFixture.player);
             var items = items();
@@ -110,8 +110,8 @@ class SentEquipmentReadersTest {
 
     @Test
     void theViewerReadsEveryStackIntoItsInventory() throws Exception {
-        try (var eagerFixture = new RecordReceiveFixture(ProtocolVersion.V26_3);
-                var sentFixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var eagerFixture = new RecordReceiveFixture(ProtocolVersion.MODEL);
+                var sentFixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var items = items();
             var read = new Read(new ArrayList<>());
             int eagerSelf = eagerFixture.player.entityID, sentSelf = sentFixture.player.entityID;

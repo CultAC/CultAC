@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
 class MetadataValueTypeTest {
     @Test
     void mistypedRideableHorseCamelAndHookValuesAreIgnored() throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var entities = fixture.player.compensatedEntities;
             var layout = WatchableIndexUtil.forModel(fixture.player.user.getCultConnection());
             entities.addEntity(1, EntityTypeIds.HORSE, new Vec3(0, 64, 0), 0, 0, 0);

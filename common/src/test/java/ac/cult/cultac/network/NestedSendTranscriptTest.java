@@ -58,7 +58,7 @@ class NestedSendTranscriptTest {
         try (var services = new RecordConsumerServices();
                 var f = translated
                         ? RecordReceiveFixture.olderHost(ProtocolVersion.V1_21_11)
-                        : new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                        : new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             services.useNetwork(f.manager);
             // A released unpooled frame keeps a zero count; a pooled one may be handed out again as a later frame.
             f.channel.config().setAllocator(UnpooledByteBufAllocator.DEFAULT);

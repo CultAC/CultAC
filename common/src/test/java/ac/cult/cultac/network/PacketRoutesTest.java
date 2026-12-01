@@ -83,7 +83,7 @@ class PacketRoutesTest {
 
     @Test
     void structuralFamiliesKeepACallbackFreeRouteWhileOrdinaryFamiliesClear() {
-        ProtocolData data = ProtocolData.load(ProtocolVersion.V26_3);
+        ProtocolData data = ProtocolData.load(ProtocolVersion.MODEL);
         PacketDispatcher routes = new PacketDispatcher(ProtocolRuntime.create(data));
         int intention = data.packets(ConnectionPhase.HANDSHAKE, PacketDirection.SERVERBOUND)
                 .id("minecraft:intention");
@@ -121,7 +121,7 @@ class PacketRoutesTest {
     @Test
     void familiesOutsideTheRuntimeCatalogAreRejected() {
         PacketDispatcher routes =
-                new PacketDispatcher(ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3)));
+                new PacketDispatcher(ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL)));
         var source = ServerboundPackets.PONG;
         var foreign = new PacketType<>(
                 source.key(),
@@ -141,7 +141,7 @@ class PacketRoutesTest {
 
     @Test
     void clearingCallbacksPreservesPreparationAndDirectionalConfigurationCompletion() {
-        var runtime = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3));
+        var runtime = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL));
         var dispatcher = new PacketDispatcher(runtime);
         dispatcher.register(batch -> {
             batch.receive(

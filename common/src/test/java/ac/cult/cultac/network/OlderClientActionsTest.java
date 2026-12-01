@@ -23,7 +23,7 @@ class OlderClientActionsTest {
     @Test
     void supportedClientsPlaceInTheBundledModelStateSpace() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var version = player.getClass().getDeclaredField("resolvedClientVersion");
             version.setAccessible(true);
@@ -63,7 +63,7 @@ class OlderClientActionsTest {
     @Test
     void anOlderClientKeepsItsOwnReceivedTagGeneration() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var version = fixture.player.getClass().getDeclaredField("resolvedClientVersion");
             version.setAccessible(true);
             version.set(fixture.player, ClientVersion.fromProtocolVersion(774));

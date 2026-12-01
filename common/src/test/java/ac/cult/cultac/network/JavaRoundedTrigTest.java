@@ -115,7 +115,7 @@ class JavaRoundedTrigTest {
     }
 
     private static Vec3 camelSeat(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             f.player.compensatedEntities.addEntity(CAMEL, EntityTypeIds.CAMEL, new Vec3(0.5, FLOOR_Y, 0.5), 0, 0, 0);
             var camel = (PacketEntityCamel) f.player.compensatedEntities.getEntity(CAMEL);
             camel.interpYaw = camel.packetYaw = camel.clientPhysicalYaw = 33.713F;

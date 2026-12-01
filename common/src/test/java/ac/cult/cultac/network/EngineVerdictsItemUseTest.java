@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 class EngineVerdictsItemUseTest {
     @Test
     void aModernClientsPredictedItemUseReachesTheVerdict() {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             fixture.user.bind(mock(PlatformPlayer.class));
             var player = fixture.player;
             var food = ItemUtil.modelItems().stack("minecraft:golden_apple", 1);

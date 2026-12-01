@@ -40,7 +40,7 @@ import org.junit.jupiter.api.Test;
 class ItemUseProofTest {
     @Test
     void policyReloadRetainsHistoryAndUsesTheNewLimit() {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var policy = fixture.player.getItemUseDesync();
             policy.history().add(false);
             policy.history().add(true);
@@ -95,7 +95,7 @@ class ItemUseProofTest {
 
     @Test
     void completionCannotClearMovementUntilTheClientHasAcknowledgedIt() {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             fixture.user.bind(mock(PlatformPlayer.class));
             var player = fixture.player;
             var food = ItemUtil.modelItems().stack("minecraft:golden_apple", 1);
@@ -125,7 +125,7 @@ class ItemUseProofTest {
 
     @Test
     void deterministicNoSlowDoesNotDependOnBackendAuthorityOrADesyncPercentage() {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             fixture.user.bind(mock(PlatformPlayer.class));
             var player = fixture.player;
             var platform = mock(PlatformPlayer.class);
@@ -148,7 +148,7 @@ class ItemUseProofTest {
 
     @Test
     void desyncAccountingSurvivesReleasesAndDoesNotProduceFlags() {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             fixture.user.bind(mock(PlatformPlayer.class));
             var player = spy(fixture.player);
             var setbacks = mock(ac.cult.cultac.manager.player.SetbackTeleportUtil.class);

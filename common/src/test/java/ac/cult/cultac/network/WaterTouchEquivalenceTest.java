@@ -24,7 +24,7 @@ class WaterTouchEquivalenceTest {
         int touched = 0, dry = 0;
         for (long seed = 1; seed <= 3; seed++) {
             try (var services = new RecordConsumerServices();
-                    var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                    var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
                 CultPlayer player = fixture.player;
                 CollisionGatheringEquivalenceTest.CollisionWorlds.populate(player, seed);
                 var random = new SplittableRandom(seed * 17);

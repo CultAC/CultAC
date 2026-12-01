@@ -292,7 +292,7 @@ class JavaRiptideReleaseTest {
     }
 
     private static JavaTickFixture fixture(ClientVersion version) throws Exception {
-        return new JavaTickFixture(ProtocolVersion.V26_3, version);
+        return new JavaTickFixture(ProtocolVersion.MODEL, version);
     }
 
     /** {@code trident} one damage from breaking. */

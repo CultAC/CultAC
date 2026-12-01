@@ -77,7 +77,7 @@ class JavaBedSettledWalkOffTest {
 
     /** The bundle's floor (y 68), its bed at y 69 and the client standing still on it with the settled velocity. */
     private static JavaTickFixture standOnBed() throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11);
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11);
         var registry = DataTables.defaults().registry();
         int head = registry.with(
                 registry.with(registry.block("minecraft:pink_bed").defaultState(), "facing", "north"), "part", "head");

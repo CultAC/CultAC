@@ -52,7 +52,7 @@ class JavaRiptideTridentSwitchTest {
     @CsvSource({"V_1_21_4, 1, true", "V_1_21_4, 3, false", "V_26_3, 1, true", "V_26_3, 3, false"})
     void aSwitchBeforeTheReleaseTickSpinsAtTheHeldTridentsLevel(ClientVersion version, int level, boolean exact)
             throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             charge(f, trident(3), trident(1));
             select(f, 1);
             f.tick(SHALLOWS, true);
@@ -74,7 +74,7 @@ class JavaRiptideTridentSwitchTest {
     })
     void aSwitchInTheReleaseTickSpinsAtTheLevelTheClientReleases(ClientVersion version, int level, boolean exact)
             throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             charge(f, trident(3), trident(1));
             select(f, 1);
             release(f);
@@ -88,7 +88,7 @@ class JavaRiptideTridentSwitchTest {
             value = ClientVersion.class,
             names = {"V_1_21_4", "V_26_3"})
     void aSwitchToAnotherItemBeforeTheReleaseTickStopsTheUse(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             charge(f, trident(3), stick());
             select(f, 1);
             f.tick(SHALLOWS, true);
@@ -103,7 +103,7 @@ class JavaRiptideTridentSwitchTest {
     @CsvSource({"V_1_21_4, 3, true", "V_26_3, 3, false", "V_26_3, 0, true"})
     void aSwitchToAnotherItemInTheReleaseTickReleasesTheUsedStack(ClientVersion version, int level, boolean exact)
             throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             charge(f, trident(3), stick());
             select(f, 1);
             release(f);
@@ -117,7 +117,7 @@ class JavaRiptideTridentSwitchTest {
     @CsvSource({"V_1_21_4, 1, true", "V_1_21_4, 3, true", "V_26_3, 3, true", "V_26_3, 1, false"})
     void aSwitchBackInTheReleaseTickSpinsAtTheLevelTheClientReleases(ClientVersion version, int level, boolean exact)
             throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             charge(f, trident(3), trident(1));
             select(f, 1);
             select(f, 0);
@@ -131,7 +131,7 @@ class JavaRiptideTridentSwitchTest {
     @CsvSource({"V_1_21_4, 1, true", "V_1_21_4, 3, false", "V_26_3, 3, true", "V_26_3, 1, false"})
     void aSwitchPastAnotherItemInTheReleaseTickSpinsAtTheLevelTheClientReleases(
             ClientVersion version, int level, boolean exact) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             charge(f, trident(1), stick(), trident(3));
             select(f, 1);
             select(f, 2);
@@ -146,7 +146,7 @@ class JavaRiptideTridentSwitchTest {
     @CsvSource({"V_1_21_4, 3, true", "V_26_3, 3, true", "V_26_3, 0, false"})
     void aSwitchBackFromAnotherItemInTheNextTickSpinsAtTheLevelTheClientReleases(
             ClientVersion version, int level, boolean exact) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             charge(f, trident(3), stick());
             select(f, 1);
             f.tick(SHALLOWS, true);

@@ -96,7 +96,7 @@ class ChunkReadPathTest {
 
     private static Outcome native26(long seed, Read read, boolean player, boolean unresolved) throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3, player)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL, player)) {
             String level = "test:read-path-" + LEVELS.incrementAndGet();
             if (player) {
                 var world = fixture.player.compensatedWorld;

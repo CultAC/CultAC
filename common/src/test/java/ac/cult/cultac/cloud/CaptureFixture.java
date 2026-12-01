@@ -56,7 +56,7 @@ final class CaptureFixture implements AutoCloseable {
         SERVER
     }
 
-    static final ProtocolData DATA = ProtocolData.load(ProtocolVersion.V26_3);
+    static final ProtocolData DATA = ProtocolData.load(ProtocolVersion.MODEL);
 
     final EmbeddedChannel channel = new EmbeddedChannel();
     final CultNetworkManager manager = new CultNetworkManager();

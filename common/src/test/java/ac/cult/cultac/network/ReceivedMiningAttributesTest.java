@@ -11,7 +11,7 @@ class ReceivedMiningAttributesTest {
     @Test
     void miningUsesReceivedAttributeValues() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.packetStateData.packetPlayerOnGround = true;
             var pickaxe = OfflineCultTestBootstrap.item("minecraft:iron_pickaxe");

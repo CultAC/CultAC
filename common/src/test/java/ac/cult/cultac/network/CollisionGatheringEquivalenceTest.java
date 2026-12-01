@@ -44,7 +44,7 @@ class CollisionGatheringEquivalenceTest {
     @Test
     void gatheredCollidersAndTheirClippingMatchTheReferenceBitForBit() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             CultPlayer player = fixture.player;
             CollisionWorlds.populate(player, 0x5eedL);
             Field version = player.getClass().getDeclaredField("resolvedClientVersion");
@@ -157,7 +157,7 @@ class CollisionGatheringEquivalenceTest {
     @Test
     void intersectingNativeCollidersMatchTheirDownCastBoxes() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             CultPlayer player = fixture.player;
             CollisionWorlds.populate(player, 0x5eedL);
             var random = new SplittableRandom(0xA070L);

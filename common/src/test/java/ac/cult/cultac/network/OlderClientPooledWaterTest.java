@@ -133,7 +133,7 @@ class OlderClientPooledWaterTest {
      */
     @Test
     void aModelClientFallsThroughWaterItsReceivedCountLeavesOut() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
             loadModelSea(f);
             airFall(f, CENTER);
         }
@@ -142,7 +142,7 @@ class OlderClientPooledWaterTest {
     /** As above, but swimming there does not match the client. */
     @Test
     void aModelClientSwimmingWhereItsReceivedCountLeavesOutWaterIsRejected() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
             loadModelSea(f);
             double x = SEA_CHUNK * 16 + CENTER, z = SEA_CHUNK * 16 + 8.5;
             f.player.xRot = 0;
@@ -161,7 +161,7 @@ class OlderClientPooledWaterTest {
      */
     @Test
     void aModelClientSwimsWhereTheNeighbouringColumnCountsFluid() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
             loadModelSea(f);
             countWaterBesideTheSea(f);
             var under = fall(f, 0.5, WATER_MOVE, true);
@@ -172,7 +172,7 @@ class OlderClientPooledWaterTest {
     /** The eye's column alone reaches no counted section; the body's box beside it does. */
     @Test
     void aModelClientsEyeIsReadBehindTheGateOnItsWholeBody() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
             loadModelSea(f);
             countWaterBesideTheSea(f);
             var under = fall(f, 1.05, WATER_MOVE, true);
@@ -183,7 +183,7 @@ class OlderClientPooledWaterTest {
     /** Two cells from the neighbouring column, its counted section is out of the client's reach. */
     @Test
     void aModelClientTwoCellsFromTheCountedColumnFallsAtAirSpeed() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
             loadModelSea(f);
             countWaterBesideTheSea(f);
             airFall(f, 2.5);
@@ -193,7 +193,7 @@ class OlderClientPooledWaterTest {
     /** A 26.3 section counts block changes from its received count, as LevelChunkSection#setBlockState does. */
     @Test
     void aModelClientCountsBlockChangesFromItsReceivedCount() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
             loadModelSea(f);
             int base = SEA_CHUNK * 16;
             var world = f.player.compensatedWorld;
