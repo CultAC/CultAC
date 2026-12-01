@@ -30,6 +30,9 @@ import org.junit.jupiter.api.Test;
  * and xRotLast at the last rotation sendPosition sent, so the next tick's sendPosition reports the new look. Positions
  * and looks come from 26.3 captures of {@code rotate @s facing ~5 ~5 ~} and of {@code rotate @s facing entity} at an
  * armor stand after a full turn.
+ *
+ * <p>AimModulo360 flags a snap between two turns the other way, so each snap test turns that way on the tick before
+ * the look and again on the tick after it.
  */
 class AimLookAtTest {
     private static final Vec3 FACING_AT = new Vec3(894.4738786097156, 72.0, 1067.1178436671285);
@@ -64,6 +67,8 @@ class AimLookAtTest {
         {360.3719f, 1.6148274f},
         {361.98685f, 1.3456895f}
     };
+    // The full turn went up; a yaw above the look it snapped back to carries that turn on.
+    private static final float RESUMED_YAW = 1.4f;
     private static final int CAMEL = 1950;
     private static final Vec3 CAMEL_AT = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 0.5);
     private static final Vec3 NORTH_OF_CAMEL = new Vec3(0.75, JavaTickFixture.FLOOR_Y, -5.5);
@@ -108,6 +113,7 @@ class AimLookAtTest {
             turnAround(f);
             lookAt(f, new ClientboundPlayerLookAt(false, STAND_AT.x, STAND_AT.y, STAND_AT.z, true, STAND, false));
             look(f, -2.6276474f, 0.0f);
+            look(f, RESUMED_YAW, 0.0f);
             assertEquals(0, violations(f, AimModulo360.class));
         }
     }
@@ -117,6 +123,8 @@ class AimLookAtTest {
         try (var f = fixture(AimModulo360.class, TURNED_AT)) {
             turnAround(f);
             look(f, -2.6276474f, 0.0f);
+            assertEquals(0, violations(f, AimModulo360.class));
+            look(f, RESUMED_YAW, 0.0f);
             assertEquals(1, violations(f, AimModulo360.class));
         }
     }
@@ -135,7 +143,7 @@ class AimLookAtTest {
             for (int tick = 0; tick < 60; tick++) drive(f, -90.0f, 0.0f);
             f.addEntity(STAND, "minecraft:armor_stand", NORTH_OF_CAMEL);
             f.pongThrough(f.player.lastTransactionSent.get());
-            drive(f, -90.0f, 0.0f);
+            drive(f, -89.0f, 0.0f);
             drive(f, -90.0f, 0.0f);
             check.violations = 0;
             lookAt(
@@ -143,6 +151,7 @@ class AimLookAtTest {
                     new ClientboundPlayerLookAt(
                             false, NORTH_OF_CAMEL.x, NORTH_OF_CAMEL.y, NORTH_OF_CAMEL.z, true, STAND, false));
             drive(f, 177.61398f, 13.122987f);
+            drive(f, 177.0f, 13.122987f);
             assertEquals(0, violations(f, AimModulo360.class));
         }
     }
@@ -163,7 +172,7 @@ class AimLookAtTest {
             look(f, -171.0f, 0.0f);
             f.addEntity(INTERACTION, "minecraft:interaction", INTERACTION_FROM);
             f.pongThrough(f.player.lastTransactionSent.get());
-            f.tickEnd();
+            look(f, -170.0f, 0.0f);
             moveX(f, INTERACTION, (short) 1024);
             check.violations = 0;
             lookAt(
@@ -171,6 +180,7 @@ class AimLookAtTest {
                     new ClientboundPlayerLookAt(
                             false, INTERACTION_TO.x, INTERACTION_TO.y, INTERACTION_TO.z, true, INTERACTION, false));
             look(f, -178.56804f, -0.0f);
+            look(f, -178.0f, -0.0f);
             assertEquals(0, violations(f, AimModulo360.class));
         }
     }
@@ -203,13 +213,14 @@ class AimLookAtTest {
             f.player.packetEntityReplication.onAddEntity(event, f.player, spawn);
             event.tasksAfter().forEach(Runnable::run);
             f.pongThrough(f.player.lastTransactionSent.get());
-            f.statusTick(true, false);
+            look(f, 170.0f, 0.0f);
             check.violations = 0;
             lookAt(
                     f,
                     new ClientboundPlayerLookAt(
                             false, SNOWBALL_TO.x, SNOWBALL_TO.y, SNOWBALL_TO.z, true, SNOWBALL, false));
             look(f, 176.6577f, -21.474243f);
+            look(f, 176.0f, -21.474243f);
             assertEquals(0, violations(f, AimModulo360.class));
         }
     }
@@ -230,7 +241,7 @@ class AimLookAtTest {
             look(f, 171.0f, 0.0f);
             f.addEntity(UNLISTED_PLAYER, "minecraft:player", UNLISTED_FROM);
             f.pongThrough(f.player.lastTransactionSent.get());
-            f.statusTick(true, false);
+            look(f, 170.0f, 0.0f);
             moveX(f, UNLISTED_PLAYER, (short) -3244);
             check.violations = 0;
             lookAt(
@@ -238,6 +249,7 @@ class AimLookAtTest {
                     new ClientboundPlayerLookAt(
                             false, UNLISTED_TO.x, UNLISTED_TO.y, UNLISTED_TO.z, true, UNLISTED_PLAYER, false));
             look(f, 176.65779f, -0.0f);
+            look(f, 176.0f, -0.0f);
             assertEquals(0, violations(f, AimModulo360.class));
         }
     }
