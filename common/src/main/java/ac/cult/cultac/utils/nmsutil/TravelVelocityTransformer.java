@@ -1,6 +1,7 @@
 package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
 import ac.cult.cultac.player.CultPlayer;
@@ -35,8 +36,11 @@ public final class TravelVelocityTransformer {
         }
 
         List<Vec3> frictions = new ArrayList<>(4);
-        List<Boolean> inWaterStates =
-                result.getSimulationContext().getWorldData().getInWater().getStates();
+        DesyncStatus carriedInWater = result.getSneakEdgeInWater();
+        List<Boolean> inWaterStates = (carriedInWater != null
+                        ? carriedInWater
+                        : result.getSimulationContext().getWorldData().getInWater())
+                .getStates();
         List<Boolean> inLavaStates =
                 result.getSimulationContext().getWorldData().getInLava().getStates();
 

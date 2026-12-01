@@ -58,6 +58,14 @@ public class PredictionResult {
     @ToString.Exclude
     double sneakEdgeSpeedBound = Double.POSITIVE_INFINITY;
 
+    /**
+     * The Entity#isInWater whose travel friction applies to the sneaking edge's carries when they reproduce the move in
+     * one water state only; null otherwise.
+     */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    DesyncStatus sneakEdgeInWater;
+
     List<Flag> flags = List.of();
     double flagSeverity = 0; // Cache for performance and to allow exempting
 

@@ -16,6 +16,7 @@ import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -72,6 +73,14 @@ public final class SneakEdgeBackoff {
     private static final int NOT_REPRODUCED = 3;
     private static final int UNKNOWN = 4;
     private static final Vec3 NO_STUCK_SPEED = new Vec3(1.0D, 1.0D, 1.0D);
+    private static final int OUTCOME_MASK = 7;
+    // The water states in which a reality reproduces the move, above an outcome.
+    private static final int STATE_SHIFT = 3;
+    private static final int IN_WATER = 1;
+    private static final int OUT_OF_WATER = 2;
+    private static final boolean[] IN_WATER_ONLY = {true};
+    private static final boolean[] DRY_ONLY = {false};
+    private static final boolean[] EITHER_WATER = {true, false};
 
     /**
      * What Player#maybeBackOffFromEdge takes off this tick's delta on x and z, {@code {minX, maxX, minZ, maxZ}} over the
@@ -96,17 +105,28 @@ public final class SneakEdgeBackoff {
                 || context.getWorldData().getStuckSpeed().getUnknownStuckSpeedMultiplier() != null) {
             return null;
         }
-        float[] speeds = speeds(player, start, context);
-        float movingSlowlyFactor = movingSlowlyFactor(player, context);
+        boolean[] states = waterStates(context);
+        double[] shift = backOffShift(player, context, start, states[0]);
+        // Every water state's travel runs from the one start the shift moves, so the states must share it.
+        for (int i = 1; i < states.length && shift != null; i++) {
+            if (!Arrays.equals(shift, backOffShift(player, context, start, states[i]))) return null;
+        }
+        return shift;
+    }
+
+    private static double[] backOffShift(
+            CultPlayer player, SimulationContext context, PredVector start, boolean water) {
         ClientItemUseState.Snapshot use = context.getItemUse();
         SimpleCollisionBox box = context.getFromActualPose();
         double[] shift = {
             Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY
         };
+        float[] speeds = speeds(player, start, context, water);
+        float movingSlowlyFactor = movingSlowlyFactor(player, context, water);
         for (int u = 0; u < 3; u++) {
             float itemUse = itemUseMultiplier(use, u);
             for (float speed : speeds) {
-                Vec3 delta = delta(player, context, start, itemUse, movingSlowlyFactor, speed);
+                Vec3 delta = delta(player, context, start, water, itemUse, movingSlowlyFactor, speed);
                 if (delta == null) return null;
                 Vec3 backedOff = backOff(player, box, delta, player.getMaxUpStep());
                 double x = backedOff.x - delta.x;
@@ -132,12 +152,16 @@ public final class SneakEdgeBackoff {
      * at most one carry, and two when only the result's own start carries, so the carried states never outnumber the
      * larger of two and this tick's starts.
      */
-    static Carry addDeltaMovements(PredictionResult result, Vec3 accepted, Set<Vec3> out, boolean exactStart) {
+    static Carry addDeltaMovements(
+            PredictionResult result, Vec3 accepted, Set<Vec3> out, boolean exactStart, boolean dryCurrent) {
         // Every reality of a result belongs to the result's player.
         CultPlayer player = result.getPlayer();
+        result.setSneakEdgeInWater(null);
         if (player == null || !appliesTo(player)) return Carry.UNKNOWN;
         int[] counts = new int[5];
-        int own = addDeltaMovement(result, accepted, out);
+        int own = addDeltaMovement(result, accepted, out, dryCurrent);
+        int water = own >>> STATE_SHIFT;
+        own &= OUTCOME_MASK;
         counts[own == NOT_REPRODUCED ? UNKNOWN : own]++;
         PredVector initial = result.getInitialStartingVel();
         Vec3 start = initial == null ? null : initial.carriedStart();
@@ -153,7 +177,9 @@ public final class SneakEdgeBackoff {
             if (reality == result || reality.getFlagSeverity() != 0.0) continue;
             if (exactStart && reality.getInitialStartingVel().isTickSkip()) continue;
             carry.clear();
-            counts[addDeltaMovement(reality, accepted, carry)]++;
+            int outcome = addDeltaMovement(reality, accepted, carry, dryCurrent);
+            water |= outcome >>> STATE_SHIFT;
+            counts[outcome & OUTCOME_MASK]++;
             if (carry.isEmpty() || out.containsAll(carry)) continue;
             Vec3 realityStart = reality.getInitialStartingVel().carriedStart();
             if (start != null && start.equals(realityStart)) {
@@ -182,25 +208,39 @@ public final class SneakEdgeBackoff {
         if (ownStartCarry != null && (otherCarries == null || (own != CARRIED && own != CARRIED_OR_WHOLE))) {
             out.add(ownStartCarry);
         }
+        // Each carry turns into a next-tick velocity by its own water state's travel friction alone.
+        if (water == (IN_WATER | OUT_OF_WATER)) {
+            out.clear();
+            return Carry.UNKNOWN;
+        }
         boolean others = counts[WHOLE] > 0 || counts[UNKNOWN] > 0;
         if (counts[CARRIED] > 0 || counts[CARRIED_OR_WHOLE] > 0) {
+            if (result.getSimulationContext().getWorldData().getInWater() == DesyncStatus.UNKNOWN) {
+                result.setSneakEdgeInWater(water == IN_WATER ? DesyncStatus.TRUE : DesyncStatus.FALSE);
+            }
             return others || counts[CARRIED_OR_WHOLE] > 0 ? Carry.PARTIAL : Carry.EVERY;
         }
         return counts[UNKNOWN] == 0 ? Carry.NOTHING_HIDDEN : Carry.UNKNOWN;
     }
 
-    private static int addDeltaMovement(PredictionResult result, Vec3 accepted, Set<Vec3> out) {
+    private static int addDeltaMovement(PredictionResult result, Vec3 accepted, Set<Vec3> out, boolean dryCurrent) {
         CultPlayer player = result.getPlayer();
         SimulationContext context = result.getSimulationContext();
         if (player == null || context == null || !appliesTo(player, result, context)) return UNKNOWN;
 
-        return addDeltaMovement(player, result, context, accepted, movingSlowlyFactor(player, context), out);
+        return addDeltaMovement(player, result, context, accepted, dryCurrent, out);
     }
 
-    private static float movingSlowlyFactor(CultPlayer player, SimulationContext context) {
+    /** Entity#isInWater for each state the client may hold this tick: both while the world model allows either. */
+    private static boolean[] waterStates(SimulationContext context) {
+        DesyncStatus inWater = context.getWorldData().getInWater();
+        return inWater == DesyncStatus.UNKNOWN ? EITHER_WATER : inWater == DesyncStatus.TRUE ? IN_WATER_ONLY : DRY_ONLY;
+    }
+
+    private static float movingSlowlyFactor(CultPlayer player, SimulationContext context, boolean water) {
         float sneakingSpeed =
                 (float) player.compensatedEntities.getSelf().sneakingSpeed.value();
-        if (context.getWorldData().getInWater() != DesyncStatus.TRUE) {
+        if (!water) {
             return context.isLastSneaking() ? sneakingSpeed : 1.0F;
         }
         // LocalPlayer#aiStep crouches a shift-holding player unless Entity#updateSwimming, earlier in this tick's
@@ -238,8 +278,8 @@ public final class SneakEdgeBackoff {
         double input = 0.0D;
         if (player.packetStateData.knownInput.strafeImpulse() != 0.0F
                 || player.packetStateData.knownInput.forwardImpulse() != 0.0F) {
-            float[] speeds = speeds(player, result.getInitialStartingVel(), context);
-            float movingSlowlyFactor = movingSlowlyFactor(player, context);
+            float[] speeds = speeds(player, result.getInitialStartingVel(), context, false);
+            float movingSlowlyFactor = movingSlowlyFactor(player, context, false);
             ClientItemUseState.Snapshot use = context.getItemUse();
             for (int u = 0; u < 3; u++) {
                 for (float speed : speeds) {
@@ -265,8 +305,8 @@ public final class SneakEdgeBackoff {
     }
 
     /** LivingEntity#getFrictionInfluencedSpeed in water, else the speeds on the ground or in the air sprinting allows. */
-    private static float[] speeds(CultPlayer player, PredVector start, SimulationContext context) {
-        if (context.getWorldData().getInWater() == DesyncStatus.TRUE) {
+    private static float[] speeds(CultPlayer player, PredVector start, SimulationContext context, boolean water) {
+        if (water) {
             return new float[] {context.getMoveRelativeSpeed(player, true, true, false)};
         }
         ClientSprintState.Outcome outcome = context.getSprintOutcome(player, start);
@@ -279,43 +319,54 @@ public final class SneakEdgeBackoff {
      * Adds the carry for {@code movingSlowlyFactor} at the speed LivingEntity#getFrictionInfluencedSpeed gives in water,
      * on the ground or in the air, and at LocalPlayer#modifyInput's item-use multiplier, when one speed the client's
      * sprint state allows and one multiplier its item use allows alone reproduce the move with a shortened delta.
-     * Returns how the client's speeds and multipliers reproduce the move.
+     * Where the client may or may not be in water, only one of the two may reproduce the move. Returns how the client's
+     * speeds and multipliers reproduce the move, with the water state that does above {@code STATE_SHIFT}.
      */
     private static int addDeltaMovement(
             CultPlayer player,
             PredictionResult result,
             SimulationContext context,
             Vec3 accepted,
-            float movingSlowlyFactor,
+            boolean dryCurrent,
             Set<Vec3> out) {
-        float[] speeds = speeds(player, result.getInitialStartingVel(), context);
         ClientItemUseState.Snapshot use = context.getItemUse();
         Vec3 found = null;
         boolean whole = false;
         boolean tried = false;
         boolean elsewhere = true;
-        for (int u = 0; u < 3; u++) {
-            float itemUse = itemUseMultiplier(use, u);
-            if (u > 0 && itemUse == itemUseMultiplier(use, 0) || u > 1 && itemUse == itemUseMultiplier(use, 1)) {
-                continue;
-            }
-            for (float speed : speeds) {
-                Vec3 carry = deltaMovementFrom(player, result, context, accepted, itemUse, movingSlowlyFactor, speed);
-                tried = true;
-                if (carry == ELSEWHERE) continue;
-                elsewhere = false;
-                if (carry == NOT_SHORTENED) {
-                    whole = true;
+        int reproduced = 0;
+        for (boolean inWater : waterStates(context)) {
+            float[] speeds = speeds(player, result.getInitialStartingVel(), context, inWater);
+            float movingSlowlyFactor = movingSlowlyFactor(player, context, inWater);
+            for (int u = 0; u < 3; u++) {
+                float itemUse = itemUseMultiplier(use, u);
+                if (u > 0 && itemUse == itemUseMultiplier(use, 0) || u > 1 && itemUse == itemUseMultiplier(use, 1)) {
                     continue;
                 }
-                if (carry == null) continue;
-                if (found != null && !found.equals(carry)) return UNKNOWN;
-                found = carry;
+                for (float speed : speeds) {
+                    Vec3 carry = deltaMovementFrom(
+                            player, result, context, accepted, inWater, itemUse, movingSlowlyFactor, speed);
+                    tried = true;
+                    if (carry == ELSEWHERE) continue;
+                    // LivingEntity#checkFallDamage pushes a player that was out of water by the current after the move.
+                    if (!inWater && dryCurrent) return UNKNOWN;
+                    reproduced |= inWater ? IN_WATER : OUT_OF_WATER;
+                    if (reproduced == (IN_WATER | OUT_OF_WATER)) return UNKNOWN;
+                    elsewhere = false;
+                    if (carry == NOT_SHORTENED) {
+                        whole = true;
+                        continue;
+                    }
+                    if (carry == null) continue;
+                    if (found != null && !found.equals(carry)) return UNKNOWN;
+                    found = carry;
+                }
             }
         }
-        if (found == null) return whole ? WHOLE : tried && elsewhere ? NOT_REPRODUCED : UNKNOWN;
+        int state = reproduced << STATE_SHIFT;
+        if (found == null) return (whole ? WHOLE : tried && elsewhere ? NOT_REPRODUCED : UNKNOWN) | state;
         out.add(found);
-        return whole ? CARRIED_OR_WHOLE : CARRIED;
+        return (whole ? CARRIED_OR_WHOLE : CARRIED) | state;
     }
 
     /**
@@ -323,9 +374,7 @@ public final class SneakEdgeBackoff {
      * use it may have started.
      */
     private static float itemUseMultiplier(ClientItemUseState.Snapshot use, int index) {
-        return index == 0
-                ? use.legalMultiplier()
-                : index == 1 ? use.requiredMultiplier() : use.slowestMultiplier();
+        return index == 0 ? use.legalMultiplier() : index == 1 ? use.requiredMultiplier() : use.slowestMultiplier();
     }
 
     /** Player#getFlyingSpeed off the ground for each sprint flag the client may have held during travel. */
@@ -341,11 +390,12 @@ public final class SneakEdgeBackoff {
             PredictionResult result,
             SimulationContext context,
             Vec3 accepted,
+            boolean water,
             float itemUseMultiplier,
             float movingSlowlyFactor,
             float speed) {
-        Vec3 delta =
-                delta(player, context, result.getInitialStartingVel(), itemUseMultiplier, movingSlowlyFactor, speed);
+        Vec3 delta = delta(
+                player, context, result.getInitialStartingVel(), water, itemUseMultiplier, movingSlowlyFactor, speed);
         if (delta == null) return null;
 
         SimpleCollisionBox box = context.getFromActualPose();
@@ -376,10 +426,10 @@ public final class SneakEdgeBackoff {
             CultPlayer player,
             SimulationContext context,
             PredVector start,
+            boolean water,
             float itemUseMultiplier,
             float movingSlowlyFactor,
             float speed) {
-        boolean water = context.getWorldData().getInWater() == DesyncStatus.TRUE;
         KnownInput keys = player.packetStateData.knownInput;
         Vec3 input = water && context.getWorldData().isSwimming()
                 ? ClientKeyInput.swimmingTravelInput(player, context, keys, itemUseMultiplier, speed)
@@ -459,8 +509,7 @@ public final class SneakEdgeBackoff {
                 // LivingEntity#checkAutoSpinAttack can reset sprinting after travel when it hits a RemotePlayer.
                 && !world.isSpinAttackPlayer()
                 // LivingEntity#travelInWater moves by moveRelative(0.02F) when no water_movement_efficiency raises it.
-                && (world.getInWater() == DesyncStatus.FALSE
-                        || world.getInWater() == DesyncStatus.TRUE && context.getWaterMovementEfficiency() == 0.0F);
+                && (world.getInWater() == DesyncStatus.FALSE || context.getWaterMovementEfficiency() == 0.0F);
     }
 
     /**
@@ -507,7 +556,8 @@ public final class SneakEdgeBackoff {
         DesyncStatus onGround = context.getWorldData().getLastOnGround();
         if (onGround != DesyncStatus.FALSE) return onGround == DesyncStatus.TRUE;
         float maxDownStep = player.getMaxUpStep();
-        double fallDistance = JavaFallDistance.beforeMove(player, context, start).fallDistance();
+        double fallDistance =
+                JavaFallDistance.beforeMove(player, context, start).fallDistance();
         return fallDistance < maxDownStep
                 && !canFallAtLeast(
                         player,

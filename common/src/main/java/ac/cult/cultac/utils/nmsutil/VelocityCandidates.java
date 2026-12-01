@@ -98,11 +98,15 @@ public final class VelocityCandidates {
             Vec3 moved = diff;
             diff = applyPostMoveLivingFluidCurrent(player, result, diff);
             boolean exactStart = exactSneakEdgeStart(result, lastPrediction);
-            SneakEdgeBackoff.Carry edge = moved.equals(diff)
-                            && !hasUnknownStuckSpeed(lastPrediction)
-                            && !consumedRequiredStuckSpeedThisMove(result)
-                    ? SneakEdgeBackoff.addDeltaMovements(result, diff, validPlayerStartingVels, exactStart)
-                    : SneakEdgeBackoff.Carry.UNKNOWN;
+            // The current applyPostMoveLivingFluidCurrent adds reaches only a player that was out of water.
+            boolean dryCurrent = !moved.equals(diff);
+            SneakEdgeBackoff.Carry edge =
+                    (!dryCurrent || result.getSimulationContext().getWorldData().getInWater() == DesyncStatus.UNKNOWN)
+                                    && !hasUnknownStuckSpeed(lastPrediction)
+                                    && !consumedRequiredStuckSpeedThisMove(result)
+                            ? SneakEdgeBackoff.addDeltaMovements(
+                                    result, moved, validPlayerStartingVels, exactStart, dryCurrent)
+                            : SneakEdgeBackoff.Carry.UNKNOWN;
             if (commit) recordSneakEdge(result, lastPrediction, edge, exactStart);
             if (edge.found()) return validPlayerStartingVels;
             // A pre-move water state the engine cannot resolve leaves both LivingEntity#checkFallDamage branches open.
