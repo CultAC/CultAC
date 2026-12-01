@@ -304,12 +304,10 @@ public final class SneakEdgeBackoff {
         return (startBound + input) * friction;
     }
 
-    /** LivingEntity#getFrictionInfluencedSpeed in water, else the speeds on the ground or in the air sprinting allows. */
+    /** The speeds LivingEntity#travelInWater, on the ground or in the air, the client's sprint state allows. */
     private static float[] speeds(CultPlayer player, PredVector start, SimulationContext context, boolean water) {
-        if (water) {
-            return new float[] {context.getMoveRelativeSpeed(player, true, true, false)};
-        }
         ClientSprintState.Outcome outcome = context.getSprintOutcome(player, start);
+        if (water) return context.getWaterMoveRelativeSpeeds(player, outcome);
         return context.getWorldData().getLastOnGround() == DesyncStatus.TRUE
                 ? context.getGroundMoveRelativeSpeeds(player, outcome)
                 : flyingSpeeds(context);
@@ -507,9 +505,7 @@ public final class SneakEdgeBackoff {
                 && !world.isMightBeInBlock()
                 && context.getMaxAttackSlow() == 0
                 // LivingEntity#checkAutoSpinAttack can reset sprinting after travel when it hits a RemotePlayer.
-                && !world.isSpinAttackPlayer()
-                // LivingEntity#travelInWater moves by moveRelative(0.02F) when no water_movement_efficiency raises it.
-                && (world.getInWater() == DesyncStatus.FALSE || context.getWaterMovementEfficiency() == 0.0F);
+                && !world.isSpinAttackPlayer();
     }
 
     /**

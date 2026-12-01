@@ -24,6 +24,7 @@ import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.nmsutil.Collisions;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -404,6 +405,93 @@ class JavaSneakEdgeWaterTest {
             }
             assertTrue(hidden >= 3, "hidden ticks " + hidden);
         }
+    }
+
+    /**
+     * The same swimmer with water_movement_efficiency 0.5 on the floor: LivingEntity#travelInWater raises the swim
+     * speed toward the sprinting getSpeed() and the slowdown toward 0.54600006F, and every tick the edge shortens
+     * carries the deltaMovement that speed builds, so the release moves on all of it.
+     */
+    @Test
+    void aSwimmerWithWaterMovementEfficiencyHeldAtAnEdgeMovesOnWithTheFullInput() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            List<PredictionResult> held = new ArrayList<>();
+            PredictionResult release = efficientSwimmerHeldAtAnEdge(f, 0.0, held);
+            assertTrue(held.size() >= 3, "shortened ticks " + held.size());
+            for (int tick = 0; tick < held.size(); tick++) {
+                assertTrue(held.get(tick).isSneakEdgeCarried(), "tick " + tick + " " + describe(held.get(tick)));
+            }
+            assertTrue(exact(release), describe(release));
+        }
+    }
+
+    /** The same release moving 0.02 further toward the drop than the deltaMovement the edge held. */
+    @Test
+    void anEfficientSwimmersReleaseBeyondTheHeldDeltaMovementFlagsSpeed() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            assertSpeed(efficientSwimmerHeldAtAnEdge(f, 0.02, new ArrayList<>()));
+        }
+    }
+
+    /**
+     * A sprint-swimmer with water_movement_efficiency 0.5 on the floor of the x = 9 edge, swimming toward it and then
+     * holding shift, each tick the edge shortens added to {@code held}; returns the release {@code further} past
+     * the deltaMovement on x.
+     */
+    private static PredictionResult efficientSwimmerHeldAtAnEdge(
+            JavaTickFixture f, double further, List<PredictionResult> held) {
+        for (int x = -8; x <= 12; x++) {
+            for (int z = -8; z <= 8; z++) {
+                for (int y = FLOOR_Y; y <= FLOOR_Y + 3; y++) water(f, x, y, z);
+                if (x >= 9) {
+                    water(f, x, FLOOR_Y - 1, z);
+                    water(f, x, FLOOR_Y - 2, z);
+                }
+            }
+        }
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        f.player.compensatedEntities.updateAttributes(
+                f.player.entityID,
+                List.of(new AttributeSnapshot(
+                        "minecraft:water_movement_efficiency",
+                        0.0,
+                        List.of(new AttributeModifier(
+                                "test:depth_strider", 0.5, AttributeModifier.Operation.ADD_VALUE)))));
+        float yaw = -90.0F;
+        rotate(f, yaw, 20.0F);
+        double x = 8.0;
+        f.place(new Vec3(x, FLOOR_Y, 0.5), Vec3.ZERO);
+        f.input(SWIM);
+        var sprint = new ServerboundPlayerCommand(f.player.entityID, PlayerCommandAction.START_SPRINTING, 0);
+        new PacketEntityAction().onPlayerCommand(f.event(ServerboundPackets.PLAYER_COMMAND, sprint), f.player, sprint);
+
+        // LivingEntity#travelInWater on the ground: 0.02F and 0.9F lerped by the whole efficiency.
+        float efficiency = 0.5F;
+        float speed = 0.02F + (0.13F - 0.02F) * efficiency;
+        float slowDown = 0.9F + (0.54600006F - 0.9F) * efficiency;
+        Vec3 input = ClientMoveInput.of(f, SWIM, 1.0F, speed, yaw);
+        double velocityX = 0.0;
+        double velocityZ = 0.0;
+        double z = 0.5;
+        for (int tick = 0; tick < 12; tick++) {
+            boolean shift = tick >= 3;
+            f.input(shift ? SWIM_SHIFT : SWIM);
+            double deltaX = velocityX + input.x;
+            double movedX = deltaX;
+            // Player#maybeBackOffFromEdge steps the move back by 0.05 while the deflated box could fall.
+            while (shift && movedX != 0.0 && x - 0.3 + 1.0E-7 + movedX >= 9.0) {
+                movedX = Math.abs(movedX) <= 0.05 ? 0.0 : movedX - 0.05;
+            }
+            x += movedX;
+            z += velocityZ + input.z;
+            PredictionResult result = f.tick(new Vec3(x, FLOOR_Y, z), true);
+            assertTrue(exact(result), "tick " + tick + " " + describe(result));
+            if (movedX != deltaX) held.add(result);
+            velocityX = deltaX * slowDown;
+            velocityZ = (velocityZ + input.z) * slowDown;
+        }
+        f.input(SWIM);
+        return f.tick(new Vec3(x + velocityX + input.x + further, FLOOR_Y, z + velocityZ + input.z), true);
     }
 
     /**

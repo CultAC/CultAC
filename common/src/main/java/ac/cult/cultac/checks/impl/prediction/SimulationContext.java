@@ -512,6 +512,27 @@ public class SimulationContext implements DebugText.Recordable {
         return cached;
     }
 
+    /**
+     * LivingEntity#travelInWater's moveRelative speed for a player in water, for each getSpeed() the client's sprint
+     * modifier allows in {@code outcome} when water_movement_efficiency raises the speed toward it.
+     */
+    public float[] getWaterMoveRelativeSpeeds(CultPlayer player, ClientSprintState.Outcome outcome) {
+        if (vehicle != null || player.isFlying || waterMovementEfficiency <= 0 || !sprintModifier) {
+            return new float[] {getMoveRelativeSpeed(player, true, true, false)};
+        }
+        double[] speeds = entities.getPossiblePlayerMovementSpeeds(!player.sprintState.modifier(), outcome);
+        float[] water = new float[speeds.length];
+        for (int i = 0; i < speeds.length; i++) water[i] = waterSpeed(speeds[i]);
+        return water;
+    }
+
+    /** LivingEntity#travelInWater's 0.02 raised toward getSpeed() by water_movement_efficiency. */
+    private float waterSpeed(double livingSpeed) {
+        float speed = 0.02f;
+        speed += ((float) livingSpeed - speed) * waterMovementEfficiency;
+        return speed;
+    }
+
     private double sprintSpeedMultiplier(CultPlayer player, boolean onGround, boolean fluid) {
         // Creative flight and vehicle travel keep their existing allowance.
         if (vehicle != null || player.isFlying) return 1.3D;
@@ -609,17 +630,12 @@ public class SimulationContext implements DebugText.Recordable {
         // Player#isAffectedByFluids is false in flight, so LivingEntity#travel takes travelInAir in water and lava.
         boolean fluidTravel = vehicle != null || !player.isFlying;
         if (water && fluidTravel) {
-            float speed = 0.02f;
-
-            if (waterMovementEfficiency > 0) {
-                // A player's getSpeed carries minecraft:sprinting only while applied; a vehicle's is getRiddenSpeed
-                float livingSpeed = (float)
-                        (vehicle == null && sprintModifier
-                                ? entities.getMaxPlayerMovementSpeed(!player.sprintState.modifier(), outcome)
-                                : normalSpeed);
-                speed += (livingSpeed - speed) * waterMovementEfficiency;
-            }
-            return speed;
+            if (waterMovementEfficiency <= 0) return 0.02f;
+            // A player's getSpeed carries minecraft:sprinting only while applied; a vehicle's is getRiddenSpeed
+            return waterSpeed(
+                    vehicle == null && sprintModifier
+                            ? entities.getMaxPlayerMovementSpeed(!player.sprintState.modifier(), outcome)
+                            : normalSpeed);
         }
 
         if (lava && fluidTravel) {
