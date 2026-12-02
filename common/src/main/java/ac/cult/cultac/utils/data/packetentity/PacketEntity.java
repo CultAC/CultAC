@@ -2199,6 +2199,30 @@ public class PacketEntity {
         }
     }
 
+    /**
+     * Leaves a rider of the local player's riding trees on the seat it holds now, the one its last Entity#rideTick or
+     * the handler's Entity#positionRider gave it. Entity#stopRiding keeps its InterpolationHandler: a path it still
+     * follows stays, and its next tick shifts that path by the seat minus where its last step left it before stepping
+     * (AbstractInterpolationHandler#adjustInterpolationTargetFromDeltas); an idle rider settles on the seat through
+     * {@link #settleAtSeat}. A rider without that seat keeps its position.
+     */
+    public void settleAtCommittedSeat(CultPlayer player) {
+        if (riding == null || passengerPhysicalBox == null) return;
+        if (riderInterpolation == null
+                && newPacketLocation != null
+                && newPacketLocation.hasActiveInterpolationTarget()
+                && newPacketLocation.getExactMovementLocation() != null) {
+            blockEntityPhysicalBox = passengerPhysicalBox;
+            passengerPhysicalBox = null;
+            riderPushBoxes = null;
+            clientPhysicalPosition = positionFromCollisionBox(blockEntityPhysicalBox, clientPhysicalPosition);
+            clientPhysicalPositionExact = true;
+            clientPositionChanged();
+            return;
+        }
+        settleAtSeat(player, passengerPhysicalBox.copy());
+    }
+
     public void setPositionRaw(SimpleCollisionBox box, float yaw, float pitch) {
         setPositionRaw(box, null, yaw, pitch);
     }

@@ -1096,7 +1096,7 @@ public final class CompensatedVehicleState implements Debuggable {
                 && !entities.isUntrackedRider(vehicle);
         List<PacketEntity> keptSeats = new ArrayList<>(0);
         for (PacketEntity passenger : vehicle.passengers) {
-            if (!containsId(passengerIds, passenger.getEntityId())) entities.settleIfUntrackedRider(passenger);
+            if (!containsId(passengerIds, passenger.getEntityId())) entities.settleDroppedRider(passenger);
             else if (!player.isBedrockMovement() && passenger != entities.playerEntity) {
                 // A lazy rider can become part of the local tree in this update. Its ordinary position readers
                 // must then inherit the committed seat, rather than the spawn position its storage still holds.
