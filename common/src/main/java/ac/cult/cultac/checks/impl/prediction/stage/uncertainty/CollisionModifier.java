@@ -1272,7 +1272,10 @@ public class CollisionModifier implements UncertaintyHandler {
         }
 
         // Now, after all of this bounding box fuckery is done, we can finally test for a collision!
-        double result = Collisions.collideAxis(amount, playerBox, collisions, axis, dimensions.epsilon());
+        // Each shape's own clip: Java's Shapes#collide keeps one within 1.0E-7 of the box only when it reads that shape last.
+        double result = axis == Collisions.Axis.Y && dimensions.epsilon().equals(SimpleCollisionBox.AxisEpsilon.JAVA)
+                ? Collisions.collideAxisEachShape(amount, playerBox, collisions, axis, dimensions.epsilon())
+                : Collisions.collideAxis(amount, playerBox, collisions, axis, dimensions.epsilon());
         boolean collided = Double.compare(result, amount) != 0;
 
         if (!collided) { // We didn't collide in this axis, reduce by epsilon // TODO: DRY YOU FUCKING DONKEY

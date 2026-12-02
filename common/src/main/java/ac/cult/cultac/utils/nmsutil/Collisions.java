@@ -401,6 +401,29 @@ public class Collisions {
         return distance;
     }
 
+    /**
+     * The nearest of each collider's own clip of {@code distance} along {@code axis}: VoxelShape#collide for every shape
+     * the move may meet, before Shapes#collide's shape order decides whether a clip within 1.0E-7 of the box survives.
+     */
+    public static double collideAxisEachShape(
+            double distance,
+            SimpleCollisionBox actor,
+            List<SimpleCollisionBox> colliders,
+            Axis axis,
+            SimpleCollisionBox.AxisEpsilon epsilon) {
+        double result = distance;
+        for (int i = 0; i < colliders.size(); i++) {
+            var collider = colliders.get(i);
+            double clipped = switch (axis) {
+                case X -> collider.collideX(actor, distance, epsilon);
+                case Y -> collider.collideY(actor, distance, epsilon);
+                case Z -> collider.collideZ(actor, distance, epsilon);
+            };
+            if (distance < 0.0D ? clipped > result : clipped < result) result = clipped;
+        }
+        return result;
+    }
+
     public static boolean addWorldBorder(
             CultPlayer player,
             SimpleCollisionBox wantedBB,
