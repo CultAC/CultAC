@@ -110,6 +110,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.ClientBlockEntityPass;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.lists.EvictingQueue;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.VectorUtils;
@@ -165,6 +166,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     int lastWorldEyeFluidContact = 0;
     PredCheckRunner flagger = new PredCheckRunner(this.player);
     private final TeleportGroundHold groundHold = new TeleportGroundHold(this.player);
+    /** Whether the last accepted movement in a teleport's window was predicted with the sent columns. */
+    private boolean preferInFlight;
     DesyncStatus lastOnGround = DesyncStatus.FALSE;
     LastInstance lastFlying = new LastInstance(this.player);
     boolean lastSneaking = false;
@@ -1730,10 +1733,17 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.lastMovementWasSetback = false;
             }
             this.validPlayerStartingVels.clear();
-            PredictionCommit commit = preparedCommit == null
-                    ? MovementEngines.requireForProfile(movementProfile)
-                            .commitNextTick(this.player, result, this.lastPrediction, diff, this.profileCarry)
-                    : preparedCommit;
+            PredictionCommit commit = preparedCommit;
+            if (commit == null) {
+                // The movement's end state is resolved in the world it was predicted in.
+                this.player.compensatedWorld.setInFlightView(result.isInFlightWorld());
+                try {
+                    commit = MovementEngines.requireForProfile(movementProfile)
+                            .commitNextTick(this.player, result, this.lastPrediction, diff, this.profileCarry);
+                } finally {
+                    this.player.compensatedWorld.setInFlightView(false);
+                }
+            }
             PredictionCarry carryBefore = this.profileCarry;
             int eyeContactBefore = this.lastWorldEyeFluidContact;
             this.applyProfileCommit(commit);
@@ -2843,7 +2853,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         player.compensatedEntities.beginMovementPositionReads();
         scratch.openKeptHandlers();
         try {
-            return predictBorderGathers(
+            return predictInFlightColumns(
                     player,
                     startingVel,
                     lastPrediction,
@@ -2860,6 +2870,89 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             stepCollisionMemo.close();
             scratch.closeKeptHandlers();
             player.clientFluidTagOrder = previousFluidOrder;
+        }
+    }
+
+    /**
+     * The prediction in the engine's world and, inside a teleport's window while a column under the box is not proven,
+     * in the world with the columns the server sent as it sent them, whose proofs are in flight: a client that has
+     * handled the packets stands and walks on them before its answer arrives. The second world is tried when the first
+     * prediction flags after reading such a column, and the better candidate is kept; a movement accepted in either
+     * world keeps that world first for the next predictions of the window.
+     */
+    private PredictionResult predictInFlightColumns(
+            CultPlayer player,
+            Set<Vec3> startingVel,
+            PredictionResult lastPrediction,
+            Vec3 target,
+            Vec3 start,
+            Vec3 end,
+            boolean testing,
+            float xRot,
+            float yRot,
+            AuthoredMovementFrame authoredMovementFrame,
+            MovementProfile movementProfile) {
+        if (player.isBedrockMovement() || !this.groundHold.inFlightWorld()) {
+            this.preferInFlight = false;
+            return predictBorderGathers(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile);
+        }
+        CompensatedWorld world = player.compensatedWorld;
+        boolean preferred = this.preferInFlight;
+        boolean chosen = preferred;
+        PredictionResult selected = null;
+        world.watchInFlight();
+        world.setInFlightView(preferred);
+        try {
+            selected = predictBorderGathers(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile);
+            selected.setInFlightWorld(preferred);
+            if (!world.readInFlight() || selected.getFlags().isEmpty() || selected.isExempt()) return selected;
+            // The memo holds colliders gathered in the other world.
+            stepCollisionMemo.clear();
+            world.setInFlightView(!preferred);
+            PredictionResult other = predictBorderGathers(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile);
+            other.setInFlightWorld(!preferred);
+            if (JavaMovementEngine.INSTANCE.isBetterCandidate(other, selected)) {
+                selected = other;
+                chosen = !preferred;
+            }
+            return selected;
+        } finally {
+            world.setInFlightView(false);
+            stepCollisionMemo.clear();
+            if (!testing && selected != null) this.preferInFlight = selected.getFlags().isEmpty() ? chosen : preferred;
         }
     }
 

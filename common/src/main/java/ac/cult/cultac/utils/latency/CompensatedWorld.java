@@ -67,6 +67,13 @@ public class CompensatedWorld {
     // The last getChunk answer, null included; valid while chunkEpoch equals lastChunkEpoch.
     private long lastChunkPosition;
     private CachedChunk lastChunk;
+    // Whether the last getChunk answer's position has a sent column in flight.
+    private boolean lastChunkInFlight;
+    private final Long2ObjectOpenHashMap<InFlightColumn> inFlight = new Long2ObjectOpenHashMap<>();
+    private boolean inFlightView;
+    private boolean readInFlight;
+    private long inFlightBoundsEpoch = -1L;
+    private int inFlightMinX, inFlightMaxX, inFlightMinZ, inFlightMaxZ;
     private long lastChunkEpoch = -1;
     private final Long2ObjectOpenHashMap<String> chunkDimensions = new Long2ObjectOpenHashMap<>();
     // Packet locations for blocks
@@ -178,6 +185,9 @@ public class CompensatedWorld {
     public ClientBlockGeometry geometry() {
         return geometry;
     }
+
+    /** A column sent to the client whose proof transaction is not answered yet, as it was sent. */
+    private record InFlightColumn(CachedChunk chunk, String dimension, int transaction, int level) {}
 
     public static final class CachedChunk {
         private final CachedSection[] sections;
@@ -1705,12 +1715,26 @@ public class CompensatedWorld {
     }
 
     public CachedChunk getChunk(int chunkX, int chunkZ) {
-        if (!clientChunkCache.contains(chunkX, chunkZ)) return null;
         long chunkPosition = chunkPositionToLong(chunkX, chunkZ);
-        if (chunkPosition == lastChunkPosition && chunkEpoch == lastChunkEpoch) return lastChunk;
+        if (!clientChunkCache.contains(chunkX, chunkZ)) {
+            CachedChunk sent = inFlight.isEmpty() ? null : inFlightOver(chunkPosition, null);
+            if (sent == null) return null;
+            readInFlight = true;
+            return inFlightView ? sent : null;
+        }
+        if (chunkPosition == lastChunkPosition && chunkEpoch == lastChunkEpoch) {
+            if (lastChunkInFlight) readInFlight = true;
+            return lastChunk;
+        }
         CachedChunk chunk = chunks.get(chunkPosition);
+        CachedChunk sent = inFlight.isEmpty() ? null : inFlightOver(chunkPosition, chunk);
+        if (sent != null) {
+            readInFlight = true;
+            if (inFlightView) chunk = sent;
+        }
         lastChunkPosition = chunkPosition;
         lastChunk = chunk;
+        lastChunkInFlight = sent != null;
         lastChunkEpoch = chunkEpoch;
         return chunk;
     }
@@ -1720,22 +1744,91 @@ public class CompensatedWorld {
      * its length follows the client's view and not the range.
      */
     public int minViewChunkX() {
-        return clientChunkCache.minX();
+        int min = clientChunkCache.minX();
+        return inFlightBounds() ? Math.min(min, inFlightMinX) : min;
     }
 
     /** {@link #getChunk} is null for every chunk X above this. */
     public int maxViewChunkX() {
-        return clientChunkCache.maxX();
+        int max = clientChunkCache.maxX();
+        return inFlightBounds() ? Math.max(max, inFlightMaxX) : max;
     }
 
     /** {@link #getChunk} is null for every chunk Z below this. */
     public int minViewChunkZ() {
-        return clientChunkCache.minZ();
+        int min = clientChunkCache.minZ();
+        return inFlightBounds() ? Math.min(min, inFlightMinZ) : min;
     }
 
     /** {@link #getChunk} is null for every chunk Z above this. */
     public int maxViewChunkZ() {
-        return clientChunkCache.maxZ();
+        int max = clientChunkCache.maxZ();
+        return inFlightBounds() ? Math.max(max, inFlightMaxZ) : max;
+    }
+
+    /**
+     * Whether the in-flight view shows a sent column, with the inclusive chunk bounds of those columns in the
+     * inFlightMin/Max fields. A client that has handled a column has handled the cache center sent before it, so the
+     * view range covers each column it shows.
+     */
+    private boolean inFlightBounds() {
+        if (!inFlightView || inFlight.isEmpty()) return false;
+        if (inFlightBoundsEpoch != chunkEpoch) {
+            inFlightBoundsEpoch = chunkEpoch;
+            inFlightMinX = inFlightMinZ = Integer.MAX_VALUE;
+            inFlightMaxX = inFlightMaxZ = Integer.MIN_VALUE;
+            for (var entry : inFlight.long2ObjectEntrySet()) {
+                InFlightColumn sent = entry.getValue();
+                if (sent.level() != level || !sent.dimension().equals(visibleDimension)) continue;
+                int x = chunkXFromPosition(entry.getLongKey()), z = chunkZFromPosition(entry.getLongKey());
+                inFlightMinX = Math.min(inFlightMinX, x);
+                inFlightMaxX = Math.max(inFlightMaxX, x);
+                inFlightMinZ = Math.min(inFlightMinZ, z);
+                inFlightMaxZ = Math.max(inFlightMaxZ, z);
+            }
+        }
+        return inFlightMinX <= inFlightMaxX;
+    }
+
+    /**
+     * The column sent for the position while its proof is in flight, when it is newer than {@code stored}, in the
+     * client's current level; null for none.
+     */
+    private CachedChunk inFlightOver(long chunkPosition, CachedChunk stored) {
+        InFlightColumn sent = inFlight.get(chunkPosition);
+        if (sent == null || sent.level() != level || !sent.dimension().equals(visibleDimension)) return null;
+        if (stored != null && stored.getTransaction() >= sent.transaction()) return null;
+        return sent.chunk();
+    }
+
+    /**
+     * Clears the mark {@link #readInFlight} reports. Until the next call, every read of a position with a sent column
+     * in flight sets it, whether or not the view shows that column.
+     */
+    public void watchInFlight() {
+        readInFlight = false;
+    }
+
+    /** Whether a read since {@link #watchInFlight} touched a position whose sent column is in flight. */
+    public boolean readInFlight() {
+        return readInFlight;
+    }
+
+    /**
+     * Shows each column the server sent whose proof is in flight in place of the stored one, as a client that has
+     * already handled the packets holds it. Off outside a prediction that asks for it.
+     */
+    public void setInFlightView(boolean view) {
+        if (inFlightView == view) return;
+        inFlightView = view;
+        chunksChanged();
+    }
+
+    /** Whether a column sent for the chunk position is in flight in the client's current level. */
+    public boolean hasInFlightColumn(int chunkX, int chunkZ) {
+        if (inFlight.isEmpty()) return false;
+        long chunkPosition = chunkPositionToLong(chunkX, chunkZ);
+        return inFlightOver(chunkPosition, chunks.get(chunkPosition)) != null;
     }
 
     /** Whether a walk over these chunk ranges is long enough to bound by {@link #storedChunkBounds} first. */
@@ -1759,6 +1852,7 @@ public class CompensatedWorld {
     }
 
     public boolean isChunkLoaded(int chunkX, int chunkZ) {
+        if (inFlightView && !inFlight.isEmpty()) return getChunk(chunkX, chunkZ) != null;
         long chunkPosition = chunkPositionToLong(chunkX, chunkZ);
         if (!clientChunkCache.contains(chunkX, chunkZ)) return false;
         if (lastChunk != null && chunkPosition == lastChunkPosition && chunkEpoch == lastChunkEpoch) return true;
@@ -1878,6 +1972,8 @@ public class CompensatedWorld {
     /** Login creates fresh level data even when the dimension key is unchanged. */
     public void onClientLogin() {
         level++;
+        inFlight.clear();
+        chunksChanged();
         clientGameTime = 0;
         clientPeaceful = false;
         clientRainLevel = 0.0F;
@@ -1998,8 +2094,11 @@ public class CompensatedWorld {
         long chunkPosition = chunkPositionToLong(chunkX, chunkZ);
         serverBlockView.columnSent(chunkX, chunkZ);
         int queuedLevel = level;
+        inFlight.put(chunkPosition, new InFlightColumn(chunk, dimension, transaction, queuedLevel));
+        chunksChanged();
         player.latencyUtils.addRealTimeTask(transaction, () -> {
             serverBlockView.columnApplied(chunkX, chunkZ);
+            landInFlight(chunkPosition, transaction);
             if (queuedLevel != level) return;
             CachedChunk previous = getChunk(chunkX, chunkZ);
             String previousDimension = chunkDimensions.get(chunkPosition);
@@ -2040,6 +2139,14 @@ public class CompensatedWorld {
             }
             if (terrainListener != null) terrainListener.columnLoaded(chunkX, chunkZ);
         });
+    }
+
+    /** The client handled the column sent with {@code transaction}: one in flight sent no later is in the world. */
+    private void landInFlight(long chunkPosition, int transaction) {
+        InFlightColumn sent = inFlight.get(chunkPosition);
+        if (sent == null || sent.transaction() > transaction) return;
+        inFlight.remove(chunkPosition);
+        chunksChanged();
     }
 
     public void mergeIntoCache(CachedChunk existingColumn, CachedSection[] toMerge, int chunkX, int chunkZ) {
@@ -2216,6 +2323,7 @@ public class CompensatedWorld {
     public void removeChunkLater(String dimension, int chunkX, int chunkZ, int transaction) {
         long chunkPosition = chunkPositionToLong(chunkX, chunkZ);
         serverBlockView.columnSent(chunkX, chunkZ);
+        if (inFlight.remove(chunkPosition) != null) chunksChanged();
         int queuedLevel = level;
         player.latencyUtils.addRealTimeTask(transaction, () -> {
             serverBlockView.columnApplied(chunkX, chunkZ);
@@ -2370,6 +2478,7 @@ public class CompensatedWorld {
     }
 
     public void clearChunksForDimension(String dimension) {
+        if (inFlight.values().removeIf(sent -> sent.dimension().equals(dimension))) chunksChanged();
         if (dimension.equals(visibleDimension)) clientChunkCache.clearLevel();
         Iterator<Map.Entry<Long, CachedChunk>> iterator = chunks.entrySet().iterator();
         while (iterator.hasNext()) {
@@ -2419,6 +2528,7 @@ public class CompensatedWorld {
         }
         sectionPoolLeases.clear();
         chunks.clear();
+        inFlight.clear();
         chunksChanged();
         chunkDimensions.clear();
         pendingReinternSections.clear();

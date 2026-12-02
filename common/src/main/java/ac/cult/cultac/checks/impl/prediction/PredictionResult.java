@@ -122,6 +122,11 @@ public class PredictionResult {
     @Setter
     boolean groundHeld;
 
+    /** Whether the tick was predicted with the columns the server sent whose proofs are in flight. */
+    @Getter
+    @Setter
+    boolean inFlightWorld;
+
     @Setter
     Object profileResult;
 
