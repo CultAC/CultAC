@@ -2,10 +2,12 @@ package ac.cult.cultac.checks.impl.movement;
 
 import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.type.PostPredictionListener;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.blockplace.GhostBlock;
@@ -14,6 +16,7 @@ import ac.cult.cultac.utils.inventory.ItemTypes;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientBlockProperties;
+import ac.grim.grimac.api.config.ConfigManager;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
@@ -48,12 +51,21 @@ public class GhostBlockMitigator extends CultProcessor implements PostPrediction
     // Keyed by position to cap the limit of this list, to stop crashes
     private final Map<BlockPos, Integer> bucketUseLocations = new HashMap<>();
     private final Map<BlockPos, GhostBlock> pseudoPlaces = new LinkedHashMap<>();
+    private boolean enforceRejectedSupport;
+
+    @Override
+    public void onReload(ConfigManager config) {
+        enforceRejectedSupport = !config.getBooleanElse("exploit.allow-building-on-ghostblocks", true);
+    }
 
     @Override
     public void onPredictionComplete(final PredictionComplete predictionComplete) {
         if (predictionComplete.isTeleport()) return;
 
         PredictionResult result = predictionComplete.getPredictionResult();
+        if (enforceRejectedSupport && isMovingOnRejectedSupport(result)) {
+            player.getSetbackTeleportUtil().executeForceResync("rejected block support");
+        }
 
         if (result.getFlagSeverity() > 0
                 && (!unknownStuff.isEmpty() || !bucketUseLocations.isEmpty() || !pseudoPlaces.isEmpty())) {
@@ -120,6 +132,21 @@ public class GhostBlockMitigator extends CultProcessor implements PostPrediction
                     .removeIf(location ->
                             player.compensatedWorld.getChunk(location.getX() >> 4, location.getZ() >> 4) == null);
         }
+    }
+
+    private boolean isMovingOnRejectedSupport(PredictionResult result) {
+        if (player.isBedrockMovement()
+                || player.gamemode != GameMode.SURVIVAL
+                || player.isFlying
+                || !player.compensatedWorld.hasPendingBlockPredictions()) {
+            return false;
+        }
+        SimulationContext context = result.getSimulationContext();
+        if (context.getVehicle() != null || context.usesFallFlyingMovement()) return false;
+        var support = context.getLastTickMainSupportingBlockData();
+        return context.getLastOnGround().determinePessimistically()
+                && support != null
+                && player.compensatedWorld.isRejectedSupportPrediction(support.getBlockPos());
     }
 
     /** Forgets every placement; call when the client replaces its level. */
