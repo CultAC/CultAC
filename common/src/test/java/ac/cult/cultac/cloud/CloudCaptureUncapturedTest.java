@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.impl.cloud.Cloud;
+import ac.cult.cultac.checks.impl.exploit.ExploitC;
 import ac.cult.cultac.cloud.CaptureFixture.FakeUplink;
 import ac.cult.cultac.cloud.capture.CaptureStream;
 import ac.cult.cultac.cloud.intake.v3.Flag;
@@ -368,6 +369,7 @@ class CloudCaptureUncapturedTest {
             ticks(fixture, 0, 1);
             startConfiguration(fixture);
             login(fixture, "hub", 9);
+            assertFalse(fixture.capture.recordsVerbose(fixture.player.checkManager.getCheck(ExploitC.class)));
             assertFalse(
                     game.streams.containsKey(fixture.player.getUniqueId()),
                     "the player leaves the socket as at any switch, which keeps taking their findings");
