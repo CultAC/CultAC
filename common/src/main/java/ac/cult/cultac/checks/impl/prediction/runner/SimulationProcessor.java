@@ -166,6 +166,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private PredictionSetbackState activeBedrockSetbackState;
     private final WorldStageBuilder worldStageBuilder = new WorldStageBuilder();
     private final CollisionModifier collisionProbe = new CollisionModifier();
+    private final SimpleCollisionBox highestRiseBox = new SimpleCollisionBox();
     private final NextTickVelocityDeriver.Scratch velocityScratch = new NextTickVelocityDeriver.Scratch();
     private final StepCollisionMemo stepCollisionMemo = new StepCollisionMemo();
     private final SimpleCollisionBox changedBlockScratch = new SimpleCollisionBox();
@@ -2208,7 +2209,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                             collisionProbe.reuseNextResult(false);
                         }
                     }
-                    allowStep = stepEligibility.couldCollideHorizontally();
+                    allowStep = stepEligibility.couldCollideHorizontally()
+                            || engine == JavaMovementEngine.INSTANCE
+                                    && attemptedExtents.maxY > attemptedExtents.minY
+                                    && stepsAtHighestRise(player, thisResult, attemptedExtents);
                 }
                 if (allowStep) {
                     thisResult = new PredictionResult(
@@ -2386,6 +2390,31 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
         double x = farEdge(target.x, selected.x, extents.minX, extents.maxX);
         return Math.abs(x) >= Math.abs(target.z) && x != 0.0D ? new Vec3(x, target.y, target.z) : null;
+    }
+
+    /**
+     * Whether Entity#collide ends the candidate's own move, raised by the highest attempted Y, in a step: the raised
+     * box can meet a collider the lower heights pass under. The horizontal move is the reported one held within the
+     * candidate's attempted extents.
+     */
+    private boolean stepsAtHighestRise(CultPlayer player, PredictionResult result, SimpleCollisionBox extents) {
+        SimulationContext context = result.getSimulationContext();
+        Vec3 stuck = context.getLastStuckSpeed();
+        Vec3 target = context.getTarget();
+        double x = Math.max(extents.minX, Math.min(extents.maxX, target.x)) * stuck.x;
+        double y = extents.maxY * stuck.y;
+        double z = Math.max(extents.minZ, Math.min(extents.maxZ, target.z)) * stuck.z;
+        Collisions.SteppedCollision collision = Collisions.collideWithStepComparison(
+                player,
+                context.getFromActualPose(highestRiseBox),
+                x,
+                y,
+                z,
+                Collisions.getAxisStepOrder(new Vec3(x, y, z)),
+                List.of(),
+                context.getLastOnGround().determineOptimistically());
+        return Collisions.getHorizontalDistanceSqr(collision.movement())
+                > Collisions.getHorizontalDistanceSqr(collision.withoutStep());
     }
 
     private static double farEdge(double target, double selected, double min, double max) {
