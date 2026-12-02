@@ -5,6 +5,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.impl.chat.ChatB;
+import ac.cult.cultac.checks.impl.crash.CrashE;
+import ac.cult.cultac.checks.impl.exploit.ExploitA;
+import ac.cult.cultac.checks.impl.exploit.ExploitB;
+import ac.cult.cultac.checks.impl.exploit.ExploitC;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
@@ -181,6 +186,44 @@ class CloudCaptureIsolationTest {
             assertEquals("", flags.get(0).getVerbose());
             assertEquals("v1", flags.get(1).getVerbose());
             assertEquals("", flags.get(flags.size() - 1).getVerbose());
+        }
+    }
+
+    @Test
+    void aPacketCheckWhoseVerboseIsItsEvidenceSendsItInPlay() {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            CrashE crash = fixture.player.checkManager.getCheck(CrashE.class);
+            ExploitC exploit = fixture.player.checkManager.getCheck(ExploitC.class);
+            assertTrue(fixture.capture.recordsVerbose(crash));
+            fixture.capture.flagged(crash, 1, () -> "viewDistance=-3");
+            fixture.capture.flagged(exploit, 1, () -> "Too many plugin channels used: 200");
+            fixture.tickEnd();
+            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
+            assertEquals(List.of("CrashE", "ExploitC"), flags.stream().map(Flag::getCheck).toList());
+            assertEquals("viewDistance=-3", flags.get(0).getVerbose());
+            assertEquals("Too many plugin channels used: 200", flags.get(1).getVerbose());
+        }
+    }
+
+    @Test
+    void aCheckWhoseVerboseHoldsTextAPlayerWroteSendsNone() {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            List<Check> checks = List.of(
+                    fixture.player.checkManager.getCheck(ExploitA.class),
+                    fixture.player.checkManager.getCheck(ExploitB.class),
+                    fixture.player.checkManager.getCheck(ChatB.class));
+            AtomicInteger reads = new AtomicInteger();
+            for (Check check : checks) {
+                assertFalse(fixture.capture.recordsVerbose(check), check.getCheckName());
+                fixture.capture.flagged(check, 1, () -> "typed " + reads.incrementAndGet());
+            }
+            assertEquals(0, reads.get());
+            fixture.tickEnd();
+            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
+            assertEquals(List.of("ExploitA", "ExploitB", "ChatB"), flags.stream().map(Flag::getCheck).toList());
+            for (Flag flag : flags) assertEquals("", flag.getVerbose());
         }
     }
 
