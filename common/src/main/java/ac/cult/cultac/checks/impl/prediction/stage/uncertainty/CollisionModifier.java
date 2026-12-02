@@ -29,6 +29,9 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 
 public class CollisionModifier implements UncertaintyHandler {
+    /** The reason of the step that zeroes a clipped movement Entity#move's setPos guard keeps from moving. */
+    public static final String SET_POS_GUARD = "Entity#move setPos guard";
+
     // Fixed global iteration orders, preserving the existing candidate order without per-probe lists.
     private static final Collisions.Axis[][] PROBE_ORDERS = {
         {Collisions.Axis.Y, Collisions.Axis.X, Collisions.Axis.Z},
@@ -340,7 +343,7 @@ public class CollisionModifier implements UncertaintyHandler {
                         != Vec3.ZERO) {
             return start;
         }
-        return start.with(Vec3.ZERO, "Entity#move setPos guard");
+        return start.with(Vec3.ZERO, SET_POS_GUARD);
     }
 
     /** Whether {@code context} moves a vehicle a Java client controls, which Entity#collide clips axis by axis. */

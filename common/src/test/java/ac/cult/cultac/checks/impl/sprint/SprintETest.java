@@ -63,6 +63,34 @@ class SprintETest {
     }
 
     @Test
+    void sprintingAfterAMoveThatEndsShortOfAWallIsNotFlagged() {
+        // Flush with a -X wall at yaw -21.8, the move leaves X a little off the wall. Entity#collide stops a collided X
+        // on the wall itself, so this X was never collided and horizontalCollision stays false.
+        run(rig -> {
+            PredictionResult away = rig.move(
+                    -21.8F, new Vec3(3.3E-4, 0, 0.0817), new Vec3(4.67E-4, 0, 0.1015), Rig.wallAtNegativeX());
+            assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hard(away));
+            rig.complete(away);
+            rig.complete(rig.move(-21.8F, Vec3.ZERO, new Vec3(0, 0, 0.1)));
+            assertEquals(0, rig.sprintE.violations);
+            verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
+        });
+    }
+
+    @Test
+    void sprintingAfterAMoveThatEndsOnAWallIsFlagged() {
+        // The same move ending on the -X wall: only a key direction pushing into it explains X, at a wide angle.
+        run(rig -> {
+            PredictionResult onWall =
+                    rig.move(-21.8F, new Vec3(3.3E-4, 0, 0.0817), new Vec3(0, 0, 0.1015), Rig.wallAtNegativeX());
+            assertEquals(DesyncStatus.TRUE, ClientHorizontalCollision.hard(onWall));
+            rig.complete(onWall);
+            rig.complete(rig.move(-21.8F, Vec3.ZERO, new Vec3(0, 0, 0.1)));
+            assertEquals(1, rig.sprintE.violations);
+        });
+    }
+
+    @Test
     void sprintingAfterAWallMinorFromAnAcceptedSiblingStartIsNotFlagged() {
         // 01a17ffe move 2156: W at yaw -1.2172644 sprint-falls into a +Z wall. The selected start has X at 0, which W
         // cannot turn into the reported -0.0018 X; the accepted start (-0.0023563, 0.371) reaches it with W exactly,
@@ -210,8 +238,11 @@ class SprintETest {
         }
 
         PredictionResult move(float yaw, Vec3 attemptedMomentum, Vec3 target) {
-            PredictionResult result = ClientHorizontalCollisionTest.result(
-                    yaw, attemptedMomentum, target, ClientHorizontalCollisionTest.wallAtPositiveZ());
+            return move(yaw, attemptedMomentum, target, ClientHorizontalCollisionTest.wallAtPositiveZ());
+        }
+
+        PredictionResult move(float yaw, Vec3 attemptedMomentum, Vec3 target, CollideAxisData collide) {
+            PredictionResult result = ClientHorizontalCollisionTest.result(yaw, attemptedMomentum, target, collide);
             WorldData world = mock(WorldData.class);
             doReturn(DesyncStatus.FALSE).when(world).getInWater();
             doReturn(DesyncStatus.FALSE).when(world).getClimbingAtStart();
@@ -312,6 +343,12 @@ class SprintETest {
 
         void complete(PredictionResult result) {
             sprintE.onPredictionComplete(new PredictionComplete(result));
+        }
+
+        /** A wall flush on the -X side of the player, with Z free. */
+        static CollideAxisData wallAtNegativeX() {
+            return ClientHorizontalCollisionTest.collide(
+                    new CollideResult(true, 0, -1), new CollideResult(false, 1, 0));
         }
 
         static CollideAxisData wallAtPositiveZ(Vec3 target, double wallZ) {

@@ -293,22 +293,28 @@ class JavaSprintCornerCollisionTest {
     }
 
     /**
-     * A 1.21.11 client sprints forward at yaw -154.49982 and lands with the move (-0.000526, -0.0469, -0.0458). Two
-     * starting velocities reproduce it: from x = -0.0208 a wall at x - 0.000725 clips the move at 25 degrees from the
-     * forward key, a hard collision, while from x = -0.0115, the last move's x times air friction, the forward key
-     * reaches the move without touching the wall. Entity#move then leaves horizontalCollision false, so
-     * LocalPlayer#shouldStopRunSprinting keeps the sprint. The engine state is a real client's move.
+     * A 1.21.11 client sprints forward at yaw -154.49982 and lands with the move (-0.000725, -0.0469, -0.0458), on a
+     * wall at x - 0.000725. Two starting velocities reproduce it: from x = -0.0208 the wall clips the move at 25
+     * degrees from the forward key, a hard collision, while from x = -0.0115, the last move's x times air friction, the
+     * forward key reaches the move with its attempted X on the wall face, so Entity#move sees no change on X and leaves
+     * horizontalCollision false, and LocalPlayer#shouldStopRunSprinting keeps the sprint. A move ending at
+     * x = -0.000526, off the face, collided on X from neither start.
      */
     @Test
     void aCollisionOnlyOneAcceptedStartingVelocityMeetsIsNotHard() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
             f.input(SPRINT);
-            Vec3 target = new Vec3(-5.261263668216998E-4, -0.046906671964435986, -0.04582122501415142);
+            Vec3 target = new Vec3(-7.248394140333403E-4, -0.046906671964435986, -0.04582122501415142);
             Vec3 clipped = new Vec3(-0.02082176970108284, -0.46085035948982184, -0.0228242643455535);
             Vec3 free = new Vec3(-0.011497459838345516, -0.46085035948982567, -0.0228242643455535);
-            CollideResult wall = new CollideResult(true, -7.248394140333403E-4, -1);
+            CollideResult wall = new CollideResult(true, target.x, -1);
             CollideResult alongZ = new CollideResult(false, target.z);
+            Vec3 offFace = new Vec3(-5.261263668216998E-4, target.y, target.z);
 
+            assertEquals(
+                    DesyncStatus.FALSE,
+                    ClientHorizontalCollision.hard(
+                            collision(f, -154.49982F, 0.026F, clipped, point(clipped), offFace, wall, alongZ)));
             assertEquals(
                     DesyncStatus.TRUE,
                     ClientHorizontalCollision.hard(
