@@ -1,6 +1,7 @@
 package ac.cult.reload.host;
 
 import ac.cult.reload.api.*;
+import ac.cult.reload.integrations.GeyserConnections;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -8,6 +9,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** Admissions and publication share one lock; engine callbacks never execute under that lock. */
@@ -35,6 +37,7 @@ public final class GenerationManager implements AutoCloseable {
     private final Map<UUID, List<UserBinding>> usersByUuid = new HashMap<>();
     private final IdentityHashMap<Object, UserBinding> nativeUsers = new IdentityHashMap<>();
     private java.util.function.Function<Object, Object> upstream = ignored -> null;
+    private Function<Object, CompletionStage<?>> closures = GeyserConnections::closed;
     private volatile Runnable activated = () -> {};
     private volatile BuildInstaller installer;
     private long generationOrder, bindingOrder;
@@ -417,6 +420,10 @@ public final class GenerationManager implements AutoCloseable {
     /** Native integrations resolve the physical upstream once, before downstream admission. */
     public synchronized void connectionResolver(java.util.function.Function<Object, Object> resolver) {
         upstream = Objects.requireNonNull(resolver);
+    }
+
+    synchronized void sessionClosures(Function<Object, CompletionStage<?>> resolver) {
+        closures = Objects.requireNonNull(resolver);
     }
 
     public void attach(Object connection, Object nativePlayer) throws Exception {
@@ -1152,14 +1159,19 @@ public final class GenerationManager implements AutoCloseable {
         }
 
         public boolean pin(Object session) {
+            Function<Object, CompletionStage<?>> closure;
             synchronized (GenerationManager.this) {
                 var owner = sessions.get(session);
                 if (owner != null) return owner.owner == generation;
                 if (closing || current != generation || generation.state != State.CURRENT) return false;
                 sessions.put(session, new Session(generation));
                 generation.leases++;
-                return true;
+                closure = closures;
             }
+            // Geyser can close a session without a disconnect event reaching its owner.
+            var closed = closure.apply(session);
+            if (closed != null) closed.thenRun(() -> GenerationManager.this.disconnect(session));
+            return true;
         }
 
         public void release(Object session, CompletionStage<Void> cleanup) {
