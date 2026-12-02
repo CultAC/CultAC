@@ -328,6 +328,7 @@ class ObserveOnlyCallSiteTest {
             reload/host/GenerationManager.java#beginStop(Path) shutdown
             reload/host/GenerationManager.java#disconnect(Object) disconnect
             reload/host/GenerationManager.java#handoff(Object,Object) disconnect x2
+            reload/host/GenerationManager.java#pin(Object) disconnect
             reload/host/GenerationManager.java#stop() shutdown
             reload/host/HostBootstrap.java#stop(Path) shutdown
             reload/host/VanillaChannelHook.java#admit(GenerationManager,Channel,BooleanSupplier,Consumer) disconnect
