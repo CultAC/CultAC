@@ -81,9 +81,10 @@ class JavaSprintSwimStartTest {
                 // Entity#updateSwimming reads the sprint flag the previous tick's aiStep set.
                 double y = swimPitch(f, velocity.y, lookY, position, tick > 1);
                 Vec3 input = ClientMoveInput.of(f, FORWARD_SPRINT, 1.0F, 0.02F, yaw);
-                delta = new Vec3(velocity.x + input.x, y, velocity.z + input.z);
+                double moved = onFloor(position, y);
+                delta = new Vec3(velocity.x + input.x, moved, velocity.z + input.z);
                 position = position.add(delta);
-                PredictionResult result = f.tick(position, false);
+                PredictionResult result = f.tick(position, moved != y);
                 // EntityFluidInteraction#update: the standing eye over the surface block's 8/9 water.
                 eyeCleared |= position.y + 1.62F > FLOOR_Y + 2 + 8.0F / 9.0F;
                 String where = "yaw " + yaw + " pitch " + pitch + " sprint tick " + tick;
@@ -91,7 +92,7 @@ class JavaSprintSwimStartTest {
                 assertEquals(0, sprintG.violations, where + ": " + describe(result));
                 assertEquals(tick > 1 ? Pose.SWIMMING : Pose.STANDING, f.player.pose, where);
                 // The sprinting 0.9 slowDown; a sprinter has no fluid gravity.
-                velocity = new Vec3(delta.x * 0.9F, y * 0.8F, delta.z * 0.9F);
+                velocity = new Vec3(delta.x * 0.9F, (moved != y ? 0.0 : y) * 0.8F, delta.z * 0.9F);
             }
             if (pitch < 0) assertTrue(eyeCleared, "the standing eye never cleared the surface");
 
@@ -100,12 +101,14 @@ class JavaSprintSwimStartTest {
             for (int tick = 0; tick < 4; tick++) {
                 double y = swimPitch(f, velocity.y, lookY, position, tick == 0);
                 Vec3 input = ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, yaw);
-                delta = new Vec3(velocity.x + input.x, y, velocity.z + input.z);
+                double moved = onFloor(position, y);
+                delta = new Vec3(velocity.x + input.x, moved, velocity.z + input.z);
                 position = position.add(delta);
                 String where = "yaw " + yaw + " pitch " + pitch + " stop tick " + tick;
-                assertExact(f.tick(position, false), where);
+                assertExact(f.tick(position, moved != y), where);
                 assertEquals(tick == 0 ? Pose.SWIMMING : Pose.STANDING, f.player.pose, where);
-                velocity = new Vec3(delta.x * 0.8F, fluidFalling(y <= 0.0, y * 0.8F), delta.z * 0.8F);
+                velocity = new Vec3(
+                        delta.x * 0.8F, fluidFalling(y <= 0.0, (moved != y ? 0.0 : y) * 0.8F), delta.z * 0.8F);
             }
         }
     }
@@ -123,6 +126,14 @@ class JavaSprintSwimStartTest {
             return y + (lookY - y) * (lookY < -0.2 ? 0.085 : 0.06);
         }
         return y;
+    }
+
+    /**
+     * Entity#collide's move along Y from {@code position}: a dive stops on the pool's floor, and
+     * Block#updateEntityMovementAfterFallOn then zeroes the vertical motion.
+     */
+    private static double onFloor(Vec3 position, double y) {
+        return Math.max(y, FLOOR_Y - position.y);
     }
 
     /** LivingEntity#getFluidFallingAdjustedMovement for a non-sprinter. */
@@ -322,12 +333,13 @@ class JavaSprintSwimStartTest {
                 f.input(keys);
                 double y = swimPitch(f, velocity.y, 0.0, position, tick > 1);
                 Vec3 input = ClientMoveInput.of(f, keys, 1.0F, 0.02F, yaw);
-                delta = new Vec3(velocity.x + input.x, y, velocity.z + input.z);
+                double moved = onFloor(position, y);
+                delta = new Vec3(velocity.x + input.x, moved, velocity.z + input.z);
                 position = position.add(delta);
-                PredictionResult result = f.tick(position, false);
+                PredictionResult result = f.tick(position, moved != y);
                 if (tick < 3) {
                     assertExact(result, "sprint tick " + tick);
-                    velocity = new Vec3(delta.x * 0.9F, y * 0.8F, delta.z * 0.9F);
+                    velocity = new Vec3(delta.x * 0.9F, (moved != y ? 0.0 : y) * 0.8F, delta.z * 0.9F);
                     continue;
                 }
                 assertEquals(Pose.SWIMMING, f.player.pose);
@@ -360,12 +372,13 @@ class JavaSprintSwimStartTest {
                 if (keys.shift()) y -= 0.04F;
                 y = swimPitch(f, y, 0.0, position, tick > 1);
                 Vec3 input = ClientMoveInput.of(f, keys, 1.0F, 0.02F, yaw);
-                delta = new Vec3(velocity.x + input.x, y, velocity.z + input.z);
+                double moved = onFloor(position, y);
+                delta = new Vec3(velocity.x + input.x, moved, velocity.z + input.z);
                 position = position.add(delta);
-                PredictionResult result = f.tick(position, false);
+                PredictionResult result = f.tick(position, moved != y);
                 assertExact(result, "sprint tick " + tick);
                 assertFalse(result.hasFlag(OmniSprint.class), "sprint tick " + tick + ": " + describe(result));
-                velocity = new Vec3(delta.x * 0.9F, y * 0.8F, delta.z * 0.9F);
+                velocity = new Vec3(delta.x * 0.9F, (moved != y ? 0.0 : y) * 0.8F, delta.z * 0.9F);
             }
             assertEquals(Pose.SWIMMING, f.player.pose);
             assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());

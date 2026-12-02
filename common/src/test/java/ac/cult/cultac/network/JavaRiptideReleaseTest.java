@@ -46,7 +46,6 @@ import org.junit.jupiter.params.provider.EnumSource;
  */
 class JavaRiptideReleaseTest {
     private static final int VEHICLE = 100;
-    private static final Vec3 RESTED = SHALLOWS.add(SETTLED);
 
     @ParameterizedTest
     @EnumSource(
@@ -309,7 +308,7 @@ class JavaRiptideReleaseTest {
 
     /** Whether the release tick moves exactly by the spin at {@code level}, or resting in the shallows without one. */
     private static void assertRelease(JavaTickFixture f, int level, boolean exact) {
-        PredictionResult result = level == 0 ? f.tick(RESTED, true) : f.tick(lifted(level), false);
+        PredictionResult result = level == 0 ? f.tick(SHALLOWS, true) : f.tick(lifted(level), false);
         assertEquals(exact, exact(result), describe(result));
     }
 }

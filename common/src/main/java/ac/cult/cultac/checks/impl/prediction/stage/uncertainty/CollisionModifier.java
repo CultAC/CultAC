@@ -395,9 +395,11 @@ public class CollisionModifier implements UncertaintyHandler {
                 && start.y < 0
                 && start.y < collide.getYNeg().getResult()
                 // VoxelShape#collideX keeps a floor up to 1e-7 above the feet, so a fall can clip slightly upward.
-                && end.y <= Math.max(0.0D, collide.getYNeg().getResult())
-                && end.y > start.y) {
-            double clamped = CultMath.clamp(end.y, start.y, collide.getYNeg().getResult());
+                && end.y <= Math.max(0.0D, collide.getYNeg().getResult())) {
+            // Entity#collide moves along Y first, so a fall that meets a face in every probe stops on one of them.
+            double face = collide.getFloorFace();
+            double farthest = Double.isNaN(face) ? start.y : Math.max(start.y, Math.min(0.0D, face));
+            double clamped = CultMath.clamp(end.y, farthest, collide.getYNeg().getResult());
             start = start.withY(clamped, "collide -y");
         }
 
@@ -884,6 +886,7 @@ public class CollisionModifier implements UncertaintyHandler {
 
         boolean groundedOrder = context.getLastOnGround().determineOptimistically();
         boolean vehicle = isJavaVehicleMove(context);
+        boolean javaFaces = dimensions.epsilon().equals(SimpleCollisionBox.AxisEpsilon.JAVA);
         // Entity#collide moves along Y, then along X and Z in Direction#axisStepOrder of the move before collision.
         int stepOrder = Math.abs(beforeCollision.x) < Math.abs(beforeCollision.z) ? 1 : 0;
         resolvedSteps.clear();
@@ -995,7 +998,9 @@ public class CollisionModifier implements UncertaintyHandler {
                     // We care about both positive and negative for Y axis (for stepping) - special case
                     case Y:
                         if (pos != null) result.combineYPos(pos.isCollide(), pos.getResult() * multiplier);
-                        if (neg != null) result.combineYNeg(neg.isCollide(), neg.getResult() * multiplier);
+                        if (neg == null) break;
+                        if (javaFaces) result.combineYNegFace(neg.isCollide(), neg.getResult() * multiplier);
+                        else result.combineYNeg(neg.isCollide(), neg.getResult() * multiplier);
                         break;
                 }
             }

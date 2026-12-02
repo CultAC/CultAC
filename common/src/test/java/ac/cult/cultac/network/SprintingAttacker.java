@@ -39,7 +39,8 @@ final class SprintingAttacker implements AutoCloseable {
     private static final double AIR_FRICTION = 0.91F;
     private static final ServerboundPlayerInput SPRINT =
             new ServerboundPlayerInput(true, false, false, false, false, false, true);
-    private static final Vec3 START = new Vec3(0.5, FLOOR_Y + 30, 0.5);
+    // High enough that no fall a test runs reaches the floor.
+    private static final Vec3 START = new Vec3(0.5, FLOOR_Y + 60, 0.5);
 
     final JavaTickFixture f;
     private final PacketPlayerAttack attacks = new PacketPlayerAttack();
@@ -51,7 +52,7 @@ final class SprintingAttacker implements AutoCloseable {
     SprintingAttacker(boolean knockbackAttribute) throws Exception {
         f = new JavaTickFixture();
         for (int i = 0; i < 8; i++) {
-            f.addRemotePlayer(TARGET + i, new Vec3(0.5, FLOOR_Y + 30, 2.0), GameMode.SURVIVAL);
+            f.addRemotePlayer(TARGET + i, new Vec3(0.5, START.y, 2.0), GameMode.SURVIVAL);
         }
         if (knockbackAttribute) {
             f.player.combatAttributes.onServerSnapshot(

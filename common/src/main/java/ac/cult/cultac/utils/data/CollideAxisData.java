@@ -6,7 +6,6 @@ import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 
-@AllArgsConstructor
 @Data
 public class CollideAxisData implements DebugText.Recordable {
     CollideResult x;
@@ -14,6 +13,17 @@ public class CollideAxisData implements DebugText.Recordable {
     CollideResult yNeg;
     CollideResult z;
     List<SimpleCollisionBox> unknown;
+    // The farthest floor every probe combined into yNeg stopped at; NaN when one of them stopped at none.
+    double floorFace = Double.NaN;
+
+    public CollideAxisData(
+            CollideResult x, CollideResult yPos, CollideResult yNeg, CollideResult z, List<SimpleCollisionBox> unknown) {
+        this.x = x;
+        this.yPos = yPos;
+        this.yNeg = yNeg;
+        this.z = z;
+        this.unknown = unknown;
+    }
 
     @Override
     public void appendTo(DebugText.Builder sb) {
@@ -44,6 +54,7 @@ public class CollideAxisData implements DebugText.Recordable {
     }
 
     public void setYNeg(CollideResult newYNeg) {
+        floorFace = Double.NaN;
         yNeg = yNeg == null ? newYNeg : yNeg.combine(newYNeg);
     }
 
@@ -70,6 +81,21 @@ public class CollideAxisData implements DebugText.Recordable {
     public void combineZ(boolean likelyCollide, double result, int side) {
         if (z == null) z = new CollideResult(likelyCollide, result, side);
         else z.combine(likelyCollide, result, side);
+    }
+
+    /** {@link #combineYNeg} for a probe that {@code collided} with a face at {@code result} or stopped at none. */
+    public void combineYNegFace(boolean collided, double result) {
+        floorFace = yNeg == null ? face(collided, result) : fartherFace(floorFace, collided, result);
+        combineYNeg(collided, result);
+    }
+
+    private static double face(boolean collided, double result) {
+        return collided ? result : Double.NaN;
+    }
+
+    private static double fartherFace(double face, boolean collided, double result) {
+        if (!collided || Double.isNaN(face)) return Double.NaN;
+        return Math.abs(result) > Math.abs(face) ? result : face;
     }
 
     public boolean couldCollideHorizontally() {
@@ -160,6 +186,7 @@ public class CollideAxisData implements DebugText.Recordable {
             yNeg = null;
             z = null;
             unknown = List.of();
+            floorFace = Double.NaN;
             return this;
         }
 

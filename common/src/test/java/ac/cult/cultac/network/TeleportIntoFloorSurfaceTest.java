@@ -56,6 +56,16 @@ class TeleportIntoFloorSurfaceTest {
     }
 
     @Test
+    void aFallIntoTheFloorAfterTheSameSlideFlags() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            arrive(f, false);
+            assertExact(slide(f));
+            JavaTickFixture.assertRejected(
+                    f.tick(new Vec3(TELEPORT.x, INSIDE_FLOOR + FALL, thirdZ()), false), "VerticalOffset");
+        }
+    }
+
+    @Test
     void aRiseOffTheFloorAfterTheSameSlideFlags() throws Exception {
         try (var f = new JavaTickFixture()) {
             arrive(f, false);
