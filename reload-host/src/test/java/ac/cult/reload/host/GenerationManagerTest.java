@@ -1077,6 +1077,37 @@ class GenerationManagerTest {
     }
 
     @Test
+    void aHandedOffPinnedSessionDoesNotKeepItsFirstLoaderWhileItsCloseIsPending() throws Exception {
+        var manager = start();
+        var closed = new CompletableFuture<Void>();
+        controls.put("closed:bedrock", closed);
+        try {
+            var uuid = UUID.randomUUID();
+            assertTrue(host("initial").pin("bedrock"));
+            controls.put("upstream:java", "bedrock");
+            manager.attach("java", uuid);
+            @SuppressWarnings("unchecked")
+            var loader = (WeakReference<ClassLoader>) controls.get("loader:initial");
+            artifact("v2.jar", "2", "v2", "paper");
+            await(manager.update("v2.jar"));
+            assertTrue(manager.handoff("java", uuid));
+            assertEquals(manager.currentId(), manager.ownerOf("bedrock"));
+            eventually(() -> events.contains("initial:close") && manager.status().size() == 1);
+            eventually(() -> {
+                System.gc();
+                return loader.get() == null;
+            });
+            assertFalse(closed.isDone());
+            closed.complete(null);
+            eventually(() -> manager.ownerOf("bedrock") == null);
+            assertTrue(events.contains("v2:disconnect:bedrock"));
+            assertFalse(events.contains("initial:disconnect:bedrock"));
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
     void callerCanRetainRejectedRegistrationExceptionWithoutRetainingLoader() throws Exception {
         var manager = start();
         try {
