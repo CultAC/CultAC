@@ -164,6 +164,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     int lastWorldEyeFluidContact = 0;
     PredCheckRunner flagger = new PredCheckRunner(this.player);
+    private final TeleportGroundHold groundHold = new TeleportGroundHold(this.player);
     DesyncStatus lastOnGround = DesyncStatus.FALSE;
     LastInstance lastFlying = new LastInstance(this.player);
     boolean lastSneaking = false;
@@ -922,19 +923,19 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                                 this.player.xRot,
                                 this.player.yRot);
                         boolean didFlagNoFall = result.hasFlag(NoFallPseudo.class);
-                        if (didFlagNoFall) {
+                        if (didFlagNoFall || result.isGroundHeld()) {
                             Boolean desiredOnGround = result.getDesiredOnGround();
                             if (desiredOnGround != null) {
                                 this.player.packetStateData.stageDesiredOnGround(desiredOnGround);
                             }
 
-                            if (!result.isExempt()) {
+                            if (didFlagNoFall && !result.isExempt()) {
                                 ((NoFallExecutor) this.player.checkManager.getListener(NoFallExecutor.class))
                                         .flag("nopos,g=" + flying.onGround());
                             }
                         }
 
-                        if (!didFlagNoFall || result.isExempt()) {
+                        if (!didFlagNoFall && !result.isGroundHeld() || result.isExempt()) {
                             this.lastOnGround = DesyncStatus.fromBoolean(flying.onGround());
                         }
                     } else {
@@ -972,7 +973,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             } finally {
                 this.predictingReportedMove = false;
             }
-            boolean didFlagNoFall = result != null && !result.isExempt() && result.hasFlag(NoFallPseudo.class);
+            boolean didFlagNoFall = result != null
+                    && !result.isExempt()
+                    && (result.hasFlag(NoFallPseudo.class) || result.isGroundHeld());
             if (didFlagNoFall) {
                 Boolean desiredOnGround = result.getDesiredOnGround();
                 if (desiredOnGround != null) {
@@ -1000,6 +1003,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         PredictionResult result =
                 new PredictionResult(this.player, null, null, null, teleportData, new ArrayList(), new ArrayList());
         result.setTeleport(true);
+        if (!this.player.isBedrockMovement() && !this.player.compensatedEntities.getSelf().inVehicle()) {
+            this.groundHold.teleportAccepted(teleportData);
+        } else {
+            this.groundHold.reset();
+        }
         Vec3 position = teleportData.getLocation();
         this.player.boundingBox =
                 GetBoundingBox.getCollisionBoxForPlayer(this.player, position.x, position.y, position.z);
@@ -1583,6 +1591,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         MovementProfile movementProfile = MovementProfiles.forPlayer(this.player);
         PredictionResult result =
                 this.callPrediction(diff, from, to, false, xRot, yRot, authoredMovementFrame, movementProfile);
+        this.groundHold.apply(result);
         // A move over 20 blocks is legitimate only up to the longest travel the engine produced this tick (a
         // large jump boost or jump strength, a velocity, a riptide); anything longer than that and the report's own
         // rounding is rejected before any state is committed.
@@ -2471,7 +2480,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 }
             }
         }
-        if (result.getFlags().isEmpty() && !result.isExempt()) {
+        this.groundHold.apply(result);
+        if (result.getFlags().isEmpty() && !result.isExempt() && !result.isGroundHeld()) {
             PredictionResult committed = result;
             if (end != position) {
                 if (!exactWithheldTravel) {
@@ -2494,7 +2504,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.callPredictionEndListeners(committed, null);
             this.commitPredictionState(committed, end, movement, xRot, yRot, movementProfile, tableCommit);
             this.lastOnGround = DesyncStatus.fromBoolean(reportedOnGround);
-        } else if (!result.isExempt() && result.hasEffectiveFlags()) {
+        } else if (!result.isExempt() && (result.hasEffectiveFlags() || result.isGroundHeld())) {
             // LocalPlayer#sendPosition withholds a position only within 2.0E-4 of xLast and before the 20th tick, so
             // this tick ended there. Exact forward input can expose the violation as geometric offset as well
             // as InputKeys; every failed invariant must reach the normal listeners, just like a sent move.
@@ -2764,6 +2774,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     public void handleRespawn() {
+        this.groundHold.reset();
         this.lastOnGround = DesyncStatus.FALSE;
         this.lastFlying.setRaw(20);
         this.lastSneaking = false;
