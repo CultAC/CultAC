@@ -12,6 +12,7 @@ import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
@@ -39,6 +40,8 @@ import org.junit.jupiter.api.Test;
  * minor and keeps the sprint.
  */
 class SprintETest {
+    private static final Vec3 NO_STUCK = new Vec3(1, 1, 1);
+
     @Test
     void sprintingAfterAMinorWallCollisionIsNotFlagged() {
         run(rig -> {
@@ -58,6 +61,37 @@ class SprintETest {
             Vec3 attempted = slide.add(ClientHorizontalCollisionTest.input(30, 0, 1, 0.13));
             rig.complete(rig.move(30, slide, new Vec3(attempted.x, 0, 0)));
             rig.complete(rig.move(30, Vec3.ZERO, new Vec3(0, 0, 0.1)));
+            assertEquals(1, rig.sprintE.violations);
+        });
+    }
+
+    @Test
+    void sprintingAfterAMoveThatEndsShortOfAWallIsNotFlagged() {
+        // Flush with a -X wall at yaw -21.8, the move drifts X off the wall. Entity#collide returns the attempted X,
+        // so Entity#move leaves horizontalCollision false and the sprint start after it is vanilla.
+        run(rig -> {
+            Vec3 drift = new Vec3(4.67E-4, 0, 0.1015);
+            PredictionResult away =
+                    rig.move(-21.8F, drift, drift, JavaMoveCollision.of(drift, drift, NO_STUCK, List.of()));
+            assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hardForEveryReality(away));
+            rig.complete(away);
+            rig.complete(rig.move(-21.8F, Vec3.ZERO, new Vec3(0, 0, 0.1)));
+            assertEquals(0, rig.sprintE.violations);
+            verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
+        });
+    }
+
+    @Test
+    void sprintingAfterAMoveThatEndsOnAWallIsFlagged() {
+        // The same move pushing into the -X wall: Entity#collide stops X on the wall, a hard collision.
+        run(rig -> {
+            Vec3 attempted = new Vec3(-0.0103, 0, 0.1015);
+            Vec3 collided = new Vec3(0, 0, 0.1015);
+            PredictionResult onWall = rig.move(
+                    -21.8F, attempted, collided, JavaMoveCollision.of(attempted, collided, NO_STUCK, List.of()));
+            assertEquals(DesyncStatus.TRUE, ClientHorizontalCollision.hardForEveryReality(onWall));
+            rig.complete(onWall);
+            rig.complete(rig.move(-21.8F, Vec3.ZERO, new Vec3(0, 0, 0.1)));
             assertEquals(1, rig.sprintE.violations);
         });
     }
@@ -209,8 +243,11 @@ class SprintETest {
         }
 
         PredictionResult move(float yaw, Vec3 attemptedMomentum, Vec3 target) {
-            PredictionResult result = ClientHorizontalCollisionTest.result(
-                    yaw, attemptedMomentum, target, ClientHorizontalCollisionTest.wallAtPositiveZ());
+            return move(yaw, attemptedMomentum, target, ClientHorizontalCollisionTest.wallAtPositiveZ());
+        }
+
+        PredictionResult move(float yaw, Vec3 attemptedMomentum, Vec3 target, CollideAxisData collide) {
+            PredictionResult result = ClientHorizontalCollisionTest.result(yaw, attemptedMomentum, target, collide);
             WorldData world = mock(WorldData.class);
             doReturn(false).when(world).isInWater();
             doReturn(DesyncStatus.FALSE).when(world).getClimbingAtStart();
