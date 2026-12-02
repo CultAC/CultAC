@@ -329,6 +329,15 @@ public class CompensatedEntities {
     }
 
     /**
+     * Before a rider leaves its vehicle by a passenger list that omits it: anchors it where Entity#stopRiding leaves it
+     * on the client, the seat it holds now. Call it before any rider of the same change leaves.
+     */
+    public void settleDroppedRider(PacketEntity rider) {
+        if (isUntrackedRider(rider)) settleIfUntrackedRider(rider);
+        else if (!player.isBedrockMovement() && rider != playerEntity) rider.settleAtCommittedSeat(player);
+    }
+
+    /**
      * The movement box of {@code entity} as the client has it now; for an untracked rider, computed from its vehicle
      * chain on this call. For event-driven readers only: it allocates for every untracked rider in the chain.
      */

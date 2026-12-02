@@ -924,7 +924,7 @@ public final class CompensatedVehicleState implements Debuggable {
         PacketEntity vehicle = entities.getEntity(vehicleId);
         if (vehicle == null) return false;
         for (PacketEntity passenger : vehicle.passengers) {
-            if (!containsId(passengerIds, passenger.getEntityId())) entities.settleIfUntrackedRider(passenger);
+            if (!containsId(passengerIds, passenger.getEntityId())) entities.settleDroppedRider(passenger);
         }
         List<PacketEntity> previousPassengers = List.copyOf(vehicle.passengers);
         for (PacketEntity passenger : previousPassengers) passenger.eject();
