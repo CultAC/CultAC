@@ -63,7 +63,7 @@ public class Ladder implements UncertaintyHandler {
             // There is an edge case when having slow falling for the first tick
             for (boolean falling : lastResult.getIsFalling().getStates()) {
                 double grav = player.compensatedEntities.getEntityInControl().gravity;
-                if (falling && lastResult.getSimulationContext().getEntities().getSlowFallingAmplifier() != null)
+                if (falling && lastResult.getSimulationContext().getSlowFallingAmplifier() != null)
                     grav = Math.min(grav, 0.01D);
                 if (!player.compensatedEntities.getEntityInControl().hasGravity) grav = 0;
 

@@ -2798,6 +2798,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             context.setServerUseTracked(player.itemUseBurst.tracking());
         }
         context.setSprintModifier(this.sprintModifierAtTravel(player, riding));
+        context.setSlowFallingAmplifier(player.compensatedEntities.getSlowFallingAmplifier());
         DesyncStatus contextLastOnGround = riding == null
                 ? this.lastOnGround
                 : (player.packetStateData.vehicleMovementOnGroundPresent
