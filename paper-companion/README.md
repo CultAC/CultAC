@@ -44,8 +44,12 @@ opens one bridge session per Bedrock player each time the server puts that playe
 
 - Set `bridge.secret` in the extension's CultAC config (`extensions/cultac/` in Geyser's folder) and `secret` in the
   companion's config to the same long random value. The extension has no forwarding secret to fall back on.
-- With the CultAC Velocity plugin between the extension and this server, the proxy owns the bridge for the players it
-  inspects. Bridging from an extension through such a proxy, for the sessions it leaves to the extension, is untested.
+- A Velocity proxy between the extension and this server passes the bridge through. If that proxy runs the CultAC
+  plugin, set the extension's `network.secret` in the proxy's CultAC config as well (see the
+  [root README](../README.md)): the proxy then leaves the Bedrock sessions the extension marks to the extension and
+  passes their bridge to this server, and keeps its own bridge for the players it inspects. The extension, the proxy
+  and this companion then share one bridge secret. Without that `network.secret`, the proxy inspects those players
+  itself and drops the extension's bridge.
 - A server that runs the CultAC plugin or mod itself needs no companion: with the same `network.secret` and
   `bridge.secret` as the extension, it serves the bridge for the sessions the extension marks as inspected (see the
   [root README](../README.md)), with the server actions listed here but without the Grim API events for those players.
@@ -73,6 +77,9 @@ servers. They refuse to start next to the CultAC mod or plugin.
   drops `cultac:bridge` payloads sent by clients in a network handler right after Velocity decodes them; CultAC's
   packet pipeline strips them too, as a second layer. Every route to a backend running the companion must therefore
   pass through a proxy running CultAC.
+- The one exception is a connection that a CultAC Geyser extension marked under the proxy's `network.secret`: its
+  `cultac:bridge` payloads come from that extension, not from a client, and the proxy passes them both ways. Whoever
+  holds `network.secret` can open such a connection, so keep it as private as the forwarding secret.
 - With the forwarding secret, every backend that shares it can bridge. Any plugin on a bridged backend can then run
   CultAC commands as the proxy console (including `/cult reload` and `/cult sendalert`) or as any player connected to
   that backend with that player's proxy permissions, cancel flags and punishments for players on that backend, and

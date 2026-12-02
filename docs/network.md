@@ -98,6 +98,11 @@ different prefix signs with a different key.
 log into Redis or NATS with different passwords: add `secret: "something long and random"` to the `network` block and
 use the same value on every proxy and server.
 
+A CultAC Geyser extension in front of your servers signs with `network.secret` too: it marks the Java connections of
+the Bedrock players it inspects, and a server or Velocity proxy with the same `network.secret` leaves those to it. This
+needs the explicit secret; a key that comes from a login or a forwarding secret does not count. The
+[README](../README.md) has the setup under Bedrock notes.
+
 ## Server names
 
 Every proxy and server needs its own name on the network, made of the letters A to Z (either case), digits, `_` and
