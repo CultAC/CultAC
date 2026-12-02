@@ -12,6 +12,7 @@ import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.ClientFluidTagOrder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /** Complete states attached to the runner's existing next-tick velocity candidates. */
 public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<State> states, boolean powderContact)
@@ -46,6 +47,49 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
                     state.fallDistanceMax(),
                     state.vanillaMath()));
         return withStates(next);
+    }
+
+    /**
+     * Entity#move applied and cleared every state's stuckSpeedMultiplier, and Player#makeStuckInBlock set none again: the
+     * tick flew.
+     */
+    public JavaPredictionCarry withoutStuckSpeed() {
+        boolean stuck = false;
+        for (var state : states) stuck |= state.stuckSpeed() != null;
+        return stuck ? afterUnseenMove(false, null) : this;
+    }
+
+    /**
+     * Entity#move applied and cleared every state's stuckSpeedMultiplier, and the tick's inside-block pass either set
+     * none again or the one the state carried, {@code last} where it carried none.
+     */
+    public JavaPredictionCarry withOrWithoutStuckSpeed(Vec3 last) {
+        for (var state : states) {
+            Vec3 again = state.stuckSpeed() != null ? state.stuckSpeed() : last;
+            if (!holdsStuckSpeed(state, null) || again != null && !holdsStuckSpeed(state, again))
+                return afterUnseenMove(true, last);
+        }
+        return this;
+    }
+
+    private boolean holdsStuckSpeed(State like, Vec3 stuckSpeed) {
+        for (var state : states)
+            if (Objects.equals(state.stuckSpeed(), stuckSpeed) && state.equalsApartFromStuckSpeed(like)) return true;
+        return false;
+    }
+
+    private JavaPredictionCarry afterUnseenMove(boolean setAgain, Vec3 last) {
+        var next = new ArrayList<State>(setAgain ? states.size() * 2 : states.size());
+        for (var state : states) {
+            Vec3 again = setAgain ? state.stuckSpeed() != null ? state.stuckSpeed() : last : null;
+            if (again != null) addOnce(next, state.withStuckSpeed(again));
+            addOnce(next, state.withStuckSpeed(null));
+        }
+        return withStates(next);
+    }
+
+    private static void addOnce(List<State> states, State state) {
+        if (!states.contains(state)) states.add(state);
     }
 
     public JavaPredictionCarry withStates(List<State> states) {
@@ -254,6 +298,37 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
                     spinRebound,
                     fallDistanceMax,
                     vanilla);
+        }
+
+        /** This state with Entity#stuckSpeedMultiplier {@code stuckSpeed}, null when zero. */
+        public State withStuckSpeed(Vec3 stuckSpeed) {
+            if (Objects.equals(stuckSpeed, this.stuckSpeed)) return this;
+            return new State(
+                    velocity,
+                    fallDistance,
+                    stuckSpeed,
+                    movementPatch,
+                    pistonStart,
+                    powderContact,
+                    playerEyeFluidContact,
+                    fluidTagOrder,
+                    spinRebound,
+                    fallDistanceMax,
+                    vanillaMath);
+        }
+
+        /** Whether {@code other} equals this state in every component but stuckSpeed. */
+        public boolean equalsApartFromStuckSpeed(State other) {
+            return Objects.equals(velocity, other.velocity)
+                    && Double.compare(fallDistance, other.fallDistance) == 0
+                    && movementPatch == other.movementPatch
+                    && Objects.equals(pistonStart, other.pistonStart)
+                    && powderContact == other.powderContact
+                    && playerEyeFluidContact == other.playerEyeFluidContact
+                    && Objects.equals(fluidTagOrder, other.fluidTagOrder)
+                    && spinRebound == other.spinRebound
+                    && Double.compare(fallDistanceMax, other.fallDistanceMax) == 0
+                    && Objects.equals(vanillaMath, other.vanillaMath);
         }
 
         /** This state starting its next travel at {@code start} instead. */
