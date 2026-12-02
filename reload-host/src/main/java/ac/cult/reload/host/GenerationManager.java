@@ -1170,7 +1170,9 @@ public final class GenerationManager implements AutoCloseable {
             }
             // Geyser can close a session without a disconnect event reaching its owner.
             var closed = closure.apply(session);
-            if (closed != null) closed.thenRun(() -> GenerationManager.this.disconnect(session));
+            // The listener outlives a hand-off, so it must not capture this context or its generation.
+            GenerationManager manager = GenerationManager.this;
+            if (closed != null) closed.thenRun(() -> manager.disconnect(session));
             return true;
         }
 
