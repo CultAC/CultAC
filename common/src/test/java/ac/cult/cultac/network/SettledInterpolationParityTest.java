@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.EntityPositionPath;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -13,6 +14,7 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPacket;
@@ -28,6 +30,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -41,10 +44,10 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 /**
- * PacketEntity#onMovement's settled skip leaves every entity exactly as running the tick would. Two fixtures take the
- * same operations; the reference runs every tick. After each operation every field of every entity and of its
- * interpolations, other than the skip's own bookkeeping and the kept bounds, must hold the same bits, and so must the
- * movement bounds read back.
+ * PacketEntity#onMovement's settled skip, and PacketEntity#recordAiStepInterpolation's skip for a settled entity, leave
+ * every entity exactly as running the tick would. Two fixtures take the same operations; the reference runs every tick.
+ * After each operation every field of every entity and of its interpolations, other than the skips' own bookkeeping and
+ * the kept bounds, must hold the same bits, and so must the movement bounds read back.
  */
 class SettledInterpolationParityTest {
     private static final String[] TYPES = {
@@ -80,6 +83,7 @@ class SettledInterpolationParityTest {
     private int settledStepped;
     private int settledLegacy;
     private int skippedTicks;
+    private int skippedAiSteps;
 
     @Test
     void packetStreamsMatch() throws Exception {
@@ -88,6 +92,7 @@ class SettledInterpolationParityTest {
         assertTrue(settledStepped > 0, "no stepped interpolation ever settled");
         assertTrue(settledLegacy > 0, "no legacy interpolation ever settled");
         assertTrue(skippedTicks > 0, "no tick was ever skipped");
+        assertTrue(skippedAiSteps > 0, "no aiStep interpolation record was ever skipped");
     }
 
     @Test
@@ -98,6 +103,7 @@ class SettledInterpolationParityTest {
         assertTrue(settledStepped > 0, "no stepped interpolation ever settled");
         assertTrue(settledLegacy > 0, "no legacy interpolation ever settled");
         assertTrue(skippedTicks > 0, "no tick was ever skipped");
+        assertTrue(skippedAiSteps > 0, "no aiStep interpolation record was ever skipped");
     }
 
     private void stream(long seed, ClientVersion version, int steps) throws Exception {
@@ -188,12 +194,31 @@ class SettledInterpolationParityTest {
         }
     }
 
+    private static boolean skipsAiStepRecord(PacketEntity entity) {
+        try {
+            Object spawn = field("spawnInterpolation").get(entity);
+            return field("settledFlag").getBoolean(entity)
+                    && entity.newPacketLocation == field("settledInterpolation").get(entity)
+                    && !field("aiStepInterpolating").getBoolean(entity)
+                    && (spawn == null || spawn == entity.newPacketLocation);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static Field field(String name) throws NoSuchFieldException {
+        Field field = PacketEntity.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
     /** A packet stream through the replication handlers, with runs of client ticks. */
     private final class StreamWorld {
         private final JavaTickFixture f;
         private final CultPlayer player;
         final CompensatedEntities entities;
         private int nextId = 100;
+        private final List<Integer> removed = new ArrayList<>();
         private final boolean counts;
         String failure = "";
         int failures;
@@ -222,7 +247,10 @@ class SettledInterpolationParityTest {
             List<Integer> ids = new ArrayList<>(entities.entityMap.keySet());
             ids.sort(null);
             if (kind < 10 || ids.size() < 3) {
-                int id = !ids.isEmpty() && random.nextInt(8) == 0 ? ids.get(random.nextInt(ids.size())) : nextId++;
+                int id;
+                if (!removed.isEmpty() && random.nextInt(4) == 0) id = removed.remove(random.nextInt(removed.size()));
+                else if (!ids.isEmpty() && random.nextInt(8) == 0) id = ids.get(random.nextInt(ids.size()));
+                else id = nextId++;
                 send(
                         ClientboundPackets.ADD_ENTITY,
                         new ClientboundAddEntity(
@@ -289,10 +317,9 @@ class SettledInterpolationParityTest {
                                 random.nextBoolean()),
                         random);
             } else if (kind < 36) {
-                send(
-                        ClientboundPackets.REMOVE_ENTITIES,
-                        new ClientboundRemoveEntities(List.of(pick(random, ids))),
-                        random);
+                int id = pick(random, ids);
+                send(ClientboundPackets.REMOVE_ENTITIES, new ClientboundRemoveEntities(List.of(id)), random);
+                if (ids.contains(id) && !removed.contains(id)) removed.add(id);
             } else if (kind < 40) {
                 int vehicle = pick(random, ids);
                 List<Integer> passengers = new ArrayList<>();
@@ -304,9 +331,35 @@ class SettledInterpolationParityTest {
                 send(ClientboundPackets.SET_PASSENGERS, new ClientboundSetPassengers(vehicle, passengers), random);
             } else if (kind < 50) {
                 pong(random);
+            } else if (kind < 56) {
+                Vec3d velocity = random.nextInt(3) == 0
+                        ? Vec3d.ZERO
+                        : new Vec3d(
+                                (random.nextInt(33) - 16) / 64.0,
+                                (random.nextInt(33) - 16) / 64.0,
+                                (random.nextInt(33) - 16) / 64.0);
+                send(
+                        ClientboundPackets.ENTITY_MOTION,
+                        new ClientboundEntityMotion(pick(random, ids), velocity),
+                        random);
+            } else if (kind < 60) {
+                send(
+                        metadataType(),
+                        new EntityMetadata(
+                                pick(random, ids),
+                                List.of(EntityMetadata.Entry.byteValue(
+                                        WatchableIndexUtil.ENTITY_SHARED_FLAGS, (byte) (random.nextInt(2) << 5)))),
+                        random);
             } else {
                 int ticks = 1 + random.nextInt(4);
-                for (int t = 0; t < ticks; t++) countSkips(entities, counts, () -> tick(random));
+                for (int t = 0; t < ticks; t++) {
+                    if (counts) {
+                        for (PacketEntity entity : entities.entityMap.values()) {
+                            if (skipsAiStepRecord(entity)) skippedAiSteps++;
+                        }
+                    }
+                    countSkips(entities, counts, () -> tick(random));
+                }
             }
         }
 
@@ -378,11 +431,24 @@ class SettledInterpolationParityTest {
             } else if (type == ClientboundPackets.REMOVE_ENTITIES) {
                 handler = (PacketSendEvent<ClientboundRemoveEntities> e) ->
                         replication.onRemoveEntities(e, player, e.getPacket());
+            } else if (type == ClientboundPackets.ENTITY_MOTION) {
+                handler = (PacketSendEvent<ClientboundEntityMotion> e) ->
+                        replication.onSetEntityMotion(e, player, e.getPacket());
+            } else if (type.recordClass() == EntityMetadata.class) {
+                handler = (PacketSendEvent<EntityMetadata> e) -> replication.onSetEntityData(e, player, e.getPacket());
             } else {
                 handler = (PacketSendEvent<ClientboundSetPassengers> e) ->
                         replication.onSetPassengers(e, player, e.getPacket());
             }
             return (Consumer<PacketSendEvent<T>>) handler;
+        }
+
+        @SuppressWarnings("unchecked")
+        private static PacketType<EntityMetadata> metadataType() {
+            return (PacketType<EntityMetadata>) TestProtocolRuntime.catalog().stream()
+                    .filter(type -> type.recordClass() == EntityMetadata.class)
+                    .findFirst()
+                    .orElseThrow();
         }
 
         private void pong(Random random) {
@@ -435,8 +501,12 @@ class SettledInterpolationParityTest {
                 boolean reliably = random.nextInt(5) != 0;
                 for (int t = 0; t < ticks; t++) {
                     countSkips(entities, counts, () -> {
-                        for (int id = 10; id < 10 + DIRECT_TYPES.length; id++)
-                            entities.getEntity(id).onMovement(player, reliably);
+                        for (int id = 10; id < 10 + DIRECT_TYPES.length; id++) {
+                            PacketEntity walked = entities.getEntity(id);
+                            if (counts && skipsAiStepRecord(walked)) skippedAiSteps++;
+                            walked.recordAiStepInterpolation();
+                            walked.onMovement(player, reliably);
+                        }
                     });
                 }
             } else if (kind < 70) {
@@ -624,13 +694,20 @@ class SettledInterpolationParityTest {
         }
     }
 
-    /** Clears every entity's settled state, so its next PacketEntity#onMovement runs in full, as before the skip. */
+    /**
+     * Clears every entity's settled state, so its next PacketEntity#onMovement and #recordAiStepInterpolation run in
+     * full, as before the skips.
+     */
     private static void forgetSettled(CompensatedEntities entities) {
         try {
-            Field field = PacketEntity.class.getDeclaredField("settledInterpolation");
-            field.setAccessible(true);
-            for (PacketEntity entity : entities.entityMap.values()) field.set(entity, null);
-            field.set(entities.getSelf(), null);
+            Field data = field("settledInterpolation");
+            Field flag = field("settledFlag");
+            for (PacketEntity entity : entities.entityMap.values()) {
+                data.set(entity, null);
+                flag.setBoolean(entity, false);
+            }
+            data.set(entities.getSelf(), null);
+            flag.setBoolean(entities.getSelf(), false);
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
         }

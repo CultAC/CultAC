@@ -1173,6 +1173,11 @@ public class PacketEntity {
 
     /** Takes, before this client tick's interpolation step, whether that step is still ahead. */
     public void recordAiStepInterpolation() {
+        // A settled interpolation has no active target, so this would write the values the fields hold.
+        if (settledFlag
+                && newPacketLocation == settledInterpolation
+                && !aiStepInterpolating
+                && (spawnInterpolation == null || spawnInterpolation == newPacketLocation)) return;
         if (newPacketLocation != spawnInterpolation && oldPacketLocation != spawnInterpolation) {
             spawnInterpolation = null;
         }

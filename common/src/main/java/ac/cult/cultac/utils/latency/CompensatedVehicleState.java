@@ -148,12 +148,12 @@ public final class CompensatedVehicleState implements Debuggable {
      * A root the client is not yet seated on takes its single aiStep from {@link #onClientTickEnd}.
      */
     public void tickRemoteLivingVelocity(PacketEntity entity, @Nullable PacketEntity velocityVehicle) {
-        if (player.isBedrockMovement()
+        if (entity.deltaMovement.equals(Vec3.ZERO)
+                || player.isBedrockMovement()
                 || !entity.isLivingEntity()
                 || entity.type == EntityTypeIds.PLAYER
                 || entity.getRiding() != null
                 || !entity.passengers.isEmpty()
-                || entity.deltaMovement.equals(Vec3.ZERO)
                 || (entity == velocityVehicle && decaysAsUncontrolledRoot(entity))) return;
         entity.deltaMovement = uncontrolledLivingAiStep(entity.deltaMovement, aiStepInterpolates(entity));
     }
