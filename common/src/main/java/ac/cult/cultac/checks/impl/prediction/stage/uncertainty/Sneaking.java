@@ -39,6 +39,9 @@ public class Sneaking implements UncertaintyHandler {
                 ? null
                 : lastResult.getSimulationContext().getWorldData().getSneak();
         StuckEdgeData thisEdge = result.getSimulationContext().getWorldData().getSneak();
+        // ClientPacketListener#handleSetEntityMotion replaces deltaMovement, so no velocity an earlier edge hid remains.
+        PredVector replaced = result.getInitialStartingVel();
+        if (replaced != null && replaced.isKnockback() && !thisEdge.isOnEdge()) return start;
 
         if ((lastOnEdge != null && lastOnEdge.isOnEdge()) || thisEdge.isOnEdge()) {
             // A start carried from SneakEdgeBackoff is the client's deltaMovement; skipped ticks may have hidden more.
