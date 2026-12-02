@@ -361,12 +361,7 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
     private PacketType<?> fallbackType(ByteBuf frame) {
         try {
             // The frame's ID is in the client's numbering, which differs from the dispatcher's when translated.
-            var type = connection
-                    .packets()
-                    .type(
-                            connection.phase(PacketDirection.CLIENTBOUND),
-                            PacketDirection.CLIENTBOUND,
-                            Wire.peekVarInt(frame));
+            var type = type(connection.phase(PacketDirection.CLIENTBOUND), Wire.peekVarInt(frame));
             var route = type == null ? null : connection.dispatcher().get(type);
             return route == null ? null : route.type();
         } catch (Throwable failure) {
@@ -502,7 +497,12 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
             boolean heldBefore = sunkMove.held(), syncHeldBefore = sunkSync.held();
             Object value = null;
             try {
-                value = connection.packets().readOne(phase, PacketDirection.CLIENTBOUND, bytes, connection, routeProbe);
+                // A frame of no packet in this phase holds no value. An unreadable ID is left to the read to report.
+                long id = peekId(bytes);
+                if (id == UNREADABLE_ID || hostHas(phase, (int) id))
+                    value = connection
+                            .packets()
+                            .readOne(phase, PacketDirection.CLIENTBOUND, bytes, connection, routeProbe);
             } finally {
                 connection.sinkMoves(false);
                 lender.close(lease);
@@ -784,15 +784,24 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
     /** The model family of a clientbound frame, whether or not CultAC listens to it; null when unknown. */
     private PacketType<?> wireType(ByteBuf frame) {
         try {
-            return connection
-                    .packets()
-                    .type(
-                            connection.phase(PacketDirection.CLIENTBOUND),
-                            PacketDirection.CLIENTBOUND,
-                            Wire.peekVarInt(frame));
+            return type(connection.phase(PacketDirection.CLIENTBOUND), Wire.peekVarInt(frame));
         } catch (RuntimeException failure) {
             return null;
         }
+    }
+
+    /**
+     * Whether the host's protocol has clientbound packet {@code id} in {@code phase}. A frame with any other ID, such
+     * as one a plugin encoded for another phase, has no type or route and is forwarded unchanged.
+     */
+    private boolean hostHas(ConnectionPhase phase, int id) {
+        var packets = connection.packets().observed().data().packets(phase, PacketDirection.CLIENTBOUND);
+        return id >= 0 && id < packets.size();
+    }
+
+    /** The model family of clientbound packet {@code id} in {@code phase}; null when the model or the host has none. */
+    private PacketType<?> type(ConnectionPhase phase, int id) {
+        return hostHas(phase, id) ? connection.packets().type(phase, PacketDirection.CLIENTBOUND, id) : null;
     }
 
     /** The frame's packet ID, or {@link #UNREADABLE_ID} where {@link Wire#peekVarInt} throws. */
@@ -807,9 +816,7 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
     /** {@link #wireType} of a frame with packet ID {@code id}: a type or null, else {@link #UNRESOLVED} when it throws. */
     private Object resolve(int id) {
         try {
-            return connection
-                    .packets()
-                    .type(connection.phase(PacketDirection.CLIENTBOUND), PacketDirection.CLIENTBOUND, id);
+            return type(connection.phase(PacketDirection.CLIENTBOUND), id);
         } catch (RuntimeException failure) {
             return UNRESOLVED;
         }
