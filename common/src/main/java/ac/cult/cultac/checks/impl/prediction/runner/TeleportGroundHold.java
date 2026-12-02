@@ -4,31 +4,42 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VerticalOffset;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.math.CultMath;
+import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 
 /**
- * A client that holds its level on terrain it already has after a teleport.
+ * A client that stands on terrain at a teleport's destination before the engine's world holds it.
  *
- * <p>After accepting a teleport, a client can stand at the destination on terrain it kept from an earlier visit while
- * the destination column is still on its way. Until the column's proof transaction is answered the engine's world
- * holds air there, where LivingEntity#travel falls. A ground claim that keeps the player's level while the player's
- * column is not in the world is accepted as standing on that terrain: it raises no ground or vertical flag, and the
- * server still receives onGround=false, as for any ground claim the engine finds no floor for. Horizontal movement is
- * judged as on any other tick.
+ * <p>After accepting a teleport, a client can stand at the destination on terrain it kept from an earlier visit, or on
+ * the columns the server sent with the teleport once it has handled them, while their proof transactions are still on
+ * their way. Until a column's proof is answered the engine's world holds air there, where LivingEntity#travel falls.
+ *
+ * <p>While any column under the player's box has a sent column in flight, the engine also predicts the tick with
+ * those columns as the server sent them ({@link #inFlightWorld}) and keeps the better candidate. A ground claim that
+ * keeps the player's level and that no world explains, while a column under the box is not in the world, is accepted
+ * as standing on terrain the client already has: it raises no ground or vertical flag, and the server still receives
+ * onGround=false, as for any ground claim the engine finds no floor for. Horizontal movement is judged as on any other
+ * tick.
  *
  * <p>On the first tick after a teleport whose packets leave the client's onGround alone, a client can make the zero
  * move the engine predicts while keeping the onGround it held before the teleport. When that ground claim is the
  * tick's only flag, it is accepted the same way. A correction's bundle sets the client's onGround itself, so the first
  * tick after one is judged as any other.
  *
- * <p>The window opens when a teleport is accepted and closes at the first move that changes the level, at the first
- * move after the column is in the world, or after {@link #MAX_TICKS} client ticks.
+ * <p>Both open when a teleport is accepted and close after {@link #MAX_TICKS} client ticks. The ground claim closes
+ * earlier, at the first move that changes the level or the first move once every column under the box is in the
+ * world; the sent columns stop at the first tick once every column under the box is proven.
  */
 public final class TeleportGroundHold {
     public static final int MAX_TICKS = 5;
 
     private final CultPlayer player;
     private int ticksLeft;
+    private int worldTicksLeft;
     private boolean acceptTick;
     private boolean groundFromBefore;
 
@@ -38,13 +49,36 @@ public final class TeleportGroundHold {
 
     void teleportAccepted(TeleportData teleport) {
         this.ticksLeft = MAX_TICKS;
+        this.worldTicksLeft = MAX_TICKS;
         this.acceptTick = true;
         this.groundFromBefore = teleport.getSentOnGround() == null;
     }
 
     void reset() {
+        this.endHold();
+        this.worldTicksLeft = 0;
+    }
+
+    private void endHold() {
         this.ticksLeft = 0;
         this.acceptTick = false;
+    }
+
+    /**
+     * Whether this client tick is predicted against the sent columns too: a teleport was accepted fewer than
+     * {@link #MAX_TICKS} client ticks ago and a column under the player's box is not proven.
+     */
+    boolean inFlightWorld() {
+        if (this.worldTicksLeft <= 0) return false;
+        if (this.player.isDisabled()) return false;
+        CompensatedWorld world = this.player.compensatedWorld;
+        SimpleCollisionBox box = this.boxAt(new Vec3(this.player.x, this.player.y, this.player.z));
+        for (int chunkX = minChunk(box.minX); chunkX <= maxChunk(box.maxX); chunkX++) {
+            for (int chunkZ = minChunk(box.minZ); chunkZ <= maxChunk(box.maxZ); chunkZ++) {
+                if (!world.isColumnProven(chunkX, chunkZ)) return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -52,13 +86,18 @@ public final class TeleportGroundHold {
      * asks for onGround=false to reach the server and marks it held.
      */
     boolean apply(PredictionResult result) {
+        if (this.worldTicksLeft > 0) this.worldTicksLeft--;
         if (this.ticksLeft <= 0) return false;
         boolean earlierGround = this.acceptTick && this.groundFromBefore;
         this.acceptTick = false;
         this.ticksLeft--;
-        boolean columnInFlight = this.player.getSetbackTeleportUtil().insideUnloadedChunk();
-        if (!columnInFlight && !earlierGround || !keepsLevel(result)) {
-            this.reset();
+        if (!keepsLevel(result)) {
+            this.endHold();
+            return false;
+        }
+        boolean columnInFlight = this.columnUnderBoxInFlight(result);
+        if (!columnInFlight && !earlierGround) {
+            this.endHold();
             return false;
         }
         if (!claimsGroundOnly(result, columnInFlight)) return false;
@@ -67,6 +106,43 @@ public final class TeleportGroundHold {
         result.setDesiredOnGround(false);
         result.setGroundHeld(true);
         return true;
+    }
+
+    /**
+     * Whether a column under the player's box at the tick's start or end has no answered proof: it is not in the world,
+     * or a load of it is in flight.
+     */
+    private boolean columnUnderBoxInFlight(PredictionResult result) {
+        if (this.player.isDisabled()) return false;
+        Vec3 start = result.getSimulationContext().getStart();
+        Vec3 end = result.getSimulationContext().getEnd();
+        if (start == null) start = new Vec3(this.player.x, this.player.y, this.player.z);
+        if (end == null) end = start;
+        SimpleCollisionBox from = this.boxAt(start);
+        SimpleCollisionBox to = this.boxAt(end);
+        int received = this.player.lastTransactionReceived.get();
+        CompensatedWorld world = this.player.compensatedWorld;
+        int minX = minChunk(Math.min(from.minX, to.minX)), maxX = maxChunk(Math.max(from.maxX, to.maxX));
+        int minZ = minChunk(Math.min(from.minZ, to.minZ)), maxZ = maxChunk(Math.max(from.maxZ, to.maxZ));
+        for (int chunkX = minX; chunkX <= maxX; chunkX++) {
+            for (int chunkZ = minZ; chunkZ <= maxZ; chunkZ++) {
+                CompensatedWorld.CachedChunk column = world.getChunk(chunkX, chunkZ);
+                if (column == null || column.getLoadedTransaction() >= received) return true;
+            }
+        }
+        return false;
+    }
+
+    private SimpleCollisionBox boxAt(Vec3 position) {
+        return GetBoundingBox.getCollisionBoxForPlayer(this.player, position.x, position.y, position.z);
+    }
+
+    private static int minChunk(double min) {
+        return CultMath.floor(min - SimpleCollisionBox.COLLISION_EPSILON) >> 4;
+    }
+
+    private static int maxChunk(double max) {
+        return CultMath.floor(max + SimpleCollisionBox.COLLISION_EPSILON) >> 4;
     }
 
     /** A move that stays at the level it started from, which a client standing on terrain makes. */
@@ -80,7 +156,7 @@ public final class TeleportGroundHold {
     }
 
     /**
-     * A ground claim whose only flags are the missing floor's: the ground claim, and while the column is in flight the
+     * A ground claim whose only flags are the missing floor's: the ground claim, and while a column is in flight the
      * fall the engine predicts in its place.
      */
     private static boolean claimsGroundOnly(PredictionResult result, boolean columnInFlight) {
