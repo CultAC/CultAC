@@ -12,7 +12,6 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Vec3d;
-import ac.cult.cultac.utils.anticheat.NumFormatter;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
@@ -28,13 +27,14 @@ import org.jetbrains.annotations.NotNull;
  * Until the client applies the block-changed ack, a placement the server refused stays in the client's world and
  * LivingEntity#travel takes its friction. Simulation accepts that movement. This check follows the velocity the
  * player would carry if each refused block under it had the server's friction, and once the player moves faster
- * than that by the threshold, takes the speed it carries beyond that out of the client's velocity.
+ * than that by the threshold, takes the speed it carries beyond that out of the client's velocity. It never flags; it
+ * sends the correction only while a punishments.yml group holds it.
  */
 public class GhostFriction extends Check implements PostPredictionListener {
     public static final CheckInfo INFO = CheckInfo.builder()
             .name("GhostFriction")
             .stableKey("cult.movement.ghost_friction")
-            .description("Gained speed from a block the server refused")
+            .description("Takes away speed gained from a block the server refused")
             .setback(-1)
             .decay(0.05)
             .build();
@@ -129,9 +129,7 @@ public class GhostFriction extends Check implements PostPredictionListener {
         excessX = carriedX - serverCarriedX;
         excessZ = carriedZ - serverCarriedZ;
 
-        if (advantage <= threshold || correctionPending) return;
-        flag(() -> "advantage=" + NumFormatter.formatNumberStandard(advantage));
-        if (!shouldModifyPackets()) return;
+        if (advantage <= threshold || correctionPending || !shouldModifyPackets()) return;
         Vec3 velocity = nextTickVelocity(result, target, carriedX, carriedZ);
         if (velocity == null) return;
         double velocityX = towardZero(velocity.x, velocity.x - excessX);
