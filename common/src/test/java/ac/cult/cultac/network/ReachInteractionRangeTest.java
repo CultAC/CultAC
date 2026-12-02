@@ -27,7 +27,9 @@ import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityPositionPath;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
+import ac.cult.cultac.player.ClientVersionFixtures;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -711,6 +713,125 @@ class ReachInteractionRangeTest {
     void aScaleForTheLastOfManyUnansweredSpawnsIsHeld() throws Exception {
         try (var setup = new Setup()) {
             assertEquals(List.of(), setup.horseScaledAfterManySpawns());
+        }
+    }
+
+    @Test
+    void aProvenSelfScaleReachesThePickEyeOnlyAfterTheClientTicks() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.standOnAFloor();
+            setup.selfScale(2);
+            setup.rotate(0, 0);
+            setup.tickEnd();
+            assertEquals(2F, setup.player.dimensionScale);
+            setup.selfScale(1);
+            assertEquals(1F, setup.player.getScale());
+            assertEquals(List.of(), setup.attackAboveAhead(2));
+        }
+    }
+
+    @Test
+    void aSelfScaleTheClientTickedThroughMovesThePickEye() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.standOnAFloor();
+            setup.selfScale(2);
+            setup.rotate(0, 0);
+            setup.tickEnd();
+            setup.selfScale(1);
+            setup.rotate(0, 0);
+            setup.tickEnd();
+            assertEquals(1F, setup.player.dimensionScale);
+            assertEquals(List.of("PlayerHitboxes"), setup.attackAboveAhead(2));
+        }
+    }
+
+    @Test
+    void aGrownSelfScaleReachesThePickEyeOnlyAfterTheClientTicks() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.standOnAFloor();
+            setup.rotate(0, 0);
+            setup.tickEnd();
+            setup.selfScale(2);
+            assertEquals(1F, setup.player.dimensionScale);
+            assertEquals(List.of("PlayerHitboxes"), setup.attackAboveAhead(2));
+            assertEquals(2F, setup.player.dimensionScale);
+            assertEquals(List.of(), setup.attackAboveAhead(2));
+        }
+    }
+
+    @Test
+    void aGrownSelfScaleReachesAHoveringPickEyeOnceTheClientTicks() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.hover();
+            setup.selfScale(2);
+            setup.rotate(0, 0);
+            setup.tickEnd();
+            assertEquals(1F, setup.player.dimensionScale);
+            assertEquals(List.of(), setup.attackAboveAhead(2));
+        }
+    }
+
+    @Test
+    void aGrownSelfScaleMissesAHoveringPickEyeBeforeTheClientTicks() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.hover();
+            setup.selfScale(2);
+            assertEquals(List.of("PlayerHitboxes"), setup.attackAboveAhead(2));
+        }
+    }
+
+    @Test
+    void aShrunkSelfScaleLowersAHoveringPickEyeOnceTheClientTicks() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.standOnAFloor();
+            setup.selfScale(2);
+            setup.rotate(0, 0);
+            setup.tickEnd();
+            assertEquals(2F, setup.player.dimensionScale);
+            setup.hover();
+            setup.selfScale(1);
+            setup.rotate(0, 0);
+            setup.tickEnd();
+            assertEquals(2F, setup.player.dimensionScale);
+            assertEquals(List.of("PlayerHitboxes"), setup.attackAboveAhead(2));
+        }
+    }
+
+    @Test
+    void aShrunkSelfScaleKeepsAHoveringPickEyeBeforeTheClientTicks() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.standOnAFloor();
+            setup.selfScale(2);
+            setup.rotate(0, 0);
+            setup.tickEnd();
+            setup.hover();
+            setup.selfScale(1);
+            assertEquals(List.of(), setup.attackAboveAhead(2));
+        }
+    }
+
+    @Test
+    void aClientWithoutTickEndsPicksAtTheProvenSelfScale() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.standOnAFloor();
+            ClientVersionFixtures.setClientVersion(setup.player, ClientVersion.V_1_21);
+            setup.rotate(0, 0);
+            setup.selfScale(2);
+            assertEquals(1F, setup.player.dimensionScale);
+            assertEquals(List.of(), setup.attackAboveAhead(2));
+        }
+    }
+
+    @Test
+    void aClientWithoutTickEndsPicksAtTheProvenShrunkSelfScale() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.standOnAFloor();
+            ClientVersionFixtures.setClientVersion(setup.player, ClientVersion.V_1_21);
+            setup.selfScale(2);
+            setup.rotate(0, 0);
+            assertEquals(2F, setup.player.dimensionScale);
+            setup.selfScale(1);
+            assertEquals(List.of("PlayerHitboxes"), setup.attackAboveAhead(2));
         }
     }
 
@@ -1674,6 +1795,31 @@ class ReachInteractionRangeTest {
                         beforeAttack.accept(horse);
                     },
                     () -> rotate(0, 0));
+        }
+
+        // An update_attributes setting the player's own scale base, its proof answered.
+        void selfScale(double base) {
+            scale(player.entityID, base);
+            pongThrough(player.lastTransactionSent.get());
+            assertEquals((float) base, player.getScale());
+        }
+
+        // A creative flyer holding still in the air, ending one tick that sends only its look.
+        void hover() {
+            player.gamemode = GameMode.CREATIVE;
+            player.canFly = true;
+            player.isFlying = true;
+            player.onGround = player.lastOnGround = false;
+            rotate(0, 0);
+            tickEnd();
+        }
+
+        // One client tick attacking a player 2 ahead whose feet are this far above the attacker's, looking along +z.
+        List<String> attackAboveAhead(double above) {
+            int id = nextEntity++;
+            player.compensatedEntities.addEntity(
+                    id, EntityTypeIds.PLAYER, new Vec3(player.x, player.y + above, player.z + 2), 0, 0, 0);
+            return attackEntity(id, EntityTypeIds.PLAYER, () -> rotate(0, 0));
         }
 
         // An update_attributes setting this entity's scale base.

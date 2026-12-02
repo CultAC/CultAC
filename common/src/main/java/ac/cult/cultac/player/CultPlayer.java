@@ -313,6 +313,11 @@ public class CultPlayer implements GrimUser {
     public @NotNull Pose pose = Pose.STANDING;
     /** The scale of the current bounding box; vanilla resizes the box only in Entity#refreshDimensions. */
     public float dimensionScale = 1.0F;
+    /**
+     * The scale Entity#refreshDimensions last sized the client's eye at: at each pose refresh and at the end of each
+     * LivingEntity#tick the client runs, whether or not the engine predicted that tick.
+     */
+    public float pickScale = 1.0F;
 
     public boolean isInBed = false;
     public final ac.cult.cultac.utils.latency.CompensatedOpenWindow openWindow;
@@ -395,6 +400,19 @@ public class CultPlayer implements GrimUser {
 
     public boolean isBedrockMovement() {
         return movementPlatform == MovementPlatform.BEDROCK;
+    }
+
+    /** Whether every client tick ends with CLIENT_TICK_END, so the engine sees each pose the client acts from. */
+    public boolean knowsActingPose() {
+        return !isBedrockMovement() && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
+    }
+
+    /**
+     * The scale of the eye a pick sent now reads. LivingEntity#tick refreshes the client's dimensions at its end, so a
+     * client whose ticks end with CLIENT_TICK_END picks at the scale its last tick installed.
+     */
+    public float pickEyeScale() {
+        return knowsActingPose() ? pickScale : getScale();
     }
 
     /** Entity#isShiftKeyDown of the server's player, which ServerPlayerGameMode#useItemOn reads as secondary use. */
@@ -1298,6 +1316,7 @@ public class CultPlayer implements GrimUser {
     public void refreshPlayerPose(Pose chosenPose) {
         pose = chosenPose;
         dimensionScale = getScale();
+        pickScale = dimensionScale;
 
         if (isInBed) {
             if (bedPosition == null) {

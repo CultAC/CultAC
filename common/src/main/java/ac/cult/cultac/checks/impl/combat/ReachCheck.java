@@ -56,6 +56,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
             int index,
             int entityId,
             List<Vec3> fromCandidates,
+            float eyeScale,
             SimpleCollisionBox targetBox,
             Vec3 targetSize,
             int type,
@@ -234,6 +235,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
                     index,
                     entityId,
                     getAttackOrigins(),
+                    player.pickEyeScale(),
                     getReachBox(entity),
                     getReachSize(entity),
                     entity.type,
@@ -318,7 +320,13 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
             if (attack.pick() != null) {
                 bestDistance = attack.pick().reach(bedrockTarget(attack.pick(), measuredBox(attack.targetBox())));
             } else {
-                measureBest(attack.targetBox(), attack.targetSize(), attack.fromCandidates(), attack.reach(), false);
+                measureBest(
+                        attack.targetBox(),
+                        attack.targetSize(),
+                        attack.fromCandidates(),
+                        attack.eyeScale(),
+                        attack.reach(),
+                        false);
             }
             measured.add(new MeasuredAttack(
                     attack.index(),
@@ -473,6 +481,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
                     attack.type(),
                     attack.enforced(),
                     attack.fromCandidates(),
+                    attack.eyeScale(),
                     attack.reach(),
                     false);
             if (MISSED_HITBOX.equals(result)) {
@@ -547,6 +556,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
                 reachEntity.type,
                 isEnforced(reachEntity),
                 fromCandidates,
+                player.pickEyeScale(),
                 reach,
                 isPrediction);
     }
@@ -626,11 +636,12 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
             int type,
             boolean enforced,
             List<Vec3> fromCandidates,
+            double eyeScale,
             AttackReach reach,
             boolean isPrediction) {
         targetBox = measuredBox(targetBox);
 
-        measureBest(targetBox, targetSize, fromCandidates, reach, isPrediction);
+        measureBest(targetBox, targetSize, fromCandidates, eyeScale, reach, isPrediction);
 
         if (enforced) {
             if (bestDistance == Double.POSITIVE_INFINITY) {
@@ -649,11 +660,15 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
         return null;
     }
 
-    /** Measures the least-flagging selection of the look at {@code targetBox} from the eyes at {@code fromCandidates}. */
+    /**
+     * Measures the least-flagging selection of the look at {@code targetBox} from the eyes at {@code fromCandidates},
+     * their heights at this dimension scale.
+     */
     private void measureBest(
             SimpleCollisionBox targetBox,
             Vec3 targetSize,
             List<Vec3> fromCandidates,
+            double scale,
             AttackReach reach,
             boolean isPrediction) {
         this.targetSize = targetSize;
@@ -679,7 +694,6 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
             headArc = !Float.isNaN(player.headArcFrom);
         }
 
-        double scale = player.getScale();
         for (int look = 0; look < lookCount; look++) {
             double lookX = looks[look * 3];
             double lookY = looks[look * 3 + 1];
@@ -1145,7 +1159,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
     public boolean measuresBeyondReach(PacketEntity target) {
         SimpleCollisionBox box = measuredBox(target);
         double max = AttackReach.capture(player, visibility).maxClosestDistance();
-        double scale = player.getScale();
+        double scale = player.pickEyeScale();
         for (Vec3 from : getAttackOrigins()) {
             for (double height : EYE_HEIGHTS) {
                 if (nearest(box, from.x, from.y + height * scale, from.z) <= max) return false;

@@ -1207,6 +1207,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (ticked) state.localPlayerTickedSinceSpawn = true;
         // A synthetic tick end is a timeout, not a client tick.
         if (ticked && !event.isSynthetic()) player.tickLocalPlayerDeath();
+        // LivingEntity#tick ends with refreshDirtyAttributes, which resizes the client for a changed scale.
+        if (ticked && !event.isSynthetic()) player.pickScale = player.getScale();
         // ClientLevel#tickPassenger runs Entity#rideTick even while LocalPlayer#tick waits for the client to load.
         if (aiStep || player.compensatedEntities.getSelf().inVehicle()) {
             state.lastDeltaConsumedTickEndTransaction = player.lastTransactionReceived.get();
