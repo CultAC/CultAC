@@ -195,6 +195,7 @@ public class PacketEntity {
                 copy ? newPacketLocation.copy() : newPacketLocation,
                 blockEntityState,
                 blockEntityPhysicalBox == null ? null : copy ? blockEntityPhysicalBox.copy() : blockEntityPhysicalBox,
+                passengerPhysicalBox == null ? null : copy ? passengerPhysicalBox.copy() : passengerPhysicalBox,
                 clientPhysicalPosition,
                 desyncClientPos,
                 deltaMovement,
@@ -210,6 +211,7 @@ public class PacketEntity {
         newPacketLocation = state.location();
         blockEntityState = state.pass();
         blockEntityPhysicalBox = state.physicalBox();
+        passengerPhysicalBox = state.seatBox();
         clientPhysicalPosition = state.physicalPosition();
         desyncClientPos = state.codecPosition();
         deltaMovement = state.velocity();
@@ -1077,6 +1079,7 @@ public class PacketEntity {
 
     void setRiderReplayPosition(SimpleCollisionBox box) {
         blockEntityPhysicalBox = null;
+        passengerPhysicalBox = null;
         clientPhysicalPosition = positionFromCollisionBox(box);
         clientPhysicalPositionExact = true;
     }

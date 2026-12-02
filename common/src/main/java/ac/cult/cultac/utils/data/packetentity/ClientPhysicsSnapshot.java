@@ -11,6 +11,7 @@ record ClientPhysicsSnapshot(
         ReachInterpolationData location,
         JavaPassState pass,
         SimpleCollisionBox physicalBox,
+        SimpleCollisionBox seatBox,
         Vec3 physicalPosition,
         Vec3 codecPosition,
         Vec3 velocity,
