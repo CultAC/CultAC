@@ -826,8 +826,10 @@ public final class GeyserBedrockBridgeRuntime {
             CultPlayer player = currentPlayer();
             if (player == null) return;
             // GeyserSession.sendDownstreamGamePacket drops gameplay while Java is configuring.
-            // There is no backend movement to predict until the new login's dimension reset.
-            if (player.user.getCultConnection().phase(PacketDirection.SERVERBOUND) != ConnectionPhase.PLAY) {
+            // There is no backend movement to predict until the new login's dimension reset: the client falls
+            // through the chunks Geyser blanked until the placement that follows the login reaches it.
+            if (player.user.getCultConnection().phase(PacketDirection.SERVERBOUND) != ConnectionPhase.PLAY
+                    || player.getSetbackTeleportUtil().bedrockTeleports().awaitsLevel()) {
                 delegate.handlePacket(packet);
                 return;
             }

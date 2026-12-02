@@ -232,6 +232,7 @@ public class SetbackTeleportUtil extends CultProcessor
     public void levelLeft() {
         safePositions.clear();
         gate.levelLeft();
+        bedrock.levelLeft();
         corrections.drop();
         player.checkManager.getSimulationProcessor().getLastMovementTime().clear();
     }
