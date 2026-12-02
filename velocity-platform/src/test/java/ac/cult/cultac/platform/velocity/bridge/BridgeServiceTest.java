@@ -27,6 +27,7 @@ import ac.cult.cultac.bridge.proxy.BridgeSessions;
 import ac.cult.cultac.bridge.proxy.ControlBudget;
 import ac.cult.cultac.bridge.proxy.ProxyBridge;
 import ac.cult.cultac.bridge.proxy.ProxyBridgeSession;
+import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.PacketDispatcher;
 import ac.cult.cultac.network.codec.ClientPacketCodecs;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -890,6 +891,31 @@ class BridgeServiceTest {
         service.stripClientPayload(other, new ServerboundCustomPayload("minecraft:brand", new byte[] {1}));
         verify(other, never()).setCancelled(anyBoolean());
         verify(other, never()).cancelFinally();
+    }
+
+    @Test
+    void bridgePayloadsOfASessionItsGeyserExtensionInspectsPassBothWays() {
+        var connection = mock(CultConnection.class);
+        when(connection.inspectedUpstream()).thenReturn(true);
+        var user = mock(User.class);
+        when(user.getCultConnection()).thenReturn(connection);
+
+        @SuppressWarnings("unchecked")
+        PacketReceiveEvent<ServerboundCustomPayload> fromExtension = mock(PacketReceiveEvent.class);
+        when(fromExtension.getUser()).thenReturn(user);
+        service.stripClientPayload(fromExtension, new ServerboundCustomPayload(BridgeProtocol.CHANNEL, new byte[] {1}));
+        verify(fromExtension, never()).cancelFinally();
+
+        @SuppressWarnings("unchecked")
+        PacketSendEvent<ClientboundCustomPayload> toExtension = mock(PacketSendEvent.class);
+        when(toExtension.getUser()).thenReturn(user);
+        service.interceptBackendPayload(
+                toExtension, new ClientboundCustomPayload(BridgeProtocol.CHANNEL, new byte[] {1}));
+        verify(toExtension, never()).cancelFinally();
+
+        when(connection.inspectedUpstream()).thenReturn(false);
+        service.stripClientPayload(fromExtension, new ServerboundCustomPayload(BridgeProtocol.CHANNEL, new byte[] {1}));
+        verify(fromExtension).cancelFinally();
     }
 
     @Test

@@ -54,8 +54,10 @@ public final class CultConnection
     private volatile boolean disconnected;
     /** Preparation reached a final outcome without an inspected user: excluded, refused or failed open. */
     private volatile boolean excluded;
-    /** Left to the CultAC Geyser extension that marked its handshake, which inspects its Bedrock session. */
+    /** Left to the CultAC Geyser extension that marked it, which inspects its Bedrock session. */
     private volatile boolean inspectedUpstream;
+
+    private boolean invalidMarkWarned;
 
     private final PacketDispatcher dispatcher;
     private final ProjectedPackets packets;
@@ -405,6 +407,13 @@ public final class CultConnection
     void excludeInspectedUpstream() {
         inspectedUpstream = true;
         excluded = true;
+    }
+
+    /** True the first time this connection presents an invalid upstream inspection mark. */
+    boolean warnInvalidMark() {
+        if (invalidMarkWarned) return false;
+        invalidMarkWarned = true;
+        return true;
     }
 
     synchronized boolean markDisconnected() {

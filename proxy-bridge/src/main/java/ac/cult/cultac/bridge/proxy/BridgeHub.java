@@ -91,14 +91,17 @@ public abstract class BridgeHub implements BridgeSessions, AutoCloseable {
         });
     }
 
-    /** Clients never reach the backend on the bridge channel. */
+    /**
+     * Clients never reach the backend on the bridge channel, but for a CultAC Geyser extension that inspects the
+     * connection's Bedrock session: it holds the backend's session itself.
+     */
     public void stripClientPayload(PacketEvent<?> event, ServerboundCustomPayload packet) {
-        if (BridgeProtocol.CHANNEL.equals(packet.channel())) event.cancelFinally();
+        if (BridgeProtocol.CHANNEL.equals(packet.channel()) && !inspectedUpstream(event)) event.cancelFinally();
     }
 
-    /** Takes the backend's bridge frames out of the stream to the client. */
+    /** Takes the backend's bridge frames out of the stream to the client, unless they are that extension's. */
     public void interceptBackendPayload(PacketEvent<?> event, ClientboundCustomPayload packet) {
-        if (!BridgeProtocol.CHANNEL.equals(packet.channel())) return;
+        if (!BridgeProtocol.CHANNEL.equals(packet.channel()) || inspectedUpstream(event)) return;
         event.cancelFinally();
         var user = event.getUser();
         if (user == null) return;
@@ -108,6 +111,12 @@ public abstract class BridgeHub implements BridgeSessions, AutoCloseable {
         } catch (RuntimeException | LinkageError failure) {
             CultNetworkManager.reportFailure("CultAC bridge frame", failure);
         }
+    }
+
+    private static boolean inspectedUpstream(PacketEvent<?> event) {
+        var user = event.getUser();
+        var connection = user == null ? null : user.getCultConnection();
+        return connection != null && connection.inspectedUpstream();
     }
 
     /** Registers {@link #interceptBackendPayload} for the backend's custom payloads. */

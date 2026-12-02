@@ -51,7 +51,7 @@ public final class VanillaCompanion {
     private final VanillaPlatform platform;
     private final VanillaActions actions;
     private final Predicate<Channel> serves;
-    /** Connections the handler was placed on or is about to be; those not served map to null. Main thread only. */
+    /** Connections the handler was placed on or is about to be. Main thread only. */
     private final Map<Connection, VanillaBridgeHandler> handlers = new WeakHashMap<>();
     /** Each READY session's last reported level. Main thread only. */
     private final Map<UUID, UUID> levels = new java.util.HashMap<>();
@@ -104,9 +104,9 @@ public final class VanillaCompanion {
     }
 
     /**
-     * Starts the bridge for the connections {@code serves} accepts, asked once per connection when it has passed
-     * login; call on the server thread once the server has started. The CultAC mod serves it this way to a CultAC
-     * Geyser extension in front of the server.
+     * Starts the bridge for the connections {@code serves} accepts, asked each tick for a connection that has passed
+     * login until it accepts it; call on the server thread once the server has started. The CultAC mod serves it this
+     * way to a CultAC Geyser extension in front of the server.
      */
     public static VanillaCompanion serve(
             MinecraftServer server, byte[] key, Logger logger, boolean debug, Predicate<Channel> serves) {
@@ -170,10 +170,8 @@ public final class VanillaCompanion {
                         && !(packets instanceof ServerGamePacketListenerImpl)) continue;
                 Channel channel = channel(connection);
                 if (channel == null || !channel.isOpen()) continue;
-                if (!serves.test(channel)) {
-                    handlers.put(connection, null);
-                    continue;
-                }
+                // Asked again each tick: a connection can come to be served after its login.
+                if (!serves.test(channel)) continue;
                 var handler = new VanillaBridgeHandler(service, server, connection, channel);
                 handlers.put(connection, handler);
                 channel.eventLoop().execute(handler::install);

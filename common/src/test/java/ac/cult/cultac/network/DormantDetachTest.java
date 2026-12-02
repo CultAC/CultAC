@@ -21,6 +21,7 @@ import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.misc.ClientBrand;
 import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.manager.init.start.PacketManager;
+import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.network.routing.NetSettings;
 import ac.cult.cultac.network.routing.NetworkModule;
@@ -32,6 +33,8 @@ import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.netty.CultDecoder;
 import ac.cult.cultac.protocol.netty.CultEncoder;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundCustomPayload;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.reload.api.HostContext;
@@ -43,6 +46,7 @@ import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -67,6 +71,7 @@ import org.junit.jupiter.params.provider.ValueSource;
  */
 class DormantDetachTest {
     private static final int BACKEND_PONG = 42;
+    private static final byte[] MARK_KEY = "a network secret of some length".getBytes(StandardCharsets.UTF_8);
 
     private final AtomicLong at = new AtomicLong(10);
     private final List<Client> clients = new ArrayList<>();
@@ -322,6 +327,128 @@ class DormantDetachTest {
     }
 
     @Test
+    void aSessionItsGeyserExtensionMarksIsDetachedAndNeverAttachedAgain() throws Exception {
+        Client c = new Client("lobby");
+        c.f.connection.loginNotified = true;
+        List<CultConnection> told = new ArrayList<>();
+        UpstreamInspection.onInspected(told::add);
+        try {
+            assertFalse(mark(c, MARK_KEY, false).isCancelled(), "a proxy leaves the mark to the server behind it");
+
+            assertTrue(c.f.connection.inspectedUpstream());
+            assertNull(c.f.user.getCultPlayer(), "the player is gone as the mark is read");
+            assertEquals(List.of(c.id), platform.detached);
+            assertEquals(List.of(c.f.connection), told);
+            assertNotNull(c.f.channel.pipeline().get(CultDecoder.NAME), "the swap is a task of its own");
+            c.f.channel.runPendingTasks();
+            DormantWatch watch = c.watch();
+            assertNull(c.f.channel.pipeline().get(CultDecoder.NAME));
+            assertTrue(DormancyController.inspectedUpstream(watch.state()));
+
+            assertFalse(DormancyController.dormant("lobby"), "the toggle alone would check this player");
+            assertTrue(c.acknowledge());
+            assertTrue(c.finish());
+            assertTrue(platform.resumed.isEmpty(), "a marked connection is not attached at an acknowledgement");
+            assertSame(watch, c.watch());
+        } finally {
+            UpstreamInspection.onInspected(null);
+        }
+    }
+
+    @Test
+    void aMarkedSessionThatKeepsItsHandlersStaysWithoutAPlayer() throws Exception {
+        platform.swaps = false;
+        Client c = new Client("lobby");
+        c.f.connection.loginNotified = true;
+
+        assertTrue(mark(c, MARK_KEY, true).isCancelled(), "a server consumes the mark");
+        c.f.channel.runPendingTasks();
+
+        assertNull(c.f.user.getCultPlayer());
+        assertNotNull(c.f.channel.pipeline().get(CultDecoder.NAME));
+        assertTrue(DormancyController.inspectedUpstream(c.f.connection.dormant()));
+        mark(c, MARK_KEY, true);
+        assertEquals(List.of(c.id), platform.detached, "a second mark changes nothing");
+        assertTrue(c.acknowledge());
+        assertTrue(platform.resumed.isEmpty());
+        assertNull(c.f.user.getCultPlayer());
+    }
+
+    @Test
+    void aMarkedSessionWhoseSwapWaitedForAnAcknowledgementIsNotAttachedThere() throws Exception {
+        Client c = new Client("lobby");
+        c.f.connection.loginNotified = true;
+        platform.refusedWatches = Integer.MAX_VALUE;
+        try (var ignored = RecordReceiveFixture.failOpen(false)) {
+            mark(c, MARK_KEY, false);
+            c.f.channel.runPendingTasks();
+            assertNotNull(c.f.channel.pipeline().get(CultDecoder.NAME), "the swap has not succeeded yet");
+
+            platform.refusedWatches = 0;
+            assertTrue(c.acknowledge());
+        }
+        assertTrue(platform.resumed.isEmpty(), "the acknowledgement swaps a marked connection and attaches nothing");
+        assertTrue(c.f.channel.isActive());
+        assertTrue(DormancyController.inspectedUpstream(c.watch().state()));
+    }
+
+    @Test
+    void aMarkUnderAnotherSecretOrNoneKeepsThePlayerInspected() throws Exception {
+        Client c = new Client("lobby");
+        byte[] other = "some other secret, also long".getBytes(StandardCharsets.UTF_8);
+        byte[] token = UpstreamInspection.configurationToken(other, System.currentTimeMillis());
+
+        assertTrue(received(c, token, MARK_KEY, true).isCancelled(), "a server consumes an invalid mark too");
+        assertFalse(received(c, token, null, false).isCancelled());
+
+        c.f.channel.runPendingTasks();
+        assertFalse(c.f.connection.inspectedUpstream());
+        assertNotNull(c.f.user.getCultPlayer());
+        assertNull(c.f.connection.dormant());
+        assertTrue(platform.detached.isEmpty());
+    }
+
+    @Test
+    void aJoinMarkedDormantThatItsExtensionMarksNeverWakes() throws Exception {
+        new Client("lobby");
+        toggle("all", NetSettings.OFF);
+        CultConnection configuring = join(true);
+        var event = new PacketReceiveEvent<>(
+                configuring.user(),
+                ConnectionPhase.CONFIGURATION,
+                ServerboundPackets.CUSTOM_PAYLOAD,
+                new ServerboundCustomPayload(
+                        UpstreamInspection.CHANNEL,
+                        UpstreamInspection.configurationToken(MARK_KEY, System.currentTimeMillis())));
+        UpstreamInspection.received(event, event.getPacket(), MARK_KEY, true, System.currentTimeMillis());
+        assertTrue(configuring.inspectedUpstream());
+
+        toggle("all", NetSettings.ON);
+        assertFalse(DormancyController.wake(configuring), "a marked join is not checked when its player is created");
+        settle();
+        assertNull(configuring.user().getCultPlayer(), "the toggle turning on does not check a marked join");
+        assertTrue(DormancyController.inspectedUpstream(configuring.dormant()));
+    }
+
+    @Test
+    void aPayloadOnTheMarkChannelNeverReachesTheServer() throws Exception {
+        Client c = new Client("lobby");
+        ByteBuf frame = Unpooled.buffer();
+        Wire.writeVarInt(
+                frame,
+                c.f.data
+                        .packets(ConnectionPhase.PLAY, PacketDirection.SERVERBOUND)
+                        .id("minecraft:custom_payload"));
+        Wire.writeString(frame, UpstreamInspection.CHANNEL, 32767);
+        frame.writeBytes(UpstreamInspection.configurationToken(MARK_KEY, System.currentTimeMillis()));
+
+        c.f.channel.writeInbound(frame);
+
+        assertNull(c.f.channel.readInbound(), "consumed");
+        assertNotNull(c.f.user.getCultPlayer(), "no network.secret is set here, so the mark is not valid");
+    }
+
+    @Test
     void aSwapThatFailsKeepsTheHandlersAndIsRetriedUntilItSucceeds() throws Exception {
         Client c = new Client("lobby");
         toggle("BRG_1", NetSettings.OFF);
@@ -437,6 +564,23 @@ class DormantDetachTest {
         assertTrue(c.acknowledge());
         assertTrue(platform.resumed.isEmpty(), "checked again only when they join again");
         assertNull(c.f.user.getCultPlayer());
+    }
+
+    /** A valid mark under {@code key} arriving on {@code c}'s connection during its configuration phase. */
+    private PacketReceiveEvent<ServerboundCustomPayload> mark(Client c, byte[] key, boolean server) {
+        return received(c, UpstreamInspection.configurationToken(key, System.currentTimeMillis()), key, server);
+    }
+
+    /** {@code token} arriving on {@code c}'s connection at a receiver whose secret is {@code key}. */
+    private PacketReceiveEvent<ServerboundCustomPayload> received(
+            Client c, byte[] token, byte @Nullable [] key, boolean server) {
+        var event = new PacketReceiveEvent<>(
+                c.f.user,
+                ConnectionPhase.CONFIGURATION,
+                ServerboundPackets.CUSTOM_PAYLOAD,
+                new ServerboundCustomPayload(UpstreamInspection.CHANNEL, token));
+        UpstreamInspection.received(event, event.getPacket(), key, !server, System.currentTimeMillis());
+        return event;
     }
 
     /**

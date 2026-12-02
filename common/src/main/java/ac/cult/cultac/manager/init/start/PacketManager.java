@@ -24,6 +24,7 @@ import ac.cult.cultac.events.packets.listeners.PlayerInfoListener;
 import ac.cult.cultac.events.packets.worldreader.PacketWorldReaderTwentySix;
 import ac.cult.cultac.network.CultNetworkManager;
 import ac.cult.cultac.network.PacketRouteBuilder;
+import ac.cult.cultac.network.UpstreamInspection;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.platform.api.Platform;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
@@ -108,6 +109,9 @@ public class PacketManager implements StartableInitable {
         // Proxy details may arrive before a CultPlayer exists.
         registrar.receiveConnection(
                 ServerboundPackets.CUSTOM_PAYLOAD, PacketListenerPriority.NORMAL, new PacketPluginMessage()::handle);
+        // A Geyser extension in front marks the Bedrock sessions it inspects, also through a proxy.
+        registrar.receiveConnection(
+                ServerboundPackets.CUSTOM_PAYLOAD, PacketListenerPriority.LOWEST, UpstreamInspection::received);
         registrar.registerSendListener(PacketListenerPriority.LOW, new PacketServerPlayerRotation());
         registrar.registerSendListener(PacketListenerPriority.NORMAL, new PacketServerRegistries());
         registrar.registerSendListener(PacketListenerPriority.LOWEST, new PacketModelRegistryNames());

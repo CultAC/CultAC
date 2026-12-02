@@ -15,9 +15,11 @@ import ac.cult.cultac.checks.CheckPermissions;
 import ac.cult.cultac.cloud.CloudModule;
 import ac.cult.cultac.manager.init.start.StartableInitable;
 import ac.cult.cultac.network.ConnectionContinuation;
+import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.DormancyController;
 import ac.cult.cultac.network.DormantWatch;
 import ac.cult.cultac.network.PacketOwner;
+import ac.cult.cultac.network.UpstreamInspection;
 import ac.cult.cultac.network.codec.ClientPacketCodecs;
 import ac.cult.cultac.network.routing.NetworkModule;
 import ac.cult.cultac.platform.api.PlatformLoader;
@@ -60,6 +62,9 @@ import org.slf4j.Logger;
 
 /** Proxy platform backed by bundled model tables and each connection's received packets. */
 public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
+    /** The handler velocity-bootstrap's BridgeChannelGuard installs on every client connection. */
+    private static final String BRIDGE_GUARD = "cultac-bridge-guard";
+
     private final ProxyServer proxy;
     private final Object nativePlugin;
     private final WireValueDecoder codecs;
@@ -167,11 +172,21 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
         ProxyBridge.install(bridge);
     }
 
+    /**
+     * A Geyser extension in front inspects {@code connection}'s Bedrock session and talks to the server's companion
+     * itself: the bootstrap's guard, which drops every client frame on the bridge channel, leaves the connection.
+     */
+    private static void leftToExtension(CultConnection connection) {
+        var pipeline = connection.channel().pipeline();
+        if (pipeline.get(BRIDGE_GUARD) != null) pipeline.remove(BRIDGE_GUARD);
+    }
+
     public void start() {
         load();
         CloudModule.platformHooks(this::cloudTurnedOn, this::cloudTurnedOff);
         NetworkModule.platform(network);
         DormancyController.platform(dormancy);
+        UpstreamInspection.onInspected(VelocityPlatform::leftToExtension);
         network.listen();
         if (compressedForward != null) {
             compressedForward.listen();

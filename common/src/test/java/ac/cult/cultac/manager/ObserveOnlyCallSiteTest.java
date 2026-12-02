@@ -408,6 +408,8 @@ class ObserveOnlyCallSiteTest {
             [] the private Velocity companion channel is consumed by the bridge
             bridge/proxy/BridgeHub.java#interceptBackendPayload(PacketEvent,ClientboundCustomPayload) cancelFinally
             bridge/proxy/BridgeHub.java#stripClientPayload(PacketEvent,ServerboundCustomPayload) cancelFinally
+            [] a Geyser extension's inspection mark is CultAC's own payload, consumed where it is read
+            network/UpstreamInspection.java#received(PacketReceiveEvent,ServerboundCustomPayload,byte @Nullable [],boolean,long) cancelFinally
             """;
 
     @Test

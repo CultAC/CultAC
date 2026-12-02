@@ -220,6 +220,16 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                 output.release();
                 return;
             }
+            if (type == ServerboundPackets.FINISH_CONFIGURATION) {
+                // The server this configuration phase belongs to reads the mark before it enters play.
+                ByteBuf mark = null;
+                try {
+                    mark = UpstreamInspection.configurationMark(connection, ctx.alloc());
+                } catch (Throwable failure) {
+                    CultNetworkManager.reportFailure("configuration inspection mark", failure);
+                }
+                if (mark != null) ctx.fireChannelRead(mark);
+            }
             ctx.fireChannelRead(output);
             if (!handshake && type != null) forwarded(type, packet);
         }
