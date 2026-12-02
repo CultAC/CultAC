@@ -29,6 +29,12 @@ public class WorldData implements DebugText.Recordable {
     @Setter
     boolean mightBeInBlock;
 
+    /** The x step of the deltaMovement LocalPlayer#moveTowardsClosestSpace sets before travel; 0 if it sets none. */
+    int closestSpaceStepX;
+
+    /** The z step of the deltaMovement LocalPlayer#moveTowardsClosestSpace sets before travel; 0 if it sets none. */
+    int closestSpaceStepZ;
+
     boolean canJump;
     boolean canFluidHop;
     boolean canFloatWhileRidden;
@@ -111,6 +117,8 @@ public class WorldData implements DebugText.Recordable {
         sb.append(", touchingLava=").append(touchingLava);
         sb.append(", inFlowingLiquid=").append(inFlowingLiquid);
         sb.append(", mightBeInBlock=").append(mightBeInBlock);
+        sb.append(", closestSpaceStepX=").append(closestSpaceStepX);
+        sb.append(", closestSpaceStepZ=").append(closestSpaceStepZ);
         sb.append(", canJump=").append(canJump);
         sb.append(", canFluidHop=").append(canFluidHop);
         sb.append(", canFloatWhileRidden=").append(canFloatWhileRidden);
@@ -159,6 +167,8 @@ public class WorldData implements DebugText.Recordable {
                 touchingLava,
                 inFlowingLiquid,
                 mightBeInBlock,
+                closestSpaceStepX,
+                closestSpaceStepZ,
                 canJump,
                 canFluidHop,
                 canFloatWhileRidden,

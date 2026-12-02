@@ -94,6 +94,8 @@ public class WorldStageBuilder {
     private int collidingTickingBeforePlayer;
     private int pushingTickingAfterPlayer;
     private int ridersTickingAfterPlayer;
+    private int closestSpaceStepX;
+    private int closestSpaceStepZ;
 
     public WorldData generateWorldData(
             CultPlayer player,
@@ -308,6 +310,8 @@ public class WorldStageBuilder {
                 touchingLava,
                 isInFlowingFluid,
                 isSuffocating,
+                closestSpaceStepX,
+                closestSpaceStepZ,
                 canJump,
                 canFluidHop,
                 canFloatWhileRidden,
@@ -491,15 +495,18 @@ public class WorldStageBuilder {
     }
 
     private boolean mightBeSuffocating(CultPlayer player, SimulationContext context) {
+        closestSpaceStepX = 0;
+        closestSpaceStepZ = 0;
         if (player.compensatedEntities.getSelf().inVehicle()) return false;
         Vec3 oldPos = context.getStart();
         if (player.isBedrockMovement()) return false;
         // TODO: Does 0.03 affect this and if so, how?
         float bbWidth = context.getPose().width * context.getScale();
-        return this.moveToClosestSpace(player, oldPos.x - bbWidth * 0.35D, oldPos.y, oldPos.z + bbWidth * 0.35D)
-                || this.moveToClosestSpace(player, oldPos.x - bbWidth * 0.35D, oldPos.y, oldPos.z - bbWidth * 0.35D)
-                || this.moveToClosestSpace(player, oldPos.x + bbWidth * 0.35D, oldPos.y, oldPos.z - bbWidth * 0.35D)
-                || this.moveToClosestSpace(player, oldPos.x + bbWidth * 0.35D, oldPos.y, oldPos.z + bbWidth * 0.35D);
+        boolean pushed = moveTowardsClosestSpace(player, oldPos.x - bbWidth * 0.35D, oldPos.z + bbWidth * 0.35D);
+        pushed |= moveTowardsClosestSpace(player, oldPos.x - bbWidth * 0.35D, oldPos.z - bbWidth * 0.35D);
+        pushed |= moveTowardsClosestSpace(player, oldPos.x + bbWidth * 0.35D, oldPos.z - bbWidth * 0.35D);
+        pushed |= moveTowardsClosestSpace(player, oldPos.x + bbWidth * 0.35D, oldPos.z + bbWidth * 0.35D);
+        return pushed;
     }
 
     public static boolean moveTowardsClosestSpaceBedrock(SimpleCollisionBox box, List<SimpleCollisionBox> shapes) {
@@ -549,16 +556,23 @@ public class WorldStageBuilder {
         return Collisions.suffocatesAt(player, axisAlignedBB);
     }
 
-    private boolean moveToClosestSpace(CultPlayer player, double xPos, double yPos, double zPos) {
-        return moveTowardsClosestSpaceModern(player, xPos, zPos);
+    private boolean moveTowardsClosestSpace(CultPlayer player, double xPosition, double zPosition) {
+        Direction direction = closestSpace(player, xPosition, zPosition);
+        if (direction == null) return false;
+        if (direction.getModX() != 0) {
+            closestSpaceStepX = direction.getModX();
+        } else {
+            closestSpaceStepZ = direction.getModZ();
+        }
+        return true;
     }
 
-    private boolean moveTowardsClosestSpaceModern(CultPlayer player, double xPosition, double zPosition) {
+    private Direction closestSpace(CultPlayer player, double xPosition, double zPosition) {
         int blockX = (int) Math.floor(xPosition);
         int blockZ = (int) Math.floor(zPosition);
 
         if (!this.suffocatesAt(player, blockX, blockZ)) {
-            return false;
+            return null;
         }
         double relativeXMovement = xPosition - blockX;
         double relativeZMovement = zPosition - blockZ;
@@ -593,7 +607,7 @@ public class WorldStageBuilder {
             lowestValue = d6;
             direction = direction2;
         }
-        return direction != null;
+        return direction;
     }
 
     private boolean calculateStatusForFluid(SimpleCollisionBox box, double fluidTop, BlockPos fluidPos) {

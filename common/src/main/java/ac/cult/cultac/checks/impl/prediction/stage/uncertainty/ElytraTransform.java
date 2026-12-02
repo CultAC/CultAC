@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
@@ -80,18 +81,14 @@ public class ElytraTransform implements UncertaintyHandler {
             allowed = new SimpleCollisionBox(minStart, maxStart);
         }
 
+        WorldData world = context.getWorldData();
+        boolean pushed = world.isMightBeInBlock();
         for (int loopFastmath = 0; loopFastmath < 2; loopFastmath++) {
-            // LivingEntity#updateFallFlyingMovement reads the gravity from the velocity it starts from.
-            allowed = glide(player, result, context, allowed, minStart);
-            if (minStart.y != maxStart.y) {
-                allowed = glide(player, result, context, allowed, maxStart);
-                if (Math.min(minStart.y, maxStart.y) <= 0 && Math.max(minStart.y, maxStart.y) > 0) {
-                    // LivingEntity#getEffectiveGravity switches at a y of zero; on either side the glide is
-                    // monotonic in y, so each side's ends bound it.
-                    allowed = glide(player, result, context, allowed, new Vec3(minStart.x, 0, minStart.z));
-                    allowed = glide(
-                            player, result, context, allowed, new Vec3(minStart.x, Double.MIN_VALUE, minStart.z));
-                }
+            allowed = glide(player, result, context, allowed, minStart, maxStart);
+            if (pushed) {
+                // LocalPlayer#aiStep sets these axes in LocalPlayer#moveTowardsClosestSpace before LivingEntity#travel.
+                allowed = glide(
+                        player, result, context, allowed, closestSpace(world, minStart), closestSpace(world, maxStart));
             }
             player.trigHandler.toggleShitMath();
         }
@@ -116,6 +113,33 @@ public class ElytraTransform implements UncertaintyHandler {
             this.carried = carried;
             this.boosts = boosts;
         }
+    }
+
+    private SimpleCollisionBox glide(
+            CultPlayer player,
+            PredictionResult result,
+            SimulationContext context,
+            SimpleCollisionBox allowed,
+            Vec3 minStart,
+            Vec3 maxStart) {
+        // LivingEntity#updateFallFlyingMovement reads the gravity from the velocity it starts from.
+        allowed = glide(player, result, context, allowed, minStart);
+        if (minStart.y != maxStart.y) {
+            allowed = glide(player, result, context, allowed, maxStart);
+            if (Math.min(minStart.y, maxStart.y) <= 0 && Math.max(minStart.y, maxStart.y) > 0) {
+                // LivingEntity#getEffectiveGravity switches at a y of zero; on either side the glide is
+                // monotonic in y, so each side's ends bound it.
+                allowed = glide(player, result, context, allowed, new Vec3(minStart.x, 0, minStart.z));
+                allowed = glide(player, result, context, allowed, new Vec3(minStart.x, Double.MIN_VALUE, minStart.z));
+            }
+        }
+        return allowed;
+    }
+
+    private static Vec3 closestSpace(WorldData world, Vec3 velocity) {
+        int stepX = world.getClosestSpaceStepX();
+        int stepZ = world.getClosestSpaceStepZ();
+        return new Vec3(stepX == 0 ? velocity.x : 0.1 * stepX, velocity.y, stepZ == 0 ? velocity.z : 0.1 * stepZ);
     }
 
     private SimpleCollisionBox glide(

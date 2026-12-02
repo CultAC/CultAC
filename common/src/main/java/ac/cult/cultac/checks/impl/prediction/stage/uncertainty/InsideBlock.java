@@ -13,7 +13,13 @@ import ac.cult.cultac.utils.math.VectorUtils;
 public class InsideBlock implements UncertaintyHandler {
     @Override
     public boolean skipsContext(CultPlayer player, SimulationContext context, PredictionResult lastResult) {
-        return !context.getWorldData().isMightBeInBlock();
+        return !mightBePushed(context);
+    }
+
+    /** ElytraTransform glides from the pushed velocity, so a certain fall-flying travel is not pushed here. */
+    private static boolean mightBePushed(SimulationContext context) {
+        return context.getWorldData().isMightBeInBlock()
+                && !(context.usesFallFlyingMovement() && !context.getWorldData().maybeInLiquid());
     }
 
     @Override
@@ -27,10 +33,7 @@ public class InsideBlock implements UncertaintyHandler {
             Vec3 end) {
         // LocalPlayer#aiStep pushes out of blocks before LivingEntity#jumpFromGround adds the sprint jump's boost.
         return apply(
-                start,
-                end,
-                context.getWorldData().isMightBeInBlock(),
-                start.additionOfReason(VelocityTransformer.SPRINT_JUMP_REASON));
+                start, end, mightBePushed(context), start.additionOfReason(VelocityTransformer.SPRINT_JUMP_REASON));
     }
 
     @Override
@@ -45,7 +48,7 @@ public class InsideBlock implements UncertaintyHandler {
             double endX,
             double endY,
             double endZ) {
-        boolean mightBePushed = context.getWorldData().isMightBeInBlock();
+        boolean mightBePushed = mightBePushed(context);
         // No handler with a position form records the sprint jump's reason, so the lineage since carrier holds none.
         Vec3 addedAfterPush = carrier.additionOfReason(VelocityTransformer.SPRINT_JUMP_REASON);
         if (mightBePushed) {
