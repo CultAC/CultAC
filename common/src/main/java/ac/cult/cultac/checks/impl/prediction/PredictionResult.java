@@ -138,6 +138,11 @@ public class PredictionResult {
     @Setter
     Boolean desiredOnGround = null;
 
+    /** Whether the tick is a zero move holding the ground the client stood on at a teleport's destination. */
+    @Getter
+    @Setter
+    boolean groundHeld;
+
     @Setter
     Object profileResult;
 

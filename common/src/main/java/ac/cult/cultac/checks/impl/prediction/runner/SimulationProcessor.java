@@ -127,6 +127,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     boolean lastWorldEyeInWater = false;
     PredCheckRunner flagger = new PredCheckRunner(this.player);
+    private final TeleportGroundHold groundHold = new TeleportGroundHold(this.player);
     DesyncStatus lastOnGround = DesyncStatus.FALSE;
     LastInstance lastFlying = new LastInstance(this.player);
     boolean lastSneaking = false;
@@ -364,7 +365,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         }
                         // LocalPlayer#sendPosition sends StatusOnly whenever onGround changes, so a tick without
                         // one keeps the last sent onGround, judged like that StatusOnly.
-                        if (!result.isExempt() && !result.hasFlag(NoFallPseudo.class)) {
+                        if (!result.isExempt() && !result.hasFlag(NoFallPseudo.class) && !result.isGroundHeld()) {
                             this.lastOnGround = DesyncStatus.fromBoolean(this.player.onGround);
                         }
                         // Player#tick clears a spectator's onGround every tick, and LocalPlayer#sendPosition sends
@@ -422,19 +423,19 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         }
 
                         boolean didFlagNoFall = result.hasFlag(NoFallPseudo.class);
-                        if (didFlagNoFall) {
+                        if (didFlagNoFall || result.isGroundHeld()) {
                             Boolean desiredOnGround = result.getDesiredOnGround();
                             if (desiredOnGround != null) {
                                 this.player.packetStateData.stageDesiredOnGround(desiredOnGround);
                             }
 
-                            if (!result.isExempt()) {
+                            if (didFlagNoFall && !result.isExempt()) {
                                 ((NoFallExecutor) this.player.checkManager.getListener(NoFallExecutor.class))
                                         .flag("nopos,g=" + flying.onGround());
                             }
                         }
 
-                        if (!didFlagNoFall || result.isExempt()) {
+                        if (!didFlagNoFall && !result.isGroundHeld() || result.isExempt()) {
                             this.lastOnGround = DesyncStatus.fromBoolean(flying.onGround());
                             if (!this.lastOnGround.is(flying.onGround()) && this.lastPrediction != null) {
                                 this.lastOnGroundSkip.reset();
@@ -476,7 +477,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     this.player.xRot,
                     this.player.yRot,
                     positionUpdate.getAuthoredMovementFrame());
-            boolean didFlagNoFall = result != null && !result.isExempt() && result.hasFlag(NoFallPseudo.class);
+            boolean didFlagNoFall = result != null
+                    && !result.isExempt()
+                    && (result.hasFlag(NoFallPseudo.class) || result.isGroundHeld());
             if (didFlagNoFall) {
                 Boolean desiredOnGround = result.getDesiredOnGround();
                 if (desiredOnGround != null) {
@@ -498,6 +501,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         PredictionResult result =
                 new PredictionResult(this.player, null, null, null, teleportData, new ArrayList(), new ArrayList());
         result.setTeleport(true);
+        if (!this.player.isBedrockMovement() && !this.player.compensatedEntities.getSelf().inVehicle()) {
+            this.groundHold.teleportAccepted(teleportData);
+        } else {
+            this.groundHold.reset();
+        }
         Vec3 position = teleportData.getLocation();
         this.player.boundingBox =
                 GetBoundingBox.getCollisionBoxForPlayer(this.player, position.x, position.y, position.z);
@@ -1081,6 +1089,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             MovementProfile movementProfile = MovementProfiles.forPlayer(this.player);
             PredictionResult result =
                     this.callPrediction(diff, from, to, false, xRot, yRot, authoredMovementFrame, movementProfile);
+            this.groundHold.apply(result);
             if (result.getSimulationContext() != null
                     && result.getSimulationContext().getVehicle() != null) {
                 this.player.onGround = onGround;
@@ -1539,9 +1548,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         Vec3 movement = end == position ? Vec3.ZERO : end.subtract(position);
         MovementProfile movementProfile = MovementProfiles.forPlayer(this.player);
         PredictionResult result = this.callPrediction(movement, position, end, true, xRot, yRot, null, movementProfile);
+        this.groundHold.apply(result);
         this.handlePossibleRealities(result);
         this.player.compensatedEntities.vehicles.consumeVehicleSwitchPredictionOffset(result);
-        if (result.getFlags().isEmpty() && !result.isExempt()) {
+        if (result.getFlags().isEmpty() && !result.isExempt() && !result.isGroundHeld()) {
             PredictionResult committed = result;
             if (end != position) {
                 // The withheld position lies anywhere within the threshold; the client is where it travelled.
@@ -1598,7 +1608,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     private boolean isAcceptedNoPositionTick(PredictionResult result) {
-        return result.getFlags().isEmpty() || result.isExempt();
+        return result.getFlags().isEmpty() && !result.isGroundHeld() || result.isExempt();
     }
 
     private PredictionResult callPrediction(
@@ -1711,6 +1721,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     public void handleRespawn() {
+        this.groundHold.reset();
         this.lastOnGround = DesyncStatus.FALSE;
         this.lastFlying.setRaw(20);
         this.lastSneaking = false;
