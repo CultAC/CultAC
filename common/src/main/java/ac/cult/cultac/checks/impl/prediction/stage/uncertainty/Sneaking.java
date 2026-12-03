@@ -44,9 +44,7 @@ public class Sneaking implements UncertaintyHandler {
         if (replaced != null && replaced.isKnockback() && !thisEdge.isOnEdge()) return start;
 
         if ((lastOnEdge != null && lastOnEdge.isOnEdge()) || thisEdge.isOnEdge()) {
-            // A start carried from SneakEdgeBackoff is the client's deltaMovement; skipped ticks may have hidden more.
-            boolean carried = lastResult != null && lastResult.isSneakEdgeCarried() && !start.isTickSkip();
-            if (carried) {
+            if (carried(lastResult, start)) {
                 double[] shift = SneakEdgeBackoff.backOffShift(player, context, result.getInitialStartingVel(), start);
                 if (shift != null) {
                     return start.withXYZOrSelf(
@@ -87,6 +85,23 @@ public class Sneaking implements UncertaintyHandler {
         }
 
         return start;
+    }
+
+    /** Whether this handler takes {@code start} as the deltaMovement SneakEdgeBackoff carried. */
+    static boolean startsCarried(PredictionResult result, PredictionResult lastResult, PredVector start) {
+        StuckEdgeData lastOnEdge = lastResult == null
+                ? null
+                : lastResult.getSimulationContext().getWorldData().getSneak();
+        StuckEdgeData thisEdge = result.getSimulationContext().getWorldData().getSneak();
+        if ((lastOnEdge == null || !lastOnEdge.isOnEdge()) && !thisEdge.isOnEdge()) return false;
+        PredVector replaced = result.getInitialStartingVel();
+        if (replaced != null && replaced.isKnockback() && !thisEdge.isOnEdge()) return false;
+        return carried(lastResult, start);
+    }
+
+    /** A start carried from SneakEdgeBackoff is the client's deltaMovement; skipped ticks may have hidden more. */
+    private static boolean carried(PredictionResult lastResult, PredVector start) {
+        return lastResult != null && lastResult.isSneakEdgeCarried() && !start.isTickSkip();
     }
 
     /** The start widened by the velocity Player#maybeBackOffFromEdge may have hidden in deltaMovement. */

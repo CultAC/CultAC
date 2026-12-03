@@ -29,7 +29,7 @@ public class PointThree implements UncertaintyHandler {
             PredictionResult lastResult,
             PredVector start,
             Vec3 end) {
-        double offsetHorizontal = getOffsetHorizontal(player, start, context, lastResult);
+        double offsetHorizontal = carriedOffsetHorizontal(player, result, context, lastResult, start);
         start = UncertaintyHelper.handleCircular(start, end, offsetHorizontal);
 
         if (start.isTickSkip() && player.compensatedEntities.getLevitationAmplifier() != null) {
@@ -106,7 +106,7 @@ public class PointThree implements UncertaintyHandler {
             double endX,
             double endY,
             double endZ) {
-        double offsetHorizontal = getOffsetHorizontal(player, carrier, context, lastResult);
+        double offsetHorizontal = carriedOffsetHorizontal(player, result, context, lastResult, carrier);
         UncertaintyHelper.circularInto(xyz, endX, endZ, offsetHorizontal);
 
         if (carrier.isTickSkip() && player.compensatedEntities.getLevitationAmplifier() != null) {
@@ -194,6 +194,22 @@ public class PointThree implements UncertaintyHandler {
                 || isBounce
                 || player.checkManager.getKnockbackHandler().isCanTickSkip()
                 || player.checkManager.getExplosionHandler().isCanTickSkip();
+    }
+
+    /**
+     * {@link #getOffsetHorizontal}, or 0 for a start {@link Sneaking} takes as a carried deltaMovement: SneakEdgeBackoff
+     * carries only a deltaMovement whose backed-off, collided move lands on the accepted position, so a skipped tick
+     * hides nothing in it.
+     */
+    private double carriedOffsetHorizontal(
+            CultPlayer player,
+            PredictionResult result,
+            SimulationContext context,
+            PredictionResult lastResult,
+            PredVector start) {
+        return Sneaking.startsCarried(result, lastResult, start)
+                ? 0
+                : getOffsetHorizontal(player, start, context, lastResult);
     }
 
     public double getOffsetHorizontal(
