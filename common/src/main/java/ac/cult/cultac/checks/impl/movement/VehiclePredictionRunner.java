@@ -5,6 +5,7 @@ import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
+import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.checks.impl.vehicle.VehicleC;
 import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
@@ -15,6 +16,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.update.VehiclePositionUpdate;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.CollideAxisData;
+import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.data.SprintingState;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
@@ -22,6 +24,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import java.util.List;
 import java.util.Set;
@@ -231,6 +234,9 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             }
         }
         player.checkManager.getSimulationProcessor().setLastOnGround(nextLastOnGround);
+        if (riding != null && nextLastOnGround == DesyncStatus.FALSE) {
+            clearSupport(player, result);
+        }
         if (riding instanceof PacketEntityHorse && vehicleUpdate.isHasOnGround()) {
             player.getSetbackTeleportUtil().setStagedHorseOnGround(nextLastOnGround);
         }
@@ -358,6 +364,19 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                         || root.type == EntityTypeIds.STRIDER
                         || root instanceof PacketEntityHappyGhast
                         || root instanceof PacketEntityNautilus);
+    }
+
+    /**
+     * Entity#setOnGroundWithMovement's checkSupportingBlock empties mainSupportingBlockPos on a move that leaves the
+     * root off the ground, so the next tick starts with no supporting block whichever candidate explained this move.
+     */
+    private static void clearSupport(CultPlayer player, PredictionResult result) {
+        WorldData world = result.getSimulationContext().getWorldData();
+        MainSupportingBlockData support = world.getMainSupportingBlockPos();
+        if (support == null || !support.isOnGround()) return;
+        MainSupportingBlockData none = new MainSupportingBlockData(null, false);
+        world.setMainSupportingBlockPos(none);
+        world.setOnBlock(BlockProperties.getOnPos(player, none, result.getSimulationContext().getEnd()));
     }
 
     /**
