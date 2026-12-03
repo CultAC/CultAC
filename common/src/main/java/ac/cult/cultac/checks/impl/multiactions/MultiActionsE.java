@@ -45,8 +45,12 @@ public class MultiActionsE extends Check implements CheckListener {
         dropping = false;
         boolean usedBeforeSwing = packet.hand() == useSwingHand;
         useSwingHand = null;
+        boolean bundleDropSwing = !droppedBeforeSwing
+                && !usedBeforeSwing
+                && packet.hand() == Hand.MAIN_HAND
+                && player.bundleDrops.takeDropSwing(player);
 
-        if (!droppedBeforeSwing && !usedBeforeSwing && isActivelyUsingItem()) {
+        if (!droppedBeforeSwing && !usedBeforeSwing && !bundleDropSwing && isActivelyUsingItem()) {
             if (flag() && shouldModifyPackets()) {
                 event.setCancelled(true);
                 player.onPacketCancel();

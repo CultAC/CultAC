@@ -50,6 +50,7 @@ import ac.cult.cultac.utils.blockplace.LookPlaceRecheck;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.BoatData;
 import ac.cult.cultac.utils.data.ClientAttackStrength;
+import ac.cult.cultac.utils.data.ClientBundleDrops;
 import ac.cult.cultac.utils.data.ClientCombatAttributes;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.ClientSprintState;
@@ -326,6 +327,7 @@ public class CultPlayer implements GrimUser {
     public int food = 20;
     public float flySpeed;
     public final ClientItemUseState clientItemUse = new ClientItemUseState();
+    public final ClientBundleDrops bundleDrops = new ClientBundleDrops();
     public final ItemUseBurst itemUseBurst;
     public @NotNull BoatData boatData = new BoatData();
     // You cannot initialize everything here for some reason

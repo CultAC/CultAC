@@ -449,6 +449,16 @@ public final class ClientItemUseState {
         return new ActiveUse(first.hand(), itemKey);
     }
 
+    /** Whether every use candidate is a use of {@code itemKey} in {@code hand}; false without a candidate. */
+    public boolean everyCandidateUses(Hand hand, String itemKey) {
+        if (candidates.isEmpty()) return false;
+        for (int i = 0; i < candidates.size(); i++) {
+            Use use = candidates.get(i);
+            if (use.hand() != hand || !use.stack().itemKey().equals(itemKey)) return false;
+        }
+        return true;
+    }
+
     public boolean hasObligation() {
         return obligation != null;
     }
