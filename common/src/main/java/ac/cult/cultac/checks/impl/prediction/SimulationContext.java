@@ -332,7 +332,12 @@ public class SimulationContext implements DebugText.Recordable {
         if (getVehicle() != null) {
             return GetBoundingBox.getBoundingBoxFromPosAndSize(out, end.x, end.y, end.z, getMaxWidth(), getMaxHeight());
         }
-        return GetBoundingBox.getBoundingBoxFromPosAndSize(out, end.x, end.y, end.z, getMaxWidth(), getMaxHeight())
+        return getToMaximumExtent(out, scale);
+    }
+
+    /** {@link #getToMaximumExtent(SimpleCollisionBox)} of a player outside a vehicle at {@code scale}. */
+    public SimpleCollisionBox getToMaximumExtent(SimpleCollisionBox out, float scale) {
+        return GetBoundingBox.getBoundingBoxFromPosAndSize(out, end.x, end.y, end.z, 0.6f * scale, 1.8f * scale)
                 .expand(getMovementThreshold());
     }
 

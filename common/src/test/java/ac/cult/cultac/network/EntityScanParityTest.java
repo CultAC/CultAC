@@ -129,7 +129,11 @@ class EntityScanParityTest {
                 SimpleCollisionBox.class);
         pusherBox.setAccessible(true);
         Method sweepBox = WorldStageBuilder.class.getDeclaredMethod(
-                "playerSweep", SimulationContext.class, SimpleCollisionBox.class, SimpleCollisionBox.class);
+                "playerSweep",
+                SimulationContext.class,
+                float.class,
+                SimpleCollisionBox.class,
+                SimpleCollisionBox.class);
         sweepBox.setAccessible(true);
         Method contactBox = WorldStageBuilder.class.getDeclaredMethod(
                 "pusherContactBox", SimpleCollisionBox.class, SimpleCollisionBox.class);
@@ -156,7 +160,8 @@ class EntityScanParityTest {
 
             SimulationContext context = prediction.getSimulationContext();
             SimpleCollisionBox sweep = (SimpleCollisionBox)
-                    sweepBox.invoke(null, context, new SimpleCollisionBox(), new SimpleCollisionBox());
+                    sweepBox.invoke(
+                            null, context, context.getScale(), new SimpleCollisionBox(), new SimpleCollisionBox());
             SimpleCollisionBox playerBox =
                     (SimpleCollisionBox) contactBox.invoke(null, sweep, new SimpleCollisionBox());
             long playerTickOrder = entities.getSelf().getClientTickOrder();
