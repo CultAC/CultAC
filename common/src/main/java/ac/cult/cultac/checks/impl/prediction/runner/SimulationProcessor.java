@@ -158,6 +158,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private int dismountStuckSpeeds = RideTickStuckContact.ANY;
     /** Whether the last prediction was a Java LocalPlayer that a login or respawn has since replaced. */
     private boolean lastPredictionOfReplacedPlayer;
+    /** Whether the last unpredicted tick under another camera since the last prediction left no stuck multiplier. */
+    private boolean cameraTickClearedStuckSpeed;
 
     private final RideTickStuckContact rideTickStuckContact = new RideTickStuckContact();
     private final PassengerRideTick passengerRideTick = new PassengerRideTick();
@@ -1242,6 +1244,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.supportAfterCorrection = null;
             this.carriedPush = CarriedPush.IDENTITY;
             this.rideTicksSinceLastPrediction = false;
+            this.cameraTickClearedStuckSpeed = false;
             this.lastPredictionOfReplacedPlayer = false;
             this.pushesWhileLoadingLevel = null;
             this.ticksWhileLoadingLevel = 0;
@@ -1597,6 +1600,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.player.checkManager.getListener(JavaAutoJump.class).onExemptNoPositionTick(result);
             // An exempt tick completes no prediction, yet the client's tick still passes.
             this.player.lastInstanceManager.tick();
+            if (!this.player.cameraEntity.isSelf()) this.consumeStuckSpeedUnpredicted();
             if (this.player.isFlying) this.lastFlying.reset();
         }
         if (flyingThroughTravel) {
@@ -2712,8 +2716,39 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return contexts;
     }
 
+    /**
+     * A client tick under another camera the engine left unpredicted: unless Player#tick made it noPhysics, its
+     * Entity#move applied and cleared the stuck multiplier, and Player#makeStuckInBlock set one again unless the tick
+     * flew.
+     */
+    private void consumeStuckSpeedUnpredicted() {
+        if (this.isClientSpectator()) return;
+        this.cameraTickClearedStuckSpeed = this.player.isFlying;
+        if (!(this.profileCarry instanceof JavaPredictionCarry carry)) return;
+        this.profileCarry = this.player.isFlying
+                ? carry.withoutStuckSpeed()
+                : carry.withOrWithoutStuckSpeed(this.lastRequiredStuckSpeed());
+    }
+
+    private Vec3 lastRequiredStuckSpeed() {
+        if (this.lastPrediction == null || this.lastPrediction.getSimulationContext() == null) return null;
+        var stuck = this.lastPrediction.getSimulationContext().getWorldData().getStuckSpeed();
+        return stuck == null ? null : stuck.getStuckSpeedMultiplier();
+    }
+
+    /**
+     * Player#isSpectator on the client, which Player#tick copies into noPhysics: AbstractClientPlayer#gameMode reads the
+     * local player's own PlayerInfo, not the game mode a game_event sets.
+     */
+    private boolean isClientSpectator() {
+        var info = this.player.compensatedEntities.clientPlayerModes.get(this.player.playerUUID);
+        return info != null && info.mode() == GameMode.SPECTATOR;
+    }
+
     private boolean shouldCarryLastRequiredStuckSpeed(PredictionResult lastPrediction) {
-        if (this.rideTicksSinceLastPrediction || this.lastPredictionOfReplacedPlayer) {
+        if (this.rideTicksSinceLastPrediction
+                || this.lastPredictionOfReplacedPlayer
+                || this.cameraTickClearedStuckSpeed) {
             return false;
         } else if (lastPrediction != null && lastPrediction.getSimulationContext() != null) {
             PacketEntity lastVehicle = lastPrediction.getSimulationContext().getVehicle();

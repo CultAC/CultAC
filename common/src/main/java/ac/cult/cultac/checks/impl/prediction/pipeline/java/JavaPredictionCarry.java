@@ -3,7 +3,9 @@ package ac.cult.cultac.checks.impl.prediction.pipeline.java;
 import ac.cult.cultac.checks.impl.prediction.PredictionCarry;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /** Complete states attached to the runner's existing next-tick velocity candidates. */
 public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<State> states)
@@ -15,6 +17,51 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
     public JavaPredictionCarry {
         requireDistance(fallDistance);
         states = List.copyOf(states);
+    }
+
+    /**
+     * Entity#move applied and cleared every state's stuckSpeedMultiplier, and Player#makeStuckInBlock set none again: the
+     * tick flew.
+     */
+    public JavaPredictionCarry withoutStuckSpeed() {
+        boolean stuck = false;
+        for (var state : states) stuck |= state.stuckSpeed() != null;
+        return stuck ? afterUnseenMove(false, null) : this;
+    }
+
+    /**
+     * Entity#move applied and cleared every state's stuckSpeedMultiplier, and the tick's inside-block pass either set
+     * none again or the one the state carried, {@code last} where it carried none.
+     */
+    public JavaPredictionCarry withOrWithoutStuckSpeed(Vec3 last) {
+        for (var state : states) {
+            Vec3 again = state.stuckSpeed() != null ? state.stuckSpeed() : last;
+            if (!holdsStuckSpeed(state, null) || again != null && !holdsStuckSpeed(state, again))
+                return afterUnseenMove(true, last);
+        }
+        return this;
+    }
+
+    private boolean holdsStuckSpeed(State like, Vec3 stuckSpeed) {
+        for (var state : states)
+            if (Objects.equals(state.stuckSpeed(), stuckSpeed)
+                    && Objects.equals(state.velocity(), like.velocity())
+                    && Double.compare(state.fallDistance(), like.fallDistance()) == 0) return true;
+        return false;
+    }
+
+    private JavaPredictionCarry afterUnseenMove(boolean setAgain, Vec3 last) {
+        var next = new ArrayList<State>(setAgain ? states.size() * 2 : states.size());
+        for (var state : states) {
+            Vec3 again = setAgain ? state.stuckSpeed() != null ? state.stuckSpeed() : last : null;
+            if (again != null) addOnce(next, new State(state.velocity(), state.fallDistance(), again));
+            addOnce(next, new State(state.velocity(), state.fallDistance(), null));
+        }
+        return new JavaPredictionCarry(actor, fallDistance, next);
+    }
+
+    private static void addOnce(List<State> states, State state) {
+        if (!states.contains(state)) states.add(state);
     }
 
     public record State(Vec3 velocity, double fallDistance, Vec3 stuckSpeed) {
