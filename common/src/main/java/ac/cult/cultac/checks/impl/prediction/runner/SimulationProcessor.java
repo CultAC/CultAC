@@ -78,6 +78,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.lists.EvictingQueue;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.CultMath;
@@ -1389,6 +1390,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** A passenger packet changes the simulated actor, but does not consume the player's on-foot motion. */
     public void beginRide() {
         this.startingVelsBeforeRide = new HashSet<>(this.validPlayerStartingVels);
+        // Entity#startRiding sets the standing pose before the first passenger tick.
+        this.player.refreshPlayerPose(Pose.STANDING);
     }
 
     /** Records whether this client tick ran the local player's Entity#rideTick. */

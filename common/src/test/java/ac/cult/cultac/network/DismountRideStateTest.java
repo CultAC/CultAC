@@ -293,7 +293,7 @@ class DismountRideStateTest {
         }
     }
 
-    /** Player#updatePlayerPose stands a passenger up only after its first ride tick's inside-block pass. */
+    /** Entity#startRiding immediately installs STANDING, and the following ride ticks keep that box. */
     @ParameterizedTest
     @MethodSource("endings")
     void releasingCrouchOnTheSeatReachesTheCobwebAboveTheCrouchingBox(ClientVersion version, boolean removeSeat)
@@ -310,7 +310,8 @@ class DismountRideStateTest {
             f.rideTick();
             Vec3 seat = rideTickSeat(f);
             BlockPos top = seatTop(seat);
-            assertTrue(playerBox(f, seat).maxY < top.getY(), "the crouching box reaches the cobweb");
+            assertEquals(1.8F, f.player.pose.height);
+            assertTrue(playerBox(f, seat).maxY > top.getY(), "the standing box reaches the cobweb");
             web(f, top);
             f.rideTick();
             dismount(f, removeSeat);
