@@ -28,6 +28,7 @@ import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
+import it.unimi.dsi.fastutil.HashCommon;
 import it.unimi.dsi.fastutil.ints.Int2ObjectFunction;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.*;
@@ -187,7 +188,7 @@ public class CompensatedEntities {
 
     // Builds only the views with a nonzero count; the getters return List.of() for the others.
     private void refreshTypeViews() {
-        if (typeViewsAt == entityMap.mutations) return;
+        if (typeViewsAt == entityMap.viewMutations) return;
         ArrayList<PacketEntity> pushOrCollide = presized(EntityMap.PUSH_OR_COLLIDE);
         ArrayList<PacketEntity> boatList = presized(EntityMap.BOATS);
         int camelCount = entityMap.viewCount(EntityMap.CAMELS);
@@ -214,7 +215,7 @@ public class CompensatedEntities {
         camels = camelList == null ? List.of() : camelList;
         poseCollisionCandidates = pose == null ? List.of() : pose;
         unknownCollisionCandidates = unknown == null ? List.of() : unknown;
-        typeViewsAt = entityMap.mutations;
+        typeViewsAt = entityMap.viewMutations;
     }
 
     @Nullable
@@ -1542,8 +1543,10 @@ public class CompensatedEntities {
 
     /**
      * The tracked entities by id; {@code mutations} advances on every put and clear, and on every remove of a present
-     * key: removing an absent key leaves the arrays untouched. Put, remove and clear also keep the number of values
-     * each type view accepts; they are the supported mutators, and the other map mutators throw.
+     * key: removing an absent key leaves the arrays untouched. {@code viewMutations} advances on every clear and on
+     * every put or remove that changes a type view's members or the relative iteration order of any of them. Put,
+     * remove and clear also keep the number of values each type view accepts; they are the supported mutators, and
+     * the other map mutators throw.
      */
     public static final class EntityMap extends Int2ObjectOpenHashMap<PacketEntity> {
         static final int PUSH_OR_COLLIDE = 0;
@@ -1554,6 +1557,7 @@ public class CompensatedEntities {
         static final int COLLISION_OR_PLAYER = 5;
 
         private int mutations;
+        private int viewMutations;
         private final int[] viewCounts = new int[6];
 
         public EntityMap() {
@@ -1578,35 +1582,54 @@ public class CompensatedEntities {
             return viewCounts[view];
         }
 
-        private void count(@Nullable PacketEntity entity, int delta) {
-            if (entity == null) return;
+        /** {@code entity}'s view mask, after adding {@code delta} to the count of each view in it. */
+        private int count(@Nullable PacketEntity entity, int delta) {
+            if (entity == null) return 0;
             int mask = viewMask(entity);
-            for (int view = 0; mask != 0; view++, mask >>>= 1) if ((mask & 1) != 0) viewCounts[view] += delta;
+            for (int view = 0, left = mask; left != 0; view++, left >>>= 1)
+                if ((left & 1) != 0) viewCounts[view] += delta;
+            return mask;
         }
 
         @Override
         public PacketEntity put(int key, PacketEntity value) {
             mutations++;
+            int tableSize = n;
             PacketEntity replaced = super.put(key, value);
-            count(replaced, -1);
-            count(value, 1);
+            // An insert without a rehash takes an empty slot and moves no other entry.
+            if ((count(replaced, -1) | count(value, 1)) != 0 || n != tableSize) viewMutations++;
             return replaced;
         }
 
         @Override
         public PacketEntity remove(int key) {
             int before = size();
+            int tableSize = n;
             PacketEntity removed = super.remove(key);
             if (size() != before) {
                 mutations++;
-                count(removed, -1);
+                if (count(removed, -1) != 0 || n != tableSize || viewMemberMayHaveShifted(key)) viewMutations++;
             }
             return removed;
+        }
+
+        /**
+         * Whether a view member sits in the run of occupied slots from {@code removedKey}'s home slot: a removal
+         * without a rehash shifts back only entries of that run, so only they can change iteration order.
+         */
+        private boolean viewMemberMayHaveShifted(int removedKey) {
+            if (removedKey == 0) return false;
+            // The value array is an Object[] at run time: reading it as PacketEntity[] throws.
+            Object[] values = value;
+            for (int pos = HashCommon.mix(removedKey) & mask; key[pos] != 0; pos = (pos + 1) & mask)
+                if (values[pos] instanceof PacketEntity entity && viewMask(entity) != 0) return true;
+            return false;
         }
 
         @Override
         public void clear() {
             mutations++;
+            viewMutations++;
             super.clear();
             Arrays.fill(viewCounts, 0);
         }
