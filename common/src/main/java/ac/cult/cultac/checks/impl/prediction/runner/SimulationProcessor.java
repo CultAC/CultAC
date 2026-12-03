@@ -1638,6 +1638,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             float yRot,
             AuthoredMovementFrame authoredMovementFrame,
             MovementProfile movementProfile) {
+        this.lastOnGround = this.groundHold.startGround(this.lastOnGround);
         PredictionResult result = this.getPredictionResult(
                 this.player,
                 this.validPlayerStartingVels,
