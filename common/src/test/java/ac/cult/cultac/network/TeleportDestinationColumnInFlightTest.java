@@ -42,6 +42,9 @@ class TeleportDestinationColumnInFlightTest {
     private static final Vec3 FAR = new Vec3(8 * 16 + 0.5, FLOOR_Y, 8 * 16 + 0.5);
     /** A destination above the fixture's loaded floor. */
     private static final Vec3 ABOVE_FLOOR = new Vec3(2.5, FLOOR_Y + 3, 2.5);
+    private static final ServerboundPlayerInput JUMP =
+            new ServerboundPlayerInput(false, false, false, false, true, false, false);
+    private static final double JUMP_POWER = 0.42F;
 
     @Test
     void holdingStillOnGroundWhileTheColumnIsInFlightRaisesNoFlag() throws Exception {
@@ -86,6 +89,46 @@ class TeleportDestinationColumnInFlightTest {
                 assertTrue(move.event().getPacket().onGround(), "tick " + tick + ": the floor's ground was rewritten");
             }
             assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "a setback was sent");
+        }
+    }
+
+    /** LivingEntity#jumpFromGround from the floor the client stood on through the hold, once its column arrives. */
+    @Test
+    void jumpingOnceTheColumnArrivesWithItsFloorRaisesNoFlag() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            assertHeld(f, move(f, FAR, true), "held");
+            applyColumn(f, FAR, true);
+            f.input(JUMP);
+            PredictionResult jump = move(f, FAR.add(0, JUMP_POWER, 0), false).result();
+            assertTrue(JavaTickFixture.exact(jump), describe(jump));
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "a setback was sent");
+        }
+    }
+
+    @Test
+    void jumpingOnceTheColumnArrivesOverAirFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            assertHeld(f, move(f, FAR, true), "held");
+            applyColumn(f, FAR, false);
+            f.input(JUMP);
+            PredictionResult jump = move(f, FAR.add(0, JUMP_POWER, 0), false).result();
+            assertRejected(jump, "VerticalOffset");
+        }
+    }
+
+    /** A correction's bundle sets the client's onGround, so the tick after it starts from that ground. */
+    @Test
+    void jumpingAfterACorrectionOffTheGroundOntoAFloorFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            assertHeld(f, move(f, FAR, true), "held");
+            f.player.getSetbackTeleportUtil()
+                    .javaTeleports()
+                    .addSentCorrection(
+                            ORIGIN, Vec3.ZERO, f.player.sendTrailingTransaction(), new RelativeFlag(0), 1000, false);
+            acceptPending(f);
+            f.input(JUMP);
+            PredictionResult jump = move(f, ORIGIN.add(0, JUMP_POWER, 0), false).result();
+            assertRejected(jump, "VerticalOffset");
         }
     }
 

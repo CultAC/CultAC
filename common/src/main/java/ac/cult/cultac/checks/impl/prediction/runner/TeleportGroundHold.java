@@ -1,5 +1,6 @@
 package ac.cult.cultac.checks.impl.prediction.runner;
 
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VerticalOffset;
@@ -9,6 +10,7 @@ import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 
 /**
@@ -36,12 +38,15 @@ import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
  */
 public final class TeleportGroundHold {
     public static final int MAX_TICKS = 5;
+    /** LivingEntity#travel's vertical move for a client standing on a floor: one tick of gravity and drag from rest. */
+    private static final double STANDING_FALL = -0.08D * 0.98F;
 
     private final CultPlayer player;
     private int ticksLeft;
     private int worldTicksLeft;
     private boolean acceptTick;
     private boolean groundFromBefore;
+    private boolean heldInFlight;
 
     TeleportGroundHold(CultPlayer player) {
         this.player = player;
@@ -52,6 +57,7 @@ public final class TeleportGroundHold {
         this.worldTicksLeft = MAX_TICKS;
         this.acceptTick = true;
         this.groundFromBefore = teleport.getSentOnGround() == null;
+        this.heldInFlight = false;
     }
 
     void reset() {
@@ -62,6 +68,30 @@ public final class TeleportGroundHold {
     private void endHold() {
         this.ticksLeft = 0;
         this.acceptTick = false;
+        this.heldInFlight = false;
+    }
+
+    /**
+     * The onGround the next tick starts from. After a tick held while a column was in flight, once every column under
+     * the box is in the world, it is the vertical collision below the client's box that Entity#move gave the client
+     * standing there: true where the arrived columns hold the floor it stood on, {@code lastOnGround} otherwise.
+     */
+    DesyncStatus startGround(DesyncStatus lastOnGround) {
+        if (!this.heldInFlight || !this.columnsUnderBoxProven()) return lastOnGround;
+        this.heldInFlight = false;
+        Vec3 standing = Collisions.collide(this.player, 0.0D, STANDING_FALL, 0.0D, false);
+        return standing.y == 0.0D ? DesyncStatus.TRUE : lastOnGround;
+    }
+
+    private boolean columnsUnderBoxProven() {
+        CompensatedWorld world = this.player.compensatedWorld;
+        SimpleCollisionBox box = this.boxAt(new Vec3(this.player.x, this.player.y, this.player.z));
+        for (int chunkX = minChunk(box.minX); chunkX <= maxChunk(box.maxX); chunkX++) {
+            for (int chunkZ = minChunk(box.minZ); chunkZ <= maxChunk(box.maxZ); chunkZ++) {
+                if (!proven(world.getChunk(chunkX, chunkZ))) return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -86,6 +116,7 @@ public final class TeleportGroundHold {
      * asks for onGround=false to reach the server and marks it held.
      */
     boolean apply(PredictionResult result) {
+        this.heldInFlight = false;
         if (this.worldTicksLeft > 0) this.worldTicksLeft--;
         if (this.ticksLeft <= 0) return false;
         boolean earlierGround = this.acceptTick && this.groundFromBefore;
@@ -105,6 +136,7 @@ public final class TeleportGroundHold {
         if (columnInFlight) result.removeFlags(VerticalOffset.class);
         result.setDesiredOnGround(false);
         result.setGroundHeld(true);
+        this.heldInFlight = columnInFlight;
         return true;
     }
 
