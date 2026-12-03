@@ -7,7 +7,9 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.checks.ReportedKeyInput;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.events.packets.PacketWorldBorder;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.collisions.datatypes.CollisionBoxPool;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.collisions.datatypes.VoxelShapeCollisionBox;
@@ -15,6 +17,7 @@ import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.ShulkerBoxShoveResult;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.CompensatedBlockEntities;
 import ac.cult.cultac.utils.math.CultMath;
@@ -39,6 +42,9 @@ public class CollisionModifier implements UncertaintyHandler {
         {Collisions.Axis.X, Collisions.Axis.Z, Collisions.Axis.Y},
         {Collisions.Axis.Z, Collisions.Axis.X, Collisions.Axis.Y}
     };
+    // The player pose boxes by height (Entity#getDimensions): swimming, gliding and spinning share the lowest.
+    private static final Pose[] CEILING_POSES = {Pose.SWIMMING, Pose.CROUCHING, Pose.STANDING};
+    private static final int ALL_CEILING_POSES = (1 << CEILING_POSES.length) - 1;
     private static final ProbeDimensions DEFAULT_PROBE_DIMENSIONS =
             new ProbeDimensions(0.6F, 0.6F, 1.8F, SimpleCollisionBox.AxisEpsilon.JAVA);
 
@@ -52,6 +58,11 @@ public class CollisionModifier implements UncertaintyHandler {
     private final SimpleCollisionBox probeEntityRegion = new SimpleCollisionBox();
     private final SimpleCollisionBox probeGrabBox = new SimpleCollisionBox();
     private final SimpleCollisionBox probeStartBox = new SimpleCollisionBox();
+    private final SimpleCollisionBox probePoseBox = new SimpleCollisionBox();
+    private final SimpleCollisionBox probePoseRegion = new SimpleCollisionBox();
+    // The pose boxes, by bit in CEILING_POSES, whose ceiling faces the running probe records.
+    private int probeCeilingPoses;
+    private float probeCeilingScale;
     private final AxisResult positiveResult = new AxisResult(0, false);
     private final AxisResult negativeResult = new AxisResult(0, false);
     // An axis step's tests and move depend only on its axis, position and movements within one probe.
@@ -408,10 +419,15 @@ public class CollisionModifier implements UncertaintyHandler {
                 && start.y > 0
                 && start.y > collide.getYPos().getResult()
                 // Mirrored: a ceiling up to 1e-7 below the head can clip a rise slightly downward.
-                && end.y >= Math.min(0.0D, collide.getYPos().getResult())
-                && end.y < start.y) {
-            double clamped = CultMath.clamp(end.y, start.y, collide.getYPos().getResult());
-            start = start.withY(clamped, "collide +y");
+                && end.y >= Math.min(0.0D, collide.getYPos().getResult())) {
+            if (collide.hasCeilingFaces()) {
+                // Entity#collide moves along Y first: a rise ends at the ceiling face of the client's pose box.
+                double clipped = collide.closestCeilingEnd(start.y, end.y);
+                if (clipped != start.y) start = start.withY(clipped, "collide +y");
+            } else if (end.y < start.y) {
+                double clamped = CultMath.clamp(end.y, start.y, collide.getYPos().getResult());
+                start = start.withY(clamped, "collide +y");
+            }
         }
         return start;
     }
@@ -702,6 +718,11 @@ public class CollisionModifier implements UncertaintyHandler {
             double horizontalInputReach,
             CollisionBoxPool pool,
             boolean reuse) {
+        double rise = getAttemptedAxisMovement(
+                Collisions.Axis.Y, target.y, attemptedMovementExtents, context.getLastStuckSpeed(), true);
+        probeCeilingPoses = rise > axisEpsilon(dimensions.epsilon(), Collisions.Axis.Y)
+                ? ceilingPoses(player, context, dimensions, playerPos)
+                : 0;
         // Start with player bounding box
         SimpleCollisionBox grabBoxesBB = context.getFromMaximumExtent(probeGrabBox);
 
@@ -890,6 +911,8 @@ public class CollisionModifier implements UncertaintyHandler {
         // Entity#collide moves along Y, then along X and Z in Direction#axisStepOrder of the move before collision.
         int stepOrder = Math.abs(beforeCollision.x) < Math.abs(beforeCollision.z) ? 1 : 0;
         resolvedSteps.clear();
+        long faceX = 0L, faceY = 0L, faceZ = 0L, faceReach = 0L;
+        boolean facesRecorded = false;
 
         // Brute force the current-client axis order possibilities exposed by the server-observable movement envelope.
         for (int orderIndex = 0; orderIndex < PROBE_ORDERS.length; orderIndex++) {
@@ -976,6 +999,22 @@ public class CollisionModifier implements UncertaintyHandler {
                             neg,
                             movement,
                             moved);
+                }
+
+                if (axis == Collisions.Axis.Y && pos != null && probeCeilingPoses != 0 && !vehicle) {
+                    long x = Double.doubleToRawLongBits(iterX);
+                    long y = Double.doubleToRawLongBits(iterY);
+                    long z = Double.doubleToRawLongBits(iterZ);
+                    long reach = Double.doubleToRawLongBits(positiveMovement);
+                    if (!facesRecorded || x != faceX || y != faceY || z != faceZ || reach != faceReach) {
+                        recordCeilingFaces(
+                                result, collisions, iterX, iterY, iterZ, positiveMovement, multiplier, dimensions);
+                        facesRecorded = true;
+                        faceX = x;
+                        faceY = y;
+                        faceZ = z;
+                        faceReach = reach;
+                    }
                 }
 
                 if (movement != 0) {
@@ -1218,6 +1257,126 @@ public class CollisionModifier implements UncertaintyHandler {
                 return vec.z;
         }
         throw new IllegalStateException("Unknown axis " + axis);
+    }
+
+    /**
+     * Shapes#collide along +Y for each pose box in {@link #probeCeilingPoses} at the position, recorded into
+     * {@code result} as that box's ceiling face, or as none when nothing within {@code positiveMovement} stops it.
+     */
+    private void recordCeilingFaces(
+            CollideAxisData result,
+            List<SimpleCollisionBox> collisions,
+            double x,
+            double y,
+            double z,
+            double positiveMovement,
+            double multiplier,
+            ProbeDimensions dimensions) {
+        double reach = positiveMovement + axisEpsilon(dimensions.epsilon(), Collisions.Axis.Y);
+        float scale = probeCeilingScale;
+        for (int pose = 0; pose < CEILING_POSES.length; pose++) {
+            if ((probeCeilingPoses & 1 << pose) == 0) continue;
+            float height = CEILING_POSES[pose].height * scale;
+            SimpleCollisionBox box =
+                    GetBoundingBox.getBoundingBoxFromPosAndSize(probePoseBox, x, y, z, dimensions.width(), height);
+            double face =
+                    Collisions.collideAxisEachShape(reach, box, collisions, Collisions.Axis.Y, dimensions.epsilon());
+            result.combineCeilingFace(pose, Double.compare(face, reach) != 0 ? face * multiplier : Double.NaN);
+        }
+    }
+
+    /**
+     * The pose boxes, by bit in {@link #CEILING_POSES}, Entity#collide may move this tick for a Java player outside a
+     * vehicle; 0 where the probe records none. Player#updatePlayerPose picks the pose at the end of the tick before
+     * (1.21.11 to 26.3 Player#tick): the desired pose when Player#canPlayerFitWithinBlocksAndEntitiesWhen fits it,
+     * else crouching, else swimming, and keeps the old pose where not even the swimming box fits. The desired pose
+     * reads Entity#isSwimming, LivingEntity#isFallFlying, LivingEntity#isAutoSpinAttack and the shift key.
+     */
+    private int ceilingPoses(
+            CultPlayer player, SimulationContext context, ProbeDimensions dimensions, Vec3 playerPos) {
+        if (context.getVehicle() != null
+                || player.isBedrockMovement()
+                || !dimensions.epsilon().equals(SimpleCollisionBox.AxisEpsilon.JAVA)
+                || player.getClientVersion().isOlderThan(ClientVersion.V_1_14)) {
+            return 0;
+        }
+        float scale = context.getScale();
+        if (!travelsAtScale(player, scale)) return 0;
+        if (dimensions.width() != Pose.STANDING.width * scale
+                || dimensions.initialHeight() != Pose.SWIMMING.height * scale) {
+            return 0;
+        }
+        probeCeilingScale = scale;
+        int carried = 0;
+        for (int pose = 0; pose < CEILING_POSES.length; pose++) {
+            float height = CEILING_POSES[pose].height * scale;
+            if (height >= dimensions.initialHeight() && height <= dimensions.maxHeight()) carried |= 1 << pose;
+        }
+        int modelled = modelledPose(player, context, playerPos, scale);
+        return (carried & modelled) != 0 ? carried & modelled : carried;
+    }
+
+    /**
+     * Whether the client's box this tick is {@code scale} (the scale the last tick end installed). From 1.21.11,
+     * ClientPacketListener#handleUpdateAttributes only sets the attribute and LivingEntity#tick's
+     * refreshDirtyAttributes resizes the box after travel, as the engine does. From 1.20.5 to 1.21.10 it holds where
+     * the acknowledged scale is the scale of this and the last prediction; before 1.20.5 the client box is unscaled.
+     */
+    private static boolean travelsAtScale(CultPlayer player, float scale) {
+        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) return true;
+        if (player.getClientVersion().isOlderThan(ClientVersion.V_1_20_5)) return scale == 1.0F;
+        if (player.getScale() != scale) return false;
+        PredictionResult last = player.checkManager.getSimulationProcessor().getLastPrediction();
+        return last == null || last.getSimulationContext() == null || last.getSimulationContext().getScale() == scale;
+    }
+
+    private int modelledPose(CultPlayer player, SimulationContext context, Vec3 playerPos, float scale) {
+        if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)
+                || player.isInBed
+                || player.gamemode == GameMode.SPECTATOR
+                || player.swimState.swimming()
+                || context.getWorldData() == null
+                || context.getWorldData().isSwimming()
+                || player.isGliding
+                || context.isGliding()
+                || lastPredictionGlided(player)
+                || player.isRiptidePose
+                || player.riptideSpinAttackTicks > 0
+                || player.packetStateData.riptideLevel > 0
+                || player.packetStateData.riptideAlternativeLevel > 0
+                || poseEntityNear(player, playerPos, scale)) {
+            return ALL_CEILING_POSES;
+        }
+        for (int pose = 0; pose < CEILING_POSES.length; pose++) {
+            if (CEILING_POSES[pose] == context.getPose()) return 1 << pose;
+        }
+        return ALL_CEILING_POSES;
+    }
+
+    private static boolean lastPredictionGlided(CultPlayer player) {
+        PredictionResult last = player.checkManager.getSimulationProcessor().getLastPrediction();
+        return last != null && last.getSimulationContext() != null && last.getSimulationContext().isGliding();
+    }
+
+    /** Whether an entity Player#canPlayerFitWithinBlocksAndEntitiesWhen reads may be within a block of the player. */
+    private boolean poseEntityNear(CultPlayer player, Vec3 playerPos, float scale) {
+        List<PacketEntity> candidates = player.compensatedEntities.poseCollisionCandidates();
+        if (candidates.isEmpty()) return false;
+        SimpleCollisionBox region = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                        probePoseRegion,
+                        playerPos.x,
+                        playerPos.y,
+                        playerPos.z,
+                        Pose.STANDING.width * scale,
+                        Pose.STANDING.height * scale)
+                .expand(1.0D);
+        for (int c = 0, size = candidates.size(); c < size; c++) {
+            PacketEntity entity = candidates.get(c);
+            for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
+                if (entity.possibleMovementCollisionBoxCandidate(i, probePoseBox).isIntersected(region)) return true;
+            }
+        }
+        return false;
     }
 
     private AxisResult testInAxisAndDirection(

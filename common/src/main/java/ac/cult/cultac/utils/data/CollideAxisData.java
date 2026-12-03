@@ -3,8 +3,11 @@ package ac.cult.cultac.utils.data;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.debug.DebugText;
 import java.util.List;
+import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 
 @Data
 public class CollideAxisData implements DebugText.Recordable {
@@ -15,6 +18,22 @@ public class CollideAxisData implements DebugText.Recordable {
     List<SimpleCollisionBox> unknown;
     // The farthest floor every probe combined into yNeg stopped at; NaN when one of them stopped at none.
     double floorFace = Double.NaN;
+    // Bit i: the probes recorded the ceiling faces of pose box i: the first probe's, and the nearest and farthest.
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    int ceilingPoses;
+    // Bit i: a probe of pose box i met no ceiling.
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    int ceilingOpen;
+
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    double firstCeiling0, firstCeiling1, firstCeiling2;
+
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    double nearCeiling0, nearCeiling1, nearCeiling2, farCeiling0, farCeiling1, farCeiling2;
 
     public CollideAxisData(
             CollideResult x, CollideResult yPos, CollideResult yNeg, CollideResult z, List<SimpleCollisionBox> unknown) {
@@ -50,6 +69,7 @@ public class CollideAxisData implements DebugText.Recordable {
     }
 
     public void setYPos(CollideResult newYPos) {
+        ceilingPoses = 0;
         yPos = yPos == null ? newYPos : yPos.combine(newYPos);
     }
 
@@ -87,6 +107,98 @@ public class CollideAxisData implements DebugText.Recordable {
     public void combineYNegFace(boolean collided, double result) {
         floorFace = yNeg == null ? face(collided, result) : fartherFace(floorFace, collided, result);
         combineYNeg(collided, result);
+    }
+
+    /**
+     * Records a probe of pose box {@code pose} (0 to 2) that met a ceiling face at {@code face}, or none when NaN. A
+     * probe records the Y-first step at the start position first, then at most two steps after X and Z, so the first,
+     * nearest and farthest faces are every face it records.
+     */
+    public void combineCeilingFace(int pose, double face) {
+        int bit = 1 << pose;
+        boolean first = (ceilingPoses & bit) == 0;
+        ceilingPoses |= bit;
+        if (Double.isNaN(face)) {
+            ceilingOpen |= bit;
+            if (first) {
+                setFirstCeiling(pose, Double.POSITIVE_INFINITY);
+                setCeilingFaces(pose, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY);
+            }
+            return;
+        }
+        if (first) {
+            ceilingOpen &= ~bit;
+            setFirstCeiling(pose, face);
+            setCeilingFaces(pose, face, face);
+        } else {
+            setCeilingFaces(pose, Math.min(nearCeiling(pose), face), Math.max(farCeiling(pose), face));
+        }
+    }
+
+    /** Whether the probes recorded the ceiling faces of every pose box the client may move this tick. */
+    public boolean hasCeilingFaces() {
+        return ceilingPoses != 0;
+    }
+
+    /**
+     * The end of a rise of {@code rise} closest to {@code target} among those Shapes#collide gives the recorded pose
+     * boxes: the rise itself where a box met no ceiling, else the rise stopped at one of the box's faces.
+     */
+    public double closestCeilingEnd(double rise, double target) {
+        double best = Double.NaN;
+        for (int pose = 0; pose < 3; pose++) {
+            int bit = 1 << pose;
+            if ((ceilingPoses & bit) == 0) continue;
+            if ((ceilingOpen & bit) != 0) best = closer(best, rise, target);
+            double first = firstCeiling(pose);
+            if (first != Double.POSITIVE_INFINITY) best = closer(best, Math.min(rise, first), target);
+            double near = nearCeiling(pose);
+            if (near != Double.POSITIVE_INFINITY) best = closer(best, Math.min(rise, near), target);
+            double far = farCeiling(pose);
+            if (far != Double.NEGATIVE_INFINITY) best = closer(best, Math.min(rise, far), target);
+        }
+        return Double.isNaN(best) ? rise : best;
+    }
+
+    private static double closer(double best, double end, double target) {
+        return Double.isNaN(best) || Math.abs(end - target) < Math.abs(best - target) ? end : best;
+    }
+
+    private double firstCeiling(int pose) {
+        return pose == 0 ? firstCeiling0 : pose == 1 ? firstCeiling1 : firstCeiling2;
+    }
+
+    private void setFirstCeiling(int pose, double face) {
+        switch (pose) {
+            case 0 -> firstCeiling0 = face;
+            case 1 -> firstCeiling1 = face;
+            default -> firstCeiling2 = face;
+        }
+    }
+
+    private double nearCeiling(int pose) {
+        return pose == 0 ? nearCeiling0 : pose == 1 ? nearCeiling1 : nearCeiling2;
+    }
+
+    private double farCeiling(int pose) {
+        return pose == 0 ? farCeiling0 : pose == 1 ? farCeiling1 : farCeiling2;
+    }
+
+    private void setCeilingFaces(int pose, double near, double far) {
+        switch (pose) {
+            case 0 -> {
+                nearCeiling0 = near;
+                farCeiling0 = far;
+            }
+            case 1 -> {
+                nearCeiling1 = near;
+                farCeiling1 = far;
+            }
+            default -> {
+                nearCeiling2 = near;
+                farCeiling2 = far;
+            }
+        }
     }
 
     private static double face(boolean collided, double result) {
@@ -187,6 +299,8 @@ public class CollideAxisData implements DebugText.Recordable {
             z = null;
             unknown = List.of();
             floorFace = Double.NaN;
+            ceilingPoses = 0;
+            ceilingOpen = 0;
             return this;
         }
 

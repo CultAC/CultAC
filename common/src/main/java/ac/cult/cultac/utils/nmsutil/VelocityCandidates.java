@@ -353,14 +353,14 @@ public final class VelocityCandidates {
     }
 
     /**
-     * Whether a block or a possible entity box stops the pose box within {@code trace}'s accepted rise. Entity#collide
-     * resolves Y first from the start box and clips a rise onto a collider's bottom; the accepted rise is the reported
-     * one, which can sit up to the collision epsilon past that bottom.
+     * Whether a block or a possible entity box stops the pose box within {@code trace}'s rise before collision.
+     * Entity#collide resolves Y first from the start box and clips a rise onto a collider's bottom, and Entity#move
+     * reads a vertical collision where that clip changed the move.
      */
     private static boolean meetsCeiling(PredictionResult result, MovementTrace trace) {
         CultPlayer player = result.getPlayer();
         SimpleCollisionBox start = result.getSimulationContext().getFromActualPose().copy();
-        double rise = trace.position().y + SimpleCollisionBox.COLLISION_EPSILON;
+        double rise = trace.preCollisionMovement().y;
         return Collisions.collideWithAdditionalCollisionBoxes(
                                 player, start, 0.0D, rise, 0.0D, player.entityCollisionBoxes(), false)
                         .y
