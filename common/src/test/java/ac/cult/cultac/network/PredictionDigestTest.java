@@ -262,7 +262,8 @@ class PredictionDigestTest {
                 ProbeDimensions dimensions,
                 JavaCollisionState actor,
                 boolean followCandidateVerticalMovement,
-                double horizontalInputReach) {
+                double horizontalInputReach,
+                PredVector candidate) {
             CollideAxisData result = super.probeCollisions(
                     player,
                     context,
@@ -273,7 +274,8 @@ class PredictionDigestTest {
                     dimensions,
                     actor,
                     followCandidateVerticalMovement,
-                    horizontalInputReach);
+                    horizontalInputReach,
+                    candidate);
             Integer index = contexts.get(context);
             if (index == null) {
                 index = contexts.size();

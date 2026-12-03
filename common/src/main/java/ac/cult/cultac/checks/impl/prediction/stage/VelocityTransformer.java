@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.prediction.stage;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Riptide;
@@ -32,6 +33,7 @@ public class VelocityTransformer {
 
     /** The reason of the step that adds LivingEntity#jumpFromGround's sprint boost to the jump before it. */
     public static final String SPRINT_JUMP_REASON = "Jumping sprinting";
+    private static final String LIQUID_JUMP_REASON = "LivingEntity#jumpInLiquid";
 
     public List<PredVector> generateMovementVectors(CultPlayer player, List<PredVector> input) {
         if (simulationContext.getVehicle() != null
@@ -97,7 +99,38 @@ public class VelocityTransformer {
                 ? applyPushedMovementThreshold(player, input, abilityFlying)
                 : applyMovementThreshold(input, simulationContext.getVersion(), false);
         // Player#isAffectedByFluids is false in flight, so LivingEntity#aiStep runs neither jump.
-        return abilityFlying ? input : applyJumps(player, input);
+        return abilityFlying ? input : applyJumps(player, applyLiquidJump(player, input));
+    }
+
+    /**
+     * LivingEntity#aiStep adds jumpInLiquid's 0.04F to the delta movement while jump is held in water or lava off the
+     * ground, after its movement threshold and before travel moves the entity, so the collision sees the jump.
+     */
+    private List<PredVector> applyLiquidJump(CultPlayer player, List<PredVector> velocities) {
+        if (!jumpsInLiquid(player, simulationContext)) return velocities;
+        List<PredVector> outputs = new ArrayList<>(velocities.size());
+        for (int i = 0, size = velocities.size(); i < size; i++) {
+            PredVector velocity = velocities.get(i);
+            outputs.add(
+                    Riptide.pushed(simulationContext, velocity)
+                            ? velocity
+                            : velocity.add(0, 0.04F, 0, LIQUID_JUMP_REASON));
+        }
+        return outputs;
+    }
+
+    /**
+     * Whether LivingEntity#aiStep runs jumpInLiquid this tick: jump is held in the keys LocalPlayer#sendChanges reports
+     * in the player_input preceding this tick's move, the player was off the ground and is in water or lava.
+     */
+    public static boolean jumpsInLiquid(CultPlayer player, SimulationContext context) {
+        return !player.isBedrockMovement()
+                && context.getVehicle() == null
+                && !player.isFlying
+                && context.getVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)
+                && player.packetStateData.knownInput.jump()
+                && context.getLastOnGround() == DesyncStatus.FALSE
+                && context.getWorldData().mustBeInLiquid();
     }
 
     /**

@@ -63,6 +63,8 @@ public class CollisionModifier implements UncertaintyHandler {
     // The pose boxes, by bit in CEILING_POSES, whose ceiling faces the running probe records.
     private int probeCeilingPoses;
     private float probeCeilingScale;
+    private final SimpleCollisionBox probeShortFallBox = new SimpleCollisionBox();
+    private final List<SimpleCollisionBox> probeShortFallShapes = new ArrayList<>();
     private final AxisResult positiveResult = new AxisResult(0, false);
     private final AxisResult negativeResult = new AxisResult(0, false);
     // An axis step's tests and move depend only on its axis, position and movements within one probe.
@@ -70,6 +72,8 @@ public class CollisionModifier implements UncertaintyHandler {
     private final CollideAxisData.Reusable reusableResult = new CollideAxisData.Reusable();
     private boolean reuseNextResult;
     private static final int GATHER_MEMO_LIMIT = 256;
+    /** Shapes#collide's distance below which any collider in the swept box stops the move. */
+    private static final double SHAPES_COLLIDE_MIN_DISTANCE = 1.0E-7;
     // The last block gather while the memo is open: its arguments' raw bits and its colliders, voxels in owned copies.
     private boolean gatherMemoOpen;
     private boolean gatherMemoValid;
@@ -542,10 +546,6 @@ public class CollisionModifier implements UncertaintyHandler {
                 player, context, minY, target, playerPos, attemptedMovementExtents, dimensions, actor, false, 0.0D);
     }
 
-    /**
-     * Probes the collisions around the attempted movement. {@code horizontalInputReach} is how far input the
-     * attempted extents leave out can carry the movement on X and Z.
-     */
     public CollideAxisData probeCollisions(
             CultPlayer player,
             SimulationContext context,
@@ -557,6 +557,37 @@ public class CollisionModifier implements UncertaintyHandler {
             JavaCollisionState actor,
             boolean followCandidateVerticalMovement,
             double horizontalInputReach) {
+        return probeCollisions(
+                player,
+                context,
+                minY,
+                target,
+                playerPos,
+                attemptedMovementExtents,
+                dimensions,
+                actor,
+                followCandidateVerticalMovement,
+                horizontalInputReach,
+                null);
+    }
+
+    /**
+     * Probes the collisions around the attempted movement. {@code horizontalInputReach} is how far input the
+     * attempted extents leave out can carry the movement on X and Z; {@code candidate} is the input-free movement
+     * the extents hold, null when unknown.
+     */
+    public CollideAxisData probeCollisions(
+            CultPlayer player,
+            SimulationContext context,
+            double minY,
+            Vec3 target,
+            Vec3 playerPos,
+            SimpleCollisionBox attemptedMovementExtents,
+            ProbeDimensions dimensions,
+            JavaCollisionState actor,
+            boolean followCandidateVerticalMovement,
+            double horizontalInputReach,
+            PredVector candidate) {
         boolean reuse = reuseNextResult;
         reuseNextResult = false;
         CollisionBoxPool pool = CollisionBoxPool.current();
@@ -573,6 +604,7 @@ public class CollisionModifier implements UncertaintyHandler {
                     actor,
                     followCandidateVerticalMovement,
                     horizontalInputReach,
+                    candidate,
                     pool,
                     reuse);
         } finally {
@@ -716,6 +748,7 @@ public class CollisionModifier implements UncertaintyHandler {
             JavaCollisionState actor,
             boolean followCandidateVerticalMovement,
             double horizontalInputReach,
+            PredVector candidate,
             CollisionBoxPool pool,
             boolean reuse) {
         double rise = getAttemptedAxisMovement(
@@ -860,7 +893,7 @@ public class CollisionModifier implements UncertaintyHandler {
                 return EntityWorldCollisions.of(results, worlds);
             }
         }
-        return probeAxes(
+        CollideAxisData blocks = probeAxes(
                 context,
                 minY,
                 candidateY,
@@ -872,6 +905,61 @@ public class CollisionModifier implements UncertaintyHandler {
                 followCandidateVerticalMovement,
                 collisions,
                 reuse ? reusableResult : null);
+        if (shapesCollideStopsFall(player, context, playerPos, candidate, stuckSpeed, dimensions, actor)) {
+            blocks.combineYNeg(true, 0.0D);
+        }
+        return blocks;
+    }
+
+    /**
+     * Shapes#collide returns 0 for a distance under 1.0E-7 once Entity#collide's swept box holds a shape, and
+     * Entity#move sets verticalCollisionBelow from it. Entity#collide sweeps the box along the one movement it
+     * collides, {@code candidate} plus the travel input the keys give, so only a shape that box intersects stops it.
+     * Without known keys only the start box swept along Y counts: every such movement's swept box contains it.
+     */
+    private boolean shapesCollideStopsFall(
+            CultPlayer player,
+            SimulationContext context,
+            Vec3 playerPos,
+            PredVector candidate,
+            Vec3 stuckSpeed,
+            ProbeDimensions dimensions,
+            JavaCollisionState actor) {
+        if (candidate == null) return false;
+        double y = candidate.y * stuckSpeed.y;
+        if (!(y < 0.0D) || y <= -SHAPES_COLLIDE_MIN_DISTANCE) return false;
+        if (context.getVehicle() != null || player.isBedrockMovement()) return false;
+        List<Vec3> inputs = ReportedKeyInput.liquidTravelInputs(player, context, candidate);
+        if (inputs == null || inputs.isEmpty()) {
+            return sweptBoxHoldsShape(player, playerPos, 0.0D, y, 0.0D, dimensions, actor);
+        }
+        for (int i = 0, size = inputs.size(); i < size; i++) {
+            Vec3 input = inputs.get(i);
+            double x = (candidate.x + input.x) * stuckSpeed.x;
+            double z = (candidate.z + input.z) * stuckSpeed.z;
+            if (sweptBoxHoldsShape(player, playerPos, x, y, z, dimensions, actor)) return true;
+        }
+        return false;
+    }
+
+    private boolean sweptBoxHoldsShape(
+            CultPlayer player,
+            Vec3 playerPos,
+            double x,
+            double y,
+            double z,
+            ProbeDimensions dimensions,
+            JavaCollisionState actor) {
+        SimpleCollisionBox swept = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                probeShortFallBox,
+                playerPos.x,
+                playerPos.y,
+                playerPos.z,
+                dimensions.width(),
+                dimensions.initialHeight());
+        swept.expandToCoordinate(x, y, z);
+        probeShortFallShapes.clear();
+        return Collisions.getCollisionBoxes(player, swept, probeShortFallShapes, true, playerPos.y, actor);
     }
 
     /** Fills {@code into} when given, a new result otherwise. */

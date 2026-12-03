@@ -173,7 +173,8 @@ public final class JavaMovementEngine implements MovementEngine {
                 probeDimensions(player, context),
                 JavaFallDistance.beforeMove(player, context, initialStartingVelocity),
                 !canStep,
-                context.getHorizontalInputRadius(player, initialStartingVelocity));
+                context.getHorizontalInputRadius(player, initialStartingVelocity),
+                initialStartingVelocity);
     }
 
     /**

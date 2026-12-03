@@ -1,5 +1,6 @@
 package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 
+import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -33,7 +34,8 @@ public final class CheckingCollisionProbe extends CollisionModifier {
             ProbeDimensions dimensions,
             JavaCollisionState actor,
             boolean followCandidateVerticalMovement,
-            double horizontalInputReach) {
+            double horizontalInputReach,
+            PredVector candidate) {
         CollideAxisData expected = base.probeCollisions(
                 player,
                 context,
@@ -55,7 +57,8 @@ public final class CheckingCollisionProbe extends CollisionModifier {
                 dimensions,
                 actor,
                 followCandidateVerticalMovement,
-                horizontalInputReach);
+                horizontalInputReach,
+                candidate);
         probes++;
         if (context.getLastOnGround().determineOptimistically()) groundedProbes++;
         String want = dump.apply(expected);

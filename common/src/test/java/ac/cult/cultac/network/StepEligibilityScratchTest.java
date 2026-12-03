@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CollisionModifier;
@@ -46,7 +47,8 @@ class StepEligibilityScratchTest {
                             ProbeDimensions dimensions,
                             JavaCollisionState actor,
                             boolean followCandidateVerticalMovement,
-                            double horizontalInputReach) {
+                            double horizontalInputReach,
+                            PredVector candidate) {
                         CollideAxisData expected = fresh.probeCollisions(
                                 player,
                                 context,
@@ -57,7 +59,8 @@ class StepEligibilityScratchTest {
                                 dimensions,
                                 actor,
                                 followCandidateVerticalMovement,
-                                horizontalInputReach);
+                                horizontalInputReach,
+                                candidate);
                         CollideAxisData actual = super.probeCollisions(
                                 player,
                                 context,
@@ -68,7 +71,8 @@ class StepEligibilityScratchTest {
                                 dimensions,
                                 actor,
                                 followCandidateVerticalMovement,
-                                horizontalInputReach);
+                                horizontalInputReach,
+                                candidate);
                         if (actual == scratch(scratchField, this)) reused[0]++;
                         String want = PredictionDigestTest.axes(expected);
                         String got = PredictionDigestTest.axes(actual);

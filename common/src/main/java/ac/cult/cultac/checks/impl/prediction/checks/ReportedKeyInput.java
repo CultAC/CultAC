@@ -21,6 +21,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientKeyInput;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -85,10 +86,25 @@ public final class ReportedKeyInput {
      * that input.
      */
     public static List<Vec3> travelInputs(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
-        if (appliesTo(player, result, lastResult)) return travelInputs(player, result, groundSpeeds(player, result));
-        return inAir(player, result, lastResult)
-                ? travelInputs(player, result, flyingSpeeds(player, result.getSimulationContext()))
-                : null;
+        SimulationContext context = result.getSimulationContext();
+        if (appliesTo(player, result, lastResult)) return travelInputs(player, context, groundSpeeds(player, result));
+        return inAir(player, result, lastResult) ? travelInputs(player, context, flyingSpeeds(player, context)) : null;
+    }
+
+    /**
+     * Every moveRelative addition the client's latest PLAYER_INPUT keys can give {@code candidate}'s
+     * LivingEntity#travelInWater or travelInLava. Null when the tick's state does not decide that input.
+     */
+    public static List<Vec3> liquidTravelInputs(CultPlayer player, SimulationContext context, PredVector candidate) {
+        if (!keysDecideLiquidTravel(player, context)) return null;
+        WorldData world = context.getWorldData();
+        float[] water = world.getInWater() == DesyncStatus.FALSE
+                ? new float[0]
+                : context.getWaterMoveRelativeSpeeds(player, context.getSprintOutcome(player, candidate));
+        boolean lava = world.getInLava() != DesyncStatus.FALSE;
+        float[] speeds = Arrays.copyOf(water, water.length + (lava ? 1 : 0));
+        if (lava) speeds[water.length] = context.getMoveRelativeSpeed(player, false, false, true);
+        return travelInputs(player, context, speeds);
     }
 
     private static float[] groundSpeeds(CultPlayer player, PredictionResult result) {
@@ -136,8 +152,7 @@ public final class ReportedKeyInput {
         return context.getIsSprinting() == DesyncStatus.TRUE && player.packetStateData.knownInput.forwardImpulse() <= 0;
     }
 
-    private static List<Vec3> travelInputs(CultPlayer player, PredictionResult result, float[] speeds) {
-        SimulationContext context = result.getSimulationContext();
+    private static List<Vec3> travelInputs(CultPlayer player, SimulationContext context, float[] speeds) {
         KnownInput keys = player.packetStateData.knownInput;
         ClientItemUseState.Snapshot use = context.getItemUse();
         float[] slows = new float[2];
@@ -385,6 +400,17 @@ public final class ReportedKeyInput {
     private static boolean inAir(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
         return keysDecideTravel(player, result, lastResult)
                 && result.getSimulationContext().getWorldData().getLastOnGround() == DesyncStatus.FALSE;
+    }
+
+    /** Whether the keys alone decide the input LivingEntity#travelInWater or travelInLava adds this tick. */
+    private static boolean keysDecideLiquidTravel(CultPlayer player, SimulationContext context) {
+        return player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_6)
+                && !player.isBedrockMovement()
+                && player.cameraEntity.isSelf()
+                && context.getVehicle() == null
+                && !player.isFlying
+                && !context.usesFallFlyingMovement()
+                && context.getWorldData().getStuckSpeed().getUnknownStuckSpeedMultiplier() == null;
     }
 
     /**

@@ -4,6 +4,7 @@ import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
@@ -29,6 +30,7 @@ public class SwimSpaceShift implements UncertaintyHandler {
         if (context.getVehicle() != null) return start;
 
         if (end.y - start.y > 0) {
+            if (VelocityTransformer.jumpsInLiquid(player, context)) return start;
             double baseY = applyLivingEntityThresholdBeforeWaterJump(start.y);
             return start.withY(CultMath.clamp(end.y, baseY, baseY + 0.04F), "swim space");
         } else if (context.isSneaking()) {
@@ -56,6 +58,7 @@ public class SwimSpaceShift implements UncertaintyHandler {
 
         double y = xyz[1];
         if (endY - y > 0) {
+            if (VelocityTransformer.jumpsInLiquid(player, context)) return;
             double baseY = applyLivingEntityThresholdBeforeWaterJump(y);
             xyz[1] = CultMath.clamp(endY, baseY, baseY + 0.04F);
         } else if (context.isSneaking()) {
