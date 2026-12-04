@@ -211,15 +211,30 @@ class BoatAtWorldBorderTest {
         }
     }
 
-    /** The client starts a lerp on the tick it handles the packet, which can follow the tick the ping settles on. */
+    /**
+     * The client starts a lerp on the tick it handles the packet, which can follow the tick the ping settles on. With
+     * the packet handled a tick after the engine's start, the boat reads the size after one update fewer or as many as
+     * the engine's lerp: it gathers the border from the 11th update, either on the tick it does for a lerp started with
+     * the engine's or on the tick after.
+     */
     @Test
     void aShrinkingBorderStartedOnALaterClientTick() throws Exception {
+        for (int parity = 0; parity < 2; parity++) {
+            try (var f = new JavaTickFixture()) {
+                Vec3 seat = shrinkTowards(f, false);
+                for (int tick = 0; tick < 20; tick++) {
+                    boolean ground = tick >= 12 || tick >= 10 && tick % 2 == parity;
+                    assertVehicleExact(f.rideTick(seat, ground), tick);
+                    assertEquals(0.0, groundViolations(f), "tick " + tick);
+                }
+            }
+        }
         try (var f = new JavaTickFixture()) {
             Vec3 seat = shrinkTowards(f, false);
-            for (int tick = 0; tick < 20; tick++) {
-                assertVehicleExact(f.rideTick(seat, tick % 2 == 0), tick);
-                assertEquals(0.0, groundViolations(f), "tick " + tick);
-            }
+            for (int tick = 0; tick < 9; tick++) f.rideTick(seat, false);
+            assertEquals(0.0, groundViolations(f));
+            f.rideTick(seat, true);
+            assertTrue(groundViolations(f) > 0);
         }
     }
 

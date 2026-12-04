@@ -46,8 +46,12 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
     // World ticks the client's border has run, and the sizes of a tick lerp the client may have started later.
     private long worldTicks;
     private int extentChanges;
-    private double unprovenMinDiameter;
-    private double unprovenMaxDiameter;
+    private double unprovenFromDiameter;
+    private double unprovenToDiameter;
+    private long unprovenLerpTicks;
+    private long unprovenStartWorldTick;
+    // Client ticks between the pings around the last tick lerp.
+    private long unprovenLag;
     private long unprovenUntilWorldTick;
     private double clientMinDiameter;
     private double clientMaxDiameter;
@@ -227,6 +231,7 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
                 player.latencyUtils.addRealTimeTask(settled, () -> {
                     if (lerp != extentChanges) return;
                     long lag = worldTicks - start;
+                    unprovenLag = lag;
                     unprovenUntilWorldTick = lag == 0L ? 0L : end + lag;
                 });
             }
@@ -238,11 +243,7 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
      * when {@code pending}; false when the client's center or absolute size is not known.
      */
     private boolean placeClientBorder(boolean pending) {
-        if (pending && player.lastTransactionReceived.get() < settledTransaction) {
-            clientMinDiameter = pendingMinDiameter;
-            clientMaxDiameter = pendingMaxDiameter;
-            return !pendingPlacement;
-        }
+        boolean unsettled = pending && player.lastTransactionReceived.get() < settledTransaction;
         double min;
         double max;
         if (tickBasedLerp) {
@@ -254,12 +255,28 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
             max = newDiameter;
         }
         if (worldTicks < unprovenUntilWorldTick) {
-            min = Math.min(min, unprovenMinDiameter);
-            max = Math.max(max, unprovenMaxDiameter);
+            // MovingBorderExtent#getMinX(0.0F) at each update count the client's receipt tick allows.
+            long elapsed = worldTicks - unprovenStartWorldTick;
+            long lag = unprovenLag < 0L ? elapsed : unprovenLag;
+            double latest = unprovenDiameter(elapsed);
+            double earliest = unprovenDiameter(Math.max(0L, elapsed - lag - 1L));
+            min = Math.min(min, Math.min(latest, earliest));
+            max = Math.max(max, Math.max(latest, earliest));
         }
         clientMinDiameter = Math.min(min, max);
         clientMaxDiameter = Math.max(min, max);
-        return true;
+        if (unsettled) {
+            clientMinDiameter = Math.min(clientMinDiameter, pendingMinDiameter);
+            clientMaxDiameter = Math.max(clientMaxDiameter, pendingMaxDiameter);
+        }
+        return !unsettled || !pendingPlacement;
+    }
+
+    /** MovingBorderExtent#calculateSize of the last tick lerp after {@code updates} updates. */
+    private double unprovenDiameter(long updates) {
+        if (unprovenLerpTicks <= 0L) return unprovenToDiameter;
+        double progress = (double) updates / (double) unprovenLerpTicks;
+        return progress < 1.0D ? CultMath.lerp(progress, unprovenFromDiameter, unprovenToDiameter) : unprovenToDiameter;
     }
 
     /** MovingBorderExtent#calculateSize after {@code updates} updates. */
@@ -400,8 +417,11 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
                     + (player.isBedrockMovement() ? Math.max(0L, length) * 50L : Math.max(0L, clientLength));
         }
         extentChanges++;
-        unprovenMinDiameter = Math.min(oldDiameter, newDiameter);
-        unprovenMaxDiameter = Math.max(oldDiameter, newDiameter);
+        unprovenFromDiameter = this.oldDiameter;
+        unprovenToDiameter = newDiameter;
+        unprovenLerpTicks = lerpDurationTicks;
+        unprovenStartWorldTick = worldTicks;
+        unprovenLag = -1L;
         unprovenUntilWorldTick = this.tickBasedLerp ? Long.MAX_VALUE : 0L;
         uncertainGather = false;
     }
