@@ -194,6 +194,11 @@ experimental-checks: false
 # we de speler gewoon schoppen? Dit is nodig omdat sommige pakket-begrenzers pakketten die door cult worden geannuleerd niet tellen
 packet-spam-threshold: 100
 
+# Paper handles nine use packets (use_item, use_item_on) per this many milliseconds and ignores the rest; Cult answers
+# those itself. Set it to spam-limiter.incoming-packet-threshold of the servers' paper-global.yml, or to -1 where
+# that is disabled. A reload applies a change.
+incoming-packet-threshold: 300
+
 # Cult kan afdwingen dat een speler die uit de vliegmodus is gezet niet meer dan X ms ping heeft
 # Dit komt doordat Cult momenteel vliegende spelers niet controleert
 # Om uit te schakelen, gebruik -1
@@ -465,4 +470,4 @@ cult:
 check-name-version: 4
 
 config-flavor: V2
-config-version: 22
+config-version: 23

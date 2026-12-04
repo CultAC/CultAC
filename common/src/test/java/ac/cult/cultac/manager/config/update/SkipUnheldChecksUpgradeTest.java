@@ -50,7 +50,7 @@ class SkipUnheldChecksUpgradeTest {
         int start = key;
         while (lines.get(start - 1).startsWith("#")) start--;
         lines.subList(start, key + 2).clear();
-        String v21 = String.join("\n", lines).replace("config-version: 22\n", "config-version: 21\n");
+        String v21 = String.join("\n", lines).replace("config-version: 23\n", "config-version: 21\n");
         assertTrue(v21.contains("config-version: 21\n") && !v21.contains(Check.SKIP_UNHELD_KEY));
 
         Path file = directory.resolve("config.yml");
@@ -72,7 +72,7 @@ class SkipUnheldChecksUpgradeTest {
         try (var source = CultConfigSpecs.class.getResourceAsStream("/config/" + language + ".yml")) {
             assertNotNull(source);
             Map<String, Object> data = new Yaml().load(source);
-            assertEquals(22, data.get("config-version"));
+            assertEquals(23, data.get("config-version"));
             assertEquals(false, data.get(Check.SKIP_UNHELD_KEY));
         }
     }
@@ -90,7 +90,7 @@ class SkipUnheldChecksUpgradeTest {
                 .update(file.toFile(), CultConfigSpecs.mainConfig())
                 .migrated);
         Map<String, Object> data = new Yaml().load(Files.readString(file));
-        assertEquals(22, data.get("config-version"));
+        assertEquals(23, data.get("config-version"));
         return data;
     }
 }

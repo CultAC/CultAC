@@ -195,6 +195,11 @@ experimental-checks: false
 # deconectăm jucătorul? Este necesar deoarece unele limitatoare de pachete nu numără pachetele anulate de Cult.
 packet-spam-threshold: 100
 
+# Paper tratează nouă pachete de utilizare (use_item, use_item_on) la atâtea milisecunde și le ignoră pe celelalte;
+# la acelea răspunde Cult. Pune aici valoarea spam-limiter.incoming-packet-threshold din paper-global.yml al
+# serverelor sau -1 dacă acolo este dezactivată. O modificare se aplică la reîncărcare.
+incoming-packet-threshold: 300
+
 # Cult poate aplica ca un jucător scos din starea de zbor să nu aibă mai mult de X ms ping
 # Deoarece Cult nu verifică în prezent jucătorii care zboară
 # Pentru dezactivare, folosește -1
@@ -466,4 +471,4 @@ cult:
 check-name-version: 4
 
 config-flavor: V2
-config-version: 22
+config-version: 23
