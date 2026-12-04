@@ -15,6 +15,8 @@ import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.latency.ClientWorldRegistries;
@@ -652,6 +654,10 @@ public final class CultConnection
         // ServerPlayerGameMode handles the digs in the order they leave here; a dropped one never reaches it.
         if (packet instanceof ServerboundPlayerAction dig && player != null) {
             player.blockActionReconciler.digReachedServer(dig);
+        }
+        // ServerGamePacketListenerImpl#checkLimit counts the uses in the order and at the times they leave here.
+        if ((packet instanceof ServerboundUseItem || packet instanceof ServerboundUseItemOn) && player != null) {
+            player.blockActionReconciler.useReachedServer();
         }
         if (type == ServerboundPackets.CLIENT_TICK_END || serverbound != ConnectionPhase.PLAY) clientTickEnded();
         else if (type == ServerboundPackets.MOVE_PLAYER
