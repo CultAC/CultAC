@@ -991,6 +991,19 @@ public class CompensatedWorld {
         return pending != null && pending.getSequence() <= answeredPredictionSequence;
     }
 
+    /**
+     * The client still predicts a block here, but the server answered that prediction with air.
+     * Use this for mitigation without overwriting the lag-compensated client state.
+     */
+    public boolean isRejectedSupportPrediction(BlockPos pos) {
+        if (pos == null || !hasAnsweredBlockPrediction(pos)) return false;
+        int serverState = getServerSentBlockStateIdAt(pos);
+        if (serverState == UNKNOWN_SERVER_STATE) return false;
+        var registry = DataTables.defaults().registry();
+        return registry.facts(serverState).has(StateFacts.AIR)
+                && !registry.facts(getBlockStateIdAt(pos)).has(StateFacts.AIR);
+    }
+
     /** Retained server state, excluding a locally predicted placement or destruction. */
     public int getServerBlockStateIdAt(BlockPos pos) {
         BlockPrediction pending = originalServerBlocks.get(pos.asLong());

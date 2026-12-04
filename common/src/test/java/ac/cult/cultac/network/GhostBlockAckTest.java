@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.checks.impl.misc.GhostBlockMitigation;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -30,12 +31,14 @@ import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.blockplace.GhostBlock;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.grim.grimac.api.config.ConfigManager;
 import io.netty.buffer.ByteBuf;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -60,9 +63,12 @@ class GhostBlockAckTest {
             assertTrue(pseudoPlaces(setup.mitigator()).containsKey(FIRST_SUPPORT));
 
             setup.fixture.user.write(new ClientboundBlockChangedAck(1));
+            assertTrue(setup.player.compensatedWorld.isRejectedSupportPrediction(placed));
+            assertEquals(state("stone"), setup.world(placed), "Keep the pending client-side collision model");
             setup.confirm(setup.output());
 
             assertEquals(state("air"), setup.world(placed), "BlockStatePredictionHandler#endPredictionsUpTo");
+            assertFalse(setup.player.compensatedWorld.isRejectedSupportPrediction(placed));
             setup.assertMovementIntoIsJudgedNormally(placed);
             setup.assertNoGhostPositions();
         }
@@ -78,11 +84,38 @@ class GhostBlockAckTest {
             setup.fixture.user.write(new BlockUpdate(FIRST_SUPPORT, state("stone")));
             setup.fixture.user.write(new BlockUpdate(placed, state("stone")));
             setup.fixture.user.write(new ClientboundBlockChangedAck(1));
+            assertFalse(setup.player.compensatedWorld.isRejectedSupportPrediction(placed));
             setup.confirm(setup.output());
 
             assertEquals(state("stone"), setup.world(placed));
             setup.assertNoGhostPositions();
             setup.assertMovementIntoIsJudgedNormally(placed);
+        }
+    }
+
+    @Test
+    void rejectedSupportCannotExtendABridgeEvenWithSolidBlocksNearby() throws Exception {
+        try (var setup = new Setup()) {
+            BlockPos placed = FIRST_SUPPORT.above();
+            setup.place(FIRST_SUPPORT, 1);
+            setup.fixture.user.write(new ClientboundBlockChangedAck(1));
+
+            var mitigation = new GhostBlockMitigation(setup.player);
+            var config = mock(ConfigManager.class);
+            when(config.getBooleanElse("exploit.allow-building-on-ghostblocks", true)).thenReturn(false);
+            mitigation.onReload(config);
+            var extension = new BlockPlace(
+                    setup.player,
+                    Hand.MAIN_HAND,
+                    placed,
+                    Direction.UP,
+                    ItemUtil.modelItems().stack("minecraft:stone", 8),
+                    null);
+            mitigation.onBlockPlace(extension);
+
+            assertTrue(extension.isCancelled());
+            assertEquals(state("stone"), setup.world(FIRST_SUPPORT), "The nearby real block remains");
+            assertEquals(state("stone"), setup.world(placed), "The client's pending prediction remains");
         }
     }
 

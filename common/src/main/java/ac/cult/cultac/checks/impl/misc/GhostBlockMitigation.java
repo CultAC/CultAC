@@ -24,6 +24,10 @@ public class GhostBlockMitigation extends BlockPlaceCheck {
         if (allow || player.isObserveOnly()) return;
 
         CompensatedWorld world = player.compensatedWorld;
+        if (!player.isBedrockMovement() && world.isRejectedSupportPrediction(place.getPlacedAgainstBlockLocation())) {
+            place.resync();
+            return;
+        }
         BlockPos pos = place.getPlacedBlockPos();
 
         int x = pos.getX();
