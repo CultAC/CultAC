@@ -283,6 +283,30 @@ class GenerationManagerTest {
     }
 
     @Test
+    void runtimeReleaseOfAPinnedUpstreamBeforeTranslatedHandoffEndsItsLease() throws Exception {
+        var manager = start();
+        var cleanup = new CompletableFuture<Void>();
+        try {
+            var uuid = UUID.randomUUID();
+            assertTrue(host("initial").pin("bedrock"));
+            controls.put("upstream:java", "bedrock");
+            manager.attach("java", uuid);
+            artifact("v2.jar", "2", "v2", "paper");
+            await(manager.update("v2.jar"));
+            host("initial").release("bedrock", cleanup);
+            assertFalse(manager.handoff("java", uuid));
+            cleanup.complete(null);
+            await(manager.disconnect("java"));
+            eventually(() -> manager.ownerOf("bedrock") == null);
+            eventually(() -> events.contains("initial:close") && manager.status().size() == 1);
+            assertTrue(manager.status().getFirst().contains("sessions=0"));
+        } finally {
+            cleanup.complete(null);
+            await(manager.stop());
+        }
+    }
+
+    @Test
     void failedTranslatedAdoptionCleansBothTransports() throws Exception {
         var manager = start();
         try {

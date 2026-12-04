@@ -547,6 +547,12 @@ public final class GenerationManager implements AutoCloseable {
     }
 
     private void release(Object connection, Generation owner, CompletionStage<Void> cleanup) {
+        synchronized (this) {
+            // A hand-off leaves a session alone once its release has begun.
+            var session = sessions.get(connection);
+            if (session != null && session.owner == owner && session.disconnect == null)
+                session.disconnect = new CompletableFuture<>();
+        }
         cleanup.whenComplete((ignored, failure) -> {
             Session session;
             boolean failedWhileClosing;
