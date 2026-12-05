@@ -59,7 +59,7 @@ public final class BuildUpdates {
     /** One request lists this many releases; the anonymous API allows 60 requests an hour. */
     static final int LISTED_RELEASES = 100;
 
-    private static final int LISTED_LINES = 15;
+    static final int LISTED_LINES = 15;
     private static final int MAX_REDIRECTS = 3;
     private static final Pattern BUILD_NUMBER = Pattern.compile("-b([0-9]{1,18})-");
     private static final Pattern REPOSITORY =
@@ -70,7 +70,7 @@ public final class BuildUpdates {
     private static final Pattern COMMIT = Pattern.compile("[0-9a-f]{40}");
     private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern VERSION = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._+-]{0,127}");
-    private static final Pattern JAR = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,99}\\.jar");
+    static final Pattern JAR = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,99}\\.jar");
     private static final Pattern DOWNLOAD = Pattern.compile("build-[0-9]{1,18}(-[0-9a-f]{12}\\.jar|\\.jar\\.part)");
     /** The update holding the one-at-a-time guard of this loader; null when none runs. */
     private static final AtomicReference<Object> RUNNING = new AtomicReference<>();
