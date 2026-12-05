@@ -24,8 +24,7 @@ class ModelRegistryDataTest {
             Map.entry(775, "9100434a74942044eedb7e138bd9563928b5f45695690d2c487c8285c9766a09"),
             Map.entry(776, "84c448ca3726bb18d4e35ce06c617b30ec440fc152ac43311f36fc9637df1582"),
             Map.entry(777, "d8f3444036add89a91d2d2622e1f2670e06b80919ca378516f36f0eac9d0c0d7"),
-            // 26.4-pre-2; the pinned pre-release changes this with each re-pin.
-            Map.entry(1073742174, "06ca1d14a1eddcffc17c293d4ab28713c82063b8dd8d8c3d2e362695f49a7c83"));
+            Map.entry(778, "06ca1d14a1eddcffc17c293d4ab28713c82063b8dd8d8c3d2e362695f49a7c83"));
 
     @Test
     void everyVersionDecodesToTheOriginalTables() throws Exception {

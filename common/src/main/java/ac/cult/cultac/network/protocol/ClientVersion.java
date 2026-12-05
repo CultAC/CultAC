@@ -1,5 +1,7 @@
 package ac.cult.cultac.network.protocol;
 
+import ac.cult.cultac.protocol.ProtocolVersion;
+
 public enum ClientVersion {
     V_1_7_10(5, "1.7.10"),
     V_1_8(47, "1.8"),
@@ -34,10 +36,8 @@ public enum ClientVersion {
     V_26_1(775, "26.1"),
     V_26_2(776, "26.2"),
     V_26_3(777, "26.3"),
-    V_26_4(1073742174, "26.4"),
-    HIGHER_THAN_SUPPORTED_VERSIONS(1073742174, "HIGHER_THAN_SUPPORTED");
-
-    private static final int SNAPSHOT_PROTOCOL_BIT = 0x40000000;
+    V_26_4(778, "26.4"),
+    HIGHER_THAN_SUPPORTED_VERSIONS(778, "HIGHER_THAN_SUPPORTED");
 
     private final int protocolVersion;
     private final String releaseName;
@@ -68,23 +68,19 @@ public enum ClientVersion {
     }
 
     public static ClientVersion fromProtocolVersion(int protocolVersion) {
+        // 26.4's second number sorts above every other without being newer than the versions that follow 26.4.
+        protocolVersion = ProtocolVersion.canonical(protocolVersion);
         ClientVersion selected = V_1_7_10;
-        ClientVersion newestRelease = V_1_7_10;
+        ClientVersion newestSupported = V_1_7_10;
         for (ClientVersion version : values()) {
             if (version == HIGHER_THAN_SUPPORTED_VERSIONS) {
                 continue;
             }
-            // SharedConstants.SNAPSHOT_NETWORK_PROTOCOL_VERSION: a pre-release's number names that one build, and
-            // sorts above every release number without being newer than the releases that follow it.
-            if ((version.protocolVersion & SNAPSHOT_PROTOCOL_BIT) != 0) {
-                if (protocolVersion == version.protocolVersion) return version;
-                continue;
-            }
-            newestRelease = version;
+            newestSupported = version;
             if (protocolVersion >= version.protocolVersion) {
                 selected = version;
             }
         }
-        return protocolVersion > newestRelease.protocolVersion ? HIGHER_THAN_SUPPORTED_VERSIONS : selected;
+        return protocolVersion > newestSupported.protocolVersion ? HIGHER_THAN_SUPPORTED_VERSIONS : selected;
     }
 }

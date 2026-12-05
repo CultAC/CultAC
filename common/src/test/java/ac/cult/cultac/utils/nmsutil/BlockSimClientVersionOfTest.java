@@ -23,7 +23,7 @@ class BlockSimClientVersionOfTest {
 
     @Test
     void resolvesAsTheWalk() {
-        // Release numbers, then each version's own number and its neighbours: a pre-release's lies far above them.
+        // Release numbers, then each version's own number and its neighbours.
         var protocols = new java.util.TreeSet<Integer>();
         for (int protocol = -2; protocol < 1200; protocol++) protocols.add(protocol);
         for (var version : BlockSimClientVersion.values())

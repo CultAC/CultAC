@@ -25,7 +25,7 @@ final class VelocityProtocols {
         int protocol = viaDecoder != null && viaEncoder != null
                 ? originalVersion(viaDecoder, viaEncoder, channel)
                 : player.getProtocolVersion().getProtocol();
-        if (protocol > NEWEST.protocol()) {
+        if (ProtocolVersion.canonical(protocol) > NEWEST.protocol()) {
             VelocityTransport.refuse(
                     player,
                     VelocityTransport.REFUSED,
