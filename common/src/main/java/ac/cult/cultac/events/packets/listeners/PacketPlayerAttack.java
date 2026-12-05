@@ -12,7 +12,6 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSwing;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
-import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.utils.data.ClientAttackStrength;
@@ -35,11 +34,6 @@ public class PacketPlayerAttack {
             } else if (player.compensatedEntities.getEntity(packet.entityId()) != null) {
                 player.maxPlayerAttackSlow += 1;
             }
-        } else if (player.gamemode != GameMode.SPECTATOR) {
-            // MultiPlayerGameMode#interact calls Player#interactOn for every mode but spectator.
-            player.checkManager
-                    .getCompensatedCooldown()
-                    .onEntityInteraction(player.getInventory().getHandItem(packet.hand()));
         }
     }
 

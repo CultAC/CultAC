@@ -7,7 +7,6 @@ import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
 import ac.cult.cultac.checks.type.PositionListener;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
-import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.update.PositionUpdate;
 import ac.cult.cultac.utils.data.CooldownData;
@@ -76,18 +75,6 @@ public class CompensatedCooldown extends CultProcessor implements PositionListen
         var existing = possible.get(group);
         if (existing == null || existing.getTicksRemaining() < ticks)
             possible.put(group, new CooldownData(ticks, player.lastTransactionReceived.get()));
-    }
-
-    /**
-     * Player#interactOn of a 26.4 client applies the held stack's use_cooldown when the entity consumes the
-     * interaction, and MultiPlayerGameMode#interact makes no local call while that stack is on cooldown. The entity's
-     * answer on the client is not simulated, so the cooldown is one that only some client realities started.
-     */
-    public void onEntityInteraction(SimItemStack held) {
-        if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_26_4)) return;
-        if (held == null || held.isEmpty() || hasItem(held)) return;
-        var cooldown = ItemComponents.useCooldown(held.components());
-        if (cooldown != null) addPossibleCooldown(group(held), cooldown.ticks());
     }
 
     /** Player#cooldowns belongs to the player entity: every new LocalPlayer starts with empty ItemCooldowns. */
