@@ -130,14 +130,7 @@ public class PacketSelfMetadataListener {
             if (frozen != null) {
                 // handleSetEntityData changes the count before the next aiStep, but a ping preceding
                 // this packet cannot prove that change. Keep metadata and its proof in one client task.
-                Runnable applyFrozen = () -> player.powderSnowFrozenTicks = (int) frozen.value();
-                var proof = player.appendTrailingProofTransaction(event);
-                if (proof != null) {
-                    if (!event.isInsideBundle()) event.bundle();
-                    player.latencyUtils.addRealTimeTask(proof.transaction(), applyFrozen);
-                } else {
-                    addTaskAfterPacketProof(event, player, applyFrozen);
-                }
+                addTaskBeforeNextTick(event, player, () -> player.powderSnowFrozenTicks = (int) frozen.value());
             }
 
             EntityMetadata.Entry bedObject =
@@ -172,7 +165,10 @@ public class PacketSelfMetadataListener {
                         player.refreshPlayerPose(player.pose);
                     }
                 };
-                addTaskAfterPacketProof(event, player, applyBedMetadata);
+                // LivingEntity#onSyncedDataUpdated runs setPosToBed as the data is handled, before the next aiStep. The
+                // Bedrock bridge delivers its own sleep state later and keeps the ping after the packet's group.
+                if (player.isBedrockMovement()) addTaskAfterPacketProof(event, player, applyBedMetadata);
+                else addTaskBeforeNextTick(event, player, applyBedMetadata);
             }
 
             EntityMetadata.Entry handState =
@@ -276,12 +272,11 @@ public class PacketSelfMetadataListener {
             }
             // Player#stopSleepInBed runs LivingEntity#stopSleeping, which sets the STANDING pose whether or not
             // it fits; Player#updatePlayerPose reconsiders it only after the next aiStep.
-            addTaskAfterPacketProof(event, player, () -> {
+            addTaskBeforeNextTick(event, player, () -> {
                 if (player.isInBed && player.bedPosition != null) {
                     ClientSleepingPosition.stopSleeping(
                             player,
-                            BlockPos.containing(
-                                    player.bedPosition.x, player.bedPosition.y, player.bedPosition.z));
+                            BlockPos.containing(player.bedPosition.x, player.bedPosition.y, player.bedPosition.z));
                 }
                 player.isInBed = false;
                 player.refreshPlayerPose(Pose.STANDING);
@@ -293,7 +288,7 @@ public class PacketSelfMetadataListener {
             if (bed == null) return;
             // LivingEntity#stopSleeping ends in clearSleepingPos, whatever its synced data is sent next.
             tracked.setSleepingPos(null);
-            addTaskAfterPacketProof(event, player, () -> {
+            addTaskBeforeNextTick(event, player, () -> {
                 PacketEntity sleeper = player.compensatedEntities.getEntity(sleeperId);
                 if (sleeper != null) ClientSleepingPosition.stopRemoteSleeping(player, sleeper, bed);
             });
@@ -335,6 +330,21 @@ public class PacketSelfMetadataListener {
             player.latencyUtils.addRealTimeTaskNow(task);
             return;
         }
+        player.latencyUtils.addRealTimeTask(proof.transaction(), task);
+    }
+
+    /**
+     * Runs {@code task} once the client has handled the event's packet and before its next tick: the client handles
+     * a bundle in one task, so a ping bundled after the packet is answered with no tick in between. With no ping to
+     * bundle, the next one sent after the packet proves it, without that bound.
+     */
+    private static void addTaskBeforeNextTick(PacketSendEvent<?> event, CultPlayer player, Runnable task) {
+        CultPlayer.TrackedTransaction proof = player.appendTrailingProofTransaction(event);
+        if (proof == null) {
+            addTaskAfterPacketProof(event, player, task);
+            return;
+        }
+        if (!event.isInsideBundle()) event.bundle();
         player.latencyUtils.addRealTimeTask(proof.transaction(), task);
     }
 

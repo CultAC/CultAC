@@ -501,6 +501,36 @@ class JavaBedWakeMovementTest {
         }
     }
 
+    /**
+     * LivingEntity#onSyncedDataUpdated moves the sleeper to its bed in the task that handles the entity data, and the
+     * client may tick before it handles a packet outside that task: the ping that proves the move follows the data in
+     * its bundle, and the tick after that ping's answer starts on the bed.
+     */
+    @Test
+    void aSleepingPositionIsProvenByAPingBundledWithIt() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            placeBed(f, "minecraft:red_bed");
+            Vec3 standing = new Vec3(-0.5, FLOOR_Y, 0.5);
+            f.place(standing, Vec3.ZERO);
+            f.input(NONE);
+            f.tick(standing, true);
+            var packet = new EntityMetadata(
+                    f.player.entityID,
+                    List.of(new EntityMetadata.Entry(
+                            WatchableIndexUtil.LIVING_SLEEPING_POS, Optional.of(HEAD), ByteBuffer.allocate(0))));
+            var event = new PacketSendEvent<>(f.player.user, ConnectionPhase.PLAY, metadataType(), packet, false);
+            new PacketSelfMetadataListener().onSetEntityData(event, f.player, packet);
+            assertFalse(event.getWritesAfterSend().isEmpty(), "the proof must follow the sleeping position");
+            assertTrue(event.isBundleRequested());
+            event.tasksAfter().forEach(Runnable::run);
+            assertFalse(f.player.isInBed);
+            f.pongThrough(f.player.lastTransactionSent.get());
+
+            assertTrue(f.player.isInBed);
+            assertEquals(new Vec3(0.5, FLOOR_Y + 0.6875, 0.5), new Vec3(f.player.x, f.player.y, f.player.z));
+        }
+    }
+
     /** Stands still beside the bed and is seated on an armor stand there, holding no keys. */
     private static void mountArmorStand(JavaTickFixture f) {
         Vec3 stand = new Vec3(-2.5, FLOOR_Y, 0.5);
