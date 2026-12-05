@@ -214,6 +214,19 @@ class JavaRiptideTridentSwitchTest {
         return SHALLOWS.add(0, LIFT, 0).add(SETTLED).add(push(level));
     }
 
+    /** {@link #lifted(int)} with Mth#sin and Mth#cos as {@code version} computes them. */
+    static Vec3 lifted(ClientVersion version, int level) {
+        float xRot = PITCH * (float) (Math.PI / 180.0);
+        float xd = -VanillaMath.sin(version, 0.0F) * VanillaMath.cos(version, xRot);
+        float yd = -VanillaMath.sin(version, xRot);
+        float zd = VanillaMath.cos(version, 0.0F) * VanillaMath.cos(version, xRot);
+        float dist = (float) Math.sqrt(xd * xd + yd * yd + zd * zd);
+        float strength = 3.0F * (1.0F + level) / 4.0F;
+        return SHALLOWS.add(0, LIFT, 0)
+                .add(SETTLED)
+                .add(new Vec3(xd * (strength / dist), yd * (strength / dist), zd * (strength / dist)));
+    }
+
     /** TridentItem#releaseUsing at riptide {@code level}, looking along +Z at {@link #PITCH}. */
     private static Vec3 push(int level) {
         float xRot = PITCH * (float) (Math.PI / 180.0);
