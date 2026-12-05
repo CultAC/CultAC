@@ -185,7 +185,9 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
             cloudBridge = bridged ? bridge : BridgeSessions.NONE;
             startCloudBackends();
         }
-        plugin.getLogger().info("CultAC is inspecting Velocity client connections using the bundled 26.3 model");
+        plugin.getLogger()
+                .info("CultAC is inspecting Velocity client connections using the bundled "
+                        + ProtocolVersion.MODEL.minecraftVersion() + " model");
         plugin.getLogger()
                 .info("Proxy mode: resyncs use the server state each backend sent; server tick ends are estimated "
                         + "from the backend stream.");

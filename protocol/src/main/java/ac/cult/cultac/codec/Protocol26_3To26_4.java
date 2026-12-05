@@ -19,15 +19,12 @@ import ac.cult.shaded.vialib.protocol.AbstractSimpleProtocol;
  * translates packets. Both go when the pinned Via carries 26.4.
  */
 final class Protocol26_3To26_4 extends AbstractSimpleProtocol {
-    private static final int SNAPSHOT = 1 << 30;
+    private static final int SECOND_NUMBER_BIT = 1 << 30;
 
-    /**
-     * Cult's 26.4 as a Via version: the pre-release number without its snapshot bit, ordered after 26.3 by the next
-     * release number.
-     */
+    /** Cult's 26.4 as a Via version under both of 26.4's numbers; Via takes the second without its high bit. */
     static final ProtocolVersion VERSION = ProtocolVersion.register(
-            ac.cult.cultac.protocol.ProtocolVersion.V26_3.protocol() + 1,
-            ac.cult.cultac.protocol.ProtocolVersion.V26_4.protocol() & ~SNAPSHOT,
+            ac.cult.cultac.protocol.ProtocolVersion.V26_4.protocol(),
+            ac.cult.cultac.protocol.ProtocolVersion.V26_4_SECOND_PROTOCOL & ~SECOND_NUMBER_BIT,
             ac.cult.cultac.protocol.ProtocolVersion.V26_4.minecraftVersion());
 
     /** Entity data serializers keep their 26.3 IDs; item components and particles are filled once mappings load. */

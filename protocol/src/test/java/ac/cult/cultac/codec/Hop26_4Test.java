@@ -42,11 +42,15 @@ class Hop26_4Test {
     }
 
     @Test
-    void theViaVersionResolvesByThePinnedProtocolAndFollows26_3() {
+    void theViaVersionResolvesByBothNumbersOf26_4AndFollows26_3() {
         var version = ac.cult.shaded.vialib.api.protocol.version.ProtocolVersion.getProtocol(NEWER.protocol());
         assertTrue(version.isKnown());
         assertSame(Protocol26_3To26_4.VERSION, version);
-        assertEquals(NEWER.protocol(), version.getOriginalVersion());
+        assertSame(
+                version,
+                ac.cult.shaded.vialib.api.protocol.version.ProtocolVersion.getProtocol(
+                        ProtocolVersion.V26_4_SECOND_PROTOCOL));
+        assertEquals(ProtocolVersion.V26_4_SECOND_PROTOCOL, version.getOriginalVersion());
         assertTrue(version.newerThan(
                 ac.cult.shaded.vialib.api.protocol.version.ProtocolVersion.getProtocol(OLDER.protocol())));
     }

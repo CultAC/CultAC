@@ -1,4 +1,4 @@
-cult-protocol	1	1073742174	26.4
+cult-protocol	1	778	26.4
 packet	configuration	clientbound	0	minecraft:cookie_request
 packet	configuration	clientbound	1	minecraft:custom_payload
 packet	configuration	clientbound	2	minecraft:disconnect
