@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
-import ac.cult.cultac.checks.impl.badpackets.Freecam;
+import ac.cult.cultac.checks.impl.badpackets.FreecamA;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
@@ -23,7 +23,7 @@ import org.mockito.Mockito;
  * LocalPlayer#sendPosition sends a position only when the player moved more than 2.0E-4 from xLast or the 20-tick
  * positionReminder is due, and a rotation only when it differs from yRotLast/xRotLast.
  */
-class FreecamTest {
+class FreecamATest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final Vec3 STANDING = new Vec3(0.5, FLOOR_Y, 0.5);
@@ -182,7 +182,7 @@ class FreecamTest {
             f.pongThrough(f.player.lastTransactionSent.get());
             assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
 
-            Freecam check = f.player.checkManager.getCheck(Freecam.class);
+            FreecamA check = f.player.checkManager.getCheck(FreecamA.class);
             SentPositionCache sent = f.player.packetStateData.sentPositionCache;
             var packet = new ServerboundMovePlayer(seat.x, seat.y, seat.z, YAW, PITCH, false, false, true, false);
             for (int tick = 0; tick < 20; tick++) {
@@ -223,6 +223,6 @@ class FreecamTest {
     }
 
     private static long violations(JavaTickFixture f) {
-        return (long) f.player.checkManager.getCheck(Freecam.class).getViolations();
+        return (long) f.player.checkManager.getCheck(FreecamA.class).getViolations();
     }
 }

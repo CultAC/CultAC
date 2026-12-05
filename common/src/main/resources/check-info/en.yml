@@ -282,7 +282,7 @@ checks:
   FastBreak:
     summary: "Broke blocks faster than Minecraft allows"
     details: "How long a block takes to mine depends on the block and the tool in your hand. FastBreak cheats finish it sooner."
-  Freecam:
+  FreecamA:
     summary: "Sent repeated position updates without moving"
     details: "Your game sent movement updates that Minecraft never sends. This usually comes from a Freecam cheat."
   InvalidPlaceA:

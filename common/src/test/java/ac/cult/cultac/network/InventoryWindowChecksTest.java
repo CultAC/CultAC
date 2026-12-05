@@ -189,8 +189,8 @@ class InventoryWindowChecksTest {
                 check.onDecodedPacketReceive(clickEvent(f, click(0, 36, WindowClickType.PICKUP)));
                 stored.add(check.isLastFlagStoredBinaryVerbose());
             }
-            assertEquals(List.of("", "", "action=swing"), verbose);
-            assertEquals(List.of(false, false, true), stored);
+            assertEquals(List.of("", "", "action=swing", "action=swing"), verbose);
+            assertEquals(List.of(false, false, true, true), stored);
         }
     }
 
