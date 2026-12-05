@@ -7,6 +7,7 @@ import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.impl.combat.FairReach;
 import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.runner.ExplosionHandler;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldStageBuilder;
@@ -557,6 +558,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         boolean tickingReliably = receivedClientTickEnd() || player.isTickingReliablyFor(3);
         PacketEntity velocityVehicle = player.compensatedEntities.vehicles.getVelocityMovementVehicle();
         java.util.function.Consumer<PacketEntity> tick = entity -> {
+            if (!player.isBedrockMovement()) JavaFallDistance.tickKept(player, entity);
             if (entity instanceof PacketEntityHorse horse && !player.isBedrockMovement()) {
                 tickHorseAtClientTickEnd(horse, velocityVehicle, tickingReliably);
             } else {

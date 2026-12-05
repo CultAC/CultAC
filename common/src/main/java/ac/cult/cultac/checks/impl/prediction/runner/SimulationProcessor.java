@@ -36,6 +36,7 @@ import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
 import ac.cult.cultac.checks.impl.prediction.pipeline.MovementEngine;
 import ac.cult.cultac.checks.impl.prediction.pipeline.MovementEngines;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAutoJump;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
 import ac.cult.cultac.checks.impl.prediction.profile.MovementProfile;
@@ -1375,6 +1376,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.validPlayerStartingVels = new ReusableVelocitySet(velocities);
             }
             this.profileCarry = commit.carry();
+            JavaFallDistance.keepOnVehicle(this.player, this.profileCarry);
         }
     }
 
