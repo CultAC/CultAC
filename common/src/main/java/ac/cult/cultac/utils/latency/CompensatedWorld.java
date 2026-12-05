@@ -103,6 +103,8 @@ public class CompensatedWorld {
     private final BedrockClientOnlyBlocks bedrockClientOnlyBlocks = new BedrockClientOnlyBlocks();
     private final ClientOnlyBlocks clientOnly = new ClientOnlyBlocks();
     private boolean clientOnlyView;
+    /** The predicted states {@link #setServerStateView} replaced, by position. */
+    private final Long2IntOpenHashMap serverStateView = new Long2IntOpenHashMap();
     // The block lists of the unanswered predictions a movement has met since the client was last placed.
     private final Set<List<BlockPos>> metUnanswered = Collections.newSetFromMap(new IdentityHashMap<>());
     // Per position, the newest update sent before the acknowledgement that ended its prediction. The client holds
@@ -861,6 +863,35 @@ public class CompensatedWorld {
                 applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), state, pos);
                 return shown;
             });
+        } finally {
+            viewWrite = false;
+        }
+    }
+
+    /**
+     * Shows the server's state at every position whose prediction the client has not ended. Off outside a prediction
+     * that asks for it; no prediction is made or ended while it is on.
+     */
+    public void setServerStateView(boolean view) {
+        if (view == !serverStateView.isEmpty()) return;
+        viewWrite = true;
+        try {
+            if (view) {
+                for (BlockPrediction pending : originalServerBlocks.values()) {
+                    BlockPos pos = pending.getBlockPosition();
+                    int server = stateIdOrAir(pending.getOriginalBlockId());
+                    int predicted = getBlockStateIdAt(pos);
+                    if (predicted == server || getChunk(pos.getX() >> 4, pos.getZ() >> 4) == null) continue;
+                    serverStateView.put(pos.asLong(), predicted);
+                    applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), server, pos);
+                }
+            } else {
+                for (var shown : serverStateView.long2IntEntrySet()) {
+                    BlockPos pos = BlockPos.of(shown.getLongKey());
+                    applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), shown.getIntValue(), pos);
+                }
+                serverStateView.clear();
+            }
         } finally {
             viewWrite = false;
         }
