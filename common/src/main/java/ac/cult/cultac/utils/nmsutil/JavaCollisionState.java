@@ -10,7 +10,7 @@ import ac.cult.blocksim.engine.shapes.VoxelShape;
 import ac.cult.blocksim.entity.EntityTags;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionCarry;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
@@ -98,9 +98,7 @@ public record JavaCollisionState(
         if (player == null || player.compensatedWorld == null || player.isBedrockMovement()) return null;
         PacketEntity actor = player.compensatedEntities.getEntityInControl();
         PredictionCarry carry = player.checkManager.getSimulationProcessor().getCurrentPredictionCarry();
-        double distance =
-                carry instanceof JavaPredictionCarry java && java.actor() == actor ? java.fallDistance() : 0.0;
-        return of(player, actor, distance);
+        return of(player, actor, JavaFallDistance.carried(carry, actor));
     }
 
     public VoxelShape powderSnowShape(int blockY, double entityBottom) {

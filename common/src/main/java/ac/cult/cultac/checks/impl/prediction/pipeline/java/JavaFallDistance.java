@@ -6,6 +6,7 @@ import ac.cult.blocksim.data.FluidTags;
 import ac.cult.blocksim.engine.SimFluidState;
 import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
+import ac.cult.cultac.checks.impl.prediction.PredictionCarry;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldStageBuilder;
@@ -20,6 +21,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.FluidCurrent;
 import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
@@ -35,11 +37,46 @@ public final class JavaFallDistance {
         return context.getVehicle() == null ? player.compensatedEntities.getSelf() : context.getVehicle();
     }
 
+    /**
+     * Entity#fallDistance of {@code actor} as its next controlled tick finds it: the carry's while it holds this
+     * actor, else what the actor's last controlled tick left on it, which is zero for one never controlled.
+     */
+    public static double carried(PredictionCarry carry, PacketEntity actor) {
+        return carry instanceof JavaPredictionCarry java && java.actor() == actor
+                ? java.fallDistance()
+                : actor.keptFallDistance;
+    }
+
+    /**
+     * Keeps the distance {@code carry} holds on its actor when that is a living entity the player rides: the carry
+     * moves on to another actor once the player leaves it.
+     */
+    public static void keepOnVehicle(CultPlayer player, PredictionCarry carry) {
+        if (carry instanceof JavaPredictionCarry java
+                && java.actor() != player.compensatedEntities.getSelf()
+                && java.actor().isLivingEntity()) java.actor().keptFallDistance = java.fallDistance();
+    }
+
+    /**
+     * Entity#baseTick of a living entity that holds a kept distance and that the player does not control this tick.
+     * The client runs it for every entity, and through 26.3 it resets the distance in water and halves it in lava.
+     */
+    public static void tickKept(CultPlayer player, PacketEntity entity) {
+        if (entity.keptFallDistance == 0.0 || fallsInBlockPass(player.getClientVersion())) return;
+        PredictionCarry current = player.checkManager.getSimulationProcessor().getCurrentPredictionCarry();
+        if (current instanceof JavaPredictionCarry carry && carry.actor() == entity) return;
+        Vec3 at = entity.clientPhysicalPosition;
+        SimpleCollisionBox box = GetBoundingBox.getPacketEntityBoundingBox(player, at.x, at.y, at.z, entity);
+        entity.keptFallDistance = afterBaseTick(
+                player.getClientVersion(),
+                entity.keptFallDistance,
+                touchesWater(player, box),
+                ClientFluidQueries.depth(player, box, FluidTags.LAVA) > 0.0);
+    }
+
     public static JavaCollisionState beforeMove(CultPlayer player, SimulationContext context, PredVector velocity) {
         PacketEntity actor = actor(player, context);
-        double distance = context.getProfileCarry() instanceof JavaPredictionCarry carry && carry.actor() == actor
-                ? carry.fallDistance()
-                : 0.0;
+        double distance = carried(context.getProfileCarry(), actor);
         var world = context.getWorldData();
         boolean water = world.isInWater();
         boolean lava = world.isInLava();

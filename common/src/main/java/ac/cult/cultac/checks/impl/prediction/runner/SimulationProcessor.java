@@ -43,6 +43,7 @@ import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAiStepSprint;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAiStepSprint.SprintBlock;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaBlockEntityPass;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaEntityVelocityTicks;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaInsideBlockEffects;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMathRouter;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
@@ -380,7 +381,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (perState) {
             starts.addAll(carry.states());
         } else {
-            double fallDistance = carry == null ? 0.0D : carry.fallDistance();
+            double fallDistance = carry == null ? actor.keptFallDistance : carry.fallDistance();
             Vec3 stuck =
                     world.getStuckSpeed() == null ? null : world.getStuckSpeed().getStuckSpeedMultiplier();
             for (Vec3 velocity : this.validPlayerStartingVels)
@@ -580,6 +581,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     after.getFirst().powderContact());
             world.setStuckSpeed(new StuckSpeedData(after.getFirst().stuckSpeed(), null));
         }
+        JavaFallDistance.keepOnVehicle(this.player, this.profileCarry);
     }
 
     /** Late callbacks read the contact cached by the complete travel state that reached them. */
@@ -2145,6 +2147,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.validPlayerStartingVels = new ReusableVelocitySet(velocities);
             }
             this.profileCarry = commit.carry();
+            JavaFallDistance.keepOnVehicle(this.player, this.profileCarry);
         }
     }
 
