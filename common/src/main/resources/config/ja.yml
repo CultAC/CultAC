@@ -189,14 +189,14 @@ experimental-checks: false
 # プレイヤーを強制的にキックしますか？これは、いくつかのパケットリミッターがCultによってキャンセルされたパケットをカウントしないためです。
 packet-spam-threshold: 100
 
-# Paper handles nine use packets (use_item, use_item_on) per this many milliseconds and ignores the rest; Cult answers
-# those itself. Set it to spam-limiter.incoming-packet-threshold of the servers' paper-global.yml, or to -1 where
-# that is disabled. A reload applies a change.
+# Paperはこのミリ秒数ごとに使用パケット（use_item、use_item_on）を9個まで処理し、残りは無視します。無視された分にはCultが応答します。
+# サーバーのpaper-global.ymlにあるspam-limiter.incoming-packet-thresholdの値を設定してください。無効にしている場合は-1にします。
+# 変更はリロードで反映されます。
 incoming-packet-threshold: 300
 
-# Set this to true once every server's paper-global.yml has spam-limiter.incoming-packet-threshold: disabled. Cult
-# then applies incoming-packet-threshold in the servers' place, so keep the number there. Leave it false while any
-# server applies its own. A reload applies a change.
+# すべてのサーバーのpaper-global.ymlでspam-limiter.incoming-packet-threshold: disabledにしたらtrueにしてください。
+# その場合、Cultがサーバーの代わりにincoming-packet-thresholdを適用するので、上の数値はそのままにします。
+# 独自に適用しているサーバーが1つでもある間はfalseのままにしてください。変更はリロードで反映されます。
 enforce-incoming-packet-threshold: false
 
 # Cultは、飛行状態を解除されたプレイヤーがXミリ秒以上のPingを持つことを許可しません

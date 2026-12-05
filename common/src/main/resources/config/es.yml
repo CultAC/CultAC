@@ -183,14 +183,14 @@ experimental-checks: false
 # no cuentan los paquetes cancelados por Cult.
 packet-spam-threshold: 100
 
-# Paper handles nine use packets (use_item, use_item_on) per this many milliseconds and ignores the rest; Cult answers
-# those itself. Set it to spam-limiter.incoming-packet-threshold of the servers' paper-global.yml, or to -1 where
-# that is disabled. A reload applies a change.
+# Paper procesa nueve paquetes de uso (use_item, use_item_on) por cada tantos milisegundos e ignora el resto; a esos
+# les responde Cult. Pon aquí el valor de spam-limiter.incoming-packet-threshold del paper-global.yml de los
+# servidores, o -1 donde esté desactivado. Un cambio se aplica al recargar.
 incoming-packet-threshold: 300
 
-# Set this to true once every server's paper-global.yml has spam-limiter.incoming-packet-threshold: disabled. Cult
-# then applies incoming-packet-threshold in the servers' place, so keep the number there. Leave it false while any
-# server applies its own. A reload applies a change.
+# Ponlo en true cuando el paper-global.yml de cada servidor tenga spam-limiter.incoming-packet-threshold: disabled.
+# Cult aplica entonces incoming-packet-threshold en lugar de los servidores, así que deja el número ahí. Déjalo en
+# false mientras algún servidor aplique el suyo. Un cambio se aplica al recargar.
 enforce-incoming-packet-threshold: false
 
 # Cult puede hacer cumplir que un jugador que ha salido del estado de vuelo no tenga más de X ms de ping

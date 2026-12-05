@@ -178,14 +178,14 @@ experimental-checks: false
 # нам просто кикнуть игрока? Это необходимо, так как некоторые ограничители пакетов не учитывают пакеты, отмененные Гримом.
 packet-spam-threshold: 100
 
-# Paper handles nine use packets (use_item, use_item_on) per this many milliseconds and ignores the rest; Cult answers
-# those itself. Set it to spam-limiter.incoming-packet-threshold of the servers' paper-global.yml, or to -1 where
-# that is disabled. A reload applies a change.
+# Paper обрабатывает девять пакетов использования (use_item, use_item_on) за это число миллисекунд и игнорирует
+# остальные; на них отвечает сам Cult. Укажите здесь значение spam-limiter.incoming-packet-threshold из
+# paper-global.yml серверов или -1, если оно там отключено. Изменение применяется после перезагрузки конфигурации.
 incoming-packet-threshold: 300
 
-# Set this to true once every server's paper-global.yml has spam-limiter.incoming-packet-threshold: disabled. Cult
-# then applies incoming-packet-threshold in the servers' place, so keep the number there. Leave it false while any
-# server applies its own. A reload applies a change.
+# Установите true, когда в paper-global.yml каждого сервера указано spam-limiter.incoming-packet-threshold: disabled.
+# Тогда Cult применяет incoming-packet-threshold вместо серверов, поэтому оставьте число выше. Оставьте false, пока
+# хотя бы один сервер применяет своё значение. Изменение применяется после перезагрузки конфигурации.
 enforce-incoming-packet-threshold: false
 
 # Cult может обеспечить, чтобы у игрока, выведенного из состояния полёта, пинг не превышал X мс
