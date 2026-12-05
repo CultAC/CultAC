@@ -45,14 +45,9 @@ public class Sneaking implements UncertaintyHandler {
 
         if ((lastOnEdge != null && lastOnEdge.isOnEdge()) || thisEdge.isOnEdge()) {
             if (carried(lastResult, start)) {
-                double[] shift = SneakEdgeBackoff.backOffShift(player, context, result.getInitialStartingVel(), start);
-                if (shift != null) {
-                    return start.withXYZOrSelf(
-                            start.x + CultMath.clamp(end.x - start.x, shift[0], shift[1]),
-                            start.y,
-                            start.z + CultMath.clamp(end.z - start.z, shift[2], shift[3]),
-                            "Sneaking back-off");
-                }
+                double[] shift =
+                        SneakEdgeBackoff.backOffShift(player, context, result.getInitialStartingVel(), start, end);
+                if (shift != null) return SneakEdgeBackoff.shifted(start, shift);
             } else {
                 start = withHiddenVelocity(player, result, context, lastResult, lastOnEdge, start, end);
             }

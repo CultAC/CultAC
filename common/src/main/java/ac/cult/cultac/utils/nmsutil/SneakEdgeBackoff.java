@@ -16,7 +16,6 @@ import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -83,44 +82,77 @@ public final class SneakEdgeBackoff {
     private static final boolean[] EITHER_WATER = {true, false};
 
     /**
-     * What Player#maybeBackOffFromEdge takes off this tick's delta on x and z, {@code {minX, maxX, minZ, maxZ}} over the
-     * speeds the client's sprint state and the multipliers its item use allow, for a tick whose {@code start} is the
-     * client's deltaMovement: Entity#move moves {@code start} plus the input plus that shift. {@code initial} is the
-     * tick's starting velocity before collision and step, the delta's y Player#maybeBackOffFromEdge reads. Null when
-     * the back-off is outside this model.
+     * What Player#maybeBackOffFromEdge takes off this tick's delta on x and z, and the input speed of the candidate it
+     * backs off, {@code {x, z, speed}}, for a tick whose {@code start} is the client's deltaMovement: Entity#move moves
+     * {@code start} plus that candidate's input plus the shift. A candidate is one speed the client's sprint state
+     * allows and one multiplier its item use allows; its input speed is the speed times the multiplier. The candidate
+     * is the one whose move, Entity#collide of its backed-off delta, lies nearest {@code end}, and of those equally
+     * near, the one with the longest input. The speed is NaN where the delta moves whole for every candidate.
+     * {@code initial} is the tick's starting velocity before collision and step, the delta's y
+     * Player#maybeBackOffFromEdge reads. Null when the back-off is outside this model.
      */
     public static double[] backOffShift(
-            CultPlayer player, SimulationContext context, PredVector initial, PredVector start) {
+            CultPlayer player, SimulationContext context, PredVector initial, PredVector start, Vec3 end) {
         if (!appliesTo(player)) {
             boolean released = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_6)
                     && !player.isBedrockMovement()
                     && player.packetStateData.clientMovementInputKnown
                     && !player.packetStateData.knownInput.shift();
             // Player#isStayingOnGroundSurface is false without shift: the delta moves whole.
-            return released ? new double[4] : null;
+            return released ? whole() : null;
         }
-        if (risesWhole(initial, context) || fallsWhole(player, initial, context)) return new double[4];
+        if (risesWhole(initial, context) || fallsWhole(player, initial, context)) return whole();
         if (!appliesTo(player, start, context)
                 || !NO_STUCK_SPEED.equals(context.getLastStuckSpeed())
                 || context.getWorldData().getStuckSpeed().getUnknownStuckSpeedMultiplier() != null) {
             return null;
         }
         boolean[] states = waterStates(context);
-        double[] shift = backOffShift(player, context, start, states[0]);
+        double[] shift = backOffShift(player, context, start, end, states[0]);
         // Every water state's travel runs from the one start the shift moves, so the states must share it.
         for (int i = 1; i < states.length && shift != null; i++) {
-            if (!Arrays.equals(shift, backOffShift(player, context, start, states[i]))) return null;
+            double[] other = backOffShift(player, context, start, end, states[i]);
+            if (other == null || other[0] != shift[0] || other[1] != shift[1]) return null;
+            shift[2] = Math.max(shift[2], other[2]);
         }
         return shift;
     }
 
+    private static double[] whole() {
+        return new double[] {0.0D, 0.0D, Double.NaN};
+    }
+
+    /** A carried start moved by one candidate's back-off, whose input is the one the tick's move adds to it. */
+    public static final class Shifted extends PredVector {
+        private final double inputSpeed;
+
+        Shifted(PredVector start, double[] shift) {
+            super(new Vec3(start.x + shift[0], start.y, start.z + shift[1]), start, "Sneaking back-off");
+            this.inputSpeed = shift[2];
+        }
+
+        /** The candidate's speed times its item-use multiplier. */
+        public double inputSpeed() {
+            return inputSpeed;
+        }
+    }
+
+    /** {@code start} moved by a {@link #backOffShift} shift. */
+    public static PredVector shifted(PredVector start, double[] shift) {
+        if (Double.isNaN(shift[2])) {
+            return start.withXYZOrSelf(start.x + shift[0], start.y, start.z + shift[1], "Sneaking back-off");
+        }
+        return new Shifted(start, shift);
+    }
+
     private static double[] backOffShift(
-            CultPlayer player, SimulationContext context, PredVector start, boolean water) {
+            CultPlayer player, SimulationContext context, PredVector start, Vec3 end, boolean water) {
         ClientItemUseState.Snapshot use = context.getItemUse();
         SimpleCollisionBox box = context.getFromActualPose();
-        double[] shift = {
-            Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY
-        };
+        boolean onGround = context.getWorldData().getLastOnGround() == DesyncStatus.TRUE;
+        double[] shift = null;
+        double nearest = Double.POSITIVE_INFINITY;
+        double longestInput = Double.NEGATIVE_INFINITY;
         float[] speeds = speeds(player, start, context, water);
         float movingSlowlyFactor = movingSlowlyFactor(player, context, water);
         for (int u = 0; u < 3; u++) {
@@ -129,12 +161,14 @@ public final class SneakEdgeBackoff {
                 Vec3 delta = delta(player, context, start, water, itemUse, movingSlowlyFactor, speed);
                 if (delta == null) return null;
                 Vec3 backedOff = backOff(player, box, delta, player.getMaxUpStep());
-                double x = backedOff.x - delta.x;
-                double z = backedOff.z - delta.z;
-                shift[0] = Math.min(shift[0], x);
-                shift[1] = Math.max(shift[1], x);
-                shift[2] = Math.min(shift[2], z);
-                shift[3] = Math.max(shift[3], z);
+                Vec3 moved = positionChange(
+                        backedOff, Collisions.collide(player, box, backedOff.x, backedOff.y, backedOff.z, onGround));
+                double distance = Math.hypot(end.x - moved.x, end.z - moved.z);
+                double input = Math.hypot(delta.x - start.x, delta.z - start.z);
+                if (distance > nearest || distance == nearest && input <= longestInput) continue;
+                nearest = distance;
+                longestInput = input;
+                shift = new double[] {backedOff.x - delta.x, backedOff.z - delta.z, (double) speed * itemUse};
             }
         }
         return shift;
@@ -406,9 +440,7 @@ public final class SneakEdgeBackoff {
         // move shorter than 1e-7 that the backoff left.
         boolean onGround = context.getWorldData().getLastOnGround() == DesyncStatus.TRUE;
         Vec3 movement = Collisions.collide(player, box, backedOff.x, backedOff.y, backedOff.z, onGround);
-        double movementLength = movement.lengthSqr();
-        boolean moved = movementLength > 1.0E-7 || backedOff.lengthSqr() - movementLength < 1.0E-7;
-        Vec3 position = moved ? movement : Vec3.ZERO;
+        Vec3 position = positionChange(backedOff, movement);
         if (position.distanceToSqr(accepted) > 1.0E-14) return ELSEWHERE;
         if (backedOff.x == delta.x && backedOff.z == delta.z) return NOT_SHORTENED;
 
@@ -417,6 +449,12 @@ public final class SneakEdgeBackoff {
                 CultMath.equal(backedOff.x, movement.x) ? delta.x : 0.0D,
                 backedOff.y == movement.y ? delta.y : 0.0D,
                 CultMath.equal(backedOff.z, movement.z) ? delta.z : 0.0D);
+    }
+
+    /** Entity#move's change of position: none for a collided {@code movement} shorter than 1e-7 it shortened. */
+    private static Vec3 positionChange(Vec3 backedOff, Vec3 movement) {
+        double movementLength = movement.lengthSqr();
+        return movementLength > 1.0E-7 || backedOff.lengthSqr() - movementLength < 1.0E-7 ? movement : Vec3.ZERO;
     }
 
     /**
