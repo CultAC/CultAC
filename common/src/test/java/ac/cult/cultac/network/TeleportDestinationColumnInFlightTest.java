@@ -321,6 +321,126 @@ class TeleportDestinationColumnInFlightTest {
         }
     }
 
+    /** A client that landed on the sent floor holds that column: LivingEntity#travel's fall collides with it. */
+    @Test
+    void fallingIntoASentFloorAfterLandingOnItFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> true);
+            move(f, FAR, false);
+            PredictionResult landing = move(f, FAR, true).result();
+            assertTrue(landing.getFlags().isEmpty(), describe(landing));
+            assertTrue(landing.isInFlightWorld(), describe(landing));
+            PredictionResult fall = move(f, FAR.add(0, fall(1), 0), false).result();
+            assertFalse(fall.getFlags().isEmpty(), describe(fall));
+        }
+    }
+
+    @Test
+    void theSameFallOverASentColumnOfAirRaisesNoFlag() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> false);
+            move(f, FAR, false);
+            for (int tick = 1; tick <= 4; tick++) {
+                PredictionResult result = move(f, FAR.add(0, fall(tick), 0), false).result();
+                assertTrue(result.getFlags().isEmpty(), "tick " + tick + " " + describe(result));
+            }
+        }
+    }
+
+    /**
+     * A column sent again after the client landed on the first: the client stands there where the engine's world holds
+     * no floor, so it holds a floor sent for the column, and LivingEntity#travel's fall collides with it.
+     */
+    @Test
+    void fallingIntoAResentFloorAfterStandingOnItFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> true);
+            move(f, FAR, false);
+            assertTrue(move(f, FAR, true).result().getFlags().isEmpty());
+            sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> true);
+            PredictionResult standing = move(f, FAR, true).result();
+            assertTrue(standing.getFlags().isEmpty(), describe(standing));
+            assertTrue(standing.isInFlightWorld(), describe(standing));
+            PredictionResult fall = move(f, FAR.add(0, fall(1), 0), false).result();
+            assertFalse(fall.getFlags().isEmpty(), describe(fall));
+        }
+    }
+
+    @Test
+    void theSameFallOverAResentColumnOfAirRaisesNoFlag() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> true);
+            move(f, FAR, false);
+            assertTrue(move(f, FAR, true).result().getFlags().isEmpty());
+            sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> false);
+            for (int tick = 1; tick <= 3; tick++) {
+                PredictionResult result = move(f, FAR.add(0, fall(tick), 0), false).result();
+                assertTrue(result.getFlags().isEmpty(), "tick " + tick + " " + describe(result));
+            }
+        }
+    }
+
+    /** A destination whose box reaches 0.05 into the column east of it. */
+    private static final Vec3 ACROSS_BORDER = new Vec3(8 * 16 - 0.25, FLOOR_Y, 8 * 16 + 8.5);
+
+    /**
+     * BlockCollisions skips a column ClientChunkCache#getChunk does not hold, so a client that has not handled the
+     * column east of it jumps the full height under that column's ceiling; standing under it first shows nothing about
+     * that column.
+     */
+    @Test
+    void jumpingUnderTheCeilingOfAColumnSentAfterTheLandingRaisesNoFlag() throws Exception {
+        try (var f = teleportedTo(ACROSS_BORDER)) {
+            sendColumn(f, 7, 8, (x, z) -> true);
+            move(f, ACROSS_BORDER, false);
+            assertTrue(move(f, ACROSS_BORDER, true).result().getFlags().isEmpty());
+            sendColumnWithCeiling(f, 8, 8);
+            PredictionResult standing = move(f, ACROSS_BORDER, true).result();
+            assertTrue(standing.getFlags().isEmpty(), describe(standing));
+            f.input(JUMP);
+            PredictionResult jump = move(f, ACROSS_BORDER.add(0, JUMP_POWER, 0), false).result();
+            assertTrue(jump.getFlags().isEmpty(), describe(jump));
+        }
+    }
+
+    /** Landing on a column shows nothing about a column sent after it. */
+    @Test
+    void jumpingUnderTheCeilingOfAColumnSentAfterTheOneLandedOnRaisesNoFlag() throws Exception {
+        try (var f = teleportedTo(ACROSS_BORDER)) {
+            sendColumn(f, 7, 8, (x, z) -> true);
+            sendColumnWithCeiling(f, 8, 8);
+            move(f, ACROSS_BORDER, false);
+            assertTrue(move(f, ACROSS_BORDER, true).result().getFlags().isEmpty());
+            f.input(JUMP);
+            PredictionResult jump = move(f, ACROSS_BORDER.add(0, JUMP_POWER, 0), false).result();
+            assertTrue(jump.getFlags().isEmpty(), describe(jump));
+        }
+    }
+
+    /** A client handles chunk packets in order: landing on a column shows it holds the ceiling's column sent before. */
+    @Test
+    void jumpingThroughTheCeilingOfAColumnSentBeforeTheOneLandedOnFlags() throws Exception {
+        try (var f = teleportedTo(ACROSS_BORDER)) {
+            sendColumnWithCeiling(f, 8, 8);
+            sendColumn(f, 7, 8, (x, z) -> true);
+            move(f, ACROSS_BORDER, false);
+            assertTrue(move(f, ACROSS_BORDER, true).result().getFlags().isEmpty());
+            f.input(JUMP);
+            PredictionResult jump = move(f, ACROSS_BORDER.add(0, JUMP_POWER, 0), false).result();
+            assertFalse(jump.getFlags().isEmpty(), describe(jump));
+        }
+    }
+
+    /** The distance LivingEntity#travel falls from rest in {@code ticks} ticks of air. */
+    private static double fall(int ticks) {
+        double velocity = 0.0D, distance = 0.0D;
+        for (int tick = 0; tick < ticks; tick++) {
+            velocity = (velocity - 0.08D) * (double) 0.98F;
+            distance += velocity;
+        }
+        return distance;
+    }
+
     @Test
     void theSentColumnIsNotStoodOnAfterTheWindow() throws Exception {
         try (var f = teleportedTo(FAR)) {
@@ -473,6 +593,33 @@ class TeleportDestinationColumnInFlightTest {
             }
         }
         if (count > 0) sections[(floorY - world.getMinHeight()) >> 4] = CachedSection.received(states, count, 0);
+        int proof = f.player.sendTrailingTransaction();
+        world.addToCache(new CachedChunk(sections, proof), "minecraft:overworld", proof, chunkX, chunkZ);
+        return proof;
+    }
+
+    /**
+     * {@link #sendColumn} with a stone floor under every local x, z and a stone ceiling two blocks above
+     * {@link JavaTickFixture#FLOOR_Y} along local x = 0.
+     */
+    private static int sendColumnWithCeiling(JavaTickFixture f, int chunkX, int chunkZ) {
+        CompensatedWorld world = f.player.compensatedWorld;
+        CachedSection[] sections = new CachedSection[16];
+        PalettedSection[] states = new PalettedSection[sections.length];
+        int[] counts = new int[sections.length];
+        for (int x = 0; x < 16; x++) {
+            for (int z = 0; z < 16; z++) {
+                for (int y : x == 0 ? new int[] {FLOOR_Y - 1, FLOOR_Y + 2} : new int[] {FLOOR_Y - 1}) {
+                    int index = (y - world.getMinHeight()) >> 4;
+                    if (states[index] == null) states[index] = PalettedSection.blocks();
+                    states[index].getAndSet(CachedChunk.index(x, y & 15, z), BlockIds.STONE.defaultState());
+                    counts[index]++;
+                }
+            }
+        }
+        for (int i = 0; i < sections.length; i++) {
+            if (counts[i] > 0) sections[i] = CachedSection.received(states[i], counts[i], 0);
+        }
         int proof = f.player.sendTrailingTransaction();
         world.addToCache(new CachedChunk(sections, proof), "minecraft:overworld", proof, chunkX, chunkZ);
         return proof;
