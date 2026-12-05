@@ -179,6 +179,11 @@ experimental-checks: false
 # Cela est nécessaire car certains limiteurs de paquets ne comptent pas les paquets annulés par Cult.
 packet-spam-threshold: 100
 
+# Paper handles nine use packets (use_item, use_item_on) per this many milliseconds and ignores the rest; Cult answers
+# those itself. Set it to spam-limiter.incoming-packet-threshold of the servers' paper-global.yml, or to -1 where
+# that is disabled. A reload applies a change.
+incoming-packet-threshold: 300
+
 # Cult peut faire en sorte qu’un joueur sorti de l’état de vol n’ait pas plus de X ms de ping
 # Cela est dû au fait que Cult ne vérifie pas encore les joueurs en vol
 # Pour désactiver, utilisez -1
@@ -446,4 +451,4 @@ cult:
 check-name-version: 4
 
 config-flavor: V2
-config-version: 22
+config-version: 23

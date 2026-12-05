@@ -183,6 +183,11 @@ experimental-checks: false
 # po prostu wyrzucić gracza? Jest to wymagane, ponieważ niektóre limitery pakietów nie liczą pakietów anulowanych przez Culta.
 packet-spam-threshold: 100
 
+# Paper obsługuje dziewięć pakietów użycia (use_item, use_item_on) na tyle milisekund i ignoruje pozostałe; na te
+# Cult odpowiada sam. Ustaw tu wartość spam-limiter.incoming-packet-threshold z paper-global.yml serwerów albo -1,
+# jeśli jest tam wyłączona. Zmiana obowiązuje po przeładowaniu.
+incoming-packet-threshold: 300
+
 # Cult jest w stanie egzekwować, że gracz, który nie jest w stanie lotu, nie może mieć więcej niż X milisekund pingu.
 # Wynika to z faktu, że Cult obecnie nie sprawdza latających graczy.
 # Aby wyłączyć, użyj -1.
@@ -449,4 +454,4 @@ cult:
 check-name-version: 4
 
 config-flavor: V2
-config-version: 22
+config-version: 23

@@ -94,11 +94,13 @@ public final class CultConfigSpecs {
      *
      * <p>v21 → v22: adds {@code skip-unheld-checks}; default rewriting adds the key.
      *
+     * <p>v22 → v23: adds {@code incoming-packet-threshold}; default rewriting adds the key.
+     *
      * <p>Settings the operator added that the bundled default lacks, such as a check's {@code exempt-regex} or
      * {@code drift}, survive every upgrade, except the keys a step moves or drops when the file predates it.
      */
     public static @NotNull ConfigUpdater.Spec mainConfig() {
-        return ConfigUpdater.Spec.builder("/config/", 22, ConfigUpdater.ConfigFlavor.V2)
+        return ConfigUpdater.Spec.builder("/config/", 23, ConfigUpdater.ConfigFlavor.V2)
                 .keepOperatorKeys()
                 .retires(10, "history")
                 .retires(

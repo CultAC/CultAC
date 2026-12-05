@@ -226,7 +226,7 @@ class CloudSettingsTest {
                 assertTrue(text.contains("  url: \"\""), locale);
                 assertTrue(text.contains("  api-key: \"\""), locale);
                 assertTrue(text.contains("  server-id: \"\""), locale);
-                assertTrue(text.contains("config-version: 22"), locale);
+                assertTrue(text.contains("config-version: 23"), locale);
             }
         }
     }
