@@ -103,6 +103,12 @@ final class ServerBlockView {
                 || pendingColumns.containsKey(CompensatedWorld.chunkPositionToLong(chunkX, chunkZ));
     }
 
+    /** The id of the newest sent but unapplied state, or 0 when the compensated world is current. */
+    long sentId(long position) {
+        long id = sentIds.get(position);
+        return id <= supersededIds.get(columnOf(position)) ? 0L : id;
+    }
+
     /** The newest sent but unapplied state, or {@link #UNKNOWN} when the compensated world is current. */
     int sentState(long position) {
         long id = sentIds.get(position);

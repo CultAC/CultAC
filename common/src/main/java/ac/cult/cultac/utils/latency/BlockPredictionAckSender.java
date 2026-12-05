@@ -70,14 +70,16 @@ public final class BlockPredictionAckSender {
             player.latencyUtils.addRealTimeTask(
                     transaction.transaction(), () -> player.getInventory().applyCursorCorrection(cursor));
         }
+        boolean refusedUnderClient = false;
         if (acknowledge) {
             packets.add(new CultWrite(new ClientboundBlockChangedAck(sequence), true));
-            player.compensatedWorld.handlePredictionConfirmation(sequence, transaction);
+            refusedUnderClient = player.compensatedWorld.handlePredictionConfirmation(sequence, transaction);
         }
         packets.add(transaction.packet());
 
         // Vanilla processes bundled sub-packets in order and only then replies to the ping.
         // This makes the pong an exact marker for the client applying the ack and updates.
         player.user.write(packets, true);
+        if (refusedUnderClient) player.getSetbackTeleportUtil().executeForceResync("refused place");
     }
 }

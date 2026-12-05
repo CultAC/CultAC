@@ -10,7 +10,8 @@ import ac.cult.cultac.utils.math.Vec3;
  *
  * <ul>
  *   <li>It comes only from server-verified state: a placement the server or Cult sent, an answered teleport, or a
- *       movement every check passed. Never from a flagged or claimed position.
+ *       movement every check passed. Never from a flagged or claimed position, nor from a movement that met a block
+ *       predicted for an action the server has not answered.
  *   <li>A movement is staged until every check on it, and its packet's receive handlers, have run, so a check that sets
  *       it back rolls back past it, not onto it.
  *   <li>A staged movement commits only over the safe position it was staged over. A placement, answer or release that
