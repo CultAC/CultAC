@@ -195,6 +195,7 @@ public class PacketEntity {
                 copy ? newPacketLocation.copy() : newPacketLocation,
                 blockEntityState,
                 blockEntityPhysicalBox == null ? null : copy ? blockEntityPhysicalBox.copy() : blockEntityPhysicalBox,
+                passengerPhysicalBox == null ? null : copy ? passengerPhysicalBox.copy() : passengerPhysicalBox,
                 clientPhysicalPosition,
                 desyncClientPos,
                 deltaMovement,
@@ -210,6 +211,7 @@ public class PacketEntity {
         newPacketLocation = state.location();
         blockEntityState = state.pass();
         blockEntityPhysicalBox = state.physicalBox();
+        passengerPhysicalBox = state.passengerBox();
         clientPhysicalPosition = state.physicalPosition();
         desyncClientPos = state.codecPosition();
         deltaMovement = state.velocity();
@@ -218,6 +220,13 @@ public class PacketEntity {
         clientPhysicalYaw = state.yaw();
         clientPhysicalPitch = state.pitch();
         clientPhysicalYawCurrent = state.yawCurrent();
+    }
+
+    /** Adopts a detached replay as tracked state, keeping the tracked seat ordinary position readers inherit. */
+    void resumeTrackedPhysics(ClientPhysicsSnapshot state) {
+        SimpleCollisionBox seat = passengerPhysicalBox;
+        restorePhysics(state);
+        passengerPhysicalBox = seat;
     }
 
     public void setPacketDeltaMovement(Vec3 movement) {
@@ -1083,6 +1092,8 @@ public class PacketEntity {
 
     void setRiderReplayPosition(SimpleCollisionBox box) {
         blockEntityPhysicalBox = null;
+        // The tracked seat stays with the tracked state: the replay's own seat is this position.
+        passengerPhysicalBox = null;
         clientPhysicalPosition = positionFromCollisionBox(box);
         clientPhysicalPositionExact = true;
     }
@@ -1090,6 +1101,7 @@ public class PacketEntity {
     /** ClientLevel#tickPassenger calls commonTick before rideTick's push and subsequent positionRider. */
     void replayRiderCommonTick(CultPlayer player) {
         blockEntityPhysicalBox = null;
+        passengerPhysicalBox = null;
         if (!hasActiveLocalRootInterpolation()) return;
         stepInterpolation(player);
         if (oldPacketLocation != null) {
