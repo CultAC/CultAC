@@ -44,11 +44,18 @@ final class SneakEdgeClient {
     private ServerboundPlayerInput keys;
     private boolean lastShift = true;
     private float itemUseMultiplier = 1.0F;
+    private double sentAtX = Double.NaN;
+    private double faceX = Double.POSITIVE_INFINITY;
+    private double faceZ = Double.POSITIVE_INFINITY;
 
     SneakEdgeClient(JavaTickFixture f, double x) {
+        this(f, x, 0.5);
+    }
+
+    SneakEdgeClient(JavaTickFixture f, double x, double z) {
         this.f = f;
         this.x = x;
-        this.z = 0.5;
+        this.z = z;
         this.sentX = x;
         this.sentZ = z;
         f.place(new Vec3(x, FLOOR_Y, z), new Vec3(0, GROUNDED_Y, 0));
@@ -58,6 +65,12 @@ final class SneakEdgeClient {
         return f;
     }
 
+    /** The faces of blocks Entity#collide stops the box's +x and +z sides at. */
+    void faces(double x, double z) {
+        faceX = x;
+        faceZ = z;
+    }
+
     /** LocalPlayer#modifyInput's item-use multiplier from this tick on. */
     void itemUse(float multiplier) {
         itemUseMultiplier = multiplier;
@@ -65,6 +78,16 @@ final class SneakEdgeClient {
 
     PredictionResult tick(ServerboundPlayerInput keys) {
         return tick(keys, false, 0.0);
+    }
+
+    /** Runs one client tick that sends {@code x} on x, wherever vanilla's move ends. */
+    PredictionResult tickTo(ServerboundPlayerInput keys, double x) {
+        sentAtX = x;
+        try {
+            return tick(keys, true, 0.0);
+        } finally {
+            sentAtX = Double.NaN;
+        }
     }
 
     /** Runs one client tick; {@code past} moves the sent position that far beyond vanilla's along +x. */
@@ -79,11 +102,14 @@ final class SneakEdgeClient {
         lastShift = keys.shift();
         double deltaX = velocityX + input.x;
         double deltaZ = velocityZ + input.z;
-        double movedX = keys.shift() ? backOff(x, deltaX) : deltaX;
-        x += movedX + past;
-        z += deltaZ;
-        velocityX = deltaX * GROUND_FRICTION;
-        velocityZ = deltaZ * GROUND_FRICTION;
+        double backedOffX = keys.shift() ? backOff(x, deltaX) : deltaX;
+        double movedX = Math.min(backedOffX, faceX - (x + 0.3));
+        double movedZ = Math.min(deltaZ, faceZ - (z + 0.3));
+        x = Double.isNaN(sentAtX) ? x + movedX + past : sentAtX;
+        z += movedZ;
+        // Entity#move zeroes deltaMovement on each axis Entity#collide shortened.
+        velocityX = Math.abs(movedX - backedOffX) < 1.0E-5F ? deltaX * GROUND_FRICTION : 0.0;
+        velocityZ = Math.abs(movedZ - deltaZ) < 1.0E-5F ? deltaZ * GROUND_FRICTION : 0.0;
         positionReminder++;
         double fromSentX = x - sentX;
         double fromSentZ = z - sentZ;
@@ -98,7 +124,7 @@ final class SneakEdgeClient {
             f.tickEnd();
             result = f.player.checkManager.getSimulationProcessor().getLastPrediction();
         }
-        ticks.add(new Tick(result, sent, movedX != deltaX));
+        ticks.add(new Tick(result, sent, backedOffX != deltaX));
         return result;
     }
 
