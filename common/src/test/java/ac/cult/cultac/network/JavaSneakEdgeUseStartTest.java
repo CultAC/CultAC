@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
@@ -37,6 +38,10 @@ class JavaSneakEdgeUseStartTest {
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final float USING = 0.2F;
+    /** A four-bite cake's +x side, at head height over the drop. */
+    private static final double CAKE_SIDE_X = 9.0 + 9.0 / 16.0;
+    /** From here the same approach ends its crouched ticks about 1.04E-4 short of the cake's side. */
+    private static final double CAKE_APPROACH_X = 8.3808;
     /** Crouching, then four walking ticks and three crouched ones from here end one tick short of the edge with a carried delta. */
     private static final double APPROACH_X = 8.3935;
 
@@ -108,6 +113,46 @@ class JavaSneakEdgeUseStartTest {
             PredictionResult result = client.tick(SNEAK_FORWARD_RIGHT, true, 0.0);
             assertTrue(result.getFlags().isEmpty(), describe(result));
         }
+    }
+
+    /**
+     * The same approach toward a cake at head height: Entity#collide stops the box at the cake's side, short of where
+     * Player#maybeBackOffFromEdge's one 0.05 step leaves either multiplier's delta, and Entity#move keeps the position,
+     * as that collided move's squared length is under 1.0E-7 and the delta's vertical part is not.
+     */
+    @ParameterizedTest
+    @ValueSource(floats = {1.0F, USING})
+    void approachingTheEdgeShortOfACakeAsAUseMayStartRaisesNoFlag(float multiplier) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            SneakEdgeClient client = approachedACake(f, multiplier);
+            for (int i = 0; i < 3; i++) {
+                PredictionResult result = client.tick(SNEAK_FORWARD, true, 0.0);
+                assertTrue(exact(result), "tick " + i + " " + describe(result));
+            }
+        }
+    }
+
+    /** The same approach, closing the gap to the cake's side that Entity#move keeps. */
+    @ParameterizedTest
+    @ValueSource(floats = {1.0F, USING})
+    void approachingTheEdgeOntoACakesSideFlags(float multiplier) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            SneakEdgeClient client = approachedACake(f, multiplier);
+            PredictionResult result = client.tickTo(SNEAK_FORWARD, CAKE_SIDE_X - 0.3F);
+            assertFalse(result.getFlags().isEmpty(), describe(result));
+        }
+    }
+
+    private static SneakEdgeClient approachedACake(JavaTickFixture f, float multiplier) {
+        var registry = DataTables.defaults().registry();
+        int cake = registry.with(registry.block("minecraft:cake").defaultState(), "bites", "4");
+        for (int z = -1; z <= 1; z++) f.player.compensatedWorld.updateBlock(new BlockPos(9, FLOOR_Y + 1, z), cake);
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+        f.player.xRot = TOWARD_EDGE_YAW;
+        SneakEdgeClient client = new SneakEdgeClient(f, CAKE_APPROACH_X);
+        client.faces(CAKE_SIDE_X, Double.POSITIVE_INFINITY);
+        approach(f, client, multiplier);
+        return client;
     }
 
     private static SneakEdgeClient approachedWithAUseStarted(JavaTickFixture f, float multiplier) {

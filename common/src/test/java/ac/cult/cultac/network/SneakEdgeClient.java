@@ -105,11 +105,18 @@ final class SneakEdgeClient {
         double backedOffX = keys.shift() ? backOff(x, deltaX) : deltaX;
         double movedX = Math.min(backedOffX, faceX - (x + 0.3));
         double movedZ = Math.min(deltaZ, faceZ - (z + 0.3));
-        x = Double.isNaN(sentAtX) ? x + movedX + past : sentAtX;
-        z += movedZ;
         // Entity#move zeroes deltaMovement on each axis Entity#collide shortened.
         velocityX = Math.abs(movedX - backedOffX) < 1.0E-5F ? deltaX * GROUND_FRICTION : 0.0;
         velocityZ = Math.abs(movedZ - deltaZ) < 1.0E-5F ? deltaZ * GROUND_FRICTION : 0.0;
+        double collided = movedX * movedX + movedZ * movedZ;
+        double attempted = backedOffX * backedOffX + GROUNDED_Y * GROUNDED_Y + deltaZ * deltaZ;
+        // Entity#move skips setPos for a collided lengthSqr up to 1.0E-7 that is 1.0E-7 short of the attempted one.
+        if (!(collided > 1.0E-7 || attempted - collided < 1.0E-7)) {
+            movedX = 0.0;
+            movedZ = 0.0;
+        }
+        x = Double.isNaN(sentAtX) ? x + movedX + past : sentAtX;
+        z += movedZ;
         positionReminder++;
         double fromSentX = x - sentX;
         double fromSentZ = z - sentZ;
