@@ -153,6 +153,11 @@ public class PredictionResult {
     @Setter
     boolean clientOnlyWorld;
 
+    /** Whether the tick was predicted with the server's states at the positions of the predictions it has not ended. */
+    @Getter
+    @Setter
+    boolean serverStateWorld;
+
     @Setter
     Object profileResult;
 

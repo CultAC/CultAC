@@ -1228,12 +1228,14 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 // The movement's end state is resolved in the world it was predicted in.
                 this.player.compensatedWorld.setInFlightView(result.isInFlightWorld());
                 this.player.compensatedWorld.setClientOnlyView(result.isClientOnlyWorld());
+                this.player.compensatedWorld.setServerStateView(result.isServerStateWorld());
                 try {
                     commit = MovementEngines.requireForProfile(movementProfile)
                             .commitNextTick(this.player, result, this.lastPrediction, diff, this.profileCarry);
                 } finally {
                     this.player.compensatedWorld.setInFlightView(false);
                     this.player.compensatedWorld.setClientOnlyView(false);
+                    this.player.compensatedWorld.setServerStateView(false);
                 }
             }
             this.applyProfileCommit(commit);
@@ -1589,6 +1591,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         : null;
                 if (withheld != null) {
                     withheld.setClientOnlyWorld(travelled.isClientOnlyWorld());
+                    withheld.setServerStateWorld(travelled.isServerStateWorld());
                     this.handlePossibleRealities(withheld);
                     committed = withheld;
                     movement = withheld.getLegacyLikePredictionVector();
@@ -1845,6 +1848,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * whether or not the server receives the use, and the client collides with it until it applies the correction. A
      * movement only the second world accepts rests on a state the server does not have; GhostBlockMitigator resyncs
      * the client, so it reaches neither the server nor the safe position. It is tried only where that resync is sent.
+     *
+     * <p>A movement that flags beside a placement the client has not ended is predicted with the server's states at
+     * the positions predicted for it: the client holds those wherever its own prediction changed nothing.
+     * GhostBlockMitigator resyncs that movement as well.
      */
     private PredictionResult predictClientOnlyBlocks(
             CultPlayer player,
@@ -1879,40 +1886,47 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 || player.isBedrockMovement()
                 || selected.getFlags().isEmpty()
                 || selected.isExempt()
-                || !world.holdsClientOnly()
                 || this.isExempt(movementProfile, selected.getSimulationContext())
                 || !player.getSetbackTeleportUtil().resyncsClient()) return selected;
+        boolean pending = world.hasPendingBlockPredictions()
+                && player.getGhostBlockMitigator().meetsPendingPlacement(start, end);
         boolean preferred = this.preferInFlight;
-        // Both memos hold colliders gathered in the other world.
-        stepCollisionMemo.open(memoise);
-        collisionProbe.openGatherMemo(memoise);
-        world.setClientOnlyView(true);
-        try {
-            PredictionResult other = predictInFlightColumns(
-                    player,
-                    startingVel,
-                    lastPrediction,
-                    target,
-                    start,
-                    end,
-                    lastTickSkip,
-                    testing,
-                    xRot,
-                    yRot,
-                    authoredMovementFrame,
-                    movementProfile,
-                    memoise);
-            if (!other.getFlags().isEmpty()) {
-                this.preferInFlight = preferred;
-                return selected;
-            }
-            other.setClientOnlyWorld(true);
-            return other;
-        } finally {
-            world.setClientOnlyView(false);
+        for (boolean clientOnly : new boolean[] {true, false}) {
+            if (clientOnly ? !world.holdsClientOnly() : !pending) continue;
+            // Both memos hold colliders gathered in the other world.
             stepCollisionMemo.open(memoise);
             collisionProbe.openGatherMemo(memoise);
+            if (clientOnly) world.setClientOnlyView(true);
+            else world.setServerStateView(true);
+            try {
+                PredictionResult other = predictInFlightColumns(
+                        player,
+                        startingVel,
+                        lastPrediction,
+                        target,
+                        start,
+                        end,
+                        lastTickSkip,
+                        testing,
+                        xRot,
+                        yRot,
+                        authoredMovementFrame,
+                        movementProfile,
+                        memoise);
+                if (other.getFlags().isEmpty()) {
+                    if (clientOnly) other.setClientOnlyWorld(true);
+                    else other.setServerStateWorld(true);
+                    return other;
+                }
+                this.preferInFlight = preferred;
+            } finally {
+                world.setClientOnlyView(false);
+                world.setServerStateView(false);
+                stepCollisionMemo.open(memoise);
+                collisionProbe.openGatherMemo(memoise);
+            }
         }
+        return selected;
     }
 
     /**
