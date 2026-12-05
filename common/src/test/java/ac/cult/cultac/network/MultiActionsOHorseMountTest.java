@@ -12,12 +12,14 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerLookAt;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRotateHead;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
@@ -234,6 +236,102 @@ class MultiActionsOHorseMountTest {
         }
     }
 
+    /**
+     * From 26.4 ClientPacketListener#handleEntityPositionSync gives the sync's yHeadRot to LivingEntity#lerpHeadTo,
+     * and ServerEntity sends no rotate_head for a head yaw a sync carried. A third of the way from 90 to the sync's
+     * 45.3 in the horse's first tick is what its second tick makes yHeadRotO.
+     */
+    @Test
+    void theLookAMountGivesFromAHeadAPositionSyncTurnedDoesNotFlag() throws Exception {
+        try (var f = inventoryOpen(new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_4))) {
+            positionSync(f, 45.3f, true);
+            f.tickEnd();
+            f.tickEnd();
+            mount(f);
+            look(f, (float) (90.0 + 1.0 / 3 * ((double) 45.3f - 90.0)), 0.0f);
+            f.tickEnd();
+            assertEquals(0, violations(f));
+        }
+    }
+
+    @Test
+    void aLookOffTheHeadAPositionSyncTurnedFlags() throws Exception {
+        try (var f = inventoryOpen(new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_4))) {
+            positionSync(f, 45.3f, true);
+            f.tickEnd();
+            f.tickEnd();
+            mount(f);
+            look(f, 90.0f, 0.0f);
+            f.tickEnd();
+            assertEquals(1, violations(f));
+        }
+    }
+
+    /** Before 26.4 ClientPacketListener#handleEntityPositionSync leaves the head where it is. */
+    @Test
+    void aPositionSyncLeavesTheHeadOfAClientBefore26_4() throws Exception {
+        try (var f = inventoryOpen()) {
+            positionSync(f, 45.3f, true);
+            f.tickEnd();
+            f.tickEnd();
+            mount(f);
+            look(f, 90.0f, 0.0f);
+            f.tickEnd();
+            assertEquals(0, violations(f));
+        }
+    }
+
+    /**
+     * A wire before 26.4 carries no head yaw, and ViaVersion writes a 26.4 client the one the server last sent: the
+     * sync starts the three steps to it again. Two ticks into a rotate_head to 45 the head is at 60, the sync's first
+     * step takes it a third of the way on, to 55, and the tick after makes that yHeadRotO; left alone the lerp would
+     * have ended at 45 by then.
+     */
+    @Test
+    void aPositionSyncFromAWireBefore26_4RestartsTheHeadLerpOfA26_4Client() throws Exception {
+        try (var f = inventoryOpen(JavaTickFixture.olderHost(ProtocolVersion.V26_3, ClientVersion.V_26_4))) {
+            rotateHead(f, 45.0f);
+            f.tickEnd();
+            f.tickEnd();
+            positionSync(f, 0.0f, false);
+            f.tickEnd();
+            f.tickEnd();
+            mount(f);
+            look(f, 55.0f, 0.0f);
+            f.tickEnd();
+            assertEquals(0, violations(f));
+        }
+    }
+
+    /**
+     * The last step of a lerp from a head another rider left is that head plus wrapDegrees of the difference, rounded
+     * to float: a sync's head yaw plus whole turns only when float holds that sum, which it does for a rotate_head
+     * angle and not for any yaw. The look the mount then gives is not known.
+     */
+    @Test
+    void theLookAMountGivesFromAHeadAPositionSyncSetAfterARideIsNotKnown() throws Exception {
+        try (var f = inventoryOpen(new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_4))) {
+            riddenByAnotherPlayer(f);
+            positionSync(f, 45.3f, true);
+            for (int tick = 0; tick < 4; tick++) f.tickEnd();
+            mount(f);
+            look(f, 123.0f, 10.0f);
+            f.tickEnd();
+            assertEquals(0, violations(f));
+        }
+    }
+
+    /** A position sync that leaves the horse where it stands, facing as it was summoned. */
+    private static void positionSync(JavaTickFixture f, float headYaw, boolean hasHeadYaw) {
+        var sync = new ClientboundEntityPositionSync(
+                HORSE, new PositionPath.Linear(new Vec3d(0.5, FLOOR_Y, 0.5)), 90.0f, 0.0f, headYaw, hasHeadYaw, true);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, sync, false);
+        f.player.packetEntityReplication.onEntityPositionSync(event, f.player, sync);
+        event.tasksAfter().forEach(Runnable::run);
+        f.pongThrough(f.player.lastTransactionSent.get());
+    }
+
     private static void riddenByAnotherPlayer(JavaTickFixture f) {
         f.addRemotePlayer(RIDER, new Vec3(0.5, FLOOR_Y, 0.5), GameMode.SURVIVAL);
         ((PacketEntityHorse) f.player.compensatedEntities.getEntity(HORSE)).hasSaddle = true;
@@ -261,7 +359,14 @@ class MultiActionsOHorseMountTest {
     }
 
     private static JavaTickFixture inventoryOpen(ClientboundAddEntity spawn, boolean moves) throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3);
+        return inventoryOpen(new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3), spawn, moves);
+    }
+
+    private static JavaTickFixture inventoryOpen(JavaTickFixture f) {
+        return inventoryOpen(f, SUMMONED, false);
+    }
+
+    private static JavaTickFixture inventoryOpen(JavaTickFixture f, ClientboundAddEntity spawn, boolean moves) {
         MultiActionsO check = f.player.checkManager.getCheck(MultiActionsO.class);
         f.player.setExperimentalChecks(true);
         check.setEnabled(true);
