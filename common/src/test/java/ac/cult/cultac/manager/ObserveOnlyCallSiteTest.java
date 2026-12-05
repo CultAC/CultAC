@@ -296,6 +296,7 @@ class ObserveOnlyCallSiteTest {
             reload/host/GenerationManager.java#beginStop(Path) shutdown
             reload/host/GenerationManager.java#disconnect(Object) disconnect
             reload/host/GenerationManager.java#handoff(Object,Object) disconnect x2
+            reload/host/GenerationManager.java#pin(Object) disconnect
             reload/host/GenerationManager.java#stop() shutdown
             velocity/CultVelocityPlugin.java#login(PostLoginEvent) disconnect x2
             velocity/CultVelocityPlugin.java#shutdown(ProxyShutdownEvent) shutdown
