@@ -65,7 +65,7 @@ public final class PassengerRideTick {
                         anchor == null ? onGround.determinePessimistically() : anchor.onGround(),
                         anchor == null ? support : anchor.support(), state.stuckSpeed(), state.fallDistance(),
                         anchor == null ? ClientPistonDeltas.NONE : anchor.pistonDeltas(), state.powderContact(),
-                        false, false, state.playerEyeFluidContact()), onFootJumpDelay,
+                        false, false, state.playerEyeFluidContact(), false), onFootJumpDelay,
                         state.movementPatch(), state.fluidTagOrder(), player.pose, recorded));
             }
         }

@@ -227,7 +227,8 @@ public record JavaPassAfterTravel(
                         effects.powderContact(),
                         fall.touchingWater(),
                         fall.touchingLava(),
-                        fall.playerEyeFluidContact());
+                        fall.playerEyeFluidContact(),
+                        outcome.sweptWater());
                 results.add(new JavaPassAfterTravel(
                         state,
                         pose,

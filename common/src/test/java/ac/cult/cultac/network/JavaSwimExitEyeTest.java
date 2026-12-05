@@ -163,7 +163,8 @@ class JavaSwimExitEyeTest {
                 state.fluidTagOrder(),
                 state.spinRebound(),
                 state.fallDistanceMax(),
-                state.vanillaMath());
+                state.vanillaMath(),
+                state.sweptWater());
     }
 
     /** The tick of a possible attack reset; the velocity carried into the next tick. */

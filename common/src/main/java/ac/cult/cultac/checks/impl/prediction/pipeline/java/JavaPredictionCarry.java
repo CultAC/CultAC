@@ -44,7 +44,8 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
                     state.fluidTagOrder(),
                     state.spinRebound(),
                     state.fallDistanceMax(),
-                    state.vanillaMath()));
+                    state.vanillaMath(),
+                    state.sweptWater()));
         return withStates(next);
     }
 
@@ -80,7 +81,8 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
                             state.fluidTagOrder(),
                             state.spinRebound(),
                             state.fallDistanceMax(),
-                            state.vanillaMath()));
+                            state.vanillaMath(),
+                            state.sweptWater()));
         }
         return next == null ? this : withStates(next);
     }
@@ -141,7 +143,8 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
                     state.fluidTagOrder(),
                     state.spinRebound(),
                     state.fallDistanceMax(),
-                    state.vanillaMath());
+                    state.vanillaMath(),
+                    state.sweptWater());
             if (!transformed.contains(next)) transformed.add(next);
         }
         return new JavaPredictionCarry(actor, fallDistance, transformed, powderContact);
@@ -158,7 +161,9 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
      * spinRebound records a completed hit; velocity already includes its rebound and every subsequent write. The fall
      * distance is any value from fallDistance to fallDistanceMax: the debug allowance's readings can leave a range. The
      * tick runs on fallDistance, and splits into both ends only where the value changes movement (powder snow, see
-     * {@link #fallRangeMovesDifferently}, and a sneaking player's edge backoff).
+     * {@link #fallRangeMovesDifferently}, and a sneaking player's edge backoff). sweptWater is
+     * EntityFluidInteraction's touchedWhileMoving for a water: a block pass of this tick met one, which holds the fall
+     * distance at zero in every later pass until the next tick's Entity#baseTick clears it.
      */
     public record State(
             Vec3 velocity,
@@ -171,7 +176,8 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
             ClientFluidTagOrder fluidTagOrder,
             boolean spinRebound,
             double fallDistanceMax,
-            Boolean vanillaMath) {
+            Boolean vanillaMath,
+            boolean sweptWater) {
         /** A state either trig table may travel from. */
         public State(
                 Vec3 velocity,
@@ -195,7 +201,8 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
                     fluidTagOrder,
                     spinRebound,
                     fallDistanceMax,
-                    null);
+                    null,
+                    false);
         }
 
         public State(
@@ -234,7 +241,8 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
                     fluidTagOrder,
                     spinRebound,
                     high,
-                    vanillaMath);
+                    vanillaMath,
+                    sweptWater);
         }
 
         /**
@@ -253,7 +261,8 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
                     fluidTagOrder,
                     spinRebound,
                     fallDistanceMax,
-                    vanilla);
+                    vanilla,
+                    sweptWater);
         }
 
         /** This state starting its next travel at {@code start} instead. */
@@ -269,7 +278,27 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
                     fluidTagOrder,
                     spinRebound,
                     fallDistanceMax,
-                    vanillaMath);
+                    vanillaMath,
+                    sweptWater);
+        }
+
+        /** This state with {@code swept} for whether the actor's block passes met a water this tick. */
+        public State withSweptWater(boolean swept) {
+            return swept == sweptWater
+                    ? this
+                    : new State(
+                            velocity,
+                            fallDistance,
+                            stuckSpeed,
+                            movementPatch,
+                            pistonStart,
+                            powderContact,
+                            playerEyeFluidContact,
+                            fluidTagOrder,
+                            spinRebound,
+                            fallDistanceMax,
+                            vanillaMath,
+                            swept);
         }
 
         /** Whether the fall distance is a range rather than one value. */
@@ -329,7 +358,8 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
                     fluidTagOrder,
                     spinRebound,
                     fallDistanceMax,
-                    vanillaMath);
+                    vanillaMath,
+                    sweptWater);
         }
 
         /** WATER membership at refresh; the raw cache is the state carried into later queries. */
@@ -390,7 +420,8 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
                     fluidTagOrder,
                     spinRebound,
                     fallDistanceMax,
-                    vanillaMath);
+                    vanillaMath,
+                    sweptWater);
         }
 
         public State withFluidTagOrder(ClientFluidTagOrder order) {
@@ -405,7 +436,8 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
                     order,
                     spinRebound,
                     fallDistanceMax,
-                    vanillaMath);
+                    vanillaMath,
+                    sweptWater);
         }
 
         public State {

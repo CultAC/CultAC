@@ -393,7 +393,7 @@ public final class JavaInsideBlockEffects {
             JavaFallDistance.BlockPass fall) {
         if (scan == null) return new State(distance, velocity, null);
         // A scan without callbacks holds only what the fall bookkeeping reads, which a settled one ignores.
-        if (!scan.callbacks() && !slime && (fall == null || fall.settled(distance)))
+        if (!scan.callbacks() && !slime && (fall == null || fall.settled()))
             return new State(
                     fall == null ? distance : fall.finish(scan.actor(), distance, landed, velocity.y), velocity, null);
         ClientVersion version = context == null ? player.getClientVersion() : context.getVersion();

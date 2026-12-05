@@ -439,7 +439,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     state.powderContact(),
                     stateFluidContact(state, true, waterBeforePass),
                     stateFluidContact(state, false, lavaBeforePass),
-                    state.playerEyeFluidContact());
+                    state.playerEyeFluidContact(),
+                    state.sweptWater());
             boolean forks = JavaMovementPatch.forksPistonRule(
                     this.player.getClientVersion(), this.player.provenMovementPatch, state.movementPatch());
             for (int fork = 0; fork < (forks ? 2 : 1); fork++) {
@@ -516,7 +517,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                                 state.fluidTagOrder(),
                                 state.spinRebound())
                         .withFallDistance(end.fallDistance(), fallHigh)
-                        .withVanillaMath(state.vanillaMath());
+                        .withVanillaMath(state.vanillaMath())
+                        .withSweptWater(end.sweptWater());
                 // The 1.21.9 alternative stays only where its stuck-scaled moves changed the outcome.
                 if (fork == 1 && after.contains(next.withPatch(state.movementPatch()))) continue;
                 if (!after.contains(next)) after.add(next);

@@ -150,9 +150,29 @@ public final class JavaFallDistance {
             return new BlockPass(y + (to.y - from.y), inWater, inLava);
         }
 
-        /** Whether no block of the pass can change what it leaves of {@code distance}. */
-        boolean settled(double distance) {
-            return inWater || distance == 0 && !(movedY < 0.0);
+        /**
+         * This pass after an earlier pass of the same tick that met a water when {@code swept}:
+         * EntityFluidInteraction keeps touchedWhileMoving until the next Entity#baseTick's fluid update.
+         */
+        public BlockPass afterSweeping(boolean swept) {
+            sweptWater |= swept;
+            return this;
+        }
+
+        /**
+         * Whether this pass, or an earlier one of the tick, met a water. Entity#checkInsideBlocks also notes the water
+         * the actor stands in.
+         */
+        public boolean sweptWater() {
+            return inWater || sweptWater;
+        }
+
+        /**
+         * Whether no block of the pass can change what it leaves of a distance, nor what a later pass of the tick
+         * reads. A pass that leaves zero either way still notes the water it meets.
+         */
+        boolean settled() {
+            return inWater || sweptWater;
         }
 
         /**

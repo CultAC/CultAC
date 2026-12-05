@@ -98,7 +98,7 @@ public final class JavaPassengerTravel {
                         || effect(self, MovementEffect.LEVITATION) != null
                 ? 0 : prior.fallDistance();
         var before = new JavaPassState(start, velocity, ground, prior.support(), prior.stuckSpeed(), distance,
-                prior.pistonDeltas(), false, water, lava, fluids.eye());
+                prior.pistonDeltas(), false, water, lava, fluids.eye(), false);
         var env = new JavaBlockEntityMove.Environment(player, context, context.getPose(), context.getScale(),
                 keys.shift(), start, player.compensatedWorld.clientGameTime(), null, context.getMovementPatch());
         double gravity = gravity(self, velocity.y);
@@ -168,7 +168,7 @@ public final class JavaPassengerTravel {
         // LivingEntity#rideTick resets fall distance AFTER effects and positionRider.
         return new Result(new JavaPassState(state.position(), state.velocity(), state.onGround(), state.support(),
                 state.stuckSpeed(), 0, state.pistonDeltas(), state.powderContact(), state.inWater(), state.inLava(),
-                state.playerEyeFluidContact()), jumpDelay);
+                state.playerEyeFluidContact(), state.sweptWater()), jumpDelay);
     }
 
     /**
@@ -210,7 +210,8 @@ public final class JavaPassengerTravel {
     public static List<Pass> afterTick(
             CultPlayer player, SimulationContext context, JavaPassState state, Vec3 seat, Pose pose, Vec3 tickStart) {
         state = new JavaPassState(seat, state.velocity(), state.onGround(), state.support(), state.stuckSpeed(),
-                0, state.pistonDeltas(), state.powderContact(), state.inWater(), state.inLava(), state.playerEyeFluidContact());
+                0, state.pistonDeltas(), state.powderContact(), state.inWater(), state.inLava(),
+                state.playerEyeFluidContact(), state.sweptWater());
         // Remote LivingEntity pushes and Shulker peek moves interleave in ClientLevel's entity-tick order.
         var peeks = player.compensatedEntities.shulkerPeekMoves(false);
         List<Pass> states = List.of(new Pass(state, List.of()));

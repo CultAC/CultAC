@@ -157,7 +157,8 @@ final class JavaBlockEntityMove {
         if (env.actor() == player.compensatedEntities.getSelf() && player.gamemode == GameMode.SPECTATOR) {
             return new Moved(new JavaPassState(state.position().add(delta), state.velocity(), state.onGround(),
                     state.support(), state.stuckSpeed(), state.fallDistance(), state.pistonDeltas(),
-                    state.powderContact(), state.inWater(), state.inLava(), state.playerEyeFluidContact()),
+                    state.powderContact(), state.inWater(), state.inLava(), state.playerEyeFluidContact(),
+                    state.sweptWater()),
                     false, delta, delta);
         }
         ClientPistonDeltas deltas = state.pistonDeltas();
@@ -293,7 +294,8 @@ final class JavaBlockEntityMove {
                         state.powderContact(),
                         fluids.inWater(),
                         fluids.inLava(),
-                        eyeInWater),
+                        eyeInWater,
+                        state.sweptWater()),
                 true,
                 delta,
                 movement,
@@ -443,7 +445,8 @@ final class JavaBlockEntityMove {
                         && !(env.actor() == player.compensatedEntities.getSelf()
                                 && player.gamemode == GameMode.SPECTATOR)
                 ? JavaFallDistance.BlockPass.afterTravel(
-                        recordedBefore, start, state.position(), state.inWater(), state.inLava())
+                                recordedBefore, start, state.position(), state.inWater(), state.inLava())
+                        .afterSweeping(state.sweptWater())
                 : null;
         JavaInsideBlockEffects.State effects = JavaInsideBlockEffects.resolveBlockEntityMove(
                 player,
@@ -467,7 +470,8 @@ final class JavaBlockEntityMove {
                         state.powderContact() || effects.powderContact(),
                         state.inWater(),
                         state.inLava(),
-                        state.playerEyeFluidContact()),
+                        state.playerEyeFluidContact(),
+                        fall == null ? state.sweptWater() : fall.sweptWater()),
                 fall == null ? null : fall.boatLastYd());
     }
 

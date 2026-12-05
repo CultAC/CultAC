@@ -140,9 +140,10 @@ public final class JavaRiddenBoatTick {
                         prior.movementPatch(),
                         new JavaPredictionCarry.PistonStart(
                                 seat, after.onGround(), after.support(), after.pistonDeltas()),
-                        after.powderContact() || effects.powderContact(),
-                        0,
-                        prior.fluidTagOrder());
+                                after.powderContact() || effects.powderContact(),
+                                0,
+                                prior.fluidTagOrder())
+                        .withSweptWater(fall != null && fall.sweptWater());
                 if (!states.contains(state)) states.add(state);
                 if (firstTick == null) {
                     Double lastYd = fall == null ? moved.boatLastYd() : fall.boatLastYd();
@@ -158,9 +159,10 @@ public final class JavaRiddenBoatTick {
                             state.stuckSpeed(),
                             state.fallDistance(),
                             after.pistonDeltas(),
-                            state.powderContact(),
-                            before.inWater(),
-                            before.inLava());
+                                    state.powderContact(),
+                                    before.inWater(),
+                                    before.inLava())
+                            .withSweptWater(state.sweptWater());
                 }
             }
         }
