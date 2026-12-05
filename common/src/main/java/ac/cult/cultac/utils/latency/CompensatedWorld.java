@@ -26,6 +26,7 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameEventType;
 import ac.cult.cultac.utils.collisions.ClientBlockShapes;
 import ac.cult.cultac.utils.collisions.ViaClientBlockShapeMappings;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.*;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
@@ -35,6 +36,7 @@ import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -101,6 +103,11 @@ public class CompensatedWorld {
     private final BedrockClientOnlyBlocks bedrockClientOnlyBlocks = new BedrockClientOnlyBlocks();
     private final ClientOnlyBlocks clientOnly = new ClientOnlyBlocks();
     private boolean clientOnlyView;
+    // The block lists of the unanswered predictions a movement has met since the client was last placed.
+    private final Set<List<BlockPos>> metUnanswered = Collections.newSetFromMap(new IdentityHashMap<>());
+    // Per position, the newest update sent before the acknowledgement that ended its prediction. The client holds
+    // every older one back until that acknowledgement, which leaves this one's state.
+    private final Long2LongOpenHashMap answeredWith = new Long2LongOpenHashMap();
     // A view's exchange writes states the client or the server already holds: no block entity, piston or terrain
     // listener learns of it.
     private boolean viewWrite;
@@ -680,6 +687,7 @@ public class CompensatedWorld {
 
     /** ClientPacketListener#handleMovePlayer -> BlockStatePredictionHandler#onTeleport. */
     public void onClientTeleport() {
+        metUnanswered.clear();
         if (!tracksTeleportSequence()) return;
         lastTeleportPredictionSequence = clientWireSequence;
     }
@@ -701,15 +709,24 @@ public class CompensatedWorld {
         originalServerBlocks.clear();
         serverIsCurrentlyProcessingThesePredictions.clear();
         clientOnly.clear();
+        metUnanswered.clear();
+        answeredWith.clear();
     }
 
-    public void handlePredictionConfirmation(int prediction) {
+    /** {@link #handlePredictionConfirmation(int, int)} behind a ping of its own. */
+    public boolean handlePredictionConfirmation(int prediction) {
         player.sendTransaction();
-        handlePredictionConfirmation(prediction, player.lastTransactionSent.get());
+        return handlePredictionConfirmation(prediction, player.lastTransactionSent.get());
     }
 
-    public void handlePredictionConfirmation(int prediction, int transaction) {
+    /**
+     * An acknowledgement of {@code prediction} is written to the client ahead of the ping {@code transaction}. True
+     * when it leaves the server's state in place of a predicted block a movement has met: the caller resyncs the
+     * client once the acknowledgement is written.
+     */
+    public boolean handlePredictionConfirmation(int prediction, int transaction) {
         answeredPredictionSequence = Math.max(answeredPredictionSequence, prediction);
+        boolean refusedUnderClient = false;
         // The server acknowledges the sequence each action carried; a vanilla client sends its prediction counter
         // there, so a batch ends at the acknowledgement of its own sequence. Every batch is scanned.
         for (Iterator<PredictionBatch> it =
@@ -717,15 +734,85 @@ public class CompensatedWorld {
                 it.hasNext(); ) {
             PredictionBatch batch = it.next();
             if (batch.wireSequence() <= prediction) {
+                boolean met = metUnanswered.remove(batch.blocks());
+                refusedUnderClient |= serverAnswered(batch, transaction, prediction) && met;
                 applyBlockChanges(batch.blocks(), transaction, prediction);
                 it.remove();
             }
         }
         endGhostPositionsUpTo(prediction, transaction);
+        if (refusedUnderClient) metUnanswered.clear();
+        return refusedUnderClient;
     }
 
-    public void handlePredictionConfirmation(int prediction, CultPlayer.TrackedTransaction transaction) {
-        handlePredictionConfirmation(prediction, transaction.transaction());
+    public boolean handlePredictionConfirmation(int prediction, CultPlayer.TrackedTransaction transaction) {
+        return handlePredictionConfirmation(prediction, transaction.transaction());
+    }
+
+    /**
+     * ClientLevel#handleBlockChangedAck leaves each position of an acknowledged prediction with the newest state the
+     * server sent before the acknowledgement. Where that is not the predicted state, the server's world never held
+     * the prediction: the world takes the server's state as the acknowledgement is written, and the predicted one
+     * stays as a state only the client holds until the client applies the acknowledgement. True when a position
+     * changed. A client that is not returned to the server's position keeps its prediction in the world until it
+     * applies the acknowledgement.
+     */
+    private boolean serverAnswered(PredictionBatch answered, int transaction, int sequence) {
+        if (player.isBedrockMovement() || !player.getSetbackTeleportUtil().resyncsClient()) return false;
+        boolean refused = false;
+        for (BlockPos pos : answered.blocks()) {
+            long position = pos.asLong();
+            BlockPrediction prediction = originalServerBlocks.get(position);
+            if (prediction == null || prediction.getForBlockUpdate() != answered.blocks()) continue;
+            int server = getServerSentBlockStateIdAt(pos);
+            int predicted = getBlockStateIdAt(pos);
+            if (server == UNKNOWN_SERVER_STATE || server == predicted) continue;
+            originalServerBlocks.remove(position);
+            updateBlock(pos.getX(), pos.getY(), pos.getZ(), server);
+            clientOnly.hold(position, predicted, answered.wireSequence());
+            long newest = serverBlockView.sentId(position);
+            if (newest != 0L) answeredWith.put(position, newest);
+            Vec3 playerPosition = prediction.getPlayerPosition();
+            player.latencyUtils.addRealTimeTask(transaction, () -> {
+                boolean snapsBack = !tracksTeleportSequence() || lastTeleportPredictionSequence < sequence;
+                clientSyncedBlock(pos, server, playerPosition, snapsBack);
+            });
+            refused = true;
+        }
+        return refused;
+    }
+
+    /** Whether the update {@code id} for {@code position} was sent before the one {@link #serverAnswered} applied. */
+    private boolean answeredAfter(long position, long id) {
+        if (answeredWith.isEmpty()) return false;
+        long newest = answeredWith.get(position);
+        if (newest == 0L) return false;
+        if (id < newest) return true;
+        answeredWith.remove(position);
+        return false;
+    }
+
+    /**
+     * Whether the movement from {@code from} to {@code to}, or one before it since the client was last placed, met a
+     * block predicted for an action the server has not answered. The server's world may not hold that block, so
+     * where such a movement leads is no setback target.
+     */
+    public boolean meetsUnansweredPrediction(Vec3 from, Vec3 to) {
+        if (serverIsCurrentlyProcessingThesePredictions.isEmpty()) return false;
+        SimpleCollisionBox movement = new SimpleCollisionBox(from, to);
+        movement.expandMax(0.33, 1.83, 0.33);
+        movement.expandMin(-0.33, -0.03, -0.33);
+        for (PredictionBatch batch : serverIsCurrentlyProcessingThesePredictions.values()) {
+            if (metUnanswered.contains(batch.blocks())) continue;
+            for (BlockPos pos : batch.blocks()) {
+                BlockPrediction prediction = originalServerBlocks.get(pos.asLong());
+                if (prediction == null || prediction.getForBlockUpdate() != batch.blocks()) continue;
+                if (!movement.isIntersected(new SimpleCollisionBox(pos))) continue;
+                metUnanswered.add(batch.blocks());
+                break;
+            }
+        }
+        return !metUnanswered.isEmpty();
     }
 
     /** ClientLevel#handleBlockChangedAck: the client has ended every prediction up to this sequence. */
@@ -787,6 +874,8 @@ public class CompensatedWorld {
     public void withholdPrediction(int batch) {
         PredictionBatch withheld = serverIsCurrentlyProcessingThesePredictions.remove(batch);
         if (withheld == null) return;
+        boolean met = metUnanswered.remove(withheld.blocks());
+        boolean changed = false;
         for (BlockPos pos : withheld.blocks()) {
             BlockPrediction prediction = originalServerBlocks.get(pos.asLong());
             if (prediction == null || prediction.getForBlockUpdate() != withheld.blocks()) continue;
@@ -798,6 +887,11 @@ public class CompensatedWorld {
             applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), server, pos);
             geysers.updateBlock(pos, predicted, server);
             clientOnly.hold(pos.asLong(), predicted, withheld.wireSequence());
+            changed = true;
+        }
+        if (met && changed) {
+            metUnanswered.clear();
+            player.getSetbackTeleportUtil().executeForceResync("withheld place");
         }
     }
 
@@ -822,7 +916,7 @@ public class CompensatedWorld {
                 position, ViaClientBlockShapeMappings.clientBlockStateId(player, stateIdOrAir(state)));
         int queuedLevel = level;
         player.latencyUtils.addRealTimeTask(transaction, () -> {
-            if (queuedLevel == level) handleServerBlockUpdate(x, y, z, state, transaction);
+            if (!answeredAfter(position, id) && queuedLevel == level) handleServerBlockUpdate(x, y, z, state, transaction);
             serverBlockView.applied(position, id);
         });
     }
@@ -836,8 +930,12 @@ public class CompensatedWorld {
         player.latencyUtils.addRealTimeTask(transaction, () -> {
             int[] applied = {0};
             update.runUpdates((x, y, z, state) -> {
-                if (queuedLevel == level) handleServerBlockUpdate(x, y, z, state, transaction);
-                serverBlockView.applied(BlockPos.asLong(x, y, z), ids[applied[0]++]);
+                long position = BlockPos.asLong(x, y, z);
+                long id = ids[applied[0]++];
+                if (!answeredAfter(position, id) && queuedLevel == level) {
+                    handleServerBlockUpdate(x, y, z, state, transaction);
+                }
+                serverBlockView.applied(position, id);
             });
         });
     }
@@ -956,27 +1054,31 @@ public class CompensatedWorld {
         int state = stateIdOrAir(originalBlockId);
         if (getBlockStateIdAt(vector3i) != state) {
             updateBlock(vector3i.getX(), vector3i.getY(), vector3i.getZ(), state);
+            clientSyncedBlock(vector3i, state, playerPosition, snapsBack);
+        }
+    }
 
-            if (playerPosition == null) {
-                // Fuck you player. You tried teleporting and then causing an illegal block change to try to validate
-                // your illegal teleport.
-                final SetbackTeleportUtil setbackUtil = player.getSetbackTeleportUtil();
-                setbackUtil.executeForceResync("block ack");
-            } else if (snapsBack
-                    && ClientBlockShapes.movement(player, state, vector3i.getX(), vector3i.getY(), vector3i.getZ())
-                            .isIntersected(player.boundingBox)) {
-                // The player will teleport themselves if they get stuck in the reverted block
-                player.lastX = player.x;
-                player.lastY = player.y;
-                player.lastZ = player.z;
-                player.x = playerPosition.x;
-                player.y = playerPosition.y;
-                player.z = playerPosition.z;
-                player.boundingBox = GetBoundingBox.getCollisionBoxForPlayer(player, player.x, player.y, player.z);
-                // ClientLevel#syncBlockState snaps with Entity#absSnapTo and sends nothing: the client picks its next
-                // use-on or dig from here, before any movement reports it.
-                player.packetStateData.clientSidePosition = playerPosition;
-            }
+    /** ClientLevel#syncBlockState left {@code state} at {@code vector3i} in place of the client's prediction. */
+    private void clientSyncedBlock(BlockPos vector3i, int state, Vec3 playerPosition, boolean snapsBack) {
+        if (playerPosition == null) {
+            // Fuck you player. You tried teleporting and then causing an illegal block change to try to validate
+            // your illegal teleport.
+            final SetbackTeleportUtil setbackUtil = player.getSetbackTeleportUtil();
+            setbackUtil.executeForceResync("block ack");
+        } else if (snapsBack
+                && ClientBlockShapes.movement(player, state, vector3i.getX(), vector3i.getY(), vector3i.getZ())
+                        .isIntersected(player.boundingBox)) {
+            // The player will teleport themselves if they get stuck in the reverted block
+            player.lastX = player.x;
+            player.lastY = player.y;
+            player.lastZ = player.z;
+            player.x = playerPosition.x;
+            player.y = playerPosition.y;
+            player.z = playerPosition.z;
+            player.boundingBox = GetBoundingBox.getCollisionBoxForPlayer(player, player.x, player.y, player.z);
+            // ClientLevel#syncBlockState snaps with Entity#absSnapTo and sends nothing: the client picks its next
+            // use-on or dig from here, before any movement reports it.
+            player.packetStateData.clientSidePosition = playerPosition;
         }
     }
 
@@ -994,6 +1096,7 @@ public class CompensatedWorld {
             Iterator<PredictionBatch> oldest =
                     serverIsCurrentlyProcessingThesePredictions.values().iterator();
             PredictionBatch batch = oldest.next();
+            metUnanswered.remove(batch.blocks());
             applyBlockChanges(batch.blocks(), player.lastTransactionSent.get() + 1, batch.wireSequence());
             oldest.remove();
         }

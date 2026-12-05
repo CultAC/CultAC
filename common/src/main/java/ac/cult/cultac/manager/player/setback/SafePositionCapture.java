@@ -159,6 +159,12 @@ public final class SafePositionCapture {
             // strict.
             // No simulation... we can do that later. We just need to know the valid position.
             // As we didn't setback here, the new position is safe unless a check that runs later sets it back.
+            SimulationContext moved = completedPrediction == null || predictionComplete.isTeleport()
+                    ? null
+                    : completedPrediction.getSimulationContext();
+            if (!player.isBedrockMovement()
+                    && moved != null
+                    && player.compensatedWorld.meetsUnansweredPrediction(moved.getStart(), moved.getEnd())) return;
             SetbackPosWithVector safe = new SetbackPosWithVector(to, afterTickFriction, profileState)
                     .provenBy(
                             SetbackEntity.of(player.getRidingVehicleId()),
