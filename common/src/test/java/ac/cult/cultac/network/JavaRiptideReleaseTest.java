@@ -291,6 +291,33 @@ class JavaRiptideReleaseTest {
         }
     }
 
+    /**
+     * From 26.4 Minecraft#pauseGame ends a use with LocalPlayer#cancelUsingItem: CANCEL_USE_ITEM and no
+     * ItemStack#releaseUsing. A wire before 26.4 carries that action as RELEASE_USE_ITEM, so a charged release of a
+     * 26.4 client there spins or leaves the player resting.
+     */
+    @ParameterizedTest
+    @CsvSource({"0", "3"})
+    void aReleaseOnAWireBefore26_4MayBeA26_4ClientsCancel(int level) throws Exception {
+        try (var f = JavaTickFixture.olderHost(ProtocolVersion.V26_3, ClientVersion.V_26_4)) {
+            charge(f, trident(3));
+            release(f);
+            assertRelease(f, ClientVersion.V_26_4, level, true);
+        }
+    }
+
+    /** The 26.4 wire carries the cancel as itself, and a 26.3 client sends none: their release spins. */
+    @ParameterizedTest
+    @CsvSource({"V_26_4, true, 3, true", "V_26_4, true, 0, false", "V_26_3, false, 3, true", "V_26_3, false, 0, false"})
+    void aReleaseThatCannotBeACancelSpins(ClientVersion version, boolean model, int level, boolean exact)
+            throws Exception {
+        try (var f = model ? fixture(version) : JavaTickFixture.olderHost(ProtocolVersion.V26_3, version)) {
+            charge(f, trident(3));
+            release(f);
+            assertRelease(f, version, level, exact);
+        }
+    }
+
     private static JavaTickFixture fixture(ClientVersion version) throws Exception {
         return new JavaTickFixture(ProtocolVersion.MODEL, version);
     }
@@ -304,6 +331,12 @@ class JavaRiptideReleaseTest {
     private static void use(JavaTickFixture f, Hand hand) {
         var use = new ServerboundUseItem(hand, 1, 0, 0.0F);
         new PacketPlayerDigging().onUseItem(f.event(ServerboundPackets.USE_ITEM, use), f.player, use);
+    }
+
+    /** {@link #assertRelease(JavaTickFixture, int, boolean)} with the Mth table of {@code version}. */
+    private static void assertRelease(JavaTickFixture f, ClientVersion version, int level, boolean exact) {
+        PredictionResult result = level == 0 ? f.tick(SHALLOWS, true) : f.tick(lifted(version, level), false);
+        assertEquals(exact, exact(result), describe(result));
     }
 
     /** Whether the release tick moves exactly by the spin at {@code level}, or resting in the shallows without one. */
