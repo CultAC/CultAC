@@ -192,6 +192,30 @@ class JavaFallDistanceVersionsTest {
         }
     }
 
+    /**
+     * From 26.4 AbstractBoat#tick's second Entity#applyEffectsFromBlocks accumulates nothing, but its
+     * Entity#checkInsideBlocks still runs Entity#onInsideBlock: a vine the boat's position passes through resets the
+     * distance the first pass added after its own reset. Before 26.4 only Entity#move's ray resets, on a move of a
+     * block or more.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_3", "V_26_4"})
+    void aBoatFallingThroughVinesKeepsNoFallDistanceFromTwentySixFour(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+            Vec3 start = BOAT_FLOOR.add(0, 10.5, 0);
+            mount(f, start);
+            set(f, new BlockPos(0, FLOOR_Y + 10, 0), "minecraft:vine");
+            PredictionResult first = f.rideTick(start.add(0, -0.04, 0), false);
+            assertTrue(exact(first), describe(first));
+            PredictionResult second = f.rideTick(start.add(0, -0.04 - 0.08, 0), false);
+            assertTrue(exact(second), describe(second));
+            assertEquals(
+                    version == ClientVersion.V_26_4 ? 0.0 : (double) 0.04F + (double) 0.08F, fallDistance(f), 1.0E-13);
+        }
+    }
+
     private static void mount(JavaTickFixture f, Vec3 position) {
         f.place(position, Vec3.ZERO);
         f.player.compensatedWorld.applyClientTime(new WorldPackets.TimeUpdate(24_000L, Map.of()));

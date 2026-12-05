@@ -148,13 +148,14 @@ public final class JavaInsideBlockEffects {
         // has no recorded axis-dependent movement and uses oldPosition -> position.
         int passes = actor.isBoat() ? 2 : 1;
         for (int pass = 0; pass < passes; pass++) {
-            // Only the first pass of an actor tick accumulates: AbstractBoat#tick's second one does not.
+            // Only the first pass of an actor tick accumulates: AbstractBoat#tick's second one does not, and its
+            // Entity#checkInsideBlocks still runs Entity#onInsideBlock, which resets.
             JavaFallDistance.BlockPass falls = pass == 0 ? fall : null;
             Collisions.visitInsideBlocks26Dot2(
                     from, to, pass == 0 ? originalMovement : null, (segmentFrom, segmentTo, pos, precise) -> {
                         int block = player.compensatedWorld.getBlockStateIdAt(pos);
                         int effects = InsideBlockEffectScan.effects(block);
-                        boolean resetting = falls != null && BlockTags.FALL_DAMAGE_RESETTING.test(block);
+                        boolean resetting = fall != null && BlockTags.FALL_DAMAGE_RESETTING.test(block);
                         boolean fluid = falls != null && falls.sweepsFluid(player, segmentFrom, segmentTo, pos, block);
                         if (effects == 0) {
                             // BlockBehaviour#getEntityInsideCollisionShape is the full cube, and no other callback
