@@ -10,9 +10,11 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAnimate;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSwingAnimation;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.EntityPose;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.data.SprintingState;
 import ac.cult.cultac.utils.data.TrackerData;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientSleepingPosition;
@@ -272,12 +274,23 @@ public class PacketSelfMetadataListener {
                 player.refreshPlayerPose();
             });
         } else if (action == wakeUp && !player.isBedrockMovement()) {
-            TrackerData tracked = player.compensatedEntities.getTrackedEntity(animation.entityId());
-            BlockPos bed = tracked == null ? null : tracked.getSleepingPos();
-            if (bed == null) return;
+            int sleeperId = animation.entityId();
+            TrackerData tracked = player.compensatedEntities.getTrackedEntity(sleeperId);
+            // ClientPacketListener#handleAnimate casts the entity it wakes to Player.
+            if (tracked == null || tracked.getEntityType() != EntityTypeIds.PLAYER) return;
+            BlockPos bed = tracked.getSleepingPos();
             // LivingEntity#stopSleeping ends in clearSleepingPos, whatever its synced data is sent next.
             tracked.setSleepingPos(null);
-            addTaskBeforeNextTick(event, player, () -> ClientSleepingPosition.stopSleeping(player, bed));
+            addTaskBeforeNextTick(event, player, () -> {
+                PacketEntity sleeper = player.compensatedEntities.getEntity(sleeperId);
+                if (sleeper == null) return;
+                // LivingEntity#stopSleeping sets Pose.STANDING whether or not it finds a bed, and the pose data the
+                // server sends for the wake-up comes after this packet.
+                int handled = player.lastTransactionReceived.get();
+                sleeper.onPose(EntityPose.STANDING, handled);
+                sleeper.onSizeHandled(handled);
+                if (bed != null) ClientSleepingPosition.stopSleeping(player, bed);
+            });
         }
     }
 

@@ -32,12 +32,15 @@ import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.TrackerData;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class JavaBedWakeMovementTest {
     private static final ServerboundPlayerInput NONE =
@@ -225,6 +228,53 @@ class JavaBedWakeMovementTest {
                 PredictionResult landed = f.tick(new Vec3(0.5, FLOOR_Y, 0.5), true);
                 assertTrue(exact(landed), client + " landing: " + describe(landed));
             }
+        }
+    }
+
+    /**
+     * LivingEntity#stopSleeping ends in setPose(Pose.STANDING) whether or not it finds a bed, and the server's pose
+     * data follows the WAKE_UP. A sleeper 0.5 away lies 0.2 wide, out of the player's reach, and stands 0.6 wide,
+     * which pushes the player.
+     */
+    @ParameterizedTest
+    @CsvSource({"V_26_4, true", "V_26_4, false", "V_26_3, true", "V_1_21_11, false"})
+    void anotherPlayersWakeUpStandsItUpBeforeItsPoseData(ClientVersion client, boolean sleepingPosition)
+            throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, client)) {
+            Vec3 at = new Vec3(0.5, FLOOR_Y, 0.5);
+            f.place(at, Vec3.ZERO);
+            f.input(NONE);
+            f.tick(at, true);
+            Vec3 beside = at.add(0.5, 0, 0);
+            f.addRemotePlayer(SLEEPER, beside, GameMode.SURVIVAL);
+            f.player.compensatedEntities.serverPositionsMap.put(
+                    SLEEPER,
+                    new TrackerData(
+                            beside.x,
+                            beside.y,
+                            beside.z,
+                            0,
+                            0,
+                            EntityTypeIds.PLAYER,
+                            f.player.lastTransactionSent.get()));
+            PacketEntity sleeper = f.player.compensatedEntities.getEntity(SLEEPER);
+            sleeper.onPose(EntityPose.SLEEPING, 0);
+            sleeper.onSizeHandled(0);
+            // A sleeping position with no bed left at it, as after the bed's removal.
+            if (sleepingPosition) sleepingPos(f, SLEEPER, Optional.of(new BlockPos(6, FLOOR_Y, 6)));
+            for (int tick = 0; tick < 3; tick++) {
+                PredictionResult resting = f.tick(at, true);
+                assertTrue(exact(resting), client + " resting " + tick + ": " + describe(resting));
+            }
+
+            wakeUp(f, SLEEPER);
+            assertEquals(EntityPose.STANDING, sleeper.actionPose, client.toString());
+            // The sleeper ticks after the player, so its LivingEntity#pushEntities reaches the player's next travel.
+            PredictionResult before = f.tick(at, true);
+            assertTrue(exact(before), client + " before: " + describe(before));
+            // Entity#push from 0.5 along X.
+            PredictionResult pushed = f.tick(at.add(-(0.5 / Math.sqrt(0.5)) * 0.05F, 0, 0), true);
+            assertTrue(exact(pushed), client + ": " + describe(pushed));
         }
     }
 
