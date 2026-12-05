@@ -242,6 +242,9 @@ public final class JavaInsideBlockEffects {
             Segment segment = recordedBefore.get(i);
             fall = InsideBlockEffectScan.mayAffectFall(player, segment.from(), segment.to());
         }
+        // AbstractBoat#tick's later pass resets on the blocks its sweep from oldPosition crosses.
+        if (!fall && oldFrom != from && actorTickPasses(actor) > 1)
+            fall = InsideBlockEffectScan.mayAffectFall(player, oldFrom, to);
         return fall ? new Scan(actor, end, from, to, movement, originalMovement, recordedBefore, oldFrom, false) : null;
     }
 
@@ -421,12 +424,13 @@ public final class JavaInsideBlockEffects {
                 current[0] = new State(
                         state.fallDistance(), slimeStepOn(state.velocity()), state.stuckSpeed(), state.powderContact());
             }
-            // Only the first pass of an actor tick accumulates: AbstractBoat#tick's second one does not.
+            // Only the first pass of an actor tick accumulates: AbstractBoat#tick's second one does not, and its
+            // Entity#checkInsideBlocks still runs Entity#onInsideBlock, which resets.
             JavaFallDistance.BlockPass falls = pass == 0 ? fall : null;
             Collisions.InsideBlockVisitor visitor = (segmentFrom, segmentTo, pos, precise) -> {
                 int block = player.compensatedWorld.getBlockStateIdAt(pos);
                 int effects = InsideBlockEffectScan.effects(block);
-                boolean resetting = falls != null && BlockTags.FALL_DAMAGE_RESETTING.test(block);
+                boolean resetting = fall != null && BlockTags.FALL_DAMAGE_RESETTING.test(block);
                 boolean fluid = falls != null && falls.sweepsFluid(player, segmentFrom, segmentTo, pos, block);
                 if (effects == 0) {
                     // BlockBehaviour#getEntityInsideCollisionShape is the full cube, and no other callback moves.
@@ -477,7 +481,8 @@ public final class JavaInsideBlockEffects {
                                     && ClientFluidQueries.modelFluid(above).isEmpty();
                     // AbstractBoat overrides the surface callback without changing client velocity.
                     if (!surface || !actor.isBoat()) {
-                        if (context != null || version.isOlderThan(ClientVersion.V_26_3)
+                        if (context != null
+                                || version.isOlderThan(ClientVersion.V_26_3)
                                 || actor.type == EntityTypeIds.FISHING_BOBBER) {
                             state = bubble(state, surface, BlockProps.DRAG.booleanValue(block));
                         } else if (!surface) {
