@@ -33,7 +33,7 @@ public final class BlockActionReconciler {
     private final CultPlayer player;
     private final ArrayDeque<Correction> pending = new ArrayDeque<>();
     private int lastForwarded = -1;
-    private int lastConfirmedServerAck = -1;
+    private int lastServerAck = -1;
     private @Nullable BlockPos serverDestroyPos;
     private final Set<Integer> rejectedInteractionSlots = new LinkedHashSet<>();
     private int interactionCorrectionTick = -1;
@@ -120,7 +120,7 @@ public final class BlockActionReconciler {
         serverDestroyPos = null;
         startLoadTimer();
         if (!died || player.isBedrockMovement() || player.isObserveOnly()) return;
-        lastForwarded = Math.min(lastForwarded, lastConfirmedServerAck);
+        lastForwarded = Math.min(lastForwarded, lastServerAck);
         for (Correction correction : pending) correction.barrier = Math.min(correction.barrier, lastForwarded);
         int dropped = player.compensatedWorld.highestUnacknowledgedPredictionSequence();
         if (sameLevel && dropped >= 0) {
@@ -139,9 +139,9 @@ public final class BlockActionReconciler {
         if (!player.isBedrockMovement()) lastForwarded = Math.max(lastForwarded, sequence);
     }
 
-    /** Called after the backend acknowledgement and its preceding updates are client-confirmed. */
-    public void confirmServerAck(int sequence) {
-        lastConfirmedServerAck = Math.max(lastConfirmedServerAck, sequence);
+    /** Called once the backend acknowledgement and the updates before it are written to the client. */
+    public void serverAckSent(int sequence) {
+        lastServerAck = Math.max(lastServerAck, sequence);
         drain();
     }
 
@@ -318,7 +318,7 @@ public final class BlockActionReconciler {
     }
 
     private void drain() {
-        while (!pending.isEmpty() && pending.getFirst().barrier <= lastConfirmedServerAck) {
+        while (!pending.isEmpty() && pending.getFirst().barrier <= lastServerAck) {
             send(pending.removeFirst());
         }
     }
@@ -348,7 +348,7 @@ public final class BlockActionReconciler {
         pending.clear();
         rejectedInteractionSlots.clear();
         lastForwarded = -1;
-        lastConfirmedServerAck = -1;
+        lastServerAck = -1;
         serverDestroyPos = null;
     }
 
