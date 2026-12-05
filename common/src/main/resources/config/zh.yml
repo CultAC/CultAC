@@ -205,6 +205,11 @@ packet-spam-threshold: 100
 # 重载后更改生效。
 incoming-packet-threshold: 300
 
+# 当每台服务器的 paper-global.yml 都已设为 spam-limiter.incoming-packet-threshold: disabled 后，再设为 true。
+# 此后由 Cult 代替服务器应用 incoming-packet-threshold，因此请保留上面的数值。只要还有服务器自行应用该限制，就保持 false。
+# 重载后更改生效。
+enforce-incoming-packet-threshold: false
+
 # 在玩家处于非飞行状态，且ping（延迟）大于多少毫秒后，Cult会踢出这个玩家？
 # 填写-1则关闭
 max-ping-out-of-flying: 1000

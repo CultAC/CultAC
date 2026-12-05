@@ -61,9 +61,13 @@ public final class BlockActionReconciler {
         return serverAwaitingLoad;
     }
 
-    /** The server's spam-limiter.incoming-packet-threshold in milliseconds; not positive when it is disabled. */
-    public void serverUseThreshold(int millis) {
+    /**
+     * The server's spam-limiter.incoming-packet-threshold in milliseconds, not positive when it is disabled, and
+     * whether this proxy applies it in place of servers that have it disabled.
+     */
+    public void serverUseThreshold(int millis, boolean enforced) {
         useLimit.threshold(millis);
+        useLimit.alone(enforced);
     }
 
     /**

@@ -16,6 +16,7 @@ import org.yaml.snakeyaml.Yaml;
 
 class IncomingPacketThresholdUpgradeTest {
     private static final String KEY = "incoming-packet-threshold";
+    private static final String ENFORCE = "enforce-incoming-packet-threshold";
 
     @TempDir
     Path directory;
@@ -24,12 +25,14 @@ class IncomingPacketThresholdUpgradeTest {
     void aV22ConfigGainsPapersDefault() throws Exception {
         Map<String, Object> data = upgrade("disable-pong-cancelling: true\n");
         assertEquals(300, data.get(KEY));
+        assertEquals(false, data.get(ENFORCE));
         assertEquals(true, data.get("disable-pong-cancelling"));
     }
 
     @Test
     void anOperatorsThresholdIsKept() throws Exception {
         assertEquals(-1, upgrade(KEY + ": -1\n").get(KEY));
+        assertEquals(true, upgrade(ENFORCE + ": true\n").get(ENFORCE));
     }
 
     @ParameterizedTest
@@ -40,6 +43,7 @@ class IncomingPacketThresholdUpgradeTest {
             Map<String, Object> data = new Yaml().load(source);
             assertEquals(23, data.get("config-version"));
             assertEquals(300, data.get(KEY));
+            assertEquals(false, data.get(ENFORCE));
         }
     }
 
