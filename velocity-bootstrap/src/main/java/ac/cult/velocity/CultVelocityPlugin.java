@@ -4,6 +4,7 @@ import ac.cult.reload.api.RuntimeInstance;
 import ac.cult.reload.host.BuildUpdates;
 import ac.cult.reload.host.CommandRouting;
 import ac.cult.reload.host.GenerationManager;
+import ac.cult.reload.host.UpdateCompletions;
 import ac.cult.reload.host.UpdateSettings;
 import ac.cult.reload.host.UpdateWebhook;
 import ac.grim.grimac.api.GrimAPIProvider;
@@ -72,6 +73,7 @@ public final class CultVelocityPlugin {
     private final UpdateWebhook webhook = new UpdateWebhook();
     private volatile String bundledVersion = "";
     private SimpleCommand command;
+    private UpdateCompletions updateCompletions;
     private final Set<String> registeredRoots = new HashSet<>();
 
     @Inject
@@ -185,11 +187,26 @@ public final class CultVelocityPlugin {
                 }
 
                 public CompletableFuture<List<String>> suggestAsync(Invocation invocation) {
-                    return engine.suggest(
-                                    invocation.source(), primaryRoot() + " " + String.join(" ", invocation.arguments()))
+                    var source = invocation.source();
+                    var args = invocation.arguments();
+                    boolean mayUpdate = source.hasPermission("cult.update");
+                    if (args.length > 1 && args[0].equalsIgnoreCase("update"))
+                        return CompletableFuture.completedFuture(
+                                mayUpdate ? updateCompletions.suggest(args, true) : List.of());
+                    var suggestions = engine.suggest(source, primaryRoot() + " " + String.join(" ", args))
                             .toCompletableFuture();
+                    if (args.length > 1 || !mayUpdate) return suggestions;
+                    String typed = args.length == 0 ? "" : args[0];
+                    return suggestions
+                            .exceptionally(failure -> List.of())
+                            .thenApply(roots -> UpdateCompletions.withUpdate(roots, typed));
                 }
             };
+            updateCompletions = new UpdateCompletions(
+                    () -> new BuildUpdates(updateSettings(), bundledVersion),
+                    engine.updates(),
+                    CultBuildVersion.BRANCH,
+                    UPDATE_WORKER);
             engine.onActivated(this::registerCommandRoots);
             registerCommandRoots();
         } catch (Throwable failure) {
