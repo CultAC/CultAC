@@ -257,8 +257,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         // Through 26.2 the intercepted wire carries an ID acknowledgement followed by PosRot; 26.3 carries the
         // coordinates in the acknowledgement.
         boolean legacyWire = !player.user.getObservedProtocol().atLeast(ProtocolVersion.V26_3);
-        Vec3 position =
-                VectorUtils.clampVector(new Vec3(packet.xOr(player.x), packet.yOr(player.y), packet.zOr(player.z)));
+        // LocalPlayer#sendPosition compares and caches unclamped coordinates.
+        Vec3 sentPosition = new Vec3(packet.xOr(player.x), packet.yOr(player.y), packet.zOr(player.z));
+        Vec3 position = VectorUtils.clampVector(sentPosition);
         TeleportAcceptData teleport;
         if (packet.hasPosition()) {
             if (legacyWire && packet.hasRotation()) setbacks.javaTeleports().posRotReceived();
@@ -312,7 +313,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             onAiStepStarted(player);
             if (packet.hasPosition()) state.lastSentTickPosition = position;
             if (!passengerRotation) state.lastSendPositionOnGround = packet.onGround();
-            if (!laterMovementThisClientTick) state.sentPositionCache.onTickMovement(packet.hasPosition(), position);
+            if (!laterMovementThisClientTick)
+                state.sentPositionCache.onTickMovement(packet.hasPosition(), sentPosition);
             if (packet.hasRotation()) {
                 state.lastSentTickYaw = packet.yaw();
                 state.lastSentTickPitch = packet.pitch();
@@ -339,7 +341,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             return;
         }
         // A client tick's further movement advances no tick.
-        if (laterMovementThisClientTick && packet.hasPosition()) state.sentPositionCache.onPositionSent(position);
+        if (laterMovementThisClientTick && packet.hasPosition()) state.sentPositionCache.onPositionSent(sentPosition);
 
         // Receive handlers such as Phase check this movement after its prediction pass. Its safe position commits
         // once they have run, so a setback they raise rolls back past it.
