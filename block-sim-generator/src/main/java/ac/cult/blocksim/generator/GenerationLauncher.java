@@ -10,9 +10,9 @@ import java.util.HexFormat;
 
 /** Game code runs in a loader whose parent is the JDK, following CultJavaGenerator's isolation. */
 public final class GenerationLauncher {
-    /** The model version of the bundled tables and the one client build they are generated from (26.4-pre-2). */
+    /** The model version of the bundled tables and the one client build they are generated from. */
     public static final String VERSION = "26.4";
-    public static final String CLIENT_SHA256 = "4f77fa8865287d764790947d441ce49ef4c3e7d1f9c68f200b00cee6aad4b900";
+    public static final String CLIENT_SHA256 = "70f1f1e0f5bb96c31b67191bad86d28e0a5dc3b285557799d4cd766271f495ef";
 
     public static void main(String[] args) throws Exception {
         if (args.length < 5 || args.length > 7) throw new IllegalArgumentException("output, vanilla jar, libraries, worker classes, reports and optional block/property handles required");
