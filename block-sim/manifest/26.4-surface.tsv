@@ -162,12 +162,12 @@ net.minecraft.world.entity.player.Player	blockActionRestricted	Level,BlockPos,Ga
 net.minecraft.world.entity.player.Player	isSecondaryUseActive		235344fb8fca8a1ed5cab8100fa6916e477306e2eb3376825091776aedc08e91	unmapped	world/entity/player/Player.java:304	
 net.minecraft.world.entity.player.Player	getDestroySpeed	BlockState	f5eec24ae49a304ad563f22cbb0a5f764c2f9a96b81a2f2e2805d97fd82233d3	unmapped	world/entity/player/Player.java:593	FluidTags.WATER
 net.minecraft.world.entity.player.Player	hasCorrectToolForDrops	BlockState	2bd0a88f60c72d3c4aab285ba999c95290b6c97483739609144e3e934331f0ad	unmapped	world/entity/player/Player.java:621	
-net.minecraft.world.entity.player.Player	interactOn	Entity,InteractionHand,Vec3	e70768c09e7445f28825fb4d6b1de7ba9fd2bfb0a9fc5a1f0486facf9d8f7939	unmapped	world/entity/player/Player.java:830	
-net.minecraft.world.entity.player.Player	attack	Entity	fc2dff9bf4dd3e23fe92e4c0e00bb88921c78ef38eb1ea3b1c665fff6eff2e95	unmapped	world/entity/player/Player.java:963	
-net.minecraft.world.entity.player.Player	stopSleeping		27504f8572fdb3410833a52e7b489d79b7e36728b5bd4f81445ca5af46f9cc06	unmapped	world/entity/player/Player.java:1367	
-net.minecraft.world.entity.player.Player	canEat	boolean	8c57a3c60cf66ed953988249d07fd5b4b0cb697bcd066d777f7c10af0bba9d3d	unmapped	world/entity/player/Player.java:1610	
-net.minecraft.world.entity.player.Player	mayUseItemAt	BlockPos,Direction,ItemStack	9f068ddcce7af0ccc0d8c35fcc3a7b77b75efb207a08b45d978a52ea2062e31a	unmapped	world/entity/player/Player.java:1618	
-net.minecraft.world.entity.player.Player	getProjectile	ItemStack	566661e90fbfcfa9becb371d28968197652a42cad756a4eb3538b5a74ae90c0b	unmapped	world/entity/player/Player.java:1887	
+net.minecraft.world.entity.player.Player	interactOn	Entity,InteractionHand,Vec3	8141c560aedbe34ca7afcf93ac22d7d1e583d1ad62065fdf78a5153355446041	unmapped	world/entity/player/Player.java:830	
+net.minecraft.world.entity.player.Player	attack	Entity	fc2dff9bf4dd3e23fe92e4c0e00bb88921c78ef38eb1ea3b1c665fff6eff2e95	unmapped	world/entity/player/Player.java:961	
+net.minecraft.world.entity.player.Player	stopSleeping		27504f8572fdb3410833a52e7b489d79b7e36728b5bd4f81445ca5af46f9cc06	unmapped	world/entity/player/Player.java:1365	
+net.minecraft.world.entity.player.Player	canEat	boolean	8c57a3c60cf66ed953988249d07fd5b4b0cb697bcd066d777f7c10af0bba9d3d	unmapped	world/entity/player/Player.java:1608	
+net.minecraft.world.entity.player.Player	mayUseItemAt	BlockPos,Direction,ItemStack	9f068ddcce7af0ccc0d8c35fcc3a7b77b75efb207a08b45d978a52ea2062e31a	unmapped	world/entity/player/Player.java:1616	
+net.minecraft.world.entity.player.Player	getProjectile	ItemStack	566661e90fbfcfa9becb371d28968197652a42cad756a4eb3538b5a74ae90c0b	unmapped	world/entity/player/Player.java:1885	
 net.minecraft.world.entity.projectile.ProjectileUtil	getHitResultOnViewVector	Entity,Predicate<Entity>,double	3fd2c6e96286c7c7887e4ee4ba56c2da4973db3a630800c86161d939c2b53e4f	unmapped	world/entity/projectile/ProjectileUtil.java:56	
 net.minecraft.world.entity.projectile.ProjectileUtil	getHitResult	Vec3,Entity,Predicate<Entity>,Vec3,Level,float,ClipContext.Block	ba11530de5cbcb17ee45930c7864016a9fc2a83838b740a961661008e147eeea	unmapped	world/entity/projectile/ProjectileUtil.java:63	
 net.minecraft.world.food.FoodConstants	saturationByModifier	int,float	f862e4447a0f19912eed7fa21d8bd1ae0bbbccc8c65e5717630b9a5c85b8df8d	unmapped	world/food/FoodConstants.java:30	
@@ -1345,8 +1345,8 @@ net.minecraft.world.level.block.SmallDripleafBlock	setPlacedBy	Level,BlockPos,Bl
 net.minecraft.world.level.block.SmallDripleafBlock	getFluidState	BlockState	571eeb202e4d57bb7a8ef2b1346c31c45f51406190a5527552e41dbaebb6d35f	unmapped	world/level/block/SmallDripleafBlock.java:68	
 net.minecraft.world.level.block.SmallDripleafBlock	canSurvive	BlockState,LevelReader,BlockPos	047a0b1bdd7f6bdb51deef2a4ec4fc9137f77ffab6d698b9a047688ce24afc24	unmapped	world/level/block/SmallDripleafBlock.java:73	
 net.minecraft.world.level.block.SmallDripleafBlock	updateShape	BlockState,LevelReader,ScheduledTickAccess,BlockPos,Direction,BlockPos,BlockState,RandomSource	cd735ff51720eba3ff2a816c2afb7edbf4cbad724d36eeb720fa276d61234d45	unmapped	world/level/block/SmallDripleafBlock.java:84	
-net.minecraft.world.level.block.SmallDripleafBlock	isValidBonemealTarget	LevelReader,BlockPos,BlockState,BonemealSource	431ca6d2bfbc684210415c1210d58f91e7ad98a300ef06eac2f35066edafa4f9	unmapped	world/level/block/SmallDripleafBlock.java:107	
-net.minecraft.world.level.block.SmallDripleafBlock	getMaxVerticalOffset		5b6a5ba1b18d2e145c02a79519d190f827e7c13f93843919f2a74353fe8e6d3c	unmapped	world/level/block/SmallDripleafBlock.java:139	
+net.minecraft.world.level.block.SmallDripleafBlock	isValidBonemealTarget	LevelReader,BlockPos,BlockState,BonemealSource	947cbbb3df6ab649ead0e012787bc19140d6c995cb6ea74a1beff7673cb5b39f	unmapped	world/level/block/SmallDripleafBlock.java:113	
+net.minecraft.world.level.block.SmallDripleafBlock	getMaxVerticalOffset		5b6a5ba1b18d2e145c02a79519d190f827e7c13f93843919f2a74353fe8e6d3c	unmapped	world/level/block/SmallDripleafBlock.java:147	
 net.minecraft.world.level.block.SmithingTableBlock	useWithoutItem	BlockState,Level,BlockPos,Player,BlockHitResult	611b03e72b9cb84e5ccd395afe82441d42b6d6f904a8842445aaf287be95710f	unmapped	world/level/block/SmithingTableBlock.java:31	
 net.minecraft.world.level.block.SmokerBlock	newBlockEntity	BlockPos,BlockState	7afe50dbc04f972e24cdb95eb23482a9f8c331e8603132ff93d2b5b922cf203b	unmapped	world/level/block/SmokerBlock.java:26	
 net.minecraft.world.level.block.SnifferEggBlock	getShape	BlockState,BlockGetter,BlockPos,CollisionContext	3d9d2c565148801d0f31c596e14675c6c6a339c2dcce8c3c76180de46db25598	unmapped	world/level/block/SnifferEggBlock.java:44	
@@ -1400,8 +1400,8 @@ net.minecraft.world.level.block.StemBlock	isValidBonemealTarget	LevelReader,Bloc
 net.minecraft.world.level.block.StonecutterBlock	getStateForPlacement	BlockPlaceContext	2ad1d62f2232e4987c7cd90f27de26f1537d88424f1b501bbb4d139758fdcc54	unmapped	world/level/block/StonecutterBlock.java:36	
 net.minecraft.world.level.block.StonecutterBlock	useWithoutItem	BlockState,Level,BlockPos,Player,BlockHitResult	e2b05434eb9d8291c7612b747e2f0294335a325f157d0ab5bcb4dec5d27bac3f	unmapped	world/level/block/StonecutterBlock.java:41	
 net.minecraft.world.level.block.StonecutterBlock	getShape	BlockState,BlockGetter,BlockPos,CollisionContext	3d9d2c565148801d0f31c596e14675c6c6a339c2dcce8c3c76180de46db25598	unmapped	world/level/block/StonecutterBlock.java:60	
-net.minecraft.world.level.block.StrawBedBlock	getShape	BlockState,BlockGetter,BlockPos,CollisionContext	2bf732163db9024cfa7d2fe72f8e585aa6290981e0aa29d3d655cce08ec08fd1	unmapped	world/level/block/StrawBedBlock.java:34	
-net.minecraft.world.level.block.StrawBedBlock	destroyOnLeave	Level,BlockPos	e895232f8bbae65d14ac0cf35bfb1c9760471ed85500078888a8cc6887adaef8	unmapped	world/level/block/StrawBedBlock.java:83	
+net.minecraft.world.level.block.StrawBedBlock	getShape	BlockState,BlockGetter,BlockPos,CollisionContext	2bf732163db9024cfa7d2fe72f8e585aa6290981e0aa29d3d655cce08ec08fd1	unmapped	world/level/block/StrawBedBlock.java:41	
+net.minecraft.world.level.block.StrawBedBlock	destroyOnLeave	Level,BlockPos	37358113ef517ad9cfd791cf22f3308730995c33d2377203fc41d7fa7326c21f	unmapped	world/level/block/StrawBedBlock.java:86	
 net.minecraft.world.level.block.StructureBlock	newBlockEntity	BlockPos,BlockState	10822495fc11dd2cc53f84bfe22ed9abe56e70cd5a16af3bb0b7e4c14f86eda9	unmapped	world/level/block/StructureBlock.java:30	
 net.minecraft.world.level.block.StructureBlock	useWithoutItem	BlockState,Level,BlockPos,Player,BlockHitResult	d195c12d020b1b7b93a6491659aa0c8d6274919ce8e0a2e6f6ef44a07521337a	unmapped	world/level/block/StructureBlock.java:35	
 net.minecraft.world.level.block.StructureBlock	setPlacedBy	Level,BlockPos,BlockState,LivingEntity,ItemStack	6786fb531762d2855d644ccf4f615f7b1ccbeae3b82bd89f4c867b9f3fdc5765	unmapped	world/level/block/StructureBlock.java:46	
@@ -1608,7 +1608,7 @@ net.minecraft.world.level.block.entity.EnchantingTableBlockEntity	applyImplicitC
 net.minecraft.world.level.block.entity.HopperBlockEntity	saveAdditional	ValueOutput	dcab03735c36259a6cdc9293969609aa47bd3a9862047ff2723d656d6f882572	unmapped	world/level/block/entity/HopperBlockEntity.java:58	
 net.minecraft.world.level.block.entity.HopperBlockEntity	setBlockState	BlockState	2388dc6cb76e222e23666f3bb16d20cf44ac181e6be63c23866c1d9994d8fc2d	unmapped	world/level/block/entity/HopperBlockEntity.java:86	
 net.minecraft.world.level.block.entity.HopperBlockEntity	isOnCooldown		5afdb5742efe8793bedb850f3a4cc84dbf18c752bdb488667f3bf2aecd76d37f	unmapped	world/level/block/entity/HopperBlockEntity.java:428	
-net.minecraft.world.level.block.entity.JigsawBlockEntity	saveAdditional	ValueOutput	67abd6074b9093512d42719c671c81a13b60c27643fb2f2b792ec78f06ef73fc	unmapped	world/level/block/entity/JigsawBlockEntity.java:106	
+net.minecraft.world.level.block.entity.JigsawBlockEntity	saveAdditional	ValueOutput	67abd6074b9093512d42719c671c81a13b60c27643fb2f2b792ec78f06ef73fc	unmapped	world/level/block/entity/JigsawBlockEntity.java:110	
 net.minecraft.world.level.block.entity.JukeboxBlockEntity	getCount		f91ee2fdae6d719d81f27acd8cfcca627828990d7169514126f9753a5ee11fa8	unmapped	world/level/block/entity/JukeboxBlockEntity.java:51	
 net.minecraft.world.level.block.entity.JukeboxBlockEntity	getComparatorOutput		87173c67098708fa56112f71e160910ff73f4bcebeaad3719c13814ca32e59d4	unmapped	world/level/block/entity/JukeboxBlockEntity.java:116	
 net.minecraft.world.level.block.entity.JukeboxBlockEntity	loadAdditional	ValueInput	55ff2e72b78159983f55f99f93fa782af61df33d40793cf5035130a8cba81ff9	unmapped	world/level/block/entity/JukeboxBlockEntity.java:120	

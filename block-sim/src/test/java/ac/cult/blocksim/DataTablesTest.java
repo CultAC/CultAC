@@ -60,7 +60,7 @@ class DataTablesTest {
     @Test void sourceEstablishedFactsCoverFluidsShapesToolsAndTags() throws Exception {
         var data = DataTables.load(DataTables.VERSION);
         var registry = data.registry();
-        assertEquals("4f77fa8865287d764790947d441ce49ef4c3e7d1f9c68f200b00cee6aad4b900", data.vanillaSha256());
+        assertEquals("70f1f1e0f5bb96c31b67191bad86d28e0a5dc3b285557799d4cd766271f495ef", data.vanillaSha256());
         assertTrue(data.enabledFeatures().contains("minecraft:vanilla"));
         int stone = registry.block("minecraft:stone").defaultState();
         assertEquals(1.5f, registry.facts(stone).destroyTime());
