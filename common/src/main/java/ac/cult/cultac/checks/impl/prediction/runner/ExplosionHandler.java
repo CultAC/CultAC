@@ -5,6 +5,8 @@ import ac.cult.cultac.checks.BedrockSupported;
 import ac.cult.cultac.checks.CheckInfo;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.packet.PacketCodecUtil;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundExplode;
@@ -47,13 +49,15 @@ public class ExplosionHandler extends PacketModHandler {
 
     @CultPacketHandler
     public void onExplode(PacketSendEvent<ClientboundExplode> event, CultPlayer player, ClientboundExplode packet) {
-        push(
-                event,
-                packet,
-                new Vec3(
-                        packet.knockback().x(),
-                        packet.knockback().y(),
-                        packet.knockback().z()));
+        Vec3 knockback = new Vec3(
+                packet.knockback().x(),
+                packet.knockback().y(),
+                packet.knockback().z());
+        // Only a host older than 26.4 sends a knockback here. A 26.4 client's explode packet has none: ViaVersion
+        // sends it as an add_entity_motion, whose LpVec3 rounds it.
+        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4))
+            knockback = PacketCodecUtil.quantizeLpVec3(knockback);
+        push(event, packet, knockback);
     }
 
     /**
