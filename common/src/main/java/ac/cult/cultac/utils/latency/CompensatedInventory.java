@@ -233,7 +233,9 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         if (slot == -1 || slot == -999) return false;
         int slots = click.windowId() == 0
                 ? inventory.getSlots().size()
-                : observedMenuTypeSlots > 0 ? observedMenuTypeSlots : observedMenu.getSlots().size();
+                : observedMenuTypeSlots > 0
+                        ? observedMenuTypeSlots
+                        : observedMenu.getSlots().size();
         return slot < 0 || slot >= slots;
     }
 
@@ -498,7 +500,8 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         List<Slot> slots = menu.getSlots();
         for (int index = 0; index < slots.size(); index++) {
             Slot slot = slots.get(index);
-            if (slot.isBackedBy(inventory.getInventoryStorage()) && slot.getContainerSlot() == storageSlot) return index;
+            if (slot.isBackedBy(inventory.getInventoryStorage()) && slot.getContainerSlot() == storageSlot)
+                return index;
         }
         return -1;
     }
@@ -868,6 +871,17 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
             return;
         }
 
+        // From 26.4 MultiPlayerGameMode#interact skips Player#interactOn while the held stack is on cooldown, and
+        // Player#interactOn passes on its own for the server, which then sends no slot.
+        boolean testsCooldown =
+                !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4);
+        CompensatedCooldown cooldowns = player.checkManager.getCompensatedCooldown();
+        if (testsCooldown && cooldowns.hasItem(held)) {
+            return;
+        }
+        // In a client reality where an unproven completion started the cooldown, the slot keeps what it held.
+        boolean possiblySkipped = testsCooldown && cooldowns.possiblyHasItem(held);
+
         SimItemStack handAfter;
         List<SimItemStack> addedItems;
         if (held.getCount() <= 1) {
@@ -880,6 +894,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         }
 
         applyClientSideUseItemOnResult(hand, handAfter, addedItems);
+        if (possiblySkipped) player.clientItemUse.markPossiblyChanged(getHandItem(hand), 0);
     }
 
     private SimItemStack entityInteractionBucketResult(PacketEntity entity, ItemDefinition heldType) {
@@ -1063,7 +1078,10 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     }
 
     public void setCreativeSlot(int slot, SimItemStack stack) {
-        if (player.gamemode == GameMode.CREATIVE && player.serverGamemode == GameMode.CREATIVE && slot >= 1 && slot <= 45) {
+        if (player.gamemode == GameMode.CREATIVE
+                && player.serverGamemode == GameMode.CREATIVE
+                && slot >= 1
+                && slot <= 45) {
             inventory.getSlot(slot).set(ItemUtil.copy(stack));
             // ServerGamePacketListenerImpl#handleSetCreativeModeSlot sets the remote slot without echoing.
             observeServerSlot(false, slot, inventory.getSlot(slot), stack);
@@ -1255,7 +1273,8 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         MenuType menuType = MenuType.fromRegistryKey(packet.menuType());
         observedWindowId = packet.containerId();
         observedMenu = menuFromOpenScreenType(menuType);
-        observedMenuTypeSlots = menuType == MenuType.UNKNOWN ? 0 : observedMenu.getSlots().size();
+        observedMenuTypeSlots =
+                menuType == MenuType.UNKNOWN ? 0 : observedMenu.getSlots().size();
         serverView.containerOpened(observedMenu.getSlots().size());
         // There doesn't seem to be a check against using 0 as the window ID - let's consider that an invalid packet
         // It will probably mess up a TON of logic both client and server sided, so don't do that!
