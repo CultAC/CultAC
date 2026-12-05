@@ -94,7 +94,8 @@ public final class CultConfigSpecs {
      *
      * <p>v21 → v22: adds {@code skip-unheld-checks}; default rewriting adds the key.
      *
-     * <p>v22 → v23: adds {@code incoming-packet-threshold}; default rewriting adds the key.
+     * <p>v22 → v23: adds {@code incoming-packet-threshold} and {@code enforce-incoming-packet-threshold}; default
+     * rewriting adds the keys.
      *
      * <p>Settings the operator added that the bundled default lacks, such as a check's {@code exempt-regex} or
      * {@code drift}, survive every upgrade, except the keys a step moves or drops when the file predates it.

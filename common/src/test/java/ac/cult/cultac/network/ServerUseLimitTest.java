@@ -358,6 +358,46 @@ class ServerUseLimitTest {
         }
     }
 
+    @Test
+    void aReloadAppliesTheThresholdInPlaceOfServersThatHaveNone() throws Exception {
+        ConfigManager config = CultAPI.INSTANCE.getConfigManager().getConfig();
+        try (var s = new Session(2)) {
+            Mockito.when(config.getBooleanElse("enforce-incoming-packet-threshold", false))
+                    .thenReturn(true);
+            s.f.player.onReload();
+            s.server.threshold = -1;
+            s.settle();
+            for (int use = 0; use < 10; use++) s.use();
+            assertEquals(9, s.usesHandled, "the tenth of the window");
+
+            for (int tick = 0; tick < 5; tick++) s.endTick();
+            s.use();
+            assertEquals(9, s.usesHandled, "250 ms into the window");
+            s.endTick();
+            s.use();
+            assertEquals(10, s.usesHandled, "the window is over at 300 ms");
+        } finally {
+            Mockito.when(config.getBooleanElse("enforce-incoming-packet-threshold", false))
+                    .thenReturn(false);
+        }
+    }
+
+    @Test
+    void appliedInTheServersPlaceTheLimitHandlesWhatTheServersWindowWould() throws Exception {
+        Random random = new Random(1204);
+        for (int run = 0; run < 300; run++) {
+            long[] nanos = {1L << 40};
+            ServerUseLimit limit = limitAt(nanos);
+            limit.alone(true);
+            ServerWindow server = new ServerWindow();
+            for (int use = 0; use < 400; use++) {
+                int pace = random.nextInt(10);
+                nanos[0] += random.nextInt(pace < 6 ? 5_000_000 : pace < 9 ? 80_000_000 : 400_000_000);
+                assertEquals(server.handles(nanos[0] / 1_000_000), limit.handles(0), "run " + run + " use " + use);
+            }
+        }
+    }
+
     /** The player's uses leave for the server at {@code nanos[0]}. */
     static void clock(CultPlayer player, long[] nanos) throws Exception {
         Field limit = BlockActionReconciler.class.getDeclaredField("useLimit");

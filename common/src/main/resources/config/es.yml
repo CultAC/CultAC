@@ -200,6 +200,11 @@ packet-spam-threshold: 100
 # that is disabled. A reload applies a change.
 incoming-packet-threshold: 300
 
+# Set this to true once every server's paper-global.yml has spam-limiter.incoming-packet-threshold: disabled. Cult
+# then applies incoming-packet-threshold in the servers' place, so keep the number there. Leave it false while any
+# server applies its own. A reload applies a change.
+enforce-incoming-packet-threshold: false
+
 # Cult puede hacer cumplir que un jugador que ha salido del estado de vuelo no tenga más de X ms de ping
 # Esto se debe a que Cult actualmente no comprueba a los jugadores que están volando
 # Para desactivar, usa -1
