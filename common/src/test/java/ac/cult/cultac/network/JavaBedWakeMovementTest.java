@@ -23,11 +23,15 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAnimate;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.EntityPose;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
+import ac.cult.cultac.protocol.value.PositionPath;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
@@ -127,7 +131,10 @@ class JavaBedWakeMovementTest {
         try (var f = new JavaTickFixture()) {
             placeBed(f, "minecraft:red_bed");
             if (sideBlocked) {
-                int stone = DataTables.defaults().registry().block("minecraft:stone").defaultState();
+                int stone = DataTables.defaults()
+                        .registry()
+                        .block("minecraft:stone")
+                        .defaultState();
                 f.player.compensatedWorld.updateBlock(new BlockPos(-1, FLOOR_Y, 0), stone);
                 f.player.compensatedWorld.updateBlock(new BlockPos(-1, FLOOR_Y + 1, 0), stone);
             }
@@ -163,7 +170,10 @@ class JavaBedWakeMovementTest {
             try (var f = new JavaTickFixture(ProtocolVersion.MODEL, client)) {
                 placeBed(f, "minecraft:straw_bed");
                 int foot = f.player.compensatedWorld.getBlockStateIdAt(FOOT);
-                int stone = DataTables.defaults().registry().block("minecraft:stone").defaultState();
+                int stone = DataTables.defaults()
+                        .registry()
+                        .block("minecraft:stone")
+                        .defaultState();
                 for (int x = -1; x <= 1; x++)
                     for (int z = -2; z <= 1; z++)
                         if (x != 0 || z < -1 || z > 0)
@@ -236,6 +246,75 @@ class JavaBedWakeMovementTest {
                 PredictionResult result = f.tick(onHead.add(0, -0.08D * (double) 0.98F, 0), false);
 
                 assertTrue(exact(result), client + ": " + describe(result));
+            }
+        }
+    }
+
+    /**
+     * LivingEntity#stopSleeping sets another player it wakes at the bed's stand-up position, so the stepped path the
+     * server's position sync starts afterwards begins there, not at the bed. Standing on the head of its straw bed, the
+     * player falls past the stander's west side without a push. Live 12-05: a stander on the head was flagged up to
+     * 0.029 for the push from the bed a waker lerping out of it would give.
+     */
+    @Test
+    void anotherPlayerWakingFromItsStrawBedStandsUpBesideThePlayerOnItsHead() throws Exception {
+        for (ClientVersion client : List.of(ClientVersion.V_26_3, ClientVersion.V_26_4)) {
+            try (var f = new JavaTickFixture(ProtocolVersion.MODEL, client)) {
+                placeBed(f, "minecraft:straw_bed");
+                Vec3 onHead = new Vec3(0.5, FLOOR_Y + 0.3125, 0.5);
+                f.place(onHead, Vec3.ZERO);
+                f.input(NONE);
+                f.tick(onHead, true);
+                Vec3 inBed = new Vec3(0.5, FLOOR_Y + 0.375, 0.5);
+                f.addRemotePlayer(SLEEPER, inBed, GameMode.SURVIVAL);
+                f.player.compensatedEntities.serverPositionsMap.put(
+                        SLEEPER,
+                        new TrackerData(
+                                inBed.x,
+                                inBed.y,
+                                inBed.z,
+                                -90,
+                                0,
+                                EntityTypeIds.PLAYER,
+                                f.player.lastTransactionSent.get()));
+                f.player.compensatedEntities.updateEntityMetadata(
+                        SLEEPER,
+                        List.of(new EntityMetadata.Entry(
+                                WatchableIndexUtil.ENTITY_POSE, EntityPose.SLEEPING, ByteBuffer.allocate(0))));
+                sleepingPos(f, SLEEPER, Optional.of(HEAD));
+                PredictionResult resting = f.tick(onHead, true);
+                assertTrue(exact(resting), client + ": " + describe(resting));
+
+                wakeUp(f, SLEEPER);
+                Vec3 standUp = new Vec3(-0.5, FLOOR_Y, 0.5);
+                var sync = new ClientboundEntityPositionSync(
+                        SLEEPER,
+                        new PositionPath.Stepped(
+                                List.of(new PositionPath.Step(new Vec3d(standUp.x, standUp.y, standUp.z), 2)), false),
+                        -90,
+                        0,
+                        false);
+                var event = new PacketSendEvent<>(
+                        f.player.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, sync, false);
+                f.player.packetEntityReplication.onEntityPositionSync(event, f.player, sync);
+                event.tasksAfter().forEach(Runnable::run);
+                f.pongThrough(f.player.lastTransactionSent.get());
+                f.player.compensatedEntities.updateEntityMetadata(
+                        SLEEPER,
+                        List.of(new EntityMetadata.Entry(
+                                WatchableIndexUtil.ENTITY_POSE, EntityPose.STANDING, ByteBuffer.allocate(0))));
+                sleepingPos(f, SLEEPER, Optional.empty());
+
+                assertEquals(standUp, f.player.compensatedEntities.getEntity(SLEEPER).clientPhysicalPosition);
+                double first = -0.08D * (double) 0.98F;
+                Vec3 falling = onHead.add(0, first, 0);
+                PredictionResult fell = f.tick(falling, false);
+                assertTrue(exact(fell), client + " first: " + describe(fell));
+                falling = falling.add(0, (first - 0.08D) * (double) 0.98F, 0);
+                fell = f.tick(falling, false);
+                assertTrue(exact(fell), client + " second: " + describe(fell));
+                PredictionResult landed = f.tick(new Vec3(0.5, FLOOR_Y, 0.5), true);
+                assertTrue(exact(landed), client + " landing: " + describe(landed));
             }
         }
     }

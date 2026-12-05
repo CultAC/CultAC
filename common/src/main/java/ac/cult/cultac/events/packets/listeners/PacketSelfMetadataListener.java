@@ -15,6 +15,7 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.data.SprintingState;
 import ac.cult.cultac.utils.data.TrackerData;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityUtil;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
@@ -286,12 +287,16 @@ public class PacketSelfMetadataListener {
                 player.refreshPlayerPose(Pose.STANDING);
             });
         } else if (action == wakeUp && !player.isBedrockMovement()) {
-            TrackerData tracked = player.compensatedEntities.getTrackedEntity(animation.entityId());
+            int sleeperId = animation.entityId();
+            TrackerData tracked = player.compensatedEntities.getTrackedEntity(sleeperId);
             BlockPos bed = tracked == null ? null : tracked.getSleepingPos();
             if (bed == null) return;
             // LivingEntity#stopSleeping ends in clearSleepingPos, whatever its synced data is sent next.
             tracked.setSleepingPos(null);
-            addTaskAfterPacketProof(event, player, () -> ClientSleepingPosition.stopRemoteSleeping(player, bed));
+            addTaskAfterPacketProof(event, player, () -> {
+                PacketEntity sleeper = player.compensatedEntities.getEntity(sleeperId);
+                if (sleeper != null) ClientSleepingPosition.stopRemoteSleeping(player, sleeper, bed);
+            });
         }
     }
 
