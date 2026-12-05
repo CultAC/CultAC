@@ -980,6 +980,14 @@ public class CompensatedWorld {
         updateBlock(pos.getX(), pos.getY(), pos.getZ(), state);
     }
 
+    /**
+     * Level#setBlockAndUpdate on the client's own world outside a prediction: the write, and the neighbor shape
+     * updates no client guard skips. The writes stay until the server's block updates replace them.
+     */
+    public void setClientBlockAndUpdate(BlockPos pos, int state) {
+        ClientPistonLevel.of(this).setBlock(pos, state, 3);
+    }
+
     public void ensureValidationChunkLoaded(int chunkX, int chunkZ) {
         if (!clientChunkCache.load(chunkX, chunkZ)) return;
         long chunkPosition = chunkPositionToLong(chunkX, chunkZ);

@@ -1,6 +1,7 @@
 package ac.cult.cultac.events.packets.listeners;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
@@ -56,6 +57,7 @@ public class PacketSelfMetadataListener {
         List<EntityMetadata.Entry> packedItems = entityMetadataPacket.packedItems();
         final boolean spoofHealth = player.spoofHealth;
         final int observedEntityId = entityMetadataPacket.id();
+        if (observedEntityId != player.entityID) trackRemoteSleeper(player, observedEntityId, packedItems);
 
         if (observedEntityId == player.entityID) {
             // If we send multiple transactions, we are very likely to split them
@@ -283,7 +285,25 @@ public class PacketSelfMetadataListener {
                 player.isInBed = false;
                 player.refreshPlayerPose(Pose.STANDING);
             });
+        } else if (action == wakeUp && !player.isBedrockMovement()) {
+            TrackerData tracked = player.compensatedEntities.getTrackedEntity(animation.entityId());
+            BlockPos bed = tracked == null ? null : tracked.getSleepingPos();
+            if (bed == null) return;
+            // LivingEntity#stopSleeping ends in clearSleepingPos, whatever its synced data is sent next.
+            tracked.setSleepingPos(null);
+            addTaskAfterPacketProof(event, player, () -> ClientSleepingPosition.stopRemoteSleeping(player, bed));
         }
+    }
+
+    /** The sleeping position another player's synced data holds once the client has handled this packet. */
+    private static void trackRemoteSleeper(CultPlayer player, int entityId, List<EntityMetadata.Entry> packedItems) {
+        EntityMetadata.Entry bed = WatchableIndexUtil.getIndex(packedItems, WatchableIndexUtil.LIVING_SLEEPING_POS);
+        if (bed == null || !(bed.value() instanceof Optional<?> position)) return;
+        // Only AbstractBedBlock#onStopSleeping of a 26.3+ client changes the world a remote sleeper wakes in.
+        if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_26_3)) return;
+        TrackerData tracked = player.compensatedEntities.getTrackedEntity(entityId);
+        if (tracked == null || tracked.getEntityType() != EntityTypeIds.PLAYER) return;
+        tracked.setSleepingPos((BlockPos) position.orElse(null));
     }
 
     // Before 26.3, LocalPlayer#swing sends ServerboundSwingPacket from ClientPacketListener#handleAnimate.

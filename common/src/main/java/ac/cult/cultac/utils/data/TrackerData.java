@@ -1,5 +1,6 @@
 package ac.cult.cultac.utils.data;
 
+import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.math.Vec3;
 import lombok.Data;
 import org.jetbrains.annotations.Nullable;
@@ -27,6 +28,10 @@ public class TrackerData {
     int lastTransactionHung;
     boolean onGround;
     float health;
+
+    // The sleeping position a player's synced data holds once the client has handled every packet sent so far.
+    @Nullable
+    BlockPos sleepingPos;
 
     // The transform the client's packet handler last wrote; it holds only in the client tick it was written in.
     double handlerX, handlerY, handlerZ;
