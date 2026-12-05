@@ -28,7 +28,7 @@ public final class CheckNames {
     /** The names checks had before any was renamed. */
     public static final int FIRST = 1;
 
-    public static final int LATEST = 3;
+    public static final int LATEST = 4;
 
     /**
      * {@code config.yml}: the version of the prefix of each check's own settings, of its permission nodes and of the

@@ -391,7 +391,7 @@ public class CheckManager {
                 new BadPacketsR(player),
                 new BadPacketsT(player),
                 new BadPacketsV(player),
-                new Freecam(player),
+                new FreecamA(player),
                 new BadPacketsW(player),
                 new BadPacketsY(player),
                 new BadPacketsWindow(player),
@@ -668,7 +668,7 @@ public class CheckManager {
         registerReceive(registrations, packetChecks.get(BadPacketsR.class));
         registerReceive(registrations, packetChecks.get(BadPacketsT.class));
         registerReceive(registrations, packetChecks.get(BadPacketsV.class));
-        registerReceive(registrations, packetChecks.get(Freecam.class));
+        registerReceive(registrations, packetChecks.get(FreecamA.class));
         registerReceive(registrations, blockPlaceCheck.get(BadPacketsH.class));
         registerReceive(registrations, packetChecks.get(PacketOrderProcessor.class));
         registerReceive(registrations, packetChecks.get(MultiActionsC.class));

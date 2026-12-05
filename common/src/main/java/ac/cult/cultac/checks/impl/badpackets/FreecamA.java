@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.badpackets;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.FormerName;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -18,10 +19,11 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
  * {@code yRotLast}/{@code xRotLast}; the {@code ClientPacketListener#handleMovePlayer} answer writes neither.
  */
 @CheckData(
-        name = "Freecam",
+        name = "FreecamA",
+        formerNames = @FormerName(name = "Freecam", until = 3),
         stableKey = "cult.badpackets.repeated_position",
         description = "Sent repeated position updates without moving")
-public class Freecam extends Check implements CheckListener {
+public class FreecamA extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("ticks={uint}");
     private static final int BURST = 5;
     private static final int WINDOW_TICKS = 20;
@@ -36,7 +38,7 @@ public class Freecam extends Check implements CheckListener {
     private float lastYaw;
     private float lastPitch;
 
-    public Freecam(CultPlayer player) {
+    public FreecamA(CultPlayer player) {
         super(player);
     }
 

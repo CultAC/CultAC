@@ -109,6 +109,7 @@ public final class CheckPermissions {
             "farplace",
             "fastbreak",
             "freecam",
+            "freecama",
             "ghostfriction",
             "groundspoof",
             "happyghastoffset",
