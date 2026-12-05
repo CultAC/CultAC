@@ -151,8 +151,8 @@ class CancelledBreakResyncTest {
             assertTrue(setup.output().isEmpty(), "an acknowledgement of 2 would end the server's pending 1");
 
             setup.fixture.user.write(new ClientboundBlockChangedAck(1));
-            setup.confirm(setup.output());
-            var correction = setup.output();
+            var answered = setup.output();
+            var correction = answered.subList(answered.indexOf(new ClientboundBlockChangedAck(1)) + 1, answered.size());
             int update = indexOf(correction, BlockUpdate.class);
             int ack = indexOf(correction, ClientboundBlockChangedAck.class);
             assertEquals(new BlockUpdate(TARGET, state("stone")), correction.get(update));
