@@ -123,9 +123,7 @@ class VisibilityRejectionRollbackTest {
                     new InventoryPackets.Slot(0, 9, 36, ItemUtil.modelItems().stack("minecraft:stone", 2)));
             setup.fixture.user.write(new ClientboundBlockChangedAck(1));
             var backend = setup.output();
-            assertEquals(1, ack(backend));
-            setup.confirm(backend);
-            var correction = setup.output();
+            var correction = behind(backend, 1);
             assertEquals(2, ack(correction));
             var slot = correction.stream()
                     .filter(InventoryPackets.Slot.class::isInstance)
@@ -134,7 +132,7 @@ class VisibilityRejectionRollbackTest {
                     .orElseThrow();
             assertEquals(2, slot.item().count());
             assertEquals(9, slot.stateId());
-            setup.confirm(correction);
+            setup.confirm(backend);
             assertEquals(state("stone"), setup.player.compensatedWorld.getBlockStateIdAt(support.above()));
             assertEquals(state("air"), setup.player.compensatedWorld.getBlockStateIdAt(TARGET.north()));
             assertTrue(setup.player.compensatedWorld.pendingPredictionSnapshot().isEmpty());
@@ -194,10 +192,9 @@ class VisibilityRejectionRollbackTest {
             setup.output();
             setup.fixture.user.write(new BlockUpdate(first.above(), state("stone")));
             setup.fixture.user.write(new ClientboundBlockChangedAck(1));
-            setup.confirm(setup.output());
-            var correction = setup.output();
-            assertEquals(2, ack(correction));
-            setup.confirm(correction);
+            var answered = setup.output();
+            assertEquals(2, ack(behind(answered, 1)));
+            setup.confirm(answered);
             var pending = setup.player.compensatedWorld.pendingPredictionSnapshot();
             assertEquals(1, pending.size());
             assertEquals(3, pending.getFirst().sequence());
@@ -237,6 +234,11 @@ class VisibilityRejectionRollbackTest {
                 false,
                 false,
                 sequence);
+    }
+
+    /** The packets written behind the acknowledgement of {@code sequence}. */
+    private static List<Object> behind(List<Object> packets, int sequence) {
+        return packets.subList(packets.indexOf(new ClientboundBlockChangedAck(sequence)) + 1, packets.size());
     }
 
     private static int ack(List<Object> packets) {
