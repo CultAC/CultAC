@@ -11,6 +11,7 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAnimate;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSwingAnimation;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.EntityPose;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.data.SprintingState;
@@ -284,13 +285,20 @@ public class PacketSelfMetadataListener {
         } else if (action == wakeUp && !player.isBedrockMovement()) {
             int sleeperId = animation.entityId();
             TrackerData tracked = player.compensatedEntities.getTrackedEntity(sleeperId);
-            BlockPos bed = tracked == null ? null : tracked.getSleepingPos();
-            if (bed == null) return;
+            // ClientPacketListener#handleAnimate casts the entity it wakes to Player.
+            if (tracked == null || tracked.getEntityType() != EntityTypeIds.PLAYER) return;
+            BlockPos bed = tracked.getSleepingPos();
             // LivingEntity#stopSleeping ends in clearSleepingPos, whatever its synced data is sent next.
             tracked.setSleepingPos(null);
             addTaskBeforeNextTick(event, player, () -> {
                 PacketEntity sleeper = player.compensatedEntities.getEntity(sleeperId);
-                if (sleeper != null) ClientSleepingPosition.stopRemoteSleeping(player, sleeper, bed);
+                if (sleeper == null) return;
+                // LivingEntity#stopSleeping sets Pose.STANDING whether or not it finds a bed, and the pose data the
+                // server sends for the wake-up comes after this packet.
+                int handled = player.lastTransactionReceived.get();
+                sleeper.onPose(EntityPose.STANDING, handled);
+                sleeper.onSizeHandled(handled);
+                if (bed != null) ClientSleepingPosition.stopRemoteSleeping(player, sleeper, bed);
             });
         }
     }
