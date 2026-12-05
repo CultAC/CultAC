@@ -101,7 +101,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     private final EntityMovement[] movementSlots = new EntityMovement[MOVEMENT_SLOTS];
     private int filledMovementSlots;
     private long freeMovementSlots;
-    // Slots beyond movementSlots, numbered from MOVEMENT_SLOTS; dropped after BURST_QUIET_DRAINS drains without one taken.
+    // Slots beyond movementSlots, numbered from MOVEMENT_SLOTS; dropped after BURST_QUIET_DRAINS drains without one
+    // taken.
     private EntityMovement @Nullable [] burstMovementSlots;
     private long @Nullable [] freeBurstMovementSlots;
     private int filledBurstMovementSlots;
@@ -132,6 +133,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         private int proofTransaction;
         // Whether the player rode this entity when the client's handler ran, in packet order.
         private boolean ridingWhenHandled;
+        // What a position sync does to the head; set after set(), which clears it.
+        private HeadSync headSync = HeadSync.NONE;
+        private float headYaw;
         // The movement's slot: its index in movementSlots below MOVEMENT_SLOTS, in burstMovementSlots from it; -1 when it
         // is not reused.
         private final int slot;
@@ -172,6 +176,14 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             this.relativeToClientPosition = relativeToClientPosition;
             this.proofTransaction = 0;
             this.ridingWhenHandled = false;
+            if (headSync != HeadSync.NONE) headSync = HeadSync.NONE;
+            return this;
+        }
+
+        /** The head yaw ClientPacketListener#handleEntityPositionSync gives Entity#lerpHeadTo with this sync. */
+        private EntityMovement headSync(HeadSync sync, float headYaw) {
+            headSync = sync;
+            this.headYaw = headYaw;
             return this;
         }
 
@@ -254,8 +266,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (slots == null || free == null || filledBurstMovementSlots == slots.length) {
             if (slots != null && slots.length == MAX_BURST_MOVEMENT_SLOTS) return null;
             int length = slots == null ? Long.SIZE : Math.min(slots.length * 2, MAX_BURST_MOVEMENT_SLOTS);
-            slots = burstMovementSlots =
-                    slots == null ? new EntityMovement[length] : Arrays.copyOf(slots, length);
+            slots = burstMovementSlots = slots == null ? new EntityMovement[length] : Arrays.copyOf(slots, length);
             freeBurstMovementSlots =
                     free == null ? new long[length / Long.SIZE] : Arrays.copyOf(free, length / Long.SIZE);
         }
@@ -458,6 +469,16 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         private Vec3 movement() {
             return new Vec3(x, y, z);
         }
+    }
+
+    /** The head yaw a position sync hands a 26.4 client's Entity#lerpHeadTo. */
+    private enum HeadSync {
+        /** None: the client is older, or Bedrock. */
+        NONE,
+        /** The 26.4 wire's yHeadRot. */
+        SENT_WITH_SYNC,
+        /** A wire before 26.4 carries none, and ViaVersion writes the head yaw the server last sent for the entity. */
+        LAST_SENT
     }
 
     private enum MovementKind {
@@ -1147,11 +1168,12 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             handleMoveEntity(
                     event,
                     positionSyncPacket(
-                            sync.entityId(),
-                            receivesViaSteppedPaths() ? viaSteppedPath(path.endPosition()) : path,
-                            sync.yaw(),
-                            sync.pitch(),
-                            sync.onGround()));
+                                    sync.entityId(),
+                                    receivesViaSteppedPaths() ? viaSteppedPath(path.endPosition()) : path,
+                                    sync.yaw(),
+                                    sync.pitch(),
+                                    sync.onGround())
+                            .headSync(headSync(sync.hasHeadYaw()), sync.headYaw()));
             return;
         }
         PositionPath position = packet.position();
@@ -1161,14 +1183,25 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         handleMoveEntity(
                 event,
                 positionSyncPacket(
-                        packet.entityId(),
-                        receivesViaSteppedPaths()
-                                ? viaSteppedPath(EntityPositionPath.fromProtocol(position)
-                                        .endPosition())
-                                : EntityPositionPath.fromProtocol(position),
-                        packet.yaw(),
-                        packet.pitch(),
-                        packet.onGround()));
+                                packet.entityId(),
+                                receivesViaSteppedPaths()
+                                        ? viaSteppedPath(EntityPositionPath.fromProtocol(position)
+                                                .endPosition())
+                                        : EntityPositionPath.fromProtocol(position),
+                                packet.yaw(),
+                                packet.pitch(),
+                                packet.onGround())
+                        .headSync(headSync(packet.hasHeadYaw()), packet.headYaw()));
+    }
+
+    /**
+     * From 26.4 ClientPacketListener#handleEntityPositionSync gives the sync's yHeadRot to Entity#lerpHeadTo, and
+     * ServerEntity then sends no rotate_head for it.
+     */
+    private HeadSync headSync(boolean hasHeadYaw) {
+        if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_26_4))
+            return HeadSync.NONE;
+        return hasHeadYaw ? HeadSync.SENT_WITH_SYNC : HeadSync.LAST_SENT;
     }
 
     /** A 26.3 Java client behind ViaVersion on a pre-26.3 host. */
@@ -1241,10 +1274,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         }
 
         // MobEffectInstance clamps a received VarInt amplifier to 0..255.
-        int amplifier = !player.isBedrockMovement()
-                        && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_20_5)
-                ? Math.clamp(packet.amplifier(), 0, 255)
-                : packet.amplifier();
+        int amplifier =
+                !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_20_5)
+                        ? Math.clamp(packet.amplifier(), 0, 255)
+                        : packet.amplifier();
         final Runnable applyMobEffect = () -> {
             PacketEntity entity = player.compensatedEntities.getEntity(packet.entityId());
             if (entity == null) return;
@@ -2149,6 +2182,12 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         PacketEntity entity = applicableMovementEntity(movement);
         if (entity == null) {
             return;
+        }
+        // ClientPacketListener#handleEntityPositionSync: lerpHeadTo, then the move, for an entity the client does not
+        // move itself.
+        if (movement.headSync != HeadSync.NONE && entity instanceof PacketEntityHorse horse) {
+            if (movement.headSync == HeadSync.SENT_WITH_SYNC) horse.head.syncTo(movement.headYaw);
+            else horse.head.syncToSent();
         }
         applyEntityRotationAndGround(entity, movement);
         if (!applyClientPath(entity, movement)) {
