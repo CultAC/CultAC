@@ -175,6 +175,28 @@ class ServerUseLimitTest {
     }
 
     @Test
+    void theCorrectionFollowsTheServersAnswerToThePlacementBeforeItWithoutWaitingForTheClient() throws Exception {
+        try (var s = new Session(12)) {
+            s.settle();
+            s.f.player.yRot = PITCH_AT_BESIDE;
+            s.move(START, true);
+            s.endTick();
+            for (int use = 0; use < 8; use++) s.use();
+            s.place(BESIDE, Direction.UP);
+            s.sent();
+            int withheld = s.place(PLACED_BESIDE, Direction.UP);
+            assertEquals(1, s.placesHandled);
+            assertFalse(s.sent().contains(new ClientboundBlockChangedAck(withheld)), "the server has not answered");
+
+            s.endTick();
+            List<Object> sent = s.sent();
+            assertTrue(sent.contains(new ClientboundBlockChangedAck(withheld)), sent.toString());
+            assertTrue(sent.contains(new BlockUpdate(PLACED_BESIDE, STONE)), "the handled placement stays: " + sent);
+            assertTrue(sent.contains(new BlockUpdate(PLACED_BESIDE.relative(Direction.UP), AIR)), sent.toString());
+        }
+    }
+
+    @Test
     void aWithheldBucketLeavesTheWorldAndTheStackAsTheServerHasThem() throws Exception {
         try (var s = new Session(2)) {
             s.settle();

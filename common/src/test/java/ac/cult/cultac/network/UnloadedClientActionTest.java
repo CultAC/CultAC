@@ -58,7 +58,7 @@ class UnloadedClientActionTest {
             f.player.sendTransaction();
             f.player.compensatedWorld.handlePredictionConfirmation(0);
             f.pongThrough(f.player.lastTransactionSent.get());
-            f.player.blockActionReconciler.confirmServerAck(0);
+            f.player.blockActionReconciler.serverAckSent(0);
 
             int sent = f.player.lastTransactionSent.get();
             var rejected = packet(0);
