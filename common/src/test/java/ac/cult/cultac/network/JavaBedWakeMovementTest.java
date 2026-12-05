@@ -3,25 +3,31 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAnimate;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
+import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.nio.ByteBuffer;
@@ -35,6 +41,8 @@ class JavaBedWakeMovementTest {
     private static final ServerboundPlayerInput FORWARD_SPRINT =
             new ServerboundPlayerInput(true, false, false, false, false, false, true);
     private static final BlockPos HEAD = new BlockPos(0, FLOOR_Y, 0);
+    private static final BlockPos FOOT = new BlockPos(0, FLOOR_Y, -1);
+    private static final int SLEEPER = 101;
 
     @Test
     void holdingForwardThroughTheWakeUpIsPredictedExactly() throws Exception {
@@ -76,6 +84,109 @@ class JavaBedWakeMovementTest {
         }
     }
 
+    /**
+     * LivingEntity#stopSleeping runs AbstractBedBlock#onStopSleeping before it stands the sleeper up. No client holds
+     * a straw bed rule, so StrawBedBlock#destroyOnLeave removes the head; Block#updateOrDestroy leaves the foot to the
+     * server.
+     */
+    @Test
+    void aStrawBedSleeperWakesInTheWorldItsBedLeaves() throws Exception {
+        for (ClientVersion client : List.of(ClientVersion.V_26_3, ClientVersion.V_26_4)) {
+            try (var f = new JavaTickFixture(ProtocolVersion.MODEL, client)) {
+                placeBed(f, "minecraft:straw_bed");
+                int foot = f.player.compensatedWorld.getBlockStateIdAt(FOOT);
+                Vec3 position = new Vec3(-0.5, FLOOR_Y, 0.5);
+                f.place(position, Vec3.ZERO);
+                f.tick(position, true);
+                sleepingPos(f, Optional.of(HEAD));
+                assertTrue(f.player.isInBed, client.toString());
+
+                wakeUp(f);
+                assertFalse(f.player.isInBed, client.toString());
+                assertEquals(0, f.player.compensatedWorld.getBlockStateIdAt(HEAD), client + " head");
+                assertEquals(foot, f.player.compensatedWorld.getBlockStateIdAt(FOOT), client + " foot");
+            }
+        }
+    }
+
+    /** Before 26.3 LivingEntity#stopSleeping takes only a BedBlock: any other block there is left with its sleeper. */
+    @Test
+    void aClientBefore26_3LeavesABlockThatIsNoBedBlock() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_2)) {
+            placeBed(f, "minecraft:straw_bed");
+            int head = f.player.compensatedWorld.getBlockStateIdAt(HEAD);
+            int foot = f.player.compensatedWorld.getBlockStateIdAt(FOOT);
+            Vec3 position = new Vec3(-0.5, FLOOR_Y, 0.5);
+            f.place(position, Vec3.ZERO);
+            f.tick(position, true);
+            sleepingPos(f, Optional.of(HEAD));
+
+            wakeUp(f);
+            assertEquals(head, f.player.compensatedWorld.getBlockStateIdAt(HEAD));
+            assertEquals(foot, f.player.compensatedWorld.getBlockStateIdAt(FOOT));
+        }
+    }
+
+    /**
+     * ClientPacketListener#handleAnimate runs Player#stopSleepInBed on whichever player the WAKE_UP names, so another
+     * player leaving its straw bed removes the head from the client's world before the server's block updates
+     * arrive, and a player standing on the head falls.
+     */
+    @Test
+    void anotherPlayerLeavingItsStrawBedDropsThePlayerStandingOnItsHead() throws Exception {
+        for (ClientVersion client : List.of(ClientVersion.V_26_3, ClientVersion.V_26_4)) {
+            try (var f = new JavaTickFixture(ProtocolVersion.MODEL, client)) {
+                placeBed(f, "minecraft:straw_bed");
+                int foot = f.player.compensatedWorld.getBlockStateIdAt(FOOT);
+                Vec3 onHead = new Vec3(0.5, FLOOR_Y + 0.3125, 0.5);
+                f.place(onHead, Vec3.ZERO);
+                f.input(NONE);
+                f.tick(onHead, true);
+                PredictionResult resting = f.tick(onHead, true);
+                assertTrue(exact(resting), client + ": " + describe(resting));
+                addSleeper(f, Optional.of(HEAD));
+
+                wakeUp(f, SLEEPER);
+                assertEquals(0, f.player.compensatedWorld.getBlockStateIdAt(HEAD), client + " head");
+                assertEquals(foot, f.player.compensatedWorld.getBlockStateIdAt(FOOT), client + " foot");
+                PredictionResult result = f.tick(onHead.add(0, -0.08D * (double) 0.98F, 0), false);
+
+                assertTrue(exact(result), client + ": " + describe(result));
+            }
+        }
+    }
+
+    /**
+     * LivingEntity#stopSleeping reads the sleeping position the player's synced data holds as the WAKE_UP is handled:
+     * one already cleared leaves the bed, as does gameplay/bed_rule's default for a BedBlock.
+     */
+    @Test
+    void anotherPlayersWakeUpLeavesABedItNoLongerSleepsInAndABedBlock() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_4)) {
+            placeBed(f, "minecraft:straw_bed");
+            int head = f.player.compensatedWorld.getBlockStateIdAt(HEAD);
+            addSleeper(f, Optional.of(HEAD));
+            sleepingPos(f, SLEEPER, Optional.empty());
+            wakeUp(f, SLEEPER);
+            assertEquals(head, f.player.compensatedWorld.getBlockStateIdAt(HEAD));
+        }
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_4)) {
+            placeBed(f, "minecraft:red_bed");
+            int head = f.player.compensatedWorld.getBlockStateIdAt(HEAD);
+            addSleeper(f, Optional.of(HEAD));
+            wakeUp(f, SLEEPER);
+            assertEquals(head, f.player.compensatedWorld.getBlockStateIdAt(HEAD));
+        }
+    }
+
+    private static void placeBed(JavaTickFixture f, String block) {
+        var registry = DataTables.defaults().registry();
+        int bed = registry.with(registry.block(block).defaultState(), "facing", "south");
+        f.player.compensatedWorld.updateBlock(HEAD, registry.with(bed, "part", "head"));
+        f.player.compensatedWorld.updateBlock(FOOT, bed);
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+    }
+
     private static void sleepTick(JavaTickFixture f, Vec3 at, boolean onGround) {
         f.move(at, onGround);
         f.tickEnd();
@@ -87,8 +198,22 @@ class JavaBedWakeMovementTest {
                 .onPlayerCommand(f.event(ServerboundPackets.PLAYER_COMMAND, command), f.player, command);
     }
 
+    /** Another player the server tracks, away from the bed, whose synced sleeping position is {@code bed}. */
+    private static void addSleeper(JavaTickFixture f, Optional<BlockPos> bed) {
+        Vec3 at = new Vec3(8.5, FLOOR_Y, 8.5);
+        f.addRemotePlayer(SLEEPER, at, GameMode.SURVIVAL);
+        f.player.compensatedEntities.serverPositionsMap.put(
+                SLEEPER,
+                new TrackerData(at.x, at.y, at.z, 0, 0, EntityTypeIds.PLAYER, f.player.lastTransactionSent.get()));
+        sleepingPos(f, SLEEPER, bed);
+    }
+
     private static void wakeUp(JavaTickFixture f) {
-        var packet = new ClientboundAnimate(f.player.entityID, 0);
+        wakeUp(f, f.player.entityID);
+    }
+
+    private static void wakeUp(JavaTickFixture f, int entityId) {
+        var packet = new ClientboundAnimate(entityId, 0);
         var event =
                 new PacketSendEvent<>(f.player.user, ConnectionPhase.PLAY, ClientboundPackets.ANIMATE, packet, false);
         new PacketSelfMetadataListener().onAnimate(event, f.player, packet);
@@ -97,8 +222,12 @@ class JavaBedWakeMovementTest {
     }
 
     private static void sleepingPos(JavaTickFixture f, Optional<BlockPos> bed) {
+        sleepingPos(f, f.player.entityID, bed);
+    }
+
+    private static void sleepingPos(JavaTickFixture f, int entityId, Optional<BlockPos> bed) {
         var packet = new EntityMetadata(
-                f.player.entityID,
+                entityId,
                 List.of(new EntityMetadata.Entry(WatchableIndexUtil.LIVING_SLEEPING_POS, bed, ByteBuffer.allocate(0))));
         var event = new PacketSendEvent<>(f.player.user, ConnectionPhase.PLAY, metadataType(), packet, false);
         new PacketSelfMetadataListener().onSetEntityData(event, f.player, packet);

@@ -7,12 +7,15 @@ import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.BlockEntityData;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.events.packets.PacketWorldBorder;
 import ac.cult.cultac.network.packet.WorldPackets.BlockEntityUpdate;
 import ac.cult.cultac.network.packet.WorldPackets.SectionBlocksUpdate;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.utils.blockplace.BlockSimulatorWorldView;
+import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.collisions.ClientBlockShapes;
 import ac.cult.cultac.utils.collisions.ViaClientBlockShapeMappings;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -984,6 +987,24 @@ public class CompensatedWorld {
 
     public void updateBlock(BlockPos pos, int state) {
         updateBlock(pos.getX(), pos.getY(), pos.getZ(), state);
+    }
+
+    /**
+     * Level#setBlockAndUpdate on the client's own world outside a prediction: the write, and the neighbor shape
+     * updates no client guard skips. The writes stay until the server's block updates replace them.
+     */
+    public void setClientBlockAndUpdate(BlockPos pos, int state) {
+        var binding = ClientBlockActions.binding(player);
+        var view = new BlockSimulatorWorldView(
+                this, player.checkManager.getListener(PacketWorldBorder.class), binding.states());
+        var level = binding.simulator().level(view, binding.tags(), ClientBlockActions.rules(player));
+        level.setBlock(
+                new ac.cult.blocksim.engine.BlockPos(pos.getX(), pos.getY(), pos.getZ()),
+                binding.states().toModel(state),
+                3);
+        for (var write : level.writes()) {
+            updateBlock(write.pos().x(), write.pos().y(), write.pos().z(), binding.states().toHost(write.newState()));
+        }
     }
 
     public void ensureValidationChunkLoaded(int chunkX, int chunkZ) {
