@@ -6,9 +6,9 @@ import java.util.function.LongSupplier;
 /**
  * ServerGamePacketListenerImpl#checkLimit: a use_item or use_item_on opens a window of the server's
  * incoming-packet-threshold at its decode time. The server handles that packet and the next eight of the window and
- * returns from every later one before it acknowledges the sequence. The server's window is not visible from here, so
- * the packets are counted as they leave for it. Where the servers' limit is disabled and this one stands in its
- * place, the same window runs on this clock and a packet is decoded when {@link #handles} is asked. Owner-thread only.
+ * returns from every later one before it acknowledges the sequence. The packets are counted as they leave for the
+ * server. Where the servers' limit is disabled and this one stands in its place, the same window runs on this clock
+ * and a packet is decoded when {@link #handles} is asked. Owner-thread only.
  */
 public final class ServerUseLimit {
     private static final int HANDLED_PER_WINDOW = 9;

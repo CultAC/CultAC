@@ -60,12 +60,17 @@ public final class SetbackPolicy {
         this.debug = debug;
     }
 
-    public void executeForceResync(String cause) {
-        if (player.isObserveOnly()) return;
-        if (!player.shouldEnforceMovementSetbacks()) return;
+    /** Whether {@link #executeForceResync} leaves a setback pending: it sends one unless one already is. */
+    public boolean resyncs() {
+        if (player.isObserveOnly()) return false;
+        if (!player.shouldEnforceMovementSetbacks()) return false;
         if (player.isDisabled() || player.gamemode == GameMode.SPECTATOR)
-            return; // We don't care about spectators, they don't flag
-        if (safePositions.current() == null) return; // Player hasn't spawned yet
+            return false; // We don't care about spectators, they don't flag
+        return safePositions.current() != null; // Player hasn't spawned yet
+    }
+
+    public void executeForceResync(String cause) {
+        if (!resyncs()) return;
         if (corrections.isPending()) return; // Don't spam setbacks // TODO: Remove plugin teleport status
         if (debug.getAsBoolean()) {
             LogUtil.warn("Setback sent to " + player.getName() + ", resync: " + cause);

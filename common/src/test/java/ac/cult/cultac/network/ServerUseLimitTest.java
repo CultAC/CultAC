@@ -6,15 +6,17 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.engine.ClientClocks;
 import ac.cult.cultac.CultAPI;
-import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
 import ac.cult.cultac.checks.impl.groundspoof.NoFallExecutor;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
+import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
 import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.manager.player.setback.SetbackReason;
+import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.WorldPackets.BlockUpdate;
@@ -26,6 +28,7 @@ import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockChangedAck;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
@@ -33,16 +36,23 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
+import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.BlockActionReconciler;
+import ac.cult.cultac.utils.latency.ClientEnvironment;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.ServerUseLimit;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.grim.grimac.api.config.ConfigManager;
 import io.netty.buffer.ByteBuf;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Random;
 import java.util.TreeMap;
@@ -89,7 +99,7 @@ class ServerUseLimitTest {
 
     @ParameterizedTest
     @ValueSource(ints = {2, 6, 12})
-    void aTowerOnPlacementsPastTheLimitGainsNoHeight(int pongDelayTicks) throws Exception {
+    void placementsTheServerDoesNotHandleRaiseNoPositionItReceives(int pongDelayTicks) throws Exception {
         try (var s = new Session(pongDelayTicks)) {
             s.tower(6, 9);
 
@@ -114,13 +124,14 @@ class ServerUseLimitTest {
 
     @ParameterizedTest
     @ValueSource(ints = {2, 6, 12})
-    void aWalkOntoAPlacementPastTheLimitIsSetBack(int pongDelayTicks) throws Exception {
+    void aStepOntoAPlacementTheServerDoesNotHandleIsNotPassedOn(int pongDelayTicks) throws Exception {
         try (var s = new Session(pongDelayTicks, EDGE, WEST, PITCH_AT_EDGE)) {
             s.walkOntoPlacement(9);
 
             assertEquals(0, s.placesHandled, "the placement does not reach the server");
             assertEquals(AIR, s.world(PAST_FLOOR));
             assertTrue(s.setbacks > 0, "the walk past the floor is set back: " + s.flags);
+            assertEquals(List.of(), s.groundPast(LAST_FLOOR.getX() + 1.3, EDGE.y));
         }
     }
 
@@ -145,6 +156,20 @@ class ServerUseLimitTest {
 
             assertEquals(0, s.placesHandled);
             assertEquals(0, s.setbacks, s.flags.toString());
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aPlayerAtRestOnAPlacementTheServerDoesNotHandleIsReturnedWithoutAFlag() throws Exception {
+        try (var s = new Session(40)) {
+            s.settle();
+            s.jump(SUPPORT, START.y, 9, true);
+            for (int standing = 0; standing < 20; standing++) s.endTick();
+
+            assertEquals(0, s.placesHandled);
+            assertEquals(START.y, s.highest, "no stand on the placement reaches the server");
+            assertTrue(s.setbacks > 0, "the client is returned");
             assertTrue(s.flags.isEmpty(), s.flags.toString());
         }
     }
@@ -175,6 +200,31 @@ class ServerUseLimitTest {
     }
 
     @Test
+    void aPlacementOnABlockOnlyTheClientHoldsIsWithheldWithoutAFlag() throws Exception {
+        BlockPos onClients = PLACED_BESIDE.relative(Direction.UP);
+        try (var s = new Session(12)) {
+            s.settle();
+            s.f.player.yRot = PITCH_AT_BESIDE;
+            s.move(START, true);
+            s.endTick();
+            for (int use = 0; use < 9; use++) s.use();
+            s.endTick();
+            s.place(BESIDE, Direction.UP);
+            s.endTick();
+            s.sent();
+            int placement = s.place(PLACED_BESIDE, Direction.UP);
+            assertEquals(0, s.placesHandled);
+            assertEquals(AIR, s.world(onClients));
+
+            for (int tick = 0; tick < 3; tick++) s.endTick();
+            List<Object> sent = s.sent();
+            assertTrue(sent.contains(new BlockUpdate(onClients, AIR)), sent.toString());
+            assertTrue(sent.contains(new ClientboundBlockChangedAck(placement)), sent.toString());
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    @Test
     void theCorrectionFollowsTheServersAnswerToThePlacementBeforeItWithoutWaitingForTheClient() throws Exception {
         try (var s = new Session(12)) {
             s.settle();
@@ -197,8 +247,48 @@ class ServerUseLimitTest {
     }
 
     @Test
+    void aPlacementWithheldBetweenTwoTheServerHandlesInOneTickLeavesBothStanding() throws Exception {
+        BlockPos far = BESIDE.relative(Direction.EAST);
+        BlockPos onFar = far.relative(Direction.UP);
+        try (var s = new Session(2)) {
+            s.settle();
+            s.move(START, true);
+            s.endTick();
+            s.f.player.yRot = pitchAt(2.0, 1.62);
+            s.place(far, Direction.UP);
+            var setbacks = s.f.player.getSetbackTeleportUtil();
+            setbacks.executeForceResync("probe");
+            s.f.player.yRot = PITCH_AT_BESIDE;
+            s.sent();
+            int withheld = s.place(BESIDE, Direction.UP);
+            assertEquals(AIR, s.world(PLACED_BESIDE));
+            setbacks.getRequiredSetBack().setComplete(true);
+            s.f.player.yRot = pitchAt(2.0, 0.62);
+            s.place(onFar, Direction.UP);
+            assertEquals(2, s.placesHandled);
+
+            for (int tick = 0; tick < 3; tick++) s.endTick();
+            List<Object> sent = s.sent();
+            assertTrue(sent.contains(new ClientboundBlockChangedAck(withheld)), sent.toString());
+            assertTrue(sent.contains(new BlockUpdate(PLACED_BESIDE, AIR)), sent.toString());
+            assertFalse(sent.contains(new BlockUpdate(onFar, AIR)), sent.toString());
+            assertFalse(sent.contains(new BlockUpdate(onFar.relative(Direction.UP), AIR)), sent.toString());
+            assertEquals(STONE, s.world(onFar));
+            assertEquals(STONE, s.world(onFar.relative(Direction.UP)));
+            assertEquals(AIR, s.world(PLACED_BESIDE));
+            assertTrue(s.f.player.compensatedWorld.pendingPredictionSnapshot().isEmpty());
+        }
+    }
+
+    /** The pitch from the eyes to a point {@code east} of them and {@code below} them. */
+    private static float pitchAt(double east, double below) {
+        return (float) Math.toDegrees(Math.atan2(below, east));
+    }
+
+    @Test
     void aWithheldBucketLeavesTheWorldAndTheStackAsTheServerHasThem() throws Exception {
         try (var s = new Session(2)) {
+            s.plains();
             s.settle();
             s.move(START, true);
             s.endTick();
@@ -226,6 +316,7 @@ class ServerUseLimitTest {
     @Test
     void aHandledBucketIsPredicted() throws Exception {
         try (var s = new Session(2)) {
+            s.plains();
             s.settle();
             s.move(START, true);
             s.endTick();
@@ -270,23 +361,6 @@ class ServerUseLimitTest {
     }
 
     @Test
-    void aBedrockPlacementPastTheLimitIsWithheldAndCorrected() throws Exception {
-        try (var s = new Session(2)) {
-            s.settle();
-            s.f.player.movementPlatform = MovementPlatform.BEDROCK;
-            for (int use = 0; use < 9; use++) s.use();
-            int sent = s.f.player.lastTransactionSent.get();
-            s.place(BESIDE, Direction.UP);
-
-            assertEquals(0, s.placesHandled);
-            assertEquals(AIR, s.world(PLACED_BESIDE));
-            assertFalse(s.f.player.compensatedWorld.isBedrockClientWritten(
-                    PLACED_BESIDE.getX(), PLACED_BESIDE.getY(), PLACED_BESIDE.getZ()));
-            assertTrue(s.f.player.lastTransactionSent.get() > sent, "the correction carries its own ping");
-        }
-    }
-
-    @Test
     void withheldUsesCountAsCancelledPackets() throws Exception {
         try (var s = new Session(2)) {
             s.settle();
@@ -313,7 +387,7 @@ class ServerUseLimitTest {
                 if (!limit.handles(0)) continue;
                 limit.left();
                 // The server decodes the packets in the order they left.
-                arrival = Math.max(arrival, nanos[0] + random.nextInt(49_000_000));
+                arrival = Math.max(arrival, nanos[0] + random.nextInt((int) TICK_NANOS - 1_000_000));
                 assertTrue(server.handles(arrival / 1_000_000), "run " + run + " use " + use);
             }
         }
@@ -433,10 +507,9 @@ class ServerUseLimitTest {
 
     /**
      * A client whose packets pass the decoder to a server that acknowledges the uses it handles at its tick's end. The
-     * client answers every ping {@code pongDelayTicks} ticks late and keeps the moves of a player standing on its own
-     * placements.
+     * client answers every ping {@code pongDelayTicks} ticks after it was written.
      */
-    private static final class Session implements AutoCloseable {
+    static final class Session implements AutoCloseable {
         final JavaTickFixture f = new JavaTickFixture();
         /** Flags by check name. */
         final TreeMap<String, Integer> flags = new TreeMap<>();
@@ -444,11 +517,23 @@ class ServerUseLimitTest {
         private final long[] nanos = {1L << 40};
         private final ServerWindow server = new ServerWindow();
         private final List<int[]> pongs = new ArrayList<>();
-        private final List<BlockPos> placedOnServer = new ArrayList<>();
+        private final List<Answer> answers = new ArrayList<>();
         private final List<BlockPos> placedByClient = new ArrayList<>();
+        private final List<ServerboundMovePlayer> moves = new ArrayList<>();
+        private final Vec3 start;
         private int tick;
         private int sequence;
-        private int acknowledge = -1;
+        private SetBackData taken;
+        private Vec3 sentLast;
+        /**
+         * Whether the client takes each teleport as it answers the ping written before it, as late as it answers
+         * pings.
+         */
+        boolean readsTeleports;
+        /** The state the server leaves where a use-on places, and the ticks it takes to answer a use. */
+        int placement = STONE;
+
+        int answerLate;
         int usesHandled;
         int placesHandled;
         int setbacks;
@@ -465,6 +550,7 @@ class ServerUseLimitTest {
 
         Session(int pongDelayTicks, Vec3 start, float yaw, float pitch) throws Exception {
             this.pongDelayTicks = pongDelayTicks;
+            this.start = start;
             highest = start.y;
             furthestEast = start.x;
             Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
@@ -497,6 +583,79 @@ class ServerUseLimitTest {
             return f.player.compensatedWorld.getBlockStateIdAt(pos);
         }
 
+        /** Plains in the column of {@link #START}: BucketItem#emptyContents reads the biome's environment. */
+        void plains() throws Exception {
+            var world = f.player.compensatedWorld;
+            int[][] palettes = new int[world.getLastClientboundSectionCount()][64];
+            int plains = ModelRegistryNamesState.defaults().id("minecraft:worldgen/biome", "minecraft:plains");
+            for (int[] palette : palettes) Arrays.fill(palette, plains);
+            world.applyClientBiomes(world.getVisibleDimension(), 0, 0, palettes);
+            Field environment = CompensatedWorld.class.getDeclaredField("clientEnvironment");
+            Field clocks = CompensatedWorld.class.getDeclaredField("clientClocks");
+            environment.setAccessible(true);
+            clocks.setAccessible(true);
+            ((ClientEnvironment) environment.get(world))
+                    .configure(
+                            f.player
+                                    .getWorldRegistries()
+                                    .dimension("minecraft:overworld")
+                                    .environment()
+                                    .get(),
+                            (ClientClocks) clocks.get(world));
+        }
+
+        /**
+         * The on-ground positions the server received at or east of {@code end} that no tick from the floor at
+         * {@code y} reaches. Entity#collide resolves the fall before the walk, so the tick that leaves the floor still
+         * ends on the ground.
+         */
+        List<Vec3> groundPast(double end, double y) {
+            List<Vec3> past = new ArrayList<>();
+            Vec3 before = start;
+            for (ServerboundMovePlayer move : moves) {
+                Vec3 at = new Vec3(move.xOr(before.x), move.yOr(before.y), move.zOr(before.z));
+                boolean leavesFloor = before.x < end && before.y == y && at.y == y;
+                if (move.onGround() && at.x >= end && !leavesFloor) past.add(at);
+                before = at;
+            }
+            return past;
+        }
+
+        /**
+         * ClientPacketListener#handleMovePlayer for every teleport written to the client: it has answered the pings
+         * before each and answers with the position it took. The correction the client was waiting on, or null.
+         */
+        SetBackData accept() {
+            return accept(Integer.MAX_VALUE);
+        }
+
+        /** {@link #accept()} for the teleports written up to the ping {@code through}. */
+        private SetBackData accept(int through) {
+            var teleports = f.player.getSetbackTeleportUtil();
+            SetBackData correction = teleports.isPendingSetback() ? teleports.getRequiredSetBack() : null;
+            for (TeleportData teleport : List.copyOf(teleports.pendingTeleports)) {
+                if (teleport.getTransaction() > through) break;
+                f.pongThrough(teleport.getTransaction());
+                Vec3 at = teleport.getLocation();
+                var packet = new ServerboundAcceptTeleportation(
+                        teleport.getTeleportId(),
+                        new Vec3d(at.x, at.y, at.z),
+                        teleport.getFinalYaw(),
+                        teleport.getFinalPitch());
+                var event = f.event(ServerboundPackets.ACCEPT_TELEPORTATION, packet);
+                new PacketServerTeleport().onAcceptTeleportation(event, f.player, packet);
+                f.listener.onAcceptTeleportation(event, f.player, packet);
+            }
+            return correction == null || correction.getTeleportData().getTransaction() > through ? null : correction;
+        }
+
+        /** The correction the client took at a tick's end since the last call, or null. */
+        SetBackData taken() {
+            SetBackData correction = taken;
+            taken = null;
+            return correction;
+        }
+
         /** Three ticks at rest, flags forgotten. */
         void settle() {
             for (int i = 0; i < 3; i++) endTick();
@@ -511,15 +670,16 @@ class ServerUseLimitTest {
             for (int level = 0; level < levels; level++) {
                 jump(support, START.y + level, uses, true);
                 for (int standing = 0; standing < 3; standing++) endTick();
+                accept();
                 support = support.relative(Direction.UP);
             }
             for (int standing = 0; standing < 20; standing++) endTick();
         }
 
         /**
-         * One jump from {@code support}, feet at {@code base}: {@code uses} clicks on air in the tick before the feet
-         * pass the top of the block above it and a placement under them in the tick after. The client then lands on
-         * its placement, or on {@code support} when the placement is gone by then.
+         * One jump from {@code support}, feet at {@code base}, with {@code uses} use_item and then a use-on on the top
+         * of {@code support} once the feet are above the block over it. The jump ends on that block when
+         * {@code placementStands}, else on {@code support}.
          */
         void jump(BlockPos support, double base, int uses, boolean placementStands) {
             Vec3 at = new Vec3(START.x, base, START.z);
@@ -549,8 +709,8 @@ class ServerUseLimitTest {
         }
 
         /**
-         * From past the floor's last block: {@code uses} clicks, a placement on that block's outer face a tick later,
-         * then five ticks walking backwards onto it.
+         * From the floor's edge: {@code uses} use_item, a use-on on the outer face of the floor's last block a tick
+         * later, then five ticks walking backwards.
          */
         void walkOntoPlacement(int uses) {
             settle();
@@ -597,25 +757,47 @@ class ServerUseLimitTest {
             return sequence;
         }
 
+        /** The position the client sent last, LocalPlayer#xLast. */
+        Vec3 sentLast() {
+            return sentLast;
+        }
+
         void move(Vec3 to, boolean onGround) {
+            sentLast = to;
             receive(f.fixture.encode(
                     ServerboundPackets.MOVE_PLAYER,
                     new ServerboundMovePlayer(
                             to.x, to.y, to.z, f.player.xRot, f.player.yRot, onGround, false, true, false)));
         }
 
+        /** JavaTickFixture#resetTimerBalances, for a session of more ticks than it gives. */
+        private void aheadOfTheClock() {
+            try {
+                f.resetTimerBalances();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
         /** The client's tick end, then the server's: its block updates and acknowledgement, and the pings now due. */
         void endTick() {
+            if (tick % 100 == 0) aheadOfTheClock();
             f.fixture.channel.writeInbound(f.fixture.id(ServerboundPackets.CLIENT_TICK_END, "client_tick_end"));
             serverReads();
-            if (!placedOnServer.isEmpty()) {
-                f.player.sendTransaction();
-                for (BlockPos pos : placedOnServer) {
-                    f.player.compensatedWorld.queueServerBlockUpdate(
-                            pos.getX(), pos.getY(), pos.getZ(), STONE, f.player.lastTransactionSent.get());
-                    placedByClient.remove(pos);
-                }
-                placedOnServer.clear();
+            int acknowledge = -1;
+            boolean updated = false;
+            for (Iterator<Answer> due = answers.iterator(); due.hasNext(); ) {
+                Answer answer = due.next();
+                if (answer.due() > tick) continue;
+                due.remove();
+                acknowledge = Math.max(acknowledge, answer.sequence());
+                BlockPos pos = answer.placed();
+                if (pos == null) continue;
+                if (!updated) f.player.sendTransaction();
+                updated = true;
+                f.player.compensatedWorld.queueServerBlockUpdate(
+                        pos.getX(), pos.getY(), pos.getZ(), answer.state(), f.player.lastTransactionSent.get());
+                placedByClient.remove(pos);
             }
             if (acknowledge >= 0) {
                 var ack = new ClientboundBlockChangedAck(acknowledge);
@@ -623,10 +805,14 @@ class ServerUseLimitTest {
                         f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.BLOCK_CHANGED_ACK, ack, false);
                 new BasePacketWorldReader().onBlockChangedAck(event, f.player, ack);
                 event.getTasksAfterSend().forEach(Runnable::run);
-                acknowledge = -1;
             }
             pongs.add(new int[] {tick + pongDelayTicks, f.player.lastTransactionSent.get()});
-            while (!pongs.isEmpty() && pongs.get(0)[0] <= tick) f.pongThrough(pongs.remove(0)[1]);
+            while (!pongs.isEmpty() && pongs.get(0)[0] <= tick) {
+                int through = pongs.remove(0)[1];
+                SetBackData correction = readsTeleports ? accept(through) : null;
+                if (correction != null) taken = correction;
+                f.pongThrough(through);
+            }
             for (BlockPos pos : placedByClient) placedInWorld |= world(pos) != AIR;
             tick++;
             nanos[0] += TICK_NANOS;
@@ -660,9 +846,12 @@ class ServerUseLimitTest {
                 try {
                     int id = Wire.readVarInt(frame);
                     Object packet = f.fixture.codec.read(PacketDirection.SERVERBOUND, id, frame);
-                    if (packet instanceof ServerboundMovePlayer move && move.hasPosition() && move.onGround()) {
-                        highest = Math.max(highest, move.yOr(0));
-                        furthestEast = Math.max(furthestEast, move.xOr(0));
+                    if (packet instanceof ServerboundMovePlayer move && move.hasPosition()) {
+                        moves.add(move);
+                        if (move.onGround()) {
+                            highest = Math.max(highest, move.yOr(0));
+                            furthestEast = Math.max(furthestEast, move.xOr(0));
+                        }
                     } else if (packet instanceof ServerboundUseItem use) handle(use.sequence(), null);
                     else if (packet instanceof ServerboundUseItemOn place) {
                         handle(place.sequence(), place.blockPosition().relative(place.blockFace()));
@@ -675,12 +864,13 @@ class ServerUseLimitTest {
 
         private void handle(int useSequence, BlockPos placed) {
             assertTrue(server.handles(nanos[0] / 1_000_000), "the server handles every use it receives");
-            acknowledge = Math.max(acknowledge, useSequence);
-            if (placed != null) {
-                placesHandled++;
-                placedOnServer.add(placed);
-            } else usesHandled++;
+            answers.add(new Answer(tick + answerLate, useSequence, placed, placement));
+            if (placed != null) placesHandled++;
+            else usesHandled++;
         }
+
+        /** The server's block update, when the use placed, and acknowledgement at the end of tick {@code due}. */
+        private record Answer(int due, int sequence, BlockPos placed, int state) {}
 
         @Override
         public void close() throws Exception {

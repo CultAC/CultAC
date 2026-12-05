@@ -164,7 +164,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
     // ServerGamePacketListenerImpl#checkLimit returns from this use before it acknowledges the sequence; withheld, it
     // is answered like any other.
     private static void withholdUnhandledUse(PacketReceiveEvent<?> event, CultPlayer player) {
-        if (event.isCancelled() || player.isObserveOnly()) return;
+        // GeyserItemUse#allow asks for a Bedrock client's uses before Geyser writes them.
+        if (event.isCancelled() || player.isObserveOnly() || player.isBedrockMovement()) return;
         if (!player.blockActionReconciler.serverLimitsUse()) return;
         event.setCancelled(true);
         player.onPacketCancel();
@@ -1215,8 +1216,13 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             BlockPos placedAgainst = blockPlace.getPlacedAgainstBlockLocation();
             GhostBlockMitigator ghostBlockMitigator = player.getGhostBlockMitigator();
 
+            // The server resolves a use against the state it has at the clicked block, not the client's.
+            boolean clientsBlock = player.compensatedWorld.holdsClientOnly(placedAgainst);
+            if (clientsBlock) blockPlace.resync();
+
             // Should we call the anticheat placing checks?
-            if (!ghostBlockMitigator.isDesyncPos(placedAgainst)
+            if (!clientsBlock
+                    && !ghostBlockMitigator.isDesyncPos(placedAgainst)
                     && (blockPlace.isBlock()
                             || placedWith.getItem() == ItemTypes.FIRE_CHARGE
                             || placedWith.getItem() == ItemTypes.END_CRYSTAL)) {
@@ -1233,12 +1239,6 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     && (blockPlace.isCancelled()
                             || event.isCancelled()
                             || player.getSetbackTeleportUtil().withholdsClientActions())) {
-                // MultiPlayerGameMode#useItemOn places a use-on that only withheld movement stops; it stands until the
-                // client applies the correction's acknowledgement.
-                boolean clientPlaces = !blockPlace.isCancelled()
-                        && !event.isCancelled()
-                        && !player.isBedrockMovement()
-                        && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
                 // Invalid block place due to placing on a ghost block
                 blockPlace.resync();
 
@@ -1247,10 +1247,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     player.onPacketCancel();
                 }
 
-                ClientBlockActions.Prediction withheld =
-                        clientPlaces ? PlaceHandler.handleQueuedUseItemOn(player, packet) : null;
-                if (withheld != null) player.blockActionReconciler.rejectPlace(packet, withheld);
-                else player.blockActionReconciler.rejectPlace(packet);
+                player.blockActionReconciler.rejectPlace(packet);
             } else { // Legit place
                 ghostBlockMitigator.handlePseudoPlace(new GhostBlock(placedAgainst, placedWith));
                 player.compensatedWorld.markForBlockPrediction(placedAgainst);
@@ -1263,11 +1260,12 @@ public class CheckManagerListener implements OpaqueReceiveListener {
 
             player.checkManager.dispatchReceiveHandlers(event);
             ClientBlockActions.Prediction appliedPlace = applied;
+            int batch = player.compensatedWorld.clientPredictionSequence();
             ForwardHold.Settlement settlement = forwarded -> {
                 // Observe-only forwards every use-on.
                 if (forwarded || player.isObserveOnly()) player.blockActionReconciler.forwarded(packet.sequence());
                 else if (appliedPlace != null) {
-                    player.blockActionReconciler.rejectPlace(packet, appliedPlace);
+                    player.blockActionReconciler.rejectPlace(packet, appliedPlace, batch);
                     player.lookPlaceRecheck.withheld(packet);
                 }
             };
@@ -1290,27 +1288,32 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         try {
             player.checkManager.dispatchPrePredictionReceive(event);
             withholdDroppedAction(event, player);
-            if (!player.isBedrockMovement()) withholdUnhandledUse(event, player);
+            withholdUnhandledUse(event, player);
             boolean restart = player.usesModernJavaItemUse()
                     && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
                     && player.clientItemUse.restartsBeforeCompletion();
             SimItemStack restartStack = restart ? player.getInventory().getHandItem(packet.hand()) : null;
             // The blocks and stacks of a use the server does not receive stay the server's.
-            var applied = reachesServer(event, player) || player.isBedrockMovement()
+            boolean entersWorld = reachesServer(event, player) || player.isBedrockMovement();
+            var applied = entersWorld
                     ? PlaceHandler.handleQueuedUseItem(player, packet)
                     : PlaceHandler.handleWithheldUseItem(player, packet);
+            int batch = player.compensatedWorld.clientPredictionSequence();
             player.lastBlockPlaceUseItem = System.currentTimeMillis();
             player.checkManager.dispatchReceiveHandlers(event);
             if (reachesServer(event, player)) {
                 ForwardHold.Settlement settlement = forwarded -> {
                     if (forwarded) player.blockActionReconciler.forwarded(packet.sequence());
-                    else if (applied != null) player.blockActionReconciler.rejectUse(packet, applied);
+                    else if (applied != null) player.blockActionReconciler.rejectUse(packet, applied, batch);
                 };
                 if (!player.user.getCultConnection().forwardHold().whenSettled(settlement)) settlement.settled(true);
                 if (restart)
                     player.clientItemUse.restarted(
                             packet.hand(), restartStack, packet.sequence(), player.packetStateData.acceptedClientTick);
-            } else if (applied != null) player.blockActionReconciler.rejectUse(packet, applied);
+            } else if (applied != null) {
+                if (entersWorld) player.blockActionReconciler.rejectUse(packet, applied, batch);
+                else player.blockActionReconciler.rejectUse(packet, applied);
+            }
         } finally {
             endPacket(player);
         }
