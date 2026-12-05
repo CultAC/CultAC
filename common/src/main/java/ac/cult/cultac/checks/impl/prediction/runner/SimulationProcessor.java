@@ -2911,7 +2911,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * in the world with the columns the server sent as it sent them, whose proofs are in flight: a client that has
      * handled the packets stands and walks on them before its answer arrives. The second world is tried when the first
      * prediction flags after reading such a column, and the better candidate is kept; a movement accepted in either
-     * world keeps that world first for the next predictions of the window.
+     * world keeps that world first for the next predictions of the window. A movement the sent world accepts and the
+     * engine's world rejects shows the client holds a sent column it read: the oldest such column under the moving box
+     * (or of all it read, when none is under it) and every column sent before it stay as sent in both worlds for the
+     * rest of the window.
      */
     private PredictionResult predictInFlightColumns(
             CultPlayer player,
@@ -2927,6 +2930,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             MovementProfile movementProfile) {
         if (player.isBedrockMovement() || !this.groundHold.inFlightWorld()) {
             this.preferInFlight = false;
+            if (!testing) player.compensatedWorld.forgetHandledInFlight();
             return predictBorderGathers(
                     player,
                     startingVel,
@@ -2960,10 +2964,37 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     authoredMovementFrame,
                     movementProfile);
             selected.setInFlightWorld(preferred);
-            if (!world.readInFlight() || selected.getFlags().isEmpty() || selected.isExempt()) return selected;
+            if (!world.readInFlight() || selected.getFlags().isEmpty() || selected.isExempt()) {
+                if (testing || !preferred || !world.readInFlight() || !acceptedInFlight(selected)) return selected;
+                long held = oldestInFlightReadUnder(player, start, end);
+                var border = player.checkManager.getWorldBorder();
+                boolean gather = border.getUncertainGather();
+                // The memo holds colliders gathered in the other world.
+                stepCollisionMemo.clear();
+                world.setInFlightView(false);
+                try {
+                    PredictionResult engine = predictBorderGathers(
+                            player,
+                            startingVel,
+                            lastPrediction,
+                            target,
+                            start,
+                            end,
+                            false,
+                            xRot,
+                            yRot,
+                            authoredMovementFrame,
+                            movementProfile);
+                    if (!acceptedInFlight(engine)) world.handledInFlightThrough(held);
+                } finally {
+                    border.setUncertainGather(gather);
+                }
+                return selected;
+            }
             // The memo holds colliders gathered in the other world.
             stepCollisionMemo.clear();
             world.setInFlightView(!preferred);
+            world.watchInFlight();
             PredictionResult other = predictBorderGathers(
                     player,
                     startingVel,
@@ -2981,9 +3012,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 selected = other;
                 chosen = !preferred;
             }
+            if (!testing && chosen && !preferred && acceptedInFlight(selected)) {
+                world.handledInFlightThrough(oldestInFlightReadUnder(player, start, end));
+            }
             return selected;
         } finally {
             world.setInFlightView(false);
+            world.stopWatchingInFlight();
             stepCollisionMemo.clear();
             if (!testing && selected != null) this.preferInFlight = selected.getFlags().isEmpty() ? chosen : preferred;
         }
@@ -3071,6 +3106,24 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.debugUncertaintyOnTick = ThreadLocalRandom.current().nextDouble(100.0D) < chance;
         }
         return this.debugUncertaintyOnTick;
+    }
+
+    private static boolean acceptedInFlight(PredictionResult result) {
+        return result.getFlags().isEmpty() || result.isExempt();
+    }
+
+    /**
+     * {@link CompensatedWorld#oldestInFlightRead} over the columns of the blocks the player's box touches from
+     * {@code start} to {@code end}.
+     */
+    private static long oldestInFlightReadUnder(CultPlayer player, Vec3 start, Vec3 end) {
+        SimpleCollisionBox from = GetBoundingBox.getCollisionBoxForPlayer(player, start.x, start.y, start.z);
+        SimpleCollisionBox to = GetBoundingBox.getCollisionBoxForPlayer(player, end.x, end.y, end.z);
+        return player.compensatedWorld.oldestInFlightRead(
+                (int) Math.floor(Math.min(from.minX, to.minX) - 1.0E-7) >> 4,
+                (int) Math.floor(Math.max(from.maxX, to.maxX) + 1.0E-7) >> 4,
+                (int) Math.floor(Math.min(from.minZ, to.minZ) - 1.0E-7) >> 4,
+                (int) Math.floor(Math.max(from.maxZ, to.maxZ) + 1.0E-7) >> 4);
     }
 
     /**
