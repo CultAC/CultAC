@@ -24,6 +24,16 @@ public class PlaceHandler {
                 player, true, place.yaw(), place.pitch(), place.sequence(), () -> handleUseItem(player, place));
     }
 
+    /**
+     * The prediction of a use the server does not receive, or {@code null} when none was made. The simulation world
+     * and the inventory keep the server's blocks and stacks.
+     */
+    public static @Nullable ClientBlockActions.Prediction handleWithheldUseItem(
+            CultPlayer player, ServerboundUseItem place) {
+        return atClientPosition(
+                player, true, place.yaw(), place.pitch(), () -> ClientBlockActions.useWithheld(player, place.hand()));
+    }
+
     /** The prediction applied to the simulation world. */
     public static ClientBlockActions.Prediction handleQueuedUseItemOn(CultPlayer player, ServerboundUseItemOn place) {
         return handleQueuedPlace(player, false, 0, 0, place.sequence(), () -> handleUseItemOn(player, place));

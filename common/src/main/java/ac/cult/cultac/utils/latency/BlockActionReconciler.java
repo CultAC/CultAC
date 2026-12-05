@@ -41,6 +41,7 @@ public final class BlockActionReconciler {
     private boolean serverWonGame;
     private boolean serverAwaitingLoad;
     private int loadTimerStartTick;
+    private final ServerUseLimit useLimit = new ServerUseLimit();
 
     public BlockActionReconciler(CultPlayer player) {
         this.player = player;
@@ -58,6 +59,25 @@ public final class BlockActionReconciler {
             serverAwaitingLoad = false;
         }
         return serverAwaitingLoad;
+    }
+
+    /** The server's spam-limiter.incoming-packet-threshold in milliseconds; not positive when it is disabled. */
+    public void serverUseThreshold(int millis) {
+        useLimit.threshold(millis);
+    }
+
+    /**
+     * ServerGamePacketListenerImpl#checkLimit: handleUseItemOn and handleUseItem return from a use past the ninth of a
+     * window without acknowledging its sequence. True when the next use_item or use_item_on forwarded would be one.
+     */
+    public boolean serverLimitsUse() {
+        var hold = player.user.getCultConnection().forwardHold();
+        return !useLimit.handles(hold.holding(ServerboundUseItem.class, ServerboundUseItemOn.class));
+    }
+
+    /** Called as each use_item and use_item_on is passed on to the server. */
+    public void useReachedServer() {
+        useLimit.left();
     }
 
     /** The ServerGamePacketListenerImpl constructor starts the load timer. */

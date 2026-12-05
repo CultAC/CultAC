@@ -210,6 +210,16 @@ public final class ForwardHold {
         return receiving != null || !held.isEmpty();
     }
 
+    /** How many held packets of either class still go to the server. */
+    public int holding(Class<?> first, Class<?> second) {
+        int count = 0;
+        for (Held packet : held) {
+            if (!first.isInstance(packet.packet) && !second.isInstance(packet.packet)) continue;
+            if (packet.gate == null || !packet.gate.settled || packet.gate.forwarded) count++;
+        }
+        return count;
+    }
+
     /** Holds the packet being received, which the decoder would forward now. */
     public void add(ByteBuf frame, @Nullable PacketType<?> type, @Nullable Object packet) {
         held.addLast(new Held(frame, type, packet, receiving));

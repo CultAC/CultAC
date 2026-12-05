@@ -160,6 +160,15 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (player.blockActionReconciler.serverDropsActions()) event.setCancelled(true);
     }
 
+    // ServerGamePacketListenerImpl#checkLimit returns from this use before it acknowledges the sequence; withheld, it
+    // is answered like any other.
+    private static void withholdUnhandledUse(PacketReceiveEvent<?> event, CultPlayer player) {
+        if (event.isCancelled() || player.isObserveOnly()) return;
+        if (!player.blockActionReconciler.serverLimitsUse()) return;
+        event.setCancelled(true);
+        player.onPacketCancel();
+    }
+
     @CultPacketHandler
     public void onAcceptTeleportation(
             PacketReceiveEvent<ServerboundAcceptTeleportation> event,
@@ -1041,6 +1050,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 player.checkManager.onBlockPlace(blockPlace);
                 player.checkManager.queuePostFlyingBlockPlace(blockPlace);
             }
+            if (!blockPlace.isCancelled() && !player.getSetbackTeleportUtil().withholdsClientActions()) {
+                withholdUnhandledUse(event, player);
+            }
             // The player tried placing blocks in air/water or failed other checks
             // Or the player tried playing blocks while pending a teleport
             ClientBlockActions.Prediction applied = null;
@@ -1105,11 +1117,15 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         try {
             player.checkManager.dispatchPrePredictionReceive(event);
             withholdDroppedAction(event, player);
+            if (!player.isBedrockMovement()) withholdUnhandledUse(event, player);
             boolean restart = player.usesModernJavaItemUse()
                     && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
                     && player.clientItemUse.restartsBeforeCompletion();
             SimItemStack restartStack = restart ? player.getInventory().getHandItem(packet.hand()) : null;
-            var applied = PlaceHandler.handleQueuedUseItem(player, packet);
+            // The blocks and stacks of a use the server does not receive stay the server's.
+            var applied = reachesServer(event, player) || player.isBedrockMovement()
+                    ? PlaceHandler.handleQueuedUseItem(player, packet)
+                    : PlaceHandler.handleWithheldUseItem(player, packet);
             player.lastBlockPlaceUseItem = System.currentTimeMillis();
             player.checkManager.dispatchReceiveHandlers(event);
             if (reachesServer(event, player)) {
