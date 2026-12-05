@@ -55,6 +55,9 @@ public class GhostBlockMitigator extends CultProcessor implements PostPrediction
 
         PredictionResult result = predictionComplete.getPredictionResult();
 
+        // The movement rests on a block state the server does not have: the client returns to the server's position.
+        if (result.isClientOnlyWorld()) player.getSetbackTeleportUtil().executeForceResync("client blocks");
+
         if (result.getFlagSeverity() > 0
                 && (!unknownStuff.isEmpty() || !bucketUseLocations.isEmpty() || !pseudoPlaces.isEmpty())) {
             // Check if intersecting with one of the player's ghost blocks

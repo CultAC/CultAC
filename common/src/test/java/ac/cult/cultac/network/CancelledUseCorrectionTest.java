@@ -74,7 +74,7 @@ class CancelledUseCorrectionTest {
     }
 
     @Test
-    void withheldPlacementAfterItsPredictionRemovesTheBlockAtItsAcknowledgement() throws Exception {
+    void aPlacementWithheldAfterItsPredictionLeavesTheWorldAtOnce() throws Exception {
         try (var f = new JavaTickFixture()) {
             f.player.setExperimentalChecks(false);
             f.player.compensatedWorld.updateBlock(CLICKED, STONE);
@@ -92,10 +92,14 @@ class CancelledUseCorrectionTest {
             BlockPos placed = CLICKED.relative(Direction.WEST);
             assertEquals(STONE, f.player.compensatedWorld.getBlockStateIdAt(placed));
 
-            f.player.blockActionReconciler.rejectPlace(packet, applied);
-            f.pongThrough(f.player.lastTransactionSent.get());
+            f.player.blockActionReconciler.rejectPlace(
+                    packet, applied, f.player.compensatedWorld.clientPredictionSequence());
             assertEquals(AIR, f.player.compensatedWorld.getBlockStateIdAt(placed));
             assertTrue(f.player.compensatedWorld.pendingPredictionSnapshot().isEmpty());
+            assertTrue(f.player.compensatedWorld.holdsClientOnly(), "the client holds the block");
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertEquals(AIR, f.player.compensatedWorld.getBlockStateIdAt(placed));
+            assertFalse(f.player.compensatedWorld.holdsClientOnly(), "the client applied the correction");
         }
     }
 

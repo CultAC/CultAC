@@ -101,6 +101,11 @@ public class CompensatedWorld {
     // written straight into this world, and the client may not hold them: Geyser can refuse a use and restore the
     // block on the client without anything reaching this world.
     private final LongOpenHashSet bedrockClientWrites = new LongOpenHashSet();
+    private final ClientOnlyBlocks clientOnly = new ClientOnlyBlocks();
+    private boolean clientOnlyView;
+    // A view's exchange writes states the client or the server already holds: no block entity, piston or terrain
+    // listener learns of it.
+    private boolean viewWrite;
     private final Map<PendingReinternSection, PendingReinternState> pendingReinternSections = new LinkedHashMap<>();
     /** One tick end's reintern candidates, empty outside processPendingReinterns; owned by the packet thread. */
     private final List<PendingReinternCandidate> reinternCandidates = new ArrayList<>();
@@ -722,6 +727,7 @@ public class CompensatedWorld {
         currentlyChangedBlocks.clear();
         originalServerBlocks.clear();
         serverIsCurrentlyProcessingThesePredictions.clear();
+        clientOnly.clear();
     }
 
     public void handlePredictionConfirmation(int prediction) {
@@ -752,8 +758,74 @@ public class CompensatedWorld {
     /** ClientLevel#handleBlockChangedAck: the client has ended every prediction up to this sequence. */
     private void endGhostPositionsUpTo(int prediction, int transaction) {
         if (player.isBedrockMovement()) return;
-        player.latencyUtils.addRealTimeTask(
-                transaction, () -> player.getGhostBlockMitigator().onClientAck(prediction));
+        player.latencyUtils.addRealTimeTask(transaction, () -> {
+            player.getGhostBlockMitigator().onClientAck(prediction);
+            clientOnly.endUpTo(prediction);
+        });
+    }
+
+    /**
+     * The client wrote {@code state} with the prediction of a use that carried {@code sequence} and that the server
+     * does not receive. The world keeps the server's state at {@code pos}.
+     */
+    public void holdClientOnly(BlockPos pos, int state, int sequence) {
+        if (player.isBedrockMovement()) return;
+        clientOnly.hold(
+                pos.asLong(), ViaClientBlockShapeMappings.clientBlockStateId(player, stateIdOrAir(state)), sequence);
+    }
+
+    /** Whether the client holds a block state the server does not have. */
+    public boolean holdsClientOnly() {
+        return !clientOnly.isEmpty();
+    }
+
+    /** Whether the client holds a block state at {@code pos} that the server does not have. */
+    public boolean holdsClientOnly(BlockPos pos) {
+        return clientOnly.holds(pos.asLong());
+    }
+
+    /**
+     * Shows the states only the client holds in place of the server's, as the ClientLevel has them. Off outside a
+     * prediction that asks for it; no state is held or ended while it is on.
+     */
+    public void setClientOnlyView(boolean view) {
+        if (clientOnlyView == view) return;
+        clientOnlyView = view;
+        if (clientOnly.isEmpty()) return;
+        viewWrite = true;
+        try {
+            clientOnly.exchange((position, state) -> {
+                BlockPos pos = BlockPos.of(position);
+                if (!clientHoldsBlockAt(pos.getY()) || getChunk(pos.getX() >> 4, pos.getZ() >> 4) == null) return state;
+                int shown = getBlockStateIdAt(pos);
+                applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), state, pos);
+                return shown;
+            });
+        } finally {
+            viewWrite = false;
+        }
+    }
+
+    /**
+     * The server does not receive the action whose prediction {@link #stopPredicting} filed under {@code batch}, the
+     * {@link #clientPredictionSequence} it was predicted at. Its positions get the server's states back and keep the
+     * predicted ones as states only the client holds.
+     */
+    public void withholdPrediction(int batch) {
+        PredictionBatch withheld = serverIsCurrentlyProcessingThesePredictions.remove(batch);
+        if (withheld == null) return;
+        for (BlockPos pos : withheld.blocks()) {
+            BlockPrediction prediction = originalServerBlocks.get(pos.asLong());
+            if (prediction == null || prediction.getForBlockUpdate() != withheld.blocks()) continue;
+            originalServerBlocks.remove(pos.asLong());
+            int predicted = getBlockStateIdAt(pos);
+            int server = stateIdOrAir(prediction.getOriginalBlockId());
+            player.getGhostBlockMitigator().handleNewBlock(pos);
+            if (predicted == server) continue;
+            applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), server, pos);
+            geysers.updateBlock(pos, predicted, server);
+            clientOnly.hold(pos.asLong(), predicted, withheld.wireSequence());
+        }
     }
 
     /** BlockStatePredictionHandler#currentSequence: the client's local block prediction counter. */
@@ -1333,6 +1405,7 @@ public class CompensatedWorld {
         }
 
         if (isCurrentlyPredicting && player.isBedrockMovement()) bedrockClientWrites.add(asVector.asLong());
+        if (isCurrentlyPredicting) clientOnly.forget(asVector.asLong());
         if (isCurrentlyPredicting && !player.isBedrockMovement()) {
             if (prediction == null) {
                 boolean isPlayerTryingToDisableCult =
@@ -1429,7 +1502,7 @@ public class CompensatedWorld {
                                     .facts(combinedState)
                                     .has(ac.cult.blocksim.data.StateFacts.AIR));
             if (position == null) position = new BlockPos(x, y, z);
-            clientBlockEntities.stateChanged(position, previous, combinedState);
+            if (!viewWrite) clientBlockEntities.stateChanged(position, previous, combinedState);
             section.setStateId(index, combinedState);
             if (heightmapChange)
                 column.motionHeightmap()
@@ -1440,6 +1513,7 @@ public class CompensatedWorld {
                                 column::stateAtIndex,
                                 motionBlockingPredicate());
             queuePendingReintern(chunkX, sectionIndex, chunkZ, section);
+            if (viewWrite) return;
             pistons.handleBlockStateApplied(position, combinedState);
             if (terrainListener != null) terrainListener.blockChanged(x, y, z, combinedState);
         }
@@ -2362,6 +2436,7 @@ public class CompensatedWorld {
                 pistons.forgetChunk(chunkX, chunkZ);
                 clientBlockEntities.forgetChunk(chunkX, chunkZ);
                 forgetBedrockClientWrites(chunkX, chunkZ);
+                clientOnly.forgetChunk(chunkX, chunkZ);
                 for (var entity : chunk.blockEntities) applyClientBlockEntityData(dimension, entity);
             }
             if (terrainListener != null) terrainListener.columnLoaded(chunkX, chunkZ);
@@ -2581,6 +2656,7 @@ public class CompensatedWorld {
                 pistons.forgetChunk(chunkX, chunkZ);
                 clientBlockEntities.forgetChunk(chunkX, chunkZ);
                 forgetBedrockClientWrites(chunkX, chunkZ);
+                clientOnly.forgetChunk(chunkX, chunkZ);
             }
             if (removed != null && terrainListener != null) terrainListener.columnUnloaded(chunkX, chunkZ);
         });
@@ -2717,6 +2793,7 @@ public class CompensatedWorld {
                 pistons.forgetChunk(chunkX, chunkZ);
                 clientBlockEntities.forgetChunk(chunkX, chunkZ);
                 forgetBedrockClientWrites(chunkX, chunkZ);
+                clientOnly.forgetChunk(chunkX, chunkZ);
             }
             iterator.remove();
             chunksChanged();
@@ -2745,6 +2822,7 @@ public class CompensatedWorld {
         geysers.clear();
         clientBlockEntities.clear();
         bedrockClientWrites.clear();
+        clientOnly.clear();
         if (cleared != null) {
             for (long position : cleared)
                 listener.columnUnloaded(chunkXFromPosition(position), chunkZFromPosition(position));

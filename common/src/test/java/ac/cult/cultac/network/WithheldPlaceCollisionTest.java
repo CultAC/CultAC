@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.describe;
-import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -25,6 +24,7 @@ import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.data.SetBackData;
+import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
@@ -33,8 +33,8 @@ import org.junit.jupiter.api.Test;
 /**
  * MultiPlayerGameMode#useItemOn places the block in the ClientLevel under its prediction sequence whether or not the
  * server receives the use-on, and ClientLevel#handleBlockChangedAck restores the server state only when the client
- * applies the acknowledgement. A use-on withheld while the client's movement is withheld leaves that block standing
- * until the correction's ping is answered.
+ * applies the acknowledgement. The simulation world keeps the server's block for a use-on the server does not
+ * receive; a move that collides with the client's block returns the client to the server's position.
  */
 class WithheldPlaceCollisionTest {
     private static final ServerboundPlayerInput FORWARD_JUMP =
@@ -43,14 +43,14 @@ class WithheldPlaceCollisionTest {
             new ServerboundPlayerInput(true, false, false, false, true, false, true);
 
     @Test
-    void aSprintJumpIntoAPlaceWithheldDuringASetbackCollidesWithTheClientsBlock() throws Exception {
+    void aSprintJumpIntoTheClientsBlockOfAWithheldPlaceIsResynced() throws Exception {
         try (var f = new JavaTickFixture()) {
             SetBackData setback = withheldLeavesPlace(f);
             BlockPos placed = at(0, 64, 0);
             Vec3 target = setback.getTeleportData().getLocation();
             Vec3 delta = setback.getVelocity();
             setback.setComplete(true);
-            int correction = f.player.lastTransactionSent.get();
+            SetbackFixtures.seedSafePosition(f.player, new SetbackPosWithVector(target, delta));
 
             f.place(target, delta);
             look(f, -721.94970703125F, 39.600093841552734F);
@@ -69,11 +69,48 @@ class WithheldPlaceCollisionTest {
             air(f, 0.07013968714448993, 64.79673560066871, -0.5601666772939278, "6");
             f.input(FORWARD_JUMP);
             look(f, -724.649658203125F, 43.95009994506836F);
-            var flagged = air(f, 0.0887293974740544, 64.49520087700593, -0.30000001192092896, "7");
-            assertTrue(exact(flagged), "7: " + describe(flagged));
-
-            f.pongThrough(correction);
             assertEquals(state("short_grass"), f.player.compensatedWorld.getBlockStateIdAt(placed));
+            var move = f.move(pos(0.0887293974740544, 64.49520087700593, -0.30000001192092896), false);
+            f.tickEnd();
+            var collided = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+            assertTrue(collided.getFlags().isEmpty() && collided.getOffset() < 1.0E-5, "7: " + describe(collided));
+            assertTrue(collided.isClientOnlyWorld(), "the move rests on the client's block");
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback(), "the client is resynced");
+            assertTrue(move.isCancelled(), "the server does not receive the move");
+            assertEquals(state("short_grass"), f.player.compensatedWorld.getBlockStateIdAt(placed));
+            assertEquals(target, f.player.getSetbackTeleportUtil().safePosition().getPos(), "the safe position stays");
+        }
+    }
+
+    @Test
+    void aJumpIntoTheClientsBlockAfterItsCorrectionIsAnsweredIsFlagged() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            SetBackData setback = withheldLeavesPlace(f);
+            Vec3 target = setback.getTeleportData().getLocation();
+            Vec3 delta = setback.getVelocity();
+            setback.setComplete(true);
+            f.pongThrough(f.player.lastTransactionSent.get());
+
+            f.place(target, delta);
+            look(f, -721.94970703125F, 39.600093841552734F);
+            air(f, -0.011756925710471933, 65.16610926093821, -2.1092182615420434, "1");
+            look(f, -722.9996948242188F, 42.600093841552734F);
+            air(f, 0.0028763567830196735, 65.24918707874468, -1.788989879963287, "2");
+            look(f, -725.0997314453125F, 47.25009536743164F);
+            air(f, 0.017934173868439984, 65.25220334025373, -1.4780595683552997, "3");
+            f.input(FORWARD_JUMP_SPRINT);
+            f.command(PlayerCommandAction.START_SPRINTING);
+            look(f, -726.1497192382812F, 50.55009841918945F);
+            air(f, 0.03436511221727301, 65.17675927506424, -1.1697794692241406, "4");
+            look(f, -725.9996948242188F, 50.55009841918945F);
+            air(f, 0.05198000380732992, 65.02442408821369, -0.8639040864877727, "5");
+            look(f, -724.7996826171875F, 45.750099182128906F);
+            air(f, 0.07013968714448993, 64.79673560066871, -0.5601666772939278, "6");
+            f.input(FORWARD_JUMP);
+            look(f, -724.649658203125F, 43.95009994506836F);
+            var collided = f.tick(pos(0.0887293974740544, 64.49520087700593, -0.30000001192092896), false);
+            assertFalse(collided.isClientOnlyWorld());
+            assertFalse(collided.getFlags().isEmpty(), "7: " + describe(collided));
         }
     }
 

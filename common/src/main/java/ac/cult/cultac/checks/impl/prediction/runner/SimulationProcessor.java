@@ -132,6 +132,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private final TeleportGroundHold groundHold = new TeleportGroundHold(this.player);
     /** Whether the last accepted movement in a teleport's window was predicted with the sent columns. */
     private boolean preferInFlight;
+    // A tick without a position is judged by the prediction that probes it.
+    private boolean judgesProbe;
     DesyncStatus lastOnGround = DesyncStatus.FALSE;
     LastInstance lastFlying = new LastInstance(this.player);
     boolean lastSneaking = false;
@@ -1225,11 +1227,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             if (commit == null) {
                 // The movement's end state is resolved in the world it was predicted in.
                 this.player.compensatedWorld.setInFlightView(result.isInFlightWorld());
+                this.player.compensatedWorld.setClientOnlyView(result.isClientOnlyWorld());
                 try {
                     commit = MovementEngines.requireForProfile(movementProfile)
                             .commitNextTick(this.player, result, this.lastPrediction, diff, this.profileCarry);
                 } finally {
                     this.player.compensatedWorld.setInFlightView(false);
+                    this.player.compensatedWorld.setClientOnlyView(false);
                 }
             }
             this.applyProfileCommit(commit);
@@ -1564,7 +1568,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 : sent;
         Vec3 movement = end == position ? Vec3.ZERO : end.subtract(position);
         MovementProfile movementProfile = MovementProfiles.forPlayer(this.player);
-        PredictionResult result = this.callPrediction(movement, position, end, true, xRot, yRot, null, movementProfile);
+        PredictionResult result;
+        this.judgesProbe = true;
+        try {
+            result = this.callPrediction(movement, position, end, true, xRot, yRot, null, movementProfile);
+        } finally {
+            this.judgesProbe = false;
+        }
         this.groundHold.apply(result);
         this.handlePossibleRealities(result);
         this.player.compensatedEntities.vehicles.consumeVehicleSwitchPredictionOffset(result);
@@ -1578,6 +1588,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         ? travelWithinMovementThreshold(travelled, position, sent, this.player.getMovementThreshold())
                         : null;
                 if (withheld != null) {
+                    withheld.setClientOnlyWorld(travelled.isClientOnlyWorld());
                     this.handlePossibleRealities(withheld);
                     committed = withheld;
                     movement = withheld.getLegacyLikePredictionVector();
@@ -1807,7 +1818,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         collisionProbe.openGatherMemo(memoise);
         scratch.openKeptHandlers();
         try {
-            return predictInFlightColumns(
+            return predictClientOnlyBlocks(
                     player,
                     startingVel,
                     lastPrediction,
@@ -1825,6 +1836,82 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             stepCollisionMemo.close();
             collisionProbe.closeGatherMemo();
             scratch.closeKeptHandlers();
+        }
+    }
+
+    /**
+     * The prediction in the engine's world and, when it flags while the client holds block states the server does not
+     * have, in the ClientLevel with those states: MultiPlayerGameMode#useItemOn and #useItem write their prediction
+     * whether or not the server receives the use, and the client collides with it until it applies the correction. A
+     * movement only the second world accepts rests on a state the server does not have; GhostBlockMitigator resyncs
+     * the client, so it reaches neither the server nor the safe position. It is tried only where that resync is sent.
+     */
+    private PredictionResult predictClientOnlyBlocks(
+            CultPlayer player,
+            Set<Vec3> startingVel,
+            PredictionResult lastPrediction,
+            Vec3 target,
+            Vec3 start,
+            Vec3 end,
+            LastInstance lastTickSkip,
+            boolean testing,
+            float xRot,
+            float yRot,
+            AuthoredMovementFrame authoredMovementFrame,
+            MovementProfile movementProfile,
+            boolean memoise) {
+        PredictionResult selected = predictInFlightColumns(
+                player,
+                startingVel,
+                lastPrediction,
+                target,
+                start,
+                end,
+                lastTickSkip,
+                testing,
+                xRot,
+                yRot,
+                authoredMovementFrame,
+                movementProfile,
+                memoise);
+        CompensatedWorld world = player.compensatedWorld;
+        if (testing && !this.judgesProbe
+                || player.isBedrockMovement()
+                || selected.getFlags().isEmpty()
+                || selected.isExempt()
+                || !world.holdsClientOnly()
+                || this.isExempt(movementProfile, selected.getSimulationContext())
+                || !player.getSetbackTeleportUtil().resyncsClient()) return selected;
+        boolean preferred = this.preferInFlight;
+        // Both memos hold colliders gathered in the other world.
+        stepCollisionMemo.open(memoise);
+        collisionProbe.openGatherMemo(memoise);
+        world.setClientOnlyView(true);
+        try {
+            PredictionResult other = predictInFlightColumns(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    lastTickSkip,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile,
+                    memoise);
+            if (!other.getFlags().isEmpty()) {
+                this.preferInFlight = preferred;
+                return selected;
+            }
+            other.setClientOnlyWorld(true);
+            return other;
+        } finally {
+            world.setClientOnlyView(false);
+            stepCollisionMemo.open(memoise);
+            collisionProbe.openGatherMemo(memoise);
         }
     }
 

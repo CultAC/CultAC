@@ -10,6 +10,7 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.List;
 import org.cloudburstmc.protocol.bedrock.data.inventory.transaction.InventoryTransactionType;
 import org.cloudburstmc.protocol.bedrock.data.inventory.transaction.ItemUseTransaction;
 import org.cloudburstmc.protocol.bedrock.packet.InventoryTransactionPacket;
@@ -32,10 +33,19 @@ final class GeyserItemUse {
     private static final Direction[] FACES = Direction.values();
 
     static boolean allow(GeyserSession session, CultPlayer player, InventoryTransactionPacket packet) {
-        if (packet.getTransactionType() != InventoryTransactionType.ITEM_USE || packet.getActionType() != 0)
-            return true;
-        boolean withheld = !player.isObserveOnly() && player.getSetbackTeleportUtil().withholdsClientActions();
-        if (!withheld && !dropsHiddenUse(session, player, packet)) return true;
+        if (packet.getTransactionType() != InventoryTransactionType.ITEM_USE) return true;
+        boolean onBlock = packet.getActionType() == 0;
+        if (!onBlock && packet.getActionType() != 1) return true;
+        boolean withheld =
+                onBlock && !player.isObserveOnly() && player.getSetbackTeleportUtil().withholdsClientActions();
+        // ServerGamePacketListenerImpl#checkLimit returns from a use past the ninth of its window without an
+        // acknowledgement; a use on a block with a bucket or a water plant is followed by a use_item.
+        if (!withheld
+                && !(onBlock && dropsHiddenUse(session, player, packet))
+                && (player.isObserveOnly()
+                        || !player.blockActionReconciler.serverLimitsBridgeUses(
+                                onBlock && usesOnWater(player) ? 2 : 1))) return true;
+        if (!onBlock) return false;
         var position = packet.getBlockPosition();
         BlockUtils.restoreCorrectBlock(session, position, packet.getHotbarSlot());
         if (packet.getBlockFace() >= 0 && packet.getBlockFace() < FACES.length) {
@@ -76,6 +86,7 @@ final class GeyserItemUse {
             case ITEM_USE_ON_ENTITY -> GeyserEntityInteractions.observe(session, player, packet);
             case ITEM_USE -> {
                 int sequence = sequence(session);
+                player.blockActionReconciler.bridgeUsesWritten(sequence - previousSequence);
                 if (sequence == previousSequence && packet.getActionType() != 0) return;
                 player.lastBlockPlaceUseItem = System.currentTimeMillis();
                 if (packet.getActionType() == 0 && packet.getBlockFace() >= 0 && packet.getBlockFace() < FACES.length) {
@@ -100,17 +111,7 @@ final class GeyserItemUse {
                     // Native equipment and active item use have their own observers below.
                     // Only the raycast block actions formerly handled by UseItemHandler
                     // belong in the host block-action runtime (buckets and water plants).
-                    var held = player.getInventory().getHandItem(Hand.MAIN_HAND);
-                    if (java.util.List.of(held.definition()
-                                            .bindings()
-                                            .get("classHierarchy")
-                                            .split(","))
-                                    .contains("net.minecraft.world.item.BucketItem")
-                            || java.util.List.of(held.definition()
-                                            .bindings()
-                                            .get("classHierarchy")
-                                            .split(","))
-                                    .contains("net.minecraft.world.item.PlaceOnWaterBlockItem")) {
+                    if (usesOnWater(player)) {
                         player.compensatedWorld.advanceClientPredictionSequence(sequence);
                         PlaceHandler.handleQueuedUseItem(
                                 player, new ServerboundUseItem(Hand.MAIN_HAND, sequence, yaw, pitch));
@@ -121,5 +122,14 @@ final class GeyserItemUse {
             }
             default -> {}
         }
+    }
+
+    // Whether the held item's use_item writes blocks: BucketItem and PlaceOnWaterBlockItem ray-trace their own target.
+    private static boolean usesOnWater(CultPlayer player) {
+        var held = player.getInventory().getHandItem(Hand.MAIN_HAND);
+        if (held.isEmpty()) return false;
+        var hierarchy = List.of(held.definition().bindings().get("classHierarchy").split(","));
+        return hierarchy.contains("net.minecraft.world.item.BucketItem")
+                || hierarchy.contains("net.minecraft.world.item.PlaceOnWaterBlockItem");
     }
 }

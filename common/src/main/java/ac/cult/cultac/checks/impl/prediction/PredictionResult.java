@@ -148,6 +148,11 @@ public class PredictionResult {
     @Setter
     boolean inFlightWorld;
 
+    /** Whether the tick was predicted with the block states only the client holds, which the server does not have. */
+    @Getter
+    @Setter
+    boolean clientOnlyWorld;
+
     @Setter
     Object profileResult;
 

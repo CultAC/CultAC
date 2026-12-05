@@ -30,8 +30,14 @@ public class PlaceHandler {
      */
     public static @Nullable ClientBlockActions.Prediction handleWithheldUseItem(
             CultPlayer player, ServerboundUseItem place) {
-        return atClientPosition(
-                player, true, place.yaw(), place.pitch(), () -> ClientBlockActions.useWithheld(player, place.hand()));
+        return inClientLevel(
+                player,
+                () -> atClientPosition(
+                        player,
+                        true,
+                        place.yaw(),
+                        place.pitch(),
+                        () -> ClientBlockActions.useWithheld(player, place.hand())));
     }
 
     /** The prediction applied to the simulation world. */
@@ -39,17 +45,32 @@ public class PlaceHandler {
         return handleQueuedPlace(player, false, 0, 0, place.sequence(), () -> handleUseItemOn(player, place));
     }
 
+    /**
+     * The prediction of a use-on the server does not receive, made in the ClientLevel: the simulation world with the
+     * states only the client holds. The simulation world keeps the server's blocks.
+     */
     public static ClientBlockActions.Prediction predictRejectedUseItemOn(
             CultPlayer player, ServerboundUseItemOn place) {
-        return atClientPosition(
+        return inClientLevel(
                 player,
-                false,
-                0,
-                0,
-                () -> ClientBlockActions.predictUseOn(
+                () -> atClientPosition(
                         player,
-                        createUseItemOnBlockPlace(
-                                player, place, player.getInventory().getHandItem(place.hand()))));
+                        false,
+                        0,
+                        0,
+                        () -> ClientBlockActions.predictUseOn(
+                                player,
+                                createUseItemOnBlockPlace(
+                                        player, place, player.getInventory().getHandItem(place.hand())))));
+    }
+
+    private static <T> T inClientLevel(CultPlayer player, Supplier<T> action) {
+        player.compensatedWorld.setClientOnlyView(true);
+        try {
+            return action.get();
+        } finally {
+            player.compensatedWorld.setClientOnlyView(false);
+        }
     }
 
     private static ClientBlockActions.Prediction handleQueuedPlace(
