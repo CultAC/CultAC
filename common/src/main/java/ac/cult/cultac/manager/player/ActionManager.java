@@ -19,7 +19,6 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
-import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.data.KnownInput;
@@ -75,7 +74,8 @@ public class ActionManager extends CultProcessor implements CheckListener, Clien
     }
 
     private void handlePlayerAction(ServerboundPlayerAction packet) {
-        if (packet.action() == PlayerAction.RELEASE_USE_ITEM) {
+        // LocalPlayer#releaseUsingItem and, from 26.4, LocalPlayer#cancelUsingItem both end the local use.
+        if (packet.action().endsItemUse()) {
             releaseItem();
         }
     }

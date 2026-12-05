@@ -38,7 +38,7 @@ class PlacementSelectionSnapshotTest {
     private static final BlockPos TARGET = new BlockPos(0, 64, 2);
 
     static Stream<ProtocolVersion> clients() {
-        return Stream.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_3);
+        return Stream.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_3, ProtocolVersion.MODEL);
     }
 
     @ParameterizedTest
@@ -173,7 +173,7 @@ class PlacementSelectionSnapshotTest {
         final CultPlayer player;
 
         Setup(ProtocolVersion version) throws Exception {
-            fixture = version == ProtocolVersion.V26_3
+            fixture = version == ProtocolVersion.MODEL
                     ? new RecordReceiveFixture(version, false)
                     : RecordReceiveFixture.olderHost(version, false);
             services.useNetwork(fixture.manager);

@@ -75,7 +75,7 @@ final class RecordReceiveFixture implements AutoCloseable {
         OfflineCultTestBootstrap.installConfig();
         data = ProtocolData.load(version);
         var runtime = TestProtocolRuntime.create(
-                platform.getObservedProtocol() == null ? data : ProtocolData.load(ProtocolVersion.V26_3));
+                platform.getObservedProtocol() == null ? data : ProtocolData.load(ProtocolVersion.MODEL));
         manager.configureTransport(
                 runtime, () -> {}, () -> java.util.concurrent.CompletableFuture.completedFuture(null));
         registrar = manager.dispatcher();

@@ -134,7 +134,7 @@ class SunkMoveReplicationEquivalenceTest {
             assertFalse(rig.connection().sinksSteps(SunkMove.MAX_STEPS + 1));
             rig.connection().step(0, (short) 1, (short) 2, (short) 3, 1);
             rig.connection().step(1, (short) -4, (short) 5, (short) -6, 2);
-            rig.connection().steppedMove(ENTITIES[1], 2, 7, 8, false, false);
+            rig.connection().steppedMove(ENTITIES[1], 2, false, 7, 8, false, false);
             assertEquals(
                     new ClientboundMoveEntity(
                             ENTITIES[1],
@@ -262,6 +262,7 @@ class SunkMoveReplicationEquivalenceTest {
                         .steppedMove(
                                 packet.entityId(),
                                 steps.size(),
+                                stepped.startImmediately(),
                                 packet.yaw(),
                                 packet.pitch(),
                                 packet.onGround(),
@@ -317,6 +318,8 @@ class SunkMoveReplicationEquivalenceTest {
                             end.z(),
                             packet.yaw(),
                             packet.pitch(),
+                            packet.headYaw(),
+                            packet.hasHeadYaw(),
                             packet.onGround());
             sunkSyncs++;
             try {

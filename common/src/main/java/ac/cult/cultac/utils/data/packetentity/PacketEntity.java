@@ -227,6 +227,12 @@ public class PacketEntity {
         deltaMovement = movement;
     }
 
+    /** ClientPacketListener#handleAddEntityMotion: the delta movement gains the impulse. */
+    public void addPacketDeltaMovement(Vec3 impulse) {
+        if (runPhysicsPaths(() -> addPacketDeltaMovement(impulse))) return;
+        deltaMovement = deltaMovement.add(impulse);
+    }
+
     public void setPacketOnGround(boolean ground) {
         if (runPhysicsPaths(() -> setPacketOnGround(ground))) return;
         onGround = ground;

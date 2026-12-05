@@ -58,7 +58,7 @@ class OnFootFluidCurrentTest {
         return Stream.of(
                 Arguments.of(ProtocolVersion.V1_21_4, ClientVersion.V_1_21_4),
                 Arguments.of(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11),
-                Arguments.of(ProtocolVersion.V26_3, ClientVersion.V_26_3));
+                Arguments.of(ProtocolVersion.MODEL, ClientVersion.V_26_3));
     }
 
     @ParameterizedTest
@@ -170,7 +170,7 @@ class OnFootFluidCurrentTest {
     static Stream<Arguments> exactSmallMoveVersions() {
         return Stream.of(
                 Arguments.of(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11),
-                Arguments.of(ProtocolVersion.V26_3, ClientVersion.V_26_3));
+                Arguments.of(ProtocolVersion.MODEL, ClientVersion.V_26_3));
     }
 
     /** A player that drifts with the current before the ping that brings the water is answered moves too early. */

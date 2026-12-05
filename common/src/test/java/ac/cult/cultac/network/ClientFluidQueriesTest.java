@@ -17,7 +17,7 @@ class ClientFluidQueriesTest {
 
     @Test
     void bodyDepthUsesTheCurrentFluidColumnWhileEyesCanReachItsSolidCeiling() throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var world = player.compensatedWorld;
             world.ensureValidationChunkLoaded(0, 0);
@@ -53,7 +53,7 @@ class ClientFluidQueriesTest {
 
     @Test
     void fallingCurrentUsesSturdyFacesAndKeepsIceOutOfTheDownwardPull() throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var world = player.compensatedWorld;
             world.ensureValidationChunkLoaded(0, 0);
@@ -88,7 +88,7 @@ class ClientFluidQueriesTest {
 
     @Test
     void anOpenLowerNeighborPullsFluidHorizontallyAndAnotherFluidDoesNot() throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var world = player.compensatedWorld;
             world.ensureValidationChunkLoaded(0, 0);

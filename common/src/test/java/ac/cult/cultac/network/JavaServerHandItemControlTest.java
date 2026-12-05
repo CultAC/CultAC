@@ -185,7 +185,7 @@ class JavaServerHandItemControlTest {
 
     /** A saddled strider under the rider, holding nothing, after a second of passive riding. */
     private static JavaTickFixture mounted(ClientVersion version) throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V26_3, version);
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
         f.player.nettyScheduler.removeScheduler();
         f.place(START, Vec3.ZERO);
         f.teleport(START, new RelativeFlag(0));

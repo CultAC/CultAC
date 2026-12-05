@@ -1777,16 +1777,19 @@ public class CompensatedEntities {
         if (saddleData != null) {
             ((PacketEntityRideable) entity).hasSaddle = (boolean) saddleData.value();
         }
+        // From 26.4 ItemBasedSteering#onSynced stops the boost on a synced zero.
+        boolean zeroStops =
+                !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4);
         if (entity.type == EntityTypeIds.PIG) {
             if (WatchableIndexUtil.value(watchableObjects, layout.pigBoostTime()) instanceof Integer boost) {
-                ((PacketEntityRideable) entity).boost.onSynced(boost);
+                ((PacketEntityRideable) entity).boost.onSynced(boost, zeroStops);
             }
             return;
         }
 
         if (entity instanceof PacketEntityStrider strider) {
             if (WatchableIndexUtil.value(watchableObjects, layout.striderBoostTime()) instanceof Integer boost) {
-                ((PacketEntityRideable) entity).boost.onSynced(boost);
+                ((PacketEntityRideable) entity).boost.onSynced(boost, zeroStops);
             }
             // Strider defines DATA_SUFFOCATING immediately after DATA_BOOST_TIME in every supported layout.
             EntityMetadata.Entry coldData =

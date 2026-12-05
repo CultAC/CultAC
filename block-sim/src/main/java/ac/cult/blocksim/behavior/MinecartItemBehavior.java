@@ -19,8 +19,8 @@ public final class MinecartItemBehavior implements ItemBehavior {
     @Override public SimInteraction useOn(UseContext context) {
         var level = context.level(); var pos = context.clickedPos(); int state = level.stateAt(pos);
         if (!isTaggedRail(level, state)) return SimInteraction.FAIL;
-        var type = types.byKey(context.usedItem().bindings().get("MinecartItem.type"));
-        if (!level.canSpawn(type)) return SimInteraction.FAIL;
+        var type = PlacedEntityType.of(context, types, EntityTypes.MINECART);
+        if (type == null || !level.canSpawn(type)) return SimInteraction.FAIL;
         String shape = isRailBlock(level, state) ? level.registry().value(state, "shape") : "north_south";
         var position = new Vec3(pos.x() + .5, pos.y() + .0625 + (shape.startsWith("ascending_") ? .5 : 0), pos.z() + .5);
         if (level.hasFeature("minecraft:minecart_improvements")) {

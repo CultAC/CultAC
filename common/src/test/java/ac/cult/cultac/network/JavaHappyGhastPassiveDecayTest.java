@@ -30,7 +30,7 @@ class JavaHappyGhastPassiveDecayTest {
             value = ClientVersion.class,
             names = {"V_1_21_6", "V_26_2", "V_26_3"})
     void anUnharnessedGhastsVelocityDecaysEachTick(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             f.place(START, Vec3.ZERO);
             f.teleport(START, new RelativeFlag(0));
             f.player.compensatedEntities.addEntity(GHAST, EntityTypeIds.HAPPY_GHAST, START, 0, 0, 0);

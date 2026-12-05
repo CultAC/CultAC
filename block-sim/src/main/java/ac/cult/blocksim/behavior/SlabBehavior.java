@@ -14,7 +14,7 @@ public final class SlabBehavior extends BlockBehavior {
         int replaced = level.stateAt(pos);
         if (level.registry().block(replaced) == block) return level.registry().with(level.registry().with(replaced, "type", "double"), "waterlogged", "false");
         int result = level.registry().with(level.registry().with(block.defaultState(), "type", "bottom"), "waterlogged",
-            Boolean.toString(level.fluidAt(pos).is("minecraft:water")));
+            Boolean.toString(level.fluidAt(pos).isSourceOfType("minecraft:water")));
         Direction face = context.clickedFace();
         return face != Direction.DOWN && (face == Direction.UP || !(context.clickLocation().y() - pos.y() > 0.5))
             ? result : level.registry().with(result, "type", "top");

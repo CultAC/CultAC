@@ -259,6 +259,18 @@ public final class CompensatedVehicleState implements Debuggable {
         return true;
     }
 
+    /**
+     * ClientPacketListener#handleAddEntityMotion on the vehicle the player moves: each delta movement it can hold gains
+     * the impulse.
+     */
+    public boolean addClientboundVehicleVelocity(@Nullable PacketEntity vehicle, Vec3 impulse) {
+        if (vehicle == null || vehicle != getVelocityMovementVehicle()) return false;
+        var startingVelocities = player.checkManager.getSimulationProcessor().getValidPlayerStartingVels().stream()
+                .map(candidate -> candidate.add(impulse))
+                .toList();
+        return applyClientboundVehicleVelocity(vehicle, vehicle.deltaMovement.add(impulse), startingVelocities);
+    }
+
     /** Apply at the acknowledged event boundary, after earlier passenger updates. */
     public void applyBoatBubbleColumnEvent(int entityId, byte event) {
         // Geyser does not translate these Java boat events.

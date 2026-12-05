@@ -33,7 +33,7 @@ class ChunkMotionBlockingValuesTest {
         int stone = DataTables.defaults().registry().block("minecraft:stone").defaultState();
         var random = new SplittableRandom(77);
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var world = player.compensatedWorld;
             var dimension = player.getWorldRegistries().dimension(LEVEL);

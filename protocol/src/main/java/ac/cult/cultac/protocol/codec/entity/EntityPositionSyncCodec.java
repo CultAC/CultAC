@@ -35,7 +35,16 @@ public final class EntityPositionSyncCodec implements PacketCodec<ClientboundEnt
          * it would have returned, with {@code x}, {@code y} and {@code z} the components of its
          * {@link PositionPath.Linear} end position.
          */
-        void positionSync(int entityId, double x, double y, double z, float yaw, float pitch, boolean onGround);
+        void positionSync(
+                int entityId,
+                double x,
+                double y,
+                double z,
+                float yaw,
+                float pitch,
+                float headYaw,
+                boolean hasHeadYaw,
+                boolean onGround);
     }
 
     @Override
@@ -46,7 +55,7 @@ public final class EntityPositionSyncCodec implements PacketCodec<ClientboundEnt
         if (context.version().atLeast(ProtocolVersion.V26_3)
                 // Native ByIdMap uses LINEAR for every unknown type ID.
                 && Wire.readVarInt(input) == 1) {
-            position = readSteps(input);
+            position = readSteps(input, context.version().atLeast(ProtocolVersion.V26_4));
             x = y = z = 0;
         } else {
             Wire.requireBytes(input, 24);
@@ -58,23 +67,27 @@ public final class EntityPositionSyncCodec implements PacketCodec<ClientboundEnt
         }
         float yaw = input.readFloat();
         float pitch = input.readFloat();
+        // 26.4 sends yHeadRot between xRot and onGround.
+        boolean hasHeadYaw = context.version().atLeast(ProtocolVersion.V26_4);
+        float headYaw = hasHeadYaw ? input.readFloat() : 0;
         boolean onGround = input.readBoolean();
         if (position == null) {
             if (context.state() instanceof Sink sink && sink.sinksPositionSync()) {
-                sink.positionSync(id, x, y, z, yaw, pitch, onGround);
+                sink.positionSync(id, x, y, z, yaw, pitch, headYaw, hasHeadYaw, onGround);
                 return SUNK;
             }
             position = new PositionPath.Linear(new Vec3d(x, y, z));
         }
-        return new ClientboundEntityPositionSync(id, position, yaw, pitch, onGround);
+        return new ClientboundEntityPositionSync(id, position, yaw, pitch, headYaw, hasHeadYaw, onGround);
     }
 
-    private static PositionPath readSteps(ByteBuf input) {
+    /** PositionPath.Stepped.STREAM_CODEC: the steps, then from 26.4 startImmediately. */
+    private static PositionPath readSteps(ByteBuf input, boolean startFlag) {
         int count = Wire.readVarInt(input);
         if (count <= 0 || count > input.readableBytes() / 25)
             throw new MalformedPacketException("Invalid position step count " + count);
         var steps = new PositionPath.Step[count];
         for (int i = 0; i < count; i++) steps[i] = new PositionPath.Step(Wire.readVec3(input), Wire.readVarInt(input));
-        return new PositionPath.Stepped(List.of(steps));
+        return new PositionPath.Stepped(List.of(steps), startFlag && input.readBoolean());
     }
 }

@@ -239,12 +239,18 @@ public class WorldStageBuilder {
                                 ClientFluidQueries.fluidAt(
                                         player.compensatedWorld, BlockPos.containing(from.x, from.y, from.z)),
                                 FluidTags.WATER);
+        // From 26.4 a swim starts on isEyeInFluid, the eye this Entity#baseTick just sampled, where LocalPlayer's
+        // isUnderWater is the eye the previous one left.
+        boolean swimStartEye =
+                !player.isBedrockMovement() && simulationContext.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
+                        ? eyeInWater
+                        : underwater;
         boolean swimming = simulationContext.getVehicle() == null
                 && (player.isBedrockMovement() || !FlightToggle.flyingBeforeAiStep(player))
                 && player.sprintState.flagBeforeAiStep()
                 && (player.swimState.swimming() && player.gamemode != GameMode.SPECTATOR
                         ? (bedrockFluidBounds == null ? isInWater : bedrockFluidBounds.water())
-                        : underwater && waterAtFeet);
+                        : swimStartEye && waterAtFeet);
         // Portal contact uses the swept inside-block volume.
         player.intersectedWithNetherPortal = player.isBedrockMovement()
                 ? Collisions.hasState(
@@ -417,10 +423,16 @@ public class WorldStageBuilder {
         // when this.onGround() is true and the current fluid height is at or
         // below Entity#getFluidJumpThreshold() (0.4 for normal players).
         if (!player.isBedrockMovement()) {
-            // LivingEntity#aiStep selects lava's height first, then compares it with getFluidJumpThreshold.
-            double height = fluidState.isInLava() ? fluidState.getMaxLavaHeight() : fluidState.getMaxWaterHeight();
             double threshold =
                     simulationContext.getPose().eyeHeight * simulationContext.getScale() < 0.4D ? 0.0D : 0.4D;
+            // From 26.4 EntityFluidInteraction#getFluidsToJumpIn leaves the ground jump only where no touched fluid is
+            // deeper than the threshold.
+            if (simulationContext.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4))
+                return (fluidState.isInWater() || fluidState.isInLava())
+                        && !(fluidState.isInWater() && fluidState.getMaxWaterHeight() > threshold)
+                        && !(fluidState.isInLava() && fluidState.getMaxLavaHeight() > threshold);
+            // LivingEntity#aiStep selects lava's height first, then compares it with getFluidJumpThreshold.
+            double height = fluidState.isInLava() ? fluidState.getMaxLavaHeight() : fluidState.getMaxWaterHeight();
             return (fluidState.isInWater() || fluidState.isInLava()) && height <= threshold;
         }
         return fluidState.canGroundJumpFromFluid()

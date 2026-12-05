@@ -203,7 +203,7 @@ class OlderHostPacketsTest {
     @Test
     void unattachedModelConnectionForwardsPaintingMetadata() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3, false)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL, false)) {
             var observed = consume(fixture, "clientbound.set_entity_data");
             assertForwarded(fixture, paintingReference(fixture, ProtocolVersion.V26_3));
             assertEquals(List.of(), observed);

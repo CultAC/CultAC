@@ -41,7 +41,7 @@ class ChunkTickerCandidatesTest {
         assertTrue(ticking > 0 && dry > 0, ticking + " " + dry);
         var random = new SplittableRandom(0x71C4L);
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3, true)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL, true)) {
             var player = fixture.player;
             player.compensatedWorld.setLastClientboundDimension(
                     "minecraft:overworld",

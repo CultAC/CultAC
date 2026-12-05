@@ -4,6 +4,7 @@ import ac.cult.blocksim.data.BlockDefinition;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.BlockPos;
+import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.Direction;
 import ac.cult.blocksim.engine.SimLevel;
 import java.util.HashMap;
@@ -25,8 +26,9 @@ final class BonemealTargets {
         coral = data.tags().get("block:minecraft:coral_blocks");
         var families = new HashMap<String, Target>();
         for (String family : new String[]{"AzaleaBlock", "MushroomBlock", "SaplingBlock"}) families.put(family, NEVER);
-        for (String family : new String[]{"FlowerBedBlock", "ShortDryGrassBlock", "SmallDripleafBlock", "TallFlowerBlock"})
+        for (String family : new String[]{"FlowerBedBlock", "ShortDryGrassBlock", "TallFlowerBlock"})
             families.put(family, (level, state, pos) -> true);
+        families.put("SmallDripleafBlock", BonemealTargets::smallDripleaf);
         families.put("BonemealableFeaturePlacerBlock", (level, state, pos) -> air(level, pos.relative(Direction.UP)));
         for (String family : new String[]{"BambooSaplingBlock", "GrassBlock", "NyliumBlock"})
             families.put(family, (level, state, pos) -> airInBounds(level, pos.relative(Direction.UP)));
@@ -90,6 +92,13 @@ final class BonemealTargets {
         while (below < 16 && level.registry().sameBlock(state, level.stateAt(pos.relative(Direction.DOWN, below + 1)))) below++;
         return above + below + 1 < 16 && BlockBehavior.number(level, level.stateAt(pos.relative(Direction.UP, above)), "stage") != 1
                 && airInBounds(level, pos.relative(Direction.UP, above + 1));
+    }
+    /** SmallDripleafBlock#hasOtherHalf from 26.4: the block its half points at must be the other half; any before. */
+    private static boolean smallDripleaf(SimLevel level, int state, BlockPos pos) {
+        if (level.clientVersion().before(BlockSimClientVersion.V26_4)) return true;
+        boolean lower = level.registry().value(state, "half").equals("lower");
+        int other = level.stateAt(pos.relative(lower ? Direction.UP : Direction.DOWN));
+        return level.registry().sameBlock(state, other) && level.registry().value(other, "half").equals(lower ? "upper" : "lower");
     }
     private static boolean dripleafGrowth(SimLevel level, BlockPos pos) {
         if (!inBounds(level, pos)) return false;

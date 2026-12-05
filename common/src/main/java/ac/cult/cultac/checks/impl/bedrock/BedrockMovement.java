@@ -41,7 +41,7 @@ public final class BedrockMovement extends Check implements CheckListener {
     public void flagMovement(double offset, IntSupplier debugIdentifier) {
         if (canFlagMovement()) {
             Supplier<String> verbose = () -> String.format(Locale.ROOT, "%.5f", offset);
-            flag(verbose, () -> verbose.get() + " " + "\u00a78" + debugIdentifier.getAsInt());
+            flag(verbose, () -> verbose.get() + " " + debugIdentifier.getAsInt());
         }
     }
 

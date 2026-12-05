@@ -68,8 +68,9 @@ class VersionedClientActionsTest {
             player.hand(Hand.MAIN_HAND).setComponent("minecraft:use_remainder", CanonicalSnbt.parse("{id:\"minecraft:bowl\",count:1}"));
             player.hand(Hand.MAIN_HAND).setComponent("minecraft:use_cooldown", CanonicalSnbt.parse("{seconds:5.0f}"));
             var result = run(new World(), player, version, click(FLOOR, Direction.UP));
-            assertEquals(version.protocol() == 777 ? "minecraft:bowl" : "minecraft:air", result.player().hand(Hand.MAIN_HAND).itemKey(), version.toString());
-            assertEquals(version.protocol() == 777, !result.cooldowns().snapshot().isEmpty(), version.toString());
+            boolean hooks = version.atLeast(BlockSimClientVersion.V26_3);
+            assertEquals(hooks ? "minecraft:bowl" : "minecraft:air", result.player().hand(Hand.MAIN_HAND).itemKey(), version.toString());
+            assertEquals(hooks, !result.cooldowns().snapshot().isEmpty(), version.toString());
             assertEquals(1, player.hand(Hand.MAIN_HAND).count());
         }
     }
@@ -81,9 +82,10 @@ class VersionedClientActionsTest {
             var first = run(world, player, version, click(FLOOR, Direction.UP));
             world.apply(first);
             var second = run(SIM, world, first.player(), version, first.cooldowns(), click(FLOOR.relative(Direction.EAST), Direction.UP));
-            assertEquals(version.protocol() == 777 ? InteractionKind.PASS : InteractionKind.SUCCESS, second.interaction().kind(), version.toString());
-            assertEquals(version.protocol() == 777 ? 0 : 1, second.writes().size(), version.toString());
-            assertEquals(version.protocol() == 777 ? 1 : 0, second.player().hand(Hand.MAIN_HAND).count(), version.toString());
+            boolean cooldown = version.atLeast(BlockSimClientVersion.V26_3);
+            assertEquals(cooldown ? InteractionKind.PASS : InteractionKind.SUCCESS, second.interaction().kind(), version.toString());
+            assertEquals(cooldown ? 0 : 1, second.writes().size(), version.toString());
+            assertEquals(cooldown ? 1 : 0, second.player().hand(Hand.MAIN_HAND).count(), version.toString());
         }
     }
 
@@ -135,8 +137,8 @@ class VersionedClientActionsTest {
             var player = owner("stick", 1);
             player.hand(Hand.MAIN_HAND).components(player.hand(Hand.MAIN_HAND).components().with("minecraft:block_transformer", JsonParser.parseString("\"minecraft:shovel\"")));
             var result = run(world, player, version, click(FLOOR, Direction.UP));
-            assertEquals(version.protocol() == 777 ? InteractionKind.SUCCESS : InteractionKind.PASS, result.interaction().kind(), version.toString());
-            assertEquals(version.protocol() == 777 ? 1 : 0, result.writes().size(), version.toString());
+            assertEquals(version.atLeast(BlockSimClientVersion.V26_3) ? InteractionKind.SUCCESS : InteractionKind.PASS, result.interaction().kind(), version.toString());
+            assertEquals(version == BlockSimClientVersion.V26_3 ? 1 : 0, result.writes().size(), version.toString());
             if (!result.writes().isEmpty()) assertEquals(state("dirt_path"), result.writes().getFirst().newState());
         }
     }
@@ -145,7 +147,7 @@ class VersionedClientActionsTest {
         var override = JsonParser.parseString("[{\"block_state_provider\":{\"id\":\"minecraft:gold_block\"}}]");
         var custom = simulator(InteractionRegistries.defaults().withRegistry("block_transformer", Map.of("minecraft:axe", override)));
         for (var version : BlockSimClientVersion.values()) {
-            if (version.protocol() == 777) continue;
+            if (version.atLeast(BlockSimClientVersion.V26_3)) continue;
             var world = new World(); world.states.put(FLOOR, DATA.registry().with(state("oak_log"), "axis", "x"));
             var player = owner("diamond_axe", 2);
             player.hand(Hand.MAIN_HAND).components(player.hand(Hand.MAIN_HAND).components().overlay(Components.EMPTY, java.util.Set.of("minecraft:block_transformer"))
@@ -163,7 +165,7 @@ class VersionedClientActionsTest {
             var world = new World(); world.states.put(FLOOR, state("grass_block"));
             var result = run(world, owner(item, 1), version, click(FLOOR, Direction.UP));
             assertEquals(InteractionKind.SUCCESS, result.interaction().kind(), version.toString());
-            assertEquals(version.protocol() == 777 ? 1 : 0, result.writes().size(), version.toString());
+            assertEquals(version == BlockSimClientVersion.V26_3 ? 1 : 0, result.writes().size(), version.toString());
             if (!result.writes().isEmpty()) assertEquals(state(item.endsWith("hoe") ? "farmland" : "dirt_path"), result.writes().getFirst().newState());
         }
     }
@@ -180,7 +182,7 @@ class VersionedClientActionsTest {
             var result = run(world, player, version, click(FLOOR, Direction.UP));
             boolean blocking = version.protocol() < 770 ? removedShieldComponent : !removedShieldComponent;
             assertEquals(blocking ? InteractionKind.PASS : InteractionKind.SUCCESS, result.interaction().kind(), version.toString());
-            assertEquals(blocking ? 0 : 1, result.writes().size(), version.toString());
+            assertEquals(blocking || version.atLeast(BlockSimClientVersion.V26_4) ? 0 : 1, result.writes().size(), version.toString());
         }
     }
 
@@ -191,7 +193,8 @@ class VersionedClientActionsTest {
             player.hand(Hand.OFF_HAND, ITEMS.stack("minecraft:shield", 1));
             var result = run(world, player, version, click(FLOOR, Direction.UP));
             assertEquals(InteractionKind.SUCCESS, result.interaction().kind(), version.toString());
-            assertEquals(state("stripped_oak_log"), result.writes().getFirst().newState(), version.toString());
+            if (version.atLeast(BlockSimClientVersion.V26_4)) assertTrue(result.writes().isEmpty(), version.toString());
+            else assertEquals(state("stripped_oak_log"), result.writes().getFirst().newState(), version.toString());
         }
     }
 
@@ -210,9 +213,10 @@ class VersionedClientActionsTest {
         for (var version : BlockSimClientVersion.values()) for (var face : new Direction[]{Direction.UP, Direction.DOWN}) {
             var world = new World(); world.states.put(FLOOR, state("campfire"));
             var result = run(world, owner("diamond_shovel", 1), version, click(FLOOR, face));
-            assertEquals(version.protocol() == 777 || face != Direction.DOWN ? InteractionKind.SUCCESS : InteractionKind.PASS,
+            boolean blockDispatch = version.atLeast(BlockSimClientVersion.V26_3);
+            assertEquals(blockDispatch || face != Direction.DOWN ? InteractionKind.SUCCESS : InteractionKind.PASS,
                     result.interaction().kind(), version.toString());
-            assertEquals(version.protocol() == 777 ? 1 : 0, result.writes().size(), version.toString());
+            assertEquals(blockDispatch ? 1 : 0, result.writes().size(), version.toString());
             if (!result.writes().isEmpty()) assertEquals("false", DATA.registry().value(result.writes().getFirst().newState(), "lit"));
         }
     }
@@ -224,7 +228,9 @@ class VersionedClientActionsTest {
             var player = owner("oak_hanging_sign", 1, false, false, 45, 29.802204F, new Vec3(5.5, 64, 1.5));
             var result = run(world, player, version, click(FLOOR, Direction.UP));
             assertEquals(InteractionKind.SUCCESS, result.interaction().kind());
-            assertEquals(version.protocol() < 774 ? "north" : "east", DATA.registry().value(result.writes().getFirst().newState(), "facing"), version.toString());
+            // 1.21.11 to 26.3 truncate the sine table index; 26.4 rounds it, back onto the older table's side of this yaw.
+            assertEquals(version.protocol() < 774 || version.atLeast(BlockSimClientVersion.V26_4) ? "north" : "east",
+                    DATA.registry().value(result.writes().getFirst().newState(), "facing"), version.toString());
         }
     }
 

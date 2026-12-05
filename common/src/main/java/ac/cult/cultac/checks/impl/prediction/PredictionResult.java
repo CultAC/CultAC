@@ -45,6 +45,14 @@ public class PredictionResult {
     JavaFallDistance.Moved javaCommittedMove;
 
     /**
+     * AbstractBoat#lastYd as the travel's block pass left it for a 26.4 client's boat, set by the Java commit; null
+     * where that pass wrote none.
+     */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    Double javaBoatLastYd;
+
+    /**
      * Where the last pass the runner replayed after this result's commit left its actor: the block entities after a
      * pre-26.3 report, or the shulkers ticking before the next travel. Null until such a pass moves it.
      */

@@ -31,7 +31,7 @@ public final class CandleBehavior extends BlockBehavior {
         if (level.registry().block(previous).key().equals(block.key())) {
             return level.registry().with(previous, "candles", Integer.toString(number(level, previous, "candles") % 4 + 1));
         }
-        return level.registry().with(super.placementState(block, context), "waterlogged", Boolean.toString(level.fluidAt(context.clickedPos()).is("minecraft:water")));
+        return level.registry().with(super.placementState(block, context), "waterlogged", Boolean.toString(level.fluidAt(context.clickedPos()).isSourceOfType("minecraft:water")));
     }
 
     @Override
@@ -45,7 +45,7 @@ public final class CandleBehavior extends BlockBehavior {
 
     @Override
     public boolean placeLiquid(SimLevel level, int state, BlockPos pos, SimFluidState fluid) {
-        if (bool(level, state, "waterlogged") || !fluid.is("minecraft:water")) return false;
+        if (bool(level, state, "waterlogged") || !fluid.isSourceOfType("minecraft:water")) return false;
         int placed = level.registry().with(state, "waterlogged", "true");
         if (bool(level, state, "lit")) {
             // AbstractCandleBlock.extinguish -> setLit uses flags 11, even on the client.

@@ -25,7 +25,7 @@ class AutoJumpScanEquivalenceTest {
         for (ClientVersion client : List.of(ClientVersion.V_26_3, ClientVersion.V_1_21_4)) {
             for (long seed = 1; seed <= 3; seed++) {
                 try (var services = new RecordConsumerServices();
-                        var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                        var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
                     CultPlayer player = fixture.player;
                     CollisionGatheringEquivalenceTest.CollisionWorlds.populate(player, seed);
                     Field version = player.getClass().getDeclaredField("resolvedClientVersion");

@@ -75,7 +75,7 @@ class HorseJumpChargeTest {
         ProtocolVersion protocol = switch (client) {
             case V_1_21_2 -> ProtocolVersion.V1_21_3;
             case V_1_21_9 -> ProtocolVersion.V1_21_9;
-            default -> ProtocolVersion.V26_3;
+            default -> ProtocolVersion.MODEL;
         };
         JavaTickFixture f = new JavaTickFixture(protocol, client);
         f.player.checkManager.getCheck(BadPacketsQ.class).setEnabled(true);

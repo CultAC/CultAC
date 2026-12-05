@@ -52,7 +52,7 @@ class JavaRepeatedEntityLerpTest {
         ProtocolVersion protocol = switch (version) {
             case V_1_21_11 -> ProtocolVersion.V1_21_11;
             case V_26_2 -> ProtocolVersion.V26_2;
-            default -> ProtocolVersion.V26_3;
+            default -> ProtocolVersion.MODEL;
         };
         try (var f = new JavaTickFixture(protocol, version)) {
             f.player.compensatedEntities.addEntity(100, EntityTypeIds.OAK_BOAT, new Vec3(x, 64.375, .5), 0, 0, 0);

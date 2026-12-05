@@ -30,7 +30,7 @@ public final class DecoratedPotBehavior extends BlockBehavior {
     @Override
     public int placementState(BlockDefinition block, PlacementContext context) {
         int state = context.level().registry().with(block.defaultState(), "facing", context.horizontalDirection().name().toLowerCase(Locale.ROOT));
-        state = context.level().registry().with(state, "waterlogged", Boolean.toString(context.level().fluidAt(context.clickedPos()).is("minecraft:water")));
+        state = context.level().registry().with(state, "waterlogged", Boolean.toString(context.level().fluidAt(context.clickedPos()).isSourceOfType("minecraft:water")));
         return context.level().registry().with(state, "cracked", "false");
     }
 }

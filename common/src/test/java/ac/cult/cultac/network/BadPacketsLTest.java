@@ -25,7 +25,7 @@ class BadPacketsLTest {
     @Test
     void changeDestroyDirectionCarriesTheTargetAndFaceButNeverASequence() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var check = f.player.checkManager.getCheck(BadPacketsL.class);
             // MultiPlayerGameMode#continueDestroyBlock: the mined block and the newly hit face, sequence 0.
@@ -48,7 +48,7 @@ class BadPacketsLTest {
     @Test
     void otherNonDigActionsStillRequireTheZeroedShape() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var check = f.player.checkManager.getCheck(BadPacketsL.class);
             receive(

@@ -31,7 +31,7 @@ class PlayOnlyWritesTest {
     @Test
     void correctionsAreWrittenOnlyInPlay() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             drainOutbound(f);
 
@@ -51,7 +51,7 @@ class PlayOnlyWritesTest {
     @Test
     void poseResyncIsWrittenOnlyInPlay() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             drainOutbound(f);
 

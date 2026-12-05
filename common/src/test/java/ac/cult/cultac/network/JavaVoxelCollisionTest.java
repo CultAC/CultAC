@@ -21,7 +21,7 @@ class JavaVoxelCollisionTest {
     @Test
     void movingPistonsUseTheClientsPitcherCropCollisionEvenForPluginAuthoredStates() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var registry = DataTables.defaults().registry();
             int state = registry.block("minecraft:pitcher_crop").defaultState();
             state = registry.with(state, "age", "0");
@@ -65,7 +65,7 @@ class JavaVoxelCollisionTest {
     @Test
     void sweptColliderGatheringPreservesVanillasTinyMovementAndFullBlockContact() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.compensatedWorld.ensureValidationChunkLoaded(0, 0);
             int stone =
@@ -104,7 +104,7 @@ class JavaVoxelCollisionTest {
     @Test
     void pistonHeadClippingPreservesTheClientVersionsGrid() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var registry = DataTables.defaults().registry();
             int state = registry.block("minecraft:piston_head").defaultState();
             state = registry.with(state, "facing", "up");

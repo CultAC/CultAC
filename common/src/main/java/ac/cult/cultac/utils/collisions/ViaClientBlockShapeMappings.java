@@ -5,6 +5,7 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.util.viaversion.ViaVersionUtil;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.data.ModelBlockStates;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.collisions.datatypes.CollisionBox;
@@ -26,6 +27,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntUnaryOperator;
 
 public final class ViaClientBlockShapeMappings {
     private static final ClientVersion MINIMUM_SUPPORTED_VERSION = ClientVersion.V_1_21_2;
@@ -146,27 +148,35 @@ public final class ViaClientBlockShapeMappings {
 
     private static Snapshot build() {
         EnumMap<ClientVersion, VersionMappings> mappings = new EnumMap<>(ClientVersion.class);
-        int nativeModelProtocol = ProtocolVersion.V26_3.protocol();
+        // The host's ViaVersion translates between the protocols it knows; the model can be newer than all of them.
+        // Its replacements are then found among the states of the newest protocol it knows and carried to the model's
+        // states of the same name.
+        ProtocolVersion base = newestHostProtocol();
+        if (base == null) return new Snapshot(mappings);
+        int baseProtocol = base.protocol();
+        ModelBlockStates baseStates =
+                base == ProtocolVersion.MODEL ? null : ModelBlockStates.load(base, ProtocolVersion.MODEL);
+        int baseStateCount =
+                baseStates == null ? DataTables.defaults().registry().stateCount() : baseStates.sourceCount();
+        IntUnaryOperator toModel = baseStates == null ? state -> state : baseStates::toModel;
 
         for (ClientVersion version : ClientVersion.values()) {
-            if (version.isOlderThan(MINIMUM_SUPPORTED_VERSION) || version.getProtocolVersion() >= nativeModelProtocol) {
+            if (version.isOlderThan(MINIMUM_SUPPORTED_VERSION) || version.getProtocolVersion() >= baseProtocol) {
                 continue;
             }
 
             // Connection paths run client -> server, but block-state mappings
             // translate clientbound packets, in the opposite direction/order.
-            List<ProtocolPathEntry> clientConnection = Via.getManager()
-                    .getProtocolManager()
-                    .getProtocolPath(version.getProtocolVersion(), nativeModelProtocol);
-            List<ProtocolPathEntry> serverConnection = Via.getManager()
-                    .getProtocolManager()
-                    .getProtocolPath(nativeModelProtocol, version.getProtocolVersion());
+            List<ProtocolPathEntry> clientConnection =
+                    Via.getManager().getProtocolManager().getProtocolPath(version.getProtocolVersion(), baseProtocol);
+            List<ProtocolPathEntry> serverConnection =
+                    Via.getManager().getProtocolManager().getProtocolPath(baseProtocol, version.getProtocolVersion());
             if (clientConnection == null || serverConnection == null) {
                 continue;
             }
 
-            VersionMappings versionMappings =
-                    buildVersionMappings(serverConnection.reversed(), clientConnection.reversed());
+            VersionMappings versionMappings = buildVersionMappings(
+                    serverConnection.reversed(), clientConnection.reversed(), baseStateCount, toModel);
             if (!versionMappings.isEmpty()) {
                 mappings.put(version, versionMappings);
             }
@@ -175,8 +185,25 @@ public final class ViaClientBlockShapeMappings {
         return new Snapshot(mappings);
     }
 
+    /** The newest protocol up to the model that the host's ViaVersion has registered, or null when it has none. */
+    private static ProtocolVersion newestHostProtocol() {
+        ProtocolVersion newest = null;
+        for (ProtocolVersion version : ProtocolVersion.values()) {
+            if (version.protocol() <= ProtocolVersion.MODEL.protocol()
+                    && (newest == null || version.protocol() > newest.protocol())
+                    && com.viaversion.viaversion.api.protocol.version.ProtocolVersion.isRegistered(
+                            version.protocol())) {
+                newest = version;
+            }
+        }
+        return newest;
+    }
+
     private static VersionMappings buildVersionMappings(
-            List<ProtocolPathEntry> toServer, List<ProtocolPathEntry> toClient) {
+            List<ProtocolPathEntry> toServer,
+            List<ProtocolPathEntry> toClient,
+            int baseStateCount,
+            IntUnaryOperator toModel) {
         // Via loads mapping data asynchronously; a registered path does not mean
         // its mappings are ready. Finish both directions before caching states.
         for (ProtocolPathEntry entry : toServer) {
@@ -189,31 +216,49 @@ public final class ViaClientBlockShapeMappings {
                     .getProtocolManager()
                     .completeMappingDataLoading(entry.protocol().getClass());
         }
-        BitSet representedCurrentStates = representedCurrentStates(toServer);
+        return replacements(
+                baseStateCount,
+                representedCurrentStates(toServer),
+                state -> mapStateId(state, toClient),
+                state -> mapStateId(state, toServer),
+                toModel);
+    }
+
+    /**
+     * The replacements of one client version. {@code toClient} and {@code toServer} translate among the
+     * {@code baseStateCount} states of the protocol the host's ViaVersion was asked about, and {@code represented}
+     * holds those of them a client state translates to; {@code toModel} names each of them as a model state.
+     */
+    static VersionMappings replacements(
+            int baseStateCount,
+            BitSet represented,
+            IntUnaryOperator toClient,
+            IntUnaryOperator toServer,
+            IntUnaryOperator toModel) {
         var replacements = new Int2ObjectOpenHashMap<Replacement>();
         Set<Integer> needsReplacementByMaterial = new HashSet<>();
 
-        for (int currentId = 0; currentId < DataTables.defaults().registry().stateCount(); currentId++) {
-            if (representedCurrentStates.get(currentId)) {
+        for (int currentId = 0; currentId < baseStateCount; currentId++) {
+            if (represented.get(currentId)) {
                 continue;
             }
 
-            needsReplacementByMaterial.add(DataTables.defaults().registry().blockIndex(currentId));
+            int modelId = toModel.applyAsInt(currentId);
+            needsReplacementByMaterial.add(DataTables.defaults().registry().blockIndex(modelId));
 
-            int clientState = mapStateId(currentId, toClient);
+            int clientState = toClient.applyAsInt(currentId);
             if (clientState < 0) {
                 continue;
             }
 
-            int normalizedReplacement = mapStateId(clientState, toServer);
+            int normalizedReplacement = toServer.applyAsInt(clientState);
             if (normalizedReplacement < 0 || normalizedReplacement == currentId) {
                 continue;
             }
 
-            int replacementState =
-                    normalizedReplacement < DataTables.defaults().registry().stateCount() ? normalizedReplacement : 0;
+            int replacementState = normalizedReplacement < baseStateCount ? normalizedReplacement : 0;
             if (replacementState == currentId) continue;
-            replacements.put(currentId, new Replacement(replacementState));
+            replacements.put(modelId, new Replacement(toModel.applyAsInt(replacementState)));
         }
 
         return new VersionMappings(Int2ObjectMaps.unmodifiable(replacements), Set.copyOf(needsReplacementByMaterial));
@@ -341,11 +386,11 @@ public final class ViaClientBlockShapeMappings {
         }
     }
 
-    private record VersionMappings(Int2ObjectMap<Replacement> replacements, Set<Integer> needsReplacementMaterials) {
+    record VersionMappings(Int2ObjectMap<Replacement> replacements, Set<Integer> needsReplacementMaterials) {
         boolean isEmpty() {
             return replacements.isEmpty() && needsReplacementMaterials.isEmpty();
         }
     }
 
-    private record Replacement(int stateId) {}
+    record Replacement(int stateId) {}
 }

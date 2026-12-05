@@ -44,7 +44,7 @@ final class InboundConsumerFixture implements AutoCloseable {
 
     InboundConsumerFixture(boolean separateOwner) throws Exception {
         ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.installConfig();
-        var runtime = TestProtocolRuntime.create(ac.cult.cultac.protocol.data.ProtocolData.load(ProtocolVersion.V26_3));
+        var runtime = TestProtocolRuntime.create(ac.cult.cultac.protocol.data.ProtocolData.load(ProtocolVersion.MODEL));
         manager.configureTransport(runtime, () -> {}, () -> CompletableFuture.completedFuture(null));
         manager.setPacketOwnerResolver(channel -> separateOwner ? new PacketOwner(owners.next(), null) : null);
         manager.lifecycleHooks(new UserLifecycleHooks() {

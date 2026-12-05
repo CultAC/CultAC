@@ -107,7 +107,7 @@ import org.mockito.AdditionalAnswers;
  * case checks what the client inflates, the counters, and that every buffer it can see ends released.
  */
 class VelocityCompressedForwardTest {
-    private static final ProtocolRuntime RUNTIME = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3));
+    private static final ProtocolRuntime RUNTIME = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL));
     private static final int THRESHOLD = 256;
     private static final Class<?> DECODER = CompressDecoder.class;
     private static ResourceLeakDetector.Level previousLevel;

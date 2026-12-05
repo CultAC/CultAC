@@ -27,7 +27,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Shared biome values equal the values a copying read gives at every index, with the same failure; a stored array is
- * shared only with a section holding exactly its values and is never written.
+ * shared only with a section holding exactly its values and is never written. The store holds the values of the
+ * 4x4x4 noise cells a wire before 26.4 sends; a section of 26.4's cell per block gets an array of its own.
  */
 class SharedBiomeValuesTest {
     private static final int REGISTRY = 40;
@@ -37,12 +38,13 @@ class SharedBiomeValuesTest {
         SectionStore.clear();
         var random = new SplittableRandom(0xB1035L);
         var pool = new ArrayList<byte[]>();
-        for (int i = 0; i < 48; i++) pool.add(container(random));
+        for (int i = 0; i < 48; i++) pool.add(container(random, ProtocolVersion.V26_3));
         var given = new ArrayList<int[]>();
         var givenExpected = new ArrayList<String>();
         int hits = 0, failures = 0, mixed = 0;
         for (int round = 0; round < 20_000; round++) {
-            byte[] wire = round % 8 == 0 ? container(random) : pool.get(random.nextInt(pool.size()));
+            byte[] wire =
+                    round % 8 == 0 ? container(random, ProtocolVersion.V26_3) : pool.get(random.nextInt(pool.size()));
             boolean snapshot = round % 2 == 0;
             int target = round % 3 == 0 ? 7 : REGISTRY;
             IntUnaryOperator mapper = id -> id % target;
@@ -76,55 +78,67 @@ class SharedBiomeValuesTest {
         SectionStore.clear();
         var random = new SplittableRandom(0xB1036L);
         var pool = new ArrayList<byte[]>();
-        for (int i = 0; i < 32; i++) pool.add(container(random));
-        int hits = 0;
+        for (int i = 0; i < 32; i++) pool.add(container(random, ProtocolVersion.MODEL));
+        int cells = PalettedSection.biomeCells(ProtocolVersion.MODEL);
+        long lookups = SectionStore.valueLookupCounter.sum();
+        int mixed = 0;
         for (int round = 0; round < 6000; round++) {
-            byte[] wire = round % 5 == 0 ? container(random) : pool.get(random.nextInt(pool.size()));
+            byte[] wire =
+                    round % 5 == 0 ? container(random, ProtocolVersion.MODEL) : pool.get(random.nextInt(pool.size()));
             for (ByteBuf input : buffers(wire)) {
                 ByteBuf full = Unpooled.wrappedBuffer(wire);
                 try {
+                    int[] single = {-1};
                     String expected = outcome(() -> {
                         var section = PalettedSection.readCanonicalBiomes(full, REGISTRY);
+                        single[0] = section.singleValue();
                         return copyingValues(section);
                     });
-                    long hitsBefore = SectionStore.valueHitCounter.sum();
                     int start = input.readerIndex();
-                    String actual = outcome(() -> PalettedSection.readBiomeValues(input, REGISTRY));
+                    int[][] values = new int[1][];
+                    String actual = outcome(() -> values[0] = PalettedSection.readBiomeValues(input, REGISTRY));
                     assertEquals(expected, actual, "round " + round);
                     assertEquals(full.readerIndex(), input.readerIndex() - start, "round " + round);
-                    if (SectionStore.valueHitCounter.sum() > hitsBefore) hits++;
+                    if (values[0] == null) continue;
+                    assertEquals(cells, values[0].length, "round " + round);
+                    if (single[0] >= 0) assertSame(CachedChunk.uniformBiomes(single[0], cells), values[0]);
+                    else mixed++;
                 } finally {
                     full.release();
                     input.release();
                 }
             }
         }
-        assertTrue(hits > 3000, "hits " + hits);
+        assertTrue(mixed > 6000, "mixed " + mixed);
+        assertEquals(lookups, SectionStore.valueLookupCounter.sum(), "the store holds no cell per block values");
     }
 
     @Test
     void aSnapshotGivesTheValuesTheWorldReaderCopied() {
-        SectionStore.clear();
-        var random = new SplittableRandom(0xB1037L);
-        var pool = new ArrayList<byte[]>();
-        for (int i = 0; i < 24; i++) pool.add(snapshotWire(random));
-        for (int round = 0; round < 4000; round++) {
-            byte[] wire = pool.get(random.nextInt(pool.size()));
-            IntUnaryOperator states = id -> id, biomes = id -> id % 11;
-            SectionSnapshot copying, sharing;
-            try {
-                copying = SectionSnapshot.read(
-                        Unpooled.wrappedBuffer(wire), ProtocolVersion.V26_3, 64, 64, REGISTRY, 11, states, biomes);
-                sharing = SectionSnapshot.read(
-                        Unpooled.wrappedBuffer(wire), ProtocolVersion.V26_3, 64, 64, REGISTRY, 11, states, biomes);
-            } catch (RuntimeException malformed) {
-                continue;
+        for (var version : List.of(ProtocolVersion.V26_3, ProtocolVersion.V26_4)) {
+            SectionStore.clear();
+            var random = new SplittableRandom(0xB1037L);
+            var pool = new ArrayList<byte[]>();
+            for (int i = 0; i < 24; i++) pool.add(snapshotWire(random, version));
+            int cells = PalettedSection.biomeCells(version);
+            for (int round = 0; round < 4000; round++) {
+                byte[] wire = pool.get(random.nextInt(pool.size()));
+                IntUnaryOperator states = id -> id, biomes = id -> id % 11;
+                SectionSnapshot copying, sharing;
+                try {
+                    copying = SectionSnapshot.read(
+                            Unpooled.wrappedBuffer(wire), version, 64, 64, REGISTRY, 11, states, biomes);
+                    sharing = SectionSnapshot.read(
+                            Unpooled.wrappedBuffer(wire), version, 64, 64, REGISTRY, 11, states, biomes);
+                } catch (RuntimeException malformed) {
+                    continue;
+                }
+                String expected = outcome(() -> {
+                    int biome = copying.uniformBiome();
+                    return biome < 0 ? copying.copyBiomes() : CachedChunk.uniformBiomes(biome, cells);
+                });
+                assertEquals(expected, outcome(sharing::biomeValues), version + " round " + round);
             }
-            String expected = outcome(() -> {
-                int biome = copying.uniformBiome();
-                return biome < 0 ? copying.copyBiomes() : CachedChunk.uniformBiomes(biome);
-            });
-            assertEquals(expected, outcome(sharing::biomeValues), "round " + round);
         }
     }
 
@@ -158,7 +172,7 @@ class SharedBiomeValuesTest {
         SectionStore.clear();
         var random = new SplittableRandom(0xB1039L);
         for (int i = 0; i < 4 * SectionStore.VALUE_SETS * SectionStore.WAYS; i++) {
-            var section = read(container(random), false, id -> id, REGISTRY);
+            var section = read(container(random, ProtocolVersion.V26_3), false, id -> id, REGISTRY);
             if (section != null && section.singleValue() < 0) {
                 try {
                     section.sharedValues();
@@ -182,7 +196,7 @@ class SharedBiomeValuesTest {
     }
 
     @Test
-    void onlyA64CellSectionSharesItsValues() {
+    void onlyABiomeSectionSharesItsValues() {
         assertThrows(IllegalStateException.class, () -> PalettedSection.blocks().sharedValues());
     }
 
@@ -191,7 +205,7 @@ class SharedBiomeValuesTest {
         SectionStore.clear();
         var seeds = new SplittableRandom(0xB1038L);
         var pool = new ArrayList<byte[]>();
-        for (int i = 0; i < 16; i++) pool.add(container(seeds));
+        for (int i = 0; i < 16; i++) pool.add(container(seeds, ProtocolVersion.V26_3));
         int threads = 6;
         var barrier = new CyclicBarrier(threads);
         var failure = new AtomicReference<Throwable>();
@@ -203,7 +217,9 @@ class SharedBiomeValuesTest {
                     var random = new SplittableRandom(seed);
                     barrier.await();
                     for (int round = 0; round < 20_000; round++) {
-                        byte[] wire = round % 8 == 0 ? container(random) : pool.get(random.nextInt(pool.size()));
+                        byte[] wire = round % 8 == 0
+                                ? container(random, ProtocolVersion.V26_3)
+                                : pool.get(random.nextInt(pool.size()));
                         var copying = read(wire, false, id -> id, REGISTRY);
                         if (copying == null) continue;
                         var sharing = read(wire, false, id -> id, REGISTRY);
@@ -223,18 +239,19 @@ class SharedBiomeValuesTest {
     /** The values the world reader copied before sharing: a single entry's shared array, else each index in order. */
     static int[] copyingValues(PalettedSection section) {
         int single = section.singleValue();
-        if (single >= 0) return CachedChunk.uniformBiomes(single);
-        int[] values = new int[64];
+        if (single >= 0) return CachedChunk.uniformBiomes(single, section.size());
+        int[] values = new int[section.size()];
         for (int i = 0; i < values.length; i++) values[i] = section.get(i);
         return values;
     }
 
+    /** A 26.3 container as a snapshot reads it, remapped, or as its wire holds it. */
     private static PalettedSection read(byte[] wire, boolean snapshot, IntUnaryOperator mapper, int target) {
         ByteBuf input = Unpooled.wrappedBuffer(wire);
         try {
             return snapshot
                     ? PalettedSection.readCanonicalBiomes(input, ProtocolVersion.V26_3, REGISTRY, mapper, target)
-                    : PalettedSection.readCanonicalBiomes(input, REGISTRY);
+                    : PalettedSection.readBiomes(input, ProtocolVersion.V26_3, REGISTRY);
         } catch (RuntimeException malformed) {
             return null;
         } finally {
@@ -258,18 +275,23 @@ class SharedBiomeValuesTest {
         return List.of(Unpooled.wrappedBuffer(wire), direct, Unpooled.wrappedBuffer(wire).asReadOnly());
     }
 
-    private static byte[] snapshotWire(SplittableRandom random) {
+    private static byte[] snapshotWire(SplittableRandom random, ProtocolVersion version) {
         ByteBuf output = Unpooled.buffer();
         output.writeShort(random.nextInt(4097));
         output.writeShort(0);
         output.writeByte(0);
         Wire.writeVarInt(output, random.nextInt(64));
-        output.writeBytes(container(random));
+        output.writeBytes(container(random, version));
         return drained(output);
     }
 
-    /** A 26.3 biome container: single, local of 1 to 3 bits (some codes past the palette), or global. */
-    static byte[] container(SplittableRandom random) {
+    /**
+     * A biome container of {@code version}'s wire: single, local at each of its widths (some codes past the palette),
+     * or global. Before 26.4 it holds 64 cells and is local to 3 bits; from 26.4 a cell per block, local to 8 bits.
+     */
+    static byte[] container(SplittableRandom random, ProtocolVersion version) {
+        boolean perBlock = version.atLeast(ProtocolVersion.V26_4);
+        int cells = PalettedSection.biomeCells(version);
         int kind = random.nextInt(6);
         if (kind == 0) {
             ByteBuf output = Unpooled.buffer();
@@ -280,10 +302,11 @@ class SharedBiomeValuesTest {
         if (kind == 5) {
             int bits = 32 - Integer.numberOfLeadingZeros(REGISTRY - 1);
             ByteBuf output = Unpooled.buffer();
-            output.writeByte(6);
+            // Any width past the local ones reads as registry IDs at the registry's own width.
+            output.writeByte(perBlock ? 9 : 6);
             int perWord = 64 / bits;
             boolean strict = random.nextInt(3) != 0;
-            for (int word = 0; word < (64 + perWord - 1) / perWord; word++) {
+            for (int word = 0; word < (cells + perWord - 1) / perWord; word++) {
                 long value = 0;
                 for (int i = 0; i < perWord; i++) {
                     long code = strict ? random.nextInt(REGISTRY) : random.nextInt(1 << bits);
@@ -293,16 +316,17 @@ class SharedBiomeValuesTest {
             }
             return drained(output);
         }
-        int bits = kind <= 2 ? kind : 3;
+        int bits = perBlock ? 1 + random.nextInt(8) : kind <= 2 ? kind : 3;
         int entries = 1 + random.nextInt(1 << bits);
         int[] palette = new int[entries];
         for (int i = 0; i < entries; i++) palette[i] = random.nextInt(REGISTRY);
         boolean strict = random.nextInt(4) != 0;
-        long[] codes = new long[64];
-        for (int i = 0; i < 64; i++) codes[i] = strict ? random.nextInt(entries) : random.nextInt(1 << bits);
+        long[] codes = new long[cells];
+        for (int i = 0; i < cells; i++) codes[i] = strict ? random.nextInt(entries) : random.nextInt(1 << bits);
         return local(bits, palette, codes);
     }
 
+    /** A 64-cell container whose first three cells hold {@code firstCodes} and the others code 0. */
     private static byte[] local(int bits, int[] palette, long firstCodes) {
         long[] codes = new long[64];
         for (int i = 0; i < 64 && i < 3; i++) codes[i] = firstCodes >>> (i * bits) & ((1L << bits) - 1);
@@ -315,9 +339,9 @@ class SharedBiomeValuesTest {
         Wire.writeVarInt(output, palette.length);
         for (int id : palette) Wire.writeVarInt(output, id);
         int perWord = 64 / bits;
-        for (int word = 0; word < (64 + perWord - 1) / perWord; word++) {
+        for (int word = 0; word < (codes.length + perWord - 1) / perWord; word++) {
             long value = 0;
-            for (int i = 0; i < perWord && word * perWord + i < 64; i++)
+            for (int i = 0; i < perWord && word * perWord + i < codes.length; i++)
                 value |= codes[word * perWord + i] << (i * bits);
             output.writeLong(value);
         }

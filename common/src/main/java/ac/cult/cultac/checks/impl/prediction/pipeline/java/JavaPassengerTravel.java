@@ -59,9 +59,15 @@ public final class JavaPassengerTravel {
             double height = lava ? fluids.lavaHeight() : fluids.waterHeight();
             double threshold = context.getPose().eyeHeight * context.getScale() < .4D ? 0 : .4D;
             boolean wet = water && height > 0;
-            if (wet && !(ground && height <= threshold) || lava && !(ground && height <= threshold)) {
+            // From 26.4 EntityFluidInteraction#getFluidsToJumpIn: any touched fluid deeper than the threshold, which
+            // only an entity on the ground has; LivingEntity#jumpFromGround then needs the ground.
+            boolean summed = context.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4);
+            double depth = ground ? threshold : 0;
+            if (summed
+                    ? water && fluids.waterHeight() > depth || lava && fluids.lavaHeight() > depth
+                    : wet && !(ground && height <= threshold) || lava && !(ground && height <= threshold)) {
                 velocity = velocity.add(0, .04F, 0);
-            } else if ((ground || wet && height <= threshold) && jumpDelay == 0) {
+            } else if ((ground || !summed && wet && height <= threshold) && jumpDelay == 0) {
                 float power = (float) self.jumpStrength * jumpFactor(player, prior, start)
                         + (effect(self, MovementEffect.JUMP_BOOST) == null
                                 ? 0 : .1F * (effect(self, MovementEffect.JUMP_BOOST) + 1));
@@ -108,7 +114,10 @@ public final class JavaPassengerTravel {
             movement = new Vec3(movement.x, .2D, movement.z);
         if (fluidTravel) {
             boolean falling = velocity.y <= 0;
-            boolean shallow = (context.getVersion().isNewerThanOrEquals(ClientVersion.V_26_1) && !water
+            // LivingEntity#checkFallDamage refreshes the heights inside the travel's Entity#move from 26.1 to 26.3.
+            boolean shallow = (context.getVersion().isNewerThanOrEquals(ClientVersion.V_26_1)
+                            && context.getVersion().isOlderThan(ClientVersion.V_26_4)
+                            && !water
                     ? JavaPassengerFluids.sample(player, env.box(state.position()), state.position(),
                             Vec3.ZERO, vehicleBox).lavaHeight()
                     : fluids.lavaHeight())
@@ -126,7 +135,10 @@ public final class JavaPassengerTravel {
                     movement = Friction.applyFluidGravity(gravity, falling, movement);
                 if (gravity != 0) movement = movement.add(0, -gravity / 4, 0);
             }
-            if (horizontal && free(player, env, state, movement, start.y)) movement = new Vec3(movement.x, .3F, movement.z);
+            // From 26.4 LivingEntity#jumpOutOfFluid hops only a jumping, swimming or ridden entity: a passenger jumps.
+            if (horizontal
+                    && (jump || context.getVersion().isOlderThan(ClientVersion.V_26_4))
+                    && free(player, env, state, movement, start.y)) movement = new Vec3(movement.x, .3F, movement.z);
             // A passenger can itself carry a passenger; floatInLiquidWhileRidden reads that entity's own tag/depth.
             if (context.getVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
                     && !self.passengers.isEmpty()

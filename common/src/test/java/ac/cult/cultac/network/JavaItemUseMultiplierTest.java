@@ -37,7 +37,7 @@ class JavaItemUseMultiplierTest {
             value = ClientVersion.class,
             names = {"V_1_21_11", "V_26_3"})
     void aUseBetweenTheFastestAndSlowestPossibleOnesMovesAtItsOwnSpeed(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             Vec3 position = startUseWithUnreportedSlot(f);
             Vec3 delta = ClientMoveInput.of(f, FORWARD, 0.5F, groundSpeed(version), f.player.xRot);
             PredictionResult result = f.tick(position.add(delta), true);
@@ -50,7 +50,7 @@ class JavaItemUseMultiplierTest {
             value = ClientVersion.class,
             names = {"V_1_21_11", "V_26_3"})
     void noPossibleUseMovesAtAnUnheldSpeed(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             Vec3 position = startUseWithUnreportedSlot(f);
             Vec3 delta = ClientMoveInput.of(f, FORWARD, 0.7F, groundSpeed(version), f.player.xRot);
             PredictionResult result = f.tick(position.add(delta), true);

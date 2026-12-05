@@ -100,6 +100,21 @@ class VelocityClientAdmissionTest {
     }
 
     @Test
+    void the26_4SecondNumberBehindViaIsAdmittedAndItsNeighboursRefused() {
+        int second = ac.cult.cultac.protocol.ProtocolVersion.V26_4_SECOND_PROTOCOL;
+        for (int protocol : new int[] {second - 1, second, second + 1}) {
+            Player player = player(774);
+            var channel = viaChannel(protocol);
+            try {
+                assertEquals(protocol != second, VelocityProtocols.disconnectUnsupportedClient(player, channel));
+                verify(player, protocol == second ? never() : times(1)).disconnect(VelocityTransport.REFUSED);
+            } finally {
+                channel.finishAndReleaseAll();
+            }
+        }
+    }
+
+    @Test
     void observeOnlyLetsUnsupportedClientsJoinUninspected() throws ReflectiveOperationException {
         Object config = swap("configManager", observeOnly(true));
         try {

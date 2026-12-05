@@ -9,6 +9,7 @@ import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.breaking.FastBreak;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -78,7 +79,7 @@ class FastBreakClientTickTest {
     @Test
     void aFreshClickOneTickAfterAStopWaitsOutTheDestroyDelayBeforeItsStop() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new Fixture(EFFICIENCY_FOR_2_TICKS)) {
+                var f = new Fixture(EFFICIENCY_FOR_2_TICKS, ClientVersion.V_26_3)) {
             f.freshBreak(0, TICKS_2);
             for (int i = 0; i < 4; i++) {
                 f.freshBreak(DESTROY_DELAY, TICKS_2);
@@ -90,13 +91,54 @@ class FastBreakClientTickTest {
     @Test
     void stopsThatSkipTheDestroyDelayAccumulateUntilTheyFlag() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new Fixture(EFFICIENCY_FOR_14_TICKS)) {
+                var f = new Fixture(EFFICIENCY_FOR_14_TICKS, ClientVersion.V_26_3)) {
             f.freshBreak(0, TICKS_14);
             for (int i = 0; i < 4; i++) {
                 f.freshBreak(0, TICKS_14);
             }
             assertEquals(0, f.check.getViolations());
             f.freshBreak(0, TICKS_14);
+            assertEquals(1, f.check.getViolations());
+        }
+    }
+
+    /** MultiPlayerGameMode#startDestroyBlock of 26.4 clears the destroyDelay a STOP left when a new target starts. */
+    @Test
+    void aFreshClickOneTickAfterAStopProgressesAtOnceFrom26_4() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var f = new Fixture(EFFICIENCY_FOR_14_TICKS, ClientVersion.V_26_4)) {
+            for (int i = 0; i < 25; i++) {
+                f.freshBreak(0, TICKS_14);
+            }
+            assertEquals(0, f.check.getViolations());
+        }
+    }
+
+    @Test
+    void freshClicksStoppingOneTickEarlyAccumulateUntilTheyFlagFrom26_4() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var f = new Fixture(EFFICIENCY_FOR_14_TICKS, ClientVersion.V_26_4)) {
+            f.freshBreak(0, TICKS_14);
+            for (int i = 0; i < 20; i++) {
+                f.freshBreak(0, TICKS_14 - 1);
+            }
+            assertEquals(0, f.check.getViolations());
+            f.freshBreak(0, TICKS_14 - 1);
+            assertEquals(1, f.check.getViolations());
+        }
+    }
+
+    /** A held attack key reaches startDestroyBlock only once continueDestroyBlock has run the delay down. */
+    @Test
+    void heldBreaksStillWaitOutTheDestroyDelayFrom26_4() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var f = new Fixture(EFFICIENCY_FOR_14_TICKS, ClientVersion.V_26_4)) {
+            f.freshBreak(0, TICKS_14);
+            for (int i = 0; i < 20; i++) {
+                f.heldBreak(TICKS_14 - 1);
+            }
+            assertEquals(0, f.check.getViolations());
+            f.heldBreak(TICKS_14 - 1);
             assertEquals(1, f.check.getViolations());
         }
     }
@@ -224,7 +266,7 @@ class FastBreakClientTickTest {
     }
 
     private static final class Fixture implements AutoCloseable {
-        final RecordReceiveFixture record = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        final RecordReceiveFixture record = new RecordReceiveFixture(ProtocolVersion.MODEL);
         final CultPlayer player = record.player;
         final FastBreak check;
         final int obsidian = BlockIds.OBSIDIAN.defaultState();
@@ -233,10 +275,24 @@ class FastBreakClientTickTest {
         final double miningEfficiency;
 
         Fixture(double miningEfficiency) {
+            this(miningEfficiency, null);
+        }
+
+        /** {@code client} pins the client whose MultiPlayerGameMode sends the digs; null leaves the fixture's own. */
+        Fixture(double miningEfficiency, ClientVersion client) {
             this.miningEfficiency = miningEfficiency;
+            if (client != null) pinClient(client);
             record.user.bind(mock(PlatformPlayer.class));
             standAtTheBlock();
             check = player.checkManager.getCheck(FastBreak.class);
+        }
+
+        private void pinClient(ClientVersion client) {
+            try {
+                JavaTickFixture.setField(CultPlayer.class, player, "resolvedClientVersion", client);
+            } catch (Exception failure) {
+                throw new AssertionError(failure);
+            }
         }
 
         private void standAtTheBlock() {

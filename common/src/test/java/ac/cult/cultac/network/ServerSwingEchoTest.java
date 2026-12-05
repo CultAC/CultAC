@@ -57,6 +57,9 @@ class ServerSwingEchoTest {
     private static final int NONE = 0;
     private static final int WHACK = 1;
     private static final int STAB = 2;
+    /** The hosts that send swing_animation: a 26.3 host under the model, and the model's own wire. */
+    private static final List<ProtocolVersion> SWING_ANIMATION_HOSTS =
+            List.of(ProtocolVersion.V26_3, ProtocolVersion.MODEL);
 
     @Test
     void theSwingOfASelfAnimateWhileUsingASpearIsNotFlagged() throws Exception {
@@ -142,7 +145,8 @@ class ServerSwingEchoTest {
 
     @Test
     void aClientFrom26_3OnArmsNothing() throws Exception {
-        for (ProtocolVersion decoded : new ProtocolVersion[] {ProtocolVersion.V1_21_11, ProtocolVersion.V26_3}) {
+        for (ProtocolVersion decoded :
+                new ProtocolVersion[] {ProtocolVersion.V1_21_11, ProtocolVersion.V26_3, ProtocolVersion.MODEL}) {
             try (var f = fixture(decoded, ClientVersion.V_26_3)) {
                 useSpearInOffhand(f);
                 int before = f.player.lastTransactionSent.get();
@@ -170,27 +174,32 @@ class ServerSwingEchoTest {
     /** ViaBackwards turns a 26.3 host's main-hand swing animation into the animate an older client echoes. */
     @Test
     void theEchoOfATranslatedMainHandSwingAnimationIsNotFlagged() throws Exception {
-        for (int type : new int[] {WHACK, STAB}) {
-            try (var f = fixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
-                useSpearInOffhand(f);
-                Animate animate = swingAnimation(f, 0, type);
-                pong(f, animate.lead());
-                swing(f, Hand.MAIN_HAND);
-                pong(f, animate.response());
-                assertEquals(0, f.player.checkManager.getCheck(MultiActionsE.class).violations, "type " + type);
+        for (ProtocolVersion host : SWING_ANIMATION_HOSTS) {
+            for (int type : new int[] {WHACK, STAB}) {
+                try (var f = fixture(host, ClientVersion.V_1_21_11)) {
+                    useSpearInOffhand(f);
+                    Animate animate = swingAnimation(f, 0, type);
+                    pong(f, animate.lead());
+                    swing(f, Hand.MAIN_HAND);
+                    pong(f, animate.response());
+                    assertEquals(
+                            0, f.player.checkManager.getCheck(MultiActionsE.class).violations, host + " type " + type);
+                }
             }
         }
     }
 
     @Test
     void oneTranslatedSwingAnimationIsEchoedByOneSwing() throws Exception {
-        try (var f = fixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
-            useSpearInOffhand(f);
-            Animate animate = swingAnimation(f, 0, WHACK);
-            pong(f, animate.lead());
-            swing(f, Hand.MAIN_HAND);
-            swing(f, Hand.MAIN_HAND);
-            assertEquals(1, f.player.checkManager.getCheck(MultiActionsE.class).violations);
+        for (ProtocolVersion host : SWING_ANIMATION_HOSTS) {
+            try (var f = fixture(host, ClientVersion.V_1_21_11)) {
+                useSpearInOffhand(f);
+                Animate animate = swingAnimation(f, 0, WHACK);
+                pong(f, animate.lead());
+                swing(f, Hand.MAIN_HAND);
+                swing(f, Hand.MAIN_HAND);
+                assertEquals(1, f.player.checkManager.getCheck(MultiActionsE.class).violations, host.name());
+            }
         }
     }
 
@@ -213,14 +222,16 @@ class ServerSwingEchoTest {
     }
 
     private static void assertSwingAnimationArmsNothing(ClientVersion client, int hand, int type) throws Exception {
-        try (var f = fixture(ProtocolVersion.V26_3, client)) {
-            useSpearInOffhand(f);
-            int before = f.player.lastTransactionSent.get();
-            writeSwingAnimation(f, hand, type);
-            pong(f, f.player.lastTransactionSent.get());
-            assertFalse(f.player.lastTransactionSent.get() > before + 1, "no response proof");
-            swing(f, Hand.MAIN_HAND);
-            assertEquals(1, f.player.checkManager.getCheck(MultiActionsE.class).violations);
+        for (ProtocolVersion host : SWING_ANIMATION_HOSTS) {
+            try (var f = fixture(host, client)) {
+                useSpearInOffhand(f);
+                int before = f.player.lastTransactionSent.get();
+                writeSwingAnimation(f, hand, type);
+                pong(f, f.player.lastTransactionSent.get());
+                assertFalse(f.player.lastTransactionSent.get() > before + 1, "no response proof on " + host);
+                swing(f, Hand.MAIN_HAND);
+                assertEquals(1, f.player.checkManager.getCheck(MultiActionsE.class).violations, host.name());
+            }
         }
     }
 
@@ -375,7 +386,7 @@ class ServerSwingEchoTest {
 
     private static JavaTickFixture fixture(ProtocolVersion decoded, ClientVersion client) throws Exception {
         OfflineCultTestBootstrap.installConfig();
-        var f = decoded.atLeast(ProtocolVersion.V26_3)
+        var f = decoded == ProtocolVersion.MODEL
                 ? new JavaTickFixture(decoded, client)
                 : JavaTickFixture.olderHost(decoded, client);
         f.player.setExperimentalChecks(true);

@@ -83,7 +83,7 @@ class HostFrameWriteTranscriptTest {
                 var failures = new ReportedFailures();
                 var f = translated
                         ? RecordReceiveFixture.olderHost(ProtocolVersion.V1_21_11)
-                        : new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                        : new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             services.useNetwork(f.manager);
             f.user.bind(mock(PlatformPlayer.class));
             f.player.nettyScheduler.removeScheduler();

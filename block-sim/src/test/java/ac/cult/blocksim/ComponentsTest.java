@@ -160,7 +160,7 @@ class ComponentsTest {
         assertTrue(ordinary.sameItemSameComponents(canonical));
     }
     @Test void inventoryMergesPreserveContainerSlotLayouts() throws Exception {
-        var items = new ItemRegistry(DataTables.load("26.3"));
+        var items = new ItemRegistry(DataTables.load(DataTables.VERSION));
         var value = new NbtValue.Compound(Map.of("minecraft:container", new NbtValue.Sequence(List.of())));
         var layout = new NbtValue.Compound(Map.of("minecraft:container", new NbtValue.Compound(Map.of(
                 "slots", new NbtValue.Numeric(NbtValue.Kind.INT, 4)))));
@@ -181,7 +181,7 @@ class ComponentsTest {
         assertTrue(ordinary.sameItemSameComponents(canonical));
     }
     @Test void everyGeneratedComponentSurvivesThePortableBoundary() throws Exception {
-        var data = DataTables.load("26.3"); var items = new ItemRegistry(data);
+        var data = DataTables.load(DataTables.VERSION); var items = new ItemRegistry(data);
         for (var item : data.items()) {
             assertEquals(JsonParser.parseString(item.defaultComponentsJson()).getAsJsonObject().get("components"),
                 JsonParser.parseString(items.defaults(item.key()).json()), item.key());
@@ -189,7 +189,7 @@ class ComponentsTest {
     }
 
     @Test void registryDefaultsExposeNativeComponentsRatherThanTheReportWrapper() throws Exception {
-        var items = new ItemRegistry(DataTables.load("26.3"));
+        var items = new ItemRegistry(DataTables.load(DataTables.VERSION));
         assertEquals(64, items.stack("minecraft:stone", 1).components().integer("minecraft:max_stack_size", -1));
         var honey = items.stack("minecraft:honey_bottle", 1).components();
         assertTrue(honey.has("minecraft:consumable"));
@@ -198,7 +198,7 @@ class ComponentsTest {
     }
 
     @Test void externalMutationsCannotChangeDefaultComponentsOrOtherStacks() throws Exception {
-        var items = new ItemRegistry(DataTables.load("26.3"));
+        var items = new ItemRegistry(DataTables.load(DataTables.VERSION));
         var stack = items.stack("minecraft:oak_slab", 32); var independent = stack.copy();
         var property = JsonParser.parseString("{\"type\":\"top\"}");
         stack.components(stack.components().with("minecraft:block_state", property));
@@ -215,7 +215,7 @@ class ComponentsTest {
 
     @Test void sameEncodedNbtAgreesWithComparingBothEncodedCompounds() throws Exception {
         var random = new Random(11);
-        var items = new ItemRegistry(DataTables.load("26.3"));
+        var items = new ItemRegistry(DataTables.load(DataTables.VERSION));
         var pool = new ArrayList<Components>();
         for (String key : List.of("minecraft:stone", "minecraft:diamond_sword", "minecraft:honey_bottle"))
             pool.add(items.defaults(key));

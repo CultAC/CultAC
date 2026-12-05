@@ -6,6 +6,7 @@
  */
 package ac.cult.cultac.protocol.codec.world;
 
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
 import ac.cult.cultac.protocol.wire.Wire;
@@ -14,10 +15,13 @@ import io.netty.buffer.ByteBuf;
 final class SpawnInfoCodec {
     private SpawnInfoCodec() {}
 
-    static PlayerSpawnInfo read(ByteBuf input, boolean varIntGameMode) {
+    static PlayerSpawnInfo read(ByteBuf input, ProtocolVersion version) {
+        // 26.4's CommonPlayerSpawnInfo has neither the seed nor the debug flag; its client has no biome zoom.
+        boolean seeded = !version.atLeast(ProtocolVersion.V26_4);
+        boolean varIntGameMode = version.atLeast(ProtocolVersion.V26_3);
         int dimensionType = Wire.readVarInt(input);
         String dimension = Wire.readIdentifier(input);
-        long biomeZoomSeed = input.readLong();
+        long biomeZoomSeed = seeded ? input.readLong() : 0;
         // 26.3's CommonPlayerSpawnInfo uses GameType.STREAM_CODEC (VarInt).
         int mode = varIntGameMode ? Wire.readVarInt(input) : input.readByte();
         // GameType.byId uses ZERO for every out-of-range ID on all supported versions.
@@ -29,7 +33,7 @@ final class SpawnInfoCodec {
         };
         if (varIntGameMode) Wire.readVarInt(input); // Optional previous game mode
         else input.readByte();
-        input.readBoolean(); // Debug level
+        if (seeded) input.readBoolean(); // Debug level
         input.readBoolean(); // Flat level
         if (input.readBoolean()) {
             Wire.readIdentifier(input); // Last-death dimension

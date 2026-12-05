@@ -39,6 +39,24 @@ public class VelocityTransformerTest {
     }
 
     @Test
+    public void aNautilusControllerLooksThroughItsClientsMthTable() {
+        // Entity#calculateViewVector at yaw 33.713, pitch 29.13: Mth rounds its index from 26.4.
+        Vec3 rounded = VelocityTransformer.getExactNautilusDashLook(33.713F, 29.13F, true);
+        assertEquals(new Vec3(-0x1.1c2a8cp-1F * 0x1.bf3d68p-1F, -0x1.f27adp-2F, 0x1.a9e73cp-1F * 0x1.bf3d68p-1F), rounded);
+        Vec3 truncated = VelocityTransformer.getExactNautilusDashLook(33.713F, 29.13F, false);
+        assertEquals(
+                new Vec3(-0x1.1c2a8cp-1F * 0x1.bf4386p-1F, -0x1.f264dcp-2F, 0x1.a9e042p-1F * 0x1.bf4386p-1F), truncated);
+        // AbstractNautilus#getRiddenInput: (xxa, -sin(pitch), cos(pitch)) while zza is held.
+        Vec3 forward = new Vec3(0, 0, 1);
+        assertEquals(
+                new Vec3(0, -0x1.f27adp-2F, 0x1.bf3d68p-1F),
+                VelocityTransformer.getExactNautilusRiddenInput(forward, 29.13F, true));
+        assertEquals(
+                new Vec3(0, -0x1.f264dcp-2F, 0x1.bf4386p-1F),
+                VelocityTransformer.getExactNautilusRiddenInput(forward, 29.13F, false));
+    }
+
+    @Test
     public void strictBoundaryIsPreserved() {
         Vec3 boundary = new Vec3(0.003, -0.003, 0.003);
         assertEquals(boundary, threshold(ClientVersion.V_1_21_4, true, boundary));

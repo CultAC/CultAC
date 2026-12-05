@@ -25,10 +25,10 @@ final class VanillaProtocolTransport {
 
     static VanillaInjector initialize(CultNetworkManager manager) {
         var version = ProtocolVersion.of(SharedConstants.getProtocolVersion());
-        // The dispatcher speaks the 26.3 model; an older host's wire is projected per connection.
+        // The dispatcher speaks the model; an older host's wire is projected per connection.
         ProtocolCodecs.decoder();
         var runtime = ProtocolRuntime.create(
-                ProtocolData.load(ProtocolVersion.V26_3),
+                ProtocolData.load(ProtocolVersion.MODEL),
                 ClientPacketCodecs.catalog(
                         context -> context.state().require(RegistryNames.class),
                         context -> context.state().require(ClientWorldRegistries.class)),

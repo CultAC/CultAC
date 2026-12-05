@@ -3,6 +3,8 @@ package ac.cult.cultac.checks.impl.prediction.pipeline.java;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.BlockTags;
 import ac.cult.blocksim.data.FluidTags;
+import ac.cult.blocksim.engine.SimFluidState;
+import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -23,6 +25,7 @@ import ac.cult.cultac.utils.nmsutil.FluidCurrent;
 import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
 import ac.cult.cultac.utils.nmsutil.JavaLivingMoveFluids;
 import ac.cult.cultac.utils.nmsutil.VelocityCandidates;
+import java.util.List;
 
 /** Mirrors Java Entity#baseTick/#move and LivingEntity#aiStep, in client tick order. */
 public final class JavaFallDistance {
@@ -48,14 +51,129 @@ public final class JavaFallDistance {
                 && !world.isInTravelLiquid()
                 && !context.usesFallFlyingMovement()
                 && Collisions.onClimbable(player, start.x, start.y, start.z);
-        boolean reset = water
+        // From 26.4 Entity#baseTick neither resets the distance in water nor halves it in lava.
+        boolean baseTick = !fallsInBlockPass(context.getVersion());
+        boolean reset = baseTick && water
                 || climb
                 || context.getVehicle() == null && player.isFlying
                 || actor.isLivingEntity()
                         && (player.compensatedEntities.getSlowFallingAmplifier() != null
                                 || player.compensatedEntities.getLevitationAmplifier() != null);
-        distance = beforeMove(distance, lava, reset, context.isGliding(), velocity.y);
+        distance = beforeMove(distance, baseTick && lava, reset, context.isGliding(), velocity.y);
         return JavaCollisionState.of(player, actor, storedDistance(context.getVersion(), distance));
+    }
+
+    /**
+     * Whether Entity#applyEffectsFromBlocks owns the fall distance, as it does from 26.4: Entity#baseTick and
+     * Entity#move no longer write it, and the pass accumulates it after its block callbacks ({@link BlockPass}).
+     */
+    public static boolean fallsInBlockPass(ClientVersion version) {
+        return version.isNewerThanOrEquals(ClientVersion.V_26_4);
+    }
+
+    /**
+     * Entity#applyEffectsFromBlocks' fall bookkeeping from 26.4 for an entity the client controls. During the pass
+     * Entity#onInsideBlock resets the distance where the entity's path crosses a FALL_DAMAGE_RESETTING block, and
+     * Entity#checkInsideBlocks notes each fluid the moving box meets. After its callbacks
+     * Entity#updateFallDistanceAndCheckFallDamage adds the downward movement of the pass, scales the distance by
+     * EntityFluidInteraction#getFallDistanceMultiplier and runs the actor's checkFallDamage.
+     */
+    public static final class BlockPass {
+        private static final SimFluidState WATER = ClientFluidQueries.modelFluid(BlockIds.WATER.defaultState());
+
+        private final double movedY;
+        private final boolean inWater;
+        private final boolean inLava;
+        private boolean sweptWater;
+        private Double boatLastYd;
+
+        /**
+         * {@code movedY} is the summed Y of the pass's movements; {@code inWater} and {@code inLava} are the fluids
+         * Entity#baseTick's update found the actor in.
+         */
+        public BlockPass(double movedY, boolean inWater, boolean inLava) {
+            this.movedY = movedY;
+            this.inWater = inWater;
+            this.inLava = inLava;
+        }
+
+        /** The pass of one move from {@code from} to {@code to}. */
+        public static BlockPass of(Vec3 from, Vec3 to, boolean inWater, boolean inLava) {
+            return new BlockPass(0.0 + (to.y - from.y), inWater, inLava);
+        }
+
+        /**
+         * LivingEntity#aiStep's pass after the travel that moved {@code from} to {@code to}: every movement Entity#move
+         * recorded this tick, in order.
+         */
+        public static BlockPass afterTravel(
+                List<JavaInsideBlockEffects.RecordedMove> before, Vec3 from, Vec3 to, boolean inWater, boolean inLava) {
+            double y = 0.0;
+            for (JavaInsideBlockEffects.RecordedMove move : before) y += move.to().y - move.from().y;
+            return new BlockPass(y + (to.y - from.y), inWater, inLava);
+        }
+
+        /** Whether no block of the pass can change what it leaves of {@code distance}. */
+        boolean settled(double distance) {
+            return inWater || distance == 0 && !(movedY < 0.0);
+        }
+
+        /**
+         * Entity#collidedWithFluid for the fluid of {@code block} at {@code pos} on the movement between the two boxes,
+         * noting a water: EntityFluidInteraction#visitedFluidDuringMovement.
+         */
+        boolean sweepsFluid(
+                CultPlayer player, SimpleCollisionBox from, SimpleCollisionBox to, BlockPos pos, int block) {
+            SimFluidState fluid = ClientFluidQueries.modelFluid(block);
+            if (fluid.isEmpty()) return false;
+            double top = pos.getY() + ClientFluidQueries.height(player.compensatedWorld, pos, fluid);
+            SimpleCollisionBox box =
+                    new SimpleCollisionBox(pos.getX(), pos.getY(), pos.getZ(), pos.getX() + 1.0, top, pos.getZ() + 1.0);
+            if (!from.collidedAlongVector(
+                    new Vec3(to.minX - from.minX, to.minY - from.minY, to.minZ - from.minZ), List.of(box)))
+                return false;
+            if (fluid.isSame(WATER)) sweptWater = true;
+            return true;
+        }
+
+        /**
+         * Entity#onInsideBlock's centerInsideBlock for a FALL_DAMAGE_RESETTING block, whose inside shape is the full
+         * cube: VoxelShape#clip of the entity's position between the two boxes.
+         */
+        static boolean centerPasses(SimpleCollisionBox from, SimpleCollisionBox to, BlockPos pos) {
+            return Shapes.block()
+                            .clip(
+                                    new ac.cult.blocksim.engine.Vec3(
+                                            (from.minX + from.maxX) * 0.5, from.minY, (from.minZ + from.maxZ) * 0.5),
+                                    new ac.cult.blocksim.engine.Vec3(
+                                            (to.minX + to.maxX) * 0.5, to.minY, (to.minZ + to.maxZ) * 0.5),
+                                    new ac.cult.blocksim.engine.BlockPos(pos.getX(), pos.getY(), pos.getZ()))
+                    != null;
+        }
+
+        /**
+         * The distance the pass leaves of {@code distance} for {@code actor}, on the ground Entity#move left when
+         * {@code landed}, with deltaMovement Y {@code velocityY}. HappyGhast#checkFallDamage does nothing, Strider's
+         * resets in lava, and AbstractBoat's notes lastYd and resets only a boat that rides nothing.
+         */
+        double finish(PacketEntity actor, double distance, boolean landed, double velocityY) {
+            if (movedY < 0.0) distance -= movedY;
+            // EntityFluidInteraction#getFallDistanceMultiplier: a water met while moving, else the least of the fluids
+            // the actor is in.
+            distance *= inWater || sweptWater ? 0.0F : inLava ? 0.5F : 1.0F;
+            if (actor instanceof PacketEntityHappyGhast) return distance;
+            if (actor.isStrider() && inLava) return 0;
+            if (actor.isBoat()) {
+                boatLastYd = velocityY;
+                return landed && actor.riding == null ? 0 : distance;
+            }
+            return landed ? 0 : distance;
+        }
+
+        /** AbstractBoat#lastYd as the pass's checkFallDamage left it, or null when it did not run for a boat. */
+        public Double boatLastYd() {
+            return boatLastYd;
+        }
     }
 
     static double beforeMove(double distance, boolean lava, boolean reset, boolean gliding, double velocityY) {
@@ -70,6 +188,7 @@ public final class JavaFallDistance {
      * water update (updateFluidInteraction from 26.1), then lava contact halves it.
      */
     static double afterBaseTick(ClientVersion version, double distance, boolean water, boolean lava) {
+        if (fallsInBlockPass(version)) return distance;
         return storedDistance(version, beforeMove(distance, lava, water, false, 0));
     }
 
@@ -145,6 +264,15 @@ public final class JavaFallDistance {
         if (pass != null) movement = movement.subtract(pass.movement());
         var down = result.getCollideAxisData().getYNeg();
         boolean landed = landed(result, down, movement.y);
+        // From 26.4 Entity#move leaves the distance and the fluids as Entity#baseTick's aiStep found them.
+        if (fallsInBlockPass(context.getVersion()))
+            return new Moved(
+                    distance,
+                    movement,
+                    !context.isNoPhysics() && landed,
+                    context.getWorldData().isInWater(),
+                    context.getWorldData().isInLava(),
+                    context.getWorldData().getEyeFluidContact());
         // Entity#move's fall-reset ray and checkFallDamage read the collided move, not the reported position
         // change; the ray runs only inside its setPos branch.
         JavaMoveCollision forward = result.getCollideAxisData() instanceof JavaMoveCollision move ? move : null;

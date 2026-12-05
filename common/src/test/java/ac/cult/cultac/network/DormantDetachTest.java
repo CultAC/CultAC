@@ -218,7 +218,7 @@ class DormantDetachTest {
             assertEquals(true, state.remove(DormantWatch.DORMANT));
             int[] retired = assertInstanceOf(int[].class, state.remove(DormantWatch.RETIRED));
             newer[0] = new DormantWatch(
-                    c.f.channel, ProtocolVersion.V26_3, c.id, null, null, state, retired, false, adopting);
+                    c.f.channel, ProtocolVersion.MODEL, c.id, null, null, state, retired, false, adopting);
             c.f.channel.pipeline().addBefore("decoder", DormantWatch.NAME, newer[0]);
             c.f.channel.pipeline().addBefore("decoder", "probe", probe);
             return true;
@@ -674,7 +674,7 @@ class DormantDetachTest {
 
     /** One client on the proxy, inspected and registered with the network manager; null for an unknown backend. */
     private final class Client implements AutoCloseable {
-        final RecordReceiveFixture f = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        final RecordReceiveFixture f = new RecordReceiveFixture(ProtocolVersion.MODEL);
         final PlatformPlayer platformPlayer = mock(PlatformPlayer.class);
         final UUID id = f.user.getUUID();
         final int pingType = f.data.packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND)
@@ -825,7 +825,7 @@ class DormantDetachTest {
             User user = connection.user();
             return new DormantWatch(
                     connection.channel(),
-                    ProtocolVersion.V26_3,
+                    ProtocolVersion.MODEL,
                     user.getUUID(),
                     user.getPlayer(),
                     user.getPlayer(),

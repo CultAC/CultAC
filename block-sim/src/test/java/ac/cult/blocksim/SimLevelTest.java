@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 class SimLevelTest {
     private static final DataTables DATA;
     static {
-        try { DATA = DataTables.load("26.3"); }
+        try { DATA = DataTables.load(DataTables.VERSION); }
         catch (Exception e) { throw new ExceptionInInitializerError(e); }
     }
     private int state(String block) { return DATA.registry().block("minecraft:" + block).defaultState(); }

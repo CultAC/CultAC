@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test;
 
 class PacketHandlerScannerTest {
     private final PacketHandlerScanner scanner =
-            new PacketHandlerScanner(ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3)));
+            new PacketHandlerScanner(ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL)));
 
     @Test
     void aMovementFamilyRegistersOnceAndTheMethodReceivesItsDecodedVariant() {

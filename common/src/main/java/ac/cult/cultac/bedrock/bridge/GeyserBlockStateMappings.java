@@ -7,7 +7,6 @@ import ac.cult.cultac.bedrock.player.BedrockBlockLayers;
 import ac.cult.cultac.bedrock.prediction.api.BedrockBlockShapeContext;
 import ac.cult.cultac.bedrock.prediction.geometry.BedrockBlockConnections;
 import ac.cult.cultac.bedrock.prediction.geometry.BedrockServerStateMappings;
-import ac.cult.cultac.network.protocol.util.viaversion.ViaVersionUtil;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ModelBlockStates;
 import ac.cult.cultac.protocol.value.Direction;
@@ -36,11 +35,12 @@ final class GeyserBlockStateMappings {
     }
 
     private static Tables create(BlockMappings mappings) {
-        int server = ProtocolVersion.V26_3.protocol();
+        int server = ProtocolVersion.MODEL.protocol();
         int geyser = GeyserBlockMappingsAccess.javaProtocolVersion();
-        if (server != geyser && !ViaVersionUtil.isAvailable()) {
-            // A proxy models Geyser's Java view through the forward table, as for any older client,
-            // so each Bedrock block resolves to the state the compensated world holds for it.
+        if (server != geyser && !BedrockServerStateMappings.hostTranslates(server, geyser)) {
+            // A proxy, or a server whose ViaVersion does not know the model, models Geyser's Java view through the
+            // forward table, as for any older client, so each Bedrock block resolves to the state the compensated
+            // world holds for it.
             var states = ModelBlockStates.load(ProtocolVersion.of(geyser), ProtocolVersion.of(server));
             if (states.sourceCount() != mappings.getJavaToBedrockBlocks().length) {
                 throw new IllegalStateException("Geyser's Java block states do not match protocol " + geyser);

@@ -42,6 +42,9 @@ public final class BreakSession {
             packets.add(new Packet(Action.START, pos, face));
             state = new State(state.destroying(), state.pos(), state.direction(), state.item(), state.progress(), state.ticks(), 5);
         } else if (!state.destroying() || !sameTarget(player, pos)) {
+            // MultiPlayerGameMode#startDestroyBlock clears destroyDelay when a new target starts, from 26.4.
+            if (level.clientVersion().atLeast(BlockSimClientVersion.V26_4) && state.delay() != 0)
+                state = new State(state.destroying(), state.pos(), state.direction(), state.item(), state.progress(), state.ticks(), 0);
             if (state.destroying()) packets.add(new Packet(Action.ABORT, state.pos(), face));
             int block = level.stateAt(pos);
             boolean notAir = !level.registry().facts(block).has(StateFacts.AIR);

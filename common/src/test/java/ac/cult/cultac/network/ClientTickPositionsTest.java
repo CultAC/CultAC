@@ -27,7 +27,7 @@ class ClientTickPositionsTest {
             value = ClientVersion.class,
             names = {"V_1_21_11", "V_26_3"})
     void aBeforeTickListAReaderKeepsSurvivesTheNextStep(ClientVersion version) throws Exception {
-        var protocol = version == ClientVersion.V_26_3 ? ProtocolVersion.V26_3 : ProtocolVersion.V1_21_11;
+        var protocol = version == ClientVersion.V_26_3 ? ProtocolVersion.MODEL : ProtocolVersion.V1_21_11;
         try (var f = new JavaTickFixture(protocol, version)) {
             CompensatedEntities entities = f.player.compensatedEntities;
             entities.addEntity(ZOMBIE, EntityTypeIds.ZOMBIE, new Vec3(2.5, JavaTickFixture.FLOOR_Y, 2.5), 0, 0, 0);

@@ -26,7 +26,7 @@ public final class HorizontalConnectionBehavior extends BlockBehavior {
             var neighbor = pos.relative(direction); int state = level.stateAt(neighbor);
             result = level.registry().with(result, direction.name().toLowerCase(Locale.ROOT), Boolean.toString(connects(level, block.defaultState(), state, neighbor, direction.opposite())));
         }
-        return level.registry().with(result, "waterlogged", Boolean.toString(level.fluidAt(pos).is("minecraft:water")));
+        return level.registry().with(result, "waterlogged", Boolean.toString(level.fluidAt(pos).isSourceOfType("minecraft:water")));
     }
     @Override public int updateShape(SimLevel level, int state, BlockPos pos, Direction direction, BlockPos neighborPos, int neighborState) {
         return direction.horizontal() ? level.registry().with(state, direction.name().toLowerCase(Locale.ROOT),

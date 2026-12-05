@@ -1,5 +1,11 @@
 package ac.cult.blocksim.data;
 
+import ac.cult.blocksim.engine.BlockSimClientVersion;
+import ac.cult.blocksim.engine.Direction;
+import ac.cult.blocksim.engine.SimFluidState;
+import ac.cult.blocksim.engine.shapes.SupportType;
+import ac.cult.blocksim.engine.shapes.VoxelShape;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -18,6 +24,9 @@ public final class BlockRegistry {
     private final Map<BlockDefinition.Property, Map<String, Integer>> valueIndices;
     private final int maxValidChunkCoordinate;
     private final StateShapes shapes;
+    private final SimFluidState[] fluids, fluidsBefore26_4;
+    private final int[] sturdyBefore26_4;
+    private final BitSet collisionSupportBefore26_4 = new BitSet();
 
     public BlockRegistry(List<BlockDefinition> blocks, List<StateFacts> facts, int maxValidChunkCoordinate) {
         this(blocks, facts, maxValidChunkCoordinate, null);
@@ -66,12 +75,51 @@ public final class BlockRegistry {
         properties = Collections.unmodifiableMap(propertyTables);
         valueIndices = Collections.unmodifiableMap(indices);
         shapes = exactShapes == null ? new StateShapes(this.facts) : exactShapes;
+        fluids = new SimFluidState[this.facts.length];
+        fluidsBefore26_4 = new SimFluidState[this.facts.length];
+        var shared = new HashMap<SimFluidState, SimFluidState>();
+        for (int id = 0; id < this.facts.length; id++) {
+            SimFluidState fluid = SimFluidState.of(this.facts[id]);
+            fluids[id] = shared.computeIfAbsent(fluid, value -> value);
+            // WaterloggedTransparentBlock#getFluidState returned the falling source until 26.4.
+            String ancestry = byState[id].bindings().get("classHierarchy");
+            boolean grate = ancestry != null && ancestry.contains("net.minecraft.world.level.block.WaterloggedTransparentBlock");
+            fluidsBefore26_4[id] = grate ? shared.computeIfAbsent(fluid.fallingSource(), value -> value) : fluids[id];
+        }
+        // HoneyBlock gained a full-cube getBlockSupportShape in 26.4; before, its collision shape supported neighbours.
+        sturdyBefore26_4 = new int[this.facts.length];
+        for (int id = 0; id < this.facts.length; id++) {
+            sturdyBefore26_4[id] = this.facts[id].sturdyBits();
+            String ancestry = byState[id].bindings().get("classHierarchy");
+            if (ancestry == null || !ancestry.contains("net.minecraft.world.level.block.HoneyBlock")) continue;
+            collisionSupportBefore26_4.set(id);
+            int sturdy = 0;
+            for (Direction face : Direction.values()) for (SupportType type : SupportType.values()) {
+                if (type.supports(shapes.collision(id), face)) sturdy |= 1 << (face.ordinal() * 3 + type.ordinal());
+            }
+            sturdyBefore26_4[id] = sturdy;
+        }
     }
 
     public List<BlockDefinition> blocks() { return blocks; }
     public int stateCount() { return facts.length; }
     public int maxValidChunkCoordinate() { return maxValidChunkCoordinate; }
     public StateFacts facts(int state) { return facts[state]; }
+    /** The model version's fluid state of {@code state}; equal states share one instance. */
+    public SimFluidState fluid(int state) { return fluids[state]; }
+    /** BlockState#isFaceSturdy bits of {@code state} on {@code version}'s client, as face ordinal * 3 + support type. */
+    public int sturdyBits(int state, BlockSimClientVersion version) {
+        return version.before(BlockSimClientVersion.V26_4) ? sturdyBefore26_4[state] : facts[state].sturdyBits();
+    }
+    /** BlockState#getBlockSupportShape of {@code state} on {@code version}'s client. */
+    public VoxelShape supportShape(int state, BlockSimClientVersion version) {
+        return version.before(BlockSimClientVersion.V26_4) && collisionSupportBefore26_4.get(state)
+            ? shapes.collision(state) : shapes.support(state);
+    }
+    /** The fluid state {@code version}'s client derives from {@code state}. */
+    public SimFluidState fluid(int state, BlockSimClientVersion version) {
+        return (version.before(BlockSimClientVersion.V26_4) ? fluidsBefore26_4 : fluids)[state];
+    }
     public StateShapes shapes() { return shapes; }
     public BlockDefinition block(int state) { return byState[state]; }
     public int blockIndex(int state) { return blockIndices[state]; }

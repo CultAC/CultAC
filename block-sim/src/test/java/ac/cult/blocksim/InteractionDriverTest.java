@@ -19,7 +19,7 @@ class InteractionDriverTest {
     private static final BlockPos POS = new BlockPos(0, 64, 0);
     private static final BlockHit HIT = new BlockHit(POS, Direction.UP, new Vec3(.5, 65, .5), false);
     static {
-        try { DATA = DataTables.load("26.3"); ITEMS = new ItemRegistry(DATA); }
+        try { DATA = DataTables.load(DataTables.VERSION); ITEMS = new ItemRegistry(DATA); }
         catch (Exception e) { throw new ExceptionInInitializerError(e); }
     }
 

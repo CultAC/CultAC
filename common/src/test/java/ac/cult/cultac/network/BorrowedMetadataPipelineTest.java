@@ -29,9 +29,10 @@ import org.junit.jupiter.api.Test;
 class BorrowedMetadataPipelineTest {
     @Test
     void anUnchangedFrameIsForwardedAndItsEntriesAreUnreadableAfterward() throws Exception {
-        for (ProtocolVersion version : new ProtocolVersion[] {ProtocolVersion.V26_3, ProtocolVersion.V1_21_11}) {
+        for (ProtocolVersion version :
+                new ProtocolVersion[] {ProtocolVersion.MODEL, ProtocolVersion.V26_3, ProtocolVersion.V1_21_11}) {
             try (var services = new RecordConsumerServices();
-                    var fixture = version == ProtocolVersion.V26_3
+                    var fixture = version == ProtocolVersion.MODEL
                             ? new RecordReceiveFixture(version)
                             : RecordReceiveFixture.olderHost(version)) {
                 var kept = new ArrayList<EntityMetadata.Entry>();
@@ -63,7 +64,7 @@ class BorrowedMetadataPipelineTest {
     @Test
     void aReplacementBuiltFromBorrowedEntriesIsEncodedBeforeTheFrameIsReleased() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             consume(fixture, (event, player, packet) -> {
                 var metadata = (EntityMetadata) packet;
                 event.replace(new EntityMetadata(
@@ -83,7 +84,7 @@ class BorrowedMetadataPipelineTest {
     @Test
     void theServerSentSelfFlagsAreResentAfterTheirFrameIsReleased() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             fixture.user.bind(mock(PlatformPlayer.class));
             fixture.registrar.register(routes ->
                     routes.registerSendListener(PacketListenerPriority.HIGH, new PacketSelfMetadataListener()));
@@ -108,7 +109,7 @@ class BorrowedMetadataPipelineTest {
     @Test
     void theServerSentSelfLivingFlagsAreResentAfterTheirFrameIsReleased() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             fixture.user.bind(mock(PlatformPlayer.class));
             fixture.registrar.register(routes ->
                     routes.registerSendListener(PacketListenerPriority.HIGH, new PacketSelfMetadataListener()));

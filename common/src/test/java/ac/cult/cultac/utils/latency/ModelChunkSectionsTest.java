@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.packet.WorldPackets;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.RegistryNames;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedChunk;
@@ -30,7 +31,7 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 /**
- * A pinned 26.3 chunk whose sections the codec decodes gives the world reader what the section bytes give it: the same
+ * A model wire chunk whose sections the codec decodes gives the world reader what the section bytes give it: the same
  * received sections, field by field, biomes, block entities, ticker candidates, heightmaps and pool counters, or the
  * same failure at the same stage, with the frame zeroed and released before the reader runs.
  */
@@ -38,6 +39,10 @@ class ModelChunkSectionsTest {
     private static final RegistryNames NAMES = ModelRegistryNamesState.defaults();
     private static final int STATES = DataTables.defaults().registry().stateCount();
     static final int BIOMES = NAMES.size("minecraft:worldgen/biome");
+    /** The model wire's biome container: a cell per block, local to eight bits. */
+    private static final int BIOME_CELLS = PalettedSection.biomeCells(ProtocolVersion.MODEL);
+
+    private static final int BIOME_LOCAL_BITS = 8;
     private static final int SECTIONS = 24;
     private static final MethodHandle CHUNK = chunkReader();
     private static final AtomicInteger DIMENSIONS = new AtomicInteger();
@@ -200,7 +205,7 @@ class ModelChunkSectionsTest {
                 chunks[i] = CachedSection.received(
                         section.takeBlocks(), section.nonEmptyBlockCount(), section.knownFluidCount());
                 int biome = section.uniformBiome();
-                biomes[i] = biome < 0 ? section.copyBiomes() : CachedChunk.uniformBiomes(biome);
+                biomes[i] = biome < 0 ? section.copyBiomes() : CachedChunk.uniformBiomes(biome, BIOME_CELLS);
             }
         } else {
             var bytes = Unpooled.wrappedBuffer(packet.sections());
@@ -351,7 +356,8 @@ class ModelChunkSectionsTest {
 
     /**
      * 24 sections as a vanilla server writes them: air (some with nonzero counts), single-state, local palettes of
-     * every width and global ones; biomes single, local and global.
+     * every width and global ones; biomes single, in a list palette, in a hashed one, and global ones, which a vanilla
+     * server sends only from a registry past 256 entries.
      */
     private static byte[] column(SplittableRandom random) {
         ByteBuf out = Unpooled.buffer();
@@ -375,12 +381,18 @@ class ModelChunkSectionsTest {
                 out.writeShort(nonEmpty);
                 out.writeShort(kind == 0 ? (random.nextInt(4) == 0 ? 1 : 0) : random.nextInt(4097));
                 encode(out, states, 4, 8, STATES, kind == 6 && random.nextBoolean() ? 1 : 0);
-                int[] biomes = new int[64];
-                int biomeKind = random.nextInt(4);
+                int[] biomes = new int[BIOME_CELLS];
+                int biomeKind = random.nextInt(5);
                 Arrays.fill(biomes, random.nextInt(BIOMES));
-                if (biomeKind == 1) for (int j = 32; j < 64; j++) biomes[j] = random.nextInt(BIOMES);
-                if (biomeKind == 2) for (int j = 0; j < 64; j++) biomes[j] = random.nextInt(BIOMES);
-                encode(out, biomes, 1, 3, BIOMES, 0);
+                if (biomeKind == 1) {
+                    int[] mix = new int[1 + random.nextInt(15)];
+                    for (int j = 0; j < mix.length; j++) mix[j] = random.nextInt(BIOMES);
+                    for (int j = BIOME_CELLS / 2; j < BIOME_CELLS; j++) biomes[j] = mix[random.nextInt(mix.length)];
+                }
+                if (biomeKind >= 2 && biomeKind <= 3)
+                    for (int j = 0; j < BIOME_CELLS; j++) biomes[j] = random.nextInt(BIOMES);
+                if (biomeKind == 3) encodeGlobal(out, biomes, BIOME_LOCAL_BITS, BIOMES);
+                else encode(out, biomes, 1, BIOME_LOCAL_BITS, BIOMES, 0);
             }
             byte[] bytes = new byte[out.readableBytes()];
             out.readBytes(bytes);
@@ -413,6 +425,19 @@ class ModelChunkSectionsTest {
             long packed = 0;
             for (int slot = 0; slot < perWord && index < values.length; slot++, index++)
                 packed |= (long) (global ? values[index] : ids.get(values[index])) << (slot * bits);
+            out.writeLong(packed);
+        }
+    }
+
+    /** Registry IDs past the local widths, packed at the registry's own width as the reader holds them. */
+    private static void encodeGlobal(ByteBuf out, int[] values, int maximumBits, int registry) {
+        int bits = 32 - Integer.numberOfLeadingZeros(registry - 1);
+        out.writeByte(Math.max(bits, maximumBits + 1));
+        int perWord = 64 / bits;
+        for (int word = 0, index = 0; word < (values.length + perWord - 1) / perWord; word++) {
+            long packed = 0;
+            for (int slot = 0; slot < perWord && index < values.length; slot++, index++)
+                packed |= (long) values[index] << (slot * bits);
             out.writeLong(packed);
         }
     }

@@ -42,7 +42,7 @@ public final class BehaviorRegistry implements IntFunction<BlockBehavior> {
         families.put("net.minecraft.world.level.block.AbstractCauldronBlock", new CauldronBehavior(data));
         families.put("net.minecraft.world.level.block.BeehiveBlock", new BeehiveBehavior(items));
         families.put("net.minecraft.world.level.block.RespawnAnchorBlock", new RespawnAnchorBehavior());
-        families.put("net.minecraft.world.level.block.JukeboxBlock", new JukeboxBehavior());
+        families.put("net.minecraft.world.level.block.JukeboxBlock", new JukeboxBehavior(data));
         families.put("net.minecraft.world.level.block.RedStoneOreBlock", new RedstoneOreBehavior());
         families.put("net.minecraft.world.level.block.CopperGolemStatueBlock", new CopperGolemStatueBehavior(data.tags().get("item:minecraft:axes"), data.tags().get("block:minecraft:copper_golem_statues")));
         families.put("net.minecraft.world.level.block.DecoratedPotBlock", new DecoratedPotBehavior(data));

@@ -29,7 +29,7 @@ class SelfSharedFlagsPoseTest {
     @Test
     void sharedFlagsKeepTheLocalPoseUntilTheTickEnds() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var start = new Vec3(4.5, 64.0, 4.5);
             prepare(player, start);

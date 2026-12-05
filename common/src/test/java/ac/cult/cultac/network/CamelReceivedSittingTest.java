@@ -202,7 +202,7 @@ class CamelReceivedSittingTest {
      * decoders and applied from the packet codec.
      */
     private static void receiveSitting(JavaTickFixture f) throws Exception {
-        var data = ProtocolData.load(ProtocolVersion.V26_3);
+        var data = ProtocolData.load(ProtocolVersion.MODEL);
         var runtime = ProtocolRuntime.create(data, OfflineCultTestBootstrap.catalog());
         var codec = new CodecFixture(runtime);
         codec.phase(ConnectionPhase.PLAY);

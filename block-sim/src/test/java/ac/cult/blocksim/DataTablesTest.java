@@ -18,9 +18,20 @@ import java.util.zip.GZIPInputStream;
 import org.junit.jupiter.api.Test;
 
 class DataTablesTest {
+    @Test void everyGeneratedBlockHandleNamesItsOwnBlock() throws Exception {
+        int handles = 0;
+        for (var field : ac.cult.blocksim.data.BlockIds.class.getFields()) {
+            if (field.getType() != ac.cult.blocksim.data.BlockDefinition.class) continue;
+            var block = (ac.cult.blocksim.data.BlockDefinition) field.get(null);
+            assertEquals("minecraft:" + field.getName().toLowerCase(java.util.Locale.ROOT), block.key());
+            handles++;
+        }
+        assertTrue(handles > 60);
+    }
+
     @Test void everyWireStateAndPropertyTransitionMatchesVanillaReport() throws Exception {
-        var data = DataTables.load("26.3");
-        try (var reportStream = getClass().getResourceAsStream("/block-sim/26.3/blocks.json.gz")) {
+        var data = DataTables.load(DataTables.VERSION);
+        try (var reportStream = getClass().getResourceAsStream("/block-sim/" + DataTables.VERSION + "/blocks.json.gz")) {
             assertNotNull(reportStream);
             var report = JsonParser.parseReader(new InputStreamReader(new GZIPInputStream(reportStream), StandardCharsets.UTF_8)).getAsJsonObject();
             assertEquals(report.size(), data.registry().blocks().size());
@@ -47,9 +58,9 @@ class DataTablesTest {
     }
 
     @Test void sourceEstablishedFactsCoverFluidsShapesToolsAndTags() throws Exception {
-        var data = DataTables.load("26.3");
+        var data = DataTables.load(DataTables.VERSION);
         var registry = data.registry();
-        assertEquals("4508d006323f24fa02876310c192d739af56516eb259000ac50f0909a68c9a2d", data.vanillaSha256());
+        assertEquals("70f1f1e0f5bb96c31b67191bad86d28e0a5dc3b285557799d4cd766271f495ef", data.vanillaSha256());
         assertTrue(data.enabledFeatures().contains("minecraft:vanilla"));
         int stone = registry.block("minecraft:stone").defaultState();
         assertEquals(1.5f, registry.facts(stone).destroyTime());

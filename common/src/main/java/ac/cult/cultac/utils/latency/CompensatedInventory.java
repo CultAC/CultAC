@@ -33,6 +33,7 @@ import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
+import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.inventory.EquipmentType;
 import ac.cult.cultac.utils.inventory.Inventory;
@@ -762,7 +763,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
 
         if (hasBundleContents(carried)) {
             var mutable = new MutableBundleContents(
-                    carried.components().bundle(), ItemUtil.modelItems());
+                    carried.components().bundle(), ItemUtil.modelItems(), ClientBlockActions.rules(player));
             if (primary && !clicked.isEmpty()) {
                 mutable.tryInsert(clicked);
                 carried.bundleContents(mutable.toImmutable());
@@ -787,7 +788,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
 
         if (hasBundleContents(clicked)) {
             var mutable = new MutableBundleContents(
-                    clicked.components().bundle(), ItemUtil.modelItems());
+                    clicked.components().bundle(), ItemUtil.modelItems(), ClientBlockActions.rules(player));
             if (primary && !carried.isEmpty()) {
                 mutable.tryInsert(carried);
                 clicked.bundleContents(mutable.toImmutable());
@@ -1159,7 +1160,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         }
 
         var mutable = new MutableBundleContents(
-                item.components().bundle(), ItemUtil.modelItems());
+                item.components().bundle(), ItemUtil.modelItems(), ClientBlockActions.rules(player));
         mutable.toggleSelectedItem(selectedItemIndex);
         item.bundleContents(mutable.toImmutable());
         slot.set(item);
@@ -1231,7 +1232,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         return switch (menuType) {
             case GENERIC_9x1 -> new GenericContainerMenu(player, inventory, 9);
             case GENERIC_9x2 -> new GenericContainerMenu(player, inventory, 18);
-            case GENERIC_9x3, SHULKER_BOX -> new GenericContainerMenu(player, inventory, 27);
+            case GENERIC_9x3, SHULKER_BOX, JUKEBOX -> new GenericContainerMenu(player, inventory, 27);
             case GENERIC_9x4 -> new GenericContainerMenu(player, inventory, 36);
             case GENERIC_9x5 -> new GenericContainerMenu(player, inventory, 45);
             case GENERIC_9x6 -> new GenericContainerMenu(player, inventory, 54);

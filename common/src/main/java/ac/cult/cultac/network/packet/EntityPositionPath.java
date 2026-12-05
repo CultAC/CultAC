@@ -7,11 +7,18 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/** Client positions, independent of the server's PositionPath/VecDelta ABI. */
-public record EntityPositionPath(Vec3 endPosition, List<Step> steps) {
+/**
+ * Client positions, independent of the server's PositionPath/VecDelta ABI. {@code startImmediately} is a stepped
+ * path's flag from 26.4, with which SteppedInterpolationHandler#startInterpolating cancels what is queued first.
+ */
+public record EntityPositionPath(Vec3 endPosition, List<Step> steps, boolean startImmediately) {
     public EntityPositionPath {
         Objects.requireNonNull(endPosition);
         steps = List.copyOf(steps);
+    }
+
+    public EntityPositionPath(Vec3 endPosition, List<Step> steps) {
+        this(endPosition, steps, false);
     }
 
     public static EntityPositionPath linear(Vec3 position) {
@@ -22,7 +29,8 @@ public record EntityPositionPath(Vec3 endPosition, List<Step> steps) {
         var position = path.endPosition();
         Vec3 end = new Vec3(position.x(), position.y(), position.z());
         if (path instanceof PositionPath.Linear) return linear(end);
-        var protocolSteps = ((PositionPath.Stepped) path).steps();
+        var stepped = (PositionPath.Stepped) path;
+        var protocolSteps = stepped.steps();
         List<Step> steps = new ArrayList<>(protocolSteps.size());
         for (var step : protocolSteps) {
             steps.add(new Step(
@@ -32,7 +40,7 @@ public record EntityPositionPath(Vec3 endPosition, List<Step> steps) {
                             step.position().z()),
                     step.tickOffset()));
         }
-        return new EntityPositionPath(end, steps);
+        return new EntityPositionPath(end, steps, stepped.startImmediately());
     }
 
     /** Decode against a copy of the codec base; only the packet handler commits the endpoint. */
@@ -40,14 +48,15 @@ public record EntityPositionPath(Vec3 endPosition, List<Step> steps) {
         if (delta instanceof EntityDelta.Linear value) {
             return linear(PacketCodecUtil.decodeRelativeEntityPosition(base, value.x(), value.y(), value.z()));
         }
-        var deltas = ((EntityDelta.Stepped) delta).steps();
+        var stepped = (EntityDelta.Stepped) delta;
+        var deltas = stepped.steps();
         List<Step> steps = new ArrayList<>(deltas.size());
         Vec3 position = base;
         for (var step : deltas) {
             position = PacketCodecUtil.decodeRelativeEntityPosition(position, step.x(), step.y(), step.z());
             steps.add(new Step(position, step.ticks()));
         }
-        return new EntityPositionPath(position, steps);
+        return new EntityPositionPath(position, steps, stepped.startImmediately());
     }
 
     public record Step(Vec3 position, int tickOffset) {

@@ -76,7 +76,7 @@ class EntityMoveSchedulingTest {
 
     @Test
     void aRotationRestartsTheLerpOfALinear263EntityOnly() {
-        CultPlayer player = trackingPlayer(ProtocolVersion.V26_3);
+        CultPlayer player = trackingPlayer(ProtocolVersion.MODEL);
         try {
             player.interpolationOptIn.loginSent(true);
             player.interpolationOptIn.loginHandled(true);
@@ -101,7 +101,7 @@ class EntityMoveSchedulingTest {
 
     @Test
     void aRotationSentBeforeTheOfferedLoginIsHandledRestartsTheLinearLerp() throws Exception {
-        CultPlayer player = trackingPlayer(ProtocolVersion.V26_3);
+        CultPlayer player = trackingPlayer(ProtocolVersion.MODEL);
         Platform platform = CultAPI.INSTANCE.getPlatform();
         BaseConfigManager config = CultAPI.INSTANCE.getConfigManager();
         boolean key = config.isLinearInterpolationOptIn();

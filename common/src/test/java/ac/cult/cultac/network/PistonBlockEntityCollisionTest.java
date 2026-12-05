@@ -18,7 +18,7 @@ class PistonBlockEntityCollisionTest {
     @Test
     void orderedBlockEntityPacketReloadsTheExistingPistonAndExactProgress() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var world = fixture.player.compensatedWorld;
             world.ensureValidationChunkLoaded(0, 0);
             var pos = new BlockPos(4, 64, 4);
@@ -54,7 +54,7 @@ class PistonBlockEntityCollisionTest {
     @Test
     void blockEntityUpdatesDoNotCreateAPistonThatVanillaCannotCreate() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var world = fixture.player.compensatedWorld;
             world.ensureValidationChunkLoaded(0, 0);
             var pos = new BlockPos(4, 64, 4);

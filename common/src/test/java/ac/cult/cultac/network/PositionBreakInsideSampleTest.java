@@ -53,7 +53,7 @@ class PositionBreakInsideSampleTest {
     }
 
     private static final class Fixture implements AutoCloseable {
-        final RecordReceiveFixture record = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        final RecordReceiveFixture record = new RecordReceiveFixture(ProtocolVersion.MODEL);
         final CultPlayer player = record.player;
         final PositionBreakA check;
 

@@ -38,7 +38,7 @@ class ItemUseRefillResyncPipelineTest {
     @Test
     void theServersUseFlagsFollowTheRefillOfAHandItEmptied() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var slotType = register(fixture);
             SimItemStack apples = ItemUtil.modelItems().stack("minecraft:golden_apple", 6);
             fixture.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, apples);

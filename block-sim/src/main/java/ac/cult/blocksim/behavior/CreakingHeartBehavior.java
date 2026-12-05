@@ -2,6 +2,7 @@ package ac.cult.blocksim.behavior;
 
 import ac.cult.blocksim.data.BlockDefinition;
 import ac.cult.blocksim.engine.BlockPos;
+import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.Direction;
 import ac.cult.blocksim.engine.SimLevel;
 import ac.cult.blocksim.interaction.PlacementContext;
@@ -16,7 +17,10 @@ public final class CreakingHeartBehavior extends BlockBehavior {
         for (Direction direction : Direction.values()) {
             if (!direction.axisName().equals(axis)) continue;
             int neighbor = level.stateAt(pos.relative(direction));
-            if (!paleOakLogs.contains(level.registry().block(neighbor).key()) || !level.registry().value(neighbor, "axis").equals(axis)) return false;
+            if (!paleOakLogs.contains(level.registry().block(neighbor).key())) return false;
+            // From 26.4 a tagged neighbour without the axis property counts as aligned (getValueOrElse).
+            if (level.clientVersion().atLeast(BlockSimClientVersion.V26_4) && !level.registry().hasSameProperty(neighbor, state, "axis")) continue;
+            if (!level.registry().value(neighbor, "axis").equals(axis)) return false;
         }
         return true;
     }

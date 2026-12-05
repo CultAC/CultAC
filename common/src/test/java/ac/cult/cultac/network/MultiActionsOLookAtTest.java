@@ -109,7 +109,7 @@ class MultiActionsOLookAtTest {
     }
 
     private JavaTickFixture chestOpen(double x, double y, double z, float yaw, float pitch) throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3);
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3);
         MultiActionsO check = f.player.checkManager.getCheck(MultiActionsO.class);
         f.player.setExperimentalChecks(true);
         check.setEnabled(true);

@@ -34,7 +34,7 @@ import org.junit.jupiter.api.Test;
 class RouteChainEquivalenceTest {
     private static final int[] SIZES = {1, 2, 3, 7, 8, 9, 15, 16, 17, 24, 43, 44, 45, 64};
     private static final PacketHandlerScanner SCANNER =
-            new PacketHandlerScanner(TestProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3)));
+            new PacketHandlerScanner(TestProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL)));
     private static final CultPlayer PLAYER = mock(CultPlayer.class);
     private static final MethodType SPUN_TYPE = MethodType.methodType(
             void.class, List.class, int.class, PacketReceiveEvent.class, CultPlayer.class, Object.class);

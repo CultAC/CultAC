@@ -210,8 +210,6 @@ public class AirLiquidBreak extends Check implements BlockBreakListener {
     }
 
     private boolean flagBreak(int block, PlayerAction action) {
-        return flag(V.write(verbose())
-                .sint(DataTables.defaults().registry().blockIndex(block))
-                .uint(VerboseCodecs.digging(action)));
+        return flag(V.write(verbose()).sint(VerboseCodecs.block(block)).uint(VerboseCodecs.digging(action)));
     }
 }

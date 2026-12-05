@@ -49,7 +49,7 @@ final class LegacySupportTags {
         rules.put("supports_sugar_cane", join(dirt, sand));
         var named = new LinkedHashMap<String, List<String>>();
         rules.forEach((key, members) -> named.put(NAMESPACE + key, members));
-        var projected = ProtocolCodecs.projectTags("minecraft:block", named, client, client, ProtocolVersion.V26_3);
+        var projected = ProtocolCodecs.projectTags("minecraft:block", named, client, client, ProtocolVersion.MODEL);
         var result = new HashMap<String, Set<String>>();
         rules.keySet()
                 .forEach(key -> result.put(
