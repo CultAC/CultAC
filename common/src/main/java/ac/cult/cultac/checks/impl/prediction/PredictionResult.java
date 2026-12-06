@@ -132,6 +132,11 @@ public class PredictionResult {
     @Setter
     boolean clientOnlyWorld;
 
+    /** Whether the tick was predicted with the one block only the client holds that it rests on. */
+    @Getter
+    @Setter
+    boolean clientRestWorld;
+
     /** Whether the tick was predicted with the server's states at the positions of the predictions it has not ended. */
     @Getter
     @Setter

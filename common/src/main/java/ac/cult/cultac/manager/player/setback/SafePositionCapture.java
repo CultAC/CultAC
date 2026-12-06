@@ -1,6 +1,7 @@
 package ac.cult.cultac.manager.player.setback;
 
 import ac.cult.cultac.bedrock.protocol.BedrockTeleportProvenance;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.PredictionSetbackState;
@@ -164,7 +165,8 @@ public final class SafePositionCapture {
                     : completedPrediction.getSimulationContext();
             if (!player.isBedrockMovement()
                     && moved != null
-                    && player.compensatedWorld.meetsUnansweredPrediction(moved.getStart(), moved.getEnd())) return;
+                    && (player.compensatedWorld.meetsUnansweredPrediction(moved.getStart(), moved.getEnd())
+                            || completedPrediction.isClientRestWorld())) return;
             SetbackPosWithVector safe = new SetbackPosWithVector(to, afterTickFriction, profileState)
                     .provenBy(
                             SetbackEntity.of(player.getRidingVehicleId()),
@@ -183,6 +185,12 @@ public final class SafePositionCapture {
                     safe.setHorseOnGround(VelocityCandidates.verticalCollisionBelow(completedPrediction));
                 } else if (completedPrediction.getSimulationContext().getVehicle() == null) {
                     safe.setOnGround(VelocityCandidates.verticalCollisionBelow(completedPrediction));
+                    if (safe.getOnGround() == DesyncStatus.TRUE
+                            && !completedPrediction.isClientOnlyWorld()
+                            && completedPrediction.getFlags().isEmpty()) {
+                        player.compensatedWorld.standsOnServerGround();
+                    }
+                    if (player.compensatedWorld.holdsRestBlock()) return;
                 }
             }
             safePositions.stage(safe);

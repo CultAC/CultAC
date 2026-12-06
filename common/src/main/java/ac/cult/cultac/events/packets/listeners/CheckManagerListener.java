@@ -1217,7 +1217,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             GhostBlockMitigator ghostBlockMitigator = player.getGhostBlockMitigator();
 
             // The server resolves a use against the state it has at the clicked block, not the client's.
-            boolean clientsBlock = player.compensatedWorld.holdsClientOnly(placedAgainst);
+            boolean clientsBlock = player.compensatedWorld.holdsBlockServerLacks(placedAgainst);
             if (clientsBlock) blockPlace.resync();
 
             // Should we call the anticheat placing checks?

@@ -264,15 +264,24 @@ class ClientOnlyBlockPositionTest {
          * it, then the landing on the placed block.
          */
         void pillar() {
+            pillar(support(), Direction.UP);
+        }
+
+        /** {@link #pillar()} with the use-on on {@code face} of {@code support}. */
+        void pillar(BlockPos support, Direction face) {
+            pillar(support, face, false);
+        }
+
+        /** {@link #pillar(BlockPos, Direction)}; {@code landing} sends the use-on in the tick the client lands. */
+        void pillar(BlockPos support, Direction face, boolean landing) {
             double top = at.y + 1.0;
-            BlockPos support = support();
             vy = 0.42F;
             boolean placed = false;
             s.f.input(JUMP);
             for (int moved = 0; moved < 40; moved++) {
-                if (!placed && at.y >= top + 0.1) {
+                if (!placed && (landing ? at.y >= top && at.y + vy <= top : at.y >= top + 0.1)) {
                     placed = true;
-                    place(support, Direction.UP);
+                    place(support, face);
                 }
                 boolean landed = placed && at.y + vy <= top;
                 at = new Vec3(at.x, landed ? top : at.y + vy, at.z);
@@ -287,6 +296,16 @@ class ClientOnlyBlockPositionTest {
                 if (landed) break;
             }
             vy = 0;
+        }
+
+        /**
+         * Stands until ClientLevel#handleBlockChangedAck has left the client no block of its own, then falls to the
+         * floor the server has.
+         */
+        void drop() {
+            for (int tick = 0; s.f.player.compensatedWorld.holdsClientOnly() && tick < 2000; tick++) s.endTick();
+            vy = (0 - 0.08) * (double) 0.98F;
+            fall();
         }
 
         /** Stands until the client has read the correction written to it. */
