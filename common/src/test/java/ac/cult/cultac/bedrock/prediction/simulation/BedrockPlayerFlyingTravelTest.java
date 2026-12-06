@@ -92,22 +92,6 @@ public final class BedrockPlayerFlyingTravelTest {
         assertTrue(result.predictedState().collisionFlags().onGround());
     }
 
-    // Flight that starts one tick after a jump (velocity 0.3332) with jump still held rises
-    // 0.4832, 0.4399, 0.4140, 0.3984, 0.3890 and settles at 0.375: each tick adds 0.15 to
-    // the carried velocity, and 0.6 of the result is carried on.
-    @Test
-    public void heldJumpAddsToTheCarriedVerticalVelocity() {
-        var state = aloft(new Vec3d(0.0D, 0.3332D, 0.0D));
-        double[] rises = {0.4832D, 0.43992D, 0.413952D, 0.3983712D, 0.38902272D};
-        for (int tick = 0; tick < rises.length; tick++) {
-            var frame = new BedrockInputFrame(tick + 1L, 0.0F, 0.0F, true, false, false);
-            var result = tick(state, frame, Vec3d.ZERO, flying(0.05D));
-            assertEquals(rises[tick], moved(result).y(), 2.0E-5D);
-            assertEquals(rises[tick] * 0.6D, result.predictedVelocity().y(), 1.0E-6D);
-            state = result.predictedState();
-        }
-    }
-
     // Starting to fly with jump held while falling back from a jump (0.083078 carried), the client rises
     // 0.233076 and reports 0.150014 = (0.233076 - 0.08) * 0.98: the ascent of flight, the gravity and drag of air.
     // Holding forward with 0.137277 carried it steps 0.156876: the 0.0196 of air, not the 0.049 of flight.

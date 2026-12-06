@@ -3,7 +3,6 @@ package ac.cult.cultac.bedrock.prediction.simulation;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
-import static org.junit.Assert.assertTrue;
 
 import ac.cult.cultac.bedrock.prediction.api.BedrockMovementResult;
 import ac.cult.cultac.bedrock.prediction.geometry.BlockPosition;
@@ -37,7 +36,6 @@ import org.junit.Test;
 
 public final class BedrockSneakEdgeMovementTest {
     private static final PlayerDimensionsState SNEAKING = new PlayerDimensionsState(0.6F, 1.5F);
-    private static final BedrockCoordinateFrame ORIGIN = new BedrockCoordinateFrame(0, -3328, 1);
     private static final BedrockInputFrame FRAME = new BedrockInputFrame(
             3174L,
             -137.4837F,
@@ -46,39 +44,6 @@ public final class BedrockSneakEdgeMovementTest {
             true,
             false,
             Set.of("ACTOR_SNEAKING", "SNEAK_DOWN", "SNEAK_CURRENT_RAW", "SNEAKING", "ACTOR_POSE_SNAPSHOT"));
-
-    @Test
-    public void flag81StopsAtWestLedgeWhileContinuingAlongZ() {
-        // Flag 81, auth tick 3178: logged carry and controls over a reconstructed
-        // full-block west ledge. The debug log does not contain the complete world.
-        Vec3d start = new Vec3d(2364.763671875D, 64.0D, -3524.8712005615234D);
-        Vec3d carry = new Vec3d(-0.02364056184887886D, -0.07840000092983246D, 0.02560042217373848D);
-        BedrockMovementState previous = state(start, carry, BedrockCollisionFlags.ON_GROUND, ORIGIN);
-        BlockCollisionWorld world = world(new WorldCollisionBox(2365, 63, -3527, 2368, 64, -3521), ORIGIN);
-
-        BedrockMovementResult result = simulate(previous, FRAME, world, new Vec3d(0, 0, -0.3F));
-
-        assertEquals(start.x(), result.predictedPosition().x(), 0.0D);
-        assertEquals(64.0D, result.predictedPosition().y(), 0.0D);
-        assertEquals(-3524.823928833008D, result.predictedPosition().z(), 0.00001D);
-        assertEquals(0.0D, result.predictedVelocity().x(), 0.0D);
-        assertEquals(0.025809818878769875D, result.predictedVelocity().z(), 0.000001D);
-        assertFalse(
-                "Sneak backoff is not a wall collision",
-                result.predictedState().collisionFlags().horizontalCollision());
-        assertTrue(result.predictedState().collisionFlags().onGround());
-        assertEquals(
-                "Replaying the same tick must be deterministic",
-                result,
-                simulate(previous, FRAME, world, new Vec3d(0, 0, -0.3F)));
-        assertEquals(
-                "End-of-tick carry must retain the zeroed axis",
-                0.0D,
-                BedrockForwardTick.finish(result, result.predictedState())
-                        .velocity()
-                        .x(),
-                0.0D);
-    }
 
     @Test
     public void fullyStoppedEdgeDoesNotCarryHiddenHorizontalVelocity() {

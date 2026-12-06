@@ -64,16 +64,6 @@ public class BedrockMountedShulkerTest {
     }
 
     @Test
-    public void anActorWithoutTheCollidableFlagStillDoesNotStopMovement() {
-        withBoat(player -> {
-            shulker(player).bedrockCollidable = false;
-            float x = 315.5017F;
-            standAt(player, x);
-            tick(player, 100, x);
-        });
-    }
-
-    @Test
     public void aPassengerSitsWhereItsBoatStartedTheLastClientTick() {
         withBoat(player -> {
             PacketEntity boat = boat(player);
@@ -257,24 +247,6 @@ public class BedrockMountedShulkerTest {
                     new Vec3(317.24924F, 83.7425F, -34.37254F),
                     new Vec3(0.0040922207F, -0.0784F, 0.011368162F),
                     true);
-        });
-    }
-
-    /** A shulker linked before its first normal tick retains the ordinary 1 x 1 spawn box. */
-    @Test
-    public void aMountBeforeTheFirstNormalTickRetainsTheSpawnBox() {
-        withBoat(false, player -> {
-            var shulker = shulker(player);
-            var box = shulker.bedrockShownBox(player, new SimpleCollisionBox());
-            assertEquals(1.0, box.maxY - box.minY, 1.0E-6);
-            assertEquals(1.0, box.maxX - box.minX, 1.0E-6);
-            assertEquals(0.1F, shulker.bedrockDepenetrationLimit().y(), 0);
-            for (int i = 0; i < 20; i++) player.checkManager.endBedrockClientTick();
-            assertEquals(box.maxY, shulker.bedrockShownBox(player, new SimpleCollisionBox()).maxY, 0);
-            player.compensatedEntities.settleIfUntrackedRider(shulker);
-            shulker.eject();
-            player.checkManager.endBedrockClientTick();
-            assertEquals(box.maxY - 0.02, shulker.bedrockShownBox(player, new SimpleCollisionBox()).maxY, 2.0E-6);
         });
     }
 

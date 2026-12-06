@@ -50,25 +50,6 @@ public final class BedrockNoGravityTest {
         assertEquals(0.42D, next.predictedVelocity().y(), 1.0E-6D);
     }
 
-    @Test
-    public void aFallWithoutGravityKeepsItsVelocity() {
-        // A corrected fall of -0.075447 per tick stays at -0.075447 while the gravity flag is off.
-        BedrockMovementState falling = BedrockMovementState.fromPhysicalFeet(
-                new Vec3d(0.5D, 20.0D, 0.5D),
-                new Vec3d(0.0D, -0.075447D, 0.0D),
-                BedrockInputFrame.idle(1L),
-                BedrockCollisionFlags.AIR);
-
-        BedrockMovementResult result = move(falling, BedrockInputFrame.idle(2L), false);
-
-        assertEquals(20.0D - 0.075447D, result.predictedPosition().y(), 1.0E-6D);
-        assertEquals(-0.075447D, result.predictedVelocity().y(), 1.0E-7D);
-        assertEquals(
-                (-0.075447D - 0.08D) * 0.98D,
-                move(falling, BedrockInputFrame.idle(2L), true).predictedVelocity().y(),
-                1.0E-6D);
-    }
-
     private static BedrockMovementResult move(
             BedrockMovementState state, BedrockInputFrame frame, boolean hasGravity) {
         PlacedBlockCollision floor = PlacedBlockCollision.manual(

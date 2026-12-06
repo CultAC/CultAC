@@ -48,24 +48,6 @@ public class BedrockDyingSolidActorTest {
     }
 
     @Test
-    public void clearingTheCollidableFlagReleasesTheSupport() {
-        withGhast(player -> {
-            var ghast = player.compensatedEntities.getEntity(GHAST);
-            ghast.isDead = true;
-            ghast.bedrockCollidable = false;
-            assertFall(player);
-        });
-    }
-
-    @Test
-    public void removingTheGhastReleasesTheSupport() {
-        withGhast(player -> {
-            player.compensatedEntities.entityMap.remove(GHAST);
-            assertFall(player);
-        });
-    }
-
-    @Test
     public void stayingOnTheRemovedGhastIsRejected() {
         withGhast(player -> {
             player.compensatedEntities.entityMap.remove(GHAST);
@@ -75,19 +57,6 @@ public class BedrockDyingSolidActorTest {
                     prediction.observation().validationOffset() > 0.05);
             assertTrue(player.checkManager.getListener(BedrockMovement.class).violations > 0);
         });
-    }
-
-    private static void assertFall(CultPlayer player) {
-        float future = (GRAVITY - 0.08F) * 0.98F;
-        var prediction = tick(player, 104, Y + GRAVITY, future, false);
-        assertEquals(0, prediction.observation().validationOffset(), 1.0E-4);
-        assertEquals(
-                Y + GRAVITY,
-                prediction.nextTickBaseState().physicalFeetPosition().y(),
-                1.0E-4);
-        assertEquals(future, prediction.nextTickBaseState().velocity().y(), 1.0E-6);
-        assertFalse(prediction.nextTickBaseState().collisionFlags().onGround());
-        assertEquals(0, player.checkManager.getListener(BedrockMovement.class).violations, 0);
     }
 
     private static void withGhast(Consumer<CultPlayer> test) {

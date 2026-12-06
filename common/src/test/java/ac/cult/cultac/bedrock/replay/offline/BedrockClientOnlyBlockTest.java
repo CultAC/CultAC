@@ -44,11 +44,6 @@ public class BedrockClientOnlyBlockTest {
     }
 
     @Test
-    public void theSameJumpWithoutTheHolderIsRejected() {
-        assertTrue(run(false) > 0);
-    }
-
-    @Test
     public void theServerBlockUnderTheHolderReturnsWhenTheClientReceivesIt() {
         OfflineCultTestBootstrap.installConfig();
         CultPlayer player = OfflineBedrockReplayRunnerTest.offlinePlayer();

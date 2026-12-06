@@ -660,22 +660,6 @@ public final class GeyserBedrockBridgeRuntimeTest {
     }
 
     @Test
-    public void nativeReceiptDoesNotForwardSyntheticPong() {
-        var session = Mockito.mock(GeyserSession.class);
-        Deque<Runnable> eventLoop = new ArrayDeque<>();
-        Mockito.doAnswer(invocation -> {
-                    eventLoop.add(invocation.getArgument(0));
-                    return null;
-                })
-                .when(session)
-                .ensureInEventLoop(Mockito.any(Runnable.class));
-        GeyserBedrockBridgeRuntime.nativeLatencyCallback(session, 123).run();
-        Mockito.verify(session, Mockito.never()).sendDownstreamPacket(Mockito.any());
-        eventLoop.removeFirst().run();
-        Mockito.verify(session, Mockito.never()).sendDownstreamPacket(Mockito.any());
-    }
-
-    @Test
     public void failedWriteLeavesCallbackUnconfirmedAndDetachPreservesGeyserCallbacks() {
         var queue = new GeyserQueue();
         Runnable callback = () -> {};

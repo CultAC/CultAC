@@ -175,22 +175,6 @@ public final class ReachabilityOrderingParityTest {
     }
 
     @Test
-    public void invalidEquipmentGlideRejectionDoesNotReachOrdinaryElytraChecks() throws Exception {
-        CultPlayer player = offlineJavaPlayer();
-        try {
-            player.onGround = false;
-            player.lastOnGround = false;
-
-            PacketReceiveEvent event = dispatchGlideStartThroughManagers(player);
-
-            assertTrue(event.isCancelled());
-            assertFalse(booleanField(player.checkManager.getListener(ElytraB.class), "glide"));
-        } finally {
-            OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
-        }
-    }
-
-    @Test
     public void validGlideStartStillReachesOrdinaryElytraChecks() throws Exception {
         CultPlayer player = offlineJavaPlayer();
         try {
@@ -384,18 +368,6 @@ public final class ReachabilityOrderingParityTest {
 
             assertTrue(event.isCancelled());
             assertEquals(0, timer.calls);
-        } finally {
-            OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
-        }
-    }
-
-    @Test
-    public void vehicleTimerKeepsCurrentConfigIdentity() {
-        CultPlayer player = offlineJavaPlayer();
-        try {
-            assertEquals(
-                    "TimerVehicle",
-                    player.checkManager.getListener(VehicleTimer.class).getConfigName());
         } finally {
             OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
         }

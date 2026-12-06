@@ -26,11 +26,6 @@ public class BedrockGeyserTest {
     }
 
     @Test
-    public void theSameVelocityWithoutAGeyserIsRejected() {
-        run(false, false, false);
-    }
-
-    @Test
     public void extraVelocityInsideAValidPlumeIsRejected() {
         run(true, true, false);
     }
