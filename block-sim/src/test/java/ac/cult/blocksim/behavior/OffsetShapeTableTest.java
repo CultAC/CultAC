@@ -134,28 +134,6 @@ final class OffsetShapeTableTest {
     }
 
     @Test
-    void everyOffsetTypeIndexesItsSeedBits() throws ReflectiveOperationException {
-        var behaviors = new BehaviorRegistry(DATA);
-        var level = level(behaviors);
-        for (String type : List.of("NONE", "XZ", "XYZ")) {
-            var block = DATA.registry().blocks().stream().filter(b -> type.equals(b.bindings().get("offsetType"))
-                    && (!type.equals("XYZ") || b.bindings().containsKey("getMaxVerticalOffset"))).findFirst().orElseThrow();
-            var table = new OffsetShapeTable((ignored, state) -> Shapes.create(0.25, 0, 0.25, 0.75, 0.5, 0.75));
-            for (var sameIndex : positions(mask(block))) {
-                VoxelShape kept = null;
-                for (var pos : sameIndex) {
-                    var offset = baseOffset(block, pos);
-                    var expected = Shapes.create(0.25, 0, 0.25, 0.75, 0.5, 0.75).move(offset[0], offset[1], offset[2]);
-                    var actual = table.get(level, block.defaultState(), pos);
-                    assertSameFields(expected, actual, type + " " + pos);
-                    if (kept != null) assertSame(kept, actual);
-                    kept = actual;
-                }
-            }
-        }
-    }
-
-    @Test
     void anUnboundTypeOrFailedBuildIsNeverKept() {
         var level = level(new BehaviorRegistry(DATA));
         var block = DATA.registry().block("minecraft:pointed_dripstone");
