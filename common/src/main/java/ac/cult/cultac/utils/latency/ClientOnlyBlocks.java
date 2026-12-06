@@ -4,6 +4,8 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 
 /**
  * Block states only the client holds. MultiPlayerGameMode#useItemOn and #useItem write their prediction into the
@@ -22,6 +24,8 @@ final class ClientOnlyBlocks {
     // The client's state while the world shows the server's, and the server's while the view shows the client's.
     private final Long2IntLinkedOpenHashMap states = new Long2IntLinkedOpenHashMap();
     private final Long2IntOpenHashMap sequences = new Long2IntOpenHashMap();
+    // The held positions whose block the client placed against one the server holds, in a use the server received.
+    private final LongOpenHashSet placed = new LongOpenHashSet();
 
     boolean isEmpty() {
         return states.isEmpty();
@@ -31,16 +35,27 @@ final class ClientOnlyBlocks {
         return states.containsKey(position);
     }
 
-    /** The client wrote {@code state} with the prediction of the use that carried {@code sequence}. */
-    void hold(long position, int state, int sequence) {
+    /**
+     * The client wrote {@code state} with the prediction of the use that carried {@code sequence}; {@code placed} when
+     * the server received that use and the block stands against one the server holds.
+     */
+    void hold(long position, int state, int sequence, boolean placed) {
         if (!states.containsKey(position) && states.size() >= MAX_HELD) forget(states.firstLongKey());
         states.putAndMoveToLast(position, state);
         sequences.put(position, sequence);
+        if (placed) this.placed.add(position);
+        else this.placed.remove(position);
+    }
+
+    /** The held positions whose block the client placed against one the server holds, in a use the server received. */
+    LongSet placed() {
+        return placed;
     }
 
     void forget(long position) {
         states.remove(position);
         sequences.remove(position);
+        placed.remove(position);
     }
 
     /** BlockStatePredictionHandler#endPredictionsUpTo. */
@@ -50,6 +65,7 @@ final class ClientOnlyBlocks {
             if (sequences.get(position) > sequence) continue;
             held.remove();
             sequences.remove(position);
+            placed.remove(position);
         }
     }
 
@@ -60,16 +76,23 @@ final class ClientOnlyBlocks {
             if (block.getX() >> 4 != chunkX || block.getZ() >> 4 != chunkZ) continue;
             held.remove();
             sequences.remove(position);
+            placed.remove(position);
         }
     }
 
     void clear() {
         states.clear();
         sequences.clear();
+        placed.clear();
     }
 
     /** Exchanges every held state with the one in the world. */
     void exchange(Swap world) {
         for (var held : states.long2IntEntrySet()) held.setValue(world.swap(held.getLongKey(), held.getIntValue()));
+    }
+
+    /** Exchanges the state held at {@code position} with the one in the world. */
+    void exchange(long position, Swap world) {
+        if (states.containsKey(position)) states.put(position, world.swap(position, states.get(position)));
     }
 }

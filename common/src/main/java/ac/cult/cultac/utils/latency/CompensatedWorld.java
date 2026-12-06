@@ -35,6 +35,8 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
@@ -58,6 +60,7 @@ public class CompensatedWorld {
             Comparator.comparingLong(PendingReinternCandidate::lastMutatedNanos);
     private static final byte RECENT_FLUID_WATER = 1;
     private static final byte RECENT_FLUID_LAVA = 1 << 1;
+    private static final long[] NO_POSITIONS = {};
     public final CultPlayer player;
     private final Long2ObjectMap<CachedChunk> chunks;
     private final LongSet chunkPositions;
@@ -104,6 +107,11 @@ public class CompensatedWorld {
     private final LongOpenHashSet bedrockClientWrites = new LongOpenHashSet();
     private final ClientOnlyBlocks clientOnly = new ClientOnlyBlocks();
     private boolean clientOnlyView;
+    // The block of ClientOnlyBlocks#placed a movement of the client met, until one ends on the server's ground.
+    private long restsOn;
+    private boolean rests;
+    private long restView;
+    private boolean restViewOn;
     /** The predicted states {@link #setServerStateView} replaced, by position. */
     private final Long2IntOpenHashMap serverStateView = new Long2IntOpenHashMap();
     // The block lists of the unanswered predictions a movement has met since the client was last placed.
@@ -737,6 +745,7 @@ public class CompensatedWorld {
         originalServerBlocks.clear();
         serverIsCurrentlyProcessingThesePredictions.clear();
         clientOnly.clear();
+        rests = false;
         metUnanswered.clear();
         answeredWith.clear();
     }
@@ -749,8 +758,8 @@ public class CompensatedWorld {
 
     /**
      * An acknowledgement of {@code prediction} is written to the client ahead of the ping {@code transaction}. True
-     * when it leaves the server's state in place of a predicted block a movement has met: the caller resyncs the
-     * client once the acknowledgement is written.
+     * when it leaves the server's state in place of a predicted one a movement has met, other than the block of
+     * {@link #restOn}: the caller resyncs the client once the acknowledgement is written.
      */
     public boolean handlePredictionConfirmation(int prediction, int transaction) {
         answeredPredictionSequence = Math.max(answeredPredictionSequence, prediction);
@@ -763,7 +772,7 @@ public class CompensatedWorld {
             PredictionBatch batch = it.next();
             if (batch.wireSequence() <= prediction) {
                 boolean met = metUnanswered.remove(batch.blocks());
-                refusedUnderClient |= serverAnswered(batch, transaction, prediction) && met;
+                refusedUnderClient |= serverAnswered(batch, transaction, prediction, met) && met;
                 applyBlockChanges(batch.blocks(), transaction, prediction);
                 it.remove();
             }
@@ -781,11 +790,12 @@ public class CompensatedWorld {
      * ClientLevel#handleBlockChangedAck leaves each position of an acknowledged prediction with the newest state the
      * server sent before the acknowledgement. Where that is not the predicted state, the server's world never held
      * the prediction: the world takes the server's state as the acknowledgement is written, and the predicted one
-     * stays as a state only the client holds until the client applies the acknowledgement. True when a position
-     * changed. A client that is not returned to the server's position keeps its prediction in the world until it
-     * applies the acknowledgement.
+     * stays as a state only the client holds until the client applies the acknowledgement. A block of
+     * {@link ClientOnlyBlocks#placed} that a movement has {@code met} is the one of {@link #restOn}. True when a
+     * position changed that is no block of {@link ClientOnlyBlocks#placed}. A client that is not returned to the
+     * server's position keeps its prediction in the world until it applies the acknowledgement.
      */
-    private boolean serverAnswered(PredictionBatch answered, int transaction, int sequence) {
+    private boolean serverAnswered(PredictionBatch answered, int transaction, int sequence, boolean met) {
         if (player.isBedrockMovement() || !player.getSetbackTeleportUtil().resyncsClient()) return false;
         boolean refused = false;
         for (BlockPos pos : answered.blocks()) {
@@ -796,8 +806,10 @@ public class CompensatedWorld {
             int predicted = getBlockStateIdAt(pos);
             if (server == UNKNOWN_SERVER_STATE || server == predicted) continue;
             originalServerBlocks.remove(position);
+            boolean placed = !rests && !isAir(predicted) && standsAgainstServerBlock(pos);
+            if (placed && met) restOn(position);
             updateBlock(pos.getX(), pos.getY(), pos.getZ(), server);
-            clientOnly.hold(position, predicted, answered.wireSequence());
+            clientOnly.hold(position, predicted, answered.wireSequence(), placed);
             long newest = serverBlockView.sentId(position);
             if (newest != 0L) answeredWith.put(position, newest);
             Vec3 playerPosition = prediction.getPlayerPosition();
@@ -805,9 +817,29 @@ public class CompensatedWorld {
                 boolean snapsBack = !tracksTeleportSequence() || lastTeleportPredictionSequence < sequence;
                 clientSyncedBlock(pos, server, playerPosition, snapsBack);
             });
-            refused = true;
+            refused |= !placed;
         }
         return refused;
+    }
+
+    /**
+     * MultiPlayerGameMode#useItemOn places a block against the one it clicked. Whether a block the server holds shares
+     * a face with {@code pos}; one predicted for a use the server has not answered is none.
+     */
+    private boolean standsAgainstServerBlock(BlockPos pos) {
+        for (int face = 0; face < 6; face++) {
+            int x = pos.getX() + (face == 0 ? -1 : face == 1 ? 1 : 0);
+            int y = pos.getY() + (face == 2 ? -1 : face == 3 ? 1 : 0);
+            int z = pos.getZ() + (face == 4 ? -1 : face == 5 ? 1 : 0);
+            BlockPrediction pending = originalServerBlocks.get(BlockPos.asLong(x, y, z));
+            int state = pending == null ? getBlockStateIdAt(x, y, z) : stateIdOrAir(pending.getOriginalBlockId());
+            if (!isAir(state)) return true;
+        }
+        return false;
+    }
+
+    private static boolean isAir(int state) {
+        return DataTables.defaults().registry().facts(state).has(StateFacts.AIR);
     }
 
     /** Whether the update {@code id} for {@code position} was sent before the one {@link #serverAnswered} applied. */
@@ -859,7 +891,10 @@ public class CompensatedWorld {
     public void holdClientOnly(BlockPos pos, int state, int sequence) {
         if (player.isBedrockMovement()) return;
         clientOnly.hold(
-                pos.asLong(), ViaClientBlockShapeMappings.clientBlockStateId(player, stateIdOrAir(state)), sequence);
+                pos.asLong(),
+                ViaClientBlockShapeMappings.clientBlockStateId(player, stateIdOrAir(state)),
+                sequence,
+                false);
     }
 
     /** Whether the client holds a block state the server does not have. */
@@ -867,9 +902,48 @@ public class CompensatedWorld {
         return !clientOnly.isEmpty();
     }
 
-    /** Whether the client holds a block state at {@code pos} that the server does not have. */
-    public boolean holdsClientOnly(BlockPos pos) {
-        return clientOnly.holds(pos.asLong());
+    /** Whether the client holds a block at {@code pos} where the server holds none. */
+    public boolean holdsBlockServerLacks(BlockPos pos) {
+        return clientOnly.holds(pos.asLong()) && isAir(getBlockStateIdAt(pos));
+    }
+
+    /**
+     * The blocks of {@link ClientOnlyBlocks#placed} the movement from {@code from} to {@code to} meets: the client
+     * stands on such a block until it applies the acknowledgement. After {@link #restOn}, that block alone.
+     */
+    public long[] placedBlocksMeeting(Vec3 from, Vec3 to) {
+        LongSet placed = clientOnly.placed();
+        if (placed.isEmpty() || rests && !placed.contains(restsOn)) return NO_POSITIONS;
+        SimpleCollisionBox movement = new SimpleCollisionBox(from, to);
+        movement.expandMax(0.33, 1.83, 0.33);
+        movement.expandMin(-0.33, -0.03, -0.33);
+        if (rests) {
+            return movement.isIntersected(new SimpleCollisionBox(BlockPos.of(restsOn)))
+                    ? new long[] {restsOn}
+                    : NO_POSITIONS;
+        }
+        LongArrayList met = new LongArrayList();
+        for (LongIterator held = placed.iterator(); held.hasNext(); ) {
+            long position = held.nextLong();
+            if (movement.isIntersected(new SimpleCollisionBox(BlockPos.of(position)))) met.add(position);
+        }
+        return met.toLongArray();
+    }
+
+    /** A movement met the block of {@link ClientOnlyBlocks#placed} at {@code position}. */
+    public void restOn(long position) {
+        rests = true;
+        restsOn = position;
+    }
+
+    /** Whether the client holds the block of {@link #restOn}. */
+    public boolean holdsRestBlock() {
+        return rests && clientOnly.placed().contains(restsOn);
+    }
+
+    /** A movement ended on the ground of the states the server holds. */
+    public void standsOnServerGround() {
+        rests = false;
     }
 
     /**
@@ -882,16 +956,36 @@ public class CompensatedWorld {
         if (clientOnly.isEmpty()) return;
         viewWrite = true;
         try {
-            clientOnly.exchange((position, state) -> {
-                BlockPos pos = BlockPos.of(position);
-                if (!clientHoldsBlockAt(pos.getY()) || getChunk(pos.getX() >> 4, pos.getZ() >> 4) == null) return state;
-                int shown = getBlockStateIdAt(pos);
-                applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), state, pos);
-                return shown;
-            });
+            clientOnly.exchange(this::exchangeClientOnly);
         } finally {
             viewWrite = false;
         }
+    }
+
+    /** {@link #setClientOnlyView} for the state at {@code position} alone. */
+    public void setRestView(long position, boolean view) {
+        if (restViewOn == view) return;
+        restViewOn = view;
+        if (view) restView = position;
+        viewWrite = true;
+        try {
+            clientOnly.exchange(restView, this::exchangeClientOnly);
+        } finally {
+            viewWrite = false;
+        }
+    }
+
+    /** {@link #setRestView(long, boolean)} for the block the client rests on. */
+    public void setRestView(boolean view) {
+        setRestView(restsOn, view && rests);
+    }
+
+    private int exchangeClientOnly(long position, int state) {
+        BlockPos pos = BlockPos.of(position);
+        if (!clientHoldsBlockAt(pos.getY()) || getChunk(pos.getX() >> 4, pos.getZ() >> 4) == null) return state;
+        int shown = getBlockStateIdAt(pos);
+        applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), state, pos);
+        return shown;
     }
 
     /**
@@ -943,7 +1037,7 @@ public class CompensatedWorld {
             if (predicted == server) continue;
             applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), server, pos);
             geysers.updateBlock(pos, predicted, server);
-            clientOnly.hold(pos.asLong(), predicted, withheld.wireSequence());
+            clientOnly.hold(pos.asLong(), predicted, withheld.wireSequence(), false);
             changed = true;
         }
         if (met && changed) {
@@ -2956,6 +3050,7 @@ public class CompensatedWorld {
         clientBlockEntities.clear();
         bedrockClientWrites.clear();
         clientOnly.clear();
+        rests = false;
         if (cleared != null) {
             for (long position : cleared)
                 listener.columnUnloaded(chunkXFromPosition(position), chunkZFromPosition(position));

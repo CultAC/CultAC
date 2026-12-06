@@ -1228,6 +1228,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 // The movement's end state is resolved in the world it was predicted in.
                 this.player.compensatedWorld.setInFlightView(result.isInFlightWorld());
                 this.player.compensatedWorld.setClientOnlyView(result.isClientOnlyWorld());
+                this.player.compensatedWorld.setRestView(result.isClientRestWorld());
                 this.player.compensatedWorld.setServerStateView(result.isServerStateWorld());
                 try {
                     commit = MovementEngines.requireForProfile(movementProfile)
@@ -1235,6 +1236,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 } finally {
                     this.player.compensatedWorld.setInFlightView(false);
                     this.player.compensatedWorld.setClientOnlyView(false);
+                    this.player.compensatedWorld.setRestView(false);
                     this.player.compensatedWorld.setServerStateView(false);
                 }
             }
@@ -1591,6 +1593,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         : null;
                 if (withheld != null) {
                     withheld.setClientOnlyWorld(travelled.isClientOnlyWorld());
+                    withheld.setClientRestWorld(travelled.isClientRestWorld());
                     withheld.setServerStateWorld(travelled.isServerStateWorld());
                     this.handlePossibleRealities(withheld);
                     committed = withheld;
@@ -1849,6 +1852,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * movement only the second world accepts rests on a state the server does not have; GhostBlockMitigator resyncs
      * the client, so it reaches neither the server nor the safe position. It is tried only where that resync is sent.
      *
+     * <p>Before it, the movement is predicted with each block of {@link CompensatedWorld#placedBlocksMeeting} alone:
+     * the server received that placement and a vanilla client stands on the block until it applies the
+     * acknowledgement. A movement such a world accepts is the client's; it is no safe position.
+     *
      * <p>A movement that flags beside a placement the client has not ended is predicted with the server's states at
      * the positions predicted for it: the client holds those wherever its own prediction changed nothing.
      * GhostBlockMitigator resyncs that movement as well.
@@ -1891,12 +1898,16 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         boolean pending = world.hasPendingBlockPredictions()
                 && player.getGhostBlockMitigator().meetsPendingPlacement(start, end);
         boolean preferred = this.preferInFlight;
-        for (boolean clientOnly : new boolean[] {true, false}) {
-            if (clientOnly ? !world.holdsClientOnly() : !pending) continue;
+        long[] placed = world.placedBlocksMeeting(start, end);
+        for (int view = 0; view < placed.length + 2; view++) {
+            boolean rest = view < placed.length;
+            boolean clientOnly = view == placed.length;
+            if (!rest && (clientOnly ? !world.holdsClientOnly() : !pending)) continue;
             // Both memos hold colliders gathered in the other world.
             stepCollisionMemo.open(memoise);
             collisionProbe.openGatherMemo(memoise);
-            if (clientOnly) world.setClientOnlyView(true);
+            if (rest) world.setRestView(placed[view], true);
+            else if (clientOnly) world.setClientOnlyView(true);
             else world.setServerStateView(true);
             try {
                 PredictionResult other = predictInFlightColumns(
@@ -1914,12 +1925,16 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         movementProfile,
                         memoise);
                 if (other.getFlags().isEmpty()) {
-                    if (clientOnly) other.setClientOnlyWorld(true);
+                    if (rest) {
+                        world.restOn(placed[view]);
+                        other.setClientRestWorld(true);
+                    } else if (clientOnly) other.setClientOnlyWorld(true);
                     else other.setServerStateWorld(true);
                     return other;
                 }
                 this.preferInFlight = preferred;
             } finally {
+                world.setRestView(false);
                 world.setClientOnlyView(false);
                 world.setServerStateView(false);
                 stepCollisionMemo.open(memoise);
