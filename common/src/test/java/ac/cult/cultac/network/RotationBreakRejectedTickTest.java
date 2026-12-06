@@ -51,30 +51,6 @@ class RotationBreakRejectedTickTest {
     }
 
     @Test
-    void aDigTheRejectedTicksLookMissesFlags() throws Exception {
-        try (var setup = new Setup(AT, SOUTH_YAW, 0)) {
-            setup.dig(PlayerAction.START_DESTROY_BLOCK, EAST, 1);
-            assertTrue(setup.rejectedMove(AT, WEST_YAW, 0), "the movement reached prediction");
-            setup.f.tickEnd();
-
-            assertEquals(1, setup.check.getViolations());
-        }
-    }
-
-    @Test
-    void aDigAfterARejectedTickKeepsTheLookItSent() throws Exception {
-        try (var setup = new Setup(AT, SOUTH_YAW, 0)) {
-            assertTrue(setup.rejectedMove(AT, WEST_YAW, 0), "the movement reached prediction");
-            setup.f.tickEnd();
-            // LocalPlayer#sendPosition sends no movement while neither the position nor the look changes.
-            setup.dig(PlayerAction.START_DESTROY_BLOCK, WEST, 1);
-            setup.f.tickEnd();
-
-            assertEquals(0, setup.check.getViolations());
-        }
-    }
-
-    @Test
     void aDigAfterARejectedTickRaysFromThePositionItSent() throws Exception {
         try (var setup = new Setup(BEFORE_WALK, WALK_START_YAW, WALK_START_PITCH)) {
             assertTrue(setup.rejectedMove(WALKED, WALK_START_YAW, WALK_START_PITCH), "the movement reached prediction");

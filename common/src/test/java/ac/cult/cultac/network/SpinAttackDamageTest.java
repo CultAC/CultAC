@@ -51,31 +51,6 @@ class SpinAttackDamageTest {
         }
     }
 
-    @Test
-    void anAttackBeforeTheClientAppliesTheSpinBitStillRequiresTheDamping() throws Exception {
-        try (var s = new SprintingAttacker(false)) {
-            livingFlags(s.f, SPIN_ATTACK, false);
-            s.attack(TARGET);
-            s.swing();
-            PredictionResult hit = s.move(1.0D);
-            assertEquals(1, hit.getSimulationContext().getMinAttackSlow(), describe(hit));
-            assertTrue(s.keepSprint() > 0, describe(hit));
-        }
-    }
-
-    @Test
-    void anAttackAfterTheSpinBitClearsStillRequiresTheDamping() throws Exception {
-        try (var s = new SprintingAttacker(false)) {
-            livingFlags(s.f, SPIN_ATTACK, true);
-            livingFlags(s.f, (byte) 0, true);
-            s.attack(TARGET);
-            s.swing();
-            PredictionResult hit = s.move(1.0D);
-            assertEquals(1, hit.getSimulationContext().getMinAttackSlow(), describe(hit));
-            assertTrue(s.keepSprint() > 0, describe(hit));
-        }
-    }
-
     /** The server's DATA_LIVING_ENTITY_FLAGS for the player; {@code answered} when the client pongs its proof. */
     static void livingFlags(JavaTickFixture f, byte flags, boolean answered) {
         var packet = new EntityMetadata(

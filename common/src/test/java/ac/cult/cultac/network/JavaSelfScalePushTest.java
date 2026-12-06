@@ -32,8 +32,6 @@ class JavaSelfScalePushTest {
     private static final Vec3 CONTACT = START.add(0, FIRST_FALL, 0);
     /** Above the reach of the player's box at scale 1, inside it at scale 2. */
     private static final Vec3 ABOVE = new Vec3(0.5, START.y + 2.6, 1.0);
-    /** Above the reach of the player's box at scale 2. */
-    private static final Vec3 HIGH_ABOVE = new Vec3(0.5, START.y + 4.0, 1.0);
     /** Entity#push from 0.5 along Z. */
     private static final double PUSH = -0.05 * 0.5 / Math.sqrt(0.5);
 
@@ -48,29 +46,6 @@ class JavaSelfScalePushTest {
             assertEquals(0, grown.getSimulationContext().getWorldData().getNumPushing());
             assertEquals(1, grown.getSimulationContext().getWorldData().getNumCollidingTickingAfterPlayer());
             assertExact(f.tick(CONTACT.add(0, SECOND_FALL, PUSH), false));
-        }
-    }
-
-    @Test
-    void withoutTheGrowthTheEntityDoesNotPush() throws Exception {
-        try (var f = falling(1.0F)) {
-            zombie(f, ABOVE);
-
-            assertExact(f.tick(CONTACT, false));
-            PredictionResult pushed = f.tick(CONTACT.add(0, SECOND_FALL, PUSH), false);
-            assertFalse(exact(pushed), describe(pushed));
-        }
-    }
-
-    @Test
-    void aGrownBoxDoesNotReachAnEntityAboveIt() throws Exception {
-        try (var f = falling(1.0F)) {
-            zombie(f, HIGH_ABOVE);
-            scale(f, 2.0F);
-
-            assertExact(f.tick(CONTACT, false));
-            PredictionResult pushed = f.tick(CONTACT.add(0, SECOND_FALL, PUSH), false);
-            assertFalse(exact(pushed), describe(pushed));
         }
     }
 

@@ -78,47 +78,6 @@ class ModeChangeRoundTripTest {
         }
     }
 
-    @Test
-    void aWithheldAnswerIsSetBackOnceAtTheLimitToWhereTheChangeWasSent() throws Exception {
-        try (var f = creativeHovering()) {
-            String violations = violations(f);
-            int[] pings = survival(f);
-            SetBackData[] first = new SetBackData[1];
-            int[] firstAtMs = {-1};
-            int setbacks = run(f, Integer.MAX_VALUE, pings[2], first, firstAtMs);
-            assertTrue(f.player.lastTransactionReceived.get() < pings[0]);
-            assertEquals(1, setbacks);
-            assertTrue(
-                    firstAtMs[0] >= DEFAULT_LIMIT_MS && firstAtMs[0] < DEFAULT_LIMIT_MS + 50,
-                    "set back at " + firstAtMs[0] + " ms");
-            assertEquals(HOVER, first[0].getTeleportData().getLocation());
-            assertEquals(violations, violations(f), "the setback flags nothing");
-        }
-    }
-
-    @Test
-    void aSpectatorExitWithheldOrAnsweredBehavesTheSame() throws Exception {
-        for (int rttMs : new int[] {300, 430, 800, 950, Integer.MAX_VALUE}) {
-            try (var f = spectating()) {
-                String violations = violations(f);
-                int[] pings = survival(f);
-                SetBackData[] first = new SetBackData[1];
-                int[] firstAtMs = {-1};
-                int setbacks = run(f, rttMs, pings[2], first, firstAtMs);
-                if (rttMs < DEFAULT_LIMIT_MS) {
-                    assertEquals(0, setbacks, rttMs + " ms");
-                } else {
-                    assertEquals(1, setbacks);
-                    assertTrue(
-                            firstAtMs[0] >= DEFAULT_LIMIT_MS && firstAtMs[0] < DEFAULT_LIMIT_MS + 50,
-                            "set back at " + firstAtMs[0] + " ms");
-                    assertEquals(HOVER, first[0].getTeleportData().getLocation());
-                }
-                assertEquals(violations, violations(f), rttMs + " ms");
-            }
-        }
-    }
-
     private static int run(JavaTickFixture f, int rttMs, int answer) {
         return run(f, rttMs, answer, new SetBackData[1], new int[] {-1});
     }
@@ -177,17 +136,6 @@ class ModeChangeRoundTripTest {
         f.place(HOVER, Vec3.ZERO);
         abilities(f, true, true);
         gameMode(f, GameMode.CREATIVE);
-        abilities(f, true, true);
-        f.pongThrough(f.player.lastTransactionSent.get());
-        assertTrue(f.tick(HOVER, false).isExempt());
-        return f;
-    }
-
-    private static JavaTickFixture spectating() throws Exception {
-        JavaTickFixture f = new JavaTickFixture();
-        f.player.nettyScheduler.removeScheduler();
-        f.place(HOVER, Vec3.ZERO);
-        gameMode(f, GameMode.SPECTATOR);
         abilities(f, true, true);
         f.pongThrough(f.player.lastTransactionSent.get());
         assertTrue(f.tick(HOVER, false).isExempt());

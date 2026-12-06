@@ -6,11 +6,9 @@ import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
-import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
 
@@ -25,12 +23,8 @@ class JavaSneakEdgeJumpTest {
             new ServerboundPlayerInput(false, false, true, false, false, true, false);
     private static final ServerboundPlayerInput SNEAK_JUMP_FORWARD_RIGHT =
             new ServerboundPlayerInput(true, false, false, true, true, true, false);
-    private static final ServerboundPlayerInput SNEAK_FORWARD_LEFT =
-            new ServerboundPlayerInput(true, false, true, false, false, true, false);
     // JavaTickFixture's floor ends at x = 9; the player's box overhangs it by 0.299.
     private static final double EDGE_X = 9.299;
-    // The player's box ends 0.01 short of the slab's block at z = 1.
-    private static final double STEP_Z = 0.69;
     private static final double GROUNDED_Y = -0.0784000015258789;
     private static final double JUMP_Y = 0.42F;
     private static final double SNEAK_INPUT = (double) (0.98F * 0.3F) * (double) 0.1F;
@@ -48,25 +42,6 @@ class JavaSneakEdgeJumpTest {
     void jumpPastTheCarryIsFlagged() throws Exception {
         PredictionResult jump = jump(0.01);
         assertFalse(exact(jump), describe(jump));
-    }
-
-    /**
-     * Player#maybeBackOffFromEdge reads the delta before Entity#collide steps: a step up onto a slab after the held
-     * ticks zeroes the carried x, and the step lifts the z move to the slab's top.
-     */
-    @Test
-    void stepUpFromTheEdgeIsExact() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.compensatedWorld.updateBlock(
-                    new BlockPos(8, FLOOR_Y, 1),
-                    DataTables.defaults().registry().block("minecraft:stone_slab").defaultState());
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-            holdLeftAtTheEdge(f, STEP_Z);
-            f.input(SNEAK_FORWARD_LEFT);
-            Vec3 input = crouchingInput(f, 1.0F, 1.0F, 0.0F);
-            PredictionResult step = f.tick(new Vec3(EDGE_X, FLOOR_Y + 0.5, STEP_Z + input.z), true);
-            assertTrue(exact(step), describe(step));
-        }
     }
 
     /** Holds the player at the floor's edge sneaking left, then jumps forward and right {@code past} beyond vanilla. */

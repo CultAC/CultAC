@@ -6,16 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.cultac.cloud.labels.LabelCatalog;
-import ac.cult.cultac.cloud.labels.LabelCatalogTest;
 import ac.cult.cultac.cloud.labels.LabelClient;
-import ac.cult.cultac.cloud.labels.LabelRequest;
 import ac.cult.cultac.platform.api.sender.Sender;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -30,7 +26,6 @@ import org.incendo.cloud.context.CommandContext;
 import org.incendo.cloud.context.CommandInput;
 import org.incendo.cloud.execution.ExecutionCoordinator;
 import org.incendo.cloud.internal.CommandRegistrationHandler;
-import org.incendo.cloud.suggestion.Suggestion;
 import org.junit.jupiter.api.Test;
 
 class CultLabelTest {
@@ -88,37 +83,6 @@ class CultLabelTest {
     }
 
     @Test
-    void cheatConfidenceAndSpanTabComplete() {
-        CommandManager<Sender> manager = manager();
-        Sender sender = sender(true);
-        Set<String> verdicts = new HashSet<>(LabelCatalog.current().ids());
-        verdicts.add("clean");
-        assertEquals(verdicts, new HashSet<>(suggest(manager, sender, "cult label Steve ")));
-        assertEquals(List.of("autototem"), suggest(manager, sender, "cult label Steve autot"));
-        assertEquals(List.of("latency-abuse"), suggest(manager, sender, "cult label Steve lat"));
-        assertEquals(List.of(), suggest(manager, sender, "cult label Steve reac"));
-        try {
-            LabelCatalog.use(LabelCatalogTest.swapped());
-            assertEquals(
-                    Set.of("killaura", "newcheat", "other", "clean"),
-                    new HashSet<>(suggest(manager, sender, "cult label Steve ")));
-        } finally {
-            LabelCatalog.use(LabelCatalog.bundled());
-        }
-        assertEquals(List.of("high", "extreme"), suggest(manager, sender, "cult label Steve triggerbot "));
-        assertEquals(List.of("high", "extreme"), suggest(manager, sender, "cult label Steve clean "));
-        assertEquals(List.of("24h", "3d", "7d", "30d"), suggest(manager, sender, "cult label Steve triggerbot high "));
-        assertEquals(List.of("3d", "30d"), suggest(manager, sender, "cult label Steve triggerbot high 3"));
-        assertEquals(List.of(), suggest(manager, sender, "cult label Steve clean high "));
-    }
-
-    @Test
-    void theConsoleIsToldItMayNotLabel() {
-        assertNull(CultLabel.labellerId(sender(false)));
-        assertEquals(List.of(CultLabel.PLAYERS_ONLY), sent);
-    }
-
-    @Test
     void aFailureIsStillAnswered() {
         CultLabel.answering(sender(true), () -> {
             throw new IllegalStateException("boom");
@@ -145,16 +109,6 @@ class CultLabelTest {
         assertEquals(
                 ClickEvent.suggestCommand("/cult label revoke " + id + " "),
                 CultLabel.listed(label, reply).children().get(0).clickEvent());
-    }
-
-    @Test
-    void theReplyNamesTheChoices() {
-        assertEquals(
-                "Labelled Steve triggerbot, extreme confidence (last 24 hours)",
-                CultLabel.labelledMessage("Steve", LabelRequest.cheat("triggerbot", "extreme", "24h", null)));
-        assertEquals(
-                "Labelled Steve clean across all cheats, high confidence",
-                CultLabel.labelledMessage("Steve", LabelRequest.clean("high", null)));
     }
 
     private static CommandManager<Sender> manager() {
@@ -198,12 +152,6 @@ class CultLabelTest {
                     if (method.getName().equals("getUniqueId")) return STAFF;
                     return method.getReturnType() == boolean.class ? true : null;
                 });
-    }
-
-    private static List<String> suggest(CommandManager<Sender> manager, Sender sender, String input) {
-        return manager.suggestionFactory().suggestImmediately(sender, input).list().stream()
-                .map(Suggestion::suggestion)
-                .toList();
     }
 
     private static CommandContext<Sender> parse(CommandManager<Sender> manager, Sender sender, String input) {

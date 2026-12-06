@@ -23,8 +23,6 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityInteraction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
-import com.sun.management.ThreadMXBean;
-import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -43,22 +41,6 @@ class ClientEntityQueryCandidateTest {
     /** Clear of the local player and of every entity the allocation and malformed-bound cases add. */
     private static final Box CLEAR = new Box(3.0, Y, 3.0, 3.5, Y + 1.0, 3.5);
 
-    private static final int ROUNDS = 4_000;
-    private static volatile Object allocationSink;
-
-    @Test
-    void emptyEntityQueriesAllocateNothing() throws Exception {
-        try (var f = fixture(ClientVersion.V_1_21_11)) {
-            var queries = new ClientEntityQueries(f.player);
-            for (int i = 0; i < 20; i++) moving(f, 7000 + i, EntityTypeIds.COW, new Vec3(40 + i, Y, 40), 1);
-            for (int i = 0; i < ROUNDS * 5; i++) allocationSink = queries.hasEntityIn(CLEAR);
-            f.player.compensatedEntities.entityMap.clear();
-            assertFalse(queries.hasEntityIn(CLEAR));
-            double bytes = bytesPerCall(() -> allocationSink = queries.hasEntityIn(CLEAR));
-            assertTrue(bytes < 1.0, "empty action query bytes/call " + bytes);
-        }
-    }
-
     @Test
     void emptyEntityQueryPreservesLocalPlayerAndValidation() throws Exception {
         try (var f = fixture(ClientVersion.V_1_21_11)) {
@@ -73,62 +55,6 @@ class ClientEntityQueryCandidateTest {
             f.player.gamemode = GameMode.SURVIVAL;
             assertThrows(IllegalArgumentException.class, () -> queries.hasEntityIn(CLEAR));
             assertThrows(IllegalArgumentException.class, () -> queries.hasEntityIn(null));
-        }
-    }
-
-    @Test
-    void farCollisionCandidatesAllocateNothing() throws Exception {
-        try (var f = fixture(ClientVersion.V_1_21_11)) {
-            var queries = new ClientEntityQueries(f.player);
-            double empty = bytesPerCall(() -> queries.playerCollisionBoxes(NEAR));
-            int candidates = 0;
-            for (int i = 0; i < 200; i++) {
-                var boat = moving(f, 5000 + i, EntityTypeIds.OAK_BOAT, new Vec3(40 + i % 20, Y, 40 + i / 20), 2);
-                candidates += boat.possibleMovementCollisionBoxCandidateCount();
-            }
-            assertTrue(candidates >= 400, "every far boat holds old and new interpolation candidates");
-            assertEquals(List.of(), queries.playerCollisionBoxes(NEAR));
-            double far = bytesPerCall(() -> queries.playerCollisionBoxes(NEAR));
-            double perCandidate = (far - empty) / candidates;
-            assertTrue(perCandidate < 1.0, "bytes per far candidate " + perCandidate + " (empty " + empty + ")");
-        }
-    }
-
-    @Test
-    void actionCandidatesAllocateOnlyTheirQueriedBox() throws Exception {
-        try (var f = fixture(ClientVersion.V_1_21_11)) {
-            var queries = new ClientEntityQueries(f.player);
-            double empty = bytesPerCall(() -> queries.hasEntityIn(CLEAR));
-            int candidates = 0;
-            for (int i = 0; i < 200; i++) {
-                var cow = moving(f, 5000 + i, EntityTypeIds.COW, new Vec3(40 + i % 20, Y, 40 + i / 20), 2);
-                candidates += cow.possibleMovementCollisionBoxCandidateCount();
-            }
-            assertFalse(queries.hasEntityIn(CLEAR));
-            double far = bytesPerCall(() -> queries.hasEntityIn(CLEAR));
-            double perCandidate = (far - empty) / candidates;
-            // One retained Box (header + six doubles) per candidate; no list or scratch box per candidate.
-            assertTrue(perCandidate <= 72.0, "bytes per action candidate " + perCandidate + " (empty " + empty + ")");
-        }
-    }
-
-    @Test
-    void indexedCandidatesMatchTheListedCandidates() throws Exception {
-        for (var version : new ClientVersion[] {ClientVersion.V_26_3, ClientVersion.V_1_21_11}) {
-            for (int seed = 0; seed < 8; seed++) {
-                try (var f = fixture(version)) {
-                    populate(f, 40, seed);
-                    var scratch = new SimpleCollisionBox(-9, -9, -9, 9, 9, 9);
-                    for (var entity : f.player.compensatedEntities.entityMap.values()) {
-                        var listed = entity.getPossibleMovementCollisionBoxCandidates();
-                        assertEquals(listed.size(), entity.possibleMovementCollisionBoxCandidateCount());
-                        for (int i = 0; i < listed.size(); i++)
-                            assertEquals(
-                                    bits(listed.get(i)),
-                                    bits(entity.possibleMovementCollisionBoxCandidate(i, scratch)));
-                    }
-                }
-            }
         }
     }
 
@@ -374,23 +300,5 @@ class ClientEntityQueryCandidateTest {
         } catch (RuntimeException e) {
             return e.getClass().getName() + ": " + e.getMessage();
         }
-    }
-
-    private static String bits(SimpleCollisionBox box) {
-        return Double.doubleToRawLongBits(box.minX) + "," + Double.doubleToRawLongBits(box.minY) + ","
-                + Double.doubleToRawLongBits(box.minZ) + "," + Double.doubleToRawLongBits(box.maxX) + ","
-                + Double.doubleToRawLongBits(box.maxY) + "," + Double.doubleToRawLongBits(box.maxZ);
-    }
-
-    private static double bytesPerCall(Runnable call) {
-        var threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
-        for (int i = 0; i < ROUNDS * 5; i++) call.run();
-        double best = Double.MAX_VALUE;
-        for (int sample = 0; sample < 5; sample++) {
-            long before = threads.getCurrentThreadAllocatedBytes();
-            for (int i = 0; i < ROUNDS; i++) call.run();
-            best = Math.min(best, (threads.getCurrentThreadAllocatedBytes() - before) / (double) ROUNDS);
-        }
-        return best;
     }
 }

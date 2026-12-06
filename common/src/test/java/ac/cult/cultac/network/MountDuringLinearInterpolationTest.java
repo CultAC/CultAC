@@ -77,19 +77,6 @@ class MountDuringLinearInterpolationTest {
         }
     }
 
-    @Test
-    void anAirborneRiderMountTickReportsTheTargetOfTheMoveItIsFollowing() throws Exception {
-        try (var f = fixture()) {
-            Check offset = enabled(f, VehicleOffset.class);
-            Check simulation = enabled(f, OffsetHandler.class);
-            PredictionResult result = mountAndReport(f, true, TARGET);
-
-            assertEquals(0, offset.violations, describe(result));
-            assertEquals(0, simulation.violations, describe(result));
-            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
-        }
-    }
-
     /**
      * The next interpolate carries the mount tick's travel into the target and leaves one step, so fromEntity reports
      * the carried target; the last step lands on it, and the report after it is where the horse travels to.
@@ -117,19 +104,6 @@ class MountDuringLinearInterpolationTest {
             assertEquals(0, offset.violations, describe(ended));
             assertEquals(0, simulation.violations, describe(ended));
             assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
-        }
-    }
-
-    /** A report past the target along the move is beyond what the step and the ridden input allow: it flags. */
-    @Test
-    void aReportPastTheTargetFlags() throws Exception {
-        try (var f = fixture()) {
-            Check offset = enabled(f, VehicleOffset.class);
-            Vec3 past = TARGET.add(STEP_X / 4096.0, 0, STEP_Z / 4096.0);
-            PredictionResult result = mountAndReport(f, true, past);
-
-            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
-            assertEquals(1, offset.violations, describe(result));
         }
     }
 

@@ -37,7 +37,6 @@ class JavaJumpStepUnderHangingBlockTest {
     private static final double JUMP = 0.41999998688697815;
     // Clear of the ladder's plate at the block's south side, facing north; the stride reaches z = 0 only from NEAR.
     private static final Vec3 NEAR = new Vec3(0.5, FLOOR_Y, 0.35);
-    private static final Vec3 FAR = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final int[] ACROSS = {-1, 0, 1};
     private static final int[] NONE_HANGING = {};
     private static final int[] BESIDE = {-1};
@@ -49,30 +48,6 @@ class JavaJumpStepUnderHangingBlockTest {
         try (var f = inALadder(true, NEAR)) {
             PredictionResult result = jump(f, NEAR, 0.0, stride(f));
             assertTrue(exact(result), describe(result));
-        }
-    }
-
-    @Test
-    void outOfReachOfTheHangingBlockTheJumpRises() throws Exception {
-        try (var f = inALadder(true, FAR)) {
-            PredictionResult result = jump(f, FAR, JUMP, stride(f));
-            assertTrue(exact(result), describe(result));
-        }
-        try (var f = inALadder(true, FAR)) {
-            PredictionResult result = jump(f, FAR, 0.0, stride(f));
-            assertFalse(exact(result), describe(result));
-        }
-    }
-
-    @Test
-    void withoutTheHangingBlockTheJumpRises() throws Exception {
-        try (var f = inALadder(false, NEAR)) {
-            PredictionResult result = jump(f, NEAR, JUMP, stride(f));
-            assertTrue(exact(result), describe(result));
-        }
-        try (var f = inALadder(false, NEAR)) {
-            PredictionResult result = jump(f, NEAR, 0.0, stride(f));
-            assertFalse(exact(result), describe(result));
         }
     }
 

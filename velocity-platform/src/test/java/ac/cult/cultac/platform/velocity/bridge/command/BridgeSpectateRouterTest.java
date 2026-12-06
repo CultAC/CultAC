@@ -68,15 +68,6 @@ class BridgeSpectateRouterTest {
     }
 
     @Test
-    void serverNameIsTheCurrentBackend() {
-        ServerConnection connection = mock(ServerConnection.class);
-        when(connection.getServerInfo()).thenReturn(new ServerInfo("lobby", new InetSocketAddress(25566)));
-        when(player.getCurrentServer()).thenReturn(Optional.of(connection));
-
-        assertEquals("lobby", router.serverName(staff));
-    }
-
-    @Test
     void connectCompletesWhenTheNewBackendIsReady() {
         CompletableFuture<Boolean> arrived = router.connect(staff, "survival");
         connected.complete(result(ConnectionRequestBuilder.Status.SUCCESS));

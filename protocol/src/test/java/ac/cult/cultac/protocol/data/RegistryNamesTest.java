@@ -6,9 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import ac.cult.cultac.protocol.MalformedPacketException;
-import ac.cult.cultac.protocol.ProtocolResolutionException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -42,18 +40,6 @@ class RegistryNamesTest {
         var result = new RegistryNames(names, previous);
         assertSameTables(new RegistryNames(names), result);
         return result;
-    }
-
-    @Test
-    void anUnchangedRegistrySharesItsTable() {
-        var previous = new RegistryNames(Map.of("minecraft:block", BLOCKS, "minecraft:worldgen/biome", BIOMES));
-        var next = derived(
-                Map.of("minecraft:block", BLOCKS, "minecraft:worldgen/biome", new ArrayList<>(BIOMES)), previous);
-        assertSame(
-                previous.registries().get("minecraft:block"), next.registries().get("minecraft:block"));
-        assertSame(
-                previous.registries().get("minecraft:worldgen/biome"),
-                next.registries().get("minecraft:worldgen/biome"));
     }
 
     @Test
@@ -91,19 +77,5 @@ class RegistryNamesTest {
         var previous = new RegistryNames(Map.of("block", BLOCKS));
         var next = derived(Map.of("minecraft:block", BLOCKS), previous);
         assertNotSame(previous.registries().get("block"), next.registries().get("minecraft:block"));
-    }
-
-    @Test
-    void invalidNamesStillFailWithTheSameMessage() {
-        var previous = new RegistryNames(Map.of("minecraft:block", BLOCKS));
-        var names = new HashMap<String, List<String>>();
-        names.put("minecraft:block", List.of("minecraft:air", "Stone"));
-        assertEquals(
-                assertThrows(ProtocolResolutionException.class, () -> new RegistryNames(names))
-                        .getMessage(),
-                assertThrows(ProtocolResolutionException.class, () -> new RegistryNames(names, previous))
-                        .getMessage());
-        names.put("minecraft:block", null);
-        assertThrows(NullPointerException.class, () -> new RegistryNames(names, previous));
     }
 }

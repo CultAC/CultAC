@@ -167,6 +167,11 @@ public class SetbackTeleportUtil extends CultProcessor
         policy.executeForceResync(cause);
     }
 
+    /** Whether {@link #executeForceResync} leaves a setback pending: it sends one unless one already is. */
+    public boolean resyncsClient() {
+        return policy.resyncs();
+    }
+
     public void executeNonSimulatingSetback() {
         policy.executeNonSimulatingSetback();
     }

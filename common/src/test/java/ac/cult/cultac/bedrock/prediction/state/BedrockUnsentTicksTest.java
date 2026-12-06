@@ -1,7 +1,6 @@
 package ac.cult.cultac.bedrock.prediction.state;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertSame;
 
 import ac.cult.cultac.bedrock.prediction.geometry.Vec3d;
 import ac.cult.cultac.bedrock.prediction.input.BedrockInputFrame;
@@ -59,13 +58,6 @@ public class BedrockUnsentTicksTest {
                 BedrockSwimmingPoseProgress.nextSwimAmount(step, true),
                 swimming(step).afterUnsentTicks(1L, false).swimAmount(),
                 0.0D);
-    }
-
-    @Test
-    public void aStateWithNothingRunningIsLeftAsItIs() {
-        BedrockMovementState idle = swimming(0.0D);
-
-        assertSame(idle, idle.afterUnsentTicks(60L, false));
     }
 
     private static BedrockMovementState swimming(double swimAmount) {

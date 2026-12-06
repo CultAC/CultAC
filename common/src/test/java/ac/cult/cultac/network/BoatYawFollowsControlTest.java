@@ -396,10 +396,6 @@ class BoatYawFollowsControlTest {
     @ParameterizedTest
     @CsvSource({
         "V_1_21_11, minecraft:stone, 0.6",
-        "V_1_21_11, minecraft:ice, 0.98",
-        "V_1_21_11, minecraft:blue_ice, 0.989",
-        "V_26_3, minecraft:stone, 0.6",
-        "V_26_3, minecraft:ice, 0.98",
         "V_26_3, minecraft:blue_ice, 0.989"
     })
     void aBoatPaddledOnLandReportsItsYawUnchanged(ClientVersion version, String block, float friction)

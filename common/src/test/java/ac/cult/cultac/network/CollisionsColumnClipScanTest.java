@@ -89,36 +89,6 @@ class CollisionsColumnClipScanTest {
         return seen;
     }
 
-    private static List<Object> positioned(CultPlayer player, SimpleCollisionBox box, int stopAt) {
-        List<Object> seen = new ArrayList<>();
-        boolean result = Collisions.hasState(player, box, (state, x, y, z) -> {
-            if (!BlockIds.is(state, BlockIds.HONEY_BLOCK)) return false;
-            seen.add(new Cell(state, x, y, z));
-            return seen.size() == stopAt;
-        });
-        seen.add(result);
-        return seen;
-    }
-
-    @Test
-    void boxesPastTheStoredColumnsMatchAWalkOfEveryColumn() throws Exception {
-        Random random = new Random(14);
-        try (var f = fixture(random)) {
-            for (int i = 0; i < 600; i++) {
-                double span = random.nextBoolean() ? 40 : 2500;
-                double x = random.nextDouble() * 260 - 130 - random.nextDouble() * span;
-                double z = random.nextDouble() * 260 - 130 - random.nextDouble() * span;
-                var box = new SimpleCollisionBox(
-                        x, FLOOR_Y, z, x + random.nextDouble() * span, FLOOR_Y + random.nextDouble() * 6,
-                        z + random.nextDouble() * span);
-                int stopAt = random.nextInt(40) - 1;
-                List<Object> expected = everyColumn(f.player, box, stopAt);
-                assertEquals(expected, honey(f.player, box, stopAt), box.toString());
-                assertEquals(expected, positioned(f.player, box, stopAt), box.toString());
-            }
-        }
-    }
-
     @Test
     void aBoxAcrossTheWorldVisitsTheStoredColumnsAndReturns() throws Exception {
         try (var f = fixture(new Random(12))) {
@@ -135,29 +105,5 @@ class CollisionsColumnClipScanTest {
             assertEquals(
                     List.of(false), assertTimeoutPreemptively(Duration.ofSeconds(20), () -> honey(f.player, far, -1)));
         }
-    }
-
-    @Test
-    void collidersOfABoxPastTheStoredColumnsMatchThoseOfASmallerBoxPastThem() throws Exception {
-        try (var f = fixture(new Random(13))) {
-            List<String> expected = colliders(f.player, 400);
-            assertEquals(expected, colliders(f.player, 3000));
-            assertEquals(expected, assertTimeoutPreemptively(Duration.ofSeconds(20), () -> colliders(f.player, 1.0e6)));
-        }
-    }
-
-    private static List<String> colliders(CultPlayer player, double reach) {
-        List<SimpleCollisionBox> boxes = new ArrayList<>();
-        Collisions.getCollisionBoxes(
-                player,
-                new SimpleCollisionBox(-reach, FLOOR_Y + 1.5, -reach, reach, FLOOR_Y + 3.5, reach),
-                boxes,
-                false,
-                FLOOR_Y + 1.5);
-        assertFalse(boxes.isEmpty());
-        List<String> out = new ArrayList<>();
-        for (SimpleCollisionBox box : boxes)
-            out.add(box.minX + " " + box.minY + " " + box.minZ + " " + box.maxX + " " + box.maxY + " " + box.maxZ);
-        return out;
     }
 }

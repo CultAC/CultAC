@@ -71,8 +71,7 @@ public final class RootVehicleInterpolationCollision {
         return new Vec3(player.x, player.y, player.z);
     }
 
-    /** LivingEntity#isPushable of the local player at {@code position}. */
-    public static boolean localPlayerIsPushable(CultPlayer player, Vec3 position) {
+    private static boolean localPlayerIsPushable(CultPlayer player, Vec3 position) {
         return !player.compensatedEntities.getSelf().isDead
                 && player.gamemode != GameMode.SPECTATOR
                 && !Collisions.onClimbable(player, position.x, position.y, position.z);

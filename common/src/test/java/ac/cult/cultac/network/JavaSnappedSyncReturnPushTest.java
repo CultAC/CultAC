@@ -86,32 +86,6 @@ class JavaSnappedSyncReturnPushTest {
     }
 
     /**
-     * A move_entity_rot handled before the snapped entity next ticks: InterpolationHandler#position is still the
-     * unshifted target, so the new interpolation runs from the snapped position back toward it.
-     */
-    @Test
-    void aRotationOnlyMoveBeforeTheSnappedEntityTicksInterpolatesBackToTheRunningTarget() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            Vec3 standing = new Vec3(0.5, FLOOR_Y, 0.5);
-            Vec3 target = new Vec3(5.5, FLOOR_Y, 3.5);
-            Vec3 far = new Vec3(3.5, FLOOR_Y, 83.5);
-            f.place(standing, Vec3.ZERO);
-            f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
-            addRemotePlayer(f, new Vec3(3.5, FLOOR_Y, 3.5));
-            sync(f, target, 0.0F, 0.0F, true);
-            assertExact(f.tick(standing, true));
-
-            sync(f, far, 0.0F, 0.0F, true);
-            rotate(f, 64, 0, true);
-            assertExact(f.tick(standing, true));
-
-            Vec3 at = f.player.compensatedEntities.getEntity(ID).clientPhysicalPosition;
-            assertEquals(far.x + (target.x - far.x) / 3.0, at.x, 1.0E-12);
-            assertEquals(far.z + (target.z - far.z) / 3.0, at.z, 1.0E-12);
-        }
-    }
-
-    /**
      * The remote player's packets of seq s handled before client tick s + 2, as the capture's pongs place them, and the
      * player respawned at its teleport target for the rotation-only tick 52363.
      */

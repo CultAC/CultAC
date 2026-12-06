@@ -27,6 +27,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.SneakEdgeBackoff;
 import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -161,6 +162,16 @@ public class HorizontalAnalyzer implements EngineCheck {
                     sprintMultiplier,
                     player.compensatedEntities.getSelf().sneakingSpeed.value());
             MovementTrace trace = result.getValidMovements().getClosestTrace();
+            SneakEdgeBackoff.Shifted backedOff =
+                    trace == null ? null : trace.position().firstInLineage(SneakEdgeBackoff.Shifted.class);
+            if (backedOff != null) {
+                maxDirLength = Math.min(
+                        maxDirLength,
+                        getSneakingMaxInputAxis(
+                                backedOff.inputSpeed(),
+                                1.0D,
+                                player.compensatedEntities.getSelf().sneakingSpeed.value()));
+            }
             Vec3 clampRemoved = trace == null
                     ? null
                     : ClientHorizontalCollision.climbableClampRemoved(result.getSimulationContext(), trace);

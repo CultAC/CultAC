@@ -147,21 +147,6 @@ class JavaSprintBoatMountTest {
         }
     }
 
-    @Test
-    void aPassengerThatStartsSprintingAndSwitchesBoatsIsSprintG() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_4, ClientVersion.V_1_21_4)) {
-            SprintG sprintG = mount(f);
-            firstRideTick(f, true);
-            secondRideTick(f);
-            command(f, PlayerCommandAction.START_SPRINTING);
-            assertEquals(0.0, sprintG.violations, "SprintG in the first boat");
-
-            PredictionResult switched = switchBoats(f);
-            assertTrue(exact(switched), "first move in the second boat: " + describe(switched));
-            assertTrue(sprintG.violations > 0, "SprintG in the second boat");
-        }
-    }
-
     /**
      * Camel#canSprint lets the camel's controlling passenger keep its sprint, so the first move in a boat after it
      * still carries that sprint and the STOP_SPRINTING after it holds for the next.

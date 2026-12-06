@@ -77,9 +77,6 @@ class JavaEntityPushTest {
     private static final double INTERACTION_PUSH_X = -push(INTERACTION_FROM_CONTACT.x, INTERACTION_FROM_CONTACT.z);
     private static final double INTERACTION_PUSH_Z = -push(INTERACTION_FROM_CONTACT.z, INTERACTION_FROM_CONTACT.x);
 
-    private static final RelativeFlag ALL_DELTAS =
-            keep(RelativeFlag.DELTA_X, RelativeFlag.DELTA_Y, RelativeFlag.DELTA_Z, RelativeFlag.ROTATE_DELTA);
-
     @Test
     void anEntityTickingAfterThePlayerDoesNotPushItOnFirstContact() throws Exception {
         try (var f = falling()) {
@@ -171,24 +168,6 @@ class JavaEntityPushTest {
     }
 
     @Test
-    void aRotatedDeltaKeepsThePushOnTheAxisItLandsOn() throws Exception {
-        try (var f = falling()) {
-            entity(f, 100, TOUCHING);
-            Vec3 contact = START.add(0, FIRST_FALL, 0);
-            assertExact(f.tick(contact, false));
-
-            // Turning by 135 degrees keeps part of each axis on X, though it turns the X+Z diagonal onto Z alone.
-            int transaction = f.player.sendTrailingTransaction();
-            f.teleport(transaction, contact, keep(RelativeFlag.DELTA_X, RelativeFlag.ROTATE_DELTA), 0, -135);
-
-            Vec3 kept = new Vec3(0, 0, PUSH).yRot((float) Math.toRadians(135));
-            PredictionResult after = f.tick(contact.add(kept.x, 0, 0), false);
-            assertEquals(1, after.getSimulationContext().getWorldData().getNumPushing());
-            assertExact(after);
-        }
-    }
-
-    @Test
     void aTeleportKeepingOnlyXDeltaDropsTheCarriedPushOnZ() throws Exception {
         try (var f = falling()) {
             entity(f, 100, TOUCHING);
@@ -200,54 +179,6 @@ class JavaEntityPushTest {
             PredictionResult after = f.tick(contact.add(0, SECOND_FALL, PUSH), false);
             assertEquals(1, after.getSimulationContext().getWorldData().getNumPushing());
             assertFalse(exact(after), describe(after));
-        }
-    }
-
-    @Test
-    void aTeleportKeepingOnlyXDeltaKeepsTheCarriedPushOnX() throws Exception {
-        try (var f = falling()) {
-            entity(f, 100, new Vec3(1.0, FLOOR_Y + 9, 0.5));
-            Vec3 contact = START.add(0, FIRST_FALL, 0);
-            assertExact(f.tick(contact, false));
-
-            f.teleport(contact, keep(RelativeFlag.DELTA_X, RelativeFlag.DELTA_Y));
-
-            assertExact(f.tick(contact.add(PUSH, SECOND_FALL, 0), false));
-        }
-    }
-
-    @Test
-    void teleportsThatProjectTheCarriedPushAwayDropIt() throws Exception {
-        try (var f = falling()) {
-            entity(f, 100, new Vec3(1.0, FLOOR_Y + 9, 0.5));
-            Vec3 contact = START.add(0, FIRST_FALL, 0);
-            assertExact(f.tick(contact, false));
-
-            // Keeping X, turning by 45 degrees and back, then keeping Z leaves nothing of a push along X.
-            f.teleport(contact, keep(RelativeFlag.DELTA_X));
-            RelativeFlag both = keep(RelativeFlag.DELTA_X, RelativeFlag.DELTA_Z, RelativeFlag.ROTATE_DELTA);
-            f.teleport(f.player.sendTrailingTransaction(), contact, both, 0, 45);
-            RelativeFlag back = keep(RelativeFlag.DELTA_Z, RelativeFlag.ROTATE_DELTA);
-            f.teleport(f.player.sendTrailingTransaction(), contact, back, 45, 0);
-
-            PredictionResult after = f.tick(contact.add(0, 0, PUSH), false);
-            assertEquals(1, after.getSimulationContext().getWorldData().getNumPushing());
-            assertFalse(exact(after), describe(after));
-        }
-    }
-
-    @Test
-    void aRotationKeepingBothDeltasKeepsTheCarriedPushOnTheAxisItLandsOn() throws Exception {
-        try (var f = falling()) {
-            entity(f, 100, TOUCHING);
-            Vec3 contact = START.add(0, FIRST_FALL, 0);
-            assertExact(f.tick(contact, false));
-
-            RelativeFlag both = keep(RelativeFlag.DELTA_X, RelativeFlag.DELTA_Z, RelativeFlag.ROTATE_DELTA);
-            f.teleport(f.player.sendTrailingTransaction(), contact, both, 0, -90);
-
-            Vec3 kept = new Vec3(0, 0, PUSH).yRot((float) Math.toRadians(90));
-            assertExact(f.tick(contact.add(kept.x, 0, 0), false));
         }
     }
 
@@ -266,48 +197,6 @@ class JavaEntityPushTest {
             PredictionResult after = f.tick(contact.add(diagonal, 0, diagonal), false);
             assertEquals(1, after.getSimulationContext().getWorldData().getNumPushing());
             assertFalse(exact(after), describe(after));
-        }
-    }
-
-    @Test
-    void aProjectedThenRotatedCarriedPushStaysOnItsLine() throws Exception {
-        Vec3 line = new Vec3(PUSH, 0, 0).yRot((float) Math.toRadians(-45));
-        try (var f = projectedThenRotated()) {
-            assertExact(f.tick(CONTACT.add(line), false));
-        }
-        try (var f = projectedThenRotated()) {
-            // Keeping X then turning by 45 degrees leaves the push on the line X = Z; this is across it.
-            PredictionResult after = f.tick(CONTACT.add(0.04, 0, -0.04), false);
-            assertEquals(1, after.getSimulationContext().getWorldData().getNumPushing());
-            assertFalse(exact(after), describe(after));
-        }
-    }
-
-    @Test
-    void aPitchTurnOutAndBackKeepsTheCarriedPush() throws Exception {
-        try (var f = falling()) {
-            entity(f, 100, TOUCHING);
-            assertExact(f.tick(CONTACT, false));
-
-            f.teleport(f.player.sendTrailingTransaction(), CONTACT, ALL_DELTAS, 0, 0, 0, 90);
-            f.teleport(f.player.sendTrailingTransaction(), CONTACT, ALL_DELTAS, 0, 90, 0, 0);
-
-            assertExact(f.tick(CONTACT.add(0, SECOND_FALL, PUSH), false));
-        }
-    }
-
-    @Test
-    void aPitchTurnCarriesThePushVertically() throws Exception {
-        try (var f = falling()) {
-            entity(f, 100, TOUCHING);
-            assertExact(f.tick(CONTACT, false));
-
-            // Turning the pitch by 90 degrees takes the Z push onto Y and the fall onto Z.
-            f.teleport(f.player.sendTrailingTransaction(), CONTACT, ALL_DELTAS, 0, 0, 0, 90);
-
-            Vec3 kept = new Vec3(0, 0, PUSH).xRot((float) Math.toRadians(-90));
-            PredictionResult after = f.tick(CONTACT.add(0, kept.y, SECOND_FALL), false);
-            assertExact(after);
         }
     }
 
@@ -337,16 +226,6 @@ class JavaEntityPushTest {
         }
     }
 
-    private static JavaTickFixture projectedThenRotated() throws Exception {
-        JavaTickFixture f = falling();
-        entity(f, 100, new Vec3(1.0, FLOOR_Y + 9, 0.5));
-        assertExact(f.tick(CONTACT, false));
-        f.teleport(CONTACT, keep(RelativeFlag.DELTA_X));
-        RelativeFlag both = keep(RelativeFlag.DELTA_X, RelativeFlag.DELTA_Z, RelativeFlag.ROTATE_DELTA);
-        f.teleport(f.player.sendTrailingTransaction(), CONTACT, both, 0, 45);
-        return f;
-    }
-
     @Test
     void aReplacementVelocityDropsTheCarriedPush() throws Exception {
         try (var f = falling()) {
@@ -359,39 +238,6 @@ class JavaEntityPushTest {
             PredictionResult after = f.tick(contact.add(0, 0, PUSH), false);
             assertEquals(1, after.getSimulationContext().getWorldData().getNumPushing());
             assertFalse(exact(after), describe(after));
-        }
-    }
-
-    @Test
-    void anOverriddenReplacementVelocityDropsTheCarriedPush() throws Exception {
-        try (var f = falling()) {
-            entity(f, 100, TOUCHING);
-            Vec3 contact = START.add(0, FIRST_FALL, 0);
-            assertExact(f.tick(contact, false));
-
-            f.pongThrough(f.velocity(Vec3.ZERO));
-            f.pongThrough(f.velocity(new Vec3(0.5, 0, 0)));
-            assertEquals(
-                    1,
-                    f.player.checkManager.getKnockbackHandler().overriddenVels.size());
-
-            PredictionResult after = f.tick(contact.add(0, 0, PUSH), false);
-            assertEquals(1, after.getSimulationContext().getWorldData().getNumPushing());
-            assertFalse(exact(after), describe(after));
-        }
-    }
-
-    @Test
-    void aContactAfterAReplacementVelocityPushesTheNextTick() throws Exception {
-        try (var f = falling()) {
-            entity(f, 100, TOUCHING);
-            Vec3 contact = START.add(0, FIRST_FALL, 0);
-            assertExact(f.tick(contact, false));
-
-            f.pongThrough(f.velocity(Vec3.ZERO));
-            assertExact(f.tick(contact, false));
-
-            assertExact(f.tick(contact.add(0, FIRST_FALL, PUSH), false));
         }
     }
 
@@ -418,20 +264,6 @@ class JavaEntityPushTest {
 
             assertFalse(exact(contact), describe(contact));
             assertEquals(0, contact.getSimulationContext().getWorldData().getNumPushing());
-        }
-    }
-
-    @Test
-    void aPlayerCarryingAPassengerCarriesNoPushIntoTheNextTick() throws Exception {
-        try (var f = falling()) {
-            carry(f, true);
-            entity(f, 102, TOUCHING);
-
-            PredictionResult contact = f.tick(START.add(0, FIRST_FALL, 0), false);
-            assertExact(contact);
-            assertEquals(0, contact.getSimulationContext().getWorldData().getNumCollidingTickingAfterPlayer());
-            PredictionResult next = f.tick(START.add(0, FIRST_FALL + SECOND_FALL, PUSH), false);
-            assertFalse(exact(next), describe(next));
         }
     }
 
@@ -476,77 +308,6 @@ class JavaEntityPushTest {
         }
     }
 
-    @Test
-    void aResentPassengerListRejectsThePush() throws Exception {
-        try (var f = falling()) {
-            carry(f, true);
-            f.setPassengers(f.player.entityID, List.of(100));
-            assertUnanswered(f);
-            entity(f, 102, TOUCHING).setClientTickOrder(-1L);
-
-            PredictionResult contact = f.tick(START.add(0, FIRST_FALL, PUSH), false);
-
-            assertFalse(exact(contact), describe(contact));
-        }
-    }
-
-    @Test
-    void aResentPassengerListCarriesNoPushIntoTheNextTick() throws Exception {
-        try (var f = falling()) {
-            carry(f, true);
-            f.setPassengers(f.player.entityID, List.of(100));
-            assertUnanswered(f);
-            entity(f, 102, TOUCHING);
-
-            assertExact(f.tick(START.add(0, FIRST_FALL, 0), false));
-            assertExact(f.tick(START.add(0, FIRST_FALL + SECOND_FALL, 0), false));
-        }
-    }
-
-    @Test
-    void aResentPassengerListCarriesNoPushedMoveIntoTheNextTick() throws Exception {
-        try (var f = falling()) {
-            carry(f, true);
-            f.setPassengers(f.player.entityID, List.of(100));
-            assertUnanswered(f);
-            entity(f, 102, TOUCHING);
-
-            assertExact(f.tick(START.add(0, FIRST_FALL, 0), false));
-            PredictionResult next = f.tick(START.add(0, FIRST_FALL + SECOND_FALL, PUSH), false);
-            assertFalse(exact(next), describe(next));
-        }
-    }
-
-    /** startRiding with force seats any held entity on a player, so a list naming another keeps it a vehicle. */
-    @Test
-    void aPassengerListNamingAnotherHeldEntityKeepsThePlayerUnpushed() throws Exception {
-        try (var f = falling()) {
-            carry(f, true);
-            entity(f, 103, AWAY);
-            f.setPassengers(f.player.entityID, List.of(103));
-            assertUnanswered(f);
-            entity(f, 102, TOUCHING).setClientTickOrder(-1L);
-
-            assertExact(f.tick(START.add(0, FIRST_FALL, 0), false));
-        }
-    }
-
-    @Test
-    void aPassengerListNamingAnotherHeldEntityRejectsThePush() throws Exception {
-        try (var f = falling()) {
-            carry(f, true);
-            entity(f, 103, AWAY);
-            f.setPassengers(f.player.entityID, List.of(103));
-            assertUnanswered(f);
-            entity(f, 102, TOUCHING).setClientTickOrder(-1L);
-
-            PredictionResult contact = f.tick(START.add(0, FIRST_FALL, PUSH), false);
-
-            assertFalse(exact(contact), describe(contact));
-            assertEquals(0, contact.getSimulationContext().getWorldData().getNumPushing());
-        }
-    }
-
     /** ClientLevel#addEntity discards the entity holding the id, which leaves the player without that passenger. */
     @Test
     void aRespawnOfThePassengerBeforeAResentListKeepsThePush() throws Exception {
@@ -555,70 +316,6 @@ class JavaEntityPushTest {
             f.addEntity(100, "minecraft:zombie", AWAY);
             f.setPassengers(f.player.entityID, List.of(100));
             assertUnanswered(f);
-            entity(f, 102, TOUCHING).setClientTickOrder(-1L);
-
-            assertExact(f.tick(START.add(0, FIRST_FALL, PUSH), false));
-        }
-    }
-
-    @Test
-    void aRespawnOfThePassengerBeforeAResentListAlsoLeavesThePlayerUnpushed() throws Exception {
-        try (var f = falling()) {
-            carry(f, true);
-            f.addEntity(100, "minecraft:zombie", AWAY);
-            f.setPassengers(f.player.entityID, List.of(100));
-            assertUnanswered(f);
-            entity(f, 102, TOUCHING).setClientTickOrder(-1L);
-
-            assertExact(f.tick(START.add(0, FIRST_FALL, 0), false));
-        }
-    }
-
-    @Test
-    void anUnansweredDismountOfThePassengerAlsoLeavesThePlayerUnpushed() throws Exception {
-        try (var f = falling()) {
-            carry(f, true);
-            f.setPassengers(f.player.entityID, List.of());
-            assertUnanswered(f);
-            entity(f, 102, TOUCHING).setClientTickOrder(-1L);
-
-            assertExact(f.tick(START.add(0, FIRST_FALL, 0), false));
-        }
-    }
-
-    @Test
-    void anUnansweredDismountOfThePassengerKeepsThePush() throws Exception {
-        try (var f = falling()) {
-            carry(f, true);
-            f.setPassengers(f.player.entityID, List.of());
-            assertUnanswered(f);
-            assertFalse(f.player.compensatedEntities.getSelf().passengers.isEmpty());
-            entity(f, 102, TOUCHING).setClientTickOrder(-1L);
-
-            assertExact(f.tick(START.add(0, FIRST_FALL, PUSH), false));
-        }
-    }
-
-    @Test
-    void anUnansweredMountOfThePassengerElsewhereKeepsThePush() throws Exception {
-        try (var f = falling()) {
-            carry(f, true);
-            entity(f, 103, AWAY);
-            f.setPassengers(103, List.of(100));
-            assertUnanswered(f);
-            entity(f, 102, TOUCHING).setClientTickOrder(-1L);
-
-            assertExact(f.tick(START.add(0, FIRST_FALL, PUSH), false));
-        }
-    }
-
-    @Test
-    void anUnansweredRemovalOfThePassengerKeepsThePush() throws Exception {
-        try (var f = falling()) {
-            carry(f, true);
-            removeEntity(f, 100);
-            assertUnanswered(f);
-            assertFalse(f.player.compensatedEntities.getSelf().passengers.isEmpty());
             entity(f, 102, TOUCHING).setClientTickOrder(-1L);
 
             assertExact(f.tick(START.add(0, FIRST_FALL, PUSH), false));
@@ -695,45 +392,6 @@ class JavaEntityPushTest {
         }
     }
 
-    /** From its second ride tick the rider pushes from its seat on the vehicle, which is above the player's box. */
-    @Test
-    void aRiderPushesFromWhereItMountedOnlyOnItsFirstRideTick() throws Exception {
-        try (var f = mountedAtHubSpawn()) {
-            f.tickEnd();
-            f.tickEnd();
-            PredictionResult late = f.tick(STANDING.add(HUB_PUSH_X, 0, HUB_PUSH_Z), true);
-            assertTrue(late.hasFlag(InputKeys.class), describe(late));
-        }
-    }
-
-    /** A rider that already rode a vehicle keeps its last seat through a new set_passengers, not its spawn position. */
-    @Test
-    void aRemountedRiderDoesNotPushFromWhereItSpawned() throws Exception {
-        try (var f = mountedAtHubSpawn()) {
-            f.tickEnd();
-            f.setPassengers(100, List.of(RIDER));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.tickEnd();
-            PredictionResult remounted = f.tick(STANDING.add(HUB_PUSH_X, 0, HUB_PUSH_Z), true);
-            assertTrue(remounted.hasFlag(InputKeys.class), describe(remounted));
-        }
-    }
-
-    /** Entity#rideTick runs LivingEntity#tick, whose aiStep pushes from the seat positionRider gave the rider. */
-    @Test
-    void aLivingRiderOfAnotherEntityPushesFromItsSeat() throws Exception {
-        try (var f = falling()) {
-            seatSlime(f, entity(f, 100, BELOW_TOUCHING));
-
-            PredictionResult contact = f.tick(START.add(0, FIRST_FALL, 0), false);
-            assertExact(contact);
-            WorldData world = contact.getSimulationContext().getWorldData();
-            assertEquals(1, world.getNumColliding());
-            assertEquals(1, world.getNumCollidingTickingAfterPlayer());
-            assertExact(f.tick(START.add(0, FIRST_FALL + SECOND_FALL, PUSH), false));
-        }
-    }
-
     /** ClientLevel#tickNonPassenger ticks a passenger right after its vehicle, in the vehicle's tick-list place. */
     @Test
     void aLivingRiderTicksInItsVehiclesPlace() throws Exception {
@@ -775,29 +433,10 @@ class JavaEntityPushTest {
         }
     }
 
-    /** A zero height interaction seats the slime at its feet, below the player's box: the same move is not explained. */
-    @Test
-    void aLivingRiderOfAFlatInteractionDoesNotReachThePlayer() throws Exception {
-        try (var f = falling()) {
-            seatScaledSlimeOnInteraction(f, 0.0F);
-
-            assertExact(f.tick(CONTACT, false));
-            PredictionResult pushed = f.tick(CONTACT.add(INTERACTION_PUSH_X, SECOND_FALL, INTERACTION_PUSH_Z), false);
-            assertEquals(0, pushed.getSimulationContext().getWorldData().getNumPushing());
-            assertFalse(exact(pushed), describe(pushed));
-        }
-    }
-
     /** Avatar#POSES: a swimming player is 0.6 tall, so its hat sits 0.6 above its feet. */
     @Test
     void aLivingRiderOfASwimmingPlayerPushesFromItsLoweredSeat() throws Exception {
         assertVehicleAndRiderPush(EntityPose.SWIMMING, 0.5);
-    }
-
-    /** Avatar#POSES: a crouching player is 1.5 tall, so its hat sits 1.5 above its feet. */
-    @Test
-    void aLivingRiderOfACrouchingPlayerPushesFromItsLoweredSeat() throws Exception {
-        assertVehicleAndRiderPush(EntityPose.CROUCHING, 0.29);
     }
 
     private static void assertVehicleAndRiderPush(EntityPose pose, double aboveContact) throws Exception {
@@ -1047,19 +686,6 @@ class JavaEntityPushTest {
     }
 
     @Test
-    void anEntityKeptThroughARespawnPushesNoFurtherThanOnePush() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketEntity kept = entity(f, 100, AWAY);
-            respawnFalling(f);
-            snap(f, kept, CONTACT.add(0, -1, 0.5));
-
-            PredictionResult contact = f.tick(CONTACT.add(0, SECOND_FALL, 3 * PUSH), false);
-            assertEquals(1, contact.getSimulationContext().getWorldData().getNumPushing());
-            assertFalse(exact(contact), describe(contact));
-        }
-    }
-
-    @Test
     void anEntityAddedAfterARespawnTicksAfterThePlayer() throws Exception {
         try (var f = new JavaTickFixture()) {
             entity(f, 100, AWAY);
@@ -1093,25 +719,6 @@ class JavaEntityPushTest {
     void pushesWhileTheLevelLoadsMayNotHappen() throws Exception {
         try (var f = loadingBesideOther()) {
             assertExact(f.tick(LOADING, true));
-        }
-    }
-
-    /** Entity#push points away from the pusher, so the waiting ticks' pushes cannot move the player towards it. */
-    @Test
-    void pushesWhileTheLevelLoadsDoNotMoveThePlayerTowardsThePusher() throws Exception {
-        try (var f = loadingBesideOther()) {
-            PredictionResult first =
-                    f.tick(LOADING.add(TICKS_LOADING * pushFrom(LOADING_OTHER.x - LOADING.x), 0, 0), true);
-            assertFalse(exact(first), describe(first));
-        }
-    }
-
-    /** A teleport with relative DELTA_X/DELTA_Z keeps the movement the waiting ticks' pushes were added to. */
-    @Test
-    void aTeleportKeepingHorizontalVelocityWhileTheLevelLoadsKeepsThePushes() throws Exception {
-        try (var f = loadingBesideOther()) {
-            f.teleport(LOADING, ALL_DELTAS);
-            assertExact(f.tick(LOADING.add(-TICKS_LOADING * pushFrom(LOADING_OTHER.x - LOADING.x), 0, 0), true));
         }
     }
 

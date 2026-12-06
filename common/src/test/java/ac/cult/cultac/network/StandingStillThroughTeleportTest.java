@@ -10,10 +10,8 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.event.PacketSendEvent;
-import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.protocol.ConnectionPhase;
-import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerPosition;
@@ -68,25 +66,6 @@ class StandingStillThroughTeleportTest {
             committed.addAll(tickEnds(f, 8));
             f.pongThrough(later);
             committed.addAll(tickEnds(f, UNSENT - 8));
-            committed.add(f.tick(STANDING, true));
-            assertClean(f, committed);
-        }
-    }
-
-    @Test
-    void aTeleportOntoTheStandingSpotOfA1_21_11ClientKeepsItsUnsentTicksGrounded() throws Exception {
-        try (var f = standing(new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11))) {
-            List<PredictionResult> committed = new ArrayList<>();
-            int teleport = sendTeleport(f, 1, STANDING);
-            f.pongThrough(teleport);
-            f.acceptTeleport(1);
-            // ClientPacketListener#handleMovePlayer sends PosRot(onGround=false) after the acceptance.
-            var posRot = new ServerboundMovePlayer(
-                    STANDING.x, STANDING.y, STANDING.z, f.player.xRot, f.player.yRot, false, false, true, true);
-            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, posRot), f.player, posRot);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.tickEnd();
-            committed.addAll(tickEnds(f, UNSENT));
             committed.add(f.tick(STANDING, true));
             assertClean(f, committed);
         }

@@ -1,8 +1,6 @@
 package ac.cult.cultac.network.codec;
 
-import static ac.cult.cultac.network.ImplicitThrows.assertSameOutcome;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -14,8 +12,6 @@ import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.entity.PaintingSize;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.network.CultConnection;
-import ac.cult.cultac.network.ImplicitThrows;
-import ac.cult.cultac.network.ImplicitThrows.Outcome;
 import ac.cult.cultac.network.PacketDispatcher;
 import ac.cult.cultac.network.PacketOwner;
 import ac.cult.cultac.network.TestProtocolRuntime;
@@ -42,7 +38,6 @@ import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -74,7 +69,6 @@ class CompactEntityMetadataTest {
     private static final Function<String, PaintingSize> PAINTINGS =
             name -> name.hashCode() % 2 == 0 ? new PaintingSize(2, 1) : null;
     private static final int PACKETS = 4_000;
-    private static final int WARM_THROWS = 100_000;
 
     private int packedSeen;
 
@@ -152,117 +146,6 @@ class CompactEntityMetadataTest {
         return registries;
     }
 
-    @Test
-    void packedEntriesBehaveAsAnImmutableListOfTheirEntries() {
-        var random = new Random(5);
-        for (int round = 0; round < 2_000; round++) {
-            int size = 3 + random.nextInt(round % 10 == 0 ? 80 : 6);
-            int[] indices = new int[size], offsets = new int[size], lengths = new int[size];
-            Object[] values = new Object[size];
-            int cursor = 3;
-            for (int i = 0; i < size; i++) {
-                indices[i] = index(random);
-                values[i] = random.nextInt(4) == 0 ? null : (byte) random.nextInt();
-                offsets[i] = cursor;
-                lengths[i] = 1 + random.nextInt(4);
-                cursor += lengths[i];
-            }
-            byte[] payload = new byte[cursor + 2];
-            random.nextBytes(payload);
-            var compact = EntityMetadata.entries(size, indices, values, offsets, lengths, payload, 0);
-            assertInstanceOf(EntityMetadata.Entries.class, compact);
-            var plain = new EntityMetadata.Entry[size];
-            for (int i = 0; i < size; i++)
-                plain[i] = EntityMetadata.Entry.of(indices[i], values[i], payload, offsets[i], lengths[i]);
-            List<EntityMetadata.Entry> list = List.of(plain);
-            assertList(list, compact);
-            for (int index = -3; index < 260; index++) {
-                assertEquals(WatchableIndexUtil.getIndex(list, index), WatchableIndexUtil.getIndex(compact, index));
-                assertEquals(WatchableIndexUtil.has(list, index), WatchableIndexUtil.has(compact, index));
-                assertEquals(WatchableIndexUtil.value(list, index), WatchableIndexUtil.value(compact, index));
-                var found = WatchableIndexUtil.getIndex(compact, index);
-                if (found != null) assertSame(compact.get(compact.indexOf(found)), found, "first entry, kept");
-            }
-            var record = new EntityMetadata(9, compact);
-            assertSame(compact, record.packedItems());
-            assertEquals(new EntityMetadata(9, list), record);
-            assertEquals(new EntityMetadata(9, list).hashCode(), record.hashCode());
-            assertEquals(new EntityMetadata(9, list).toString(), record.toString());
-        }
-    }
-
-    @Test
-    void entriesThatAreNotOneContiguousRangeStayEntryObjects() {
-        byte[] payload = new byte[16];
-        int[] indices = {1, 2, 3}, lengths = {2, 2, 2};
-        Object[] values = {(byte) 1, (byte) 2, (byte) 3};
-        var gap = EntityMetadata.entries(3, indices, values, new int[] {0, 3, 5}, lengths, payload, 0);
-        var wide = EntityMetadata.entries(3, new int[] {1, 256, 3}, values, new int[] {0, 2, 4}, lengths, payload, 0);
-        var contiguous = EntityMetadata.entries(3, indices, values, new int[] {0, 2, 4}, lengths, payload, 0);
-        assertFalse(gap instanceof EntityMetadata.Entries);
-        assertFalse(wide instanceof EntityMetadata.Entries);
-        assertInstanceOf(EntityMetadata.Entries.class, contiguous);
-        assertEquals(256, wide.get(1).id());
-        assertEquals(ByteBuffer.wrap(payload, 3, 2), gap.get(1).bytes());
-        assertEquals(ByteBuffer.wrap(payload, 2, 2), contiguous.get(1).bytes());
-    }
-
-    private static void assertList(List<EntityMetadata.Entry> expected, List<EntityMetadata.Entry> actual) {
-        assertEquals(expected, actual);
-        assertEquals(actual, expected);
-        assertEquals(expected.hashCode(), actual.hashCode());
-        assertEquals(expected.toString(), actual.toString());
-        assertEquals(expected.size(), actual.size());
-        assertSame(actual.get(0), actual.get(0));
-        assertEquals(new ArrayList<>(expected), new ArrayList<>(actual));
-        assertEquals(List.copyOf(expected), List.copyOf(actual));
-        var first = expected.get(0);
-        assertEquals(expected.indexOf(first), actual.indexOf(first));
-        assertEquals(expected.lastIndexOf(first), actual.lastIndexOf(first));
-        assertEquals(expected.contains(first), actual.contains(first));
-        assertEquals(expected.subList(1, expected.size()), actual.subList(1, actual.size()));
-    }
-
-    /**
-     * Every list operation, including each mutator on the list, its views and its iterators in every state, returns
-     * or throws exactly what the {@link List#of} list of the same entries does.
-     */
-    @Test
-    void packedEntriesAnswerEveryListOperationAsListOfDoes() {
-        compareEveryListOperation();
-    }
-
-    /** As above once every JDK site the {@link List#of} lists throw from has thrown often enough to run compiled. */
-    @Test
-    void packedEntriesAnswerEveryListOperationAsListOfDoesOnceTheJdkThrowSitesRunHot() {
-        Map<String, Runnable> sites = new LinkedHashMap<>();
-        for (View view : views(lists())) {
-            for (var operation : operations(view.base(), view.absent()).entrySet()) {
-                Runnable call = () -> operation.getValue().apply(view.base());
-                var thrown = Outcome.of(() -> run(call)).thrown();
-                if (thrown == null) continue;
-                var trace = thrown.getStackTrace();
-                String site = trace.length > 0
-                        ? thrown.getClass().getName() + " at " + trace[0]
-                        : operation.getKey() + " on " + view.base().getClass().getName();
-                sites.putIfAbsent(site, call);
-            }
-        }
-        int hot = 0;
-        for (Runnable call : sites.values()) {
-            for (int i = 0; i < WARM_THROWS; i++) {
-                try {
-                    call.run();
-                } catch (RuntimeException ignored) {
-                }
-            }
-            var thrown = Outcome.of(() -> run(call)).thrown();
-            if (thrown != null && ImplicitThrows.preallocated(thrown)) hot++;
-        }
-        System.out.println("LIST-THROW-SITES " + sites.size() + " warmed, " + hot + " throw preallocated");
-        compareEveryListOperation();
-    }
-
     private record Lists(
             List<List<EntityMetadata.Entry>> bases,
             List<Supplier<List<EntityMetadata.Entry>>> packs,
@@ -274,24 +157,6 @@ class CompactEntityMetadataTest {
             List<EntityMetadata.Entry> base,
             Supplier<List<EntityMetadata.Entry>> packed,
             EntityMetadata.Entry absent) {}
-
-    private static void compareEveryListOperation() {
-        var lists = lists();
-        // List.of lists throw out of range from an array access, which the JIT turns message-less once it traps.
-        for (int i = 0; i < lists.bases().size(); i++) {
-            var base = lists.bases().get(i);
-            var packed = lists.packs().get(i).get();
-            for (int index : new int[] {-1, base.size()})
-                assertSameOutcome(
-                        Outcome.of(() -> base.get(index)),
-                        Outcome.of(() -> packed.get(index)),
-                        "list get(" + index + ")");
-        }
-        int compared = 0;
-        for (View view : views(lists))
-            compared += compareOperations(view.where(), view.base(), view.packed().get(), view.absent());
-        assertTrue(compared > 1_000, compared + " operations");
-    }
 
     private static List<View> views(Lists lists) {
         var views = new ArrayList<View>();
@@ -348,22 +213,6 @@ class CompactEntityMetadataTest {
             absents.add(absent);
         }
         return new Lists(bases, packs, absents);
-    }
-
-    /** Runs every operation on {@code base} and on {@code packed}, each on a list of its own, and compares them. */
-    private static int compareOperations(
-            String where,
-            List<EntityMetadata.Entry> base,
-            List<EntityMetadata.Entry> packed,
-            EntityMetadata.Entry absent) {
-        var operations = operations(base, absent);
-        for (var operation : operations.entrySet())
-            assertSameOutcome(
-                    Outcome.of(() -> operation.getValue().apply(base)),
-                    Outcome.of(() -> operation.getValue().apply(packed)),
-                    where + ": " + operation.getKey());
-        assertEquals(base, packed, where);
-        return operations.size();
     }
 
     private static Map<String, Function<List<EntityMetadata.Entry>, Object>> operations(

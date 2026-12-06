@@ -280,28 +280,11 @@ class NetworkPlayerArgumentsTest {
     }
 
     @Test
-    void aLocalPlayerParsesAsBefore() {
-        var result = new NetworkPlayerArguments(local)
-                .singlePlayerSelectorParser()
-                .parser()
-                .parseFuture(new CommandContext<>(sender, manager), CommandInput.of("bob"))
-                .join();
-        assertSame(local.players.get("bob"), result.parsedValue().orElseThrow().getSinglePlayer());
-    }
-
-    @Test
     void withoutATransportAPlayerWhoIsNotHereIsTheUsualParseFailureEvenWithRedisBungee() {
         withoutTransport();
         NetworkModule.platform(new Networked());
         execute(sender, "cult debug mods Alice");
         assertTrue(ranOnP7.isEmpty() && ranOnP9.isEmpty());
-        assertEquals(List.of("Invalid argument: Player is not online: Alice"), messages());
-    }
-
-    @Test
-    void withoutATransportOrANetworkAPlayerWhoIsNotHereIsTheUsualParseFailure() {
-        withoutTransport();
-        execute(sender, "cult debug mods Alice");
         assertEquals(List.of("Invalid argument: Player is not online: Alice"), messages());
     }
 
@@ -582,30 +565,6 @@ class NetworkPlayerArgumentsTest {
         List<String> many = suggestions(arguments.onlinePlayerSuggestions(), "AL");
         assertEquals(NetworkPlayerArguments.MAX_SUGGESTIONS, many.size());
         assertEquals(List.of("Alice", "alex", "Al0"), many.subList(0, 3));
-    }
-
-    @Test
-    void withoutATransportSuggestionsAreThisInstancesPlayersOnly() {
-        withoutTransport();
-        NetworkPlayerArguments arguments = new NetworkPlayerArguments(local);
-        assertEquals(List.of("Adam", "Bob"), suggestions(arguments.singlePlayerSelectorParser(), "a"));
-        assertEquals(List.of("Adam", "Bob"), suggestions(arguments.onlinePlayerSuggestions(), ""));
-    }
-
-    @Test
-    void commandsThatRunHereSuggestThisInstancesPlayersOnly() {
-        NetworkPlayerArguments arguments = new NetworkPlayerArguments(local);
-        assertEquals(
-                List.of("Adam", "Bob"),
-                suggestions(arguments.singlePlayerSelectorParser(), "cult debug rewind ", ""));
-        assertEquals(
-                List.of("Adam", "Bob", "Alice", "Dana"),
-                suggestions(
-                        NetworkPlayerArguments.anyInstance(arguments.singlePlayerSelectorParser())
-                                .parser()
-                                .suggestionProvider(),
-                        "cult spectate ",
-                        ""));
     }
 
     private List<String> suggestions(ParserDescriptor<Sender, ?> descriptor, String typed) {

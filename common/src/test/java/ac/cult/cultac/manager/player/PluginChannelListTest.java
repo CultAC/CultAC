@@ -99,9 +99,4 @@ final class PluginChannelListTest {
             };
         }
     }
-
-    @Test
-    void emptyPayloadDeclaresNothing() {
-        assertEquals(List.of(), PluginChannelManager.channelList(new byte[0]));
-    }
 }

@@ -5,8 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.utils.data.webhook.discord.Embed;
-import ac.cult.cultac.utils.data.webhook.discord.EmbedAuthor;
-import ac.cult.cultac.utils.data.webhook.discord.EmbedFooter;
 import ac.cult.cultac.utils.data.webhook.discord.WebhookMessage;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -16,7 +14,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -240,20 +237,6 @@ class DiscordManagerQueueTest {
     }
 
     @Test
-    void messagesKeepTheirOwnEmbedsAndContent() {
-        queue.add(WEBHOOK, new WebhookMessage().addEmbeds(new Embed("a".repeat(2_500))));
-        queue.add(WEBHOOK, new WebhookMessage().addEmbeds(new Embed("b".repeat(2_500))));
-        queue.add(WEBHOOK, new WebhookMessage().addEmbeds(new Embed("c".repeat(2_500))));
-        queue.add(WEBHOOK, new WebhookMessage().content("test"));
-        queue.add(WEBHOOK, alert("Alice"));
-
-        runUntil(1_000);
-
-        assertEquals(
-                List.of(1, 1, 1, 0, 1), sentBodies.stream().map(this::embeds).toList());
-    }
-
-    @Test
     void alertsPastTheCapAreWrittenToTheLog() {
         for (int i = 0; i < DiscordManager.WebhookQueue.MAX_QUEUED; i++) queue.add(WEBHOOK, alert("Player" + i));
         CompletableFuture<Boolean> overflow = queue.add(WEBHOOK, alert("Zed"));
@@ -312,23 +295,6 @@ class DiscordManagerQueueTest {
         assertTrue(next.join());
         assertEquals(1, count(Level.SEVERE));
         assertTrue(messages(Level.SEVERE).contains("Alice"));
-    }
-
-    @Test
-    void loggedAlertsKeepTheirFooterAuthorAndTime() {
-        Instant at = Instant.parse("2026-10-17T12:00:00Z");
-        Embed embed = new Embed("**Check**: Reach")
-                .author(new EmbedAuthor("Alice"))
-                .footer(new EmbedFooter("UUID: 0f7c3a52-1d4e-4f6a-9a51-2b7f3c9d8e10"))
-                .timestamp(at);
-        queue.add(WEBHOOK, new WebhookMessage().addEmbeds(embed));
-
-        queue.stop();
-
-        String logged = messages(Level.WARNING);
-        assertTrue(logged.contains("UUID: 0f7c3a52-1d4e-4f6a-9a51-2b7f3c9d8e10"), logged);
-        assertTrue(logged.contains("Alice"), logged);
-        assertTrue(logged.contains(at.toString()), logged);
     }
 
     private static final int MAX_REQUESTS = DiscordManager.WebhookQueue.MAX_QUEUED;

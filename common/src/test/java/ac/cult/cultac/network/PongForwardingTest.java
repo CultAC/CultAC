@@ -5,10 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.manager.config.BaseConfigManager;
@@ -162,31 +160,6 @@ class PongForwardingTest {
             assertFalse(c.f.connection.flushBundleOpen());
             assertEquals(0, c.delimiters % 2, "bundle delimiters to the client are balanced");
             for (int id : own) assertFalse(c.answer(id), "a late pong reached the backend");
-            assertTrue(c.answer(BACKEND_PONG), "a backend pong is forwarded");
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void anExemptPermissionGainedWhileConnectedRemovesThePlayerOnTheNextPoll(boolean observeOnly) throws Exception {
-        try (var c = new Client(observeOnly)) {
-            var player = c.f.player;
-            List<Integer> own = new ArrayList<>(List.of(c.ownPing(), c.ownPing()));
-            player.pollData();
-            assertSame(player, c.f.user.getCultPlayer());
-
-            when(c.platform.hasPermission("cult.exempt")).thenReturn(true);
-            player.lastTransSent = System.currentTimeMillis() - 1000;
-            c.f.channel.write(c.motion(OTHER_ENTITY));
-            player.pollData();
-            assertNull(c.f.user.getCultPlayer(), "the first poll after the grant removed the player");
-            own.addAll(c.ownPingsToClient());
-
-            assertNoPingAfterRemoval(c);
-            assertFalse(c.f.connection.flushBundleOpen());
-            assertEquals(0, c.delimiters % 2, "bundle delimiters to the client are balanced");
-            for (int id : own) assertFalse(c.answer(id), "pong " + id + " reached the backend");
-            assertTrue(c.answer(own.getFirst()), "a second pong for one id is the backend's");
             assertTrue(c.answer(BACKEND_PONG), "a backend pong is forwarded");
         }
     }

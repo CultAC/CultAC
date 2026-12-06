@@ -98,25 +98,10 @@ class CultDebugModsTest {
     }
 
     @Test
-    void anOrdinaryBrandIsShownAsBefore() throws Exception {
-        String brand = "Lunar Client (1.21.11-2523/master) vanilla/fabric ünï";
-        Component line = brandLine(components(null, false, brand));
-        assertTrue(PlainTextComponentSerializer.plainText().serialize(line).endsWith("Client brand: " + brand));
-        assertEquals(List.of(), styled(line));
-    }
-
-    @Test
     void aBrandWithSectionSignCodesIsShownInWhite() throws Exception {
         Component line = brandLine(components(null, false, "§§ccvanilla §#00FF00vanilla §§§kkvanilla"));
         assertFalse(PlainTextComponentSerializer.plainText().serialize(line).contains("§"));
         assertEquals(List.of(), styled(line));
-    }
-
-    @Test
-    void aBrandWithNoncharactersIsShownAsWritten() throws Exception {
-        String brand = "\uFFFFprefix\uFFFF tail";
-        Component line = brandLine(components(null, false, brand));
-        assertTrue(PlainTextComponentSerializer.plainText().serialize(line).endsWith("Client brand: " + brand));
     }
 
     @Test

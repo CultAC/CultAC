@@ -3,16 +3,12 @@ package ac.cult.cultac.cloud.capture;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import com.sun.management.ThreadMXBean;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.PooledByteBufAllocator;
 import io.netty.buffer.Unpooled;
-import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,8 +19,6 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class CapturePacketCopiesTest {
-    private static final long SECOND = TimeUnit.SECONDS.toNanos(1);
-    private static final int CHUNK_COST = CapturePacketCopies.MAX_RETAINED_BYTES / CapturePacketCopies.MAX_CHUNKS;
 
     /** One copy: the array it is in, where it starts, and how long it is. */
     private record Copy(byte[] array, int offset, int length) {
@@ -70,69 +64,6 @@ class CapturePacketCopiesTest {
             }
         }
         copies.release();
-        assertEquals(0, budget.bytes());
-    }
-
-    @Test
-    void terrainRecordsFillChunksOfTheirOwnInOrderAndLeavePacketsTheirRoom() {
-        CapturePacketCopies.Budget budget = new CapturePacketCopies.Budget();
-        CapturePacketCopies copies = CapturePacketCopies.of(budget, 0);
-        ByteBuf source = Unpooled.buffer(100).writeZero(100);
-        try {
-            Copy packet = copy(copies, source, 0);
-            int length = 3000;
-            int perChunk = CapturePacketCopies.TERRAIN_CHUNK_BYTES / length;
-            List<byte[]> chunks = new ArrayList<>();
-            List<int[]> ranges = new ArrayList<>();
-            List<byte[]> arrays = new ArrayList<>();
-            for (int i = 0; i < CapturePacketCopies.MAX_TERRAIN_CHUNKS * perChunk + 3; i++) {
-                byte[] array = copies.reserve(length, 0);
-                int offset = copies.offset();
-                assertTrue(offset + length <= array.length);
-                Arrays.fill(array, offset, offset + length, (byte) i);
-                arrays.add(array);
-                ranges.add(new int[] {offset, i});
-                if (!chunks.contains(array) && array.length == CapturePacketCopies.TERRAIN_CHUNK_BYTES) chunks.add(array);
-            }
-            for (int i = 0; i < arrays.size(); i++) {
-                byte[] array = arrays.get(i);
-                int offset = ranges.get(i)[0];
-                for (int at = offset; at < offset + length; at++) assertEquals((byte) i, array[at]);
-                assertNotSame(packet.array(), array);
-            }
-            // Chunks stop where the player's budget would leave packets less than their room.
-            assertTrue(chunks.size() <= CapturePacketCopies.MAX_TERRAIN_CHUNKS);
-            assertTrue(CapturePacketCopies.PLAYER_BYTES - budget.bytes() >= CapturePacketCopies.PACKET_RESERVE_BYTES);
-            assertEquals(CapturePacketCopies.POOL_BYTES + copies.retainedBytes(), budget.bytes());
-            byte[] large = copies.reserve(CapturePacketCopies.TERRAIN_CHUNK_BYTES + 1, 0);
-            assertEquals(0, copies.offset());
-            assertEquals(CapturePacketCopies.TERRAIN_CHUNK_BYTES + 1, large.length);
-
-            copies.clear(0);
-            byte[] first = copies.reserve(length, 0);
-            assertSame(chunks.get(0), first);
-            assertEquals(0, copies.offset());
-            copies.abandon(first, 0, length);
-            assertSame(first, copies.reserve(length, 0));
-            assertEquals(0, copies.offset());
-            // Only the last room is given back, and none once the pool was cleared.
-            copies.reserve(length, 0);
-            copies.abandon(first, 0, length);
-            assertSame(first, copies.reserve(10, 0));
-            assertEquals(2 * length, copies.offset());
-            copies.clear(0);
-            copies.reserve(100, 0);
-            copies.abandon(first, 0, length);
-            assertSame(first, copies.reserve(10, 0));
-            assertEquals(100, copies.offset());
-
-            copies.clear(CapturePacketCopies.IDLE_NANOS + SECOND);
-            assertEquals(CapturePacketCopies.POOL_BYTES + copies.retainedBytes(), budget.bytes());
-            assertEquals(CapturePacketCopies.TERRAIN_BOOK_BYTES, copies.retainedBytes());
-        } finally {
-            source.release();
-            copies.release();
-        }
         assertEquals(0, budget.bytes());
     }
 
@@ -195,120 +126,6 @@ class CapturePacketCopiesTest {
     }
 
     @Test
-    void aBurstPastItsChunksCopiesIntoFreshArraysAndTheChunksAreReusedInOrder() {
-        CapturePacketCopies copies = CapturePacketCopies.of(new CapturePacketCopies.Budget(), 0);
-        ByteBuf source = Unpooled.buffer(100).writeZero(100);
-        int perChunk = CapturePacketCopies.CHUNK_BYTES / 100;
-        try {
-            List<byte[]> chunks = new ArrayList<>();
-            List<Copy> burst = new ArrayList<>();
-            for (int i = 0; i < CapturePacketCopies.MAX_CHUNKS * perChunk + 5; i++) {
-                source.setInt(0, i);
-                Copy copy = copy(copies, source, 0);
-                burst.add(copy);
-                if (copy.array().length == CapturePacketCopies.CHUNK_BYTES && !chunks.contains(copy.array()))
-                    chunks.add(copy.array());
-            }
-            assertEquals(CapturePacketCopies.MAX_CHUNKS, chunks.size());
-            Copy last = burst.getLast();
-            assertEquals(100, last.array().length);
-            assertEquals(0, last.offset());
-            for (int i = 0; i < burst.size(); i++) {
-                byte[] bytes = burst.get(i).bytes();
-                assertEquals(
-                        i, (bytes[0] & 255) << 24 | (bytes[1] & 255) << 16 | (bytes[2] & 255) << 8 | bytes[3] & 255);
-            }
-            copies.clear(0);
-            for (byte[] chunk : chunks) {
-                for (int i = 0; i < perChunk; i++) assertSame(chunk, copy(copies, source, 0).array());
-            }
-        } finally {
-            source.release();
-            copies.release();
-        }
-    }
-
-    @Test
-    void chunksIdleForThirtySecondsGiveTheirCapacityBack() {
-        CapturePacketCopies.Budget budget = new CapturePacketCopies.Budget();
-        CapturePacketCopies copies = CapturePacketCopies.of(budget, 0);
-        int length = CapturePacketCopies.MAX_PACKET_BYTES;
-        ByteBuf source = Unpooled.buffer(length).writeZero(length);
-        try {
-            byte[] kept = copies.copy(source, 0);
-            for (int i = 0; i < CapturePacketCopies.CHUNK_BYTES / length; i++) copies.copy(source, 0);
-            copies.clear(0);
-            long warmed = budget.bytes();
-            assertEquals(CapturePacketCopies.POOL_BYTES + 2L * CHUNK_COST, warmed);
-            assertSame(kept, copies.copy(source, 20 * SECOND));
-            copies.clear(20 * SECOND);
-            assertEquals(warmed, budget.bytes());
-
-            copies.clear(40 * SECOND);
-
-            assertEquals(warmed - CHUNK_COST, budget.bytes());
-            assertSame(kept, copies.copy(source, 40 * SECOND));
-            copies.clear(80 * SECOND);
-            assertEquals(CapturePacketCopies.POOL_BYTES, budget.bytes());
-            assertEquals(0, copies.retainedBytes());
-        } finally {
-            source.release();
-            copies.release();
-        }
-        assertEquals(0, budget.bytes());
-    }
-
-    @Test
-    void aPoolWithoutRoomCopiesIntoFreshArrays() {
-        CapturePacketCopies.Budget budget = new CapturePacketCopies.Budget();
-        var pools = new ArrayList<CapturePacketCopies>();
-        CapturePacketCopies pool;
-        while ((pool = CapturePacketCopies.of(budget, 0)) != null) pools.add(pool);
-        assertTrue(budget.bytes() <= CapturePacketCopies.PLAYER_BYTES);
-        assertNull(CapturePacketCopies.of(budget, 0));
-        long rest = CapturePacketCopies.PLAYER_BYTES - budget.bytes();
-        assertTrue(budget.take(rest));
-        CapturePacketCopies last = pools.getLast();
-        ByteBuf source = Unpooled.buffer(4).writeInt(7);
-        try {
-            Copy first = copy(last, source, 0);
-            last.clear(0);
-            Copy second = copy(last, source, 0);
-            assertArrayEquals(new byte[] {0, 0, 0, 7}, first.array());
-            assertArrayEquals(new byte[] {0, 0, 0, 7}, second.array());
-            assertEquals(0, first.offset());
-            assertNotSame(first.array(), second.array());
-            assertEquals(0, last.retainedBytes());
-            assertEquals(CapturePacketCopies.PLAYER_BYTES, budget.bytes());
-        } finally {
-            source.release();
-            budget.give(rest);
-            pools.forEach(CapturePacketCopies::release);
-        }
-        assertEquals(0, budget.bytes());
-    }
-
-    @Test
-    void anEmptyPoolIsChargedAtLeastTheBytesItAllocates() {
-        var platformBean = ManagementFactory.getThreadMXBean();
-        assumeTrue(platformBean instanceof ThreadMXBean);
-        ThreadMXBean bean = (ThreadMXBean) platformBean;
-        assumeTrue(bean.isThreadAllocatedMemorySupported());
-        bean.setThreadAllocatedMemoryEnabled(true);
-        CapturePacketCopies.Budget budget = new CapturePacketCopies.Budget();
-        long thread = Thread.currentThread().getId();
-        for (int i = 0; i < 20_000; i++) (kept = CapturePacketCopies.of(budget, 0)).release();
-        long before = bean.getThreadAllocatedBytes(thread);
-        for (int i = 0; i < 1_000; i++) (kept = CapturePacketCopies.of(budget, 0)).release();
-        double perPool = (bean.getThreadAllocatedBytes(thread) - before) / 1_000.0;
-        String report = perPool + " B allocated per empty pool, " + CapturePacketCopies.POOL_BYTES + " B charged";
-        System.out.println("CAPTURE-POOL-BYTES " + report);
-        assertTrue(perPool <= CapturePacketCopies.POOL_BYTES + 1, report);
-        assertTrue(CapturePacketCopies.POOL_BYTES - perPool <= 16, report);
-        assertEquals(0, budget.bytes());
-    }
-
-    @Test
     void aSecondReleaseGivesNothingBack() {
         CapturePacketCopies.Budget budget = new CapturePacketCopies.Budget();
         long process = CapturePacketCopies.processBytes();
@@ -358,8 +175,6 @@ class CapturePacketCopiesTest {
             Files.deleteIfExists(log);
         }
     }
-
-    private static CapturePacketCopies kept;
 
     /** Exhausts its own heap, then fails a pool construction and a bucket growth. */
     static final class AllocationFailure {

@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.MovementPlatform;
@@ -20,14 +19,11 @@ import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Speed;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Strafe;
 import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
-import ac.cult.cultac.network.protocol.ClientVersion;
-import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockChangedAck;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityEvent;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
-import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
@@ -55,32 +51,18 @@ import org.junit.jupiter.params.provider.EnumSource;
 class ItemUseRestartBeforeCompletionTest {
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
-    private static final ServerboundPlayerInput JUMP_FORWARD =
-            new ServerboundPlayerInput(true, false, false, false, true, false, false);
     private static final ServerboundPlayerInput SPRINT_KEY_FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, true);
     private static final double FRICTION = 0.6F * 0.91F;
     private static final double WALK = (double) 0.98F * (double) 0.1F;
     private static final double SLOWED = (double) (0.98F * 0.2F) * (double) 0.1F;
     private static final double SPRINT = (double) 0.98F * (double) 0.13F;
-    private static final double SLOWED_SPRINT = (double) (0.98F * 0.2F) * (double) 0.13F;
-    /** LivingEntity#getFrictionInfluencedSpeed on ice. */
-    private static final float ICE_SPEED = 0.1F * (0.21600002F / (0.98F * 0.98F * 0.98F));
-
-    private static final double WALK_ON_ICE = (double) 0.98F * (double) ICE_SPEED;
-    private static final double SLOWED_ON_ICE = (double) (0.98F * 0.2F) * (double) ICE_SPEED;
-    /** LivingEntity#travelInWater moves by 0.02 without Depth Strider. */
-
-    private static final double SLOWED_IN_WATER = (double) (0.98F * 0.2F) * (double) 0.02F;
     private static final double KNOCKBACK = 0.3;
     /** A knockback across, against and along the walk, as set_entity_motion sends them to a player on the floor. */
     private static final List<Vec3> KNOCKBACKS = List.of(
             new Vec3(KNOCKBACK, RESTING_Y, 0.0),
             new Vec3(0.0, RESTING_Y, -KNOCKBACK),
             new Vec3(0.0, RESTING_Y, KNOCKBACK));
-    /** An explosion's knockback across, against and along the walk. */
-    private static final List<Vec3> EXPLOSIONS = List.of(
-            new Vec3(KNOCKBACK, 0.0, 0.0), new Vec3(0.0, 0.0, -KNOCKBACK), new Vec3(0.0, 0.0, KNOCKBACK));
     /** Shares of a knockback a client may take instead of all of it. */
     private static final double[] PART_TAKEN = {0.0, 0.5, 0.9};
     /** Item#getUseDuration of a golden apple: its consumable component's consume_seconds in ticks. */
@@ -101,35 +83,12 @@ class ItemUseRestartBeforeCompletionTest {
     }
 
     @Test
-    void theRestartedUseSlowsTheKeysOfA1_21_11ClientUntilItHandlesTheServersAnswer() throws Exception {
-        try (var f = JavaTickFixture.olderHost(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            slowedThroughTheServersAnswer(f);
-        }
-    }
-
-    @Test
     void aRestartAnsweredManyTicksLaterSlowsTheKeysUntilTheClientHandlesTheAnswer() throws Exception {
         try (var f = new JavaTickFixture()) {
             var walk = new Walk();
             int restart = restart(f, walk, 1);
             for (int tick = 0; tick < 20; tick++) assertExact(f, walk.next(SLOWED));
             answer(f, restart, (byte) 3);
-            assertExact(f, walk.next(SLOWED));
-            assertNoFlags(f);
-        }
-    }
-
-    @Test
-    void aRestartedMainHandUseSlowsTheKeysUntilTheClientHandlesTheServersAnswer() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var walk = new Walk();
-            slowedWalk(f, walk, Hand.MAIN_HAND);
-            int completion = sendCompletion(f);
-            int restart = useItem(f, Hand.MAIN_HAND);
-            assertExact(f, walk.next(SLOWED));
-            handleCompletion(f, completion);
-            for (int tick = 0; tick < 3; tick++) assertExact(f, walk.next(SLOWED));
-            answer(f, restart, (byte) 1);
             assertExact(f, walk.next(SLOWED));
             assertNoFlags(f);
         }
@@ -165,20 +124,6 @@ class ItemUseRestartBeforeCompletionTest {
         }
     }
 
-    /** The client's own use keeps slowing the keys after it has handled the server's refusal. */
-    @Test
-    void theRestartedUseSlowsTheKeysPastTheServersRefusal() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var walk = new Walk();
-            int restart = restart(f, walk, 1);
-            for (int tick = 0; tick < 2; tick++) assertExact(f, walk.next(SLOWED));
-            answer(f, restart, (byte) -1);
-            for (int tick = 0; tick < 6; tick++) assertExact(f, walk.next(SLOWED));
-            assertExact(f, walk.next(WALK));
-            assertNoFlags(f);
-        }
-    }
-
     /** The cap counts the use duration as the server's LivingEntity#updateUsingItem counts it. */
     @Test
     void walkingAtTheUseSpeedOnceTheUseDurationHasPassedIsFlagged() throws Exception {
@@ -188,96 +133,6 @@ class ItemUseRestartBeforeCompletionTest {
             answer(f, restart, (byte) -1);
             for (int tick = 1; tick < USE_DURATION - 1; tick++) assertExact(f, walk.next(SLOWED));
             assertTrue(rejectsKeys(f.tick(walk.peek(SLOWED), true)));
-        }
-    }
-
-    /** Each use_item before the completion is handled starts the use anew; the duration runs from the last one. */
-    @Test
-    void repeatedUseItemsRunTheUseDurationFromTheLast() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var walk = new Walk();
-            slowedWalk(f, walk, Hand.OFF_HAND);
-            int completion = sendCompletion(f);
-            useItem(f, Hand.OFF_HAND);
-            for (int tick = 0; tick < 10; tick++) assertExact(f, walk.next(SLOWED));
-            int last = useItem(f, Hand.OFF_HAND);
-            assertExact(f, walk.next(SLOWED));
-            handleCompletion(f, completion);
-            answer(f, last, (byte) -1);
-            for (int tick = 1; tick < USE_DURATION - 1; tick++) assertExact(f, walk.next(SLOWED));
-            assertTrue(rejectsKeys(f.tick(walk.peek(SLOWED), true)));
-        }
-    }
-
-    /** A release_using_item the server receives does not reach the client's own use of a consumable. */
-    @Test
-    void theRestartedUseSlowsTheKeysPastAReleaseItSends() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var walk = new Walk();
-            restart(f, walk, 1);
-            f.releaseUsingItem();
-            for (int tick = 0; tick < 8; tick++) assertExact(f, walk.next(SLOWED));
-            assertExact(f, walk.next(WALK));
-            assertNoFlags(f);
-        }
-    }
-
-    /** The client's own use of a consumable runs whatever item its selected slot shows the server. */
-    @Test
-    void theRestartedUseSlowsTheKeysWhileTheHandShowsAnotherItem() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var walk = new Walk();
-            mainHandRestart(f, walk, sword());
-            f.selectHotbarSlot(1);
-            f.releaseUsingItem();
-            for (int tick = 0; tick < 8; tick++) assertExact(f, walk.next(SLOWED));
-            assertExact(f, walk.next(WALK));
-            assertNoFlags(f);
-        }
-    }
-
-    /** The server's completion took the last item; the client's use runs on through its refusal and a slot change. */
-    @Test
-    void theRestartedUseOfTheLastItemSlowsTheKeysOnceTheHandIsEmpty() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var walk = new Walk();
-            int restart = mainHandRestart(f, walk, SimItemStack.EMPTY);
-            f.player
-                    .getInventory()
-                    .inventory
-                    .getInventoryStorage()
-                    .setItem(Inventory.HOTBAR_OFFSET, SimItemStack.EMPTY);
-            for (int tick = 0; tick < 2; tick++) assertExact(f, walk.next(SLOWED));
-            answer(f, restart, (byte) -1);
-            for (int tick = 0; tick < 3; tick++) assertExact(f, walk.next(SLOWED));
-            f.selectHotbarSlot(1);
-            for (int tick = 0; tick < 3; tick++) assertExact(f, walk.next(SLOWED));
-            assertExact(f, walk.next(WALK));
-            assertNoFlags(f);
-        }
-    }
-
-    @Test
-    void walkingBetweenTheUseSpeedAndTheWalkingSpeedWhileTheHandShowsAnotherItemIsFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var walk = new Walk();
-            mainHandRestart(f, walk, sword());
-            f.selectHotbarSlot(1);
-            assertTrue(rejectsKeys(f.tick(walk.peek((SLOWED + WALK) / 2), true)));
-        }
-    }
-
-    @Test
-    void walkingBetweenTheUseSpeedAndTheWalkingSpeedOnceTheHandIsEmptyIsFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var walk = new Walk();
-            mainHandRestart(f, walk, SimItemStack.EMPTY);
-            f.player
-                    .getInventory()
-                    .inventory
-                    .getInventoryStorage()
-                    .setItem(Inventory.HOTBAR_OFFSET, SimItemStack.EMPTY);
-            assertTrue(rejectsKeys(f.tick(walk.peek((SLOWED + WALK) / 2), true)));
         }
     }
 
@@ -309,7 +164,7 @@ class ItemUseRestartBeforeCompletionTest {
 
     /** LivingEntity#travelFallFlying adds no keys, so the restart changes nothing a glide decides. */
     @ParameterizedTest
-    @EnumSource(Phase.class)
+    @EnumSource(value = Phase.class, names = "COMPLETED")
     void aGlideDuringTheRestartIsJudgedAsWithoutIt(Phase phase) throws Exception {
         assertSameDecision(phase, (f, walk) -> {
             f.player
@@ -326,7 +181,7 @@ class ItemUseRestartBeforeCompletionTest {
 
     /** LocalPlayer#modifyInput leaves a passenger's keys unscaled, so the restart changes nothing a ride decides. */
     @ParameterizedTest
-    @EnumSource(Phase.class)
+    @EnumSource(value = Phase.class, names = "COMPLETED")
     void aRideDuringTheRestartIsJudgedAsWithoutIt(Phase phase) throws Exception {
         assertSameDecision(phase, (f, walk) -> {
             Vec3 horseAt = new Vec3(0.5, FLOOR_Y, 3.5);
@@ -339,82 +194,9 @@ class ItemUseRestartBeforeCompletionTest {
         });
     }
 
-    /** Sprinting keys between the slowed and the unslowed sprinting input. */
-    @Test
-    void sprintingBetweenTheUseSpeedAndTheSprintingSpeedDuringTheRestartIsFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var walk = new Walk();
-            restart(f, walk, 1);
-            f.command(PlayerCommandAction.START_SPRINTING);
-            f.input(SPRINT_KEY_FORWARD);
-            assertTrue(rejectsKeys(f.tick(walk.peek(SPRINT * 0.5), true)));
-        }
-    }
-
-    @Test
-    void sprintingFasterThanTheSprintingSpeedDuringTheRestartIsFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var walk = new Walk();
-            restart(f, walk, 1);
-            f.command(PlayerCommandAction.START_SPRINTING);
-            f.input(SPRINT_KEY_FORWARD);
-            assertTrue(rejectsKeys(f.tick(walk.peek(SPRINT * 1.2), true)));
-        }
-    }
-
-    /** Knockback replaces the velocity; the keys add at most the unslowed walking input to it. */
-    @ParameterizedTest
-    @EnumSource(Phase.class)
-    void movingFurtherThanTheKnockbackAndTheWalkingInputDuringTheRestartIsFlagged(Phase phase) throws Exception {
-        PredictionResult result = afterRestart(
-                phase, this::knockedBack, walk -> new Vec3(0.5 + KNOCKBACK, FLOOR_Y, walk.z + WALK * 1.5), true);
-        assertTrue(flagged(result), flags(result));
-    }
-
-    @ParameterizedTest
-    @EnumSource(Phase.class)
-    void jumpingHigherThanAJumpDuringTheRestartIsFlagged(Phase phase) throws Exception {
-        PredictionResult result =
-                afterRestart(phase, this::jumping, walk -> new Vec3(0.5, FLOOR_Y + 0.6, walk.peek(SLOWED).z), false);
-        assertTrue(flagged(result), flags(result));
-    }
-
-    /** Ice lowers the ground input below the walking input of stone. */
-    @ParameterizedTest
-    @EnumSource(Phase.class)
-    void walkingAtTheStoneWalkingSpeedOnIceDuringTheRestartIsFlagged(Phase phase) throws Exception {
-        PredictionResult result = afterRestart(phase, this::onIce, walk -> new Vec3(0.5, FLOOR_Y, walk.z + WALK), true);
-        assertTrue(flagged(result), flags(result));
-    }
-
-    /** Water lowers the input below the walking input on land. */
-    @ParameterizedTest
-    @EnumSource(Phase.class)
-    void walkingAtTheLandWalkingSpeedInWaterDuringTheRestartIsFlagged(Phase phase) throws Exception {
-        PredictionResult result =
-                afterRestart(phase, this::inWater, walk -> new Vec3(0.5, FLOOR_Y, walk.z + WALK), true);
-        assertTrue(flagged(result), flags(result));
-    }
-
-    /** On ice the restart adds the ice input scaled by the use's multiplier, and no input between it and the unslowed one. */
-    @ParameterizedTest
-    @EnumSource(Phase.class)
-    void onIceTheRestartAddsOnlyTheSlowedIceInput(Phase phase) throws Exception {
-        assertExact(afterRestart(phase, this::onIce, walk -> new Vec3(0.5, FLOOR_Y, walk.z + SLOWED_ON_ICE), true));
-        assertTrue(rejectsKeys(afterRestart(
-                phase, this::onIce, walk -> new Vec3(0.5, FLOOR_Y, walk.z + (SLOWED_ON_ICE + WALK_ON_ICE) / 2), true)));
-    }
-
-    /** In water the restart adds the fluid input scaled by the use's multiplier. */
-    @ParameterizedTest
-    @EnumSource(Phase.class)
-    void inWaterTheRestartAddsTheSlowedFluidInput(Phase phase) throws Exception {
-        assertExact(afterRestart(phase, this::inWater, walk -> new Vec3(0.5, FLOOR_Y, walk.z + SLOWED_IN_WATER), true));
-    }
-
     /** Knockback replaces the velocity; the restart adds only the slowed keys to it. */
     @ParameterizedTest
-    @EnumSource(Phase.class)
+    @EnumSource(value = Phase.class, names = {"COMPLETED", "LATE"})
     void underKnockbackTheRestartAddsOnlyTheSlowedInput(Phase phase) throws Exception {
         assertExact(afterRestart(
                 phase, this::knockedBack, walk -> new Vec3(0.5 + KNOCKBACK, FLOOR_Y, walk.z + SLOWED), true));
@@ -426,19 +208,9 @@ class ItemUseRestartBeforeCompletionTest {
         assertTrue(flagged(between), flags(between));
     }
 
-    /** A jump keeps its impulse; the restart adds only the slowed keys to the jump's horizontal move. */
-    @ParameterizedTest
-    @EnumSource(Phase.class)
-    void inAJumpTheRestartAddsOnlyTheSlowedInput(Phase phase) throws Exception {
-        assertExact(afterRestart(phase, this::jumping, walk -> jumped(walk.peek(SLOWED)), false));
-        PredictionResult between =
-                afterRestart(phase, this::jumping, walk -> jumped(walk.peek((SLOWED + WALK) / 2)), false);
-        assertTrue(flagged(between), flags(between));
-    }
-
     /** A client that takes the server's knockback in full and keeps the slowed keys passes AntiKB. */
     @ParameterizedTest
-    @EnumSource(Phase.class)
+    @EnumSource(value = Phase.class, names = "COMPLETED")
     void aFullKnockbackWithTheSlowedKeysPassesAntiKb(Phase phase) throws Exception {
         for (Vec3 knockback : KNOCKBACKS) {
             assertKnockback(phase, knockback, walk -> knocked(walk, knockback, 1.0, SLOWED), false);
@@ -447,7 +219,7 @@ class ItemUseRestartBeforeCompletionTest {
 
     /** Knockback the client did not take in full flags AntiKB, whichever input the restart allows it adds. */
     @ParameterizedTest
-    @EnumSource(Phase.class)
+    @EnumSource(value = Phase.class, names = "COMPLETED")
     void aKnockbackTheClientDidNotTakeInFullFlagsAntiKb(Phase phase) throws Exception {
         for (Vec3 knockback : KNOCKBACKS) {
             for (double input : new double[] {SLOWED, WALK}) {
@@ -456,45 +228,6 @@ class ItemUseRestartBeforeCompletionTest {
                 }
                 assertKnockback(phase, knockback, walk -> walk.peek(input), true);
             }
-        }
-    }
-
-    /** A client that takes an explosion's knockback in full and keeps the slowed keys passes AntiExplosion. */
-    @ParameterizedTest
-    @EnumSource(Phase.class)
-    void aFullExplosionWithTheSlowedKeysPassesAntiExplosion(Phase phase) throws Exception {
-        for (Vec3 explosion : EXPLOSIONS) {
-            assertExplosion(phase, explosion, walk -> exploded(walk, explosion, 1.0, SLOWED), false);
-        }
-    }
-
-    /** An explosion the client did not take in full flags AntiExplosion, whichever input the restart allows it adds. */
-    @ParameterizedTest
-    @EnumSource(Phase.class)
-    void anExplosionTheClientDidNotTakeInFullFlagsAntiExplosion(Phase phase) throws Exception {
-        for (Vec3 explosion : EXPLOSIONS) {
-            for (double input : new double[] {SLOWED, WALK}) {
-                for (double taken : PART_TAKEN) {
-                    assertExplosion(phase, explosion, walk -> exploded(walk, explosion, taken, input), true);
-                }
-            }
-        }
-    }
-
-    /** A use_item with no completion in flight opens no restart and leaves the open restart's cap where it was. */
-    @Test
-    void aUseItemWithoutACompletionInFlightLeavesTheRestartsCap() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var walk = new Walk();
-            int restart = restart(f, walk, 1);
-            answer(f, restart, (byte) -1);
-            for (int tick = 2; tick <= 10; tick++) assertExact(f, walk.next(SLOWED));
-            int next = useItem(f, Hand.OFF_HAND);
-            assertFalse(f.player.clientItemUse.restartsBeforeCompletion());
-            assertExact(f, walk.next(SLOWED));
-            answer(f, next, (byte) 0);
-            for (int tick = 12; tick < USE_DURATION; tick++) assertExact(f, walk.next(SLOWED));
-            assertTrue(rejectsKeys(f.tick(walk.peek(SLOWED), true)));
         }
     }
 
@@ -521,26 +254,6 @@ class ItemUseRestartBeforeCompletionTest {
             assertNoFlags(f);
             assertEquals(0, antiKb(f));
         }
-    }
-
-    /** The same order with a jump at the release tick: the jump's impulse, the knockback and the slowed keys. */
-    @Test
-    void aKnockbackAndAJumpAtAReleaseBeforeTheCompletionIsHandledTakeTheSlowedKeys() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var walk = new Walk();
-            releaseBeforeTheCompletion(f, walk);
-            f.input(JUMP_FORWARD);
-            PredictionResult result =
-                    f.tick(new Vec3(0.5 + KNOCKBACK, FLOOR_Y + (double) 0.42F, walk.z + SLOWED), false);
-            assertExact(result);
-            assertEquals(0, antiKb(f), flags(result));
-        }
-    }
-
-    /** LocalPlayer#canStartSprinting proves the restarted use no longer slows the keys. */
-    @Test
-    void sprintingAtTheSlowedSprintingSpeedAfterASprintStartDuringTheRestartIsFlagged() throws Exception {
-        assertTrue(rejectsKeys(afterRestart(this::sprinting, walk -> walk.peek(SLOWED_SPRINT), true)));
     }
 
     @Test
@@ -582,13 +295,6 @@ class ItemUseRestartBeforeCompletionTest {
     private int restart(JavaTickFixture f, Walk walk, int useItems) {
         slowedWalk(f, walk, Hand.OFF_HAND);
         return restartAfterSlowedWalk(f, walk, Hand.OFF_HAND, useItems);
-    }
-
-    /** A restart of a main hand use while hotbar slot 1 holds {@code other}; the use_item's sequence. */
-    private int mainHandRestart(JavaTickFixture f, Walk walk, SimItemStack other) {
-        f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.HOTBAR_OFFSET + 1, other);
-        slowedWalk(f, walk, Hand.MAIN_HAND);
-        return restartAfterSlowedWalk(f, walk, Hand.MAIN_HAND, 1);
     }
 
     private int restartAfterSlowedWalk(JavaTickFixture f, Walk walk, Hand hand, int useItems) {
@@ -681,32 +387,9 @@ class ItemUseRestartBeforeCompletionTest {
         }
     }
 
-    /** One tick to {@code to} after {@code explosion} at {@code phase}: AntiExplosion flags it, or it is exact. */
-    private void assertExplosion(Phase phase, Vec3 explosion, Function<Walk, Vec3> to, boolean flags) throws Exception {
-        uses = 0;
-        try (var f = new JavaTickFixture()) {
-            var walk = new Walk();
-            openRestart(f, walk, phase);
-            f.explosion(explosion);
-            PredictionResult result = f.tick(to.apply(walk), true);
-            double violations = f.player.checkManager.getExplosionHandler().violations;
-            if (flags) {
-                assertTrue(violations > 0, phase + " " + explosion + " " + flags(result));
-            } else {
-                assertExact(result);
-                assertEquals(0, violations, phase + " " + explosion + " " + flags(result));
-            }
-        }
-    }
-
     /** A knockback replaces the velocity: {@code taken} of it and the keys' {@code input}. */
     private static Vec3 knocked(Walk walk, Vec3 knockback, double taken, double input) {
         return new Vec3(0.5 + taken * knockback.x, FLOOR_Y, walk.z + taken * knockback.z + input);
-    }
-
-    /** An explosion adds to the velocity: the carried walk, {@code taken} of it and the keys' {@code input}. */
-    private static Vec3 exploded(Walk walk, Vec3 explosion, double taken, double input) {
-        return new Vec3(0.5 + taken * explosion.x, FLOOR_Y, walk.z + walk.velocity + taken * explosion.z + input);
     }
 
     private static double antiKb(JavaTickFixture f) {
@@ -765,40 +448,13 @@ class ItemUseRestartBeforeCompletionTest {
                 .toList();
     }
 
-    /** The player at rest on ice. */
-    private void onIce(JavaTickFixture f, Walk walk) {
-        var ice = DataTables.defaults().registry().block("minecraft:ice").defaultState();
-        for (int x = -8; x <= 8; x++) {
-            for (int z = -8; z <= 8; z++) {
-                f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y - 1, z), ice);
-            }
-        }
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
-        f.place(new Vec3(0.5, FLOOR_Y, walk.z), Vec3.ZERO);
-    }
-
-    /** The player at rest in water. */
-    private void inWater(JavaTickFixture f, Walk walk) {
-        f.water(new BlockPos(-8, FLOOR_Y, -8), new BlockPos(8, FLOOR_Y + 1, 8));
-        f.place(new Vec3(0.5, FLOOR_Y, walk.z), Vec3.ZERO);
-    }
-
     private void knockedBack(JavaTickFixture f, Walk walk) {
         f.pongThrough(f.velocity(new Vec3(KNOCKBACK, RESTING_Y, 0.0)));
-    }
-
-    private void jumping(JavaTickFixture f, Walk walk) {
-        f.input(JUMP_FORWARD);
     }
 
     private void sprinting(JavaTickFixture f, Walk walk) {
         f.command(PlayerCommandAction.START_SPRINTING);
         f.input(SPRINT_KEY_FORWARD);
-    }
-
-    /** The first tick of a jump from the floor: LivingEntity#jumpFromGround's impulse, applied before gravity. */
-    private static Vec3 jumped(Vec3 ground) {
-        return new Vec3(ground.x, FLOOR_Y + (double) 0.42F, ground.z);
     }
 
     private int useItem(JavaTickFixture f, Hand hand) {

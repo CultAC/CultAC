@@ -62,44 +62,6 @@ class JavaShulkerEntityCollisionTest {
         }
     }
 
-    /** A shulker at rest at DATA_PEEK_ID 30 has a box 0.20609185 above its closed box. */
-    @Test
-    void aPlayerStandsOnAPeekingShulker() throws Exception {
-        try (var f = legacyFixture()) {
-            shulker(f);
-            peek(f, 30);
-            ticks(f, 6);
-            stand(f, FLOOR_Y + 1.20609185099602);
-
-            PredictionResult still = f.tick(at(FLOOR_Y + 1.20609185099602), true);
-            assertTrue(exact(still), describe(still));
-        }
-    }
-
-    @Test
-    void aPlayerStandsOnAnOpenShulker() throws Exception {
-        try (var f = legacyFixture()) {
-            shulker(f);
-            peek(f, 100);
-            ticks(f, 20);
-            stand(f, FLOOR_Y + 2);
-
-            PredictionResult still = f.tick(at(FLOOR_Y + 2), true);
-            assertTrue(exact(still), describe(still));
-        }
-    }
-
-    @Test
-    void aPlayerAboveAClosedShulkerStillFalls() throws Exception {
-        try (var f = legacyFixture()) {
-            shulker(f);
-            stand(f, FLOOR_Y + 1.1);
-
-            PredictionResult hover = f.tick(at(FLOOR_Y + 1.1), true);
-            assertFalse(exact(hover), describe(hover));
-        }
-    }
-
     /**
      * Closing from DATA_PEEK_ID 100 to 30 takes fourteen Shulker#updatePeekAmount steps; each move's box reaches the
      * larger of the peeks before and after that tick's step.

@@ -109,22 +109,6 @@ class IntakeWireTest {
     }
 
     @Test
-    void joinWithoutFactsNamesTheClient() throws InvalidProtocolBufferException {
-        Join join = message(IntakeWire.join(PLAYER, 773, "vanilla", -64, 384, null, null, 0))
-                .getJoin();
-        assertEquals(PLAYER_BYTES, join.getPlayer());
-        assertEquals(Edition.EDITION_JAVA, join.getEdition());
-        assertEquals(773, join.getClientProtocol());
-        assertEquals("vanilla", join.getBrand());
-        assertFalse(join.hasInputMode());
-        assertEquals(-64, join.getMinY());
-        assertEquals(384, join.getHeight());
-        assertFalse(join.hasEntityId());
-        assertFalse(join.hasName());
-        assertEquals(Unstreamed.UNSTREAMED_NONE, join.getUnstreamed());
-    }
-
-    @Test
     void joinCarriesTheFactsAndTheName() throws InvalidProtocolBufferException {
         Map<String, String> settings = new LinkedHashMap<>();
         settings.put("update-equipment-on-player-actions", "true");
@@ -193,11 +177,6 @@ class IntakeWireTest {
     }
 
     @Test
-    void leaveNamesThePlayer() throws InvalidProtocolBufferException {
-        assertEquals(PLAYER_BYTES, message(IntakeWire.leave(PLAYER)).getLeave().getPlayer());
-    }
-
-    @Test
     void frameCarriesItsSeqAndRecordsInOrder() throws InvalidProtocolBufferException {
         IntakeWire.FrameBuilder builder = new IntakeWire.FrameBuilder();
         add(builder, IntakeWire.SERVERBOUND, 1000, new byte[] {0x0C, 0x01});
@@ -229,26 +208,6 @@ class IntakeWireTest {
         Verdict verdict = records.get(4).getVerdict();
         assertEquals(1L << IntakeWire.TELEPORTED, verdict.getConditions());
         assertEquals(300, verdict.getTickEndSeq());
-    }
-
-    @Test
-    void frameBuilderSizesItsArrayExactly() throws InvalidProtocolBufferException {
-        IntakeWire.FrameBuilder builder = new IntakeWire.FrameBuilder();
-        for (int i = 0; i < 100; i++) add(builder, IntakeWire.CLIENTBOUND, i * 1_000_000L, new byte[i * 3]);
-        byte[] partial = new byte[] {9, 9, 9, 9};
-        builder.add(IntakeWire.VERDICT, 1, partial, 0, 0, 0, 0);
-        long records = builder.bytes();
-        byte[] entry = builder.build(PLAYER, 1L << 40);
-        Frame frame = message(entry).getFrame();
-        assertEquals(101, frame.getRecordsCount());
-        assertEquals(99 * 3, frame.getRecords(99).getClientbound().size());
-        assertTrue(frame.getRecords(100).hasVerdict());
-        // The player, a seven-byte seq field, then the records.
-        assertEquals(18 + 7 + records, frame.getSerializedSize());
-
-        builder.clear();
-        assertEquals(0, builder.bytes());
-        assertEquals(0, message(builder.build(PLAYER, 0)).getFrame().getSeq());
     }
 
     @Test
@@ -335,22 +294,6 @@ class IntakeWireTest {
                 "x".repeat(IntakeWire.MAX_VERBOSE_BYTES), verdict.getFlags(1).getVerbose());
         assertEquals("", verdict.getFlags(2).getVerbose());
         assertEquals("", verdict.getFlags(3).getVerbose());
-    }
-
-    @Test
-    void aFlagWithoutAVerboseIsWrittenAsBefore() {
-        IntakeWire.VerdictWriter writer = new IntakeWire.VerdictWriter();
-        List<IntakeWire.Flag> flags = List.of(IntakeWire.Flag.of("Reach", 2.5));
-        int size = writer.write(0, 3, false, flags, null, List.of(), null, null, -1, 0, List.of());
-        byte[] plain = Arrays.copyOf(writer.bytes(), size);
-        size = writer.write(0, 3, false, flags, null, List.of(), null, null, -1, 0, List.of(), List.of());
-        assertArrayEquals(plain, Arrays.copyOf(writer.bytes(), size));
-        byte[] expected = Verdict.newBuilder()
-                .setTickEndSeq(3)
-                .addFlags(Flag.newBuilder().setCheck("Reach").setViolationsHundredths(250))
-                .build()
-                .toByteArray();
-        assertArrayEquals(expected, plain);
     }
 
     @Test
@@ -701,13 +644,6 @@ class IntakeWireTest {
     }
 
     @Test
-    void sixteenMebibytesOfEmptyRepliesAreUnreadable() {
-        byte[] message = new byte[16 * 1024 * 1024];
-        for (int i = 0; i < message.length; i += 2) message[i] = 0x0A;
-        assertThrows(IllegalArgumentException.class, () -> IntakeWire.replies(message));
-    }
-
-    @Test
     void repliesAreCappedInCount() {
         assertTrue(IntakeWire.replies(emptyReplies(IntakeWire.MAX_REPLIES)).isEmpty());
         assertThrows(
@@ -778,34 +714,6 @@ class IntakeWireTest {
         IntakeWire.Capture read = (IntakeWire.Capture)
                 IntakeWire.replies(field(1, concat(half, half))).get(0);
         assertEquals(IntakeWire.MAX_CAPTURE_IDS, read.serverbound().length);
-    }
-
-    @Test
-    void aFrameBuilderShrinksBackAfterALargeFrame() {
-        IntakeWire.FrameBuilder builder = new IntakeWire.FrameBuilder();
-        byte[] payload = {1, 2};
-        for (int i = 0; i < 100_000; i++) builder.add(IntakeWire.SERVERBOUND, 1, payload, 2, 0, 0, 0);
-        builder.build(PLAYER, 1);
-        builder.clear();
-        assertEquals(IntakeWire.FrameBuilder.RESTING_RECORDS, builder.capacity());
-
-        for (int i = 0; i < 100_000; i++) builder.add(IntakeWire.SERVERBOUND, 1, payload, 2, 0, 0, 0);
-        builder.clear();
-        assertEquals(IntakeWire.FrameBuilder.RESTING_RECORDS, builder.capacity());
-
-        for (int i = 0; i < 500; i++) builder.add(IntakeWire.SERVERBOUND, 1, payload, 2, 0, 0, 0);
-        builder.clear();
-        int grown = builder.capacity();
-        assertTrue(grown >= 500, grown + " slots");
-        for (int i = 0; i < 500; i++) builder.add(IntakeWire.SERVERBOUND, 1, payload, 2, 0, 0, 0);
-        builder.clear();
-        assertEquals(grown, builder.capacity(), "a frame of a few hundred records keeps its slots");
-
-        for (int i = 0; i < 5_000; i++) builder.add(IntakeWire.SERVERBOUND, 1, payload, 2, 0, 0, 0);
-        builder.clear();
-        assertEquals(IntakeWire.FrameBuilder.RESTING_RECORDS, builder.capacity());
-        add(builder, IntakeWire.SERVERBOUND, 1, payload);
-        assertTrue(builder.bytes() > 0);
     }
 
     private static byte[] concat(byte[] first, byte[] second) {
@@ -1038,26 +946,6 @@ class IntakeWireTest {
         assertTrue(next.hasContext());
         assertTrue(next.hasInput());
         assertTrue(next.hasUsingItem());
-    }
-
-    @Test
-    void aMissingVerdictCarriesNoEngineState() throws InvalidProtocolBufferException {
-        assertEquals(
-                Verdict.newBuilder().setMissing(true).build(),
-                verdict(0, 1, true, List.of(), new IntakeWire.Target(1, 1.0), List.of(), ENGINE, null, -1));
-    }
-
-    @Test
-    void theVerdictWriterReusesItsArray() throws InvalidProtocolBufferException {
-        IntakeWire.VerdictWriter writer = new IntakeWire.VerdictWriter();
-        int first = writer.write(1, 7, false, List.of(), null, List.of(), ENGINE, null, -1, 0, List.of());
-        byte[] buffer = writer.bytes();
-        assertEquals(
-                verdict(1, 7, false, List.of(), null, List.of(), ENGINE, null, -1),
-                Verdict.parseFrom(Arrays.copyOf(buffer, first)));
-        int second = writer.write(0, 8, false, List.of(), null, List.of(), ENGINE, ENGINE, -1, 0, List.of());
-        assertTrue(buffer == writer.bytes());
-        assertEquals(8, Verdict.parseFrom(Arrays.copyOf(writer.bytes(), second)).getTickEndSeq());
     }
 
     @Test

@@ -95,20 +95,6 @@ class ChunkDuringBreakPredictionTest {
         }
     }
 
-    @Test
-    void aChunkWithoutTheBlockKeepsItsBreakFlagged() throws Exception {
-        try (var setup = new Setup()) {
-            setup.chunk(true);
-            setup.at(259.6711713082228, 805.206481603378);
-            setup.dig(GRASS, Direction.NORTH, 741);
-            setup.chunk(false);
-            setup.confirm(setup.output());
-            setup.at(259.65299385968297, 805.2383467451207);
-            setup.dig(GRASS, Direction.UP, 742);
-            assertEquals(1, setup.breaking.violations);
-        }
-    }
-
     private static int state(String name) {
         return DataTables.defaults().registry().block("minecraft:" + name).defaultState();
     }

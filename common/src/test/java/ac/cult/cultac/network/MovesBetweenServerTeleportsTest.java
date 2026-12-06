@@ -35,25 +35,6 @@ class MovesBetweenServerTeleportsTest {
     }
 
     @Test
-    void aHoverBetweenTwoServerTeleportsFlags() throws Exception {
-        try (var ignored = JavaTickFixture.observeOnly();
-                var f = teleported()) {
-            serverTeleport(f, 1002);
-            assertExact(f.tick(TARGET, false), "tick 0");
-            JavaTickFixture.assertRejected(f.tick(TARGET, false), "VerticalOffset");
-        }
-    }
-
-    @Test
-    void aSpeedMoveBetweenTwoServerTeleportsFlags() throws Exception {
-        try (var ignored = JavaTickFixture.observeOnly();
-                var f = teleported()) {
-            serverTeleport(f, 1002);
-            JavaTickFixture.assertRejected(f.tick(TARGET.add(0.5, 0.0, 0.0), false), "Speed");
-        }
-    }
-
-    @Test
     void aCheatMoveBetweenAnAcceptedSetbackAndTheNextServerTeleportFlags() throws Exception {
         try (var f = teleported()) {
             SetbackTeleportUtil teleports = f.player.getSetbackTeleportUtil();

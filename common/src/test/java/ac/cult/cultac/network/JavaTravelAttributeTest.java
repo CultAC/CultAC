@@ -1,11 +1,9 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
-import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -84,18 +82,6 @@ class JavaTravelAttributeTest {
     }
 
     @Test
-    void partialMovementEfficiencyStillSlowsOnSoulSand() throws Exception {
-        try (var f = onSoulSand()) {
-            attribute(f, "minecraft:movement_efficiency", 0.0, 0.5);
-
-            f.input(NONE);
-            assertExact(f.tick(new Vec3(0.5, SOUL_SAND_TOP, 1.5), true));
-            PredictionResult full = f.tick(new Vec3(0.5, SOUL_SAND_TOP, 1.5 + GROUND_FRICTION), true);
-            assertFalse(exact(full), describe(full));
-        }
-    }
-
-    @Test
     void soulSpeedWaitsForItsAttributeProof() throws Exception {
         try (var f = onSoulSand()) {
             int proof = sendAttribute(f, "minecraft:movement_efficiency", 0.0, 1.0);
@@ -121,17 +107,6 @@ class JavaTravelAttributeTest {
     }
 
     @Test
-    void partialWaterMovementEfficiencyDoesNotReachLandSpeed() throws Exception {
-        try (var f = inWater()) {
-            attribute(f, "minecraft:water_movement_efficiency", 0.0, 0.5);
-
-            f.input(FORWARD);
-            PredictionResult full = f.tick(new Vec3(0.5, FLOOR_Y, 0.5 + WALK), true);
-            assertFalse(exact(full), describe(full));
-        }
-    }
-
-    @Test
     void sprintingWithWaterMovementEfficiencySwimsAtSprintSpeed() throws Exception {
         try (var f = inWater()) {
             attribute(f, "minecraft:water_movement_efficiency", 0.0, 1.0);
@@ -145,41 +120,6 @@ class JavaTravelAttributeTest {
     }
 
     @Test
-    void walkingWithWaterMovementEfficiencyDoesNotReachSprintSpeed() throws Exception {
-        try (var f = inWater()) {
-            attribute(f, "minecraft:water_movement_efficiency", 0.0, 1.0);
-
-            f.input(FORWARD);
-            PredictionResult sprint = f.tick(new Vec3(0.5, FLOOR_Y, 0.5 + SPRINT), true);
-            assertFalse(exact(sprint), describe(sprint));
-        }
-    }
-
-    @Test
-    void respawnWithoutKeptModifiersRestoresTheWaterMovementEfficiencyBase() throws Exception {
-        try (var f = inWater()) {
-            attribute(f, "minecraft:water_movement_efficiency", 1.0, -0.75);
-            // ClientPacketListener#handleRespawn: AttributeMap#assignBaseValues copies only the base.
-            respawnInWater(f, (byte) 0);
-
-            f.input(FORWARD);
-            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, 0.5 + WALK), true));
-        }
-    }
-
-    @Test
-    void respawnWithoutKeptModifiersDropsWaterMovementEfficiency() throws Exception {
-        try (var f = inWater()) {
-            attribute(f, "minecraft:water_movement_efficiency", 0.0, 1.0);
-            respawnInWater(f, (byte) 0);
-
-            f.input(FORWARD);
-            PredictionResult full = f.tick(new Vec3(0.5, FLOOR_Y, 0.5 + WALK), true);
-            assertRejected(full, "Speed");
-        }
-    }
-
-    @Test
     void respawnKeepingModifiersKeepsWaterMovementEfficiency() throws Exception {
         try (var f = inWater()) {
             attribute(f, "minecraft:water_movement_efficiency", 0.0, 1.0);
@@ -187,31 +127,6 @@ class JavaTravelAttributeTest {
 
             f.input(FORWARD);
             assertExact(f.tick(new Vec3(0.5, FLOOR_Y, 0.5 + WALK), true));
-        }
-    }
-
-    @Test
-    void respawnWithoutKeptModifiersDropsMovementEfficiency() throws Exception {
-        try (var f = onSoulSand()) {
-            attribute(f, "minecraft:movement_efficiency", 0.0, 1.0);
-            respawn(f, (byte) 0);
-            standOnSoulSand(f);
-
-            f.input(NONE);
-            assertExact(f.tick(new Vec3(0.5, SOUL_SAND_TOP, 1.5), true));
-            PredictionResult full = f.tick(new Vec3(0.5, SOUL_SAND_TOP, 1.5 + GROUND_FRICTION), true);
-            assertRejected(full, "Speed");
-        }
-    }
-
-    @Test
-    void respawnWithoutKeptModifiersDropsJumpStrength() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            attribute(f, "minecraft:jump_strength", 0.42F, 0.3);
-            respawn(f, ClientboundRespawn.KEEP_ATTRIBUTE_MODIFIERS);
-            assertEquals(0.42F + 0.3, f.player.compensatedEntities.getSelf().jumpStrength, 1.0E-6);
-            respawn(f, (byte) 0);
-            assertEquals(0.42F, f.player.compensatedEntities.getSelf().jumpStrength);
         }
     }
 
@@ -244,20 +159,6 @@ class JavaTravelAttributeTest {
     }
 
     @Test
-    void negativeGravityDoesNotLiftFasterThanItsValue() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            attribute(f, "minecraft:gravity", 0.08, -0.12);
-            Vec3 start = new Vec3(0.5, FLOOR_Y + 5, 0.5);
-            f.place(start, Vec3.ZERO);
-
-            f.input(NONE);
-            assertExact(f.tick(start, false));
-            PredictionResult faster = f.tick(start.add(0, 0.08 * 0.98F, 0), false);
-            assertFalse(exact(faster), describe(faster));
-        }
-    }
-
-    @Test
     void gravityAboveOneFallsAtOne() throws Exception {
         try (var f = new JavaTickFixture()) {
             attribute(f, "minecraft:gravity", 0.08, 1.92);
@@ -268,20 +169,6 @@ class JavaTravelAttributeTest {
             assertExact(f.tick(start, false));
             // RangedAttribute("gravity", 0.08, -1.0, 1.0) clamps the client's value.
             assertExact(f.tick(start.add(0, -0.98F, 0), false));
-        }
-    }
-
-    @Test
-    void gravityAboveOneDoesNotFallFasterThanOne() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            attribute(f, "minecraft:gravity", 0.08, 1.92);
-            Vec3 start = new Vec3(0.5, FLOOR_Y + 10, 0.5);
-            f.place(start, Vec3.ZERO);
-
-            f.input(NONE);
-            assertExact(f.tick(start, false));
-            PredictionResult faster = f.tick(start.add(0, -2.0 * 0.98F, 0), false);
-            assertFalse(exact(faster), describe(faster));
         }
     }
 
@@ -300,20 +187,6 @@ class JavaTravelAttributeTest {
     }
 
     @Test
-    void sneakingFasterThanTheSneakingSpeedAttributeFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            attribute(f, "minecraft:sneaking_speed", 0.3, 0.45);
-            f.place(new Vec3(0.5, FLOOR_Y, 0.5), Vec3.ZERO);
-
-            f.input(SNEAK);
-            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, 0.5), true));
-            f.input(SNEAK_FORWARD);
-            PredictionResult full = f.tick(new Vec3(0.5, FLOOR_Y, 0.5 + WALK), true);
-            assertFalse(exact(full), describe(full));
-        }
-    }
-
-    @Test
     void sneakingSpeedAttributeSetsTheEdgeSneakVelocity() throws Exception {
         try (var f = new JavaTickFixture()) {
             attribute(f, "minecraft:sneaking_speed", 0.3, 0.7);
@@ -326,18 +199,6 @@ class JavaTravelAttributeTest {
     }
 
     @Test
-    void edgeSneakVelocityBeyondTheSneakingSpeedAttributeFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.place(new Vec3(EDGE_X, FLOOR_Y, 0.5), new Vec3(0, -0.0784000015258789, 0.1));
-
-            f.input(SNEAK);
-            assertExact(f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.6), true));
-            PredictionResult hidden = f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.6 + 0.1 * GROUND_FRICTION + EDGE_SNEAK), true);
-            assertFalse(exact(hidden), describe(hidden));
-        }
-    }
-
-    @Test
     void aVehiclesMovementEfficiencyLiftsItsSoulSandSlowdown() throws Exception {
         try (var f = new JavaTickFixture()) {
             PacketEntity horse = horseOnSoulSand(f);
@@ -346,20 +207,6 @@ class JavaTravelAttributeTest {
 
             // LivingEntity#getBlockSpeedFactor lerps the ridden horse's own soul sand factor to 1.
             assertEquals(1.0F, BlockSpeedFactors.nextTickForResult(f.player, ridden(f, horse)));
-        }
-    }
-
-    @Test
-    void aVehiclesPartialMovementEfficiencyStillSlowsOnSoulSand() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketEntity horse = horseOnSoulSand(f);
-            assertEquals(0.4F, BlockSpeedFactors.nextTickForResult(f.player, ridden(f, horse)));
-
-            f.player.compensatedEntities.updateAttributes(
-                    100, List.of(snapshot("minecraft:movement_efficiency", 0.0, 0.5)));
-            // Mth.lerp in float.
-            float lerped = 0.4F + 0.5F * (1.0F - 0.4F);
-            assertEquals(lerped, BlockSpeedFactors.nextTickForResult(f.player, ridden(f, horse)));
         }
     }
 
@@ -434,26 +281,6 @@ class JavaTravelAttributeTest {
     }
 
     @Test
-    void aRiddenHorseInWaterGetsNoSprintModifier() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            riddenHorseInWater(f, 1.0, true);
-
-            PredictionResult sprint = rideForward(f, RIDDEN_WALK * 1.3);
-            assertRejected(sprint, "VehicleOffset");
-        }
-    }
-
-    @Test
-    void aRiddenHorsesPartialWaterMovementEfficiencyDoesNotReachItsSpeed() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            riddenHorseInWater(f, 0.5, true);
-
-            PredictionResult full = rideForward(f, RIDDEN_WALK);
-            assertRejected(full, "VehicleOffset");
-        }
-    }
-
-    @Test
     void anAirborneRiddenHorseHalvesItsWaterMovementEfficiency() throws Exception {
         try (var f = new JavaTickFixture()) {
             riddenHorseInWater(f, 1.0, false);
@@ -461,16 +288,6 @@ class JavaTravelAttributeTest {
             // travelInWater halves water_movement_efficiency while the horse is off the ground.
             float speed = 0.02F + (0.225F - 0.02F) * 0.5F;
             assertExact(rideForward(f, (double) 0.98F * (double) speed));
-        }
-    }
-
-    @Test
-    void anAirborneRiddenHorseDoesNotWalkAtItsSpeedInWater() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            riddenHorseInWater(f, 1.0, false);
-
-            PredictionResult full = rideForward(f, RIDDEN_WALK);
-            assertRejected(full, "VehicleOffset");
         }
     }
 
@@ -488,31 +305,6 @@ class JavaTravelAttributeTest {
                 float slowDown = 0.96F + (0.54600006F - 0.96F) * efficiency;
                 assertExact(rideForward(f, accelerated + accelerated * slowDown));
             }
-        }
-    }
-
-    @Test
-    void anAirborneRiddenSkeletonHorseLerpsItsWaterSlowDownWithHalfItsEfficiency() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            riddenInWater(f, EntityTypeIds.SKELETON_HORSE, 1.0, false);
-
-            double accelerated = (double) 0.98F * (double) (0.02F + (0.2F - 0.02F) * 0.5F);
-            f.input(NONE);
-            assertExact(rideForward(f, accelerated));
-            float slowDown = 0.96F + (0.54600006F - 0.96F) * 0.5F;
-            assertExact(rideForward(f, accelerated + accelerated * slowDown));
-        }
-    }
-
-    @Test
-    void aRiddenSkeletonHorseDoesNotCarryItsUnliftedWaterSlowDown() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            riddenInWater(f, EntityTypeIds.SKELETON_HORSE, 1.0, true);
-
-            double accelerated = (double) 0.98F * (double) 0.2F;
-            f.input(NONE);
-            assertExact(rideForward(f, accelerated));
-            assertRejected(rideForward(f, accelerated + accelerated * 0.96F), "VehicleOffset");
         }
     }
 

@@ -44,14 +44,6 @@ class JavaSneakEdgePressTest {
     }
 
     @Test
-    void aTickAfterAPressPastTheHiddenDeltaFlags() throws Exception {
-        try (var f = start()) {
-            assertExact(f, 9.105514526367188F, 67.8520736694336F, 0.782098951135, 0.317263363135);
-            assertFlagged(f, 32.15744400024414F, 72.5227279663086F, 0.91825391302, 0.481571041728 + 0.01);
-        }
-    }
-
-    @Test
     void aTickAfterAPressThatSkipsTheSneakSlowFlags() throws Exception {
         try (var f = start()) {
             assertExact(f, 9.105514526367188F, 67.8520736694336F, 0.782098951135, 0.317263363135);

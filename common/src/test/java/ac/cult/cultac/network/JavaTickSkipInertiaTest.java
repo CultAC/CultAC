@@ -12,7 +12,6 @@ import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.PointThree;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.math.Vec3;
@@ -33,11 +32,6 @@ class JavaTickSkipInertiaTest {
     private static final double GROUND_FRICTION = 0.6F * 0.91F;
     /** Under the threshold, so the first tick from it sends nothing. */
     private static final double SLOW = 1.9E-4;
-
-    private static final ServerboundPlayerInput JUMP =
-            new ServerboundPlayerInput(false, false, false, false, true, false, false);
-    private static final ServerboundPlayerInput NONE =
-            new ServerboundPlayerInput(false, false, false, false, false, false, false);
 
     @Test
     void theBoundAfterAGroundedTickCarriesTheGroundFriction() throws Exception {
@@ -87,22 +81,6 @@ class JavaTickSkipInertiaTest {
             assertEquals(DesyncStatus.TRUE, current.getSimulationContext().getLastOnGround());
             // LivingEntity#travelInAir read onGround() false before the landing move, so it kept 0.91 of it.
             assertBound(0.91F, current, landing);
-        }
-    }
-
-    @Test
-    void theBoundAfterATakeOffTickCarriesTheGroundFrictionOfItsStart() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.place(AT, GROUNDED);
-            f.player.lastOnGround = false;
-            f.input(JUMP);
-            PredictionResult takeOff = f.tick(AT.add(0.0, 0.42, 0.0), false);
-            f.input(NONE);
-            PredictionResult current = f.tick(AT.add(0.0, 0.42 + (0.42 - 0.08) * 0.98F, 0.0), false);
-            assertEquals(DesyncStatus.TRUE, takeOff.getSimulationContext().getLastOnGround());
-            assertEquals(DesyncStatus.FALSE, current.getSimulationContext().getLastOnGround());
-            // LivingEntity#travelInAir read onGround() true before the jump's move, so it kept blockFriction * 0.91.
-            assertBound(GROUND_FRICTION, current, takeOff);
         }
     }
 

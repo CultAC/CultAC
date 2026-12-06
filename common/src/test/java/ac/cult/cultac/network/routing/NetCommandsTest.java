@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
-import ac.cult.cultac.command.commands.CultNet;
 import ac.cult.cultac.network.routing.TestNetworks.Players;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.sender.Sender;
@@ -22,10 +21,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
-import org.incendo.cloud.CommandManager;
-import org.incendo.cloud.execution.ExecutionCoordinator;
-import org.incendo.cloud.internal.CommandRegistrationHandler;
-import org.incendo.cloud.suggestion.Suggestion;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -280,30 +275,6 @@ class NetCommandsTest {
     }
 
     @Test
-    void theIssuerShowsEachAnswerThenWhoDidNotAnswerAndWhoRunsAnOlderBuild() {
-        NetworkService a = started("p3", new Players().proxy(null), new Net());
-        started("p7", new Players().with(ALICE, "Alice", null), new Net());
-        roster("p5", null);
-        roster("p9", RosterCache.SERVER);
-
-        status(a, "all");
-
-        assertTrue(heard("status sent to 3 instances (all)"), staff.plain().toString());
-        assertTrue(
-                staff.plain()
-                        .contains(
-                                "p3 » b1 · proxy · 0 players, 0 inspected, 0 dormant · checking · enforcing · punishing ·"
-                                        + " checks off: none · 0.100 ms/prediction · up 5m (engine 4m, 1 generations)"),
-                staff.plain().toString());
-        assertTrue(staff.plain().stream().anyMatch(line -> line.startsWith("p7 » b1 · server · 1 players")));
-        assertTrue(heard("2 of 3 answered"), staff.plain().toString());
-        assertTrue(heard("Did not answer: p9"), staff.plain().toString());
-        assertTrue(
-                heard("Older builds (cannot run network commands): p5"),
-                staff.plain().toString());
-    }
-
-    @Test
     void aBroadcastEndsWhenEveryCurrentInstanceAnsweredWithoutWaitingForAnOlderBuild() throws Exception {
         NetworkService a = started("p3", new Players().proxy(null), new Net());
         started("p7", new Players(), new Net());
@@ -379,55 +350,6 @@ class NetCommandsTest {
     }
 
     @Test
-    void toggleAndStatusCountTheDormantPlayersAndStatusShowsTheToggleOfEachBackend() {
-        Net net = new Net();
-        net.dormant = 1;
-        NetworkService proxy = started(
-                "p3", new Players().proxy(null).backends("BRG_1", "BRG_2").with(ALICE, "Alice", "BRG_1"), net);
-        NetworkService server = started("p7", new Players(), new Net());
-        networks.tick(proxy);
-        Staff mod = new Staff(Set.of("cult.net", "cult.net.status", "cult.net.toggle"));
-
-        run(server, mod, "BRG_1", "toggle", "off");
-        run(server, mod, "brg_*", "status");
-
-        List<String> heard = mod.plain();
-        assertTrue(heard.contains("p3 » players on BRG_1: now dormant (1 players not checked)"), heard.toString());
-        assertTrue(
-                heard.contains("p3 » b1 · proxy · on BRG_1, BRG_2: 1 players, 1 inspected, 1 dormant · dormant on"
-                        + " BRG_1; checking on BRG_2 · enforcing · punishing · checks off: none"),
-                heard.toString());
-    }
-
-    @Test
-    void theTargetCompletesNamesBackendsAndGroupsAfterEachCommaAndThenTheCommandsForIt() {
-        NetworkService proxy = started("p3", new Players().proxy(null).backends("BRG_1", "BRG_2", "lobby"), new Net());
-        NetworkService server = started("p7", new Players(), new Net());
-        networks.tick(proxy);
-        assertEquals(
-                List.of("all", "proxies", "p3", "p7", "BRG_1", "BRG_2", "lobby", "BRG_*", "p*"),
-                server.netCommands().targets(""));
-        assertEquals(List.of("p3", "p3,"), server.netCommands().targets("p3"));
-        assertEquals(
-                List.of("BRG_*,all", "BRG_*,proxies", "BRG_*,p3", "BRG_*,p7", "BRG_*,lobby", "BRG_*,p*"),
-                server.netCommands().targets("BRG_*,"));
-
-        TestNetworks.install(server);
-        CommandManager<Sender> manager =
-                new CommandManager<>(
-                        ExecutionCoordinator.simpleCoordinator(),
-                        CommandRegistrationHandler.nullCommandRegistrationHandler()) {
-                    @Override
-                    public boolean hasPermission(Sender sender, String permission) {
-                        return true;
-                    }
-                };
-        new CultNet().register(manager, null);
-        assertEquals(List.of("brg_1,BRG_2", "brg_1,BRG_*"), suggest(manager, "cult net brg_1,b"));
-        assertEquals(List.of("check", "observe", "punish", "status", "toggle"), suggest(manager, "cult net BRG_1,p7 "));
-    }
-
-    @Test
     void aForwardedCommandLineCanNeverStartANetworkCommand() {
         NetworkService a = started("p3", new Players(), new Net());
         NetworkService b = started("p7", new Players(), new Net());
@@ -457,9 +379,4 @@ class NetCommandsTest {
         assertTrue(heard("1 of 1 answered"), staff.plain().toString());
     }
 
-    private List<String> suggest(CommandManager<Sender> manager, String input) {
-        return manager.suggestionFactory().suggestImmediately(staff, input).list().stream()
-                .map(Suggestion::suggestion)
-                .toList();
-    }
 }

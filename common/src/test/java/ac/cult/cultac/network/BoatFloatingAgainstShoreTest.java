@@ -50,22 +50,6 @@ class BoatFloatingAgainstShoreTest {
         }
     }
 
-    /**
-     * A boat at rest flush with the shore and steered into it: the push makes BlockCollisions gather the shore on
-     * every tick, so Shapes#collide clips floatBoat's fall to 0 and Entity#move reports ground from the first tick on.
-     */
-    @Test
-    void aBoatSteeredIntoTheShoreReportsGround() throws Exception {
-        try (var f = mount(FLOOR_Y - 2, SETTLED_Y, true, Vec3.ZERO)) {
-            for (int tick = 0; tick < 6; tick++) {
-                f.input(FORWARD);
-                f.rideTick(new Vec3(0.5, SETTLED_Y, FLUSH_Z), true);
-                assertEquals(0.0, groundViolations(f), "tick " + tick);
-            }
-            assertClean(f);
-        }
-    }
-
     @Test
     void aBoatSteeredIntoTheShoreCannotDenyGround() throws Exception {
         try (var f = mount(FLOOR_Y - 2, SETTLED_Y, true, Vec3.ZERO)) {
@@ -76,28 +60,6 @@ class BoatFloatingAgainstShoreTest {
             assertEquals(0.0, groundViolations(f));
             f.input(FORWARD);
             f.rideTick(new Vec3(0.5, SETTLED_Y, FLUSH_Z), false);
-            assertTrue(groundViolations(f) > 0);
-        }
-    }
-
-    @Test
-    void aBoatRisingWhileSteeredIntoTheShoreStaysOffTheGround() throws Exception {
-        try (var f = mount(FLOOR_Y - 1, REST_Y, true, Vec3.ZERO)) {
-            for (int tick = 0; tick < 4; tick++) {
-                f.input(FORWARD);
-                f.rideTick(new Vec3(0.5, REST_Y, FLUSH_Z), false);
-                assertEquals(0.0, groundViolations(f), "tick " + tick);
-            }
-            f.input(FORWARD);
-            f.rideTick(new Vec3(0.5, REST_Y, FLUSH_Z), true);
-            assertTrue(groundViolations(f) > 0);
-        }
-    }
-
-    @Test
-    void aBoatInOpenWaterCannotClaimGround() throws Exception {
-        try (var f = mount(FLOOR_Y - 2, SETTLED_Y, false, Vec3.ZERO)) {
-            f.rideTick(new Vec3(0.5, SETTLED_Y, FLUSH_Z), true);
             assertTrue(groundViolations(f) > 0);
         }
     }

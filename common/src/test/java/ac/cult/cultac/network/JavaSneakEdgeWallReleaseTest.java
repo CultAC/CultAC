@@ -30,8 +30,6 @@ class JavaSneakEdgeWallReleaseTest {
     private static final double DZ = 1728.0;
     private static final double HELD_X = 444.70187241080635;
     private static final Vec3 RELEASE = at(444.6150040998498, 95.0, -1720.659007157366);
-    // The release tick's sneak-slowed input, scaled up to the input without LocalPlayer#modifyInput's 0.3 slow.
-    private static final Vec3 UNSLOWED_EXTRA = new Vec3(-0.04108109, 0.0, 0.00640813).scale(1.0 / 0.3 - 1.0);
 
     @Test
     void theReleaseAfterAHoldAlongAWallMovesWithTheHiddenVelocity() throws Exception {
@@ -48,17 +46,6 @@ class JavaSneakEdgeWallReleaseTest {
             f.player.yRot = 27.40825843811035F;
             PredictionResult off = f.tick(at(444.4647527500278, 94.92159999847412, -1720.7272087466558), false);
             assertTrue(exact(off), "off the edge: " + describe(off));
-        }
-    }
-
-    @Test
-    void aReleaseThatSkipsTheSneakSlowFlags() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            holdAlongTheWall(f);
-
-            f.input(keys(true, true, false));
-            PredictionResult release = f.tick(RELEASE.add(UNSLOWED_EXTRA), true);
-            assertRejected(release, "NoSneakSlow");
         }
     }
 

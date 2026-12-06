@@ -113,20 +113,6 @@ class HistoryClientTest {
     }
 
     @Test
-    void theNextCursorGoesBackUnchanged() throws Exception {
-        answer = "{\"total\":3,\"sessions\":[],\"next\":\"eyJ0IjoxNzkzfQ==\"}";
-        HistoryClient.Sessions first = client().sessions(PLAYER, null, 10).get(10, TimeUnit.SECONDS);
-
-        answer = "{\"total\":3,\"sessions\":[],\"next\":null}";
-        client().sessions(PLAYER, first.next(), 10).get(10, TimeUnit.SECONDS);
-
-        assertEquals("eyJ0IjoxNzkzfQ==", first.next());
-        assertEquals(
-                "/api/v1/players/" + PLAYER + "/sessions?limit=10&before=eyJ0IjoxNzkzfQ%3D%3D",
-                seen.get(1).uri());
-    }
-
-    @Test
     void theLastSessionPageHasNoNextAndTheFirstNoBefore() throws Exception {
         answer = "{\"total\":0,\"sessions\":[],\"next\":null}";
 

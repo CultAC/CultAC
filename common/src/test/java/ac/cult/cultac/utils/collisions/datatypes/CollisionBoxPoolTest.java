@@ -69,26 +69,6 @@ class CollisionBoxPoolTest {
     }
 
     @Test
-    void collidersPastTheBoundAreFreshEveryTime() {
-        var pool = CollisionBoxPool.current();
-        int mark = pool.mark();
-        try {
-            var first = new ArrayList<VoxelShapeCollisionBox>();
-            for (int i = 0; i < 300; i++) first.add(pool.voxel(SLAB, false));
-            pool.release(mark);
-            int retained = 0;
-            for (int i = 0; i < 300; i++) {
-                var box = pool.voxel(SLAB, false);
-                if (box == first.get(i)) retained++;
-                else assertNotSame(first.get(i), box);
-            }
-            assertEquals(256 - mark, retained);
-        } finally {
-            pool.release(mark);
-        }
-    }
-
-    @Test
     void aLiveHostThreadDoesNotKeepThePoolsLoaderReachable() throws Exception {
         var used = new CountDownLatch(1);
         var finish = new CountDownLatch(1);

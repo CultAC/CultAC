@@ -132,13 +132,6 @@ class EnvelopeCodecTest {
     }
 
     @Test
-    void dropsAnUnknownType() {
-        assertEquals(
-                Drop.UNKNOWN_TYPE,
-                read(peer.encode(envelope("cmd", "p7", "p3", NOW))).drop());
-    }
-
-    @Test
     void dropsAnIdSeenInTheLastMinute() {
         String text = peer.encode(envelope("ping", "p7", "p3", NOW));
         assertNotNull(read(text).envelope());

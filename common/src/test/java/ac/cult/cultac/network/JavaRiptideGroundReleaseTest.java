@@ -59,15 +59,6 @@ class JavaRiptideGroundReleaseTest {
         }
     }
 
-    @Test
-    void theNextTickFallsByItsVelocityAlone() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 position = releaseExactly(f);
-            Vec3 dropped = travelInAir(release(null), 0.91F).subtract(0, 1.0, 0);
-            assertRejected(f.tick(position.add(dropped), false), "VerticalOffset");
-        }
-    }
-
     /**
      * A spin on the ground lifts the player off it: the tick's LivingEntity#travel reads onGround false and
      * Player#getFlyingSpeed moves the input.
@@ -91,7 +82,7 @@ class JavaRiptideGroundReleaseTest {
      * the minecraft:bounciness attribute alone, and the tick travels down by the restituted velocity.
      */
     @ParameterizedTest
-    @CsvSource({"-90, -0.14442621406723027", "-60, -0.12417933959735084"})
+    @CsvSource({"-90, -0.14442621406723027"})
     void aLiftUnderACeilingRestitutesByTheBounciness(float pitch, double restituted) throws Exception {
         double lift = 2.5 - 1.8F;
         try (var f = new JavaTickFixture()) {

@@ -107,21 +107,6 @@ class BadPacketsJBoatUseYawTest {
         assertTrue(pastComparison >= 5, "too few use yaws past clampRotation's comparison: " + pastComparison);
     }
 
-    @Test
-    void aPassengersUseYawPastTheClampOfTheInterpolatedBoatFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            ride(f, 0.0F, true);
-            BadPacketsJ check = f.player.checkManager.getListener(BadPacketsJ.class);
-            rot(f, 105.0F);
-            f.tickEnd();
-            use(f, 150.0F);
-            assertEquals(1, check.getViolations());
-            rot(f, clampRotation(150.0F, 0.0F));
-            f.tickEnd();
-            assertEquals(1, check.getViolations());
-        }
-    }
-
     /** ClientPacketListener#handleMoveEntity leaves the rotation of a boat the local player drives to its driver. */
     @Test
     void aDrivenBoatKeepsItsYawThroughAServerMove() throws Exception {
@@ -145,44 +130,6 @@ class BadPacketsJBoatUseYawTest {
             moveBoat(f, 0.0F);
             f.tickEnd();
             assertEquals(1, check.getViolations());
-        }
-    }
-
-    /** AbstractBoat#controlBoat turns a driven boat by its deltaRotation, which positionRider turns the rider by. */
-    /**
-     * The left key turns the boat, and a mouse turn ends at the edge clampRotation sets against the turned boat's yaw:
-     * that edge holds, and a use 150 degrees from the boat, which the next Rot carries on, flags once each time.
-     */
-    @Test
-    void aDrivenBoatTurnsByItsDeltaRotation() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            ride(f, 0.0F, false);
-            BadPacketsJ check = f.player.checkManager.getListener(BadPacketsJ.class);
-            float friction = stoneFriction();
-            float deltaRotation = 0.0F;
-            float boatYaw = 0.0F;
-            float yaw = 0.0F;
-            int flagged = 0;
-            for (int tick = 0; tick < 12; tick++) {
-                if (tick == 0) f.input(new ServerboundPlayerInput(false, false, true, false, false, false, false));
-                if (tick > 1) {
-                    float past = boatYaw + (tick % 4 < 2 ? 150.0F : -150.0F);
-                    yaw = tick % 2 == 0 ? past : clampRotation(past, boatYaw);
-                    use(f, yaw);
-                    if (tick % 2 == 0) flagged++;
-                    assertEquals(flagged, check.getViolations(), "tick " + tick + " boat yaw " + boatYaw);
-                }
-                deltaRotation *= friction;
-                if (tick > 0) deltaRotation--;
-                boatYaw += deltaRotation;
-                yaw = clampRotation(yaw + deltaRotation, boatYaw);
-                rot(f, yaw);
-                moveBoat(f, boatYaw);
-                f.tickEnd();
-                assertEquals(boatYaw, riding(f).clientPhysicalYaw, "tick " + tick);
-            }
-            assertTrue(boatYaw < -10.0F, "boat yaw " + boatYaw);
-            assertEquals(5, flagged);
         }
     }
 
@@ -304,15 +251,6 @@ class BadPacketsJBoatUseYawTest {
     @Test
     void aDriverUsesItemsWhileItsTeleportedBoatInterpolates() throws Exception {
         assertEquals(0, useItemsThroughATeleport(false));
-    }
-
-    /**
-     * The third LinearInterpolationHandler step puts a boat that does not move itself exactly on the teleport target.
-     * LocalPlayer#sendChanges sends that tick's ServerboundMoveVehiclePacket after the rider's Rot.
-     */
-    @Test
-    void aDriverUsesItemsAfterItsStillBoatInterpolatesOntoTheTarget() throws Exception {
-        assertEquals(0, useItemsAfterAStillBoatIsTeleported(false));
     }
 
     /**

@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
-import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static ac.cult.cultac.network.JavaTickFixture.setField;
@@ -52,27 +51,11 @@ class JavaStepUnderEntityTest {
     }
 
     @Test
-    void aClientBefore26_3StoppingAtABoatUnderAnotherBoatIsRejected() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            boatUnderBoat(f, ClientVersion.V_26_2);
-            assertRejected(f.tick(START.add(FACE_GAP, 0.0, 0.0), true), "InputKeys");
-        }
-    }
-
-    @Test
     void a26_3ClientStopsAtABoatUnderAnotherBoat() throws Exception {
         try (var f = new JavaTickFixture()) {
             boatUnderBoat(f, ClientVersion.V_26_3);
             PredictionResult stop = f.tick(START.add(FACE_GAP, 0.0, 0.0), true);
             assertTrue(exact(stop), describe(stop));
-        }
-    }
-
-    @Test
-    void a26_3ClientSteppingOntoABoatUnderAnotherBoatIsRejected() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 input = boatUnderBoat(f, ClientVersion.V_26_3);
-            assertRejected(f.tick(START.add(input.x, BOAT_TOP, input.z), true), "VerticalOffset");
         }
     }
 

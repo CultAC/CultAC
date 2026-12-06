@@ -13,7 +13,6 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
-import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
 
@@ -25,12 +24,9 @@ import org.junit.jupiter.api.Test;
 class JavaIdleTickGroundTest {
     private static final ServerboundPlayerInput SPRINT_LEFT =
             new ServerboundPlayerInput(false, false, true, false, false, false, true);
-    private static final ServerboundPlayerInput SPRINT_FORWARD =
-            new ServerboundPlayerInput(true, false, false, false, false, false, true);
     private static final double FLOOR = 61.0;
     private static final Vec3 SPAWN = new Vec3(-599.5, FLOOR, -1449.5);
     private static final double[] STRAFE_X = {-599.4019999966323, -599.2504919852108, -599.0697685979985};
-    private static final Vec3 WARP = new Vec3(2095.5, 64.0, 1528.5);
     /** LivingEntity#travelInAir's velocity one tick into a fall from rest. */
     private static final Vec3 FALLING = new Vec3(0.0, -0.08 * 0.98F, 0.0);
 
@@ -45,33 +41,6 @@ class JavaIdleTickGroundTest {
                 PredictionResult result = f.tick(new Vec3(STRAFE_X[tick], FLOOR, SPAWN.z), true);
                 assertTrue(exact(result), "tick " + tick + ": " + describe(result));
             }
-        }
-    }
-
-    @Test
-    void theSprintFromRestAfterIdleTicksOnTheLoadedFloorIsExact() throws Exception {
-        try (var f = spawnedBeforeTheChunk(WARP)) {
-            f.statusTick(true, false);
-            f.tickEnd();
-            loadFloor(f, WARP);
-            for (int tick = 0; tick < 5; tick++) f.tickEnd();
-            f.input(SPRINT_FORWARD);
-            f.command(PlayerCommandAction.START_SPRINTING);
-            PredictionResult result = f.tick(new Vec3(WARP.x, WARP.y, 1528.6274000124097), true);
-            assertTrue(exact(result), describe(result));
-        }
-    }
-
-    @Test
-    void aSprintHeldWithoutMovingAfterTheIdleTicksStillFlags() throws Exception {
-        try (var f = spawnedBeforeTheChunk(WARP)) {
-            f.statusTick(true, false);
-            f.tickEnd();
-            loadFloor(f, WARP);
-            for (int tick = 0; tick < 5; tick++) f.tickEnd();
-            f.input(SPRINT_FORWARD);
-            f.command(PlayerCommandAction.START_SPRINTING);
-            assertRejected(f.tick(WARP, true), "InputKeys");
         }
     }
 

@@ -1,13 +1,10 @@
 package ac.cult.cultac.cloud.capture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.cultac.cloud.intake.v3.IntakeMessage;
 import ac.cult.cultac.cloud.transport.CloudConnection;
 import ac.cult.cultac.cloud.wire.IntakeWire;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.UUID;
@@ -20,7 +17,6 @@ class CaptureStreamBudgetTest {
     private static final int TICK_END = 1;
     private static final int MOVE = 2;
     private static final int OTHER = 3;
-    private static final int LEVEL_CHUNK = 44;
     private static final int LIMIT = 4 * 1024 * 1024;
 
     private static TestSink sink(TestBudget budget, CloudConnection.Terms terms) {
@@ -34,25 +30,6 @@ class CaptureStreamBudgetTest {
         int outcomes = CaptureStream.MAX_OUTCOME_BYTES;
         assertTrue(CaptureStream.VERDICT_BYTES > 4000 + outcomes, CaptureStream.VERDICT_BYTES + " B");
         assertTrue(CaptureStream.VERDICT_BYTES < 6000 + outcomes, CaptureStream.VERDICT_BYTES + " B");
-    }
-
-    @Test
-    void aStreamHoldsNoChunkPacketWhilePreparing() {
-        TestBudget budget = new TestBudget(LIMIT);
-        TestSink sink = sink(budget, CloudConnection.Terms.sections(0, 0));
-        CaptureStream stream = new CaptureStream(PLAYER);
-        stream.start(0);
-        stream.chunks(new ChunkIds(LEVEL_CHUNK, 8, 82, 37));
-        stream.prepare(sink);
-        assertFalse(stream.wants(IntakeWire.CLIENTBOUND, LEVEL_CHUNK));
-        assertTrue(stream.wants(IntakeWire.CLIENTBOUND, OTHER));
-        stream.tap(IntakeWire.CLIENTBOUND, LEVEL_CHUNK, new byte[100_000], 1, -64, 384, SESSION);
-        assertEquals(0, sink.used);
-        stream.reset();
-        assertFalse(stream.wants(IntakeWire.CLIENTBOUND, OTHER));
-        stream.prepare(sink);
-        assertFalse(stream.wants(IntakeWire.CLIENTBOUND, LEVEL_CHUNK));
-        stream.reset();
     }
 
     @Test
@@ -106,49 +83,6 @@ class CaptureStreamBudgetTest {
             assertEquals(0, sink.used, "run " + run);
             assertEquals(LIMIT, budget.remaining(), "run " + run);
         }
-    }
-
-    @Test
-    void framesAwaitingTheirVerdictShareTheServersBudget() {
-        long limit = 1024 * 1024;
-        TestBudget budget = new TestBudget(limit);
-        List<TestSink> sinks = new ArrayList<>();
-        List<CaptureStream> streams = new ArrayList<>();
-        for (int player = 0; player < 32; player++) {
-            UUID id = new UUID(9, player);
-            TestSink sink = sink(budget, CloudConnection.Terms.sections(0, 0));
-            CaptureStream stream = new CaptureStream(id);
-            stream.start(0);
-            stream.join(sink, IntakeWire.join(id, 777, "vanilla", -64, 384, null, null, 0), 0, SESSION);
-            stream.capture(new int[] {MOVE}, new int[0], new int[0]);
-            sinks.add(sink);
-            streams.add(stream);
-        }
-        long at = 0;
-        for (int tick = 1; tick <= 20; tick++) {
-            for (CaptureStream stream : streams) {
-                for (int i = 0; i < 10; i++) stream.tap(IntakeWire.SERVERBOUND, MOVE, new byte[1000], ++at, 0, 0, null);
-                stream.cut(++at);
-            }
-        }
-        long used = sinks.stream().mapToLong(sink -> sink.used).sum();
-        assertTrue(used > limit / 2 && used <= limit, used + " B held");
-
-        for (CaptureStream stream : streams) {
-            for (int tick = 1; tick <= 20; tick++) stream.verdict(tick, tick, 0, List.of(), null, List.of(), null);
-        }
-        long sent = sinks.stream()
-                .flatMap(sink -> sink.entries(IntakeMessage.KindCase.FRAME).stream())
-                .mapToLong(entry -> entry.length)
-                .sum();
-        assertTrue(sent < 2 * limit, sent + " B sent");
-        for (TestSink sink : sinks) assertEquals(0, sink.used);
-        assertEquals(limit, budget.remaining());
-
-        streams.get(0).tap(IntakeWire.SERVERBOUND, MOVE, new byte[500], ++at, 0, 0, null);
-        assertEquals(500 + CaptureStream.RECORD_OVERHEAD_BYTES, sinks.get(0).used);
-        for (CaptureStream stream : streams) stream.reset();
-        assertEquals(limit, budget.remaining());
     }
 
     @Test

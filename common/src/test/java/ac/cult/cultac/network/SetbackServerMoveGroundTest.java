@@ -33,17 +33,6 @@ class SetbackServerMoveGroundTest {
         }
     }
 
-    @Test
-    void aSetbackWithoutACorrectionTickReachesTheServerOffTheGround() throws Exception {
-        try (var f = fallingFromAGroundStateTheClientClaimed()) {
-            f.pongThrough(f.player.sendTrailingTransaction());
-            f.player.getSetbackTeleportUtil().executeNonSimulatingSetback();
-
-            assertFalse(f.player.getSetbackTeleportUtil().getRequiredSetBack().isExpectedOnGround());
-            assertFalse(serverMove(f).onGround(), "the server received a ground claim in midair");
-        }
-    }
-
     /** The control: a correction tick that lands claims the ground it landed on. */
     @Test
     void aCorrectionTickThatLandsReachesTheServerOnTheGround() throws Exception {

@@ -5,22 +5,18 @@ import static org.junit.jupiter.api.Assertions.*;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.impl.crash.CrashG;
-import ac.cult.cultac.checks.impl.packetorder.PacketOrderF;
 import ac.cult.cultac.events.packets.blockplace.PlaceHandler;
-import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
-import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.inventory.Inventory;
@@ -60,16 +56,6 @@ class CancelledUseCorrectionTest {
     }
 
     @Test
-    void withheldPickupKeepsTheFluidGoneUntilTheClientAppliesTheCorrection() throws Exception {
-        try (var f = lavaAhead()) {
-            use(f, -1);
-            assertEquals(AIR, f.player.compensatedWorld.getBlockStateIdAt(LAVA));
-            f.pongThrough(f.player.lastTransactionSent.get() - 1);
-            assertEquals(AIR, f.player.compensatedWorld.getBlockStateIdAt(LAVA));
-        }
-    }
-
-    @Test
     void forwardedPickupSendsNoCorrectionAndWaitsForTheServerAck() throws Exception {
         try (var f = lavaAhead()) {
             int sent = f.player.lastTransactionSent.get();
@@ -88,7 +74,7 @@ class CancelledUseCorrectionTest {
     }
 
     @Test
-    void withheldPlacementAfterItsPredictionRemovesTheBlockAtItsAcknowledgement() throws Exception {
+    void aPlacementWithheldAfterItsPredictionLeavesTheWorldAtOnce() throws Exception {
         try (var f = new JavaTickFixture()) {
             f.player.setExperimentalChecks(false);
             f.player.compensatedWorld.updateBlock(CLICKED, STONE);
@@ -106,48 +92,14 @@ class CancelledUseCorrectionTest {
             BlockPos placed = CLICKED.relative(Direction.WEST);
             assertEquals(STONE, f.player.compensatedWorld.getBlockStateIdAt(placed));
 
-            f.player.blockActionReconciler.rejectPlace(packet, applied);
-            f.pongThrough(f.player.lastTransactionSent.get());
+            f.player.blockActionReconciler.rejectPlace(
+                    packet, applied, f.player.compensatedWorld.clientPredictionSequence());
             assertEquals(AIR, f.player.compensatedWorld.getBlockStateIdAt(placed));
             assertTrue(f.player.compensatedWorld.pendingPredictionSnapshot().isEmpty());
-        }
-    }
-
-    @Test
-    void placementWithheldByAReceiveCheckAfterItsPredictionRemovesTheBlockAtItsAcknowledgement() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.compensatedWorld.updateBlock(CLICKED, STONE);
-            f.place(STANDING, Vec3.ZERO);
-            f.player.xRot = -90;
-            f.player.yRot = 36;
-            f.tick(STANDING, true);
-            hold(f, "minecraft:stone", 64);
-            f.player.packetStateData.clientSidePosition = STANDING;
-            f.player.setExperimentalChecks(true);
-            PacketOrderF order = f.player.checkManager.getCheck(PacketOrderF.class);
-            order.setEnabled(true);
-            order.reload();
-            var sprint = new ServerboundPlayerCommand(f.player.entityID, PlayerCommandAction.START_SPRINTING, 0);
-            var sprintEvent = f.event(ServerboundPackets.PLAYER_COMMAND, sprint);
-            new PacketEntityAction().onPlayerCommand(sprintEvent, f.player, sprint);
-            f.listener.onPlayerCommand(sprintEvent, f.player, sprint);
-            int sent = f.player.lastTransactionSent.get();
-            int sequence = f.player.compensatedWorld.clientPredictionSequence() + 100;
-            var packet = new ServerboundUseItemOn(
-                    Hand.MAIN_HAND, CLICKED, Direction.WEST, new Vec3d(0, 0.5, 0.5), false, false, sequence);
-            var event = f.event(ServerboundPackets.USE_ITEM_ON, packet);
-            f.listener.onUseItemOn(event, f.player, packet);
-            assertEquals(1, order.violations);
-            assertTrue(event.isCancelled());
-            assertTrue(f.player.lastTransactionSent.get() > sent, "the correction carries its own ping");
-
-            BlockPos placed = CLICKED.relative(Direction.WEST);
-            assertEquals(STONE, f.player.compensatedWorld.getBlockStateIdAt(placed), "the client's placement stands");
-            f.pongThrough(f.player.lastTransactionSent.get() - 1);
-            assertEquals(STONE, f.player.compensatedWorld.getBlockStateIdAt(placed));
+            assertTrue(f.player.compensatedWorld.holdsClientOnly(), "the client holds the block");
             f.pongThrough(f.player.lastTransactionSent.get());
             assertEquals(AIR, f.player.compensatedWorld.getBlockStateIdAt(placed));
-            assertTrue(f.player.compensatedWorld.pendingPredictionSnapshot().isEmpty());
+            assertFalse(f.player.compensatedWorld.holdsClientOnly(), "the client applied the correction");
         }
     }
 
@@ -170,29 +122,6 @@ class CancelledUseCorrectionTest {
             drainOutput(f);
             use(f, -1);
             assertTrue(drainOutput(f).stream().noneMatch(InventoryPackets.Slot.class::isInstance));
-        }
-    }
-
-    @Test
-    void forwardedPlacementSendsNoCorrection() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.setExperimentalChecks(false);
-            f.player.compensatedWorld.updateBlock(CLICKED, STONE);
-            f.place(STANDING, Vec3.ZERO);
-            f.player.xRot = -90;
-            f.player.yRot = 36;
-            f.tick(STANDING, true);
-            hold(f, "minecraft:stone", 64);
-            f.player.packetStateData.clientSidePosition = STANDING;
-            int sent = f.player.lastTransactionSent.get();
-            int sequence = f.player.compensatedWorld.clientPredictionSequence() + 1;
-            var packet = new ServerboundUseItemOn(
-                    Hand.MAIN_HAND, CLICKED, Direction.WEST, new Vec3d(0, 0.5, 0.5), false, false, sequence);
-            var event = f.event(ServerboundPackets.USE_ITEM_ON, packet);
-            f.listener.onUseItemOn(event, f.player, packet);
-            assertFalse(event.isCancelled());
-            assertEquals(sent, f.player.lastTransactionSent.get());
-            assertEquals(STONE, f.player.compensatedWorld.getBlockStateIdAt(CLICKED.relative(Direction.WEST)));
         }
     }
 

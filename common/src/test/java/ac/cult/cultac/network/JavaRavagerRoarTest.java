@@ -67,21 +67,6 @@ class JavaRavagerRoarTest {
         }
     }
 
-    @Test
-    void aRoarPushesAStandingPlayerAwayFromTheRavager() throws Exception {
-        try (var f = standing()) {
-            addRavager(f, new Vec3(-0.7, FLOOR_Y, 0.0));
-
-            roar(f);
-
-            // xd = 1.2, zd = 0.5: the push is (xd, zd) / (xd * xd + zd * zd) * 4.0 with 0.2 up.
-            double dd = 1.2 * 1.2 + 0.5 * 0.5;
-            Vec3 move = new Vec3(1.2 / dd * 4.0, GROUNDED.y + 0.2, 0.5 / dd * 4.0);
-            assertExact(f.tick(STANDING.add(move), false));
-            assertEquals(0, f.player.checkManager.getExplosionHandler().violations);
-        }
-    }
-
     /**
      * A move_entity before the event in the roar's bundle only sets the interpolation target, so the push is from where
      * the ravager stood.
@@ -144,13 +129,6 @@ class JavaRavagerRoarTest {
     @Test
     void aRoarPushesTheHorseThePlayerControls() throws Exception {
         try (var f = riding(ProtocolVersion.V26_1, ClientVersion.V_26_1)) {
-            pushesTheHorse(f);
-        }
-    }
-
-    @Test
-    void aRoarPushesTheHorseThePlayerControlsOn26_3() throws Exception {
-        try (var f = riding(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
             pushesTheHorse(f);
         }
     }

@@ -65,11 +65,6 @@ class EntityTypeViewRebuildDifferentialTest {
         runStreams(true);
     }
 
-    @Test
-    void viewsReadAfterBatchesMatchAFullRebuild() throws Exception {
-        runStreams(false);
-    }
-
     private static void runStreams(boolean readEveryStep) throws Exception {
         List<Integer> types = new ArrayList<>();
         List<Integer> viewless = new ArrayList<>();

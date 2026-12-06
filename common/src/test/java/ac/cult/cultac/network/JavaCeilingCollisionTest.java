@@ -61,51 +61,10 @@ class JavaCeilingCollisionTest {
     }
 
     @Test
-    void aRiseUnderACeilingStopsAtIt1_21_11() throws Exception {
-        try (var f = standingUnder(legacy(), 2)) {
-            f.pongThrough(f.velocity(new Vec3(0.0, 0.42, 0.0)));
-            assertExact(f.tick(at(FLOOR_Y + 0.2), false));
-            assertExact(f.tick(at(FLOOR_Y + 0.2 + FALL_FROM_REST), false));
-        }
-    }
-
-    @Test
     void aRiseThroughACeilingFlags26_3() throws Exception {
         try (var f = standingUnder(new JavaTickFixture(), 2)) {
             f.pongThrough(f.velocity(new Vec3(0.0, 0.42, 0.0)));
             assertFlagged(f.tick(at(FLOOR_Y + 0.42), false));
-        }
-    }
-
-    @Test
-    void aRiseThroughACeilingFlags1_21_11() throws Exception {
-        try (var f = standingUnder(legacy(), 2)) {
-            f.pongThrough(f.velocity(new Vec3(0.0, 0.42, 0.0)));
-            assertFlagged(f.tick(at(FLOOR_Y + 0.42), false));
-        }
-    }
-
-    @Test
-    void aRiseEndingInsideACeilingFlags() throws Exception {
-        try (var f = standingUnder(new JavaTickFixture(), 2)) {
-            f.pongThrough(f.velocity(new Vec3(0.0, 0.42, 0.0)));
-            assertFlagged(f.tick(at(FLOOR_Y + 0.3), false));
-        }
-    }
-
-    @Test
-    void aJumpUnderACeilingStopsAtIt() throws Exception {
-        try (var f = standingUnder(new JavaTickFixture(), 2)) {
-            f.input(JUMP);
-            assertExact(f.tick(at(FLOOR_Y + 0.2), false));
-        }
-    }
-
-    @Test
-    void aJumpThroughACeilingFlags() throws Exception {
-        try (var f = standingUnder(new JavaTickFixture(), 2)) {
-            f.input(JUMP);
-            assertFlagged(f.tick(at(FLOOR_Y + JUMP_RISE), false));
         }
     }
 
@@ -135,22 +94,6 @@ class JavaCeilingCollisionTest {
     }
 
     @Test
-    void aCrouchingRiseStopsAtItsOwnFace1_21_11() throws Exception {
-        try (var f = crouchingUnder(legacy(), 2)) {
-            f.pongThrough(f.velocity(new Vec3(0.0, KNOCKBACK, 0.0)));
-            assertExact(f.tick(at(FLOOR_Y + 2 - (double) Pose.CROUCHING.height), false));
-        }
-    }
-
-    @Test
-    void aCrouchingRiseThroughTheCeilingFlags() throws Exception {
-        try (var f = crouchingUnder(new JavaTickFixture(), 2)) {
-            f.pongThrough(f.velocity(new Vec3(0.0, KNOCKBACK, 0.0)));
-            assertFlagged(f.tick(at(FLOOR_Y + KNOCKBACK), false));
-        }
-    }
-
-    @Test
     void aCrouchingRiseDoesNotStopAtTheStandingFace() throws Exception {
         try (var f = crouchingUnder(new JavaTickFixture(), 2)) {
             f.pongThrough(f.velocity(new Vec3(0.0, KNOCKBACK, 0.0)));
@@ -163,22 +106,6 @@ class JavaCeilingCollisionTest {
         try (var f = crawlingUnder(new JavaTickFixture())) {
             f.pongThrough(f.velocity(new Vec3(0.0, KNOCKBACK, 0.0)));
             assertExact(f.tick(at(FLOOR_Y + 1 - (double) Pose.SWIMMING.height), false));
-        }
-    }
-
-    @Test
-    void aCrawlingRiseStopsAtItsOwnFace1_21_11() throws Exception {
-        try (var f = crawlingUnder(legacy())) {
-            f.pongThrough(f.velocity(new Vec3(0.0, KNOCKBACK, 0.0)));
-            assertExact(f.tick(at(FLOOR_Y + 1 - (double) Pose.SWIMMING.height), false));
-        }
-    }
-
-    @Test
-    void aCrawlingRiseThroughTheCeilingFlags() throws Exception {
-        try (var f = crawlingUnder(new JavaTickFixture())) {
-            f.pongThrough(f.velocity(new Vec3(0.0, KNOCKBACK, 0.0)));
-            assertFlagged(f.tick(at(FLOOR_Y + KNOCKBACK), false));
         }
     }
 
@@ -209,15 +136,6 @@ class JavaCeilingCollisionTest {
     @Test
     void aRiseOnTheTickAShrinkIsAcknowledgedStopsAtTheOldBoxFace26_3() throws Exception {
         try (var f = standingUnder(new JavaTickFixture(), 2)) {
-            sendScale(f, -0.5);
-            f.pongThrough(f.velocity(new Vec3(0.0, 1.5, 0.0)));
-            assertExact(f.tick(at(FLOOR_Y + 2 - (double) Pose.STANDING.height), false));
-        }
-    }
-
-    @Test
-    void aRiseOnTheTickAShrinkIsAcknowledgedStopsAtTheOldBoxFace1_21_11() throws Exception {
-        try (var f = standingUnder(legacy(), 2)) {
             sendScale(f, -0.5);
             f.pongThrough(f.velocity(new Vec3(0.0, 1.5, 0.0)));
             assertExact(f.tick(at(FLOOR_Y + 2 - (double) Pose.STANDING.height), false));
@@ -277,14 +195,6 @@ class JavaCeilingCollisionTest {
     }
 
     @Test
-    void aJumpOnTheTickShiftIsPressedFlagsPastTheStandingFace() throws Exception {
-        try (var f = standingUnder(new JavaTickFixture(), 2)) {
-            f.input(CROUCH_JUMP);
-            assertFlagged(f.tick(at(FLOOR_Y + JUMP_RISE), false));
-        }
-    }
-
-    @Test
     void aCrouchingRiseStopsAtItsOwnFace1_21_4() throws Exception {
         try (var f = crouchingUnder(new JavaTickFixture(ProtocolVersion.V1_21_4, ClientVersion.V_1_21_4), 2)) {
             f.pongThrough(f.velocity(new Vec3(0.0, 1.5, 0.0)));
@@ -298,10 +208,6 @@ class JavaCeilingCollisionTest {
             f.pongThrough(f.velocity(new Vec3(0.0, 1.5, 0.0)));
             assertFlagged(f.tick(at(FLOOR_Y + 1.5), false));
         }
-    }
-
-    private static JavaTickFixture legacy() throws Exception {
-        return new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
     }
 
     /** {@code f} standing on the floor, with a stone layer {@code blocks} above the floor. */

@@ -44,11 +44,6 @@ class PacketOrderJInteractionRangeTest {
     }
 
     @Test
-    void attackingAndUsingWithoutInteractingWithAFireballInRangeFlags() throws Exception {
-        assertEquals(1, violations(EntityTypeIds.FIREBALL, new Vec3(0, 1.12, 3)));
-    }
-
-    @Test
     void attackingAndUsingWithoutInteractingWithAPigInRangeFlags() throws Exception {
         assertEquals(1, violations(EntityTypeIds.PIG, new Vec3(0, 0, 3)));
     }

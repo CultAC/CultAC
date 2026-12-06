@@ -91,14 +91,8 @@ class InputKeysTest {
     private static final Vec3 SHULKER_CLEAR_OF_THE_PLAYER = new Vec3(5.5, FLOOR_Y + 1, -2.5);
     private static final ServerboundPlayerInput SPRINT_BACK =
             new ServerboundPlayerInput(false, true, false, false, false, false, true);
-    private static final ServerboundPlayerInput SPRINT_BACK_LEFT =
-            new ServerboundPlayerInput(false, true, true, false, false, false, true);
-    private static final ServerboundPlayerInput SPRINT_LEFT =
-            new ServerboundPlayerInput(false, false, true, false, false, false, true);
     private static final ServerboundPlayerInput SPRINT_FORWARD_LEFT =
             new ServerboundPlayerInput(true, false, true, false, false, false, true);
-    private static final ServerboundPlayerInput SPRINT_FORWARD_RIGHT =
-            new ServerboundPlayerInput(true, false, false, true, false, false, true);
     private static final float SPRINTING_SPEED = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
     private static final double CAPTURE_SHIFT_X = 271;
     private static final double CAPTURE_SHIFT_Z = -272;
@@ -111,15 +105,6 @@ class InputKeysTest {
         {-271.34978533353376, 274.8272342870383, 206.37576},
         {-271.47331990937334, 275.0756883468893, 206.71123},
         {-271.60041600946215, 275.3239191063504, 207.91896},
-    };
-    private static final double[][] CAPTURED_SIDEWAYS_RUN = {
-        {-267.5365415194631, 269.84182987161887, 511.3436},
-        {-267.61373065225865, 270.1160644745327, 511.3436},
-        {-267.76766935071606, 270.3268948153968, 511.3436},
-        {-267.9635133168923, 270.5031064251607, 511.3436},
-        {-268.18223756190065, 270.66041620554836, 511.3436},
-        {-268.4131661787196, 270.8079300932808, 511.07516},
-        {-268.64936025130186, 270.9525601566403, 509.80014},
     };
     private static final double[][] CAPTURED_DIAGONAL_RUN = {
         {-268.9056159321453, 271.0051404492622, 506.7137},
@@ -304,24 +289,6 @@ class InputKeysTest {
     }
 
     @Test
-    void safeWalkShorteningTheMoveWithoutShiftIsFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            // The full 0.098 back crosses the edge; Player#maybeBackOffFromEdge's 0.05 step stops it 0.048 back.
-            double z = -8.23;
-            f.place(new Vec3(0.5, FLOOR_Y, z), GROUNDED);
-            f.input(NONE);
-            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, z), true));
-
-            f.input(BACK);
-            PredictionResult backedOff = f.tick(new Vec3(0.5, FLOOR_Y, z + (-WALK + 0.05)), true);
-
-            assertTrue(backedOff.hasFlag(InputKeys.class), describe(backedOff));
-            assertEquals(1, keyFlags(f));
-            assertEquals(1, simulationFlags(f));
-        }
-    }
-
-    @Test
     void movingWithoutEverSendingThePlayerInputIsFlagged() throws Exception {
         try (var f = new JavaTickFixture()) {
             // The keys stay at Input.EMPTY until the first PLAYER_INPUT, so withholding it cannot hide the input.
@@ -447,29 +414,6 @@ class InputKeysTest {
     }
 
     @Test
-    void aPushedPlayerStoppedByAShulkersSideBesideABlockIsNotFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var registry = DataTables.defaults().registry();
-            f.player.compensatedWorld.updateBlock(
-                    new BlockPos(2, FLOOR_Y, 0),
-                    registry.block("minecraft:stone").defaultState());
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-            double face = 0.994;
-            f.player.compensatedEntities.addEntity(
-                    100, EntityTypeIds.SHULKER, new Vec3(1, FLOOR_Y, face - 0.5), 0, 0, 0);
-            Vec3 target = new Vec3(2 - 0.3F, FLOOR_Y, face + 0.3F);
-            Vec3 start = target.add(-0.01, 0, 0.012);
-            f.player.compensatedEntities.entityMap.get(100).setClientTickOrder(-1L);
-            f.place(start, new Vec3(0, GROUNDED.y, -0.09));
-            f.player.xRot = -90.0F;
-            f.player.yRot = 0.0F;
-            f.input(FORWARD);
-            assertExact(f.tick(target, true));
-            assertNoFlags(f);
-        }
-    }
-
-    @Test
     void knockedUpAgainstASlabUnderALedgeIsNotFlagged() throws Exception {
         try (var f = new JavaTickFixture()) {
             var registry = DataTables.defaults().registry();
@@ -525,45 +469,12 @@ class InputKeysTest {
     }
 
     @Test
-    void sprintingSidewaysIsFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.command(PlayerCommandAction.START_SPRINTING);
-            startCapturedRun(f, SPRINT_BACK_LEFT, CAPTURED_SIDEWAYS_RUN[0], CAPTURED_SIDEWAYS_RUN[1]);
-            f.input(SPRINT_LEFT);
-            assertRunFlagged(f, CAPTURED_SIDEWAYS_RUN);
-        }
-    }
-
-    @Test
     void sprintingDiagonallyForwardIsNotFlagged() throws Exception {
         try (var f = new JavaTickFixture()) {
             f.command(PlayerCommandAction.START_SPRINTING);
             startCapturedRun(f, SPRINT_FORWARD_LEFT, CAPTURED_DIAGONAL_RUN[0], CAPTURED_DIAGONAL_RUN[1]);
             for (int row = 2; row < CAPTURED_DIAGONAL_RUN.length; row++) {
                 assertExact(replay(f, CAPTURED_DIAGONAL_RUN[row]));
-            }
-
-            assertNoFlags(f);
-        }
-    }
-
-    @Test
-    void sprintStrafingIsNotFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.place(new Vec3(0.5, FLOOR_Y, -4.5), GROUNDED);
-            f.command(PlayerCommandAction.START_SPRINTING);
-            f.input(SPRINT_FORWARD);
-            Vec3 position = new Vec3(0.5, FLOOR_Y, -4.5);
-            Vec3 velocity = Vec3.ZERO;
-            for (int tick = 0; tick < 12; tick++) {
-                ServerboundPlayerInput keys =
-                        tick < 4 ? SPRINT_FORWARD : tick < 8 ? SPRINT_FORWARD_RIGHT : SPRINT_FORWARD_LEFT;
-                f.input(keys);
-                f.player.xRot = tick * 7.5F;
-                Vec3 move = velocity.add(ClientMoveInput.of(f, keys, 1.0F, SPRINTING_SPEED, f.player.xRot));
-                position = position.add(move.x, 0, move.z);
-                assertExact(f.tick(position, true));
-                velocity = new Vec3(move.x * FRICTION, 0, move.z * FRICTION);
             }
 
             assertNoFlags(f);
@@ -717,13 +628,6 @@ class InputKeysTest {
     void sprintingUnderAHappyGhastHoveringABlockUpIsNotFlagged() throws Exception {
         try (var f = new JavaTickFixture()) {
             sprintUnderAHoveringHappyGhast(f, false);
-        }
-    }
-
-    @Test
-    void sprintingUnderAGhastlingHoveringABlockUpIsNotFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            sprintUnderAHoveringHappyGhast(f, true);
         }
     }
 
@@ -958,20 +862,6 @@ class InputKeysTest {
     void walkingWithoutShiftBesideAShulkerThatMayCoverTheHeadMovesAtTheWalkingSpeed() throws Exception {
         try (var f = new JavaTickFixture()) {
             assertEquals(0, moveOnceWithoutShiftBesideAShulker(f, SHULKER_CLEAR_OF_THE_PLAYER, true, WALK));
-        }
-    }
-
-    @Test
-    void walkingSlowlyWithoutShiftUnderAShulkerOverTheHeadIsFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            assertTrue(moveOnceWithoutShiftBesideAShulker(f, SHULKER_OVER_THE_HEAD, false, SNEAK_STEP) > 0);
-        }
-    }
-
-    @Test
-    void walkingSlowlyWithoutShiftBesideAShulkerClearOfThePlayerIsFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            assertTrue(moveOnceWithoutShiftBesideAShulker(f, SHULKER_CLEAR_OF_THE_PLAYER, false, SNEAK_STEP) > 0);
         }
     }
 

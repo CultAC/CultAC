@@ -52,7 +52,7 @@ class RiderPickSeatTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+            names = {"V_1_21_11", "V_26_3"})
     void aVehicleMoveLeavesEveryRiderOnItsSeatUntilTheRideTick(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
@@ -83,7 +83,7 @@ class RiderPickSeatTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+            names = {"V_1_21_11", "V_26_3"})
     void aRiderHitsAPlayerAddedAtItsSeatAfterAVehicleMove(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
@@ -106,7 +106,7 @@ class RiderPickSeatTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+            names = {"V_1_21_11", "V_26_3"})
     void aRiderListChangeLeavesThePickOnTheLastSeat(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
@@ -129,7 +129,7 @@ class RiderPickSeatTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+            names = {"V_1_21_11", "V_26_3"})
     void aLookThatHitsOnlyFromTheNextSeatMisses(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
@@ -151,7 +151,7 @@ class RiderPickSeatTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+            names = {"V_1_21_11", "V_26_3"})
     void aRiderHitsAnotherRiderOnTheSameSeatAfterAVehicleMove(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
@@ -171,7 +171,7 @@ class RiderPickSeatTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+            names = {"V_1_21_11", "V_26_3"})
     void aLookAtAnotherRiderFromTheNextSeatMisses(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);

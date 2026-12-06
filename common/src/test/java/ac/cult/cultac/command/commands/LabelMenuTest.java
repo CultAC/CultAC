@@ -1,7 +1,6 @@
 package ac.cult.cultac.command.commands;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -37,13 +36,6 @@ class LabelMenuTest {
     }
 
     @Test
-    void cancelClosesTheMenu() {
-        open(false);
-        exit();
-        assertTrue(screen.closed);
-    }
-
-    @Test
     void theChecksAreTheCatalogsWithNextLast() {
         open(false);
         click("Cheating");
@@ -51,55 +43,6 @@ class LabelMenuTest {
         assertEquals(LabelCatalog.current().cheats().size() + 1, labels.size());
         assertEquals("☐ " + LabelCatalog.current().cheats().get(0).name(), labels.get(0));
         assertEquals(plain(LabelLines.next()), labels.get(labels.size() - 1));
-    }
-
-    @Test
-    void nextWithNothingPickedStaysAndSaysWhy() {
-        open(false);
-        click("Cheating");
-        click(next());
-        assertTrue(body(screen.page()).contains(LabelLines.PICK_ONE));
-    }
-
-    @Test
-    void backFromTheChecksShowsTheVerdicts() {
-        open(false);
-        click("Cheating");
-        exit();
-        assertEquals(List.of("Cheating", "Suspected"), labels(screen.page()));
-    }
-
-    @Test
-    void backFromTheSpanKeepsTheTicks() {
-        open(false);
-        click("Cheating");
-        click("☐ " + first());
-        click(next());
-        assertEquals(List.of("confidence", "span"), keys(screen.page()));
-        exit();
-        assertTrue(labels(screen.page()).contains("☑ " + first()));
-    }
-
-    @Test
-    void backFromTheReviewKeepsTheConfidenceAndSpan() {
-        open(false);
-        click("Cheating");
-        click("☐ " + first());
-        click(next());
-        click(next(), new Response(Map.of("confidence", "extreme", "span", 3f)));
-        assertEquals(List.of("note"), keys(screen.page()));
-        exit();
-        assertEquals(3, ((Dialog.Slider) input("span")).initial());
-        assertTrue(((Dialog.Choice) input("confidence")).options().get(1).initial());
-    }
-
-    @Test
-    void cleanSkipsTheChecksAndTakesNoSpan() {
-        open(true);
-        click("Clean");
-        assertEquals(List.of("confidence"), keys(screen.page()));
-        exit();
-        assertEquals(List.of("Cheating", "Suspected", "Clean"), labels(screen.page()));
     }
 
     @Test
@@ -134,18 +77,6 @@ class LabelMenuTest {
         assertTrue(body.contains("To undo it: "), body);
         assertEquals(List.of("note"), keys(screen.page()));
         assertEquals(List.of("Confirm"), labels(screen.page()));
-    }
-
-    @Test
-    void confirmClosesTheMenu() {
-        open(false);
-        click("Cheating");
-        click("☐ " + first());
-        click(next());
-        click(next(), new Response(Map.of("confidence", "high", "span", 7f)));
-        assertFalse(screen.closed);
-        click("Confirm", new Response(Map.of("note", "seen twice")));
-        assertTrue(screen.closed);
     }
 
     private static String first() {

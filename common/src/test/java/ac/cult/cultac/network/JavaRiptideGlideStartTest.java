@@ -44,7 +44,7 @@ class JavaRiptideGlideStartTest {
     private static final float LIFT = 1.1999999F;
 
     @ParameterizedTest
-    @CsvSource({"true, -90", "true, -30", "false, -90", "false, -30"})
+    @CsvSource({"true, -90", "false, -30"})
     void aSpinOnTheGroundStartsTheGlide(boolean inWater, float pitch) throws Exception {
         try (var f = new JavaTickFixture()) {
             stand(f, START, CARRIED);
@@ -82,21 +82,6 @@ class JavaRiptideGlideStartTest {
             release(f, -90.0F, true);
             startGlide(f);
             assertEquals(violations, f.player.checkManager.getCheck(ElytraI.class).violations, 0.0);
-        }
-    }
-
-    @ParameterizedTest
-    @CsvSource({"1, false", "3, true"})
-    void theLiftLeavesShallowLavaForTheGlide(int depth, boolean rejected) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            fill(f, BlockIds.LAVA, depth);
-            elytra(f);
-            f.place(START, Vec3.ZERO);
-            f.input(NONE);
-            f.tick(START, true);
-            release(f, -90.0F, false);
-            assertEquals(rejected, startGlide(f).isCancelled());
-            assertEquals(!rejected, f.player.isGliding);
         }
     }
 

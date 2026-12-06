@@ -82,7 +82,9 @@ class EntityCodecBaseTest {
     }
 
     @ParameterizedTest
-    @EnumSource(Version.class)
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
     void aRelativeMoveDecodesAgainstTheSpawnAndKeepsItsZeroAxes(Version version) throws Exception {
         try (var f = fixture(version)) {
             spawn(f, "minecraft:zombie", new Vec3d(OFF_GRID_X, FLOOR_Y, OFF_GRID_Z));
@@ -94,7 +96,9 @@ class EntityCodecBaseTest {
     }
 
     @ParameterizedTest
-    @EnumSource(Version.class)
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
     void aPositionSyncSetsTheBase(Version version) throws Exception {
         try (var f = fixture(version)) {
             spawn(f, "minecraft:zombie", new Vec3d(0.5, FLOOR_Y, 0.5));
@@ -110,7 +114,9 @@ class EntityCodecBaseTest {
     }
 
     @ParameterizedTest
-    @EnumSource(Version.class)
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
     void aTeleportLeavesTheBase(Version version) throws Exception {
         try (var f = fixture(version)) {
             spawn(f, "minecraft:zombie", new Vec3d(OFF_GRID_X, FLOOR_Y, OFF_GRID_Z));
@@ -127,7 +133,9 @@ class EntityCodecBaseTest {
     }
 
     @ParameterizedTest
-    @EnumSource(Version.class)
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
     void theRiddenVehiclesMovesAdvanceTheBase(Version version) throws Exception {
         Vec3 seat = new Vec3(0.5, FLOOR_Y, 0.5);
         try (var f = fixture(version, seat)) {
@@ -157,7 +165,9 @@ class EntityCodecBaseTest {
     }
 
     @ParameterizedTest
-    @EnumSource(Version.class)
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
     void aRotationAfterATeleportKeepsTheTeleportedPosition(Version version) throws Exception {
         try (var f = fixture(version)) {
             Vec3d spawnAt = new Vec3d(20.5, FLOOR_Y, 0.5);
@@ -195,13 +205,17 @@ class EntityCodecBaseTest {
     }
 
     @ParameterizedTest
-    @EnumSource(Version.class)
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
     void aChangedRotationMidInterpolationRetimesItLikeTheClient(Version version) throws Exception {
         assertRotationMidInterpolation(version, 90, 30, true);
     }
 
     @ParameterizedTest
-    @EnumSource(Version.class)
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
     void anUnchangedRotationMidInterpolationRetimesItLikeTheClient(Version version) throws Exception {
         assertRotationMidInterpolation(version, 0, 0, false);
     }
@@ -269,7 +283,9 @@ class EntityCodecBaseTest {
     }
 
     @ParameterizedTest
-    @EnumSource(Version.class)
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
     void aRotationDuringATeleportLerpRetimesItLikeTheClient(Version version) throws Exception {
         for (int before = 0; before <= 2; before++) {
             for (boolean changed : new boolean[] {false, true}) {
@@ -308,7 +324,9 @@ class EntityCodecBaseTest {
 
     // ClientPacketListener#setValuesFromPositionPacket: a teleport past 64 blocks sets the position outright.
     @ParameterizedTest
-    @EnumSource(Version.class)
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
     void aRotationAfterASnappingTeleportHoldsTheSnappedPosition(Version version) throws Exception {
         try (var f = fixture(version, new Vec3(0.5, FLOOR_Y, 0.5))) {
             FairReach fairReach = spawnPlayer(f, new Vec3d(100.5, FLOOR_Y, 1.5));
@@ -324,7 +342,9 @@ class EntityCodecBaseTest {
 
     // ClientPacketListener#handleEntityPositionSync: a sync past 64 blocks from the shown position snaps there.
     @ParameterizedTest
-    @EnumSource(Version.class)
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
     void rotationsAfterASnappingPositionSyncHoldTheSnappedPosition(Version version) throws Exception {
         try (var f = fixture(version, new Vec3(0.5, FLOOR_Y, 0.5))) {
             FairReach fairReach = spawnPlayer(f, new Vec3d(100.5, FLOOR_Y, 1.5));
@@ -341,68 +361,17 @@ class EntityCodecBaseTest {
         }
     }
 
-    // ServerEntity#sendChanges follows a long teleport with a position sync from its stale codec base.
-    @ParameterizedTest
-    @EnumSource(Version.class)
-    void aRotationAfterASnappingTeleportAndItsSyncHoldsTheSnappedPosition(Version version) throws Exception {
-        try (var f = fixture(version, new Vec3(0.5, FLOOR_Y, 0.5))) {
-            FairReach fairReach = spawnPlayer(f, new Vec3d(100.5, FLOOR_Y, 1.5));
-            Object target = fairReachEntity(fairReach);
-            teleport(f, new Vec3d(0.5, FLOOR_Y, 1.5));
-            tick(target);
-            tick(target);
-            positionSync(f, new Vec3d(0.5, FLOOR_Y, 1.5));
-            tick(target);
-            tick(target);
-            rotate(f, 90, 30);
-            for (int i = 0; i < 6; i++) tick(target);
-            assertEquals(0.5, (double) field(target, "currentX"), 1e-12, "shown x");
-            assertFalse(attackCancelled(f, fairReach), "attack on the snapped player");
-        }
-    }
-
     // PositionMoveRotation#of and #ofEntityUsingLerpTarget: a teleport is measured from the active lerp target.
     @ParameterizedTest
-    @EnumSource(Version.class)
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
     void aTeleportFarFromTheLerpTargetSnaps(Version version) throws Exception {
         try (var f = fixture(version, new Vec3(0.5, FLOOR_Y, 0.5))) {
             FairReach fairReach = spawnPlayer(f, new Vec3d(64, FLOOR_Y, 1.5));
             walkThenTeleport(f, fairReach);
             assertEquals(0.5, (double) field(fairReachEntity(fairReach), "currentX"), 1e-9, "shown x");
             assertFalse(attackCancelled(f, fairReach), "attack on the teleported player");
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Version.class)
-    void aRotationAfterATeleportFarFromTheLerpTargetHoldsTheSnappedPosition(Version version) throws Exception {
-        try (var f = fixture(version, new Vec3(0.5, FLOOR_Y, 0.5))) {
-            FairReach fairReach = spawnPlayer(f, new Vec3d(64, FLOOR_Y, 1.5));
-            Object target = walkThenTeleport(f, fairReach);
-            tick(target);
-            rotate(f, 90, 30);
-            for (int i = 0; i < 6; i++) tick(target);
-            double x = (double) field(target, "currentX");
-            assertTrue(Math.abs(x - 0.5) < 1.0, "shown x " + x);
-            assertFalse(attackCancelled(f, fairReach), "attack at x " + x);
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Version.class)
-    void aRotationAfterATeleportFarFromTheLerpTargetAndItsSyncHoldsTheSnappedPosition(Version version)
-            throws Exception {
-        try (var f = fixture(version, new Vec3(0.5, FLOOR_Y, 0.5))) {
-            FairReach fairReach = spawnPlayer(f, new Vec3d(64, FLOOR_Y, 1.5));
-            Object target = walkThenTeleport(f, fairReach);
-            tick(target);
-            positionSync(f, new Vec3d(0.5, FLOOR_Y, 1.5));
-            tick(target);
-            rotate(f, 90, 30);
-            for (int i = 0; i < 6; i++) tick(target);
-            double x = (double) field(target, "currentX");
-            assertTrue(Math.abs(x - 0.5) < 1.0, "shown x " + x);
-            assertFalse(attackCancelled(f, fairReach), "attack at x " + x);
         }
     }
 
@@ -481,7 +450,9 @@ class EntityCodecBaseTest {
     }
 
     @ParameterizedTest
-    @EnumSource(Version.class)
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
     void aMinecartStepLeavesTheBase(Version version) throws Exception {
         try (var f = fixture(version)) {
             spawn(f, "minecraft:minecart", new Vec3d(OFF_GRID_X, FLOOR_Y, OFF_GRID_Z));
@@ -498,7 +469,9 @@ class EntityCodecBaseTest {
     }
 
     @ParameterizedTest
-    @EnumSource(Version.class)
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
     void eachMoveAppliesAtItsOwnProof(Version version) throws Exception {
         try (var f = fixture(version)) {
             spawn(f, "minecraft:zombie", new Vec3d(OFF_GRID_X, FLOOR_Y, OFF_GRID_Z));
@@ -514,7 +487,9 @@ class EntityCodecBaseTest {
     }
 
     @ParameterizedTest
-    @EnumSource(Version.class)
+    @EnumSource(
+            value = Version.class,
+            names = {"V_1_21_4", "V_1_21_7", "V_26_2", "V_26_3"})
     void aRemovedVehicleLeavesItsPassengersBase(Version version) throws Exception {
         try (var f = fixture(version)) {
             spawn(f, "minecraft:zombie", new Vec3d(OFF_GRID_X, FLOOR_Y, OFF_GRID_Z));

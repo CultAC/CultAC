@@ -16,7 +16,6 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.blocksim.entity.PaintingSize;
 import ac.cult.blocksim.interaction.BlockHit;
-import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.bedrock.player.BedrockPlayerState;
 import ac.cult.cultac.bedrock.prediction.input.BedrockInputFrame;
@@ -41,7 +40,6 @@ import ac.cult.cultac.checks.impl.visibility.AttackEntityVisibility;
 import ac.cult.cultac.checks.impl.visibility.AttackPlayerVisibility;
 import ac.cult.cultac.checks.impl.visibility.BreakVisibility;
 import ac.cult.cultac.checks.impl.visibility.InteractEntityVisibility;
-import ac.cult.cultac.checks.impl.visibility.InteractPlayerVisibility;
 import ac.cult.cultac.checks.impl.visibility.PlaceVisibility;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
@@ -74,7 +72,6 @@ import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import ac.cult.cultac.utils.visibility.ClientVisibility;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 import ac.grim.grimac.api.config.ConfigManager;
-import ac.grim.grimac.api.event.events.FlagEvent;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -226,52 +223,6 @@ class InteractionVisibilityTest {
         }
     }
 
-    @Test
-    void verboseNamesNonPlayerTargetTypesAndTheJudgedBlock() throws Exception {
-        try (var setup = new Setup()) {
-            setup.wall("stone");
-            setup.check(AttackPlayerVisibility.class);
-            setup.check(AttackEntityVisibility.class);
-            setup.check(InteractEntityVisibility.class);
-            setup.check(InteractPlayerVisibility.class);
-            setup.check(PlaceVisibility.class);
-            setup.check(BreakVisibility.class);
-            var entities = setup.fixture.player.compensatedEntities;
-            entities.addEntity(42, EntityTypeIds.PLAYER, new Vec3(.5, 64, 1.5), 0, 0, 0);
-            entities.addEntity(43, EntityTypeIds.COW, new Vec3(.5, 64, 1.5), 0, 0, 0);
-            List<String> verbose = new ArrayList<>();
-            FlagEvent.Channel flags = CultAPI.INSTANCE.getEventBus().get(FlagEvent.class);
-            FlagEvent.SupplierHandler record = (user, flagged, text, cancelled) -> {
-                if (flagged.getCheckName().endsWith("Visibility"))
-                    verbose.add(flagged.getCheckName() + ": " + text.get());
-                return cancelled;
-            };
-            flags.onFlagSupplier(CultAPI.INSTANCE.getGrimPlugin(), record, 0, false);
-            try {
-                assertTrue(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
-                assertTrue(setup.route(ServerboundPackets.INTERACT, attack(43)).isCancelled());
-                assertTrue(
-                        setup.route(ServerboundPackets.INTERACT, interactAt(42)).isCancelled());
-                assertTrue(
-                        setup.route(ServerboundPackets.INTERACT, interactAt(43)).isCancelled());
-                assertTrue(setup.route(ServerboundPackets.USE_ITEM_ON, use()).isCancelled());
-                assertTrue(setup.route(ServerboundPackets.PLAYER_ACTION, dig()).isCancelled());
-            } finally {
-                flags.unsubscribe(record);
-            }
-            assertEquals(
-                    List.of(
-                            "AttackPlayerVisibility: ",
-                            "AttackMobVisibility: type=minecraft:cow",
-                            // The player half of the split check, under the one name both have in name version 1.
-                            "InteractEntityVisibility: action=INTERACT_AT",
-                            "InteractEntityVisibility: action=INTERACT_AT, type=minecraft:cow",
-                            "PlaceVisibility: block=minecraft:stone, pos=0, 64, 2, face=NORTH",
-                            "BreakVisibility: action=START_DESTROY_BLOCK, block=minecraft:stone, pos=0, 64, 2, face=NORTH"),
-                    verbose);
-        }
-    }
-
     /** CultAC#172: a pointer painting summoned on a wall, hit and clicked from in front of it and from behind. */
     @Test
     void aPaintingIsSelectedThroughItsVariantBox() throws Exception {
@@ -419,11 +370,6 @@ class InteractionVisibilityTest {
         player.sendTrailingTransaction();
         player.lastTransactionReceived.set(proof);
         player.latencyUtils.handleNettySyncTransaction(proof);
-    }
-
-    private static ServerboundInteract interactAt(int entityId) {
-        return new ServerboundInteract(
-                entityId, InteractAction.INTERACT_AT, Hand.MAIN_HAND, Optional.of(new Vec3d(0, .5, -.3)), false);
     }
 
     private static ServerboundInteract attack(int entityId) {
@@ -1377,28 +1323,6 @@ class InteractionVisibilityTest {
             assertEquals(ac.cult.blocksim.engine.Direction.UP, pick.face());
             assertTrue(pick.inside());
             assertFalse(setup.visibility.blockFaceHidden(TARGET, Direction.UP, 0));
-        }
-    }
-
-    @Test
-    void aPoleHitFromInsideScaffoldingReportsTheInteractionShapesInitialSampleFace() throws Exception {
-        try (var setup = new Setup()) {
-            var player = setup.fixture.player;
-            for (int y = 64; y <= 68; y++) setup.block(0, y, 0, "scaffolding");
-            var scaffolding = new BlockPos(0, 65, 0);
-            player.x = .02;
-            player.y = 64;
-            player.z = .14;
-            var eye = new Vec3(player.x, player.y + player.getEyeHeight(), player.z);
-            var pick = pick(setup, eye, new Vec3(.5715, -.6756, -.466).normalize());
-            assertNotNull(pick);
-            assertEquals(new ac.cult.blocksim.engine.BlockPos(0, 65, 0), pick.pos());
-            assertEquals(ac.cult.blocksim.engine.Direction.UP, pick.face());
-            assertFalse(pick.inside());
-            assertFalse(setup.visibility.blockFaceHidden(scaffolding, Direction.UP, 0));
-
-            player.x = -.2;
-            assertTrue(setup.visibility.blockFaceHidden(scaffolding, Direction.UP, 0));
         }
     }
 

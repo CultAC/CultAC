@@ -184,6 +184,16 @@ experimental-checks: false
 # oyuncuyu basitçe atmalıyız? Bu, bazı paket sınırlayıcılarının Cult tarafından iptal edilen paketleri saymaması gerektiğindendir.
 packet-spam-threshold: 100
 
+# Paper bu kadar milisaniye başına dokuz kullanım paketini (use_item, use_item_on) işler ve kalanını yok sayar;
+# onları Cult kendisi yanıtlar. Buraya sunucuların paper-global.yml dosyasındaki
+# spam-limiter.incoming-packet-threshold değerini, devre dışıysa -1 yazın. Değişiklik yeniden yüklemeyle uygulanır.
+incoming-packet-threshold: 300
+
+# Her sunucunun paper-global.yml dosyasında spam-limiter.incoming-packet-threshold: disabled olduğunda bunu true
+# yapın. Cult o zaman incoming-packet-threshold değerini sunucuların yerine uygular, bu yüzden sayıyı orada bırakın.
+# Herhangi bir sunucu kendi değerini uyguladığı sürece false bırakın. Değişiklik yeniden yüklemeyle uygulanır.
+enforce-incoming-packet-threshold: false
+
 # Cult, uçma durumundan çıkmış bir oyuncunun X milisaniyeden fazla ping'e sahip olamayacağını uygulayabilir
 # Bu, Cult'in şu anda uçan oyuncuları kontrol etmemesindendir
 # Devre dışı bırakmak için -1 yazın
@@ -449,4 +459,4 @@ cult:
 check-name-version: 4
 
 config-flavor: V2
-config-version: 22
+config-version: 23

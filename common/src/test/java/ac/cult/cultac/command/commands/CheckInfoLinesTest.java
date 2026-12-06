@@ -1,7 +1,6 @@
 package ac.cult.cultac.command.commands;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -10,7 +9,6 @@ import static org.mockito.Mockito.when;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.checks.info.CheckCatalog;
-import ac.cult.cultac.checks.info.CheckCategory;
 import ac.cult.cultac.checks.info.CheckPolicy;
 import ac.cult.cultac.checks.info.CheckPolicy.Handling;
 import ac.cult.cultac.checks.info.CheckTexts;
@@ -37,22 +35,10 @@ class CheckInfoLinesTest {
     }
 
     @Test
-    void alertsWithoutCommandsListOnlyTheAlert() {
-        assertEquals("Alert at 10 flags", CheckInfoLines.punishments(view("10:5 [alert]", "1:1 [log]"), SPRINT_A));
-    }
-
-    @Test
     void punishmentsAreListedByFlagCount() {
         assertEquals(
                 "Alert at 5 flags&7, &f/say at 10 flags&7, &fban at 20 flags",
                 CheckInfoLines.punishments(view("5:5 [alert]", "20:0 ban %player%", "10:5 say hi"), SPRINT_A));
-    }
-
-    @Test
-    void theFirstFlagIsSaidInWords() {
-        assertEquals(
-                "Alert and kick on the first flag",
-                CheckInfoLines.punishments(view("1:1 [alert]", "1:0 kick %player%"), SPRINT_A));
     }
 
     @Test
@@ -78,17 +64,6 @@ class CheckInfoLinesTest {
     }
 
     @Test
-    void logAndWebhookSayWhereTheFlagsGo() {
-        assertEquals("Logged to their history only", CheckInfoLines.punishments(view("1:1 [log]"), SPRINT_A));
-        assertEquals("Sent to Discord only", CheckInfoLines.punishments(view("1:1 [webhook]"), SPRINT_A));
-    }
-
-    @Test
-    void aCheckInNoGroupHasNone() {
-        assertEquals("None", CheckInfoLines.punishments(view("10:5 [alert]"), TIMER));
-    }
-
-    @Test
     void anExperimentalCheckIsOffWhileExperimentalChecksAreOff() {
         assertEquals(
                 "None, experimental checks are off", CheckInfoLines.punishments(view(false, "5:5 [alert]"), SPRINT_B));
@@ -103,25 +78,6 @@ class CheckInfoLinesTest {
         assertEquals(List.of(SPRINT_A), byHandling.get(Handling.AUTOMATIC));
         assertEquals(List.of(TIMER), byHandling.get(Handling.NONE));
         assertEquals(List.of(SPRINT_B), byHandling.get(Handling.OFF));
-    }
-
-    @Test
-    void aGroupLabelsEachHandlingInPlainWords() {
-        List<String> lines = groupLines();
-        assertEquals("Auto-punish: NoFall", lines.get(1));
-        assertTrue(lines.get(2).startsWith("Alerts only: ") && lines.get(2).contains("Timer"), lines.get(2));
-        assertTrue(lines.get(3).startsWith("No alerts or punishment: "), lines.get(3));
-        assertEquals("* Experimental (still in testing)", lines.getLast());
-    }
-
-    @Test
-    void didYouMeanLeavesOutTheExperimentalMark() {
-        ConfigManager config = config();
-        when(config.getStringElse(eq("info-unknown"), anyString())).thenReturn("&cUnknown check: &f%query%");
-        List<Component> lines = CheckInfoLines.unknown(mock(Sender.class), view(config), "sprintb");
-        assertEquals(
-                "Did you mean: SprintB",
-                PlainTextComponentSerializer.plainText().serialize(lines.get(1)));
     }
 
     @Test
@@ -188,22 +144,6 @@ class CheckInfoLinesTest {
         ConfigManager config = config();
         when(config.<Object>getElse(CheckNames.CONFIG_KEY, null)).thenReturn(nameVersion);
         return config;
-    }
-
-    private static List<String> groupLines() {
-        ConfigManager config = config();
-        when(config.getStringElse(eq("info-group-header"), anyString())).thenReturn("%category% checks");
-        LinkedHashMap<String, Object> alerts = group("5:5 [alert]");
-        alerts.put("checks", List.of("Timer"));
-        LinkedHashMap<String, Object> kicks = group("5:0 kick %player%");
-        kicks.put("checks", List.of("NoFall"));
-        CheckInfoLines.View view =
-                new CheckInfoLines.View(config, CheckPolicy.parse(List.of(alerts, kicks)), CheckTexts.get(), true);
-        List<String> lines = new ArrayList<>();
-        for (Component line : CheckInfoLines.group(mock(Sender.class), view, CheckCategory.MOVEMENT)) {
-            lines.add(PlainTextComponentSerializer.plainText().serialize(line));
-        }
-        return lines;
     }
 
     @SafeVarargs

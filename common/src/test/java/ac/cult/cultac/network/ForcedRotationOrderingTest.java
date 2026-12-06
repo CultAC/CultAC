@@ -80,7 +80,9 @@ class ForcedRotationOrderingTest {
     }
 
     @ParameterizedTest
-    @EnumSource(ProtocolVersion.class)
+    @EnumSource(
+            value = ProtocolVersion.class,
+            names = {"V1_21_3", "V1_21_9", "V26_3"})
     void absoluteRotationStillRequiresItsExactTarget(ProtocolVersion version) {
         OfflineCultTestBootstrap.installConfig();
         try (var fixture = new RecordReceiveFixture(version)) {

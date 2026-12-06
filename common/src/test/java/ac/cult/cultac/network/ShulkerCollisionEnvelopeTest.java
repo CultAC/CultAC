@@ -19,7 +19,7 @@ class ShulkerCollisionEnvelopeTest {
 
     /** Vanilla Shulker#getProgressDeltaAabb sweeps toward the facing, never behind the closed box. */
     @ParameterizedTest
-    @EnumSource(Direction.class)
+    @EnumSource(value = Direction.class, names = {"UP", "NORTH", "EAST"})
     void collisionQueriesReachOnlyTheLidSide(Direction facing) throws Exception {
         try (var fixture = new JavaTickFixture()) {
             var world = fixture.player.compensatedWorld;

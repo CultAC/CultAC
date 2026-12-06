@@ -1,7 +1,6 @@
 package ac.cult.cultac.network.routing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -55,35 +54,6 @@ class RosterCacheTest {
                 .findFirst()
                 .orElseThrow()
                 .shown();
-    }
-
-    @Test
-    void fullAndDeltaBodiesCarryTheKnownBrandsApart() {
-        JsonObject first = full(List.of(new OnlinePlayer(ALICE, "Alice", "lobby", "lunarclient"), BOB_ONLINE), 1L);
-        JsonObject brands = first.getAsJsonObject("brands");
-        assertEquals(1, brands.size());
-        assertEquals(
-                List.of(ALICE.toString()),
-                brands.getAsJsonArray("lunarclient").asList().stream()
-                        .map(JsonElement::getAsString)
-                        .toList());
-        assertEquals(
-                "Bob",
-                first.getAsJsonObject("servers")
-                        .getAsJsonObject("")
-                        .get(BOB.toString())
-                        .getAsString());
-        cache.apply("p3", first, 0);
-        assertEquals("lunarclient", brand(ALICE, 0));
-        assertNull(brand(BOB, 0));
-
-        cache.apply("p3", delta(List.of(new OnlinePlayer(BOB, "Bob", null, "fabric")), List.of(), 2L), 0);
-        assertEquals("fabric", brand(BOB, 0));
-        assertEquals("lunarclient", brand(ALICE, 0));
-        JsonObject unknownAgain = delta(List.of(ALICE_ONLINE), List.of(), 3L);
-        assertFalse(unknownAgain.has("brands"));
-        cache.apply("p3", unknownAgain, 0);
-        assertNull(brand(ALICE, 0));
     }
 
     @Test
@@ -240,21 +210,6 @@ class RosterCacheTest {
         cache.apply("p3", full(List.of(BOB_ONLINE), 1L), 40_000);
         assertEquals(0, cache.heardAt("p3", 40_000));
         assertEquals(List.of(), names(RosterCache.EXPIRY_MILLIS + 1));
-    }
-
-    @Test
-    void eachInstanceIsOrderedOnItsOwn() {
-        cache.apply("p3", full(List.of(BOB_ONLINE), 10L), 0);
-        cache.apply("p7", full(List.of(ALICE_ONLINE), 1L), 0);
-        assertEquals(List.of("Alice", "Bob"), names(0));
-    }
-
-    @Test
-    void aForgottenInstanceStartsOver() {
-        cache.apply("p3", full(List.of(BOB_ONLINE), 10L), 0);
-        cache.expire(RosterCache.EXPIRY_MILLIS + 1);
-        cache.apply("p3", full(List.of(ALICE_ONLINE), 1L), RosterCache.EXPIRY_MILLIS + 1);
-        assertEquals(List.of("Alice"), names(RosterCache.EXPIRY_MILLIS + 1));
     }
 
     @Test

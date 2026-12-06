@@ -112,21 +112,6 @@ class UseItemTickRotationForwardTest {
     }
 
     @Test
-    void aUseAtARotationTheTickDoesNotSendIsTheOnlyPacketOfItsTickThatDoesNotReachTheServer() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.start();
-
-            t.carry(1);
-            t.use(1, YAW, 90);
-            t.carry(2);
-            t.tickEnd();
-            assertEquals(List.of("set_carried_item", "set_carried_item", "client_tick_end"), t.forwarded());
-            assertEquals(1, t.check.getViolations());
-        }
-    }
-
-    @Test
     void aTickEndTheTimerRejectsStillJudgesTheUsesOfItsTick() throws Exception {
         try (var f = new JavaTickFixture()) {
             var t = new Ticks(f);

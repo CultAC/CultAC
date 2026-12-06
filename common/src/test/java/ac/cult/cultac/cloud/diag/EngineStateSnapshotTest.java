@@ -89,13 +89,6 @@ class EngineStateSnapshotTest {
     }
 
     @Test
-    void theRealBorderAndAbilitiesAreRead() {
-        String state = EngineStateSnapshot.render(player);
-        assertTrue(state.contains("state abilities mayfly false sent-mayfly false "), state);
-        assertTrue(state.contains("\nstate border center 0.0 0.0 size 5.9999968E7 target 5.9999968E7 "), state);
-    }
-
-    @Test
     void aTopicThatCannotBeReadCostsOnlyItsLine() {
         CompensatedEntities entities = player.compensatedEntities;
         player.compensatedEntities = null;

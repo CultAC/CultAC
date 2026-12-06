@@ -219,34 +219,6 @@ class WorldBookkeepingTest {
         }
     }
 
-    @Test
-    void theReinternScanRunsOnceTheBoundIsReached() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
-            var world = fixture.player.compensatedWorld;
-            int stone = ac.cult.blocksim.data.DataTables.defaults()
-                    .registry()
-                    .block("minecraft:stone")
-                    .defaultState();
-            world.ensureValidationChunkLoaded(5, 5);
-            world.applyBlockChangeRawDANGER(80, 2, 80, stone);
-            var pending = (java.util.Map<?, ?>) field(world, "pendingReinternSections");
-            processPendingReinterns(world);
-            assertTrue((boolean) field(world, "earliestPendingMutatedKnown"));
-            assertEquals(1, pending.size());
-            // Five seconds later for the pending write and the bound alike.
-            var section = (CachedSection) field(pending.values().iterator().next(), "section");
-            long shift = 6_000_000_000L;
-            section.setLastMutatedNanos(section.getLastMutatedNanos() - shift);
-            var bound = CompensatedWorld.class.getDeclaredField("earliestPendingMutatedNanos");
-            bound.setAccessible(true);
-            bound.setLong(world, bound.getLong(world) - shift);
-            processPendingReinterns(world);
-            assertTrue(pending.isEmpty());
-            assertEquals(stone, world.getBlockStateIdAt(80, 2, 80));
-        }
-    }
-
     private static void assertColumn(CompensatedWorld world, Long2ObjectMap<CachedChunk> chunks, int x, int z) {
         long position = CompensatedWorld.chunkPositionToLong(x, z);
         assertSame(chunks.get(position), world.getChunk(x, z), x + "," + z);

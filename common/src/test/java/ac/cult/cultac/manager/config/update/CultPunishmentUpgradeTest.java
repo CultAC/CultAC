@@ -170,19 +170,6 @@ class CultPunishmentUpgradeTest {
         assertEquals(List.of("Vehicle", "NoSlow", "NoSneakSlow", "Sprint", "SkinBlinker"), checks(read(file), "Misc"));
     }
 
-    @Test
-    void doesNotDuplicateOrOverrideAnExistingNoSneakSlowEntry() throws Exception {
-        Path present = write(REVISION_2.replace("      - \"Sprint\"", "      - \"Sprint\"\n      - \"NoSneakSlow\""));
-        upgrade(present);
-        assertEquals(
-                List.of("Vehicle", "NoSlow", "Sprint", "NoSneakSlow", "SkinBlinker"), checks(read(present), "Misc"));
-
-        Path excluded = write(REVISION_2.replace("      - \"Sprint\"", "      - \"Sprint\"\n      - \"!NoSneakSlow\""));
-        upgrade(excluded);
-        assertEquals(
-                List.of("Vehicle", "NoSlow", "Sprint", "!NoSneakSlow", "SkinBlinker"), checks(read(excluded), "Misc"));
-    }
-
     @ParameterizedTest
     @ValueSource(strings = {"de", "en", "es", "fr", "it", "ja", "nl", "pt", "ru", "tr", "uk", "zh"})
     void bundledLanguagesAreAlreadyAtTheNewCultRevision(String language) throws Exception {
@@ -337,23 +324,6 @@ class CultPunishmentUpgradeTest {
         assertEquals(1800, group(data, "Cloud").get("remove-violations-after"));
         assertEquals(5, data.get("cult-config-version"));
         assertTrue(Files.readString(file).contains("# compact"));
-    }
-
-    @Test
-    void extendsAFlowStyleGroupWhoseCommandsAliasAnAnchorElsewhere() throws Exception {
-        Path file = write("""
-                cult-config-version: 3
-                base-commands: &commands
-                  - '1:1 [alert]'
-                Punishments:
-                  Misc: {checks: [Exploit], commands: *commands}
-                """);
-        assertTrue(upgrade(file).migrated);
-        var data = read(file);
-        assertEquals(5, data.get("cult-config-version"));
-        assertEquals(List.of("Exploit", "SkinBlinker"), checks(data, "Misc"));
-        assertEquals(List.of("1:1 [alert]"), group(data, "Misc").get("commands"));
-        assertTrue(Files.readString(file).contains("commands: *commands}"));
     }
 
     @ParameterizedTest

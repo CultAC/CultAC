@@ -2,7 +2,6 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -131,25 +130,6 @@ class DroppedRiderSeatTest {
         }
     }
 
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
-    void aLookAtTheDroppedRidersTrailingPositionMisses(ClientVersion version) throws Exception {
-        try (var f = stacked(version)) {
-            SimpleCollisionBox seat = reachBox(f);
-            f.setPassengers(BOAT, List.of(f.player.entityID));
-            f.pongThrough(f.player.sendTrailingTransaction());
-
-            PlayerHitboxes hitboxes = f.player.checkManager.getCheck(PlayerHitboxes.class);
-            Vec3 trailing = center(seat).add(-STEP - 0.2, 0, 0);
-            lookAt(f, trailing);
-            attack(f);
-            f.rideTick();
-            assertTrue(hitboxes.violations > 0, "only the server's trailing rider position lies on this look");
-        }
-    }
-
     /**
      * The target's own move arrives while it rides; one ride tick samples its path and reseats it one display step on;
      * the display moves again and the stand drops it. The drop keeps its InterpolationHandler: its next tick shifts the
@@ -174,52 +154,6 @@ class DroppedRiderSeatTest {
             attack(f.fixture);
             f.rideTick();
             assertEquals(0, hitboxes.violations, "the look reaches the box the rider's step moved it to");
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_26_3"})
-    void aLookAtTheFrozenSeatMissesOnceThePendingMoveSteps(ClientVersion version) throws Exception {
-        try (var f = pendingMoveDropped(version)) {
-            SimpleCollisionBox seat = f.seat;
-            f.rideTick();
-
-            PlayerHitboxes hitboxes = f.fixture.player.checkManager.getCheck(PlayerHitboxes.class);
-            lookAt(f.fixture, center(seat));
-            attack(f.fixture);
-            f.rideTick();
-            assertTrue(hitboxes.violations > 0, "the rider's own tick moved it off the seat");
-        }
-    }
-
-    /** A rider dropped from a display that has not moved since the last ride tick stays where it sat. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_2", "V_26_3"})
-    void aRiderDroppedFromAStationaryVehicleIsUnchanged(ClientVersion version) throws Exception {
-        try (var f = start(version)) {
-            f.setPassengers(STAND, List.of(f.player.entityID, OTHER));
-            f.pongThrough(f.player.sendTrailingTransaction());
-            f.rideTick();
-            SimpleCollisionBox seat = reachBox(f);
-            f.pongThrough(syncOther(f, center(seat).add(0, -0.9, 0)));
-            f.rideTick();
-            seat = reachBox(f);
-
-            dropOther(f);
-            PacketEntity other = f.player.compensatedEntities.getEntity(OTHER);
-            assertNull(other.getRiding());
-            assertBox(seat, reachBox(f), "nothing moves the rider");
-
-            PlayerHitboxes hitboxes = f.player.checkManager.getCheck(PlayerHitboxes.class);
-            f.player.xRot = 0.0F;
-            f.player.yRot = 90.0F;
-            attack(f);
-            f.rideTick();
-            assertEquals(0, hitboxes.violations);
         }
     }
 

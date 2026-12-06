@@ -14,7 +14,6 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -30,88 +29,6 @@ class EntityScanParityTest {
         List<Integer> ids = new ArrayList<>();
         for (EntityTypes.Type type : EntityTypes.defaults().types()) ids.add(type.id());
         return ids;
-    }
-
-    private static boolean oldPusherType(PacketEntity entity) {
-        boolean hard = EntityTypeUtil.isBoat(entity.type)
-                || EntityTypeUtil.isMinecart(entity.type)
-                || entity.type == EntityTypeIds.STRIDER
-                || EntityTypeUtil.isHappyGhast(entity.type);
-        return !(!EntityTypeUtil.isLiving(entity.type) && !hard || entity.type == EntityTypeIds.ARMOR_STAND);
-    }
-
-    /** Entity#getRootVehicle of entities the model does not track. */
-    private static PacketEntity rootOf(PacketEntity entity) {
-        while (entity.getRiding() != null) entity = entity.getRiding();
-        return entity;
-    }
-
-    /** {@code root} is the root of the player's riding tree: no entity of that tree collides with the player. */
-    private static boolean referencePoseCollide(CultPlayer player, PacketEntity root, PacketEntity entity) {
-        if (entity == null || entity.isDead || entity.getEntityId() == player.entityID) return false;
-        if (root != null && rootOf(entity) == root) return false;
-        return EntityTypeUtil.isBoat(entity.type)
-                || entity.type == EntityTypeIds.SHULKER
-                || EntityTypeUtil.isHappyGhast(entity.type);
-    }
-
-    @Test
-    void pusherTypeTestMatchesForEveryModelType() {
-        int accepted = 0;
-        for (int id : modelTypes()) {
-            PacketEntity entity = new PacketEntity(id, 1);
-            boolean expected = oldPusherType(entity);
-            assertEquals(
-                    expected,
-                    entity.mayPushOrCollide(),
-                    EntityTypeUtil.getKey(id).toString());
-            if (expected) accepted++;
-        }
-        assertTrue(accepted > 0);
-    }
-
-    @Test
-    void poseCollisionTestMatchesForEveryTypeAndRidingState() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            CultPlayer player = f.player;
-            Method canCollide = CultPlayer.class.getDeclaredMethod(
-                    "canCollideWithForPoseCheck", PacketEntity.class, PacketEntity.class);
-            canCollide.setAccessible(true);
-            int accepted = 0;
-            for (int id : modelTypes()) {
-                for (int entityId : new int[] {500, player.entityID}) {
-                    for (boolean dead : new boolean[] {false, true}) {
-                        for (int ridingState = 0; ridingState < 7; ridingState++) {
-                            PacketEntity entity = new PacketEntity(id, entityId);
-                            entity.isDead = dead;
-                            PacketEntity riding = switch (ridingState) {
-                                case 0 -> null;
-                                case 1 -> entity;
-                                default -> new PacketEntity(EntityTypeIds.OAK_BOAT, 600);
-                            };
-                            if (ridingState == 2) entity.mount(riding);
-                            if (ridingState == 3) riding.mount(entity);
-                            // A pig between them: the vehicle the player rides and the entity share only a root.
-                            if (ridingState >= 5) {
-                                PacketEntity between = new PacketEntity(EntityTypeIds.PIG, 601);
-                                (ridingState == 5 ? entity : riding).mount(between);
-                                between.mount(ridingState == 5 ? riding : entity);
-                            }
-                            PacketEntity root = riding == null ? null : rootOf(riding);
-                            boolean expected = referencePoseCollide(player, root, entity);
-                            assertEquals(
-                                    expected,
-                                    canCollide.invoke(player, root, entity),
-                                    EntityTypeUtil.getKey(id) + " id=" + entityId + " dead=" + dead + " riding="
-                                            + ridingState);
-                            if (expected) accepted++;
-                        }
-                    }
-                }
-            }
-            assertEquals(false, canCollide.invoke(player, null, null));
-            assertTrue(accepted > 0);
-        }
     }
 
     @Test

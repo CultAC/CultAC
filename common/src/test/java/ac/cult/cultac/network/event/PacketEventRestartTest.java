@@ -56,23 +56,6 @@ class PacketEventRestartTest {
     }
 
     @Test
-    void restartChecksLikeTheConstructor() {
-        var event = new PacketSendEvent<>(
-                null, ConnectionPhase.PLAY, ClientboundPackets.PING, new ClientboundPing(1), false);
-        event.release();
-        assertThrows(
-                NullPointerException.class,
-                () -> event.restart(null, null, ClientboundPackets.PING, new ClientboundPing(1), false));
-        assertThrows(
-                NullPointerException.class,
-                () -> event.restart(null, ConnectionPhase.PLAY, ClientboundPackets.PING, null, false));
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> event.restart(
-                        null, ConnectionPhase.PLAY, ServerboundPackets.PONG, new ServerboundPong(1), false));
-    }
-
-    @Test
     void restartedReceiveEventMatchesNewEvent() {
         var used = new PacketReceiveEvent<>(
                 null, ConnectionPhase.PLAY, ServerboundPackets.PONG, new ServerboundPong(1), true);

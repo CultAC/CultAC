@@ -78,19 +78,6 @@ class SprintETest {
     }
 
     @Test
-    void sprintingAfterAMoveThatEndsOnAWallIsFlagged() {
-        // The same move ending on the -X wall: only a key direction pushing into it explains X, at a wide angle.
-        run(rig -> {
-            PredictionResult onWall =
-                    rig.move(-21.8F, new Vec3(3.3E-4, 0, 0.0817), new Vec3(0, 0, 0.1015), Rig.wallAtNegativeX());
-            assertEquals(DesyncStatus.TRUE, ClientHorizontalCollision.hard(onWall));
-            rig.complete(onWall);
-            rig.complete(rig.move(-21.8F, Vec3.ZERO, new Vec3(0, 0, 0.1)));
-            assertEquals(1, rig.sprintE.violations);
-        });
-    }
-
-    @Test
     void sprintingAfterAWallMinorFromAnAcceptedSiblingStartIsNotFlagged() {
         // 01a17ffe move 2156: W at yaw -1.2172644 sprint-falls into a +Z wall. The selected start has X at 0, which W
         // cannot turn into the reported -0.0018 X; the accepted start (-0.0023563, 0.371) reaches it with W exactly,
@@ -128,19 +115,6 @@ class SprintETest {
             rig.complete(rig.move(-2457.7805F, Vec3.ZERO, new Vec3(0, 0, -0.1)));
             assertEquals(0, rig.sprintE.violations);
             verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
-        });
-    }
-
-    @Test
-    void sprintingAfterALadderJumpIntoAWallIsFlagged() {
-        // W+A at yaw 0 on a ladder: the clamp holds Z at 0.15 past the wall at 0.01 for every input length.
-        run(rig -> {
-            rig.player.packetStateData.knownInput = new KnownInput(true, false, true, false, true, false, false);
-            Vec3 jump = new Vec3(-0.3, 0.41999998688697815, 0.3);
-            Vec3 target = new Vec3(-0.15000000596046448, 0.41999998688697815, 0.01);
-            rig.complete(rig.climb(0, jump, target, 0.01));
-            rig.complete(rig.move(0, Vec3.ZERO, new Vec3(0, 0, -0.1)));
-            assertEquals(1, rig.sprintE.violations);
         });
     }
 

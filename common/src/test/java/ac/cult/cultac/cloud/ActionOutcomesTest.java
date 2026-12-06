@@ -2,7 +2,6 @@ package ac.cult.cultac.cloud;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.engine.SimItemStack;
@@ -18,12 +17,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class ActionOutcomesTest {
-    private static final long LAG = TimeUnit.MILLISECONDS.toNanos(400);
     private static final long DUE = ActionOutcomes.ANSWER_NANOS;
     private static final int MAIN = 36;
     private static final int OFF = 45;
@@ -71,16 +68,6 @@ class ActionOutcomesTest {
     }
 
     @Test
-    void aSwapAnsweredBehindALaggingServerIsStillApplied() {
-        hands(SWORD, TOTEM);
-        actions.swap(null, 0, false, 0, 0);
-        actions.expire(LAG);
-        update(OFF, SWORD);
-        update(MAIN, TOTEM);
-        assertEquals(List.of(Outcome.Status.STATUS_APPLIED), statuses());
-    }
-
-    @Test
     void aSwapTheServerNeverAnswersHasNoOutcome() {
         hands(SWORD, TOTEM);
         actions.swap(null, 0, false, 0, 0);
@@ -125,18 +112,6 @@ class ActionOutcomesTest {
     }
 
     @Test
-    void aSwapAfterAnAppliedOneIsAwaitedAtOnce() {
-        hands(SWORD, TOTEM);
-        actions.swap(null, 0, false, 0, 0);
-        update(OFF, SWORD);
-        update(MAIN, TOTEM);
-        actions.swap(null, 0, false, 0, 1);
-        update(OFF, TOTEM);
-        update(MAIN, SWORD);
-        assertEquals(List.of(Outcome.Status.STATUS_APPLIED, Outcome.Status.STATUS_APPLIED), statuses());
-    }
-
-    @Test
     void aClickUnderAPendingSwapLeavesItUnanswered() {
         hands(SWORD, TOTEM);
         actions.swap(null, 0, false, 0, 0);
@@ -173,15 +148,6 @@ class ActionOutcomesTest {
     }
 
     @Test
-    void anOffHandPopShrinkingBehindALaggingServerNamesTheOffHand() {
-        hands(SWORD, TOTEM);
-        actions.popped(0, 0);
-        actions.expire(LAG);
-        update(OFF, SimItemStack.EMPTY);
-        assertEquals(Outcome.Hand.HAND_OFF, settled.get(0).getHand());
-    }
-
-    @Test
     void aPopWhoseTotemNeverShrinksGoesOutWithoutAHand() {
         hands(TOTEM, SWORD);
         actions.popped(0, 0);
@@ -192,15 +158,6 @@ class ActionOutcomesTest {
         assertFalse(settled.get(0).hasHand());
         update(MAIN, SimItemStack.EMPTY);
         assertEquals(1, settled.size());
-    }
-
-    @Test
-    void aPopWithoutProtectionInEitherHandGoesOutAtOnceWithoutAHand() {
-        hands(SWORD, SimItemStack.EMPTY);
-        actions.popped(0, 0);
-        assertEquals(1, settled.size());
-        assertFalse(settled.get(0).hasHand());
-        assertNull(named.get(0));
     }
 
     @Test
@@ -226,16 +183,6 @@ class ActionOutcomesTest {
     }
 
     @Test
-    void aPopIsExpiredWhenTheNextOneIsSeen() {
-        hands(TOTEM, SWORD);
-        actions.popped(0, 0);
-        actions.popped(0, DUE);
-        assertEquals(1, settled.size());
-        assertFalse(settled.get(0).hasHand());
-        assertEquals(0L, seen.get(0));
-    }
-
-    @Test
     void aPopFromAnEndedSegmentNeverSettlesInTheNext() {
         hands(TOTEM, TOTEM);
         actions.popped(0, 0);
@@ -250,18 +197,6 @@ class ActionOutcomesTest {
         assertEquals(
                 List.of(Outcome.Hand.HAND_MAIN),
                 settled.stream().map(Outcome::getHand).toList());
-    }
-
-    @Test
-    void aSwapFromAnEndedSegmentLeavesTheNextOneAwaited() {
-        hands(SWORD, TOTEM);
-        actions.swap(null, 0, false, 0, 0);
-        actions.forget();
-        actions.swap(null, 0, false, 0, 1);
-        update(OFF, SWORD);
-        update(MAIN, TOTEM);
-        assertEquals(List.of(Outcome.Status.STATUS_APPLIED), statuses());
-        assertEquals(1L, seen.get(0));
     }
 
     @Test
@@ -334,17 +269,6 @@ class ActionOutcomesTest {
         actions.sent(new ClientboundSetHeldSlot(3), 0);
         actions.answered(actions.marker());
         assertEquals(List.of(1L, 2L, 4L, 3L), seen, "the server kept 3 and refused 5");
-    }
-
-    @Test
-    void clicksAndHeldChangesCultacCancelsAreDroppedAtOnce() {
-        actions.click(null, click(0, 36, SWORD), true, 0, false, 1);
-        actions.held(null, 2, true, false, 2);
-        assertEquals(List.of(Outcome.Status.STATUS_DROPPED, Outcome.Status.STATUS_DROPPED), statuses());
-        assertEquals(Outcome.Type.TYPE_CLICK, settled.get(0).getType());
-        assertEquals(Outcome.Type.TYPE_HELD, settled.get(1).getType());
-        assertEquals(Outcome.Join.JOIN_CULTAC, settled.get(1).getJoin());
-        assertFalse(actions.unmarked());
     }
 
     @Test

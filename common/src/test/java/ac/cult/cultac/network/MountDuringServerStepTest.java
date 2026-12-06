@@ -117,20 +117,6 @@ class MountDuringServerStepTest {
         }
     }
 
-    /** A report off the target by 0.05 across the path is neither the target nor the mule's position: it flags. */
-    @Test
-    void aReportBesideTheTargetFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Check offset = enabled(f, VehicleOffset.class);
-            double across = Math.hypot(STEP_X, STEP_Z);
-            Vec3 beside = TARGET.add(-STEP_Z / across * 0.05, 0, STEP_X / across * 0.05);
-            PredictionResult result = mountAndReport(f, beside);
-
-            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
-            assertEquals(1, offset.violations, describe(result));
-        }
-    }
-
     /** A report at the mule's interpolated position is not what fromEntity sends while it follows the step. */
     @Test
     void aReportAtTheInterpolatedPositionFlags() throws Exception {

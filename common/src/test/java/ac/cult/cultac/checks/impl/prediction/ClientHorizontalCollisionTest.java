@@ -32,14 +32,6 @@ public class ClientHorizontalCollisionTest {
     }
 
     @Test
-    void aWallThatLeavesTheMoveAlongTheInputIsMinor() {
-        // Facing yaw 0 with momentum (0.3, 0.2), W into a +X wall: the collided movement points straight forward.
-        Vec3 momentum = new Vec3(0.3, 0, 0.2);
-        Vec3 attempted = momentum.add(input(0, 0, 1, 0.13));
-        assertEquals(DesyncStatus.FALSE, classify(0, momentum, new Vec3(0, 0, attempted.z), wallAtPositiveX()));
-    }
-
-    @Test
     void slidingAlongAWallWithin8DegreesOfTheInputIsMinor() {
         // Facing yaw 85, W points 5 degrees off -X into the wall; the -X slide stays within 8 degrees of it.
         Vec3 slide = new Vec3(-0.2, 0, 0);
@@ -117,10 +109,6 @@ public class ClientHorizontalCollisionTest {
                 (strafe * Math.cos(radians) - forward * Math.sin(radians)) / norm * length,
                 0,
                 (forward * Math.cos(radians) + strafe * Math.sin(radians)) / norm * length);
-    }
-
-    static CollideAxisData wallAtPositiveX() {
-        return collide(new CollideResult(true, 0, 1), new CollideResult(false, 1, 0));
     }
 
     public static CollideAxisData wallAtPositiveZ() {

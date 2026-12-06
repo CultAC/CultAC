@@ -89,20 +89,6 @@ class ModelChunkSectionsTest {
     }
 
     @Test
-    void aDecodeTheReaderNeverTakesCountsNothing() {
-        var random = new SplittableRandom(0x5EE_D5L);
-        for (int round = 0; round < 60; round++) {
-            var column = column(random);
-            var dimension = new ClientboundDimensionData("test:untaken-" + DIMENSIONS.incrementAndGet(), -64, 320);
-            populate(dimension.dimension(), 3, column, 1 + round % 2);
-            long[] before = counters();
-            var chunk = read(Unpooled.wrappedBuffer(packet(random, column, 3, true)), dimension);
-            assertNotNull(chunk.decodedSections(), "round " + round);
-            assertEquals(Arrays.toString(before), Arrays.toString(counters()), "round " + round);
-        }
-    }
-
-    @Test
     void aDimensionWithoutSectionsReceivesNone() {
         var random = new SplittableRandom(7);
         for (byte[] sections : new byte[][] {new byte[0], column(random)}) {

@@ -25,6 +25,7 @@ import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 import ac.cult.cultac.utils.latency.CompensatedInventory;
+import com.google.gson.JsonParser;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.Map;
 import java.util.UUID;
@@ -215,6 +216,180 @@ class ItemUseBurstTest {
         });
     }
 
+    /**
+     * Taps of a stack in the main hand: each press arrives, the server's use flag is sent a millisecond later at
+     * proof {@code 100 + i}, the client acknowledges it one round trip after the press and then claims four slowed
+     * ticks before its release.
+     */
+    private static void roundTripTaps(Fixture f, SimItemStack stack, int taps) {
+        f.inventory().inventory.getInventoryStorage().setItem(HOTBAR_0, stack);
+        for (int i = 0; i < taps; i++) roundTripTap(f, i);
+    }
+
+    private static void roundTripTap(Fixture f, int i) {
+        long press = f.now.get();
+        f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, i + 1, 0, 0));
+        f.now.set(press + 1_000_000L);
+        f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(100 + i, null));
+        f.now.set(press + 3 * TICK);
+        f.check.acknowledge(100 + i);
+        f.ticks(4);
+        f.check.onPlayerAction(null, f.player, f.release());
+        f.check.serverFlags((byte) 0, null);
+        f.ticks(10);
+    }
+
+    /**
+     * {@link #roundTripTap}s, each pressed after a click Cult cancelled left {@code left} in the client-view hand;
+     * the server's hand keeps the apple.
+     */
+    private static void cancelledClickTaps(Fixture f, SimItemStack left, int taps) {
+        for (int i = 0; i < taps; i++) {
+            f.inventory().inventory.getInventoryStorage().setItem(HOTBAR_0, left.copy());
+            f.inventory()
+                    .resyncCancelledClick(new InventoryClick(
+                            0, 0, HOTBAR_0, 0, WindowClickType.PICKUP, Map.of(HOTBAR_0, left.copy()), f.apple.copy()));
+            roundTripTap(f, i);
+        }
+    }
+
+    @Test
+    void pressesWithAHandViewACancelledClickEmptiedOweTheRoundTrip() {
+        // Minecraft#startUseItem sends ServerboundUseItem only for a non-empty hand.
+        run(f -> {
+            cancelledClickTaps(f, SimItemStack.EMPTY, 20);
+            assertTrue(f.check.violations > 0);
+        });
+    }
+
+    @Test
+    void pressesOfAStackThatStartsNoUseStartAtTheFlag() {
+        // A stick starts no use on the client until the flag.
+        run(f -> {
+            cancelledClickTaps(f, ItemUtil.modelItems().stack("minecraft:stick", 1), 20);
+            assertEquals(0, f.check.violations);
+            verify(f.setbacks, never()).executeNonSimulatingSetback();
+        });
+    }
+
+    @Test
+    void tapsOfAStackTheServerMakesUsableOnUseAreChargedFromTheirProof() {
+        run(f -> {
+            roundTripTaps(f, ItemUtil.modelItems().stack("minecraft:stone_sword", 1), 20);
+            assertEquals(0, f.check.violations);
+            verify(f.setbacks, never()).executeNonSimulatingSetback();
+        });
+    }
+
+    @Test
+    void tapsOfAStackThatStartsAtThePressStillOweTheRoundTrip() {
+        run(f -> {
+            roundTripTaps(f, f.apple.copy(), 20);
+            assertTrue(f.check.violations > 0);
+        });
+    }
+
+    @Test
+    void theRepressOfACrossbowTheClientStillSawChargedPaysFromItsPress() {
+        run(f -> {
+            var crossbow = ItemUtil.modelItems().stack("minecraft:crossbow", 1);
+            var charged = crossbow.copy();
+            charged.components(charged.components()
+                    .with("minecraft:charged_projectiles", JsonParser.parseString("[{\"id\":\"minecraft:arrow\"}]")));
+            for (int i = 0; i < 10; i++) {
+                f.inventory().inventory.getInventoryStorage().setItem(HOTBAR_0, charged.copy());
+                long press = f.now.get();
+                // The client shoots its charged crossbow; the server, already uncharged, starts charging.
+                f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, 2 * i + 1, 0, 0));
+                f.now.set(press + 1_000_000L);
+                f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(100 + i, null));
+                // The uncharged slot reaches the client, whose next press starts charging there.
+                f.inventory().inventory.getInventoryStorage().setItem(HOTBAR_0, crossbow.copy());
+                f.now.set(press + 4 * TICK);
+                f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, 2 * i + 2, 0, 0));
+                f.check.acknowledge(100 + i);
+                f.ticks(25);
+                f.check.onPlayerAction(null, f.player, f.release());
+                f.check.serverFlags((byte) 0, null);
+                f.ticks(10);
+            }
+            assertEquals(0, f.check.violations);
+            verify(f.setbacks, never()).executeNonSimulatingSetback();
+        });
+    }
+
+    /**
+     * A press of the main hand, confirmed by the flag at proof 100; the client claims no tick while the server
+     * completes the use with proof 101, and acknowledges both proofs only afterwards.
+     */
+    private static void consumedBeforeTheStartIsAcknowledged(Fixture f) {
+        long press = f.now.get();
+        f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, 1, 0, 0));
+        f.now.set(press + 1_000_000L);
+        f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(100, null));
+        f.now.set(press + 32 * TICK);
+        f.check.serverComplete(new CultPlayer.TrackedTransaction(101, null));
+        f.check.acknowledge(100);
+        f.check.acknowledge(101);
+    }
+
+    @Test
+    void aHandViewHeldStaleByAnUnacknowledgedSlotStillOwesTheUse() {
+        run(f -> {
+            f.inventory().inventory.getInventoryStorage().setItem(HOTBAR_0, SimItemStack.EMPTY);
+            // The server fills the hand; the client view takes it only at the slot's proof, which is held.
+            f.heldServerSlot(f.apple.copy());
+            consumedBeforeTheStartIsAcknowledged(f);
+            assertEquals(1, f.check.violations);
+            verify(f.setbacks).executeNonSimulatingSetback();
+        });
+    }
+
+    @Test
+    void aHandViewEmptiedByACancelledClickStillOwesTheUse() {
+        run(f -> {
+            // The click is mirrored at once; its correction waits on the client's acknowledgement.
+            f.clickAppleOut();
+            f.inventory().resyncCancelledClick(f.click());
+            consumedBeforeTheStartIsAcknowledged(f);
+            assertEquals(1, f.check.violations);
+            verify(f.setbacks).executeNonSimulatingSetback();
+        });
+    }
+
+    @Test
+    void aHandViewThatStartsAtThePressOwesTheSameUse() {
+        run(f -> {
+            consumedBeforeTheStartIsAcknowledged(f);
+            assertEquals(1, f.check.violations);
+            verify(f.setbacks).executeNonSimulatingSetback();
+        });
+    }
+
+    @Test
+    void aClientThatStartsAtTheFlagAndStaysSlowedOwesNothing() {
+        run(f -> {
+            f.inventory().inventory.getInventoryStorage().setItem(HOTBAR_0, SimItemStack.EMPTY);
+            f.heldServerSlot(f.apple.copy());
+            for (int i = 0; i < 10; i++) {
+                long press = f.now.get();
+                f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, i + 1, 0, 0));
+                f.now.set(press + 1_000_000L);
+                f.check.serverFlags(USING_MAIN_HAND, new CultPlayer.TrackedTransaction(100 + 2 * i, null));
+                f.now.set(press + 3 * TICK);
+                f.check.acknowledge(100 + 2 * i);
+                f.ticks(29);
+                f.check.serverComplete(new CultPlayer.TrackedTransaction(101 + 2 * i, null));
+                f.ticks(3);
+                f.check.acknowledge(101 + 2 * i);
+                f.check.serverFlags((byte) 0, null);
+                f.ticks(10);
+            }
+            assertEquals(0, f.check.violations);
+            verify(f.setbacks, never()).executeNonSimulatingSetback();
+        });
+    }
+
     private static final class Fixture {
         CultPlayer original;
         CultPlayer player;
@@ -250,6 +425,15 @@ class ItemUseBurstTest {
             var event = send(slot);
             inventory().onContainerSetSlot(event, original, slot);
             return event;
+        }
+
+        /** A server write into the used hand whose proof the client has not acknowledged. */
+        void heldServerSlot(SimItemStack item) {
+            var slot = new InventoryPackets.Slot(0, 1, HOTBAR_0, item);
+            var event = send(slot);
+            event.receiptProof(90);
+            inventory().onContainerSetSlot(event, original, slot);
+            assertTrue(inventory().getHeldItem().isEmpty());
         }
 
         ServerboundPlayerAction release() {

@@ -144,6 +144,23 @@ public final class ClientBlockActions {
     }
 
     /**
+     * A use the server does not receive: the client keeps the cooldown and use it started, and is sent the server's
+     * blocks and stacks in place of its own. {@code null} for a trident, as in {@link #use}.
+     */
+    public static @Nullable Prediction useWithheld(CultPlayer player, Hand hand) {
+        if (player.getInventory().getHandItem(hand).is("minecraft:trident")) return null;
+        boolean wasUsingItem = player.isClientUsingItem();
+        var prediction = predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot);
+        var result = prediction.result();
+        if (result.decline() != null) return prediction;
+        applyPlayerState(player, prediction);
+        if (!wasUsingItem && result.interaction().swing() == SimInteraction.Swing.PREDICTED) {
+            player.checkManager.getCheck(MultiActionsE.class).onPredictedUseSwing(hand);
+        }
+        return prediction;
+    }
+
+    /**
      * Mirror the client completion callback on its proven packet boundary, before metadata clears use.
      * Effects every client reality shares are applied; the rest stay possible until the server's state.
      */
@@ -373,6 +390,11 @@ public final class ClientBlockActions {
         prediction
                 .inventory()
                 .forEach((slot, stack) -> storage.setItem(BlockSimulatorInventory.storageSlot(slot), stack));
+        applyPlayerState(player, prediction);
+    }
+
+    private static void applyPlayerState(CultPlayer player, Prediction prediction) {
+        var result = prediction.result();
         player.checkManager
                 .getCompensatedCooldown()
                 .applyBlockSimulatorChanges(prediction.input().cooldowns(), result.cooldowns());

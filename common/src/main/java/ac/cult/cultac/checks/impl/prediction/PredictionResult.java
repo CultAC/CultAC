@@ -156,6 +156,21 @@ public class PredictionResult {
     @Setter
     boolean inFlightWorld;
 
+    /** Whether the tick was predicted with the block states only the client holds, which the server does not have. */
+    @Getter
+    @Setter
+    boolean clientOnlyWorld;
+
+    /** Whether the tick was predicted with the one block only the client holds that it rests on. */
+    @Getter
+    @Setter
+    boolean clientRestWorld;
+
+    /** Whether the tick was predicted with the server's states at the positions of the predictions it has not ended. */
+    @Getter
+    @Setter
+    boolean serverStateWorld;
+
     @Setter
     Object profileResult;
 

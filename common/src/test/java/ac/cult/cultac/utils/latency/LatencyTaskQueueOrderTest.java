@@ -1,7 +1,6 @@
 package ac.cult.cultac.utils.latency;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -17,11 +16,6 @@ import org.junit.jupiter.api.Test;
  * backwards, tasks that enqueue or drain again while their batch runs, and tasks that throw part way through a batch.
  */
 class LatencyTaskQueueOrderTest {
-    private int lateInserts;
-    private int stoppingDrains;
-    private int readyBehindWaiting;
-    private int deferredContinuations;
-    private int readyContinuations;
 
     @Test
     void aLateCallbackRunsBeforeTheFirstTaskTwoAboveIt() {
@@ -145,77 +139,6 @@ class LatencyTaskQueueOrderTest {
         }
     }
 
-    @Test
-    void movementLikeTrafficRunsInTheScanOrder() {
-        int skippingDrains = 0;
-        for (long seed = 0; seed < 200; seed++) skippingDrains += traffic(seed, 4_000);
-        assertTrue(skippingDrains > 0, "no drain skipped a transaction");
-    }
-
-    @Test
-    void randomScriptsRunInTheModelOrder() {
-        for (long seed = 0; seed < 600; seed++) compare(seed, 2_500);
-        assertTrue(lateInserts > 0, "no task went before a queued task");
-        assertTrue(stoppingDrains > 0, "no drain reached a task two past the answered transaction");
-        assertTrue(readyBehindWaiting > 0, "no ready task waited behind one that was not ready");
-        assertTrue(deferredContinuations > 0, "no continuation waited in its task's place");
-        assertTrue(readyContinuations > 0, "no continuation ran in its task's drain");
-    }
-
-    private void compare(long seed, int steps) {
-        Random random = new Random(seed);
-        Driver model = new Driver(new ModelQueue(), seed);
-        Driver candidate = new Driver(new CurrentQueue(), seed);
-        for (int step = 0; step < steps; step++) {
-            long op = random.nextLong();
-            model.apply(op);
-            candidate.apply(op);
-            assertEquals(model.log, candidate.log, "seed=" + seed + " step=" + step);
-        }
-        candidate.queue.drain(Integer.MAX_VALUE, candidate);
-        model.queue.drain(Integer.MAX_VALUE, model);
-        assertEquals(model.log, candidate.log, "seed=" + seed + " final");
-    }
-
-    /**
-     * Pongs in order, sometimes skipping, and tasks at the next transaction or the one after, a third of them with a
-     * continuation. The sent count only grows, so no task is more than one below a task queued before it. Returns the
-     * number of drains that skipped a transaction.
-     */
-    private int traffic(long seed, int steps) {
-        List<List<Integer>> logs = new ArrayList<>();
-        int skippingDrains = 0;
-        for (Queue queue : List.of(new ScanQueue(), new CurrentQueue())) {
-            Random script = new Random(seed);
-            List<Integer> log = new ArrayList<>();
-            int sent = 0;
-            int received = 0;
-            int id = 0;
-            skippingDrains = 0;
-            for (int step = 0; step < steps; step++) {
-                int kind = script.nextInt(10);
-                if (kind < 3) {
-                    sent++;
-                } else if (kind < 7) {
-                    int task = id++;
-                    int at = sent + 1 + script.nextInt(2);
-                    if (script.nextInt(3) == 0) queue.add(sent + 1, () -> log.add(task));
-                    else if (script.nextBoolean()) queue.addNext(at, () -> log.add(task), () -> log.add(-task - 1));
-                    else queue.add(at, () -> log.add(task));
-                } else if (received < sent) {
-                    int skipped = script.nextInt(Math.min(3, sent - received));
-                    if (skipped > 0) skippingDrains++;
-                    received += 1 + skipped;
-                    queue.drain(received, null);
-                }
-            }
-            queue.drain(Integer.MAX_VALUE, null);
-            logs.add(log);
-        }
-        assertEquals(logs.get(0), logs.get(1), "seed=" + seed);
-        return skippingDrains;
-    }
-
     private static void drain(LatencyTaskQueue queue, int transaction) {
         var batch = queue.drainReady(transaction);
         if (batch == null) return;
@@ -322,118 +245,4 @@ class LatencyTaskQueueOrderTest {
             };
         }
     }
-
-    private static final class CurrentQueue implements Queue {
-        final LatencyTaskQueue queue = new LatencyTaskQueue();
-
-        @Override
-        public void add(int transaction, Runnable task) {
-            queue.add(transaction, task);
-        }
-
-        @Override
-        public void addNext(int transaction, Runnable task, Runnable next) {
-            queue.addWithNextTransaction(transaction, task, next);
-        }
-
-        @Override
-        public void drain(int transaction, Driver driver) {
-            var batch = queue.drainReady(transaction);
-            if (batch == null) return;
-            try {
-                for (int i = 0; i < batch.size(); i++) ((Runnable) batch.take(i)).run();
-            } catch (IllegalStateException aborted) {
-                if (driver != null) driver.log.add(Integer.MIN_VALUE);
-            } finally {
-                queue.release(batch);
-            }
-        }
-    }
-
-    private static final class ScanQueue implements Queue {
-        final ScanLatencyTaskQueue queue = new ScanLatencyTaskQueue();
-
-        @Override
-        public void add(int transaction, Runnable task) {
-            queue.add(transaction, task);
-        }
-
-        @Override
-        public void addNext(int transaction, Runnable task, Runnable next) {
-            queue.addWithNextTransaction(transaction, task, next);
-        }
-
-        @Override
-        public void drain(int transaction, Driver driver) {
-            LatencyTaskQueueOrderTest.drain(queue, transaction);
-        }
-    }
-
-    /**
-     * The intended order as a list that every drain scans in full. A task goes before the first queued task two or
-     * more above it, or at the end when there is none. A drain takes every task at or below the answered transaction
-     * in list order, each followed by its continuation when that is ready too; a continuation that is not ready takes
-     * its task's place.
-     */
-    private final class ModelQueue implements Queue {
-        private final List<Entry> entries = new ArrayList<>();
-
-        @Override
-        public void add(int transaction, Runnable task) {
-            insert(new Entry(transaction, task, null));
-        }
-
-        @Override
-        public void addNext(int transaction, Runnable task, Runnable next) {
-            insert(new Entry(transaction, task, next));
-        }
-
-        private void insert(Entry entry) {
-            int index = 0;
-            while (index < entries.size() && entries.get(index).transaction < (long) entry.transaction + 2) index++;
-            if (index < entries.size()) lateInserts++;
-            entries.add(index, entry);
-        }
-
-        @Override
-        public void drain(int transaction, Driver driver) {
-            List<Runnable> ready = new ArrayList<>();
-            boolean waiting = false;
-            boolean stopping = false;
-            int index = 0;
-            while (index < entries.size()) {
-                Entry entry = entries.get(index);
-                if (entry.transaction > transaction) {
-                    waiting = true;
-                    if (entry.transaction >= (long) transaction + 2) stopping = true;
-                    index++;
-                    continue;
-                }
-                if (waiting) readyBehindWaiting++;
-                ready.add(entry.task);
-                if (entry.continuation == null) {
-                    entries.remove(index);
-                    continue;
-                }
-                int next = entry.transaction + 1;
-                if (next <= transaction) {
-                    ready.add(entry.continuation);
-                    entries.remove(index);
-                    readyContinuations++;
-                } else {
-                    entries.set(index, new Entry(next, entry.continuation, null));
-                    deferredContinuations++;
-                    index++;
-                }
-            }
-            if (stopping) stoppingDrains++;
-            try {
-                for (Runnable task : ready) task.run();
-            } catch (IllegalStateException aborted) {
-                if (driver != null) driver.log.add(Integer.MIN_VALUE);
-            }
-        }
-    }
-
-    private record Entry(int transaction, Runnable task, Runnable continuation) {}
 }

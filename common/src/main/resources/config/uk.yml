@@ -183,6 +183,16 @@ experimental-checks: false
 # варто просто кікнути гравця? Це потрібно, бо деякі обмежувачі пакетів не враховують пакети, скасовані cult.
 packet-spam-threshold: 100
 
+# Paper обробляє дев'ять пакетів використання (use_item, use_item_on) за стільки мілісекунд, а решту ігнорує; на них
+# Cult відповідає сам. Вкажіть тут значення spam-limiter.incoming-packet-threshold з paper-global.yml серверів або
+# -1, якщо там його вимкнено. Зміна застосовується після перезавантаження.
+incoming-packet-threshold: 300
+
+# Вкажіть true, коли paper-global.yml кожного сервера має spam-limiter.incoming-packet-threshold: disabled. Тоді Cult
+# застосовує incoming-packet-threshold замість серверів, тож залиште там число. Залишайте false, доки хоч один
+# сервер застосовує власне обмеження. Зміна застосовується після перезавантаження.
+enforce-incoming-packet-threshold: false
+
 # Cult може вимагати, щоб у гравця, виведеного зі стану польоту, пінг не перевищував X мілісекунд
 # Це тому, що зараз Cult не перевіряє гравців, які літають
 # Щоб вимкнути, встановіть -1
@@ -450,4 +460,4 @@ check-name-version: 4
 #                   конфігурації автоматично мігрують вбудованим оновлювачем
 #                   під час наступного запуску.
 config-flavor: V2
-config-version: 22
+config-version: 23

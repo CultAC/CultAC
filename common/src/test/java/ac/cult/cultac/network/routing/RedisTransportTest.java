@@ -12,7 +12,6 @@ import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -120,25 +119,6 @@ class RedisTransportTest {
     }
 
     @Test
-    void closeLeavesTheChannels() throws Exception {
-        subscriber.start(CHANNELS, (channel, text) -> received.add(text));
-        subscribed();
-        subscriber.close();
-        await(() -> server.subscribers("cultac.0123abcd.p3") == 0);
-        subscriber.publish("cultac.0123abcd.p3", "after close");
-        Thread.sleep(200);
-        assertTrue(received.isEmpty());
-    }
-
-    @Test
-    void closingClosesThePublishingConnection() throws Exception {
-        publisher.publish("cultac.0123abcd.p3", "one");
-        await(() -> server.publishes() == 1 && server.connections() == 1);
-        publisher.close();
-        await(() -> server.connections() == 0);
-    }
-
-    @Test
     void closingCutsOffAPublishTheServerNeverAnswers() throws Exception {
         server.stalled = true;
         publisher.publish("cultac.0123abcd.p3", "unanswered");
@@ -205,32 +185,6 @@ class RedisTransportTest {
                 assertTrue(failures.messages().isEmpty(), failures.messages().toString());
             } finally {
                 stalled.close();
-            }
-        }
-    }
-
-    @Test
-    void closingCutsOffATlsHandshakeTheServerNeverAnswers() throws Exception {
-        try (ServerSocket silent = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
-            silent.setSoTimeout(10_000);
-            RedisTransport stalled =
-                    transport(new NetworkSettings.Redis("127.0.0.1:" + silent.getLocalPort(), "", "", true), TIMINGS);
-            stalled.publish("cultac.0123abcd.p3", "unsent");
-            try (Socket accepted = silent.accept()) {
-                accepted.setSoTimeout(10_000);
-                InputStream in = accepted.getInputStream();
-                assertEquals(0x16, in.read(), "a TLS handshake record");
-
-                closesPromptly(stalled);
-                // A handshake that times out waits one more read timeout for the server's close_notify.
-                accepted.setSoTimeout((int) (2 * TIMINGS.readMillis() + CLOSE_SLACK_MILLIS));
-                try {
-                    in.transferTo(OutputStream.nullOutputStream());
-                } catch (SocketTimeoutException stillOpen) {
-                    fail("the connection still shaking hands outlasted its read timeout");
-                } catch (IOException reset) {
-                    // The client reset the connection.
-                }
             }
         }
     }

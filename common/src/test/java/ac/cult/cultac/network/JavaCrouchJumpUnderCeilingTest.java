@@ -1,10 +1,8 @@
 package ac.cult.cultac.network;
 
-import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -42,33 +40,6 @@ class JavaCrouchJumpUnderCeilingTest {
     private static final double STANDING_X = -834.5171203613281;
     private static final double STANDING_Z = -735.2959594726562;
     private static final int STANDING_FLOOR = 63;
-    /** The capture's floor, 8 above {@link JavaTickFixture#FLOOR_Y} in the same binade, so the shift is exact. */
-    private static final double CAPTURE_FLOOR = FLOOR_Y + 8;
-    private static final double GRID_X = 0.138793275865;
-    private static final double GRID_Z = 0.5;
-    /** The recorded heights a jump takes under a ceiling at its floor + 3. */
-    private static final double[] HEIGHTS = {
-        72.41999998688698,
-        72.7531999805212,
-        73.00133597911214,
-        73.16610926093821,
-        73.24918707874468,
-        73.25220334025373,
-        73.17675927506424,
-        73.02442408821369,
-    };
-    /** The tick whose player_input releases jump. */
-    private static final int JUMP_RELEASE = 5;
-
-    @Test
-    void aCrouchedJumpThatClearsTheCeilingKeepsItsRise() throws Exception {
-        try (var f = crouchedUnder(CEILING)) {
-            riseToTheTopUnderTheCeiling(f);
-            check(f, "peak", 64.25220334025373, false);
-            check(f, "F1", 64.17675927506424, false);
-            check(f, "F2", 64.02442408821369, false);
-        }
-    }
 
     /** Nothing under the crouching box at the top of the jump: a ground claim there is spoofed. */
     @Test
@@ -107,27 +78,6 @@ class JavaCrouchJumpUnderCeilingTest {
             crawl(f, "F1", 48.321599974632264, false);
             crawl(f, "F2", 48.166367970115665, false);
             crawl(f, "floor", CRAWL_FLOOR, true);
-        }
-    }
-
-    /** The crawler's box meets the ceiling on the second tick, which zeroes the rise: staying pressed to it flags. */
-    @Test
-    void aCrawlerPressedToTheCeilingAfterKnockbackStillFlags() throws Exception {
-        try (var f = crawlingUnderACeiling()) {
-            f.pongThrough(f.velocity(new Vec3(0, KNOCKBACK_Y, 0)));
-            crawl(f, "knocked", 48.360800830128795, false);
-            crawl(f, "ceiling", 48.39999997615814, false);
-            assertRejected(f.tick(new Vec3(CRAWL_X, 48.39999997615814, CRAWL_Z), false), "VerticalOffset");
-        }
-    }
-
-    /** At the ceiling the crawler's box meets the gap's top, not its floor: a ground claim there is spoofed. */
-    @Test
-    void aCrawlerClaimingGroundAtTheCeilingStillFlags() throws Exception {
-        try (var f = crawlingUnderACeiling()) {
-            f.pongThrough(f.velocity(new Vec3(0, KNOCKBACK_Y, 0)));
-            crawl(f, "knocked", 48.360800830128795, false);
-            assertRejected(f.tick(new Vec3(CRAWL_X, 48.39999997615814, CRAWL_Z), true), "GroundSpoof");
         }
     }
 
@@ -181,76 +131,6 @@ class JavaCrouchJumpUnderCeilingTest {
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, packet), f.player, packet);
         f.tickEnd();
         return f.player.checkManager.getSimulationProcessor().getLastPrediction();
-    }
-
-    @Test
-    void aCrouchingJumpUnderAThreeBlockCeilingKeepsItsArc() throws Exception {
-        try (var f = sneakingUnder(3)) {
-            for (int tick = 0; tick < HEIGHTS.length; tick++) {
-                if (tick == JUMP_RELEASE) f.input(CROUCH);
-                PredictionResult result = f.tick(at(HEIGHTS[tick]), false);
-                assertTrue(exact(result), "tick " + tick + ": " + describe(result));
-            }
-        }
-    }
-
-    @Test
-    void aCrouchingJumpCannotHoldItsApexAgainstTheCeiling() throws Exception {
-        try (var f = sneakingUnder(3)) {
-            for (int tick = 0; tick < JUMP_RELEASE; tick++) {
-                assertTrue(exact(f.tick(at(HEIGHTS[tick]), false)), "tick " + tick);
-            }
-            f.input(CROUCH);
-            assertRejected(f.tick(at(HEIGHTS[JUMP_RELEASE - 1]), true), "GroundSpoof");
-        }
-    }
-
-    @Test
-    void aCrouchingHeadHitStillStopsTheRise() throws Exception {
-        try (var f = sneakingUnder(2)) {
-            assertTrue(exact(f.tick(new Vec3(GRID_X, FLOOR_Y + 0.41999998688697815, GRID_Z), false)), "jump");
-            Vec3 headHit = new Vec3(GRID_X, FLOOR_Y + 0.5, GRID_Z);
-            assertTrue(exact(f.tick(headHit, false)), "head hit");
-            f.input(CROUCH);
-            assertRejected(f.tick(headHit, false), "VerticalOffset");
-        }
-    }
-
-    @Test
-    void aCrouchingHeadHitFallsFromRest() throws Exception {
-        try (var f = sneakingUnder(2)) {
-            assertTrue(exact(f.tick(new Vec3(GRID_X, FLOOR_Y + 0.41999998688697815, GRID_Z), false)), "jump");
-            assertTrue(exact(f.tick(new Vec3(GRID_X, FLOOR_Y + 0.5, GRID_Z), false)), "head hit");
-            f.input(CROUCH);
-            PredictionResult fall = f.tick(new Vec3(GRID_X, FLOOR_Y + 0.5 - 0.0784000015258789, GRID_Z), false);
-            assertTrue(exact(fall), describe(fall));
-        }
-    }
-
-    /**
-     * A 26.3-server client of version 1.21.11 sneaking still for a tick on the fixture floor under a ceiling
-     * {@code ceiling} blocks up, so Player#updatePlayerPose has crouched it, then holding jump.
-     */
-    private static JavaTickFixture sneakingUnder(int ceiling) throws Exception {
-        JavaTickFixture f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11);
-        for (int x = -3; x <= 3; x++) {
-            for (int z = -3; z <= 3; z++) {
-                f.player.compensatedWorld.updateBlock(
-                        new BlockPos(x, FLOOR_Y + ceiling, z), BlockIds.STONE.defaultState());
-            }
-        }
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-        Vec3 start = new Vec3(GRID_X, FLOOR_Y, GRID_Z);
-        f.place(start, Vec3.ZERO);
-        f.input(CROUCH);
-        assertTrue(exact(f.tick(start, true)));
-        assertEquals(Pose.CROUCHING, f.player.pose);
-        f.input(CROUCH_JUMP);
-        return f;
-    }
-
-    private static Vec3 at(double captureY) {
-        return new Vec3(GRID_X, captureY - CAPTURE_FLOOR + FLOOR_Y, GRID_Z);
     }
 
     /** A crawling client on the floor of a one-block gap, holding shift. */

@@ -3,7 +3,6 @@ package ac.cult.cultac.checks.impl.movement;
 import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.type.PostPredictionListener;
-import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
@@ -55,47 +54,19 @@ public class GhostBlockMitigator extends CultProcessor implements PostPrediction
 
         PredictionResult result = predictionComplete.getPredictionResult();
 
+        // The movement rests on a block state the server does not have: the client returns to the server's position.
+        if (result.isClientOnlyWorld()) player.getSetbackTeleportUtil().executeForceResync("client blocks");
+
+        // The movement holds only where a predicted block is not in the client's level.
+        if (result.isServerStateWorld()) player.getSetbackTeleportUtil().executeForceResync("places");
+
         if (result.getFlagSeverity() > 0
-                && (!unknownStuff.isEmpty() || !bucketUseLocations.isEmpty() || !pseudoPlaces.isEmpty())) {
-            // Check if intersecting with one of the player's ghost blocks
-            Vec3 from = result.getSimulationContext().getStart();
-            Vec3 to = result.getSimulationContext().getEnd();
-
-            // TODO: Support vehicle hitbox size...
-            SimpleCollisionBox movement = new SimpleCollisionBox(from, to);
-            movement.expandMax(0.33, 1.83, 0.33);
-            movement.expandMin(-0.33, -0.03, -0.33);
-
-            final SetbackTeleportUtil setbackUtil = player.getSetbackTeleportUtil();
-            for (BlockPos fuckedLoc : bucketUseLocations.keySet()) {
-                SimpleCollisionBox bucketBox = new SimpleCollisionBox(fuckedLoc);
-                if (movement.isIntersected(bucketBox)) {
-                    result.exempt();
-                    setbackUtil.executeForceResync("bucket");
-                    break;
-                }
-            }
-
-            for (GhostBlock ghostBlock : pseudoPlaces.values()) {
-                // ignore end crystals
-                if (isEndCrystal(ghostBlock)) continue;
-
-                final SimpleCollisionBox place = new SimpleCollisionBox(ghostBlock.getPosition()).expandMax(0, 0.5, 0);
-                if (place.isIntersected(movement)) {
-                    result.exempt();
-                    setbackUtil.executeForceResync("places");
-                    break;
-                }
-            }
-
-            // If intersects with one of these blocks, assume ghost block
-            for (GhostData ghostData : unknownStuff.values()) {
-                if (ghostData.getPlacedBox().isIntersected(movement)) {
-                    result.exempt();
-                    setbackUtil.executeForceResync("unknown");
-                    break;
-                }
-            }
+                && (player.isBedrockMovement() || !player.getSetbackTeleportUtil().resyncsClient())
+                && meetsPendingPlacement(
+                        result.getSimulationContext().getStart(),
+                        result.getSimulationContext().getEnd())) {
+            result.exempt();
+            player.getSetbackTeleportUtil().executeForceResync("places");
         }
 
         // Remove illegal blocks if they are in unloaded chunks
@@ -120,6 +91,32 @@ public class GhostBlockMitigator extends CultProcessor implements PostPrediction
                     .removeIf(location ->
                             player.compensatedWorld.getChunk(location.getX() >> 4, location.getZ() >> 4) == null);
         }
+    }
+
+    /**
+     * Whether a movement from {@code from} to {@code to} meets a placement or bucket use whose acknowledgement the
+     * client has not answered.
+     */
+    public boolean meetsPendingPlacement(Vec3 from, Vec3 to) {
+        if (unknownStuff.isEmpty() && bucketUseLocations.isEmpty() && pseudoPlaces.isEmpty()) return false;
+        // TODO: Support vehicle hitbox size...
+        SimpleCollisionBox movement = new SimpleCollisionBox(from, to);
+        movement.expandMax(0.33, 1.83, 0.33);
+        movement.expandMin(-0.33, -0.03, -0.33);
+        for (BlockPos used : bucketUseLocations.keySet()) {
+            if (movement.isIntersected(new SimpleCollisionBox(used))) return true;
+        }
+        for (GhostBlock ghostBlock : pseudoPlaces.values()) {
+            // ignore end crystals
+            if (isEndCrystal(ghostBlock)) continue;
+            if (new SimpleCollisionBox(ghostBlock.getPosition())
+                    .expandMax(0, 0.5, 0)
+                    .isIntersected(movement)) return true;
+        }
+        for (GhostData ghostData : unknownStuff.values()) {
+            if (ghostData.getPlacedBox().isIntersected(movement)) return true;
+        }
+        return false;
     }
 
     /** Forgets every placement; call when the client replaces its level. */

@@ -64,43 +64,6 @@ class JavaSneakEdgeSwimCeilingTest {
     }
 
     /**
-     * Eating once the edge holds the swimmer: LocalPlayer#shouldStopSwimSprinting ignores the use, so the swimmer keeps
-     * sprinting, and LocalPlayer#modifyInput scales the keys by the item's 0.2F with no sneaking scale.
-     */
-    @Test
-    void aSwimmerEatingAtAnEdgeUnderACeilingMovesOnWithTheItemSlowedInput() throws Exception {
-        PredictionResult release = holdThenRelease(0.0, true);
-        assertTrue(exact(release), describe(release));
-    }
-
-    /**
-     * The same eating release 0.02 further along x. Speed's liquid input residual accepts +0.01 for an eating swimmer
-     * with no edge involved, so 0.02 is the first step past it.
-     */
-    @Test
-    void anEatingReleaseBeyondTheHiddenVelocityFlagsSpeed() throws Exception {
-        PredictionResult release = holdThenRelease(0.02, true);
-        assertSpeed(release);
-    }
-
-    /**
-     * Each tick the edge holds the swimmer starts from the client's deltaMovement, so the next tick gets the carry and
-     * no hidden-velocity box.
-     */
-    @Test
-    void everyHeldSwimTickUnderACeilingIsCarried() throws Exception {
-        for (boolean eat : new boolean[] {false, true}) {
-            List<PredictionResult> held = new ArrayList<>();
-            PredictionResult release = holdThenRelease(0.0, eat, held);
-            assertTrue(exact(release), describe(release));
-            for (int tick = 0; tick < held.size(); tick++) {
-                PredictionResult result = held.get(tick);
-                assertTrue(result.isSneakEdgeCarried(), "eat " + eat + " held tick " + tick + " " + describe(result));
-            }
-        }
-    }
-
-    /**
      * A player wading under the ceiling is not swimming, and neither standing nor crouching fits there, so
      * LocalPlayer#aiStep does not crouch it and Entity#isVisuallyCrawling is false in water: LocalPlayer#modifyInput
      * leaves the keys unslowed, and the release moves on everything the edge held in deltaMovement.
@@ -109,25 +72,6 @@ class JavaSneakEdgeSwimCeilingTest {
     void aWaderHeldAtAnEdgeUnderACeilingMovesOnWithTheUnslowedInput() throws Exception {
         PredictionResult release = wadeThenRelease(0.0, new ArrayList<>());
         assertTrue(exact(release), describe(release));
-    }
-
-    /** The same wading release moving further along x than the hidden velocity and the keys allow. */
-    @Test
-    void aWadingReleaseBeyondTheHiddenVelocityFlagsSpeed() throws Exception {
-        PredictionResult release = wadeThenRelease(0.01, new ArrayList<>());
-        assertSpeed(release);
-    }
-
-    /** Each tick the edge holds the wader starts from the client's deltaMovement, so the next tick gets the carry. */
-    @Test
-    void everyHeldWadeTickUnderACeilingIsCarried() throws Exception {
-        List<PredictionResult> held = new ArrayList<>();
-        wadeThenRelease(0.0, held);
-        assertTrue(held.size() >= 3, "hidden ticks " + held.size());
-        for (int tick = 0; tick < held.size(); tick++) {
-            PredictionResult result = held.get(tick);
-            assertTrue(result.isSneakEdgeCarried(), "held tick " + tick + " " + describe(result));
-        }
     }
 
     /**

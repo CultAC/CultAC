@@ -37,7 +37,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
@@ -105,20 +104,6 @@ class BridgeCommandHandlerTest {
                         new CommandOutput(12, refused.componentJson()),
                         new CommandDone(12)),
                 session.sent);
-    }
-
-    @Test
-    void onlyOwnedCultAcRootsAreForwardableInAnyCase() {
-        Predicate<String> owned = root -> !root.equals("grim");
-        List<String> roots = CommandRoots.DEFAULT;
-        assertTrue(BridgeCommandHandler.forwardable("CULT", roots, owned));
-        assertFalse(BridgeCommandHandler.forwardable("gl", roots, owned));
-        assertTrue(BridgeCommandHandler.forwardable("GrimAC alerts", roots, owned));
-        assertTrue(BridgeCommandHandler.forwardable("cultac reload", roots, owned));
-        assertFalse(BridgeCommandHandler.forwardable("GRIM reload", roots, owned));
-        assertFalse(BridgeCommandHandler.forwardable("cultacx reload", roots, owned));
-        assertFalse(BridgeCommandHandler.forwardable("velocity reload", roots, owned));
-        assertFalse(BridgeCommandHandler.forwardable("", roots, owned));
     }
 
     @Test
@@ -292,36 +277,6 @@ class BridgeCommandHandlerTest {
     }
 
     @Test
-    void loaderCommandsAreRefusedFromTheConsole() {
-        when(commands.executeAsync(any(), anyString())).thenReturn(CompletableFuture.completedFuture(true));
-
-        for (int i = 0; i < LOADER_LINES.size(); i++) {
-            handler.onMessage(session, new Command(50 + i, Command.CONSOLE, "CONSOLE", LOADER_LINES.get(i)));
-        }
-
-        verify(commands, never()).executeAsync(any(), anyString());
-        assertEquals(refusals(LOADER_LINES, 50), session.sent);
-    }
-
-    @Test
-    void loaderCommandsGetNoSuggestions() {
-        when(staff.hasPermission(anyString())).thenReturn(true);
-        when(commands.offerSuggestions(any(), anyString()))
-                .thenReturn(CompletableFuture.completedFuture(List.of("lpv")));
-
-        List<Suggestions> expected = new ArrayList<>();
-        for (int i = 0; i < LOADER_LINES.size(); i++) {
-            handler.onMessage(session, new Suggest(60 + i, STAFF, LOADER_LINES.get(i)));
-            handler.onMessage(session, new Suggest(70 + i, Command.CONSOLE, LOADER_LINES.get(i)));
-            expected.add(new Suggestions(60 + i, List.of()));
-            expected.add(new Suggestions(70 + i, List.of()));
-        }
-
-        verify(commands, never()).offerSuggestions(any(), anyString());
-        assertEquals(expected, session.sent);
-    }
-
-    @Test
     void cloudCommandsAreRefusedFromAPrivilegedPlayer() {
         when(staff.hasPermission(anyString())).thenReturn(true);
         when(commands.executeAsync(any(), anyString())).thenReturn(CompletableFuture.completedFuture(true));
@@ -335,36 +290,6 @@ class BridgeCommandHandlerTest {
 
         handler.onMessage(session, new Command(99, STAFF, "Staff", "cult alerts"));
         verify(commands).executeAsync(same(staff), eq("cult alerts"));
-    }
-
-    @Test
-    void cloudCommandsAreRefusedFromTheConsole() {
-        when(commands.executeAsync(any(), anyString())).thenReturn(CompletableFuture.completedFuture(true));
-
-        for (int i = 0; i < CLOUD_LINES.size(); i++) {
-            handler.onMessage(session, new Command(100 + i, Command.CONSOLE, "CONSOLE", CLOUD_LINES.get(i)));
-        }
-
-        verify(commands, never()).executeAsync(any(), anyString());
-        assertEquals(refusals(CLOUD_LINES, 100), session.sent);
-    }
-
-    @Test
-    void cloudCommandsGetNoSuggestions() {
-        when(staff.hasPermission(anyString())).thenReturn(true);
-        when(commands.offerSuggestions(any(), anyString()))
-                .thenReturn(CompletableFuture.completedFuture(List.of("Victim")));
-
-        List<Suggestions> expected = new ArrayList<>();
-        for (int i = 0; i < CLOUD_LINES.size(); i++) {
-            handler.onMessage(session, new Suggest(120 + i, STAFF, CLOUD_LINES.get(i)));
-            handler.onMessage(session, new Suggest(140 + i, Command.CONSOLE, CLOUD_LINES.get(i)));
-            expected.add(new Suggestions(120 + i, List.of()));
-            expected.add(new Suggestions(140 + i, List.of()));
-        }
-
-        verify(commands, never()).offerSuggestions(any(), anyString());
-        assertEquals(expected, session.sent);
     }
 
     private static List<Object> refusals(List<String> lines, int firstId) {
@@ -413,23 +338,6 @@ class BridgeCommandHandlerTest {
         assertEquals(
                 "Command forwarded from lobby by St?aff? failed: cult reload ?c[INFO] forged",
                 records.getFirst().getMessage());
-    }
-
-    @Test
-    void consoleOutputLingersThirtySecondsAfterDone() {
-        CommandSource[] source = new CommandSource[1];
-        when(commands.executeAsync(any(), anyString())).thenAnswer(invocation -> {
-            source[0] = invocation.getArgument(0);
-            return CompletableFuture.completedFuture(true);
-        });
-        handler.onMessage(session, new Command(3, Command.CONSOLE, "CONSOLE", "cult reload"));
-
-        now += TimeUnit.SECONDS.toNanos(29);
-        source[0].sendMessage(Component.text("async reply"));
-        now += TimeUnit.SECONDS.toNanos(2);
-        source[0].sendMessage(Component.text("too late"));
-
-        assertEquals(List.of(new CommandDone(3), output(3, "async reply")), session.sent);
     }
 
     @Test

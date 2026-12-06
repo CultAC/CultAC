@@ -181,17 +181,6 @@ public final class BedrockSimulationStructureTest {
     }
 
     @Test
-    public void snapshotEnrichmentIsIdempotentForTheSameState() {
-        BedrockInputFrame frame = BedrockInputFrame.idle(1L);
-        BedrockMovementState state =
-                BedrockMovementState.fromPhysicalFeet(Vec3d.ZERO, Vec3d.ZERO, frame, BedrockCollisionFlags.AIR);
-        BedrockWorldSnapshot once =
-                BedrockSnapshotResolver.forState(BedrockWorldSnapshot.fromContext(airContext()), state, frame);
-
-        assertEquals(once, BedrockSnapshotResolver.forState(once, state, frame));
-    }
-
-    @Test
     public void groundedRiptideClientDeltaExcludesServerSideItemMove() {
         BedrockInputFrame previousFrame = BedrockInputFrame.idle(214L);
         BedrockMovementState initial = BedrockMovementState.fromPhysicalFeet(

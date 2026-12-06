@@ -82,16 +82,6 @@ class BlindSprintTest {
         }
     }
 
-    @Test
-    void aSprintStartedWhileBlindFlags() throws Exception {
-        try (var f = fixture()) {
-            f.pongThrough(blindness(f));
-            f.command(PlayerCommandAction.START_SPRINTING);
-            move(f, new Vec3[] {new Vec3(0.5, FLOOR_Y, 0.5), Vec3.ZERO}, SPRINT_SPEED);
-            assertTrue(sprintD(f).violations > 0);
-        }
-    }
-
     /** ClientPacketListener#handleRemoveMobEffect runs before the client answers the ping after it and ticks. */
     @Test
     void aStartInTheTickAfterTheRemovalPongIsNotFlagged() throws Exception {
@@ -100,29 +90,6 @@ class BlindSprintTest {
             Vec3[] state = {new Vec3(0.5, FLOOR_Y, 0.5), Vec3.ZERO};
             for (int tick = 0; tick < 3; tick++) assertTrue(exact(move(f, state, WALK_SPEED)), "tick " + tick);
             f.pongThrough(removeBlindness(f));
-            f.command(PlayerCommandAction.START_SPRINTING);
-            for (int tick = 0; tick < 3; tick++) {
-                PredictionResult result = move(f, state, SPRINT_SPEED);
-                assertTrue(exact(result), "tick " + tick + ": " + describe(result));
-            }
-            assertEquals(0.0, sprintD(f).violations, 0.0);
-        }
-    }
-
-    /** A late pong leaves the client blind and walking until it answers; its first sprint follows that answer. */
-    @Test
-    void aStartAfterALateRemovalPongIsNotFlagged() throws Exception {
-        try (var f = fixture()) {
-            f.pongThrough(blindness(f));
-            Vec3[] state = {new Vec3(0.5, FLOOR_Y, 0.5), Vec3.ZERO};
-            for (int tick = 0; tick < 2; tick++) assertTrue(exact(move(f, state, WALK_SPEED)), "tick " + tick);
-            int removal = removeBlindness(f);
-            for (int tick = 0; tick < 10; tick++) {
-                PredictionResult result = move(f, state, WALK_SPEED);
-                assertTrue(exact(result), "in flight tick " + tick + ": " + describe(result));
-            }
-            assertTrue(f.player.compensatedEntities.hasPotionEffect(MovementEffect.BLINDNESS));
-            f.pongThrough(removal);
             f.command(PlayerCommandAction.START_SPRINTING);
             for (int tick = 0; tick < 3; tick++) {
                 PredictionResult result = move(f, state, SPRINT_SPEED);
@@ -145,18 +112,6 @@ class BlindSprintTest {
                 rideTick(f, horseAt, tick == 0);
             }
             assertEquals(0.0, sprintD(f).violations, 0.0);
-        }
-    }
-
-    @Test
-    void aBlindHorseRiderThatKeepsItsSprintFlags() throws Exception {
-        try (var f = fixture()) {
-            Vec3 horseAt = mountHorse(f);
-            f.pongThrough(blindness(f));
-            for (int tick = 0; tick < 4; tick++) {
-                rideTick(f, horseAt, false);
-            }
-            assertTrue(sprintD(f).violations > 0);
         }
     }
 

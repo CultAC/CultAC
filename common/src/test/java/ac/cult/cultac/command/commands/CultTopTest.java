@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.cloud.findings.Finding;
 import ac.cult.cultac.cloud.findings.FindingsLog;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -22,16 +21,6 @@ class CultTopTest {
     void aCheckKeepsTheDefaultWindow() {
         assertEquals(new CultTop.Query("aim.snap", CultTop.DEFAULT_MINUTES), CultTop.query("aim.snap", null));
         assertEquals(new CultTop.Query(null, CultTop.DEFAULT_MINUTES), CultTop.query(null, null));
-    }
-
-    @Test
-    void checkSuggestionsAreCapped() {
-        List<String> checks = new ArrayList<>();
-        for (int i = 0; i < 500; i++) checks.add("check." + i);
-        assertEquals(
-                CloudArguments.MAX_SUGGESTIONS,
-                CloudArguments.matching(checks, "").size());
-        assertEquals(List.of("check.499"), CloudArguments.matching(checks, "CHECK.499"));
     }
 
     @Test

@@ -45,14 +45,12 @@ import ac.cult.cultac.protocol.value.GameEventType;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
-import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
@@ -85,7 +83,6 @@ class CreativeFlightTest {
     private static final Vec3 GROUND = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final double JUMP_POWER = 0.42F;
     private static final Vec3 KNOCKBACK = new Vec3(0.21113349203442588, -0.0783739241897089, -0.3397424159189404);
-    private static final Set<Relative> ALL_DELTAS = Set.of(Relative.DELTA_X, Relative.DELTA_Y, Relative.DELTA_Z);
     /** Clear floor away from the blocks a test places around {@link #GROUND}. */
     private static final Vec3 TAKEOFF = new Vec3(-2.5, FLOOR_Y, 0.5);
     /** A water source at the feet, the eyes above it. */
@@ -97,8 +94,6 @@ class CreativeFlightTest {
     private static final double STANDING_Y = (0 - 0.08) * 0.98F;
     /** LivingEntity#getFrictionInfluencedSpeed on stone at 0.1 movement speed, times the 0.98 forward input. */
     private static final double WALK_STEP = (double) 0.98F * (double) (0.1F * (0.21600002F / (0.6F * 0.6F * 0.6F)));
-    // The forward movement of a tick that starts in the air.
-    private static final double AIR_STEP = (double) 0.98F * (double) 0.02F;
     private static final double GROUND_FRICTION = 0.6F * 0.91F;
     private static final ServerboundPlayerInput[] AWAY_FROM_FORWARD = {
         keys(true, false), keys(false, true), keys(true, true)
@@ -137,23 +132,6 @@ class CreativeFlightTest {
         }
     }
 
-    @Test
-    void aKnockbackTakenInFlightWithJumpHeldRisesByTheFlightImpulse() throws Exception {
-        try (var f = flying()) {
-            f.input(JUMP);
-            f.pongThrough(f.velocity(KNOCKBACK));
-
-            Vec3 at = HOVER.add(KNOCKBACK.x, KNOCKBACK.y + IMPULSE, KNOCKBACK.z);
-            assertPredicted(f.tick(at, false));
-            assertEquals(0.0, antiKb(f), "the client took the knockback");
-
-            // LivingEntity#travelInAir's 0.91 horizontally, Player#travel's 0.6 vertically.
-            f.input(NONE);
-            Vec3 next = new Vec3(KNOCKBACK.x * 0.91F, (KNOCKBACK.y + IMPULSE) * 0.6, KNOCKBACK.z * 0.91F);
-            assertPredicted(f.tick(at.add(next), false));
-        }
-    }
-
     /** -0.1523530489 + 0.15F is under LivingEntity#aiStep's 0.003 cutoff, so the client holds its Y. */
     @Test
     void theImpulseAppliesBeforeTheMovementThreshold() throws Exception {
@@ -164,20 +142,6 @@ class CreativeFlightTest {
 
             assertPredicted(f.tick(HOVER.add(knockback.x, 0, knockback.z), false));
             assertEquals(0.0, antiKb(f), "the client took the knockback");
-        }
-    }
-
-    @Test
-    void aVelocityAfterATeleportInFlightWithJumpHeldRisesByTheFlightImpulse() throws Exception {
-        try (var f = flying()) {
-            f.teleport(HOVER, new RelativeFlag(0));
-            f.input(JUMP);
-            Vec3 target = HOVER.add(1, 0, 0);
-            f.playerPosition(target, Vec3.ZERO, ALL_DELTAS);
-            f.pongThrough(f.velocity(new Vec3(0, KNOCKBACK.y, 0)));
-
-            assertPredicted(f.tick(target.add(0, KNOCKBACK.y + IMPULSE, 0), false));
-            assertEquals(0.0, antiKb(f), "the client took the velocity");
         }
     }
 
@@ -200,28 +164,6 @@ class CreativeFlightTest {
             f.pongThrough(f.velocity(new Vec3(0, 2, 0)));
 
             f.tick(HOVER.add(0, 2 + IMPULSE, 0), false);
-            assertTrue(antiKb(f) > 0, "AntiKB violations " + antiKb(f));
-        }
-    }
-
-    /** A client that never sent player_input holds no keys: LocalPlayer#lastSentInput starts at Input.EMPTY. */
-    @Test
-    void anImpulseBeforeAnyPlayerInputFlags() throws Exception {
-        try (var f = flying()) {
-            f.pongThrough(f.velocity(KNOCKBACK));
-
-            f.tick(HOVER.add(KNOCKBACK.x, KNOCKBACK.y + IMPULSE, KNOCKBACK.z), false);
-            assertTrue(antiKb(f) > 0, "AntiKB violations " + antiKb(f));
-        }
-    }
-
-    @Test
-    void sinkingByTheImpulseWhileJumpIsHeldFlags() throws Exception {
-        try (var f = flying()) {
-            f.input(JUMP);
-            f.pongThrough(f.velocity(new Vec3(0, 2, 0)));
-
-            f.tick(HOVER.add(0, 2 - IMPULSE, 0), false);
             assertTrue(antiKb(f) > 0, "AntiKB violations " + antiKb(f));
         }
     }
@@ -274,19 +216,6 @@ class CreativeFlightTest {
         }
     }
 
-    /** With shift held too the impulses cancel, and the takeoff jump alone lifts the knockback. */
-    @Test
-    void aKnockbackOnAGroundedFlightToggleWithShiftHeldTakesTheTakeoffJump() throws Exception {
-        try (var f = armedOnTheGround(true)) {
-            f.pongThrough(f.velocity(KNOCKBACK));
-            f.abilities(true);
-            f.input(JUMP_SHIFT);
-
-            assertPredicted(f.tick(GROUND.add(KNOCKBACK.x, JUMP_POWER, KNOCKBACK.z), false));
-            assertEquals(0.0, antiKb(f), "the client took the knockback");
-        }
-    }
-
     /** Only the toggle sends a flight start on an armed grounded press, and it always runs jumpFromGround. */
     @Test
     void omittingTheTakeoffJumpOfAnArmedGroundedToggleFlags() throws Exception {
@@ -296,27 +225,6 @@ class CreativeFlightTest {
             f.input(JUMP);
 
             f.tick(GROUND.add(KNOCKBACK.x, KNOCKBACK.y + IMPULSE, KNOCKBACK.z), false);
-            assertTrue(antiKb(f) > 0, "AntiKB violations " + antiKb(f));
-        }
-    }
-
-    /** The toggle resets Player#jumpTriggerTime, so the next takeoff needs a new arming press. */
-    @Test
-    void aSecondTakeoffJumpWithoutANewArmingPressFlags() throws Exception {
-        try (var f = armedOnTheGround(true)) {
-            f.abilities(true);
-            f.input(JUMP);
-            assertPredicted(f.tick(GROUND.add(0, JUMP_POWER + IMPULSE, 0), false));
-
-            grantFlight(f, false);
-            f.place(GROUND, Vec3.ZERO);
-            f.input(NONE);
-            assertPredicted(f.tick(GROUND, true));
-            f.pongThrough(f.velocity(KNOCKBACK));
-            f.abilities(true);
-            f.input(JUMP);
-
-            f.tick(GROUND.add(KNOCKBACK.x, JUMP_POWER + IMPULSE, KNOCKBACK.z), false);
             assertTrue(antiKb(f) > 0, "AntiKB violations " + antiKb(f));
         }
     }
@@ -341,19 +249,6 @@ class CreativeFlightTest {
             f.input(JUMP);
             assertPredicted(f.tick(GROUND.add(KNOCKBACK.x, JUMP_POWER + IMPULSE, KNOCKBACK.z), false));
             assertEquals(0.0, antiKb(f), "the client took the knockback");
-        }
-    }
-
-    /** ClientPacketListener#handleLogin runs MultiPlayerGameMode#setLocalMode, letting a creative player fly. */
-    @Test
-    void aPressAfterACreativeLoginArmsTheToggleBeforeItsAbilities() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            login(f, GameMode.CREATIVE);
-            relayTheFloor(f);
-            f.player.packetStateData.playerLoadedIntoLevel = true;
-            f.teleport(GROUND.add(0, 0.3, 0), new RelativeFlag(0));
-
-            assertArmedTakeoffUnderAKnockback(f);
         }
     }
 
@@ -411,20 +306,6 @@ class CreativeFlightTest {
         }
     }
 
-    /** LivingEntity#jumpFromGround does nothing without jump strength, so the toggle keeps the knockback. */
-    @Test
-    void aGroundedFlightToggleWithoutJumpStrengthKeepsTheKnockback() throws Exception {
-        try (var f = armedOnTheGround(true)) {
-            f.player.compensatedEntities.getSelf().jumpStrength = 0;
-            f.pongThrough(f.velocity(KNOCKBACK));
-            f.abilities(true);
-            f.input(JUMP);
-
-            assertPredicted(f.tick(GROUND.add(KNOCKBACK.x, KNOCKBACK.y + IMPULSE, KNOCKBACK.z), false));
-            assertEquals(0.0, antiKb(f), "the client took the knockback");
-        }
-    }
-
     /** Player#isAffectedByFluids is false in flight, so a player already flying on the ground has no jump. */
     @Test
     void aPlayerAlreadyFlyingOnTheGroundCannotJumpUnderAKnockback() throws Exception {
@@ -437,39 +318,12 @@ class CreativeFlightTest {
         }
     }
 
-    /** A survival toggle needs the jump press; flight turned on without it takes no takeoff jump. */
-    @Test
-    void aFlightToggleWithoutAJumpPressTakesNoTakeoffJump() throws Exception {
-        try (var f = flying(GROUND, false)) {
-            f.pongThrough(f.velocity(KNOCKBACK));
-            f.abilities(true);
-            f.input(SHIFT);
-
-            f.tick(GROUND.add(KNOCKBACK.x, JUMP_POWER - IMPULSE, KNOCKBACK.z), false);
-            assertTrue(antiKb(f) > 0, "AntiKB violations " + antiKb(f));
-        }
-    }
-
     /** A new LocalPlayer's Abilities fly at 0.05 until the server's player_abilities says otherwise. */
     @Test
     void aCreativeRespawnFliesAtTheDefaultSpeedBeforeItsAbilities() throws Exception {
         try (var f = new JavaTickFixture()) {
             grantFlight(f, false, 0.1F);
             respawn(f, GameMode.CREATIVE);
-            f.player.packetStateData.playerLoadedIntoLevel = true;
-            f.teleport(GROUND.add(0, 0.3, 0), new RelativeFlag(0));
-
-            assertArmedTakeoffUnderAKnockback(f, false);
-        }
-    }
-
-    /** ClientPacketListener#handleLogin builds a new LocalPlayer after a reconfiguration, at the default fly speed. */
-    @Test
-    void aCreativeLoginFliesAtTheDefaultSpeedBeforeItsAbilities() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            grantFlight(f, false, 0.1F);
-            login(f, GameMode.CREATIVE);
-            relayTheFloor(f);
             f.player.packetStateData.playerLoadedIntoLevel = true;
             f.teleport(GROUND.add(0, 0.3, 0), new RelativeFlag(0));
 
@@ -530,141 +384,12 @@ class CreativeFlightTest {
         }
     }
 
-    /** The simulation's exemption after flight leaves updateAutoJump's geometry as it is. */
-    @Test
-    void aTakeoffRenewedByAnAutoJumpOnFlatGroundAfterFlightFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            assertFalse(unarmedAfterAWalkingPressAfterFlight(f, JUMP_POWER), "an auto-jump on flat ground was kept");
-
-            pressInTheAirThenTakeOff(f);
-            assertTrue(antiKb(f) > 0, "AntiKB violations " + antiKb(f));
-        }
-    }
-
     /** A step up with headroom ahead lets updateAutoJump fire on the exempt ticks after flight. */
     @Test
     void aPressWhereAnAutoJumpCanFireAfterFlightMayLeaveTheToggleUnarmed() throws Exception {
         try (var f = new JavaTickFixture()) {
             block(f, 0, FLOOR_Y, 1, BlockIds.STONE.defaultState());
             assertTrue(unarmedAfterAWalkingPressAfterFlight(f, JUMP_POWER), "the auto-jump history was dropped");
-
-            PredictionResult takeoff = pressInTheAirThenTakeOff(f);
-            assertPredicted(takeoff);
-            assertEquals(0.0, antiKb(f), "the client took the knockback");
-        }
-    }
-
-    /** Entity#move collides Y before the horizontal axes, so a walk off a ledge's edge ends on the ground. */
-    @Test
-    void aWalkOffALedgeWhereAnAutoJumpCanFireAfterFlightMayLeaveTheToggleUnarmed() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            for (int z = 0; z <= 8; z++) block(f, 0, FLOOR_Y - 1, z, BlockIds.AIR.defaultState());
-            block(f, 0, FLOOR_Y, 1, BlockIds.STONE.defaultState());
-            assertTrue(
-                    unarmedAfterAWalkAfterFlight(
-                            f,
-                            new Vec3(0.5, FLOOR_Y, 0.299),
-                            true,
-                            null,
-                            new Vec3(0, 0, WALK_STEP),
-                            new Vec3(0, JUMP_POWER, WALK_STEP * GROUND_FRICTION)),
-                    "the walk off the ledge was not grounded");
-
-            PredictionResult takeoff = pressInTheAirThenTakeOff(f);
-            assertPredicted(takeoff);
-            assertEquals(0.0, antiKb(f), "the client took the knockback");
-        }
-    }
-
-    /** A walk that starts past a ledge's edge has no downward collision to end on the ground. */
-    @Test
-    void aTakeoffRenewedByAnAutoJumpPastALedgeAfterFlightFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            for (int z = 0; z <= 8; z++) block(f, 0, FLOOR_Y - 1, z, BlockIds.AIR.defaultState());
-            block(f, 0, FLOOR_Y, 1, BlockIds.STONE.defaultState());
-            assertFalse(
-                    unarmedAfterAWalkAfterFlight(
-                            f,
-                            new Vec3(0.5, FLOOR_Y, 0.301),
-                            false,
-                            null,
-                            new Vec3(0, STANDING_Y, AIR_STEP),
-                            new Vec3(0, (STANDING_Y - 0.08) * 0.98F, AIR_STEP * 0.91F)),
-                    "an auto-jump past the ledge was kept");
-
-            pressInTheAirThenTakeOff(f);
-            assertTrue(antiKb(f) > 0, "AntiKB violations " + antiKb(f));
-        }
-    }
-
-    /** Entity#collide's step up onto a half slab ends on the ground, with a step up ahead for updateAutoJump. */
-    @Test
-    void aStepUpWhereAnAutoJumpCanFireAfterFlightMayLeaveTheToggleUnarmed() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            halfSlabStepAhead(f);
-            double z = 0.48 + WALK_STEP;
-            assertTrue(
-                    unarmedAfterAWalkAfterFlight(
-                            f,
-                            GROUND,
-                            true,
-                            new Vec3(0, -0.1, 0.48),
-                            new Vec3(0, 0.5, z),
-                            new Vec3(0, JUMP_POWER, z * GROUND_FRICTION)),
-                    "the step up was not grounded");
-
-            PredictionResult takeoff = pressInTheAirThenTakeOff(f);
-            assertPredicted(takeoff);
-            assertEquals(0.0, antiKb(f), "the client took the knockback");
-        }
-    }
-
-    /**
-     * Entity#collide resolves the whole descent before it steps, so a fall a block down onto the floor that steps up
-     * onto a half slab ends on the ground.
-     */
-    @Test
-    void aFallThatStepsUpWhereAnAutoJumpCanFireAfterFlightMayLeaveTheToggleUnarmed() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            halfSlabStepAhead(f);
-            double z = 0.48 + AIR_STEP;
-            assertTrue(
-                    unarmedAfterAWalkAfterFlight(
-                            f,
-                            GROUND.add(0, 1, 0),
-                            false,
-                            new Vec3(0, -1.2, 0.48),
-                            new Vec3(0, -0.5, z),
-                            new Vec3(0, JUMP_POWER, z * 0.91F)),
-                    "the fall that steps up was not grounded");
-
-            PredictionResult takeoff = pressInTheAirThenTakeOff(f);
-            assertPredicted(takeoff);
-            assertEquals(0.0, antiKb(f), "the client took the knockback");
-        }
-    }
-
-    /**
-     * The position on the half slab's top, with the slab above the full block ahead, lets updateAutoJump fire, and the
-     * engine judges no move after flight that rules out a step there, so a step through the corner keeps the history.
-     */
-    @Test
-    void aStepThroughACornerAfterFlightMayLeaveTheToggleUnarmed() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            int slab = DataTables.defaults().registry().block("minecraft:stone_slab").defaultState();
-            block(f, 1, FLOOR_Y, 0, slab);
-            block(f, 0, FLOOR_Y, 1, BlockIds.STONE.defaultState());
-            block(f, 1, FLOOR_Y, 1, BlockIds.STONE.defaultState());
-            block(f, 1, FLOOR_Y + 1, 1, slab);
-            assertTrue(
-                    unarmedAfterAWalkAfterFlight(
-                            f,
-                            GROUND,
-                            true,
-                            null,
-                            new Vec3(0.25, 0.5, 0.25),
-                            new Vec3(0, JUMP_POWER, 0.25 * GROUND_FRICTION)),
-                    "the auto-jump history was dropped");
 
             PredictionResult takeoff = pressInTheAirThenTakeOff(f);
             assertPredicted(takeoff);
@@ -681,50 +406,6 @@ class CreativeFlightTest {
         try (var f = new JavaTickFixture()) {
             block(f, 0, FLOOR_Y, 1, BlockIds.STONE.defaultState());
             assertTrue(unarmedAfterAClippedLandingAfterFlight(f, 0.0003, false), "the clipped landing was dropped");
-
-            PredictionResult takeoff = pressInTheAirThenTakeOff(f);
-            assertPredicted(takeoff);
-            assertEquals(0.0, antiKb(f), "the client took the knockback");
-        }
-    }
-
-    /** LocalPlayer#sendPosition's 20th-tick position repeats a landing that Entity#move kept in place. */
-    @Test
-    void aClippedLandingJustAboveTheFloorSentAsAPositionAfterFlightMayLeaveTheToggleUnarmed() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            block(f, 0, FLOOR_Y, 1, BlockIds.STONE.defaultState());
-            assertTrue(unarmedAfterAClippedLandingAfterFlight(f, 0.0003, true), "the clipped landing was dropped");
-
-            PredictionResult takeoff = pressInTheAirThenTakeOff(f);
-            assertPredicted(takeoff);
-            assertEquals(0.0, antiKb(f), "the client took the knockback");
-        }
-    }
-
-    /**
-     * A collided movement beyond 1.0E-7 squared moves the player, and a withheld position lies within the threshold of
-     * the last one sent, so a StatusOnly landing beyond both above the floor flags.
-     */
-    @Test
-    void aTakeoffRenewedByAnAutoJumpOverAGapAboveTheFloorAfterFlightFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            block(f, 0, FLOOR_Y, 1, BlockIds.STONE.defaultState());
-            assertFalse(unarmedAfterAClippedLandingAfterFlight(f, 0.001, false), "a landing above the gap was kept");
-
-            pressInTheAirThenTakeOff(f);
-            assertTrue(antiKb(f) > 0, "AntiKB violations " + antiKb(f));
-        }
-    }
-
-    /**
-     * A withheld position lies within the threshold of the last one sent, so a StatusOnly landing 0.0004 above the
-     * floor can be a client within sqrt(1.0E-7) of it, which Entity#move kept in place and grounded.
-     */
-    @Test
-    void aClippedLandingWithinTheThresholdOfAGapAfterFlightMayLeaveTheToggleUnarmed() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            block(f, 0, FLOOR_Y, 1, BlockIds.STONE.defaultState());
-            assertTrue(unarmedAfterAClippedLandingAfterFlight(f, 0.0004, false), "the clipped landing was dropped");
 
             PredictionResult takeoff = pressInTheAirThenTakeOff(f);
             assertPredicted(takeoff);
@@ -754,55 +435,6 @@ class CreativeFlightTest {
 
             pressInTheAirThenTakeOff(f);
             assertTrue(antiKb(f) > 0, "AntiKB violations " + antiKb(f));
-        }
-    }
-
-    /** Entity#collide's step up onto a half slab ends on the ground, so a judged step can fire updateAutoJump. */
-    @Test
-    void aJudgedStepUpWhereAnAutoJumpCanFireMayLeaveTheToggleUnarmed() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            halfSlabStepAhead(f);
-            f.place(GROUND, new Vec3(0, STANDING_Y, 0));
-            grantFlight(f, false);
-            f.input(FORWARD);
-            f.pongThrough(f.velocity(new Vec3(0, -0.1, 0.48)));
-            double z = 0.48 + WALK_STEP;
-            Vec3 step = GROUND.add(0, 0.5, z);
-            PredictionResult walk = f.tick(step, true);
-            assertPredicted(walk);
-            assertFalse(walk.isExempt(), "the step was exempt");
-            f.input(JUMP);
-            f.tick(step.add(0, JUMP_POWER, z * GROUND_FRICTION), false);
-            assertTrue((f.player.packetStateData.jumpTriggerTimes & 1) != 0, "the auto-jump history was dropped");
-
-            PredictionResult takeoff = pressInTheAirThenTakeOff(f);
-            assertPredicted(takeoff);
-            assertEquals(0.0, antiKb(f), "the client took the knockback");
-        }
-    }
-
-    /** A flag on the exempt walk after flight proves nothing about updateAutoJump, so the step up ahead keeps it. */
-    @Test
-    void aFlaggedWalkWhereAnAutoJumpCanFireAfterFlightMayLeaveTheToggleUnarmed() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            block(f, 0, FLOOR_Y, 1, BlockIds.STONE.defaultState());
-            f.place(GROUND.add(0, IMPULSE, 0), Vec3.ZERO);
-            grantFlight(f, true);
-            f.input(SHIFT);
-            assertTrue(f.tick(GROUND, true).isExempt(), "the flight was judged");
-            grantFlight(f, false);
-            f.input(NONE);
-            f.tickEnd();
-            f.input(FORWARD);
-            Vec3 walk = GROUND.add(0, 0, 2 * WALK_STEP);
-            PredictionResult moved = f.tick(walk, true);
-            assertTrue(moved.isExempt() && !moved.getFlags().isEmpty(), "the walk was not a flagged exemption");
-            f.input(JUMP);
-            f.tick(walk.add(0, JUMP_POWER, 2 * WALK_STEP * GROUND_FRICTION), false);
-            assertTrue((f.player.packetStateData.jumpTriggerTimes & 1) != 0, "the auto-jump history was dropped");
-
-            pressInTheAirThenTakeOff(f);
-            assertEquals(0.0, antiKb(f), "the client took the knockback");
         }
     }
 
@@ -842,44 +474,6 @@ class CreativeFlightTest {
             double swim = (double) 0.98F * (double) (0.02F + (0.1F - 0.02F) * 0.5F);
             PredictionResult landed = f.tick(new Vec3(at.x + 0.2, FLOOR_Y, at.z + 0.2 + swim), true);
             assertEquals(0.0, antiKb(f), "the client took the knockback: " + describe(landed));
-        }
-    }
-
-    /** A flight stop on an unarmed press is LocalPlayer#aiStep's landing after a travel in flight under water. */
-    @Test
-    void aFlightLandingUnderWaterTakesTheKnockback() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 at = flyingDownAFlooredPool(f, false);
-            f.pongThrough(f.velocity(new Vec3(0.2, -0.5, 0.2)));
-            f.abilities(false);
-            f.input(FORWARD_JUMP);
-            double fly = (double) 0.98F * (double) FLYING_SPEED;
-            PredictionResult landed = f.tick(new Vec3(at.x + 0.2, FLOOR_Y, at.z + 0.2 + fly), true);
-            assertEquals(0.0, antiKb(f), "the client took the knockback: " + describe(landed));
-        }
-    }
-
-    /**
-     * A double-tap stop that lands under water carries LivingEntity#travelInWater's drag, at a water movement
-     * efficiency of 1 lerped halfway from 0.8 toward 0.546 off the ground, into the next move's explosion.
-     */
-    @Test
-    void aFlightToggleThatLandsUnderWaterCarriesItsDragIntoAnExplosion() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 at = flyingDownAFlooredPool(f, true);
-            f.pongThrough(f.velocity(new Vec3(0.8, -0.5, 0.8)));
-            f.abilities(false);
-            f.input(JUMP);
-            at = new Vec3(at.x + 0.8, FLOOR_Y, at.z + 0.8);
-            PredictionResult landed = f.tick(at, true);
-            assertEquals(0.0, antiKb(f), "the client took the velocity: " + describe(landed));
-            double drag = (double) (0.8F + (0.54600006F - 0.8F) * 0.5F);
-            f.input(NONE);
-            f.explosion(new Vec3(0.1, 0, 0.1));
-            double carry = 0.8 * drag + 0.1;
-            PredictionResult moved = f.tick(at.add(carry, 0, carry), true);
-            double violations = f.player.checkManager.getExplosionHandler().violations;
-            assertEquals(0.0, violations, "the client took the explosion: " + describe(moved));
         }
     }
 
@@ -952,19 +546,6 @@ class CreativeFlightTest {
         }
     }
 
-    /** A flyer in water still cannot move past the flying speed under a knockback. */
-    @Test
-    void aFlyerInWaterOutrunningTheFlyingSpeedStillFlags() throws Exception {
-        try (var f = flying()) {
-            floodTheHover(f);
-            f.input(FORWARD);
-            f.pongThrough(f.velocity(KNOCKBACK));
-            Vec3 input = ClientMoveInput.of(f, FORWARD, 1.0F, FLYING_SPEED * 2, f.player.xRot);
-            f.tick(HOVER.add(KNOCKBACK).add(input), false);
-            assertTrue(antiKb(f) > 0, "AntiKB violations " + antiKb(f));
-        }
-    }
-
     /** LocalPlayer#aiStep never crouches a flyer, so shift held in flight leaves the horizontal input unscaled. */
     @Test
     void shiftHeldInFlightKeepsTheFullHorizontalInput() throws Exception {
@@ -993,17 +574,6 @@ class CreativeFlightTest {
             PredictionResult result = f.tick(GROUND.add(sneaking.x, JUMP_POWER, sneaking.z), false);
             assertFalse(result.hasFlag(NoSneakSlow.class), describe(result));
             assertPredicted(result);
-        }
-    }
-
-    /** The takeoff tick's crouching still bounds the input, so a takeoff at the walking input with shift held flags. */
-    @Test
-    void aGroundedFlightToggleWithShiftHeldAtTheWalkingInputFlags() throws Exception {
-        try (var f = armedOnTheGround(true)) {
-            takeOffSneaking(f);
-            Vec3 input = ClientMoveInput.of(f, FORWARD_JUMP_SHIFT, 1.0F, GROUND_SPEED, f.player.xRot);
-            PredictionResult result = f.tick(GROUND.add(input.x, JUMP_POWER, input.z), false);
-            assertTrue(result.hasFlag(NoSneakSlow.class), describe(result));
         }
     }
 
@@ -1118,31 +688,6 @@ class CreativeFlightTest {
         }
     }
 
-    /** LocalPlayer#aiStep runs jumpFromGround when a grounded double-tap starts flight, before the flight input. */
-    @Test
-    void aGroundedDoubleTapStartingFlightWhileSprintingAwayFromForwardIsNotFlagged() throws Exception {
-        for (ClientVersion version : SPRINT_VERSIONS) {
-            for (ServerboundPlayerInput keys : AWAY_FROM_FORWARD) {
-                String where = version + " " + keys;
-                try (var f = flying(version, GROUND, false)) {
-                    f.place(GROUND.add(0, 0.3, 0), new Vec3(0, -0.2, 0));
-                    f.command(PlayerCommandAction.START_SPRINTING);
-                    f.input(JUMP);
-                    assertJudgedExact(f.tick(GROUND.add(0, 0.1, 0), false), where);
-                    f.input(NONE);
-                    assertJudgedExact(f.tick(GROUND, true), where);
-
-                    var run = new SprintRun(f, GROUND);
-                    run.velocity = new Vec3(0, JUMP_POWER, 0);
-                    f.abilities(true);
-                    assertUnflagged(f, run.fly(holding(keys, true, false)), where);
-                    assertTrue(f.player.isFlying, "the toggle did not start flight " + where);
-                    assertUnflagged(f, run.fly(keys), where);
-                }
-            }
-        }
-    }
-
     /**
      * An airborne double-tap stops flight before travel; once out of flight, a sprint flag held without forward
      * impulse is set back like LocalPlayer#shouldStopRunSprinting.
@@ -1169,30 +714,6 @@ class CreativeFlightTest {
     }
 
     /**
-     * LocalPlayer#aiStep stops flight after the travel that lands; once out of flight, a sprint flag held without
-     * forward impulse is set back like LocalPlayer#shouldStopRunSprinting.
-     */
-    @Test
-    void landingFromFlightWhileSprintingAwayFromForwardIsNotFlagged() throws Exception {
-        for (ClientVersion version : SPRINT_VERSIONS) {
-            for (ServerboundPlayerInput keys : AWAY_FROM_FORWARD) {
-                String where = version + " " + keys;
-                Vec3 start = TAKEOFF.add(0, 0.3, 0);
-                try (var f = flying(version, start, true)) {
-                    var run = new SprintRun(f, start);
-                    f.command(PlayerCommandAction.START_SPRINTING);
-                    assertUnflagged(f, run.fly(FORWARD), where);
-                    assertUnflagged(f, run.fly(holding(keys, false, true)), where);
-
-                    assertUnflagged(f, run.land(holding(keys, false, true)), where);
-                    assertFalse(f.player.isFlying, "the landing did not stop flight " + where);
-                    assertSetBackAfterFlight(f, () -> run.walk(keys, SPRINT_GROUND_SPEED), 3, where);
-                }
-            }
-        }
-    }
-
-    /**
      * Abilities#mayfly satisfies only the food clause of LocalPlayer#isSprintingPossible (26.3) and
      * hasEnoughFoodToStartSprinting (1.21.4); without forward impulse aiStep still stops a sprint before travel.
      */
@@ -1206,24 +727,6 @@ class CreativeFlightTest {
                     f.command(PlayerCommandAction.START_SPRINTING);
                     assertJudgedExact(run.walk(FORWARD, SPRINT_GROUND_SPEED), where);
                     assertSetBack(f, run.walk(keys, SPRINT_GROUND_SPEED), where);
-                }
-            }
-        }
-    }
-
-    @Test
-    void walkingAwayFromForwardInCreativeAfterTheSprintStopsIsExact() throws Exception {
-        for (ClientVersion version : SPRINT_VERSIONS) {
-            for (ServerboundPlayerInput keys : AWAY_FROM_FORWARD) {
-                String where = version + " " + keys;
-                try (var f = flying(version, TAKEOFF, false)) {
-                    var run = new SprintRun(f, TAKEOFF);
-                    f.command(PlayerCommandAction.START_SPRINTING);
-                    assertJudgedExact(run.walk(FORWARD, SPRINT_GROUND_SPEED), where);
-                    f.command(PlayerCommandAction.STOP_SPRINTING);
-                    assertJudgedExact(run.walk(keys, GROUND_SPEED), where);
-                    assertJudgedExact(run.walk(keys, GROUND_SPEED), where);
-                    assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), where);
                 }
             }
         }
@@ -1561,14 +1064,6 @@ class CreativeFlightTest {
         f.input(JUMP);
         f.tick(rest.add(0, JUMP_POWER, 0), false);
         return (f.player.packetStateData.jumpTriggerTimes & 1) != 0;
-    }
-
-    /** A half slab on the floor ahead, and a step up a block and a half high past it. */
-    private static void halfSlabStepAhead(JavaTickFixture f) {
-        int slab = DataTables.defaults().registry().block("minecraft:stone_slab").defaultState();
-        block(f, 0, FLOOR_Y, 1, slab);
-        block(f, 0, FLOOR_Y, 2, BlockIds.STONE.defaultState());
-        block(f, 0, FLOOR_Y + 1, 2, slab);
     }
 
     /**

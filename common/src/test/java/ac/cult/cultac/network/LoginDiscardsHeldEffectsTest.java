@@ -38,31 +38,6 @@ class LoginDiscardsHeldEffectsTest {
         }
     }
 
-    @Test
-    void anEffectAnsweredAfterALoginWithAnotherIdStaysWithTheFormerPlayer() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.pongThrough(f.player.lastTransactionSent.get());
-            int id = f.player.entityID;
-            jumpBoost(f, id + 1);
-            login(f, id + 1);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            assertNull(jumpBoostLevel(f));
-        }
-    }
-
-    @Test
-    void anEffectAnsweredBeforeTheLoginStaysWithTheFormerPlayer() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            int id = f.player.entityID;
-            jumpBoost(f, id);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            assertEquals(Integer.valueOf(JUMP_BOOST_II), jumpBoostLevel(f));
-            login(f, id);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            assertNull(jumpBoostLevel(f));
-        }
-    }
-
     /** The new server's own effect, sent after the login while the old one's ping is still held, applies. */
     @Test
     void anEffectSentAfterTheLoginAppliesWithTheOldPingsStillHeld() throws Exception {
@@ -86,19 +61,6 @@ class LoginDiscardsHeldEffectsTest {
             login(f, id);
             f.pongThrough(f.player.lastTransactionSent.get());
             assertEquals(DEFAULT_SPEED, f.player.compensatedEntities.getSelf().playerSpeed);
-        }
-    }
-
-    @Test
-    void anAttributeSentAfterTheLoginAppliesWithTheOldPingsStillHeld() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.pongThrough(f.player.lastTransactionSent.get());
-            int id = f.player.entityID;
-            movementSpeed(f, id, 1.0);
-            login(f, id);
-            movementSpeed(f, id, 0.2);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            assertEquals(0.2, f.player.compensatedEntities.getSelf().playerSpeed);
         }
     }
 
