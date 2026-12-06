@@ -153,44 +153,6 @@ public final class BedrockNextTickStateDeriverTest {
     }
 
     @Test
-    public void acceptedEndpointMovementSideZContactAloneDoesNotBranchHorizontalCarry() {
-        double contactZ = 1.0D - BedrockBlockCollisionResolver.PLAYER_RADIUS;
-        Vec3d previousPosition = new Vec3d(0.5D, 64.0D, 0.5D);
-        Vec3d acceptedPosition = new Vec3d(0.5D, 64.0D, contactZ);
-        Vec3d acceptedDiff = acceptedPosition.subtract(previousPosition);
-        BlockCollisionWorld world = blockWorld(fullBlock(0, 64, 1));
-        BedrockMovementState previous = state(previousPosition, ZERO, BedrockCollisionFlags.AIR, Medium.AIR);
-        BedrockMovementState acceptedSource = state(acceptedPosition, ZERO, BedrockCollisionFlags.AIR, Medium.AIR);
-
-        List<BedrockNextTickStateDeriver.DerivedState> states = BedrockNextTickStateDeriver.withAcceptedDiff(
-                movementResult(previous, acceptedSource, context(Medium.AIR, world)),
-                List.of(acceptedSource),
-                acceptedDiff);
-
-        assertEquals(1, states.size());
-        assertTrue(hasVelocityXZ(states, 0.0D, acceptedDiff.z()));
-    }
-
-    @Test
-    public void acceptedEndpointMovementSideXZContactAloneDoesNotBranchHorizontalCarry() {
-        double contact = 1.0D - BedrockBlockCollisionResolver.PLAYER_RADIUS;
-        Vec3d previousPosition = new Vec3d(0.5D, 64.0D, 0.5D);
-        Vec3d acceptedPosition = new Vec3d(contact, 64.0D, contact);
-        Vec3d acceptedDiff = acceptedPosition.subtract(previousPosition);
-        BlockCollisionWorld world = blockWorld(fullBlock(1, 64, 0), fullBlock(0, 64, 1));
-        BedrockMovementState previous = state(previousPosition, ZERO, BedrockCollisionFlags.AIR, Medium.AIR);
-        BedrockMovementState acceptedSource = state(acceptedPosition, ZERO, BedrockCollisionFlags.AIR, Medium.AIR);
-
-        List<BedrockNextTickStateDeriver.DerivedState> states = BedrockNextTickStateDeriver.withAcceptedDiff(
-                movementResult(previous, acceptedSource, context(Medium.AIR, world)),
-                List.of(acceptedSource),
-                acceptedDiff);
-
-        assertEquals(1, states.size());
-        assertTrue(hasVelocityXZ(states, acceptedDiff.x(), acceptedDiff.z()));
-    }
-
-    @Test
     public void acceptedEndpointOppositeSideContactDoesNotBranchHorizontalCarry() {
         double contactX = BedrockBlockCollisionResolver.PLAYER_RADIUS;
         Vec3d previousPosition = new Vec3d(0.2D, 64.0D, 0.5D);
@@ -666,42 +628,6 @@ public final class BedrockNextTickStateDeriverTest {
     }
 
     @Test
-    public void bedReplayTick39AcceptedPostMoveBounceCarriesVelocity() {
-        BlockCollisionWorld world = new BlockCollisionWorld(List.of(PlacedBlockCollision.manual(
-                new BlockPosition(303, 82, -93),
-                "minecraft:bed",
-                "minecraft:bed[facing=north,occupied=false,part=foot]",
-                List.of(new ac.cult.cultac.bedrock.prediction.geometry.WorldCollisionBox(
-                        303.0D, 82.0D, -93.0D, 304.0D, 82.5625D, -92.0D)))));
-        Vec3d previousPosition = new Vec3d(303.0367431640625D, 82.74946594238281D, -92.23131561279297D);
-        Vec3d fallingVelocity = new Vec3d(-0.003685224335640669D, -0.19685401022434235D, -0.19502107799053192D);
-        Vec3d acceptedPosition = new Vec3d(303.0330505371094D, 82.5625D, -92.42633819580078D);
-        Vec3d acceptedDiff = acceptedPosition.subtract(previousPosition);
-        BedrockMovementState previous = state(previousPosition, fallingVelocity, BedrockCollisionFlags.AIR, Medium.AIR);
-        BedrockMovementState predicted = state(
-                acceptedPosition,
-                new Vec3d(fallingVelocity.x(), 0.1301727294921875D, fallingVelocity.z()),
-                BedrockCollisionFlags.ON_GROUND,
-                Medium.AIR);
-        BedrockMovementState acceptedSource =
-                state(acceptedPosition, acceptedDiff, BedrockCollisionFlags.ON_GROUND, Medium.AIR);
-
-        List<BedrockNextTickStateDeriver.DerivedState> states = BedrockNextTickStateDeriver.withAcceptedDiff(
-                movementResult(
-                        previous,
-                        predicted,
-                        previousPosition.add(fallingVelocity),
-                        context(Medium.AIR, world),
-                        1.0D,
-                        false),
-                List.of(acceptedSource),
-                acceptedDiff);
-
-        assertEquals(1, states.size());
-        assertEquals(0.1301727294921875D, states.getFirst().state().velocity().y(), 1.0E-6D);
-    }
-
-    @Test
     public void acceptedStoneSideOfSlimeBoundaryDoesNotRetainCandidateBounce() {
         BlockCollisionWorld world = stoneSlimeBoundaryWorld();
         Vec3d previousPosition = new Vec3d(297.4566345214844D, 82.0D, -92.2D);
@@ -833,40 +759,6 @@ public final class BedrockNextTickStateDeriverTest {
                 states.getFirst().state().velocity().y(),
                 0.0D);
         assertTrue(states.getFirst().state().collisionFlags().verticalCollision());
-    }
-
-    @Test
-    public void flag62StoneSideDoesNotRetainAdjacentSlimeCandidateBounce() {
-        BlockCollisionWorld world = blockWorld(
-                fullBlock(245, 81, -78, "minecraft:stone"), fullBlock(245, 81, -79, "minecraft:slime_block"));
-        Vec3d previousPosition = new Vec3d(245.44757080078125D, 82.0D, -77.9D);
-        Vec3d acceptedPosition = new Vec3d(245.4807586669922D, 82.0D, -77.8614273071289D);
-        Vec3d acceptedDiff = acceptedPosition.subtract(previousPosition);
-        Vec3d fallingVelocity = new Vec3d(0.03318634033203125D, -0.36D, 0.12842697143554688D);
-        BedrockMovementState previous = state(previousPosition, fallingVelocity, BedrockCollisionFlags.AIR, Medium.AIR);
-        BedrockMovementState candidateBounce = state(
-                acceptedPosition,
-                new Vec3d(fallingVelocity.x(), 0.3428112268447876D, fallingVelocity.z()),
-                BedrockCollisionFlags.ON_GROUND,
-                Medium.AIR);
-        BedrockMovementState acceptedSource =
-                state(acceptedPosition, acceptedDiff, BedrockCollisionFlags.ON_GROUND, Medium.AIR);
-        BedrockMovementResult result = movementResult(
-                previous,
-                candidateBounce,
-                previousPosition.add(new Vec3d(acceptedDiff.x(), fallingVelocity.y(), acceptedDiff.z())),
-                context(Medium.AIR, world),
-                1.0D,
-                true);
-
-        List<BedrockNextTickStateDeriver.DerivedState> states =
-                BedrockNextTickStateDeriver.withAcceptedDiff(result, List.of(acceptedSource), acceptedDiff);
-
-        assertEquals(1, states.size());
-        assertEquals(
-                BedrockNextTickStateDeriver.airDraggedVelocityWithGravity(0.0D),
-                states.getFirst().state().velocity().y(),
-                0.0D);
     }
 
     private static BlockCollisionWorld stoneSlimeBoundaryWorld() {

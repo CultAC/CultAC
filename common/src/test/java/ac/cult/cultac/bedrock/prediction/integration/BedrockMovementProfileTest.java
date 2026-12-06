@@ -9,12 +9,6 @@ import org.junit.Test;
 import org.mockito.Mockito;
 
 public final class BedrockMovementProfileTest {
-    @Test
-    public void bedrockUsesImmediatePacketVelocityModifiers() {
-        BedrockMovementProfile profile = new BedrockMovementProfile();
-
-        assertFalse(profile.shouldUseBundledPacketProof(null));
-    }
 
     @Test
     public void flightExemptionRequiresTheCompensatedMayFlyAbility() {

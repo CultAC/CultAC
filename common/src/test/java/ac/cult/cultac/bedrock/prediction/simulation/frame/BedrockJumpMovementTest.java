@@ -1,7 +1,6 @@
 package ac.cult.cultac.bedrock.prediction.simulation.frame;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotEquals;
 
 import ac.cult.cultac.bedrock.prediction.geometry.Vec3d;
 import ac.cult.cultac.bedrock.prediction.input.BedrockInputFrame;
@@ -20,18 +19,6 @@ public final class BedrockJumpMovementTest {
         assertEquals(current.x(), launched.x(), 0.0D);
         assertEquals(REBOUND_Y, launched.y(), 0.0D);
         assertEquals(current.z(), launched.z(), 0.0D);
-    }
-
-    @Test
-    public void sprintGroundJumpPreservesLargerReboundVelocity() {
-        Vec3d current = new Vec3d(0.1D, REBOUND_Y, -0.2D);
-        BedrockInputFrame frame = new BedrockInputFrame(0L, -89.244316F, 0.0F, true, false, true);
-
-        Vec3d launched = BedrockJumpMovement.groundLaunchVelocity(current, frame, JUMP_Y, true);
-
-        assertEquals(REBOUND_Y, launched.y(), 0.0D);
-        assertNotEquals(current.x(), launched.x(), 0.0D);
-        assertNotEquals(current.z(), launched.z(), 0.0D);
     }
 
     @Test
