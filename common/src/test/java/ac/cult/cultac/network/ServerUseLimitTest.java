@@ -9,11 +9,13 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.ClientClocks;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.StampedConfig;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
 import ac.cult.cultac.checks.impl.groundspoof.NoFallExecutor;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
+import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.manager.player.setback.SetbackReason;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
@@ -54,6 +56,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
 import java.util.function.LongSupplier;
@@ -263,6 +266,7 @@ class ServerUseLimitTest {
             int withheld = s.place(BESIDE, Direction.UP);
             assertEquals(AIR, s.world(PLACED_BESIDE));
             setbacks.getRequiredSetBack().setComplete(true);
+            SetbackFixtures.setBlockOffsets(setbacks, false);
             s.f.player.yRot = pitchAt(2.0, 0.62);
             s.place(onFar, Direction.UP);
             assertEquals(2, s.placesHandled);
@@ -418,27 +422,24 @@ class ServerUseLimitTest {
 
     @Test
     void aReloadAppliesTheConfiguredThreshold() throws Exception {
-        ConfigManager config = CultAPI.INSTANCE.getConfigManager().getConfig();
         try (var s = new Session(2)) {
-            Mockito.when(config.getIntElse("incoming-packet-threshold", 300)).thenReturn(-1);
-            s.f.player.onReload();
+            try (var ignored = configured("incoming-packet-threshold", -1)) {
+                s.f.player.onReload();
+            }
             s.server.threshold = -1;
             s.settle();
             for (int use = 0; use < 30; use++) s.use();
 
             assertEquals(30, s.usesHandled);
-        } finally {
-            Mockito.when(config.getIntElse("incoming-packet-threshold", 300)).thenReturn(300);
         }
     }
 
     @Test
     void aReloadAppliesTheThresholdInPlaceOfServersThatHaveNone() throws Exception {
-        ConfigManager config = CultAPI.INSTANCE.getConfigManager().getConfig();
         try (var s = new Session(2)) {
-            Mockito.when(config.getBooleanElse("enforce-incoming-packet-threshold", false))
-                    .thenReturn(true);
-            s.f.player.onReload();
+            try (var ignored = configured("enforce-incoming-packet-threshold", true)) {
+                s.f.player.onReload();
+            }
             s.server.threshold = -1;
             s.settle();
             for (int use = 0; use < 10; use++) s.use();
@@ -450,9 +451,6 @@ class ServerUseLimitTest {
             s.endTick();
             s.use();
             assertEquals(10, s.usesHandled, "the window is over at 300 ms");
-        } finally {
-            Mockito.when(config.getBooleanElse("enforce-incoming-packet-threshold", false))
-                    .thenReturn(false);
         }
     }
 
@@ -478,6 +476,21 @@ class ServerUseLimitTest {
         limit.setAccessible(true);
         JavaTickFixture.setField(
                 ServerUseLimit.class, limit.get(player.blockActionReconciler), "clock", (LongSupplier) () -> nanos[0]);
+    }
+
+    /** The config that answers {@code key} with {@code value}, installed until closed. */
+    private static AutoCloseable configured(String key, Object value) throws ReflectiveOperationException {
+        Field field = CultAPI.class.getDeclaredField("configManager");
+        field.setAccessible(true);
+        Object installed = field.get(CultAPI.INSTANCE);
+        ConfigManager config = StampedConfig.of(Map.of(key, value));
+        field.set(CultAPI.INSTANCE, new BaseConfigManager() {
+            @Override
+            public ConfigManager getConfig() {
+                return config;
+            }
+        });
+        return () -> field.set(CultAPI.INSTANCE, installed);
     }
 
     private static ServerUseLimit limitAt(long[] nanos) throws Exception {
