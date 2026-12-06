@@ -821,6 +821,20 @@ class GenerationManagerTest {
         }
     }
 
+    @Test
+    void unlinkableLeftoverRuntimeFallsBackToTheBundledRuntime() throws Exception {
+        stopAfterUpdateToV2();
+        controls.put("unlinked:v2", true);
+        var restarted = start(directory.resolve("CultAC/updates/initial.jar"));
+        try {
+            restarted.attach("player", null);
+            assertTrue(events.contains("initial:attach:player"));
+            assertTrue(reports.stream().anyMatch(line -> line.contains("NoClassDefFoundError")));
+        } finally {
+            await(restarted.stop());
+        }
+    }
+
     private void stopAfterUpdateToV2() throws Exception {
         var manager = start();
         artifact("v2.jar", "2", "v2", "paper");
@@ -1062,6 +1076,28 @@ class GenerationManagerTest {
             eventually(() -> manager.ownerOf("bedrock") == null);
             assertTrue(events.contains("v2:disconnect:bedrock"));
             assertFalse(events.contains("initial:disconnect:bedrock"));
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
+    void callerCanRetainRejectedRegistrationExceptionWithoutRetainingLoader() throws Exception {
+        var manager = start();
+        try {
+            var api = (GrimAbstractAPI) manager.publicApi();
+            var cachedFailure =
+                    assertThrows(IllegalArgumentException.class, () -> api.registerFunction("fail", value -> value));
+            @SuppressWarnings("unchecked")
+            var loader = (WeakReference<ClassLoader>) controls.get("loader:initial");
+            artifact("new.jar", "2", "new", "paper");
+            await(manager.update("new.jar"));
+            eventually(() -> manager.status().size() == 1);
+            eventually(() -> {
+                System.gc();
+                return loader.get() == null;
+            });
+            assertTrue(cachedFailure.getMessage().contains("Fixture rejected function"));
         } finally {
             await(manager.stop());
         }

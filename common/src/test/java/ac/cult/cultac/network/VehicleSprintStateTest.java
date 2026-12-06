@@ -243,6 +243,20 @@ class VehicleSprintStateTest {
         }
     }
 
+    /** LocalPlayer#sendPosition ends a tick on foot in LocalPlayer#sendIsSprintingIfNeeded. */
+    @Test
+    void aDismountedRiderThatSendsNoStopSprintsAgain() throws Exception {
+        try (var f = ride(EntityTypeIds.HORSE)) {
+            f.player.isSprinting = true;
+            f.rideTick();
+            f.setPassengers(VEHICLE, List.of());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.tickEnd();
+
+            assertTrue(f.player.isClientSprinting());
+        }
+    }
+
     @Test
     void aPlayerOnFootSprintingInAnInventoryIsStillFlagged() throws Exception {
         try (var f = new JavaTickFixture()) {

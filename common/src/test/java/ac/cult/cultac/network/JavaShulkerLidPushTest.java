@@ -199,6 +199,14 @@ class JavaShulkerLidPushTest {
         new Ride(version).freeze(4).run(9);
     }
 
+    void aRiderMovedUpByAFrozenShulkerBoxIsRejected(ClientVersion version) throws Exception {
+        double shove = pushTop(0.4F) - pushTop(0.3F) + 0.01;
+        boolean shoveAfterTravel = version.isNewerThanOrEquals(ClientVersion.V_26_3);
+        double y = lidTop(0.4F) + shove - (shoveAfterTravel ? 0.0 : FALL);
+        JavaTickFixture.assertRejected(
+                new Ride(version).freeze(4).fake(5, y, false).run(9), "VerticalOffset");
+    }
+
     /**
      * ShulkerBoxBlockEntity#triggerEvent sets OPENING whenever the open count becomes 1, also on an open lid, and the
      * next ShulkerBoxBlockEntity#updateAnimation calls moveCollidedEntities with Shulker#getProgressDeltaAabb from 1.0F

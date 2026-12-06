@@ -126,6 +126,51 @@ class LegacyRavagerRoarTest {
         }
     }
 
+    /** A ravager the local player ticks after pushes the travel of a roar tick that sends no position too. */
+    @Test
+    void aPlayerSendingNoPositionOnABeforeTravelRoarTickIsFlagged() throws Exception {
+        try (var f = standing(ClientVersion.V_1_21_4)) {
+            addRavager(f);
+            f.player.compensatedEntities.appendSelfToClientTickOrder();
+
+            event(f, STUN);
+            for (int tick = 1; tick <= 49; tick++) assertExact(f.tick(STANDING, true));
+            f.tickEnd();
+
+            assertRejected(f.player.checkManager.getSimulationProcessor().getLastPrediction(), "Speed");
+        }
+    }
+
+    @Test
+    void aPlayerSendingOnlyItsStatusOnABeforeTravelRoarTickIsFlagged() throws Exception {
+        try (var f = standing(ClientVersion.V_1_21_4)) {
+            addRavager(f);
+            f.player.compensatedEntities.appendSelfToClientTickOrder();
+
+            event(f, STUN);
+            for (int tick = 1; tick <= 49; tick++) assertExact(f.tick(STANDING, true));
+            f.statusTick(true, false);
+
+            assertRejected(f.player.checkManager.getSimulationProcessor().getLastPrediction(), "Speed");
+        }
+    }
+
+    /** A setback while a set_entity_motion sent before the roar tick's end is unanswered carries that velocity alone. */
+    @Test
+    void aSetbackAfterTheRoarTickCarriesAVelocityTheClientHandlesAfterIt() throws Exception {
+        try (var f = standing(ClientVersion.V_1_21_4)) {
+            addRavager(f);
+
+            event(f, STUN);
+            for (int tick = 1; tick <= 49; tick++) assertExact(f.tick(STANDING, true));
+            f.velocity(KNOCKBACK);
+            assertExact(f.tick(STANDING, true));
+            f.player.getSetbackTeleportUtil().executeNonSimulatingSetback();
+
+            assertEquals(KNOCKBACK, f.player.getSetbackTeleportUtil().getRequiredSetBack().getVelocity());
+        }
+    }
+
     /**
      * A set_entity_motion sent before the roar tick's end reaches the server but handled after that tick follows the
      * roar on the client, so its replacement delta movement leaves nothing of the push.
