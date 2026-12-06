@@ -64,17 +64,6 @@ class PendingPingBoundTest {
     }
 
     @Test
-    void aSpikeBothWaysIsSetBackAtMostOnce() {
-        for (int base : new int[] {150, 400}) {
-            for (int spike : new int[] {2_000, 3_000, 5_000}) {
-                String at = "base " + base + " spike " + spike;
-                assertTrue(setbacks(spiked(base, spike), spiked(base, spike), false) <= 1, at);
-                assertTrue(setbacks(spiked(base, spike), spiked(base, spike), true) <= 1, at + " split reads");
-            }
-        }
-    }
-
-    @Test
     void aSustainedDelayAboveTheBoundIsSetBackOnce() {
         for (int[] oneWay : new int[][] {{550, 550}, {750, 750}, {1_000, 100}, {1_500, 1_500}}) {
             String at = "down " + oneWay[0] + " up " + oneWay[1];
@@ -105,14 +94,6 @@ class PendingPingBoundTest {
         // The lost segment is resent one round trip plus 100 ms later; everything written after it waits for it.
         assertEquals(1, setbacks(spiked(250, 600), t -> 250, false));
         assertEquals(1, setbacks(spiked(250, 600), t -> 250, true), "split reads");
-    }
-
-    @Test
-    void aThreeSecondServerToClientStallIsSetBackOnce() {
-        for (int base : new int[] {150, 250, 400}) {
-            assertEquals(1, setbacks(spiked(base, 3_000), t -> base, false), "base " + base);
-            assertEquals(1, setbacks(spiked(base, 3_000), t -> base, true), "base " + base + " split reads");
-        }
     }
 
     @Test

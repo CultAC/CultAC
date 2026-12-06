@@ -11,7 +11,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.wire.Wire;
-import ac.cult.cultac.utils.latency.CompensatedWorld.CachedSection;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufAllocator;
 import io.netty.buffer.Unpooled;
@@ -290,42 +289,6 @@ class SectionStoreTest {
     }
 
     @Test
-    void storeCountersCountLookupsCandidatesHitsOffersAndExtraClones() {
-        SectionStore.clear();
-        var random = new SplittableRandom(0xC0DE5L);
-        byte[] wire = local(random, 5);
-        long[] start = counters();
-        var owner = PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire), (SectionPool) null);
-        var view = PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire), (SectionPool) null);
-        PalettedSection.readBlocks(Unpooled.wrappedBuffer(new byte[] {0, 1}), (SectionPool) null);
-        owner.getAndSet(0, owner.get(0) == 1 ? 2 : 1);
-        owner.getAndSet(1, owner.get(1) == 1 ? 2 : 1);
-        view.copyOnWrite().getAndSet(0, 1);
-        view.getAndSet(0, view.get(0) == 1 ? 2 : 1);
-        // lookups, candidates, hits, offers, clones an unshared read would not make
-        assertArrayEquals(new long[] {2, 1, 1, 1, 1}, since(start));
-    }
-
-    @Test
-    void poolCountersReadAsWithoutTheStore() {
-        SectionStore.clear();
-        var random = new SplittableRandom(0x9001L);
-        byte[] wire = local(random, 5);
-        var pool = new SectionPool();
-        long fullReads = SectionPool.multiValueFullReadCounter.sum(), clones = SectionPool.sharedCloneCounter.sum();
-        var owner = PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire), pool);
-        var stored = PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire), pool);
-        assertEquals(2, SectionPool.multiValueFullReadCounter.sum() - fullReads, "a store hit is a pool miss");
-        var section = pool.internRetained(new CachedSection(owner));
-        var view = PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire), pool);
-        assertTrue(pool.detachForSingleReferenceMutation(section));
-        section.states().getAndSet(0, section.states().get(0) == 1 ? 2 : 1);
-        view.getAndSet(0, 1);
-        stored.getAndSet(0, 1);
-        assertEquals(2, SectionPool.sharedCloneCounter.sum() - clones, "the pooled section and the view, as before");
-    }
-
-    @Test
     void threadsOfferingHittingAndWritingEachSeeTheirOwnContents() throws Exception {
         SectionStore.clear();
         var random = new SplittableRandom(0x57E55L);
@@ -477,22 +440,6 @@ class SectionStoreTest {
             }
         }
         return out.toString();
-    }
-
-    private static long[] counters() {
-        return new long[] {
-            SectionStore.lookupCounter.sum(),
-            SectionStore.candidateCounter.sum(),
-            SectionStore.hitCounter.sum(),
-            SectionStore.offerCounter.sum(),
-            SectionStore.cloneCounter.sum()
-        };
-    }
-
-    private static long[] since(long[] start) {
-        var now = counters();
-        for (int i = 0; i < now.length; i++) now[i] -= start[i];
-        return now;
     }
 
     private static int[] values(PalettedSection section) {

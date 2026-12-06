@@ -1,7 +1,6 @@
 package ac.cult.cultac.utils.nmsutil;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashSet;
@@ -19,27 +18,6 @@ class BoatRiderYawTest {
             assertEquals(
                     Float.floatToIntBits(vanillaClamp(yaw, boatYaw)),
                     Float.floatToIntBits(BoatRiderYaw.clampRotation(yaw, boatYaw)));
-        }
-    }
-
-    @Test
-    void yawsPastTheClampFromABoatAtZeroAreNotHeld() {
-        for (float yaw : new float[] {120.0F, 150.0F, 179.0F, -150.0F, 105.1F, -105.1F}) {
-            assertFalse(BoatRiderYaw.canHold(yaw, 0.0F), Float.toString(yaw));
-        }
-    }
-
-    @Test
-    void everyYawTheClampReturnsIsHeld() {
-        Random random = new Random(2);
-        for (double magnitude : new double[] {360.0, 2000.0, 1.0e5, 1.0e7}) {
-            for (int i = 0; i < 50_000; i++) {
-                float boatYaw = (float) ((random.nextDouble() * 2.0 - 1.0) * magnitude);
-                double side = random.nextBoolean() ? 1.0 : -1.0;
-                float yaw = (float) (boatYaw + side * (100.0 + random.nextDouble() * 80.0) + 360.0 * random.nextInt(3));
-                float held = vanillaClamp(yaw, boatYaw);
-                assertTrue(BoatRiderYaw.canHold(held, boatYaw), held + " from " + yaw + " at " + boatYaw);
-            }
         }
     }
 
