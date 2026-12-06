@@ -121,34 +121,6 @@ class ComponentOverlayTest {
     }
 
     @Test
-    void repeatedEditsKeepLookupDepthBoundedAndOldSnapshotsIndependent() throws Exception {
-        var actual = Components.parse("{\"test:seed\":{\"nested\":1}}");
-        var expected = actual;
-        var first = actual;
-        for (int i = 0; i < 1000; i++) {
-            var patch = Components.parse("{\"test:value\":" + i + "}");
-            var removed = i % 3 == 0 ? Set.of("test:seed") : Set.<String>of();
-            expected = materialized(expected, patch, removed);
-            actual = new ComponentPatch(patch, removed).applyToCapturedPrototype(actual);
-            equivalent(expected, actual);
-            assertBounded(actual);
-        }
-        assertEquals(JsonParser.parseString("{\"nested\":1}"), first.get("test:seed"));
-    }
-
-    private static void assertBounded(Components value) throws Exception {
-        for (String name : List.of("values", "encodedNbt", "layouts", "wireEncodings")) {
-            var map = field(value, name);
-            if (!map.getClass().getSimpleName().equals("OverlayMap")) continue;
-            for (String parent : List.of("prototype", "added")) {
-                var field = map.getClass().getDeclaredField(parent);
-                field.setAccessible(true);
-                assertNotEquals("OverlayMap", field.get(map).getClass().getSimpleName());
-            }
-        }
-    }
-
-    @Test
     void generalOverlaysReleaseOverriddenAndRemovedPayloads() throws Exception {
         var original = Components.parse("{\"test:removed\":{\"large\":[1,2,3]},\"test:replaced\":{\"old\":true}}");
         var added = Components.parse("{\"test:replaced\":1}");

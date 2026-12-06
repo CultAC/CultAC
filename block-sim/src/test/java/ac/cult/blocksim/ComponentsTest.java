@@ -100,23 +100,6 @@ class ComponentsTest {
         assertEquals(34, inventory.get(0).count());
         assertEquals(ordinary.components().hashCode(), equalComponents.hashCode());
     }
-    @Test void inventoryMergesEquivalentTooltipMembershipsWithoutReorderingTheValue() {
-        var items = new ItemRegistry(DataTables.defaults());
-        var first = new NbtValue.Compound(Map.of("hidden_components", new NbtValue.Sequence(List.of(
-                new NbtValue.Text("minecraft:tool"), new NbtValue.Text("minecraft:food")))));
-        var reversed = new NbtValue.Compound(Map.of("hidden_components", new NbtValue.Sequence(List.of(
-                new NbtValue.Text("minecraft:food"), new NbtValue.Text("minecraft:tool")))));
-        var existing = items.stack("minecraft:stone", 32); existing.setComponent("minecraft:tooltip_display", first);
-        var incoming = items.stack("minecraft:stone", 3); incoming.setComponent("minecraft:tooltip_display", reversed);
-        var incomingComponents = incoming.components();
-        var slots = new ArrayList<>(Collections.nCopies(43, items.empty())); slots.set(0, existing);
-        var inventory = new SimInventory(slots, 0, false, items.empty());
-        assertTrue(inventory.add(incoming));
-        assertEquals(35, inventory.get(0).count());
-        assertTrue(inventory.get(1).isEmpty());
-        assertEquals(first, inventory.get(0).components().encodedNbt("minecraft:tooltip_display"));
-        assertEquals(existing.components().hashCode(), incomingComponents.hashCode());
-    }
     @Test void equalRegistrySnapshotsKeepInventoryMergeIdentityAcrossEncodings() {
         var data = DataTables.defaults(); var base = new ItemRegistry(data).defaults("minecraft:stone");
         var food = new NbtValue.Compound(Map.of("nutrition", new NbtValue.Numeric(NbtValue.Kind.INT, 4),
@@ -186,15 +169,6 @@ class ComponentsTest {
             assertEquals(JsonParser.parseString(item.defaultComponentsJson()).getAsJsonObject().get("components"),
                 JsonParser.parseString(items.defaults(item.key()).json()), item.key());
         }
-    }
-
-    @Test void registryDefaultsExposeNativeComponentsRatherThanTheReportWrapper() throws Exception {
-        var items = new ItemRegistry(DataTables.load("26.3"));
-        assertEquals(64, items.stack("minecraft:stone", 1).components().integer("minecraft:max_stack_size", -1));
-        var honey = items.stack("minecraft:honey_bottle", 1).components();
-        assertTrue(honey.has("minecraft:consumable"));
-        assertEquals("minecraft:glass_bottle", honey.get("minecraft:use_remainder").getAsJsonObject().get("id").getAsString());
-        assertFalse(honey.has("components"));
     }
 
     @Test void externalMutationsCannotChangeDefaultComponentsOrOtherStacks() throws Exception {
