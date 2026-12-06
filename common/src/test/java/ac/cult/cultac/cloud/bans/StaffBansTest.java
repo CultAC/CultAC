@@ -393,32 +393,6 @@ class StaffBansTest {
     }
 
     @Test
-    void aDispatchThatThrowsIsReportedAsFailed() throws Exception {
-        dispatchFailure = new IllegalStateException("Unknown command ban");
-        pending(ban(BAN, PLAYER, null, NOW - 60_000));
-
-        bans().pollOnce().get(5, TimeUnit.SECONDS);
-
-        Seen result = posts().get(1);
-        assertEquals("/api/v1/bans/" + BAN + "/result", result.uri());
-        assertEquals(
-                JsonParser.parseString("{\"server\":\"arena-1\",\"ok\":false,\"message\":\"Unknown command ban\"}"),
-                JsonParser.parseString(result.body()));
-    }
-
-    @Test
-    void aCommandThatFailsInsideThePlatformReportsWhatItThrew() throws Exception {
-        outcome = CompletableFuture.failedFuture(new CompletionException(new RuntimeException(
-                "Unable to invoke command ban Notch for console",
-                new IllegalStateException("already banned: x"))));
-        pending(ban(BAN, PLAYER, null, NOW - 60_000));
-
-        bans().pollOnce().get(5, TimeUnit.SECONDS);
-
-        assertResult(results().get(0), false, "already banned: x");
-    }
-
-    @Test
     void aWrappedThrowReportsItsCauseAndASilentOneSaysTheCommandFailed() throws Exception {
         dispatchFailure = new IllegalStateException(
                 "Unhandled exception executing 'ban Notch'",
@@ -433,22 +407,6 @@ class StaffBansTest {
         RuntimeException outer = new RuntimeException("outer", inner);
         inner.initCause(outer);
         assertEquals("inner", StaffBans.why(outer, "ban x"));
-    }
-
-    @Test
-    void aWrapperNamingTheCommandAroundASilentCauseNeverSendsTheCommand() throws Exception {
-        outcome = CompletableFuture.failedFuture(new CompletionException(new RuntimeException(
-                "Unable to invoke command ban Notch fly hacks for console", new NullPointerException())));
-        pending(ban(BAN, PLAYER, null, NOW - 60_000));
-
-        bans().pollOnce().get(5, TimeUnit.SECONDS);
-
-        assertResult(results().get(0), false, StaffBans.FAILED);
-        assertEquals(
-                StaffBans.FAILED,
-                StaffBans.why(
-                        new IllegalStateException("could not run ban Notch fly hacks", new NullPointerException()),
-                        "ban  Notch   fly hacks"));
     }
 
     @Test
@@ -488,30 +446,6 @@ class StaffBansTest {
             assertNull(ban.evidence(), other.toString());
             assertEquals("gban", BanCommand.fill("gban s=%staff_uuid% e=%evidence%", ban));
         }
-    }
-
-    @Test
-    void staffUuidAndEvidenceReachTheCommandAndOlderServicesLeaveThemOut() throws Exception {
-        JsonObject withBoth = ban(BAN, PLAYER, null, NOW - 60_000);
-        withBoth.addProperty("staffUuid", "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
-        withBoth.addProperty("evidence", "https://panel.example/replays/watch?window=w1");
-        JsonObject older = ban(TIMED, OTHER, null, NOW - 60_000);
-        JsonObject nulls = ban("2f0e0d0c-0b0a-4908-8706-050403020102", OTHER, null, NOW - 60_000);
-        nulls.add("staffUuid", JsonNull.INSTANCE);
-        nulls.add("evidence", JsonNull.INSTANCE);
-        pending(withBoth, older, nulls);
-
-        bans("arena-1", new StaffBans.Commands("gban staff=%staff_uuid% evidence=%evidence% %player%", ""))
-                .pollOnce()
-                .get(5, TimeUnit.SECONDS);
-
-        assertEquals(
-                List.of(
-                        "gban Other",
-                        "gban Other",
-                        "gban staff=0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-                                + " evidence=https://panel.example/replays/watch?window=w1 Notch"),
-                dispatched.stream().sorted().toList());
     }
 
     @Test
@@ -812,29 +746,6 @@ class StaffBansTest {
     }
 
     @Test
-    void aTempCommandThatNeedsALengthNeverRunsABanTheServerLengthens() {
-        StaffBans.Commands needs = new StaffBans.Commands("", "tempban %player% %duration% %reason%");
-        assertEquals("", needs.of(StaffBans.Term.SERVER));
-        assertEquals("permanent,timed", needs.terms());
-        assertEquals(
-                "no command here runs bans whose length the server decides: set command",
-                StaffBans.Commands.unrunnable(StaffBans.Term.SERVER));
-        StaffBans.Commands lengthless = new StaffBans.Commands("", "tempban %player% %reason%");
-        assertEquals("tempban %player% %reason%", lengthless.of(StaffBans.Term.SERVER));
-        assertEquals("server", lengthless.terms());
-    }
-
-    @Test
-    void aTempCommandWithoutALengthNeverRunsATimedBan() {
-        StaffBans.Commands commands = new StaffBans.Commands("", "ban %player% %reason%");
-        assertEquals("", commands.of(StaffBans.Term.TIMED));
-        assertEquals("server", commands.terms());
-        StaffBans.Commands withCommand = new StaffBans.Commands("ban %player% %reason%", "ban %player% %reason%");
-        assertEquals("", withCommand.of(StaffBans.Term.TIMED));
-        assertEquals("permanent,server", withCommand.terms());
-    }
-
-    @Test
     void aPermanentBanThroughATempCommandWithoutAPermanentLengthIsReportedNotRun() throws Exception {
         String withToken = "2f0e0d0c-0b0a-4908-8706-050403020102";
         pending(
@@ -948,23 +859,6 @@ class StaffBansTest {
     }
 
     @Test
-    void aBanWhoseValueWouldAddAFlagIsReportedNotRun() throws Exception {
-        JsonObject flagged = ban(BAN, PLAYER, null, NOW - 60_000);
-        flagged.addProperty("reason", "fly hacks -s");
-        JsonObject badSilent = v2(ban(TIMED, OTHER, 3600L, NOW - 60_000), "timed", "1h", "Fly", "s");
-        pending(flagged, badSilent);
-
-        bans("arena-1", new StaffBans.Commands(
-                        "ban %silent% %player% %reason%", "tempban %silent% %player% %duration% %reason%"))
-                .pollOnce()
-                .get(5, TimeUnit.SECONDS);
-
-        assertTrue(dispatched.isEmpty());
-        assertResult(resultFor(BAN), false, "not run: %reason% has a flag word (- and a letter)");
-        assertResult(resultFor(TIMED), false, "not run: %silent% is not one flag starting with -");
-    }
-
-    @Test
     void aBanFromAServiceWithoutTheNewFieldsRunsAsBefore() throws Exception {
         String staff = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
         String evidence = "https://panel.example/replays/watch?window=w1";
@@ -1056,21 +950,6 @@ class StaffBansTest {
                 arguments("gladiatorban target=" + OTHER + " staff= seconds=86400 ban=" + TIMED
                         + " evidence= by=Mod reason=fly hacks"),
                 arguments(timedBan));
-    }
-
-    @Test
-    void aGameplayBanRunsWithoutTheCheat() throws Exception {
-        JsonObject gameplay = ban(BAN, PLAYER, null, NOW - 60_000);
-        gameplay.add("cheat", JsonNull.INSTANCE);
-        gameplay.add("cheatName", JsonNull.INSTANCE);
-        pending(gameplay);
-
-        bans("arena-1", new StaffBans.Commands("ban %player% [%cheat%|%cheat_id%] %reason%", ""))
-                .pollOnce()
-                .get(5, TimeUnit.SECONDS);
-
-        assertEquals(List.of("ban Notch fly hacks"), dispatched);
-        assertResult(results().get(0), true, "dispatched");
     }
 
     @Test

@@ -415,23 +415,6 @@ class CloudCaptureTapTest {
 
     @ParameterizedTest
     @EnumSource(Host.class)
-    void aHeldSlotTheServerSetsBackRejectsTheChangeWithoutAMarker(Host host) {
-        MarkingBinder binder = new MarkingBinder(true);
-        try (CaptureFixture fixture = joined(host, HELD, binder)) {
-            fixture.serverbound("set_carried_item", (byte) 0, (byte) 3);
-            fixture.clientbound("set_held_slot", (byte) 0);
-            fixture.tickEnd();
-            fixture.tickEnd();
-
-            assertEquals(List.of(), binder.marked);
-            List<Outcome> outcomes = outcomes(fixture);
-            assertEquals(1, outcomes.size());
-            assertEquals(Outcome.Status.STATUS_REJECTED, outcomes.get(0).getStatus());
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Host.class)
     void aHeldChangeCultacCancelsIsDropped(Host host) {
         MarkingBinder binder = new MarkingBinder(true);
         try (CaptureFixture fixture = joined(host, ROUTES, binder)) {

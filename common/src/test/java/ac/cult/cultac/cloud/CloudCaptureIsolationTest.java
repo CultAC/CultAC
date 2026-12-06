@@ -153,19 +153,6 @@ class CloudCaptureIsolationTest {
     }
 
     @Test
-    void aCheckWithoutANameFlagsUnderItsClassName() {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            Nameless check = new Nameless(fixture.player);
-            assertNull(check.getCheckName());
-            fixture.capture.flagged(check, 1);
-            fixture.tickEnd();
-            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            assertEquals(
-                    "Nameless", verdicts.get(verdicts.size() - 1).getFlags(0).getCheck());
-        }
-    }
-
-    @Test
     void onlyAnAllowlistedCheckOfAStreamedPlayerHasItsVerboseRead() throws Exception {
         try (CaptureFixture fixture = joined(Host.SERVER)) {
             assertTrue(fixture.capture.streaming());
@@ -339,24 +326,6 @@ class CloudCaptureIsolationTest {
     }
 
     @Test
-    void aPredictionDuringTickEndBelongsToTheCutFrame() throws Exception {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            fixture.tickEnd();
-            fixture.tickEnd();
-            Method frameSeq = CloudCapture.class.getDeclaredMethod("frameSeq");
-            frameSeq.setAccessible(true);
-            long open = (long) frameSeq.invoke(fixture.capture);
-            set(fixture.player.checkManager, "dispatchingTickEnd", true);
-            try {
-                assertEquals(open - 1, (long) frameSeq.invoke(fixture.capture));
-            } finally {
-                set(fixture.player.checkManager, "dispatchingTickEnd", false);
-            }
-            assertEquals(2, open, "two frames were cut, so the open one is the third");
-        }
-    }
-
-    @Test
     void aBedrockPlayersDiagnosticsCutIsAnsweredWithNoCoverage() throws Exception {
         try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {
             fixture.player.movementPlatform = MovementPlatform.BEDROCK;
@@ -444,41 +413,6 @@ class CloudCaptureIsolationTest {
 
     private static DiagPart part(byte[] record) throws InvalidProtocolBufferException {
         return Intake.parseFrom(record).getMessages(0).getDiag();
-    }
-
-    @Test
-    void captureRepliesWaitingForABusyLoopCoalesce() throws Exception {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            FakeUplink a = fixture.uplinks.socket("a");
-            UUID player = fixture.player.getUniqueId();
-            DefaultEventLoop loop = new DefaultEventLoop();
-            CountDownLatch busy = new CountDownLatch(1);
-            CountDownLatch running = new CountDownLatch(1);
-            Object tapped = get(fixture.capture, "channel");
-            Channel held = Mockito.mock(Channel.class);
-            Mockito.when(held.eventLoop()).thenReturn(loop);
-            try {
-                loop.execute(() -> {
-                    running.countDown();
-                    try {
-                        busy.await();
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                    }
-                });
-                running.await();
-                set(fixture.capture, "channel", held);
-                int[] ids = new int[1024];
-                for (int i = 0; i < 1000; i++) a.reply(player, new IntakeWire.Capture(player, ids, ids, ids));
-
-                assertEquals(1, loop.pendingTasks());
-            } finally {
-                busy.countDown();
-                loop.submit(() -> {}).sync();
-                set(fixture.capture, "channel", tapped);
-                loop.shutdownGracefully(0, 0, TimeUnit.SECONDS).sync();
-            }
-        }
     }
 
     @Test

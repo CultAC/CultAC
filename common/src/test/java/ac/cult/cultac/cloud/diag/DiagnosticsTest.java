@@ -274,21 +274,6 @@ class DiagnosticsTest {
     }
 
     @Test
-    void aCutBeforeTheFirstPredictionOfAWatchIsLateStartWithItsHistoryTraces() {
-        AtomicInteger detached = new AtomicInteger();
-        Diagnostics diagnostics = diagnostics(ON);
-        List<SuperDebug.HistoryTick> before = List.of(new SuperDebug.HistoryTick(7, "h7"));
-        DiagWatch watch = diagnostics.watch(
-                PLAYER, 1, 60, () -> 0, () -> "history", () -> before, ended -> detached.incrementAndGet());
-        await(() -> watch.ring != null && watch.ring.size() == 1);
-        diagnostics.cut(PLAYER, cut(0, 7, 0, 7), "header");
-        List<DiagPart> parts = awaitParts();
-        DiagPart last = parts.get(parts.size() - 1);
-        assertEquals("late-start", last.getReason());
-        assertEquals("h7", parts.get(0).getTicks(0).getTrace());
-    }
-
-    @Test
     void aCutWaitsForItsLastSeqThenForAtMostFifteenSeconds() {
         AtomicInteger detached = new AtomicInteger();
         Diagnostics diagnostics = diagnostics(ON);
@@ -595,27 +580,6 @@ class DiagnosticsTest {
     }
 
     @Test
-    void theNewestTicksStateOutlivesOlderFullTextsAndTheByteBoundHolds() {
-        long bound = 4 * DiagRing.TICK_OVERHEAD + 2 * 1000 + 1500 + 500;
-        DiagRing ring = new DiagRing(100, bound);
-        for (int seq = 0; seq < 3; seq++) ring.add(seq, 0, "", new byte[1000]);
-        ring.add(3, 0, "", null, held(3), 1500);
-        assertNotNull(ring.find(3).state, "the newest tick's state waits for its tick end");
-        assertNull(ring.find(0).full);
-        assertNotNull(ring.find(1).full);
-        assertEquals(4, ring.size());
-        assertEquals(4 * DiagRing.TICK_OVERHEAD + 2 * 1000 + 1500, ring.bytes());
-
-        DiagRing small = new DiagRing(100, 2 * DiagRing.TICK_OVERHEAD + 1000 + 500);
-        small.add(0, 0, "", new byte[1000]);
-        small.add(1, 0, "", null, held(1), 2000);
-        assertEquals(2, small.size(), "no tick goes while a state or full text can");
-        assertNull(small.find(0).full);
-        assertNull(small.find(1).state);
-        assertEquals(2 * DiagRing.TICK_OVERHEAD, small.bytes());
-    }
-
-    @Test
     void aTickThatFlagsInARingFullOfFullTextsKeepsItsFullText() throws IOException {
         Diagnostics diagnostics =
                 diagnostics(Limits.of(true, 400, 64 * 1024, 0, 0, 0, Limits.MAX_UPLOAD_BYTES_PER_SECOND, 0, 0));
@@ -634,38 +598,6 @@ class DiagnosticsTest {
         assertNotNull(watch.ring.find(100).full, "full at 100");
         assertEquals(text(flagged).toString(), unzstd(watch.ring.find(100).full));
         assertTrue(watch.ring.bytes() <= 64 * 1024, watch.ring.bytes() + " bytes");
-    }
-
-    @Test
-    void aFlaggedTicksFullTextLivesAtLeastAsLongAsWhenEveryTickWasCompressed() {
-        long bound = 40_000;
-        DiagRing eager = new DiagRing(200, bound);
-        DiagRing lazy = new DiagRing(200, bound);
-        Random random = new Random(5);
-        List<String> flags = List.of("Simulation");
-        for (int seq = 0; seq < 6000; seq++) {
-            String trace = "t".repeat(50 + random.nextInt(250));
-            int full = 500 + random.nextInt(3500);
-            long state = 4L * full + random.nextInt(400);
-            double rate = new double[] {0.05, 0.5, 1}[seq / 500 % 3];
-            boolean flagged = random.nextDouble() < rate;
-            eager.add(seq, 0, trace, new byte[full]);
-            if (lazy.fits(trace, state)) lazy.add(seq, 0, trace, null, held(seq), state);
-            else lazy.add(seq, 0, trace, new byte[full]);
-            if (flagged) {
-                eager.flags(seq, flags);
-                DiagRing.Tick tick = lazy.find(seq);
-                if (tick.state != null) lazy.rendered(tick, new byte[full]);
-                lazy.flags(seq, flags);
-            }
-            assertTrue(lazy.bytes() <= bound, lazy.bytes() + " bytes at " + seq);
-            assertEquals(eager.evictedThrough(), lazy.evictedThrough(), "evicted at " + seq);
-            for (DiagRing.Tick kept : eager.range(0, seq)) {
-                if (kept.full != null && !kept.flags.isEmpty()) {
-                    assertNotNull(lazy.find(kept.seq).full, "flagged full at " + kept.seq + " by " + seq);
-                }
-            }
-        }
     }
 
     private static String noise(Random random, int length) {

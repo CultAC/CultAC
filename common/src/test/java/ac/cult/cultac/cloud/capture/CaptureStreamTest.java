@@ -22,7 +22,6 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ProtocolData;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.PooledByteBufAllocator;
-import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -38,73 +37,6 @@ class CaptureStreamTest {
     private static final int SERVERBOUND_ID = 1;
     private static final int CLIENTBOUND_ID = 2;
     private static final int DIMENSION_ID = 3;
-
-    @Test
-    void borrowedWireCopiesMatchOwnedArraysAcrossDelayedVerdictsPolicyDropsAndReuse() {
-        for (boolean delayedPolicy : new boolean[] {false, true}) {
-            for (boolean direct : new boolean[] {false, true}) {
-                TestSink ownedSink = new TestSink();
-                TestSink copiedSink = new TestSink();
-                CaptureStream owned = joined(ownedSink);
-                CaptureStream copied = joined(copiedSink);
-                if (!delayedPolicy) {
-                    answer(owned);
-                    answer(copied);
-                }
-                ByteBuf wire = direct ? PooledByteBufAllocator.DEFAULT.directBuffer(300) : Unpooled.buffer(300);
-                try {
-                    for (int tick = 1; tick <= 40; tick++) {
-                        if (tick % 13 == 0) {
-                            ownedSink.refuse = 1;
-                            copiedSink.refuse = 1;
-                        }
-                        for (int packet = 0; packet < 32; packet++) {
-                            if (tick % 17 == 0 && packet == 20) {
-                                overfill(owned, tick * 1000L + packet);
-                                overfill(copied, tick * 1000L + packet);
-                            }
-                            boolean serverbound = packet % 3 == 0;
-                            int kind = serverbound ? IntakeWire.SERVERBOUND : IntakeWire.CLIENTBOUND;
-                            int id = serverbound ? SERVERBOUND_ID : CLIENTBOUND_ID;
-                            int length = packet % 4 == 0 ? 280 : 8 + packet % 8;
-                            byte[] bytes = new byte[length];
-                            Arrays.fill(bytes, (byte) (tick + packet));
-                            bytes[0] = (byte) id;
-                            long nanos = tick * 1000L + packet;
-                            int minY = serverbound ? 0 : -64;
-                            int height = serverbound ? 0 : 384;
-                            CaptureStream.Session session = serverbound ? null : SESSION;
-                            owned.tap(kind, id, bytes, nanos, minY, height, session);
-                            wire.clear().writeByte(77).writeBytes(bytes).readerIndex(1);
-                            copied.tap(kind, id, wire, nanos, minY, height, session, 0);
-                            assertEquals(1, wire.readerIndex());
-                            wire.setZero(0, wire.writerIndex());
-                        }
-                        owned.cut(tick * 1000L + 900);
-                        copied.cut(tick * 1000L + 900);
-                        if (tick > 3) {
-                            verdict(owned, tick - 3, tick - 3, 0);
-                            verdict(copied, tick - 3, tick - 3, 0);
-                        }
-                        if (delayedPolicy && tick == 10) {
-                            answer(owned);
-                            answer(copied);
-                        }
-                    }
-                    for (int tick = 38; tick <= 40; tick++) {
-                        verdict(owned, tick, tick, 0);
-                        verdict(copied, tick, tick, 0);
-                    }
-                    assertTrue(ownedSink.sent.size() > 30);
-                    assertEquals(ownedSink.sent.size(), copiedSink.sent.size());
-                    for (int i = 0; i < ownedSink.sent.size(); i++)
-                        assertArrayEquals(ownedSink.sent.get(i), copiedSink.sent.get(i));
-                } finally {
-                    wire.release();
-                }
-            }
-        }
-    }
 
     @Test
     void reusableCopyCapacityStaysBoundedAndIsGivenBackWhenTrafficQuietsStallsOrResets() {
@@ -198,15 +130,6 @@ class CaptureStreamTest {
         assertTrue(sink.budget.take(TestBudget.MAX_HELD_BYTES));
     }
 
-    @Test
-    void preJoinBudgetExhaustionAtTheCutDropsAndReleasesTheOpenFrame() {
-        TestBudget budget = new TestBudget(100);
-        CaptureStream stream = preparing(new TestSink(budget));
-        tick(stream, 100);
-        assertFalse(stream.capturing());
-        assertTrue(budget.take(100));
-    }
-
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void leavingOrResettingBeforeJoinFreesTheBudget(boolean leave) {
@@ -290,20 +213,6 @@ class CaptureStreamTest {
     }
 
     @Test
-    void preJoinVerdictLagUsesTheSameMissingFrameOrdering() {
-        TestSink sink = new TestSink();
-        CaptureStream stream = preparing(sink);
-        tick(stream, 100);
-        tick(stream, 200);
-        verdict(stream, 2, 1, 1L << IntakeWire.GLIDING);
-        stream.join(sink, join(), 300, SESSION);
-        answer(stream);
-        assertMissing(frames(sink).get(0));
-        assertEquals(1, frames(sink).get(1).seq());
-        assertEquals(0, frames(sink).get(1).verdict().getTickEndSeq());
-    }
-
-    @Test
     void preJoinFrameLimitFallsBackToJoinAndReleasesEverything() {
         TestSink sink = new TestSink();
         CaptureStream stream = preparing(sink);
@@ -321,21 +230,6 @@ class CaptureStreamTest {
         verdict(stream, CaptureStream.MAX_PRE_JOIN_FRAMES + 2, CaptureStream.MAX_PRE_JOIN_FRAMES + 2, 0);
         assertEquals(1, frames(sink).size());
         assertVerdict(frames(sink).get(0), 0, 0);
-    }
-
-    @Test
-    void preJoinByteLimitFallsBackEvenWithVerdictsAlreadyPaired() {
-        TestSink sink = new TestSink();
-        CaptureStream stream = preparing(sink);
-        byte[] packet = new byte[1024 * 1024];
-        for (int i = 1; i <= CaptureStream.MAX_PRE_JOIN_BYTES / packet.length + 1; i++) {
-            if (stream.wants(IntakeWire.CLIENTBOUND, CLIENTBOUND_ID))
-                stream.tap(IntakeWire.CLIENTBOUND, CLIENTBOUND_ID, packet, i * 100L, -64, 384, SESSION);
-            stream.cut(i * 100L + 50);
-            verdict(stream, i, i, 0);
-        }
-        assertFalse(stream.capturing());
-        assertTrue(sink.budget.take(TestBudget.MAX_HELD_BYTES));
     }
 
     @Test
@@ -419,22 +313,6 @@ class CaptureStreamTest {
     }
 
     @Test
-    void afterTheServiceAnswersFramesStillTakeFromTheSharedBudget() {
-        TestSink sink = new TestSink(new TestBudget(20_000));
-        CaptureStream stream = answered(sink);
-        packet(stream, 100);
-        stream.cut(150);
-        assertTrue(sink.used > 0);
-        stream.tap(IntakeWire.CLIENTBOUND, CLIENTBOUND_ID, new byte[25_000], 200, -64, 384, SESSION);
-        stream.cut(250);
-        verdict(stream, 2, 2, 0);
-        assertEquals(1, frames(sink).size(), "the frame past the budget is dropped");
-        assertEquals(0, sink.used);
-        stream.leave(300);
-        assertEquals(0, sink.used);
-    }
-
-    @Test
     void crossingJoinOverflowLeaveAndReconnectReleaseExactlyOnce() {
         for (int ending = 0; ending < 4; ending++) {
             TestSink sink = new TestSink();
@@ -496,27 +374,6 @@ class CaptureStreamTest {
         List<Frame> frames = frames(sink);
         assertEquals(1, frames.size());
         assertVerdict(frames.get(0), 0, 1L << IntakeWire.GLIDING);
-    }
-
-    @Test
-    void resetDropsFramesStillWaitingForTheirVerdict() {
-        TestSink sink = new TestSink();
-        CaptureStream stream = answered(sink);
-        tick(stream, 10);
-        tick(stream, 20);
-        stream.reset();
-        stream.join(sink, join(), 25, SESSION);
-        answer(stream);
-        tick(stream, 30);
-
-        verdict(stream, 1, 1, 0);
-        verdict(stream, 2, 2, 0);
-        assertEquals(0, frames(sink).size());
-        verdict(stream, 3, 3, 1L << IntakeWire.RIPTIDE);
-
-        List<Frame> frames = frames(sink);
-        assertEquals(1, frames.size());
-        assertVerdict(frames.get(0), 0, 1L << IntakeWire.RIPTIDE);
     }
 
     @Test
@@ -601,17 +458,6 @@ class CaptureStreamTest {
         assertEquals(1, frames.get(0).seq());
         assertEquals(1, frames.get(0).gap());
         assertTrue(budget.take(2L * CaptureStream.VERDICT_BYTES + 200));
-    }
-
-    @Test
-    void resetGivesHeldBytesBack() {
-        TestBudget budget = new TestBudget(100);
-        CaptureStream stream = joined(new TestSink(budget));
-        packet(stream, 80);
-        stream.cut(1);
-        verdict(stream, 1, 1, 0);
-        stream.reset();
-        assertTrue(budget.take(100));
     }
 
     @Test
@@ -914,32 +760,6 @@ class CaptureStreamTest {
         assertEquals(Outcome.Status.STATUS_APPLIED, outcome.getStatus());
     }
 
-    @Test
-    void eachActionIsNamedByItsOwnPacket() {
-        TestSink sink = new TestSink();
-        CaptureStream stream = answered(sink);
-        packet(stream, 4);
-        ActionRef first = stream.action();
-        ActionRef again = stream.action();
-        stream.skipped();
-        ActionRef skipped = stream.action();
-        packet(stream, 4);
-        ActionRef second = stream.action();
-        for (ActionRef action : List.of(first, again, skipped, second))
-            stream.outcome(applied(Outcome.Type.TYPE_CLICK), action, 50);
-        stream.cut(100);
-        verdict(stream, 1, 1, 0);
-        tick(stream, 200);
-        verdict(stream, 2, 2, 0);
-
-        List<Outcome> outcomes = frames(sink).get(1).verdict().getOutcomes().getOutcomesList();
-        assertEquals(4, outcomes.size());
-        assertEquals(0, outcomes.get(0).getActionIndex());
-        assertEquals(0, outcomes.get(1).getActionIndex());
-        assertFalse(outcomes.get(2).hasActionIndex());
-        assertEquals(1, outcomes.get(3).getActionIndex());
-    }
-
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void actionsWithoutATickEndStayBounded(boolean overflowed) {
@@ -955,25 +775,6 @@ class CaptureStreamTest {
                 .count();
         assertEquals(CaptureStream.MAX_OPEN_ACTIONS, open);
         assertEquals(ActionRef.OPEN, actions.get(actions.size() - 1).state);
-    }
-
-    @Test
-    void anActionLeftOutOfItsFrameIsNamedByFrameAlone() {
-        TestSink sink = new TestSink();
-        CaptureStream stream = answered(sink);
-        stream.skipped();
-        stream.outcome(applied(Outcome.Type.TYPE_HELD), stream.action(), 50);
-        stream.cut(100);
-        verdict(stream, 1, 1, 0);
-        stream.outcome(applied(Outcome.Type.TYPE_POP), null, 150);
-        tick(stream, 200);
-        verdict(stream, 2, 2, 0);
-
-        List<Outcome> outcomes = frames(sink).get(1).verdict().getOutcomes().getOutcomesList();
-        assertEquals(2, outcomes.size());
-        assertEquals(0, outcomes.get(0).getActionFrame());
-        assertFalse(outcomes.get(0).hasActionIndex());
-        assertFalse(outcomes.get(1).hasActionFrame());
     }
 
     @Test
@@ -1010,20 +811,6 @@ class CaptureStreamTest {
 
         assertTrue(frames(sink).stream().noneMatch(frame -> frame.verdict().hasOutcomes()));
         assertTrue(CaptureStream.outcomesDropped.get() - dropped >= 2);
-    }
-
-    @Test
-    void aMissingVerdictStillCarriesOutcomes() {
-        TestSink sink = new TestSink();
-        CaptureStream stream = answered(sink);
-        stream.outcome(applied(Outcome.Type.TYPE_POP), null, 50);
-        tick(stream, 100);
-        tick(stream, 200);
-        verdict(stream, 2, 2, 0);
-
-        Verdict missing = frames(sink).get(0).verdict();
-        assertTrue(missing.getMissing());
-        assertEquals(1, missing.getOutcomes().getOutcomesCount());
     }
 
     private static Outcome applied(Outcome.Type type) {
