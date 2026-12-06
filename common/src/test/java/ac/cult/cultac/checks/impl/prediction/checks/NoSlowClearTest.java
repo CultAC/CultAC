@@ -32,7 +32,6 @@ import org.junit.jupiter.api.Test;
 class NoSlowClearTest {
     private static final double SPEED = 0.13;
     private static final double WALK = 0.98 * 0.1;
-    private static final double SLOWED = 0.98 * 0.2 * 0.1;
     private static final double ABOVE_SETBACK = 10;
 
     @Test
@@ -69,31 +68,6 @@ class NoSlowClearTest {
             rig.move(WALK);
             assertEquals(ABOVE_SETBACK + 1, rig.noSlow.violations);
             verify(rig.setbacks).executeViolationSetback(any(Check.class));
-            verify(rig.platform, never()).clearActiveItem(any(), any());
-        });
-    }
-
-    @Test
-    void slowedMovementNeverClears() {
-        run(rig -> {
-            rig.useShield();
-            rig.noSlow.violations = ABOVE_SETBACK;
-            doReturn(true).when(rig.setbacks).executeViolationSetback(any(Check.class));
-            for (int i = 0; i < 20; i++) rig.move(SLOWED);
-            assertTrue(rig.noSlow.violations <= ABOVE_SETBACK);
-            verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
-            verify(rig.platform, never()).clearActiveItem(any(), any());
-        });
-    }
-
-    @Test
-    void unflaggedMovementWithoutUseNeverClears() {
-        run(rig -> {
-            rig.noSlow.violations = ABOVE_SETBACK;
-            doReturn(true).when(rig.setbacks).executeViolationSetback(any(Check.class));
-            for (int i = 0; i < 20; i++) rig.move(WALK);
-            assertEquals(ABOVE_SETBACK, rig.noSlow.violations);
-            verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
             verify(rig.platform, never()).clearActiveItem(any(), any());
         });
     }

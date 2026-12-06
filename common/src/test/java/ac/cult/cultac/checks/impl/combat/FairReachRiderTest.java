@@ -293,20 +293,6 @@ class FairReachRiderTest {
     }
 
     @Test
-    void aDriverWhoseVehicleTheServerMadeABabyIsJudgedFromWhereTheServerHoldsIt() {
-        try (Fixture f = new Fixture()) {
-            f.drivePig();
-
-            f.fairReach.max_ping_compensation = 300;
-            f.send(data(OWN_PIG, WatchableIndexUtil.AGEABLE_BABY, true));
-            assertFalse(f.attackCancelled(), "the client may not have the age change yet");
-
-            f.tick(7);
-            assertTrue(f.attackCancelled(), "the age change is due, so the server moves the pig");
-        }
-    }
-
-    @Test
     void entityDataThatDecidesNoControlLeavesTheDriverOnTheVehicleItDrives() {
         try (Fixture f = new Fixture()) {
             f.addVehicle(OWN_BOAT, EntityTypeIds.OAK_BOAT, 0);

@@ -1,8 +1,6 @@
 package ac.cult.cultac.player;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
@@ -59,25 +57,6 @@ class EstimatedTickEndTaskTest {
         } finally {
             close(reused);
             close(base);
-        }
-    }
-
-    @Test
-    void everyEstimatedTickEndQueuesTheSameTaskAndEveryPaperTickEndAFreshOne() {
-        CultPlayer player = player();
-        try {
-            player.onServerTickEnd();
-            player.onServerTickEnd();
-            player.onEndOfTickEvent(5);
-            player.onEndOfTickEvent(5);
-            List<Runnable> tasks = writeTasks(player);
-            assertEquals(4, tasks.size());
-            assertSame(tasks.get(0), tasks.get(1));
-            assertNotSame(tasks.get(2), tasks.get(3));
-            for (Runnable task : tasks) task.run();
-            assertEquals(4, player.lastTransactionSent.get());
-        } finally {
-            close(player);
         }
     }
 

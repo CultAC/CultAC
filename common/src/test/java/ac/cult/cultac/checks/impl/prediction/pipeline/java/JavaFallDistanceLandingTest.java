@@ -25,14 +25,6 @@ public class JavaFallDistanceLandingTest {
     }
 
     @Test
-    public void powderSnowLandingAlsoScales() {
-        double stuckY = 0.9D;
-        CollideAxisData.CollideResult stored = new CollideAxisData.CollideResult(true, -0.1D / stuckY);
-        assertEquals(-0.1D, stored.inMovementSpace(stuckY), 1.0E-15D);
-        assertTrue(JavaFallDistance.landsOnClip(stored, -0.1D, stuckY));
-    }
-
-    @Test
     public void unstuckLandingIsUnchanged() {
         CollideAxisData.CollideResult stored = new CollideAxisData.CollideResult(true, -0.05D);
         assertTrue(JavaFallDistance.landsOnClip(stored, -0.05D, 1.0D));

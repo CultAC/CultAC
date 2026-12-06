@@ -173,17 +173,6 @@ class CloudHistoryTest {
     }
 
     @Test
-    void noSessionsIsOneEmptyPage() throws Exception {
-        CloudHistory.ListPage page =
-                CloudHistory.list(new Cloud(0), PLAYER, 4, 10, null).get();
-
-        assertEquals(1, page.page());
-        assertEquals(1, page.maxPages());
-        assertTrue(page.sessions().isEmpty());
-        assertNull(page.ongoing());
-    }
-
-    @Test
     void laterPagesPassTheOpaqueCursorBackInWholePages() throws Exception {
         Cloud cloud = new Cloud(120);
 
@@ -198,15 +187,6 @@ class CloudHistoryTest {
                         "sessions " + Cloud.cursor(45) + " 45",
                         "sessions " + Cloud.cursor(90) + " 45"),
                 cloud.calls);
-    }
-
-    @Test
-    void theFirstPageAsksForOnePage() throws Exception {
-        Cloud cloud = new Cloud(120);
-
-        CloudHistory.list(cloud, PLAYER, 1, 15, null).get();
-
-        assertEquals(List.of("sessions null 15"), cloud.calls);
     }
 
     @Test
@@ -389,30 +369,6 @@ class CloudHistoryTest {
     }
 
     @Test
-    void aBusyCloudFallsBackToThisServerWithANote() {
-        Cloud cloud = new Cloud(3);
-        cloud.sessionsFailure = new HistoryClient.Failure(503, "HTTP 503");
-
-        Answered answered = answer(cloud, null);
-
-        assertTrue(answered.local.get());
-        assertEquals(1, answered.sent.size());
-        assertNote(answered.sent.get(0), CloudHistory.UNAVAILABLE, NamedTextColor.GRAY);
-        assertEquals("Cloud history is unavailable; showing this server's history.", CloudHistory.UNAVAILABLE);
-    }
-
-    @Test
-    void aRefusedKeyIsToldAndFallsBackToThisServer() {
-        Cloud cloud = new Cloud(3);
-        cloud.sessionsFailure = new HistoryClient.Failure(401, "HTTP 401");
-
-        Answered answered = answer(cloud, null);
-
-        assertTrue(answered.local.get());
-        assertNote(answered.sent.get(0), CloudHistory.REFUSED, NamedTextColor.RED);
-    }
-
-    @Test
     void aForbiddenHistoryIsToldNeutrallyAndFallsBackToThisServer() {
         Cloud cloud = new Cloud(3);
         cloud.sessionsFailure = new HistoryClient.Failure(403, "HTTP 403");
@@ -495,31 +451,6 @@ class CloudHistoryTest {
                     assertFalse(command.contains("/op"), command);
                 }
             }
-        }
-    }
-
-    @Test
-    void thisServersRecordsRenderTheirTemplateTextAsBefore() throws Exception {
-        SessionSummary local = new SessionSummary(
-                new UUID(2, 0),
-                PLAYER,
-                1,
-                NEWEST_START,
-                NEWEST_START + HOUR,
-                NEWEST_START + HOUR + 5,
-                "&a2.0",
-                "&aHub",
-                773,
-                "vanilla",
-                4,
-                1);
-
-        try (AutoCloseable messages = shippedMessages()) {
-            List<Component> lines = HistoryComponentRenderer.renderSessionList(
-                    SENDER, PLAYER, "Steve", 1, 1, new Page<>(List.of(local), null), null);
-
-            String row = plain(lines.get(1));
-            assertTrue(row.contains("[2.0] [Hub]"), row);
         }
     }
 

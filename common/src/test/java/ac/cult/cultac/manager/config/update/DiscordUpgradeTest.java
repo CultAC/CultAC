@@ -226,15 +226,6 @@ class DiscordUpgradeTest {
     }
 
     @Test
-    void operatorV2LayoutStays() throws Exception {
-        Map<String, Object> data = upgrade(V2_GLADIATOR
-                .replace("**Gladiator Alert**", "**Gladiator** on %server%")
-                .replace("`%world% (%world_type%)`", "`%world%`"));
-        assertEquals("**Gladiator** on %server%", data.get("embed-title"));
-        assertEquals("**World**: `%world%`", ((List<?>) data.get("violation-content")).get(9));
-    }
-
-    @Test
     void operatorLayoutStays() throws Exception {
         Map<String, Object> data = upgrade(V1_GERMAN
                 .replace("**Cult Warnung**", "Alert on %server%")

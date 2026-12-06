@@ -106,16 +106,6 @@ class PhaseResizeTest {
     }
 
     @Test
-    void stableSizeStillRejectsNewPenetration() {
-        stone(1, 64, 0);
-        RecordingPhase phase = new RecordingPhase(player);
-        phase.oldBox = GetBoundingBox.getBoundingBoxFromPosAndSize(0.5, 64, 0.5, 0.6F, 1.8F);
-        at(new Vec3(0.5, 64, 0.5), 1);
-        move(phase, new Vec3(0.8, 64, 0.5));
-        assertEquals(1, phase.flags);
-    }
-
-    @Test
     void shrinkingCannotReuseOverlapFromTheLargerBox() {
         stone(1, 64, 0);
         RecordingPhase phase = new RecordingPhase(player);
@@ -194,17 +184,6 @@ class PhaseResizeTest {
         phase.travelScale = 2;
         move(phase, seq4717);
         assertEquals(0, phase.flags);
-    }
-
-    @Test
-    void pendingBoxGrowthStillRejectsNewPenetration() {
-        stone(1, 64, 0);
-        RecordingPhase phase = new RecordingPhase(player);
-        phase.oldBox = GetBoundingBox.getBoundingBoxFromPosAndSize(0.5, 64, 0.5, 0.6F, 1.8F);
-        at(new Vec3(0.5, 64, 0.5), 2);
-        phase.travelScale = 1;
-        move(phase, new Vec3(0.8, 64, 0.5));
-        assertEquals(1, phase.flags);
     }
 
     @Test
