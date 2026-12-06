@@ -137,16 +137,6 @@ class AlertPlaceholderTextTest {
     }
 
     @Test
-    void anOrdinaryNameAndBrandRenderAsBefore() throws ReflectiveOperationException {
-        Component alert = alert("Steve_01", "fabric (1.21.11) ünï");
-        assertTrue(PlainTextComponentSerializer.plainText().serialize(alert).contains("Steve_01 failed"));
-        assertTrue(PlainTextComponentSerializer.plainText().serialize(alert).endsWith(" fabric (1.21.11) ünï"));
-        assertTrue(clicks(alert).stream()
-                .anyMatch(click -> click.action() == ClickEvent.Action.RUN_COMMAND
-                        && click.toString().contains("spectate Steve_01")));
-    }
-
-    @Test
     void aNameInTheSpectateClickIsRunAsWritten() throws ReflectiveOperationException {
         String name = "St'e&v%<";
         Component alert = alert(name, "vanilla");

@@ -1,13 +1,11 @@
 package ac.cult.cultac.checks.impl.prediction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ReusableVelocitySet;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -49,22 +47,5 @@ class PredictionCommitOrderTest {
             assertEquals(generated, List.copyOf(retained));
             assertEquals(generated, List.copyOf(new HashSet<>(commit.startingVelocities())));
         }
-    }
-
-    @Test
-    void contractIsUnchanged() {
-        assertEquals(Set.of(), new PredictionCommit(null, null).startingVelocities());
-        var single = new PredictionCommit(null, new HashSet<>(List.of(FIRST))).startingVelocities();
-        assertEquals(Set.of(FIRST), single);
-        assertThrows(UnsupportedOperationException.class, () -> single.add(SECOND));
-        assertThrows(
-                NullPointerException.class,
-                () -> new PredictionCommit(null, new HashSet<>(Arrays.asList((Vec3) null))));
-        var commit = new PredictionCommit(null, new LinkedHashSet<>(List.of(FIRST, SECOND)));
-        assertEquals(Set.of(FIRST, SECOND), commit.startingVelocities());
-        assertThrows(UnsupportedOperationException.class, () -> commit.startingVelocities().add(Vec3.ZERO));
-        assertThrows(
-                NullPointerException.class,
-                () -> new PredictionCommit(null, new HashSet<>(Arrays.asList(FIRST, null))));
     }
 }

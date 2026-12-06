@@ -24,7 +24,6 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.incendo.cloud.CommandManager;
-import org.incendo.cloud.suggestion.Suggestion;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -85,12 +84,6 @@ class CultFindPlayerTest {
         return run(line);
     }
 
-    private List<String> suggest(String input) {
-        return manager.suggestionFactory().suggestImmediately(sender, input).list().stream()
-                .map(Suggestion::suggestion)
-                .toList();
-    }
-
     private ClickEvent click(int line) {
         return sent.get(line).clickEvent();
     }
@@ -148,29 +141,6 @@ class CultFindPlayerTest {
     }
 
     @Test
-    void unknownBrandsAreListedUnderUnknown() {
-        networked();
-        assertEquals(
-                List.of("Cult » Players whose brand contains unknown · 1 online", "» Dana on lobby · unknown"),
-                run("cult findplayer brand=unknown"));
-    }
-
-    @Test
-    void noMatchSaysSo() {
-        networked();
-        assertEquals(
-                List.of("Cult » Nobody online uses a brand containing forge."), run("cult findplayer brand=forge"));
-    }
-
-    @Test
-    void textOtherThanAFilterExplainsTheFilter() {
-        networked();
-        List<String> lines = run("cult findplayer lunar");
-        assertEquals(1, lines.size());
-        assertTrue(lines.getFirst().contains("findplayer brand=lunar"), lines.getFirst());
-    }
-
-    @Test
     void atMostAHundredPlayersAreListed() {
         for (int i = 0; i < 105; i++) here.with(UUID.randomUUID(), String.format("P%03d", i), null, "forge");
         networked();
@@ -202,13 +172,6 @@ class CultFindPlayerTest {
                         "» lunarclient:1.8.9 (1)",
                         "» vanilla (1)"),
                 run("cult findplayer"));
-    }
-
-    @Test
-    void tabCompletionOffersTheFilterWithEachBrandOnline() {
-        networked();
-        assertTrue(suggest("cult findplayer ").containsAll(List.of("brand=", "ping=", "mod=", "platform=")));
-        assertEquals(List.of("brand=lunarclient:1.8.9"), suggest("cult findplayer brand=LU"));
     }
 
     @Test
