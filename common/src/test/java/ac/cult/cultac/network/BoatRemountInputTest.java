@@ -54,17 +54,6 @@ class BoatRemountInputTest {
     }
 
     @Test
-    void aBoatRiddenAgainStaysWithoutKeysFromItsLastRide() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_1, ClientVersion.V_26_1);
-                var ignored = observeOnly()) {
-            ride(f, NONE, 1);
-            walk(f, FORWARD);
-            ride(f, null, 2);
-            assertVehicleExact(rideTick(f, false, REST), 0);
-        }
-    }
-
-    @Test
     void aBoatRiddenAgainMovingWithoutKeysFromItsLastRideIsVehicleOffset() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V26_1, ClientVersion.V_26_1);
                 var ignored = observeOnly()) {

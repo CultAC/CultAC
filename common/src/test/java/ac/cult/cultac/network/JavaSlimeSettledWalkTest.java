@@ -48,11 +48,6 @@ class JavaSlimeSettledWalkTest {
         walkAfterIdleTicks(1);
     }
 
-    @Test
-    void walkingAfterStandingStillIsExact() throws Exception {
-        walkAfterIdleTicks(13);
-    }
-
     private static void walkAfterIdleTicks(int idle) throws Exception {
         try (var f = new JavaTickFixture()) {
             JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_26_1);

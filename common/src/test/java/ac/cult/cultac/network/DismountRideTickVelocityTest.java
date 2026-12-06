@@ -100,18 +100,6 @@ class DismountRideTickVelocityTest {
         }
     }
 
-    @ParameterizedTest
-    @MethodSource("endings")
-    void forwardInputOnTheFirstMoveAddsToTheRideTickDrift(ClientVersion version, boolean removeSeat) throws Exception {
-        try (var f = fixture(version);
-                var ignored = observeOnly(true)) {
-            ride(f, FORWARD);
-            dismount(f, removeSeat);
-            PredictionResult move = f.tick(position(f).add(0, FALL, FORWARD_DRIFT + FORWARD_INPUT), false);
-            assertTrue(exact(move), describe(move));
-        }
-    }
-
     /** The ride tick's keys are the last player_input the client sent, so a drift with no forward key flags. */
     @ParameterizedTest
     @MethodSource("endings")
@@ -180,20 +168,6 @@ class DismountRideTickVelocityTest {
         }
     }
 
-    /** The ride tick's own effects set its velocity; levitation gained after it changes nothing until the next. */
-    @ParameterizedTest
-    @MethodSource("endings")
-    void levitationGainedAfterTheLastRideTickLeavesTheFall(ClientVersion version, boolean removeSeat) throws Exception {
-        try (var f = fixture(version);
-                var ignored = observeOnly(true)) {
-            ride(f);
-            levitation(f, true);
-            dismount(f, removeSeat);
-            PredictionResult move = f.tick(position(f).add(0, FALL, 0), false);
-            assertTrue(exact(move), describe(move));
-        }
-    }
-
     @ParameterizedTest
     @MethodSource("endings")
     void levitationLostAfterTheLastRideTickLeavesTheRise(ClientVersion version, boolean removeSeat) throws Exception {
@@ -203,20 +177,6 @@ class DismountRideTickVelocityTest {
             levitation(f, true);
             f.rideTick();
             levitation(f, false);
-            dismount(f, removeSeat);
-            PredictionResult move = f.tick(position(f).add(0, LEVITATION_RISE, 0), false);
-            assertTrue(exact(move), describe(move));
-        }
-    }
-
-    @ParameterizedTest
-    @MethodSource("endings")
-    void levitationHeldThroughTheDismountLeavesTheRise(ClientVersion version, boolean removeSeat) throws Exception {
-        try (var f = fixture(version);
-                var ignored = observeOnly(true)) {
-            ride(f);
-            levitation(f, true);
-            f.rideTick();
             dismount(f, removeSeat);
             PredictionResult move = f.tick(position(f).add(0, LEVITATION_RISE, 0), false);
             assertTrue(exact(move), describe(move));

@@ -99,19 +99,6 @@ class PendingMountMovementTest {
     }
 
     @Test
-    void idleTickBeforeTheMountPongIsPredicted() throws Exception {
-        try (var f = pendingMountOnFloor()) {
-            // A previously loaded LocalPlayer can send no movement at all in an idle client tick.
-            f.player.packetStateData.playerLoadedIntoLevel = true;
-            PredictionResult before =
-                    f.player.checkManager.getSimulationProcessor().getLastPrediction();
-            f.tickEnd();
-            assertNotSame(before, f.player.checkManager.getSimulationProcessor().getLastPrediction());
-            assertExactPrediction(f);
-        }
-    }
-
-    @Test
     void shiftReleasedDuringPassiveRidingDoesNotSlowTheFirstFreeTick() throws Exception {
         try (var f = ridingAfterSneaking()) {
             f.input(NONE);

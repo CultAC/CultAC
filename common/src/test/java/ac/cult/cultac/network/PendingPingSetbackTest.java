@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
-import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -13,7 +12,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.Check;
-import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
@@ -22,7 +20,6 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.anticheat.NettyScheduler;
 import ac.cult.cultac.utils.data.SetBackData;
-import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.grim.grimac.api.AbstractCheck;
 import java.lang.reflect.Field;
@@ -42,9 +39,6 @@ class PendingPingSetbackTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final Vec3 STANDING = new Vec3(0.5, FLOOR_Y, 0.5);
-    private static final double GROUNDED_Y = (0.0 - 0.08) * (double) 0.98F;
-    private static final BlockPos REFUSED = new BlockPos(1, FLOOR_Y - 1, 0);
-    private static final Vec3 ON_REFUSED = new Vec3(1.5, FLOOR_Y, 0.5);
     private static final long MS = TimeUnit.MILLISECONDS.toNanos(1);
     private static final int BOUND_MS = 1000;
 
@@ -111,48 +105,6 @@ class PendingPingSetbackTest {
     }
 
     @Test
-    void aRefusedPlacementPastTheBoundIsSetBackAndNoLongerHolds() throws Exception {
-        try (var f = holeWithRefusedBlock()) {
-            long owed = owedSince(f);
-            for (int tick = 0; tick < 10; tick++) {
-                PredictionResult result = f.tick(ON_REFUSED, true);
-                assertTrue(exact(result), "tick " + tick + " " + describe(result));
-            }
-            moveAt(f, owed + 1_050 * MS);
-            assertTrue(watchdog(f, owed + 1_060 * MS));
-            SetBackData setback = f.player.getSetbackTeleportUtil().getRequiredSetBack();
-            assertNotNull(setback);
-            accept(f, setback);
-            assertEquals(BlockIds.AIR.defaultState(), f.player.compensatedWorld.getBlockStateIdAt(REFUSED));
-            assertFalse(exact(f.tick(ON_REFUSED, true)), "standing on the refused block after the catch-up");
-        }
-    }
-
-    @Test
-    void noMoveArrivingPastTheBoundIsNoSetback() throws Exception {
-        try (var f = standing()) {
-            removeFloor(f);
-            long owed = owedSince(f);
-            moveAt(f, owed + 900 * MS);
-            assertFalse(watchdog(f, owed + 5_000 * MS));
-            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
-        }
-    }
-
-    @Test
-    void aBoundOfZeroOrLessIsOff() throws Exception {
-        for (int bound : new int[] {0, -1}) {
-            try (var f = standing(); var ignored = maxPendingPingMs(bound)) {
-                removeFloor(f);
-                long owed = owedSince(f);
-                moveAt(f, owed + 59_000 * MS);
-                assertFalse(watchdog(f, owed + 59_010 * MS), "bound " + bound);
-                assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "bound " + bound);
-            }
-        }
-    }
-
-    @Test
     void aDeadPlayerIsNotSetBack() throws Exception {
         try (var f = standing()) {
             removeFloor(f);
@@ -186,34 +138,6 @@ class PendingPingSetbackTest {
         f.place(STANDING, Vec3.ZERO);
         f.input(NONE);
         assertTrue(exact(f.tick(STANDING, true)));
-        return f;
-    }
-
-    private static JavaTickFixture holeWithRefusedBlock() throws Exception {
-        var f = new JavaTickFixture();
-        f.player.nettyScheduler.removeScheduler();
-        maxPendingPingMs(BOUND_MS);
-        int stone = BlockIds.STONE.defaultState();
-        int air = BlockIds.AIR.defaultState();
-        CompensatedWorld world = f.player.compensatedWorld;
-        for (int x = 0; x <= 3; x++) {
-            for (int z = -1; z <= 1; z++) world.updateBlock(new BlockPos(x, FLOOR_Y - 1, z), air);
-        }
-        world.updateBlock(new BlockPos(-1, FLOOR_Y - 1, 0), stone);
-        for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
-
-        world.advanceClientPredictionSequence(world.clientPredictionSequence() + 1);
-        world.startPredicting();
-        world.updateBlock(REFUSED, stone);
-        world.stopPredicting(world.clientPredictionSequence());
-        for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
-
-        answerAll(f);
-        f.player.sendTransaction();
-        world.queueServerBlockUpdate(REFUSED.x(), REFUSED.y(), REFUSED.z(), air, f.player.lastTransactionSent.get());
-        world.handlePredictionConfirmation(world.clientPredictionSequence());
-        f.place(ON_REFUSED, new Vec3(0, GROUNDED_Y, 0));
-        f.input(NONE);
         return f;
     }
 

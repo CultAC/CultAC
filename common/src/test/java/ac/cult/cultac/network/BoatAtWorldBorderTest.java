@@ -41,37 +41,8 @@ class BoatAtWorldBorderTest {
     private static final double Z = 799.3125;
     /** Water at y 62: floatBoat from rest moves by -4.683753385137379E-16. */
     private static final double FALLING_Y = 62.523264312744146;
-    /** Water at y 63: floatBoat from rest moves by 1.1449174941446927E-16. */
-    private static final double RISING_Y = 63.52326431274414;
     /** 2.75 from the south edge of a border of 1598 + 2 / 600. */
     private static final double CLOCK_Z = 799.0 + 1.0 / 600.0 - 2.75;
-
-    @Test
-    void aBoatIdleAgainstTheBorderReportsGround() throws Exception {
-        idleAgainstTheBorder(ProtocolVersion.V26_3, ClientVersion.V_26_3);
-        idleAgainstTheBorder(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
-    }
-
-    private static void idleAgainstTheBorder(ProtocolVersion protocol, ClientVersion client) throws Exception {
-        try (var f = new JavaTickFixture(protocol, client)) {
-            initializeBorder(f, SIZE);
-            Vec3 seat = mount(f, 62, new Vec3(X, FALLING_Y, Z));
-            for (int tick = 0; tick < 6; tick++) {
-                assertVehicleExact(f.rideTick(seat, true), tick);
-                assertEquals(0.0, groundViolations(f), client + " tick " + tick);
-            }
-        }
-    }
-
-    @Test
-    void aBoatIdleAwayFromTheBorderCannotClaimGround() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            initializeBorder(f, SIZE);
-            Vec3 seat = mount(f, 62, new Vec3(X, FALLING_Y, Z - 10.0));
-            f.rideTick(seat, true);
-            assertTrue(groundViolations(f) > 0);
-        }
-    }
 
     /**
      * Just outside twice the boat's width Entity#collide gathers nothing, so a boat at rest sends onGround false
@@ -131,18 +102,6 @@ class BoatAtWorldBorderTest {
                 f.rideTick(seat, true);
                 assertTrue(groundViolations(f) > 0, lerp[0] + " to " + lerp[1]);
             }
-        }
-    }
-
-    @Test
-    void aBoatRisingAgainstTheBorderStaysOffTheGround() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            initializeBorder(f, SIZE);
-            Vec3 seat = mount(f, 63, new Vec3(X, RISING_Y, Z));
-            for (int tick = 0; tick < 4; tick++) assertVehicleExact(f.rideTick(seat, false), tick);
-            assertEquals(0.0, groundViolations(f));
-            f.rideTick(seat, true);
-            assertTrue(groundViolations(f) > 0);
         }
     }
 

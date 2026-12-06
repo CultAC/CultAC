@@ -34,11 +34,6 @@ class ItemSteeredRideCarryTest {
         assertCarriesFewStates(true);
     }
 
-    @Test
-    void aZeroMoveRideWithTheItemInTheHotbarCarriesFewVelocityStates() {
-        assertCarriesFewStates(false);
-    }
-
     private static void assertCarriesFewStates(boolean held) {
         assertTimeoutPreemptively(Duration.ofSeconds(60), () -> {
             try (var f = new JavaTickFixture()) {

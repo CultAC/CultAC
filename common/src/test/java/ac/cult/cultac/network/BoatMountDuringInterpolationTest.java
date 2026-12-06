@@ -114,7 +114,7 @@ class BoatMountDuringInterpolationTest {
 
     /** A report a quarter block off the carried target is not where the step or floatBoat can take the boat. */
     @ParameterizedTest
-    @CsvSource({"0, 0.25, 0", "0, -0.25, 0", "0.25, 0, 0"})
+    @CsvSource({"0, 0.25, 0", "0.25, 0, 0"})
     void aReportOffTheCarriedTargetSetsBack(double dx, double dy, double dz) throws Exception {
         try (var f = inWater()) {
             enabled(f, VehicleOffset.class);

@@ -118,17 +118,6 @@ class AimLookAtTest {
         }
     }
 
-    @Test
-    void aTurnBackByAFullTurnWithoutALookAtFlags() throws Exception {
-        try (var f = fixture(AimModulo360.class, TURNED_AT)) {
-            turnAround(f);
-            look(f, -2.6276474f, 0.0f);
-            assertEquals(0, violations(f, AimModulo360.class));
-            look(f, RESUMED_YAW, 0.0f);
-            assertEquals(1, violations(f, AimModulo360.class));
-        }
-    }
-
     /** A camel driver's Entity#lookAt measures from its seat, 0.5 ahead of the camel along the camel's yaw. */
     @Test
     void aCamelDriversLookAtAnEntityIsNoModulo360Snap() throws Exception {

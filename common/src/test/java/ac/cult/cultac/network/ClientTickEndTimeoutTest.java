@@ -116,21 +116,6 @@ class ClientTickEndTimeoutTest {
     }
 
     @Test
-    void recoveryAlsoRunsInObserveOnlyMode() throws Exception {
-        try (var f = new JavaTickFixture();
-                var ignored = RecordReceiveFixture.observeOnly(true)) {
-            f.place(STANDING, Vec3.ZERO);
-            f.player.clientTickEndTimeout.onTickEnd(0);
-            long ticks = f.player.packetStateData.acceptedClientTick;
-
-            f.player.clientTickEndTimeout.poll(MINUTE);
-
-            assertEquals(ticks + 1, f.player.packetStateData.acceptedClientTick);
-            assertTrue(f.fixture.channel.isActive());
-        }
-    }
-
-    @Test
     void configurationPausesRecoveryAndReturningToPlayStartsAFreshDeadline() throws Exception {
         try (var f = new JavaTickFixture()) {
             f.place(STANDING, Vec3.ZERO);

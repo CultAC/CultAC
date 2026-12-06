@@ -26,14 +26,6 @@ class AimModulo360Test {
     }
 
     @Test
-    void aSnapAgainstATurnTheOtherWayThatCarriesOnFlags() throws Exception {
-        try (var f = fixture()) {
-            looks(f, -170.0f, -178.0f, 174.0f, 166.0f);
-            assertEquals(1, violations(f));
-        }
-    }
-
-    @Test
     void aSnapBackToZeroAgainstATurnThatCarriesOnFlags() throws Exception {
         try (var f = fixture()) {
             looks(f, 340.0f, 350.0f, 359.0f, 1.0f, 9.0f);

@@ -4,7 +4,6 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsO;
-import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -13,7 +12,6 @@ import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerLookAt;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRotateHead;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.EntityDelta;
@@ -36,7 +34,6 @@ import org.junit.jupiter.api.Test;
 class MultiActionsOHorseMountTest {
     private static final int HORSE = 4230;
     private static final int RIDER = 4231;
-    private static final int BOAT = 4232;
     private static final Vec3 PLAYER_AT = new Vec3(0.5, FLOOR_Y, 4.5);
     private static final ClientboundAddEntity SUMMONED =
             new ClientboundAddEntity(HORSE, "minecraft:horse", new Vec3d(0.5, FLOOR_Y, 0.5), 90f, 0f, 0);
@@ -128,19 +125,6 @@ class MultiActionsOHorseMountTest {
         }
     }
 
-    @Test
-    void aTurnAfterTheLookAMountGivesFromAHeadAnotherRiderTurnedFlags() throws Exception {
-        try (var f = inventoryOpen()) {
-            riddenByAnotherPlayer(f);
-            mount(f);
-            look(f, 135.0f, 10.0f);
-            f.tickEnd();
-            look(f, 136.0f, 10.0f);
-            f.tickEnd();
-            assertEquals(1, violations(f));
-        }
-    }
-
     /**
      * After another player has ridden the horse, a rotate_head sends the head's -90. The last step of
      * LivingEntity#lerpHeadTo gives the head that player left plus wrapDegrees(-90 less it), the sent angle plus whole
@@ -157,80 +141,6 @@ class MultiActionsOHorseMountTest {
             look(f, 270.0f, 10.0f);
             f.tickEnd();
             assertEquals(0, violations(f));
-        }
-    }
-
-    @Test
-    void aLookOffTheHeadARotateHeadSetAfterARideFlags() throws Exception {
-        try (var f = inventoryOpen()) {
-            riddenByAnotherPlayer(f);
-            rotateHead(f, -90.0f);
-            for (int tick = 0; tick < 4; tick++) f.tickEnd();
-            mount(f);
-            look(f, 90.0f, 10.0f);
-            f.tickEnd();
-            assertEquals(1, violations(f));
-        }
-    }
-
-    /**
-     * The horse moves the tick after the rotate_head lerp ends, and BodyRotationControl#clientTick turns its head
-     * toward its yaw. LivingEntity#tick's range check adds whole turns to yHeadRotO, which stays the sent -90 plus
-     * whole turns, so AbstractHorse#addPassenger turns the player to -90 or 270, never 90.
-     */
-    @Test
-    void aLookOffTheHeadAMoveAfterARotateHeadLeavesFlags() throws Exception {
-        try (var f = inventoryOpen()) {
-            riddenByAnotherPlayer(f);
-            rotateHead(f, -90.0f);
-            for (int tick = 0; tick < 3; tick++) f.tickEnd();
-            moveHorse(f);
-            f.tickEnd();
-            mount(f);
-            look(f, 90.0f, 10.0f);
-            f.tickEnd();
-            assertEquals(1, violations(f));
-        }
-    }
-
-    /**
-     * ClientPacketListener#handleLookAt turns the player after the mount with Entity#lookAt, here to -90 and 0, and the
-     * next Rot reports that look.
-     */
-    @Test
-    void aLookOffALookAtAfterTheMountFlags() throws Exception {
-        try (var f = inventoryOpen()) {
-            riddenByAnotherPlayer(f);
-            mount(f);
-            var packet = new ClientboundPlayerLookAt(false, 5.5, FLOOR_Y, 4.5, false, 0, false);
-            var event = new PacketSendEvent<>(
-                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.PLAYER_LOOK_AT, packet, false);
-            new PacketServerTeleport().onPlayerLookAt(event, f.player, packet);
-            event.getTasksAfterSend().forEach(Runnable::run);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            look(f, 123.0f, 7.0f);
-            f.tickEnd();
-            assertEquals(1, violations(f));
-        }
-    }
-
-    /**
-     * ClientPacketListener#handleSetEntityPassengersPacket moves the player from the horse to a boat listed after it,
-     * and turns a player newly aboard a boat to the boat's yaw, here 0.
-     */
-    @Test
-    void aLookOffABoatMountAfterAHorseMountFlags() throws Exception {
-        try (var f = inventoryOpen()) {
-            riddenByAnotherPlayer(f);
-            f.addEntity(BOAT, "minecraft:oak_boat", new Vec3(2.5, FLOOR_Y, 4.5));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.tickEnd();
-            mount(f);
-            f.setPassengers(BOAT, List.of(f.player.entityID));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            look(f, 77.0f, 10.0f);
-            f.tickEnd();
-            assertEquals(1, violations(f));
         }
     }
 

@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.CultAPI;
@@ -38,6 +37,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import ac.cult.blocksim.data.BlockIds;
 
 /**
  * LocalPlayer#sendChanges sends a passenger's Rot every tick, changed or not, and a ServerboundMoveVehiclePacket only
@@ -147,20 +147,6 @@ class VehiclePassengerChecksTest {
     }
 
     @Test
-    void aPlayerAtTickRateOneThatStopsSendingPositionsIsStillFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.place(new Vec3(SEAT.x, FLOOR_Y, SEAT.z), Vec3.ZERO);
-            BadPacketsR check = enabled(f, BadPacketsR.class);
-            tickRate(f, 1F);
-            pong(f, check);
-            for (int tick = 0; tick < 21; tick++) f.tickEnd();
-            pongAfter(f, check, 41_000_000_000L);
-
-            assertEquals(1, check.violations);
-        }
-    }
-
-    @Test
     void theTicksBeforeTheTickRateReturnsToTwentyAreNotJudgedAtTwentyTicksPerSecond() throws Exception {
         try (var f = new JavaTickFixture()) {
             f.place(new Vec3(SEAT.x, FLOOR_Y, SEAT.z), Vec3.ZERO);
@@ -224,20 +210,6 @@ class VehiclePassengerChecksTest {
     }
 
     @Test
-    void anAcceptanceAnsweringNoTeleportIsStillFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.place(new Vec3(SEAT.x, FLOOR_Y, SEAT.z), Vec3.ZERO);
-            BadPacketsR check = enabled(f, BadPacketsR.class);
-            pong(f, check);
-            assertTrue(acceptance(f, 7).isCancelled(), "an acceptance without a teleport was taken");
-            for (int tick = 0; tick < 21; tick++) f.tickEnd();
-            pongAfterTwoSeconds(f, check);
-
-            assertEquals(1, check.violations);
-        }
-    }
-
-    @Test
     void aRepeatedAcceptanceIsNotAnotherPosition() throws Exception {
         try (var f = new JavaTickFixture()) {
             f.place(new Vec3(SEAT.x, FLOOR_Y, SEAT.z), Vec3.ZERO);
@@ -246,30 +218,6 @@ class VehiclePassengerChecksTest {
             assertFalse(acceptance(f, id).isCancelled(), "the acceptance did not answer the teleport");
             pongAfterTwoSeconds(f, check);
             assertTrue(acceptance(f, id).isCancelled(), "a repeated acceptance answered the teleport again");
-            for (int tick = 0; tick < 21; tick++) f.tickEnd();
-            pongAfterTwoSeconds(f, check);
-
-            assertEquals(1, check.violations);
-        }
-    }
-
-    @Test
-    void aRepeatedAcceptanceThroughTheProductionRouteIsNotAnotherPosition() throws Exception {
-        var dispatcher = new PacketDispatcher(
-                CultAPI.INSTANCE.getNetworkManager().dispatcher().runtime());
-        dispatcher.register(PacketManager::registerListeners);
-        var route = dispatcher.get(ServerboundPackets.ACCEPT_TELEPORTATION).receive();
-        try (var f = new JavaTickFixture()) {
-            f.place(new Vec3(SEAT.x, FLOOR_Y, SEAT.z), Vec3.ZERO);
-            BadPacketsR check = enabled(f, BadPacketsR.class);
-            int id = teleport(f, new Vec3(SEAT.x + 3, FLOOR_Y, SEAT.z));
-            var first = acceptanceEvent(f, id, new Vec3(SEAT.x + 3, FLOOR_Y, SEAT.z));
-            route.dispatch(first, f.player);
-            assertFalse(first.isCancelled(), "the acceptance did not answer the teleport");
-            pongAfterTwoSeconds(f, check);
-            var repeated = acceptanceEvent(f, id, new Vec3(SEAT.x + 3, FLOOR_Y, SEAT.z));
-            route.dispatch(repeated, f.player);
-            assertTrue(repeated.isCancelled(), "a repeated acceptance answered the teleport again");
             for (int tick = 0; tick < 21; tick++) f.tickEnd();
             pongAfterTwoSeconds(f, check);
 

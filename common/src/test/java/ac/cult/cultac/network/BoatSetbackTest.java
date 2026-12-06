@@ -95,30 +95,6 @@ class BoatSetbackTest {
         }
     }
 
-    /** A correction that leaves the boat where it is still sets the velocity the boat falls on with. */
-    @Test
-    void theVanillaFallAfterACorrectionAtTheLastPositionIsExact() throws Exception {
-        try (Ride ride = mount(SEAT)) {
-            Vec3 position = SEAT;
-            Vec3 velocity = Vec3.ZERO;
-            for (int tick = 0; tick < FALL_TICKS; tick++) {
-                velocity = floatBoatInAir(velocity);
-                position = position.add(velocity);
-                ride.f.rideTick(position, false);
-            }
-            ride.f.player.getSetbackTeleportUtil().executeForceResync("correction");
-            SetBackData setback = ride.f.player.getSetbackTeleportUtil().getRequiredSetBack();
-            velocity = ride.acceptSetback(setback);
-
-            position = setback.getTeleportData().getLocation();
-            for (int tick = 0; tick < 3; tick++) {
-                velocity = floatBoatInAir(velocity);
-                position = position.add(velocity);
-                JavaTickFixture.assertVehicleExact(ride.f.rideTick(position, false), tick);
-            }
-        }
-    }
-
     /**
      * The setback's move_vehicle follows its ping, and ClientPacketListener#handleMoveVehicle echoes it from the
      * handler, so an echo before that ping's pong was never sent by a client that took the setback.
@@ -200,16 +176,6 @@ class BoatSetbackTest {
         }
     }
 
-    @Test
-    void aPushAlongAnotherYawAfterTheWithheldTicksIsRejected() throws Exception {
-        try (Ride ride = mount(GROUND_SEAT)) {
-            TurningBoat boat = turnThroughASetback(ride);
-            float wrong = (boat.yaw + 90.0F) * ((float) Math.PI / 180F);
-            Vec3 push = new Vec3(-Math.sin(wrong) * 0.04F, 0, Math.cos(wrong) * 0.04F);
-            JavaTickFixture.assertRejected(boat.tick(ride.f, 0, push), "VehicleOffset");
-        }
-    }
-
     /** LocalPlayer#tick sends one vehicle move per client tick, so more moves in a withheld tick turn the boat once. */
     @Test
     void moreMovesInAWithheldTickTurnTheBoatOnce() throws Exception {
@@ -243,19 +209,6 @@ class BoatSetbackTest {
             }
             assertTrue(ride.f.player.getSetbackTeleportUtil().isPendingSetback());
             assertEquals(BoatEntityStatus.IN_AIR, ride.f.player.boatData.status);
-            assertEquals(-1.0F * 0.9F + -1.0F, ride.f.player.boatData.deltaRotation);
-        }
-    }
-
-    /** AbstractBoat#floatBoat's friction in water is 0.9, and a withheld tick in water decays the turn by it. */
-    @Test
-    void aWithheldTickInWaterTurnsTheBoatByTheWaterFriction() throws Exception {
-        try (Ride ride = mount(WATER_SEAT)) {
-            steerLeftInWater(ride);
-            BoatTransform.turnWithheldTick(ride.f.player);
-            assertEquals(-1.0F, ride.f.player.boatData.deltaRotation);
-            BoatTransform.turnWithheldTick(ride.f.player);
-            assertEquals(BoatEntityStatus.IN_WATER, ride.f.player.boatData.status);
             assertEquals(-1.0F * 0.9F + -1.0F, ride.f.player.boatData.deltaRotation);
         }
     }

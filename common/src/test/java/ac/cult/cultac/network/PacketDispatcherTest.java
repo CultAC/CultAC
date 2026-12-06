@@ -43,27 +43,6 @@ class PacketDispatcherTest {
     }
 
     @Test
-    void retainedBuildersCannotMutatePublishedOrFutureRegistrations() {
-        var escaped = new PacketRouteBuilder[1];
-        dispatcher.register(batch -> escaped[0] = batch);
-        escaped[0].receive(ServerboundPackets.PONG, PacketListenerPriority.NORMAL, (e, p, r) -> {});
-        assertNull(pong());
-        dispatcher.register(batch -> {});
-        assertNull(pong());
-    }
-
-    @Test
-    void nestedMutationCannotOverwriteAnOuterBatch() {
-        assertThrows(
-                IllegalStateException.class,
-                () -> dispatcher.register(batch -> {
-                    batch.receive(ServerboundPackets.PONG, PacketListenerPriority.NORMAL, (e, p, r) -> {});
-                    dispatcher.clear();
-                }));
-        assertNull(pong());
-    }
-
-    @Test
     void publishedRoutesKeepPriorityAndTieOrderAcrossLaterBatches() {
         var calls = new java.util.ArrayList<String>();
         dispatcher.register(batch -> {

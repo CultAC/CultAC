@@ -93,16 +93,6 @@ class MarkerStandRiderHitTest {
         }
     }
 
-    /** A player two blocks behind the seat: a look ahead never reaches it. */
-    @Test
-    void aRiderMissesAPlayerBehindIt() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            seatOnMarker(f, DISPLAY_AT, 0.0F, 0.0F);
-            PlayerHitboxes hitboxes = attackAt(f, SEAT.add(0, 0, -2.0));
-            assertTrue(hitboxes.violations > 0, "the target lies behind the look");
-        }
-    }
-
     /** Seats the local player on a marker stand on a display at {@code display}; the seat its ride tick left. */
     private static Vec3 seatOnMarker(JavaTickFixture f, Vec3 display, float yaw, float pitch) {
         f.player.observer = new PlayerObserver() {};

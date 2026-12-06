@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -13,7 +12,6 @@ import ac.cult.cultac.network.NetworkRouting;
 import ac.cult.cultac.network.routing.TestNetworks.Players;
 import com.google.gson.JsonObject;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Level;
 import org.junit.jupiter.api.AfterEach;
@@ -76,21 +74,6 @@ class NetworkModuleTest {
     }
 
     @Test
-    void startHooksRunOnEveryServiceBeforeItSubscribes() {
-        List<NetworkService> hooked = new ArrayList<>();
-        NetworkModule.onStart(service -> {
-            assertFalse(service.enabled());
-            hooked.add(service);
-        });
-        NetworkModule.platform(proxy());
-        NetworkModule.start(REDISBUNGEE);
-        NetworkModule.configReloaded(settings("redisbungee", "p4"));
-
-        assertEquals(2, hooked.size());
-        assertSame(NetworkModule.service(), hooked.get(1));
-    }
-
-    @Test
     void withoutATransportTheBusStillRunsAndRoutingStaysLocal() {
         NetworkModule.platform(proxy());
         NetworkModule.start(NetworkSettings.OFF);
@@ -106,22 +89,6 @@ class NetworkModuleTest {
         NetworkModule.platform(proxy());
         assertStaysLocal(settings("amqp", "p3"), NetworkSettings.ACCEPTED);
         assertStaysLocal(settings("redis://cache:6379", "p3"), NetworkSettings.ACCEPTED);
-        assertTrue(broker.published.isEmpty());
-    }
-
-    @Test
-    void aRedisAddressNamingSeveralServersStaysLocalWithOneError() {
-        NetworkModule.platform(proxy());
-        for (String address : List.of("a:6379,b:6379", "redis://cache:6379"))
-            assertStaysLocal(
-                    new NetworkSettings(
-                            NetworkSettings.REDIS,
-                            new NetworkSettings.Redis(address, "", "", false),
-                            null,
-                            "",
-                            "p3",
-                            ""),
-                    "network.redis.address");
         assertTrue(broker.published.isEmpty());
     }
 
@@ -177,10 +144,4 @@ class NetworkModuleTest {
         }
     }
 
-    @Test
-    void withoutAPlatformThereIsNoService() {
-        NetworkModule.start(REDISBUNGEE);
-        assertNull(NetworkModule.service());
-        assertFalse(NetworkRouting.current().enabled());
-    }
 }

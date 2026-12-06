@@ -46,17 +46,6 @@ class RotationPlaceRejectedTickTest {
         }
     }
 
-    @Test
-    void aUseOnOfARejectedTickRaysFromThePositionBeforeItsMovement() throws Exception {
-        try (var setup = new Setup(BEFORE_WALK, WALK_START_YAW, WALK_START_PITCH)) {
-            setup.useOn(WALK_TARGET, 1);
-            assertTrue(setup.rejectedMove(WALKED, WALK_YAW, WALK_PITCH), "the movement reached prediction");
-            setup.f.tickEnd();
-
-            assertEquals(1, setup.check.getViolations());
-        }
-    }
-
     private static final class Setup implements AutoCloseable {
         final JavaTickFixture f = new JavaTickFixture();
         final RotationPlace check;

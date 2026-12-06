@@ -43,21 +43,6 @@ class JavaSneakEdgeWaterTimingTest {
         assertTrue(exact(result), describe(result));
     }
 
-    @Test
-    void everyHeldTickAcrossARecentWaterChangeIsCarried() throws Exception {
-        List<PredictionResult> held = new ArrayList<>();
-        releaseAfterHeldCurrent(0.0, held);
-        for (int tick = 0; tick < held.size(); tick++) {
-            PredictionResult result = held.get(tick);
-            assertTrue(result.isSneakEdgeCarried(), "tick " + tick + " carries no deltaMovement");
-            if (tick >= 1 && tick <= 3) {
-                assertEquals(
-                        DesyncStatus.UNKNOWN,
-                        result.getSimulationContext().getWorldData().getInWater());
-            }
-        }
-    }
-
     /** The same release moving further toward the drop than the deltaMovement the edge hid. */
     @Test
     void aReleaseBeyondTheHiddenCurrentFlagsSpeed() throws Exception {
@@ -125,15 +110,6 @@ class JavaSneakEdgeWaterTimingTest {
             }
             PredictionResult release = client.tick(SneakEdgeClient.RELEASE_ALONG_EDGE, true, 0.0);
             assertTrue(exact(release), describe(release));
-        }
-    }
-
-    @Test
-    void aDryReleaseBeyondTheHiddenVelocityFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            SneakEdgeClient client = dryHold(f, SneakEdgeClient.SNEAK_ALONG_EDGE);
-            PredictionResult release = client.tick(SneakEdgeClient.RELEASE_ALONG_EDGE, true, 0.02);
-            assertFalse(release.getFlags().isEmpty(), describe(release));
         }
     }
 

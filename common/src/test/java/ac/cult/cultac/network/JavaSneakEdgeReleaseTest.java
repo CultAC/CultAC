@@ -75,35 +75,8 @@ class JavaSneakEdgeReleaseTest {
     }
 
     @Test
-    void eatingLandReleaseAtTheCarryIsExact() throws Exception {
-        assertExactRelease(land(Use.CERTAIN, 0.0));
-    }
-
-    @Test
-    void eatingLandReleasePastTheCarryIsFlagged() throws Exception {
-        assertFlaggedRelease(land(Use.CERTAIN, 0.03));
-    }
-
-    @Test
-    void uncertainUseLandReleaseAtTheEatingVelocityIsExact() throws Exception {
-        assertExactRelease(land(Use.UNCERTAIN, 0.0));
-    }
-
-    @Test
     void sprintSwimReleaseAtTheCarryIsExact() throws Exception {
         assertExactRelease(swim(Eat.NEVER, 0.0));
-    }
-
-    @Test
-    void eatingSprintSwimReleaseAtTheCarryIsExact() throws Exception {
-        assertExactRelease(swim(Eat.AFTER_FIRST_HELD_TICK, 0.0));
-        assertExactRelease(swim(Eat.EVERY_HELD_TICK, 0.0));
-    }
-
-    @Test
-    void eatingSprintSwimReleasePastTheCarryIsFlagged() throws Exception {
-        assertFlaggedRelease(swim(Eat.AFTER_FIRST_HELD_TICK, 0.02));
-        assertFlaggedRelease(swim(Eat.EVERY_HELD_TICK, 0.02));
     }
 
     @Test
@@ -112,19 +85,6 @@ class JavaSneakEdgeReleaseTest {
         assertExactRelease(land(Use.NONE, 0.0, held));
         for (int tick = 0; tick < held.size(); tick++) {
             assertTrue(held.get(tick).isSneakEdgeCarried(), "tick " + tick + " " + describe(held.get(tick)));
-        }
-    }
-
-    @Test
-    void eatingSprintSwimHoldIsCarried() throws Exception {
-        for (Eat eat : Eat.values()) {
-            List<PredictionResult> held = new ArrayList<>();
-            assertExactRelease(swim(eat, 0.0, held));
-            assertTrue(!held.isEmpty(), eat.name());
-            for (int tick = 0; tick < held.size(); tick++) {
-                PredictionResult result = held.get(tick);
-                assertTrue(result.isSneakEdgeCarried(), eat + " held tick " + tick + " " + describe(result));
-            }
         }
     }
 

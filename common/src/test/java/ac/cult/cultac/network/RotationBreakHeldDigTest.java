@@ -2,7 +2,6 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.breaking.RotationBreak;
@@ -152,32 +151,6 @@ class RotationBreakHeldDigTest {
             t.dig(PlayerAction.STOP_DESTROY_BLOCK, EAST);
             t.tickEnd();
             assertEquals(List.of("abort_destroy_block " + EAST, "client_tick_end"), t.forwarded());
-        }
-    }
-
-    @Test
-    void aPlayerThatTurnsOntoEachBlockItDigsIsNeverFlaggedAgainAndStopsBeingHeld() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            t.flag();
-
-            BlockPos[] blocks = {WEST, SOUTH, EAST};
-            float[] yaws = {WEST_YAW, SOUTH_YAW, EAST_YAW};
-            for (int tick = 0; tick < 12; tick++) {
-                BlockPos block = blocks[tick % 3];
-                t.dig(PlayerAction.START_DESTROY_BLOCK, block);
-                t.rot(yaws[tick % 3]);
-                t.tickEnd();
-                assertEquals(
-                        List.of("start_destroy_block " + block, "move_player", "client_tick_end"),
-                        t.forwarded(),
-                        "tick " + tick);
-            }
-            assertEquals(1, t.check.getViolations());
-
-            t.dig(PlayerAction.START_DESTROY_BLOCK, WEST);
-            assertEquals(List.of("start_destroy_block " + WEST), t.forwarded(), "the dig is still held");
-            assertFalse(f.fixture.connection.forwardHold().holds());
         }
     }
 

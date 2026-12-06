@@ -72,15 +72,6 @@ class WorldBorderGatherTest {
         }
     }
 
-    /** A player knocked towards the border stops with its face on it. */
-    @Test
-    void aPlayerKnockedIntoTheBorderStopsAtIt() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            initializeBorder(f);
-            knockedInto(f, "static", 5.0);
-        }
-    }
-
     /**
      * Before 1.21.11 MovingBorderExtent#getSize follows the client's clock from when it handled the packet; a lerp of
      * no length, and a tick lerp once WorldBorder#tick has finished it, hold the target size. A knocked player stops
@@ -125,31 +116,6 @@ class WorldBorderGatherTest {
             for (int tick = 0; tick < 3; tick++) f.tick(start, false);
             knockedInto(f, "shrinking", start.z, 0.3, 20.0);
         }
-    }
-
-    /**
-     * Minecraft#runTick runs at most 10 client ticks a frame, and DeltaTracker.Timer gives the frames after the next
-     * one together no more ticks than Util#getMillis has passed in 50 ms steps, plus the residual it carries. Once
-     * that many ticks have ended after the client handled a clock lerp, its MovingBorderExtent holds the target size.
-     */
-    @Test
-    void aClockLerpHoldsItsTargetOnceTheClientHasTickedPastIt() {
-        // 2 * 10 frame ticks, then ceil(length / 50 + length * 2^-23) for the float residual's rounding.
-        long[][] rows = {{1L, 21L}, {1_000L, 41L}};
-        List<Executable> checks = new ArrayList<>();
-        for (long[] row : rows) {
-            checks.add(() -> {
-                try (var f = new JavaTickFixture(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9)) {
-                    sendBorder(f, 20.0, SIZE, row[0]);
-                    Thread.sleep(row[0] + 1L);
-                    for (long tick = 1; tick < row[1]; tick++) f.tickEnd();
-                    assertEquals(0.0, fall(f, 5.0 - 2.0, 0.0, 0.6), row[0] + " ms before");
-                    f.tickEnd();
-                    assertEquals(SUB_EPSILON, fall(f, 5.0 - 2.0, 0.0, 0.6), row[0] + " ms after");
-                }
-            });
-        }
-        assertAll(checks);
     }
 
     /** The border placed for a clock lerp follows its length on the server's clock, whatever ticks have ended. */

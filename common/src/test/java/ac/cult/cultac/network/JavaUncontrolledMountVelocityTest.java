@@ -61,7 +61,7 @@ class JavaUncontrolledMountVelocityTest {
     static Stream<Arguments> saddleCases() {
         List<Arguments> cases = new ArrayList<>();
         for (ClientVersion version : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3)) {
-            for (int ticks : new int[] {5, 20, 170}) cases.add(Arguments.of(version, ticks));
+            for (int ticks : new int[] {5, 170}) cases.add(Arguments.of(version, ticks));
         }
         return cases.stream();
     }

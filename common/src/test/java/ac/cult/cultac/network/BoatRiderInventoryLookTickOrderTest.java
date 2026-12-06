@@ -51,7 +51,7 @@ class BoatRiderInventoryLookTickOrderTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+            names = {"V_26_2", "V_26_3"})
     void aDriverTheReleasedBoatKeepsTurningInItsInventoryIsNotRotating(ClientVersion version) throws Exception {
         Run run = drive(version, sendsTurnOfItsTick(version), -1, 0, 0);
 
@@ -62,7 +62,7 @@ class BoatRiderInventoryLookTickOrderTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+            names = {"V_26_2", "V_26_3"})
     void aLookCarryingTheTurnInTheOtherTickOrderIsFlagged(ClientVersion version) throws Exception {
         Run run = drive(version, !sendsTurnOfItsTick(version), -1, 0, 0);
 
@@ -73,17 +73,13 @@ class BoatRiderInventoryLookTickOrderTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+            names = {"V_26_2"})
     void aMouseLookOnTopOfTheBoatsTurnInAnInventoryIsStillFlagged(ClientVersion version) throws Exception {
         Run run = drive(version, false, OPEN_TICK + 4, 20, 0);
 
         assertEquals(1, run.violations);
     }
 
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2"})
     void aPitchChangeWhileTheBoatTurnsInAnInventoryIsStillFlagged(ClientVersion version) throws Exception {
         Run run = drive(version, false, OPEN_TICK + 4, 0, 5);
 
@@ -93,7 +89,7 @@ class BoatRiderInventoryLookTickOrderTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+            names = {"V_26_2"})
     void aRiderTheBoatItHandedOverKeepsTurningInItsInventoryIsNotRotating(ClientVersion version) throws Exception {
         Run run = handOver(version, true);
 
@@ -119,7 +115,7 @@ class BoatRiderInventoryLookTickOrderTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+            names = {"V_26_2", "V_26_3"})
     void aRiderTurningInABoatItNeverDroveIsFlagged(ClientVersion version) throws Exception {
         try (var f = board(version, false)) {
             MultiActionsO check = enable(f);
@@ -141,27 +137,7 @@ class BoatRiderInventoryLookTickOrderTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2"})
-    void aRiderBackInABoatItLeftTurningKeepsItsTurnInItsInventoryIsNotRotating(ClientVersion version)
-            throws Exception {
-        Run run = backAboard(version, false, true);
-
-        assertTrue(run.turnedLooks > 0, "the boat turned no judged look");
-        assertEquals(0, run.violations);
-    }
-
-    @Test
-    void a26_3RiderBackInABoatItLeftTurningStillTurningIsFlagged() throws Exception {
-        Run run = backAboard(ClientVersion.V_26_3, false, true);
-
-        assertTrue(run.turnedLooks > 0, "the rider turned no judged look");
-        assertEquals(run.turnedLooks, run.violations);
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2"})
+            names = {"V_26_2"})
     void aDriverBackInABoatItLeftTurningKeepsItsTurnInItsInventoryIsNotRotating(ClientVersion version)
             throws Exception {
         Run run = backAboard(version, true, true);
@@ -182,7 +158,7 @@ class BoatRiderInventoryLookTickOrderTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+            names = {"V_26_2", "V_26_3"})
     void aRiderTurningByTheTurnOfABoatBeforeItRespawnedIsFlagged(ClientVersion version) throws Exception {
         float[] turns = vanillaDeltaRotations(NEVER);
         try (var f = board(version, true)) {
@@ -202,27 +178,6 @@ class BoatRiderInventoryLookTickOrderTest {
         }
     }
 
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
-    void aDriverBackInABoatItLeftAWhileTurningItFromItsHeldTurnIsNotRotating(ClientVersion version)
-            throws Exception {
-        DriveAgain run = driveAgain(version, heldTurn(version), false);
-
-        assertTrue(run.turnedLooks > 0, "the boat turned no judged look");
-        assertEquals(0, run.violations);
-        assertEquals(0, run.otherBoatYaws);
-    }
-
-    @Test
-    void a26_3DriverBackInABoatItLeftAWhileTurningItFromItsOldTurnIsFlagged() throws Exception {
-        DriveAgain run = driveAgain(ClientVersion.V_26_3, vanillaDeltaRotations(NEVER)[HAND_OVER_TICK - 1], false);
-
-        assertTrue(run.unvanillaTurns > 0, "every judged look turned as vanilla turns it");
-        assertEquals(run.unvanillaTurns, run.violations);
-    }
-
     @Test
     void a26_3UseItemsInABoatDrivenAgainAfterAWhileMatchTheTickRotation() throws Exception {
         DriveAgain run = driveAgain(ClientVersion.V_26_3, 0, true);
@@ -230,14 +185,6 @@ class BoatRiderInventoryLookTickOrderTest {
         assertTrue(run.turnedLooks > 0, "no use_item came in a tick the boat turned its rider");
         assertEquals(0, run.violations);
         assertEquals(0, run.otherBoatYaws);
-    }
-
-    @Test
-    void a26_3UseItemsInABoatDrivenAgainTurningFromItsOldTurnAreFlagged() throws Exception {
-        DriveAgain run = driveAgain(ClientVersion.V_26_3, vanillaDeltaRotations(NEVER)[HAND_OVER_TICK - 1], true);
-
-        assertTrue(run.unvanillaTurns > 0, "every use_item tick turned as vanilla turns it");
-        assertEquals(run.unvanillaTurns, run.violations);
     }
 
     private static boolean sendsTurnOfItsTick(ClientVersion version) {

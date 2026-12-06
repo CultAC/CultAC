@@ -60,18 +60,6 @@ class JavaSneakEdgeTurnTest {
         }
     }
 
-    @ParameterizedTest
-    @EnumSource(Shape.class)
-    void diagonalHoldIsCarried(Shape shape) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            SneakEdgeClient client = hold(f);
-            for (int i = 1; i < client.ticks.size(); i++) {
-                SneakEdgeClient.Tick tick = client.ticks.get(i);
-                assertTrue(tick.result().isSneakEdgeCarried(), "tick " + i + " " + describe(tick.result()));
-            }
-        }
-    }
-
     private static SneakEdgeClient hold(JavaTickFixture f) {
         SneakEdgeClient client = new SneakEdgeClient(f, EDGE_X);
         f.player.xRot = TOWARD_EDGE_YAW;

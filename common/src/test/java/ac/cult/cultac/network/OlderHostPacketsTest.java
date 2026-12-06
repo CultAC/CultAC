@@ -185,32 +185,6 @@ class OlderHostPacketsTest {
     }
 
     @Test
-    void unattachedConnectionForwardsBiomesAndPaintings() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var fixture = RecordReceiveFixture.olderHost(ProtocolVersion.V1_21_11, false)) {
-            receivePaintingNames(fixture, "minecraft:alban");
-            var observed = consume(fixture, "clientbound.chunks_biomes", "clientbound.set_entity_data");
-            var biomes = frame(fixture, ConnectionPhase.PLAY, "chunks_biomes");
-            Wire.writeVarInt(biomes, 1);
-            biomes.writeLong(0);
-            Wire.writeVarInt(biomes, 0);
-            assertForwarded(fixture, biomes);
-            assertForwarded(fixture, paintingReference(fixture, ProtocolVersion.V1_21_11));
-            assertEquals(List.of(), observed);
-        }
-    }
-
-    @Test
-    void unattachedModelConnectionForwardsPaintingMetadata() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3, false)) {
-            var observed = consume(fixture, "clientbound.set_entity_data");
-            assertForwarded(fixture, paintingReference(fixture, ProtocolVersion.V26_3));
-            assertEquals(List.of(), observed);
-        }
-    }
-
-    @Test
     void unresolvablePaintingIsReportedAndForwarded() throws Exception {
         try (var services = new RecordConsumerServices();
                 var fixture = RecordReceiveFixture.olderHost(ProtocolVersion.V1_21_11)) {

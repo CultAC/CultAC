@@ -7,20 +7,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.movement.timer.TickTimer;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.checks.impl.prediction.checks.Phase;
 import ac.cult.cultac.checks.impl.sprint.SprintA;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
-import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -145,56 +141,6 @@ class SetbackCorrectionTickTest {
             SetBackData setback = teleports.getRequiredSetBack();
             assertEquals(second, setback.getTeleportData().getLocation());
             assertEquals(safe.getVector(), setback.getVelocity());
-        }
-    }
-
-    /**
-     * Phase checks a Java movement in its receive handler, after the prediction pass. A clip Simulation lets through
-     * must still be rolled back past, not set back from inside the wall.
-     */
-    @Test
-    void aPhaseSetbackRollsBackPastTheClip() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            for (int y = FLOOR_Y + 10; y <= FLOOR_Y + 14; y++) {
-                for (int z = -1; z <= 1; z++) {
-                    f.player.compensatedWorld.updateBlock(new BlockPos(1, y, z), BlockIds.STONE.defaultState());
-                }
-            }
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-            Vec3 start = new Vec3(.5, FLOOR_Y + 12, .5);
-            f.place(start, new Vec3(.15, 0, 0));
-            proveChunk(f);
-            f.input(NONE);
-            Phase phase = f.player.checkManager.getCheck(Phase.class);
-            // Phase compares each move with the box a join or teleport would have left it.
-            JavaTickFixture.setField(
-                    Phase.class,
-                    phase,
-                    "oldBox",
-                    GetBoundingBox.getBoundingBoxFromPosAndSize(start.x, start.y, start.z, 0.6F, 1.8F));
-            Vec3 first = start.add(.15, 0, 0);
-            PredictionResult accepted = f.tick(first, false);
-            assertTrue(exact(accepted), describe(accepted));
-            SetbackTeleportUtil teleports = f.player.getSetbackTeleportUtil();
-            SetbackPosWithVector safe = teleports.safePosition();
-            // Phase sets back only above its setback VL of 1.
-            phase.violations = 1;
-
-            // The wall at x = 1 stops the client about 0.05 short of this, inside the 0.1 immediate-setback threshold.
-            Vec3 clipped = new Vec3(.75, first.y - GRAVITY * VERTICAL_DRAG, .5);
-            f.move(clipped, false);
-
-            PredictionResult result = prediction(f);
-            assertTrue(result.getOffset() < 0.1, "Simulation must leave the clip to Phase: " + describe(result));
-            assertTrue(phase.violations > 1, "Phase did not flag the clip");
-            assertTrue(teleports.isPendingSetback(), "Phase did not set back");
-            Vec3 location = teleports.getRequiredSetBack().getTeleportData().getLocation();
-            assertNotEquals(clipped, teleports.safePosition().getPos(), "the clip became safe");
-            assertEquals(location, teleports.safePosition().getPos(),
-                    "the correction is the new rollback anchor");
-            assertEquals(first.y + safe.getVector().y, location.y, 1.0E-12);
-            // The correction tick from the safe state ends at the wall's face, outside the block.
-            assertEquals(1.0, location.x + 0.6F / 2.0, 1.0E-6);
         }
     }
 

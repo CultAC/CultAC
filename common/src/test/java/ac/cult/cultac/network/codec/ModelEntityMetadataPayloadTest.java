@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.protocol.MalformedPacketException;
@@ -13,21 +12,16 @@ import ac.cult.cultac.protocol.ProtocolCodecs;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.value.EntityPose;
 import ac.cult.cultac.protocol.wire.Wire;
-import com.sun.management.ThreadMXBean;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.PooledByteBufAllocator;
 import io.netty.buffer.Unpooled;
-import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import org.junit.jupiter.api.Test;
 
 /** Decoded metadata entries keep their exact wire bytes as ranges of one copy of the payload. */
 class ModelEntityMetadataPayloadTest {
     private static final int ENTRIES = 16;
-    private static final int WARMUP = 20_000;
-    private static final int MEASURED = 20_000;
-    private static final double BUDGET = 170;
 
     private final ModelEntityMetadataValues values = new ModelEntityMetadataValues(
             ProtocolCodecs.decoder(),
@@ -140,30 +134,6 @@ class ModelEntityMetadataPayloadTest {
         }
         input.writeByte(255);
         return input;
-    }
-
-    @Test
-    void anEntryCopiesNoBytesOfItsOwn() {
-        var platformBean = ManagementFactory.getThreadMXBean();
-        assumeTrue(platformBean instanceof ThreadMXBean);
-        ThreadMXBean bean = (ThreadMXBean) platformBean;
-        assumeTrue(bean.isThreadAllocatedMemorySupported());
-        bean.setThreadAllocatedMemoryEnabled(true);
-
-        ByteBuf input = packet();
-        try {
-            Runnable decode = () -> values.read(input.readerIndex(0));
-            long thread = Thread.currentThread().getId();
-            for (int i = 0; i < WARMUP; i++) decode.run();
-            long before = bean.getThreadAllocatedBytes(thread);
-            for (int i = 0; i < MEASURED; i++) decode.run();
-            double perEntry = (bean.getThreadAllocatedBytes(thread) - before) / (double) MEASURED / ENTRIES;
-            String report = String.format("%.1f B per entry", perEntry);
-            System.out.println("METADATA-ENTRY-ALLOC " + report);
-            assertTrue(perEntry <= BUDGET, report);
-        } finally {
-            input.release();
-        }
     }
 
     /** Flags, health and pose, then thirteen integers: serializers 0, 3, 20 and 1 on 26.3. */

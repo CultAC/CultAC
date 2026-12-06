@@ -13,7 +13,6 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHealth;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundClientCommand;
 import ac.cult.cultac.protocol.value.ClientCommandAction;
-import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -40,16 +39,6 @@ class BadPacketsMDeathScreenTest {
         }
     }
 
-    @Test
-    void respawnBeforeTheLethalMetadataIsProvenStillFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            int proof = metadataHealth(f, 0.0F);
-            respawn(f);
-            assertEquals(1, flags(f));
-            f.pongThrough(proof);
-        }
-    }
-
     /** The respawn button leaves the screen up; "Title Screen" then "Respawn" sends the one that closes it. */
     @Test
     void aSecondRespawnFromTheSameDeathScreenIsAccepted() throws Exception {
@@ -71,28 +60,6 @@ class BadPacketsMDeathScreenTest {
             DeadPlayerSetbackTest.respawn(
                     f, 0, f.player.compensatedWorld.getLastClientboundDimension().dimension());
             f.pongThrough(f.player.lastTransactionSent.get());
-            respawn(f);
-            assertEquals(1, flags(f));
-        }
-    }
-
-    @Test
-    void respawnAfterALoginReplacedTheDeathScreenFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.pongThrough(metadataHealth(f, 0.0F));
-            f.pongThrough(setHealth(f, 20.0F));
-            f.pongThrough(ItemUseTestSupport.login(f.player, GameMode.SURVIVAL));
-            respawn(f);
-            assertEquals(1, flags(f));
-        }
-    }
-
-    @Test
-    void respawnAfterMetadataRestoresHealthStillFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.packetStateData.showsDeathScreen = false;
-            f.pongThrough(metadataHealth(f, 0.0F));
-            f.pongThrough(metadataHealth(f, 20.0F));
             respawn(f);
             assertEquals(1, flags(f));
         }

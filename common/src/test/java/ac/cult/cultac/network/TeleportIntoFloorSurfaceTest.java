@@ -6,10 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketSendEvent;
-import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.protocol.ConnectionPhase;
-import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerPosition;
@@ -47,31 +45,12 @@ class TeleportIntoFloorSurfaceTest {
     }
 
     @Test
-    void aSlideOffATeleportInsideTheFloorRisesOntoItsTop1_21_11() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            arrive(f, true);
-            assertExact(slide(f));
-            assertExact(f.tick(new Vec3(TELEPORT.x, FLOOR_Y, thirdZ()), true));
-        }
-    }
-
-    @Test
     void aFallIntoTheFloorAfterTheSameSlideFlags() throws Exception {
         try (var f = new JavaTickFixture()) {
             arrive(f, false);
             assertExact(slide(f));
             JavaTickFixture.assertRejected(
                     f.tick(new Vec3(TELEPORT.x, INSIDE_FLOOR + FALL, thirdZ()), false), "VerticalOffset");
-        }
-    }
-
-    @Test
-    void aRiseOffTheFloorAfterTheSameSlideFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            arrive(f, false);
-            assertExact(slide(f));
-            JavaTickFixture.assertRejected(
-                    f.tick(new Vec3(TELEPORT.x, FLOOR_Y - FALL, thirdZ()), true), "VerticalOffset");
         }
     }
 

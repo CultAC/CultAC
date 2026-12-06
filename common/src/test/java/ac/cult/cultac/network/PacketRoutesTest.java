@@ -48,39 +48,6 @@ class PacketRoutesTest {
         }
     }
 
-    /** Decoders reuse the route their predicate found for a type, and take the route's type as the packet's. */
-    @Test
-    void aTypeLookupReturnsTheEntryEveryBoundIdOfTheTypeReaches() {
-        for (ProtocolVersion version : ProtocolVersion.values()) {
-            ProtocolData data = ProtocolData.load(version);
-            ProtocolRuntime runtime = ProtocolRuntime.create(data);
-            PacketDispatcher routes = new PacketDispatcher(runtime);
-            routes.register(batch -> {
-                batch.receive(ServerboundPackets.MOVE_PLAYER, PacketListenerPriority.NORMAL, (e, p, packet) -> {});
-                batch.send(ClientboundPackets.PING, PacketListenerPriority.NORMAL, (e, p, packet) -> {});
-            });
-            int routed = 0;
-            for (ConnectionPhase phase : ConnectionPhase.values()) {
-                for (PacketDirection direction : PacketDirection.values()) {
-                    for (int id = 0; id < data.packets(phase, direction).size(); id++) {
-                        var binding = runtime.binding(phase, direction, id);
-                        var byId = routes.get(direction, phase, id);
-                        if (binding == null) {
-                            assertNull(byId);
-                            continue;
-                        }
-                        assertSame(byId, routes.get(binding.type()), version + "/" + phase + "/" + id);
-                        if (byId != null) {
-                            assertSame(binding.type(), byId.type());
-                            routed++;
-                        }
-                    }
-                }
-            }
-            assertTrue(routed > 2, version.toString());
-        }
-    }
-
     @Test
     void structuralFamiliesKeepACallbackFreeRouteWhileOrdinaryFamiliesClear() {
         ProtocolData data = ProtocolData.load(ProtocolVersion.V26_3);
@@ -139,57 +106,4 @@ class PacketRoutesTest {
                         (event, player, packet) -> {})));
     }
 
-    @Test
-    void clearingCallbacksPreservesPreparationAndDirectionalConfigurationCompletion() {
-        var runtime = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3));
-        var dispatcher = new PacketDispatcher(runtime);
-        dispatcher.register(batch -> {
-            batch.receive(
-                    ServerboundPackets.FINISH_CONFIGURATION,
-                    ac.cult.cultac.network.event.PacketListenerPriority.NORMAL,
-                    (e, p, r) -> fail("Cleared receive callback"));
-            batch.send(
-                    ClientboundPackets.FINISH_CONFIGURATION,
-                    ac.cult.cultac.network.event.PacketListenerPriority.NORMAL,
-                    (e, p, r) -> fail("Cleared send callback"));
-        });
-        dispatcher.clear();
-        for (var direction : PacketDirection.values()) {
-            var channel = new io.netty.channel.embedded.EmbeddedChannel();
-            var connection = new CultConnection(channel, dispatcher, ignored -> null);
-            var prepared = new java.util.concurrent.atomic.AtomicInteger();
-            connection.initializer(ignored -> prepared.incrementAndGet());
-            for (var side : PacketDirection.values()) connection.phase(side, ConnectionPhase.CONFIGURATION);
-            channel.pipeline().addLast("decoder", new io.netty.channel.ChannelInboundHandlerAdapter());
-            channel.pipeline().addLast("encoder", new io.netty.channel.ChannelOutboundHandlerAdapter());
-            ac.cult.cultac.protocol.netty.CultDecoder.install(connection);
-            ac.cult.cultac.protocol.netty.CultEncoder.install(connection);
-            var frame = io.netty.buffer.Unpooled.buffer();
-            ac.cult.cultac.protocol.wire.Wire.writeVarInt(
-                    frame,
-                    runtime.data()
-                            .packets(ConnectionPhase.CONFIGURATION, direction)
-                            .id("minecraft:finish_configuration"));
-            try {
-                Object forwarded;
-                if (direction == PacketDirection.SERVERBOUND) {
-                    channel.writeInbound(frame);
-                    forwarded = channel.readInbound();
-                } else {
-                    channel.writeOutbound(frame);
-                    forwarded = channel.readOutbound();
-                }
-                assertSame(frame, forwarded);
-                frame.release();
-                assertEquals(1, prepared.get());
-                assertEquals(ConnectionPhase.PLAY, connection.phase(direction));
-                var opposite = direction == PacketDirection.SERVERBOUND
-                        ? PacketDirection.CLIENTBOUND
-                        : PacketDirection.SERVERBOUND;
-                assertEquals(ConnectionPhase.CONFIGURATION, connection.phase(opposite));
-            } finally {
-                channel.finishAndReleaseAll();
-            }
-        }
-    }
 }

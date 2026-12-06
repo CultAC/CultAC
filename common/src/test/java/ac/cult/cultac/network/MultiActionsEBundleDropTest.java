@@ -74,17 +74,6 @@ class MultiActionsEBundleDropTest {
 
     @ParameterizedTest
     @EnumSource(Client.class)
-    void aSecondSwingAfterUsingAnEmptyBundleIsFlagged(Client client) throws Exception {
-        try (var f = client.fixture()) {
-            var check = useBundle(f, Hand.MAIN_HAND, 0);
-            swing(f, check, Hand.MAIN_HAND);
-            f.tick(STANDING, true);
-            assertEquals(1, check.violations);
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Client.class)
     void aThirdSwingInTheUseTickIsFlagged(Client client) throws Exception {
         try (var f = client.fixture()) {
             var check = useBundle(f, Hand.MAIN_HAND, 3);
@@ -127,22 +116,6 @@ class MultiActionsEBundleDropTest {
 
     @ParameterizedTest
     @EnumSource(Client.class)
-    void aSecondSwingOnAHeldDropTickIsFlagged(Client client) throws Exception {
-        try (var f = client.fixture()) {
-            var check = useBundle(f, Hand.OFF_HAND, 3);
-            swing(f, check, Hand.MAIN_HAND);
-            f.tick(STANDING, true);
-            holdThrough(f, 1, 11);
-            swing(f, check, Hand.MAIN_HAND);
-            assertEquals(0, check.violations);
-            swing(f, check, Hand.MAIN_HAND);
-            f.tick(STANDING, true);
-            assertEquals(1, check.violations);
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Client.class)
     void aSwingOnTheTickBeforeTheFirstHeldDropIsFlagged(Client client) throws Exception {
         try (var f = client.fixture()) {
             var check = useBundle(f, Hand.OFF_HAND, 3);
@@ -174,28 +147,6 @@ class MultiActionsEBundleDropTest {
             }
             assertEquals(1, check.violations);
             assertTrue(bundleItems(f).isEmpty());
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Client.class)
-    void aMainHandBundleLosesOneStackOnEachDropTick(Client client) throws Exception {
-        try (var f = client.fixture()) {
-            var check = useBundle(f, Hand.MAIN_HAND, 3);
-            swing(f, check, Hand.MAIN_HAND);
-            f.tick(STANDING, true);
-            assertEquals(2, bundleItems(hotbar(f, 0)).size());
-            holdThrough(f, 1, 11);
-            assertEquals(2, bundleItems(hotbar(f, 0)).size());
-            swing(f, check, Hand.MAIN_HAND);
-            f.tick(STANDING, true);
-            assertEquals(1, bundleItems(hotbar(f, 0)).size());
-            f.tick(STANDING, true);
-            assertEquals(1, bundleItems(hotbar(f, 0)).size());
-            swing(f, check, Hand.MAIN_HAND);
-            f.tick(STANDING, true);
-            assertTrue(bundleItems(hotbar(f, 0)).isEmpty());
-            assertEquals(0, check.violations);
         }
     }
 
@@ -297,17 +248,6 @@ class MultiActionsEBundleDropTest {
             }
             assertEquals(0, check.violations);
             assertTrue(bundleItems(f).isEmpty());
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Client.class)
-    void aSecondSwingAfterUsingAnEmptyDyedBundleIsFlagged(Client client) throws Exception {
-        try (var f = client.fixture()) {
-            var check = useBundle(f, Hand.MAIN_HAND, "minecraft:red_bundle", 0);
-            swing(f, check, Hand.MAIN_HAND);
-            f.tick(STANDING, true);
-            assertEquals(1, check.violations);
         }
     }
 

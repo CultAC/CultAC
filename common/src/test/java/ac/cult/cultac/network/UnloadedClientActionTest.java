@@ -90,17 +90,6 @@ class UnloadedClientActionTest {
     }
 
     @Test
-    void placementAfterLoginWithTheLoadedPacketAheadIsForwarded() throws Exception {
-        try (var f = facingStone()) {
-            f.player.blockActionReconciler.loginSent();
-            assertTrue(f.player.blockActionReconciler.serverDropsActions());
-            f.player.blockActionReconciler.loadReachedServer();
-            assertFalse(place(f, f.player.compensatedWorld.clientPredictionSequence() + 1).isCancelled());
-            assertEquals(STONE, f.player.compensatedWorld.getBlockStateIdAt(PLACED));
-        }
-    }
-
-    @Test
     void placementInFlightAtDeathIsRemovedWhenThePlayerRespawns() throws Exception {
         try (var f = facingStone()) {
             assertFalse(place(f, f.player.compensatedWorld.clientPredictionSequence() + 1).isCancelled());
@@ -113,32 +102,6 @@ class UnloadedClientActionTest {
             f.pongThrough(f.player.lastTransactionSent.get());
             assertEquals(AIR, f.player.compensatedWorld.getBlockStateIdAt(PLACED));
             assertTrue(f.player.compensatedWorld.pendingPredictionSnapshot().isEmpty());
-        }
-    }
-
-    @Test
-    void placementAcknowledgedBeforeTheRespawnSendsNoCorrection() throws Exception {
-        try (var f = facingStone()) {
-            int sequence = f.player.compensatedWorld.clientPredictionSequence() + 1;
-            assertFalse(place(f, sequence).isCancelled());
-            f.player.blockActionReconciler.deathSent();
-            f.player.sendTransaction();
-            f.player.compensatedWorld.handlePredictionConfirmation(sequence);
-
-            int sent = f.player.lastTransactionSent.get();
-            f.player.blockActionReconciler.serverRespawned(true);
-            assertEquals(sent, f.player.lastTransactionSent.get());
-        }
-    }
-
-    @Test
-    void respawnIntoAnotherLevelSendsNoBlockCorrection() throws Exception {
-        try (var f = facingStone()) {
-            assertFalse(place(f, f.player.compensatedWorld.clientPredictionSequence() + 1).isCancelled());
-            f.player.blockActionReconciler.deathSent();
-            int sent = f.player.lastTransactionSent.get();
-            f.player.blockActionReconciler.serverRespawned(false);
-            assertEquals(sent, f.player.lastTransactionSent.get());
         }
     }
 

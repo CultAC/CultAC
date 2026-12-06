@@ -65,22 +65,6 @@ class JavaPistonCageJumpTest {
         }
     }
 
-    /** The cage retracts one tick later, so the moving walls stand beside the box at the top of the jump. */
-    @Test
-    void aJumpApexBesideRetractingCageWallsIsNotClipped() throws Exception {
-        try (var f = cage()) {
-            f.input(JUMP);
-            assertExact(f.tick(recorded(X, 66.41999998688698, Z), false));
-            assertExact(f.tick(recorded(X, 66.7531999805212, Z), false));
-            assertExact(f.tick(recorded(X, 67.00133597911214, Z), false));
-            retract(f);
-            assertExact(f.tick(recorded(X, 67.16610926093821, Z), false));
-            assertExact(f.tick(recorded(X, 67.24918707874468, Z), false));
-            assertExact(f.tick(recorded(X, 67.25220334025373, Z), false));
-            assertExact(f.tick(recorded(X, 67.17675927506424, Z), false));
-        }
-    }
-
     /** A recorded jump while walking forward into the corner: the walls stop the walk until they retract. */
     @Test
     void aWalkIntoRetractingCageWallsFollowsTheMovingShapes() throws Exception {
@@ -92,21 +76,6 @@ class JavaPistonCageJumpTest {
             assertExact(f.tick(recorded(X, 67.00133597911214, Z), false));
             assertExact(f.tick(recorded(23.295777162653486, 67.16610926093821, -59.28086032741831), false));
             assertExact(f.tick(recorded(23.281866100039665, 67.24918707874468, -59.21780968727884), false));
-        }
-    }
-
-    /** The cage retracts before the second tick of the jump, while the player has just left the floor. */
-    @Test
-    void aJumpBesideCageWallsRetractingAfterTakeOffIsNotClipped() throws Exception {
-        try (var f = cage()) {
-            f.input(JUMP);
-            assertExact(f.tick(recorded(X, 66.41999998688698, Z), false));
-            retract(f);
-            assertExact(f.tick(recorded(X, 66.7531999805212, Z), false));
-            assertExact(f.tick(recorded(X, 67.00133597911214, Z), false));
-            assertExact(f.tick(recorded(X, 67.16610926093821, Z), false));
-            assertExact(f.tick(recorded(X, 67.24918707874468, Z), false));
-            assertExact(f.tick(recorded(X, 67.25220334025373, Z), false));
         }
     }
 

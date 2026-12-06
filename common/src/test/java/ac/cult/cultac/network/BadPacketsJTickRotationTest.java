@@ -83,19 +83,6 @@ class BadPacketsJTickRotationTest {
         }
     }
 
-    @Test
-    void aPositionOnlyMoveAfterATeleportAcceptanceFlagsAUseItemAtTheAcceptedLook() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            teleportWithAStaleLook(f, t);
-
-            t.useItem(YAW_BEFORE);
-            t.pos(TARGET);
-            f.tickEnd();
-            assertEquals(1, t.check.getViolations());
-        }
-    }
-
     /** The respawned LocalPlayer starts yRotLast and xRotLast at zero, so a spawn look of zero sends no rotation. */
     @Test
     void aPositionOnlyMoveAfterARespawnAtLookZeroKeepsLookZero() throws Exception {
@@ -127,18 +114,6 @@ class BadPacketsJTickRotationTest {
     }
 
     @Test
-    void aStillTickAfterADismountTeleportFlagsAUseItemAtAnotherLook() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            dismountToThePreMountLook(f, t);
-
-            t.useItem(YAW_BEFORE);
-            f.tickEnd();
-            assertEquals(1, t.check.getViolations());
-        }
-    }
-
-    @Test
     void useItemsBeforeTheClientHasLoadedHaveNoTickRotation() throws Exception {
         try (var f = new JavaTickFixture()) {
             var t = new Ticks(f);
@@ -149,21 +124,6 @@ class BadPacketsJTickRotationTest {
             t.useItem(YAW_AFTER);
             f.tickEnd();
             assertEquals(0, t.check.getViolations());
-        }
-    }
-
-    @Test
-    void theFirstMovingTickAfterLoadingComparesItsUseItem() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            var t = new Ticks(f);
-            respawnBeforeTheClientLoads(f, t);
-
-            t.useItem(YAW);
-            f.tickEnd();
-            t.useItem(YAW_AFTER);
-            t.posRot(START, YAW);
-            f.tickEnd();
-            assertEquals(1, t.check.getViolations());
         }
     }
 

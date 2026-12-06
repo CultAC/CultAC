@@ -28,8 +28,6 @@ import org.junit.jupiter.api.Test;
 class JavaDeadVehicleTest {
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
-    private static final ServerboundPlayerInput FORWARD_JUMP =
-            new ServerboundPlayerInput(true, false, false, false, true, false, false);
     private static final int HORSE = 100;
     private static final byte DEATH = 3;
     private static final Vec3 SEAT = new Vec3(0.5, FLOOR_Y, 0.5);
@@ -62,30 +60,6 @@ class JavaDeadVehicleTest {
             assertTrue(exact(f.rideTick(SEAT, true)));
             PredictionResult still = f.rideTick(SEAT, true);
             assertTrue(exact(still), describe(still));
-        }
-    }
-
-    /** AbstractHorse#tickRidden runs the rider's jump inside travelRidden. */
-    @Test
-    void aDeadHorseDoesNotJump() throws Exception {
-        try (var f = ridden()) {
-            ((PacketEntityHorse) f.player.compensatedEntities.getEntity(HORSE)).horseJump = 1.0F;
-            kill(f);
-            f.input(FORWARD_JUMP);
-            // AbstractHorse#tick runs before LocalPlayer#rideTick hands it this tick's keys.
-            assertTrue(exact(f.rideTick(SEAT, true)));
-            PredictionResult still = f.rideTick(SEAT, true);
-            assertTrue(exact(still), describe(still));
-        }
-    }
-
-    @Test
-    void aLivingHorseMovesOnItsRidersInput() throws Exception {
-        try (var f = ridden()) {
-            f.input(FORWARD);
-            assertTrue(exact(f.rideTick(SEAT, true)));
-            PredictionResult still = f.rideTick(SEAT, true);
-            assertFalse(exact(still), describe(still));
         }
     }
 

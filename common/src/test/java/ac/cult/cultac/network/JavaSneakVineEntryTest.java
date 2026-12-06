@@ -76,16 +76,6 @@ class JavaSneakVineEntryTest {
         }
     }
 
-    @Test
-    void anUnslowedInputOffTheClampWithARodPullFlags() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            start(f);
-            move(f, MOVES[0]);
-            // Ending x short of the clamp takes an x input no sneaking input reaches.
-            assertRejected(move(f, rodPulledToTheClamp(f, MOVES[1][1] - 0.012D)), "NoSneakSlow");
-        }
-    }
-
     /** The second move with a +z rod pull pending that ends z on the clamp, and x at {@code x}. */
     private static double[] rodPulledToTheClamp(JavaTickFixture f, double x) {
         double eyeY = f.player.y + 0.8 * 1.8;

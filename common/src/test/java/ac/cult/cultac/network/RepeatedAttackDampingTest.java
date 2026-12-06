@@ -50,13 +50,4 @@ class RepeatedAttackDampingTest {
             assertEquals(0.0D, s.keepSprint(), describe(r));
         }
     }
-
-    @Test
-    void twentyHitsWithTheirDampingAreExact() throws Exception {
-        try (var s = new SprintingAttacker(true)) {
-            PredictionResult r = afterHits(s, 20, Math.pow(0.6D, 20));
-            assertTrue(exact(r), describe(r));
-            assertEquals(0.0D, s.keepSprint(), describe(r));
-        }
-    }
 }

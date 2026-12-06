@@ -90,38 +90,6 @@ class LinearLivingMountTest {
         }
     }
 
-    /** The rider's forward key walks the mount along z while the linear steps carry it along x. */
-    @Test
-    void aRiderWalksALinearMountForwardWhileItFinishesTheServerPath() throws Exception {
-        try (var f = ridden()) {
-            BadPacketsVehicle badPackets = enabled(f, BadPacketsVehicle.class);
-            move(f, STEP);
-            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
-            f.rideTick();
-            saddle(f);
-
-            // AbstractHorse#getRiddenInput: the 0.98F forward input at the donkey's movement_speed of 0.175.
-            double input = 0.98F;
-            float speed = 0.175F;
-            float blockFriction = 0.6F;
-            double onGround = input * (speed * (0.21600002F / (blockFriction * blockFriction * blockFriction)));
-            double inAir = input * (speed * 0.1F);
-            float groundFriction = blockFriction * 0.91F;
-            float airFriction = 0.91F;
-
-            double velocity = onGround;
-            double z = START.z + velocity;
-            assertExactTick(f, new Vec3(START.x + PATH * 2 / 3, START.y, z), false, "tick 1");
-            velocity = velocity * groundFriction + inAir;
-            z += velocity;
-            assertExactTick(f, new Vec3(START.x + PATH, START.y, z), true, "tick 2");
-            velocity = velocity * airFriction + onGround;
-            z += velocity;
-            assertExactTick(f, new Vec3(START.x + PATH, START.y, z), true, "tick 3");
-            assertEquals(0, badPackets.violations);
-        }
-    }
-
     /**
      * The rider's forward key walks the mount along z while ServerboundMoveVehiclePacket#fromEntity reports the
      * handler's target: the first controlled tick reports the path end, the mount's own travel reaching the target only

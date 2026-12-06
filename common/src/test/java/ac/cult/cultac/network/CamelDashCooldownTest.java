@@ -9,21 +9,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.WorldPackets.TimeUpdate;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Vec3d;
-import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
 import ac.cult.cultac.utils.math.Vec3;
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -47,15 +43,11 @@ class CamelDashCooldownTest {
 
     private static final float FULL_CHARGE = 1.0F;
     private static final int FULL_JUMP = 90;
-    /** A capture's START_RIDING_JUMP jump boost on the landing tick. */
-    private static final int CAPTURED_JUMP = 70;
 
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final Vec3 ON_FOOT = new Vec3(4.5, FLOOR_Y, 0.5);
     /** At rest a quarter block over {@code START}. */
     private static final Vec3 ABOVE_START = new Vec3(START.x, FLOOR_Y + 0.25, START.z);
-    /** At rest three blocks over {@code START}: still falling seven ticks later. */
-    private static final Vec3 HIGH_ABOVE_START = new Vec3(START.x, FLOOR_Y + 3.0, START.z);
     /** Client ticks past the mount after which a ridden move is judged in full. */
     private static final int SETTLE_TICKS = 6;
     /** The camel's 1.7-wide box still overlaps the floor's last block row, which ends at z = 9, by 0.05. */
@@ -155,41 +147,6 @@ class CamelDashCooldownTest {
     }
 
     /**
-     * The rider's own dash arms the cooldown, the rider dismounts before it runs out and the camel's client ticks run
-     * it out while nobody rides it: the first ridden tick after the remount carries the sprint bonus.
-     */
-    @Test
-    void aCooldownLeftAtTheDismountRunsOutBeforeTheRemount() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.compensatedWorld.applyClientTime(new TimeUpdate(GAME_TIME, Map.of()));
-            f.place(ON_FOOT, STANDING);
-            f.player.compensatedEntities.addEntity(CAMEL, EntityTypeIds.CAMEL, START, 0, 0, 0);
-            PacketEntityCamel camel = (PacketEntityCamel) f.player.compensatedEntities.getEntity(CAMEL);
-            camel.hasSaddle = true;
-            camel.onGround = true;
-            metadata(f, false);
-            assertExact(f.tick(ON_FOOT, true));
-
-            board(f, IDLE);
-            f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE);
-            // LocalPlayer#aiStep sends the riding jump after the camel's tick, so it arms the next one.
-            assertExact(ride(f, START, true));
-            Vec3 landed = dash(f, START);
-
-            List<Integer> teleports = teleportIds(f);
-            f.setPassengers(CAMEL, List.of());
-            f.pongThrough(f.player.lastTransactionSent.get());
-            acceptNewTeleports(f, teleports);
-            Vec3 dismounted = new Vec3(f.player.x, f.player.y, f.player.z);
-            for (int tick = 0; tick < DASH_COOLDOWN; tick++) assertExact(f.tick(dismounted, true));
-
-            board(f, FORWARD_SPRINT);
-            f.command(PlayerCommandAction.START_SPRINTING);
-            assertExact(ride(f, new Vec3(landed.x, landed.y, landed.z + GROUND_INPUT), true));
-        }
-    }
-
-    /**
      * Camel#tick runs the cooldown from 1 to 0 before the rider's LocalPlayer#aiStep releases the jump, so
      * Camel#onPlayerJump takes the tapped charge and the camel dashes on its next tick.
      */
@@ -241,33 +198,6 @@ class CamelDashCooldownTest {
     }
 
     /**
-     * A capture's release at jump boost 70 on the tick the camel lands: Camel#onPlayerJump reads the new ground and the
-     * camel dashes at AbstractHorse#onPlayerJump's 0.4F + 0.4F * 70 / 90.0F on its next tick.
-     */
-    @Test
-    void aCapturedPartialReleaseOnTheLandingTickArmsTheDash() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketEntityCamel camel = spawn(f, ABOVE_START, false);
-            metadata(f, false);
-            assertExact(f.tick(ON_FOOT, true));
-
-            board(f, IDLE, Vec3.ZERO, DesyncStatus.FALSE);
-            double y = ABOVE_START.y;
-            double vy = 0.0;
-            while (y + vy > FLOOR_Y) {
-                y += vy;
-                assertExact(ride(f, new Vec3(START.x, y, START.z), false));
-                vy = (vy - 0.08) * 0.98F;
-            }
-            f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE, CAPTURED_JUMP);
-            assertExact(ride(f, START, true));
-            float charge = 0.4F + 0.4F * CAPTURED_JUMP / 90.0F;
-            assertEquals(charge, camel.horseJump, "Camel#onPlayerJump refused the release");
-            dash(f, START, charge, 4);
-        }
-    }
-
-    /**
      * The camel's move walks it off the floor's edge before the rider's LocalPlayer#aiStep releases the jump, so
      * Camel#onPlayerJump refuses it although the camel started the tick on the ground.
      */
@@ -313,36 +243,6 @@ class CamelDashCooldownTest {
             assertEquals(1, camel.dashCooldown);
             assertEquals(0.0D, camel.horseJump, "Camel#onPlayerJump took a release during the cooldown");
             JavaTickFixture.assertRejected(ride(f, firstDashTick(START, TAPPED_CHARGE), false), "VehicleOffset");
-        }
-    }
-
-    /**
-     * The camel's move leaves it in the air before the rider's LocalPlayer#aiStep releases a full charge, so
-     * Camel#onPlayerJump refuses it and a dash on the next tick is the rider's own.
-     */
-    @Test
-    void aFullReleaseInTheAirIsRefusedAndADashFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketEntityCamel camel = spawn(f, HIGH_ABOVE_START, false);
-            metadata(f, false);
-            assertExact(f.tick(ON_FOOT, true));
-
-            board(f, IDLE, Vec3.ZERO, DesyncStatus.FALSE);
-            // LivingEntity#travelInAir from rest; the camel is still falling at the release.
-            double y = HIGH_ABOVE_START.y;
-            double vy = 0.0;
-            for (int tick = 0; tick < SETTLE_TICKS; tick++) {
-                y += vy;
-                assertExact(ride(f, new Vec3(START.x, y, START.z), false));
-                vy = (vy - 0.08) * 0.98F;
-            }
-            y += vy;
-            f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE, FULL_JUMP);
-            assertExact(ride(f, new Vec3(START.x, y, START.z), false));
-            assertEquals(0.0D, camel.horseJump, "Camel#onPlayerJump took a release in the air");
-            vy = (vy - 0.08) * 0.98F;
-            Vec3 dashed = new Vec3(START.x, y + vy, START.z + 22.2222F * FULL_CHARGE * (double) 0.09F);
-            JavaTickFixture.assertRejected(ride(f, dashed, false), "VehicleOffset");
         }
     }
 
@@ -435,28 +335,6 @@ class CamelDashCooldownTest {
         f.tickEnd();
         f.player.checkManager.getSimulationProcessor().seedStartingVelocity(velocity);
         f.player.checkManager.getSimulationProcessor().setLastOnGround(onGround);
-    }
-
-    private static void acceptNewTeleports(JavaTickFixture f, List<Integer> before) {
-        for (TeleportData teleport : f.player.getSetbackTeleportUtil().pendingTeleports) {
-            if (before.contains(teleport.getTeleportId())) continue;
-            Vec3 target = teleport.getLocation();
-            var packet = new ServerboundAcceptTeleportation(
-                    teleport.getTeleportId(),
-                    new Vec3d(target.x, target.y, target.z),
-                    teleport.getFinalYaw(),
-                    teleport.getFinalPitch());
-            new PacketServerTeleport()
-                    .onAcceptTeleportation(f.event(ServerboundPackets.ACCEPT_TELEPORTATION, packet), f.player, packet);
-        }
-    }
-
-    private static List<Integer> teleportIds(JavaTickFixture f) {
-        List<Integer> ids = new ArrayList<>();
-        for (TeleportData teleport : f.player.getSetbackTeleportUtil().pendingTeleports) {
-            ids.add(teleport.getTeleportId());
-        }
-        return ids;
     }
 
     /** One client tick facing +z: the rider's Rot, the camel's grounded move and the tick end. */

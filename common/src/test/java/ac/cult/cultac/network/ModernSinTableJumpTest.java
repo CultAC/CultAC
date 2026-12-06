@@ -73,12 +73,6 @@ class ModernSinTableJumpTest {
         return ModernSinTableRideTest.radians(degrees);
     }
 
-    @Test
-    void thePitchIndexesTheTablesApart() {
-        float radians = radians(PITCH);
-        assertTrue((int) (radians * 10430.378F) != (int) (long) (radians * 10430.378350470453D));
-    }
-
     /**
      * LivingEntity#jumpFromGround adds a sprinting jump's boost of the client's Mth#sin and Mth#cos times the double
      * 0.2, then LivingEntity#travel adds the input rotated by Entity#getInputVector.

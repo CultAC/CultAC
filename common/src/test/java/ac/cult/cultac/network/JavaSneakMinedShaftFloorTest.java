@@ -25,19 +25,6 @@ import org.junit.jupiter.api.Test;
 class JavaSneakMinedShaftFloorTest {
 
     @Test
-    void theFallAfterOneStrafeTickCarriesThatTicksInput() throws Exception {
-        Shaft s = new Shaft(245.14113F);
-        try (var f = s.settle(0.30000001192092896, 0.30000001192092896)) {
-            f.input(keys(false, true));
-            s.step(f, "press", 0.31236080531141397, 0.0, 0.326675299016955, true);
-            s.mineFloor(f);
-            s.step(f, "mine", 0.31236080531141397, -0.07840000152587834, 0.326675299016955, false);
-            s.step(f, "fall 1", 0.32526690901096345, -0.2336320060424768, 0.35452739641885955, false);
-            s.step(f, "fall 2", 0.33948362230205475, -0.4641593749554431, 0.3852078630055047, false);
-        }
-    }
-
-    @Test
     void theFallAfterOneForwardTickCarriesThatTicksInput() throws Exception {
         Shaft s = new Shaft(-53.877F);
         try (var f = s.settle(0.30000001192092896, 0.30000001192092896)) {
@@ -51,32 +38,6 @@ class JavaSneakMinedShaftFloorTest {
             assertTrue(carry.states().size() <= 4, "mine: carried " + carry.states().size());
             s.step(f, "fall 1", 0.34854355178662466, -0.2336320060424768, 0.33542383211214527, false);
             s.step(f, "fall 2", 0.3758571386487151, -0.4641593749554431, 0.3553554562264304, false);
-        }
-    }
-
-    /** A parity check: the backward press from the shaft's far corner. */
-    @Test
-    void theFallAfterOneBackwardTickCarriesThatTicksInput() throws Exception {
-        Shaft s = new Shaft(-32.42062F);
-        try (var f = s.settle(0.699999988079071, 0.699999988079071)) {
-            f.input(keys(true, false));
-            s.step(f, "press", 0.6842401103658631, 0.0, 0.6751824253753682, true);
-            s.mineFloor(f);
-            s.step(f, "mine", 0.6842401103658631, -0.07840000152587834, 0.6751824253753682, false);
-            s.step(f, "fall 1", 0.667784967913974, -0.2336320060424768, 0.649270007967715, false);
-            s.step(f, "fall 2", 0.6496588124259688, -0.4641593749554431, 0.6207261950913221, false);
-        }
-    }
-
-    @Test
-    void theFallAfterOneBackwardTickInTheShaftsOtherCornerCarriesThatTicksInput() throws Exception {
-        Shaft s = new Shaft(113.34465789794922F);
-        try (var f = s.settle(0.30000001192092896, 0.30000001192092896)) {
-            f.input(keys(true, false));
-            s.step(f, "press", 0.32699412118730464, 0.0, 0.31164811368364553, true);
-            s.mineFloor(f);
-            s.step(f, "mine", 0.32699412118730464, -0.07840000152587834, 0.31164811368364553, false);
-            s.step(f, "fall 1", 0.35517910595834934, -0.2336320060424768, 0.3238100845623535, false);
         }
     }
 

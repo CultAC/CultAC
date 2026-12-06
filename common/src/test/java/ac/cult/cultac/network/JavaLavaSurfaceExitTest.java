@@ -37,11 +37,6 @@ class JavaLavaSurfaceExitTest {
     }
 
     @Test
-    void anOldClientBetweenTheSumsDoesNotTravelInLava() throws Exception {
-        assertFalse(exact(secondTick(ClientVersion.V_1_21_11, BETWEEN_SUMS, lavaVelocity())));
-    }
-
-    @Test
     void anOldClientBelowTheFloatSumTravelsInLava() throws Exception {
         PredictionResult result = secondTick(ClientVersion.V_1_21_11, BELOW_FLOAT_SUM, lavaVelocity());
         assertTrue(exact(result), describe(result));

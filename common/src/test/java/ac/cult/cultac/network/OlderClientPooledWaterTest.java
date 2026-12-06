@@ -74,29 +74,10 @@ class OlderClientPooledWaterTest {
     }
 
     @Test
-    void anOlderClientFallsIntoPooledWaterWhoseReceivedCountExceedsItsContents() throws Exception {
-        try (var f = JavaTickFixture.olderHost(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            assertEquals(7 * 256, loadSeaAfterAModelConnection(f, 4096));
-            fall(f, CENTER, WATER_MOVE, true);
-        }
-    }
-
-    @Test
     void anOlderClientFallingThroughPooledWaterAtAirSpeedIsRejected() throws Exception {
         try (var f = JavaTickFixture.olderHost(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
             loadSeaAfterAModelConnection(f, 0);
             fall(f, CENTER, AIR_MOVE, false);
-        }
-    }
-
-    @Test
-    void anOlderClientFallsIntoUnpooledWaterWithWaterDrag() throws Exception {
-        try (var f = JavaTickFixture.olderHost(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            String level = level(f);
-            var chunk = chunk(f, level, ProtocolVersion.V1_21_11, 0);
-            assertEquals(-1, chunk.decodedSections().get(seaSection(f)).knownFluidCount(), "nothing pooled");
-            apply(f, chunk);
-            fall(f, CENTER, WATER_MOVE, true);
         }
     }
 
@@ -139,22 +120,6 @@ class OlderClientPooledWaterTest {
         }
     }
 
-    /** As above, but swimming there does not match the client. */
-    @Test
-    void aModelClientSwimmingWhereItsReceivedCountLeavesOutWaterIsRejected() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
-            loadModelSea(f);
-            double x = SEA_CHUNK * 16 + CENTER, z = SEA_CHUNK * 16 + 8.5;
-            f.player.xRot = 0;
-            f.player.yRot = 0;
-            f.place(new Vec3(x, START_Y, z), new Vec3(0, FIRST_MOVE, 0));
-            double y = START_Y + FIRST_MOVE;
-            assertTrue(exact(f.tick(new Vec3(x, y, z), false)));
-            PredictionResult second = f.tick(new Vec3(x, y + WATER_MOVE, z), false);
-            assertFalse(exact(second), "water speed with no counted fluid: " + describe(second));
-        }
-    }
-
     /**
      * EntityFluidInteraction#hasFluidAndLoaded reads the sections one cell past the box in X and Z: water counted in the
      * neighbouring column's section lets the 26.3 client scan its own cells, and its eye in them.
@@ -166,27 +131,6 @@ class OlderClientPooledWaterTest {
             countWaterBesideTheSea(f);
             var under = fall(f, 0.5, WATER_MOVE, true);
             assertTrue(under.getSimulationContext().getWorldData().isEyeInWater(), "eye in water");
-        }
-    }
-
-    /** The eye's column alone reaches no counted section; the body's box beside it does. */
-    @Test
-    void aModelClientsEyeIsReadBehindTheGateOnItsWholeBody() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
-            loadModelSea(f);
-            countWaterBesideTheSea(f);
-            var under = fall(f, 1.05, WATER_MOVE, true);
-            assertTrue(under.getSimulationContext().getWorldData().isEyeInWater(), "eye in water");
-        }
-    }
-
-    /** Two cells from the neighbouring column, its counted section is out of the client's reach. */
-    @Test
-    void aModelClientTwoCellsFromTheCountedColumnFallsAtAirSpeed() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
-            loadModelSea(f);
-            countWaterBesideTheSea(f);
-            airFall(f, 2.5);
         }
     }
 

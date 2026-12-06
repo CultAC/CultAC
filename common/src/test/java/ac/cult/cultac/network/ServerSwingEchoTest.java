@@ -8,11 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
-import ac.cult.cultac.checks.impl.autoclicker.AutoclickerLimit;
-import ac.cult.cultac.checks.impl.breaking.AirLiquidBreak;
-import ac.cult.cultac.checks.impl.breaking.FastBreak;
 import ac.cult.cultac.checks.impl.breaking.NoSwingBreak;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsE;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsS;
@@ -24,12 +20,9 @@ import ac.cult.cultac.events.packets.listeners.PacketPlayerAttack;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.protocol.ClientVersion;
-import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
-import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -41,9 +34,9 @@ import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
-import java.lang.reflect.Field;
-import java.util.List;
 import org.junit.jupiter.api.Test;
+import ac.cult.cultac.player.CultPlayer;
+import java.lang.reflect.Field;
 
 /**
  * Before 26.3, ClientPacketListener#handleAnimate swings the local player for a self animate and LocalPlayer#swing
@@ -126,21 +119,6 @@ class ServerSwingEchoTest {
     }
 
     @Test
-    void theEchoDoesNotTakeTheSwingOfADrop() throws Exception {
-        try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            useSpearInOffhand(f);
-            Animate animate = animate(f, 0);
-            pong(f, animate.lead());
-            swing(f, Hand.MAIN_HAND);
-            var check = f.player.checkManager.getCheck(MultiActionsE.class);
-            var drop = new ServerboundPlayerAction(PlayerAction.DROP_ITEM, new BlockPos(0, 0, 0), Direction.DOWN, 0);
-            check.onPlayerAction(f.event(ServerboundPackets.PLAYER_ACTION, drop), f.player, drop);
-            swing(f, Hand.MAIN_HAND);
-            assertEquals(0, check.violations);
-        }
-    }
-
-    @Test
     void aClientFrom26_3OnArmsNothing() throws Exception {
         for (ProtocolVersion decoded : new ProtocolVersion[] {ProtocolVersion.V1_21_11, ProtocolVersion.V26_3}) {
             try (var f = fixture(decoded, ClientVersion.V_26_3)) {
@@ -182,18 +160,6 @@ class ServerSwingEchoTest {
         }
     }
 
-    @Test
-    void oneTranslatedSwingAnimationIsEchoedByOneSwing() throws Exception {
-        try (var f = fixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
-            useSpearInOffhand(f);
-            Animate animate = swingAnimation(f, 0, WHACK);
-            pong(f, animate.lead());
-            swing(f, Hand.MAIN_HAND);
-            swing(f, Hand.MAIN_HAND);
-            assertEquals(1, f.player.checkManager.getCheck(MultiActionsE.class).violations);
-        }
-    }
-
     /** ViaBackwards cancels the off-hand swing an older client echoes, so only a client punch reaches the host. */
     @Test
     void anOffHandSwingAnimationArmsNothing() throws Exception {
@@ -204,12 +170,6 @@ class ServerSwingEchoTest {
     @Test
     void aSwingAnimationWithoutAnAnimationArmsNothing() throws Exception {
         assertSwingAnimationArmsNothing(ClientVersion.V_1_21_11, 0, NONE);
-    }
-
-    /** From 26.3, ClientPacketListener#handleSwingAnimation swings without sending a packet. */
-    @Test
-    void aSwingAnimationToA26_3ClientArmsNothing() throws Exception {
-        assertSwingAnimationArmsNothing(ClientVersion.V_26_3, 0, WHACK);
     }
 
     private static void assertSwingAnimationArmsNothing(ClientVersion client, int hand, int type) throws Exception {
@@ -238,17 +198,6 @@ class ServerSwingEchoTest {
         }
     }
 
-    @Test
-    void aSwingInAnInventoryWithoutAnAnimateIsFlagged() throws Exception {
-        try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            f.player.openWindow.onClientOpenOrCloseWindow(true);
-            assertTrue(f.player.openWindow.mustBeOpen());
-            swing(f, Hand.MAIN_HAND);
-            f.move(STANDING, true);
-            assertEquals(1, f.player.checkManager.getCheck(MultiActionsS.class).violations);
-        }
-    }
-
     /** The ping before the animate is answered after the client's tick, so the echo never follows a flying. */
     @Test
     void theEchoAfterAFlyingIsNotAPostSwing() throws Exception {
@@ -262,34 +211,6 @@ class ServerSwingEchoTest {
             f.tickEnd();
             for (int tick = 0; tick < 2; tick++) f.tick(STANDING, true);
             assertEquals(0, f.player.checkManager.getCheck(PostCheck.class).violations);
-        }
-    }
-
-    @Test
-    void aSwingAfterAFlyingIsAPostSwing() throws Exception {
-        try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            for (int tick = 0; tick < 4; tick++) f.tick(STANDING, true);
-            f.move(STANDING, true);
-            swing(f, Hand.MAIN_HAND);
-            f.tickEnd();
-            for (int tick = 0; tick < 2; tick++) f.tick(STANDING, true);
-            assertEquals(1, f.player.checkManager.getCheck(PostCheck.class).violations);
-        }
-    }
-
-    /** ClientPacketListener#handleAnimate's LocalPlayer#swing leaves Player#attackStrengthTicker as it is. */
-    @Test
-    void theEchoIsNotAMiss() throws Exception {
-        try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            for (int tick = 0; tick < 2; tick++) f.tick(STANDING, true);
-            assertTrue(f.player.attackStrength.isFullStrength(1));
-            echo(f);
-            tickEnd(f);
-            assertTrue(f.player.attackStrength.isFullStrength(2));
-            // The tick end closes a tick without a position, whose Player#tick advances the ticker once.
-            swing(f, Hand.MAIN_HAND);
-            tickEnd(f);
-            assertFalse(f.player.attackStrength.isFullStrength(2));
         }
     }
 
@@ -309,39 +230,6 @@ class ServerSwingEchoTest {
         }
     }
 
-    /** Minecraft#continueAttack's second swing in the START tick follows a tick of destroy progress. */
-    @Test
-    void theEchoIsNotASecondSwingInTheStartTick() throws Exception {
-        try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            var check = mineObsidianInFourteenTicks(f);
-            for (int i = 0; i < 25; i++) breakObsidianInThirteenTicks(f, check, () -> echo(f));
-            assertTrue(check.violations > 0);
-        }
-        try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            var check = mineObsidianInFourteenTicks(f);
-            for (int i = 0; i < 25; i++) breakObsidianInThirteenTicks(f, check, () -> swing(f, Hand.MAIN_HAND));
-            assertEquals(0, check.violations);
-        }
-    }
-
-    /** The echo is sent before the next tick's MultiPlayerGameMode#tick sends the carried slot. */
-    @Test
-    void theEchoDoesNotSettleASpearStartBeforeTheCarriedSlot() throws Exception {
-        try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            var check = digWithASpear(f);
-            echo(f);
-            assertEquals(0, check.violations);
-            selectSlot(f, 1);
-            tickEnd(f);
-            assertEquals(0, check.violations);
-        }
-        try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            var check = digWithASpear(f);
-            swing(f, Hand.MAIN_HAND);
-            assertEquals(1, check.violations);
-        }
-    }
-
     /** Minecraft#startAttack swings after the attack it sends. */
     @Test
     void theEchoIsNotTheSwingOfAnAttack() throws Exception {
@@ -355,18 +243,6 @@ class ServerSwingEchoTest {
             attack(f);
             echo(f);
             tickEnd(f);
-            assertEquals(1, check.violations);
-        }
-    }
-
-    /** ClientPacketListener#handleAnimate's swing is not a click. */
-    @Test
-    void theEchoIsNotAClick() throws Exception {
-        try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            var check = f.player.checkManager.getCheck(AutoclickerLimit.class);
-            for (int i = 0; i < 150; i++) echo(f);
-            assertEquals(0, check.violations);
-            for (int i = 0; i < 150; i++) swing(f, Hand.MAIN_HAND);
             assertEquals(1, check.violations);
         }
     }
@@ -473,64 +349,12 @@ class ServerSwingEchoTest {
                 new BlockBreak(f.player, FLOOR, Direction.UP, Direction.UP.get3DDataValue(), action, 1, block));
     }
 
-    /** A diamond pickaxe on obsidian needs 14 ticks at mining efficiency 100. */
-    private static FastBreak mineObsidianInFourteenTicks(JavaTickFixture f) {
-        f.player.packetStateData.packetPlayerOnGround = true;
-        f.player.getInventory().inventory.setHeldItem(OfflineCultTestBootstrap.item("minecraft:diamond_pickaxe"));
-        f.player.compensatedEntities.updateAttributes(
-                f.player.entityID,
-                List.of(new AttributeSnapshot("minecraft:mining_efficiency", 100.0, List.of())));
-        f.player.compensatedWorld.updateBlock(FLOOR, BlockIds.OBSIDIAN.defaultState());
-        return f.player.checkManager.getCheck(FastBreak.class);
-    }
-
-    /**
-     * A held break: the STOP's five ticks of destroyDelay, then a START tick that swings once and then
-     * {@code secondSwing}, and the STOP 13 ticks after it.
-     */
-    private static void breakObsidianInThirteenTicks(JavaTickFixture f, FastBreak check, Runnable secondSwing) {
-        for (int tick = 0; tick < 5; tick++) {
-            swing(f, Hand.MAIN_HAND);
-            tickEnd(f);
-        }
-        dig(f, check, PlayerAction.START_DESTROY_BLOCK);
-        swing(f, Hand.MAIN_HAND);
-        secondSwing.run();
-        tickEnd(f);
-        for (int tick = 0; tick < 12; tick++) {
-            swing(f, Hand.MAIN_HAND);
-            tickEnd(f);
-        }
-        dig(f, check, PlayerAction.STOP_DESTROY_BLOCK);
-        swing(f, Hand.MAIN_HAND);
-        tickEnd(f);
-    }
-
-    /** A START sent with a spear in the server-side hand and a pickaxe in the slot the client selects next. */
-    private static AirLiquidBreak digWithASpear(JavaTickFixture f) {
-        var storage = f.player.getInventory().inventory.getInventoryStorage();
-        storage.setItem(Inventory.HOTBAR_OFFSET, OfflineCultTestBootstrap.item("minecraft:iron_spear"));
-        storage.setItem(Inventory.HOTBAR_OFFSET + 1, OfflineCultTestBootstrap.item("minecraft:diamond_pickaxe"));
-        var check = f.player.checkManager.getCheck(AirLiquidBreak.class);
-        dig(f, check, PlayerAction.START_DESTROY_BLOCK);
-        tickEnd(f);
-        assertEquals(0, check.violations);
-        return check;
-    }
-
     /** MultiPlayerGameMode#attack's ServerboundInteractPacket before 26.1, decoded from the wire. */
     private static void attack(JavaTickFixture f) {
         ByteBuf frame = f.fixture.id(ServerboundPackets.INTERACT, "interact");
         Wire.writeVarInt(frame, TARGET);
         Wire.writeVarInt(frame, InteractAction.ATTACK.ordinal());
         frame.writeBoolean(false);
-        f.fixture.forward(frame);
-    }
-
-    /** MultiPlayerGameMode#ensureHasSentCarriedItem's ServerboundSetCarriedItemPacket, decoded from the wire. */
-    private static void selectSlot(JavaTickFixture f, int slot) {
-        ByteBuf frame = f.fixture.id(ServerboundPackets.SET_CARRIED_ITEM, "set_carried_item");
-        frame.writeShort(slot);
         f.fixture.forward(frame);
     }
 

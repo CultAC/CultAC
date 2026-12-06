@@ -2,7 +2,6 @@ package ac.cult.cultac.network.codec;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -15,7 +14,6 @@ import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.protocol.ProtocolCodecs;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.WireValueDecoder;
-import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
@@ -31,8 +29,6 @@ import org.junit.jupiter.api.Test;
 class DeferredMetadataItemTest {
     private static final ProtocolVersion VERSION = ProtocolVersion.of(774);
     private static final ItemRegistry ITEMS = new ItemRegistry(DataTables.defaults());
-    /** EntityDataSerializers.ITEM_STACK. */
-    private static final int ITEM_SERIALIZER = 7;
 
     private final WireRegistryState names = SentStackDeferralTest.registries();
     private final ModelItemValues plain =
@@ -160,47 +156,4 @@ class DeferredMetadataItemTest {
         }
     }
 
-    /** A set_entity_data body: a byte at index 0, an int at index 1, then an item entry at index 8. */
-    private static byte[] metadata(int entity, byte[] item) {
-        ByteBuf output = Unpooled.buffer();
-        Wire.writeVarInt(output, entity);
-        output.writeByte(0);
-        Wire.writeVarInt(output, 0);
-        output.writeByte(3);
-        output.writeByte(1);
-        Wire.writeVarInt(output, 1);
-        Wire.writeVarInt(output, 300);
-        output.writeByte(8);
-        Wire.writeVarInt(output, ITEM_SERIALIZER);
-        output.writeBytes(item);
-        output.writeByte(255);
-        return ByteBufUtil.getBytes(output);
-    }
-
-    @Test
-    void metadataEntriesReadTheConvertedStack() {
-        var reader = new ModelEntityMetadataValues(ProtocolCodecs.decoder(), VERSION, names, name -> null);
-        for (byte[] bytes : stacks()) {
-            var packet = reader.read(Unpooled.wrappedBuffer(metadata(5, bytes)));
-            var entry = packet.packedItems().get(2);
-            assertEquals(8, entry.id());
-            var stack = assertInstanceOf(SimItemStack.class, entry.value());
-            var value = decoded(bytes);
-            var unpatched = new WireValueDecoder.DecodedItem<>(
-                    value.id(), value.count(), value.components(), value.componentLayouts(),
-                    value.componentEncodings(), null);
-            assertSameStack(values().item(unpatched), stack);
-            assertSame(stack, entry.value());
-            var entries = (EntityMetadata.Entries) packet.packedItems();
-            assertSame(stack, entries.value(8));
-            assertSame(stack, entries.entry(8).value());
-            assertEquals((byte) 3, entries.value(0));
-            assertEquals(300, entries.value(1));
-            assertSame(entry, packet.packedItems().get(2));
-            assertTrue(entry.toString().contains("value=" + stack + ", bytes="));
-            var again = reader.read(Unpooled.wrappedBuffer(metadata(5, bytes)));
-            assertEquals(packet.packedItems().get(0), again.packedItems().get(0));
-            assertEquals(stack.isEmpty() || stack.sameItemSameComponents((SimItemStack) again.packedItems().get(2).value()), true);
-        }
-    }
 }

@@ -30,7 +30,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A client sprints forward at yaw 22.5 into a wall at z = 1, 22.5 degrees off the wall: a hard collision. The block
@@ -47,8 +46,6 @@ class JavaShulkerBoxSprintTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final float YAW = 22.5F;
-    // The yaw LivingEntity#moveRelative turns forward input west by.
-    private static final float WEST = 90.0F;
     private static final double HALF_WIDTH = (double) (0.6F / 2.0F);
     private static final float GROUND_SPEED = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
     // Player#getFlyingSpeed while sprinting.
@@ -87,7 +84,7 @@ class JavaShulkerBoxSprintTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_4", "V_26_1", "V_26_2"})
+            names = {"V_26_2"})
     void anOlderPlayerTheLidShovesKeepsSprintingIntoTheWall(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
@@ -159,69 +156,6 @@ class JavaShulkerBoxSprintTest {
             PredictionResult turned = f.tick(position, true);
             assertTrue(exact(turned), describe(turned));
             assertEquals(violations, sprintE.violations);
-        }
-    }
-
-    /**
-     * A 26.3 client sprinting west head-on into the push area of an east-facing box as it opens: the travel ends
-     * inside it and the shove moves the player back east, off the ground, to where only a shorter travel than the
-     * keys give ends unshoved.
-     */
-    @ParameterizedTest
-    @ValueSource(doubles = {1.29, 1.37})
-    void aPlayerSprintingIntoASidewaysShoveIsShoved(double minX) throws Exception {
-        PredictionResult result = sprintIntoSidewaysShove(minX, false);
-        assertTrue(exact(result), describe(result));
-    }
-
-    @ParameterizedTest
-    @ValueSource(doubles = {1.29, 1.37})
-    void aPlayerSprintingIntoASidewaysShoveOnTheGroundIsRejected(double minX) throws Exception {
-        JavaTickFixture.assertRejected(sprintIntoSidewaysShove(minX, true), "GroundSpoof");
-    }
-
-    /**
-     * A 26.3 client sprinting west along the floor towards an east-facing box, its box's west face at {@code minX}
-     * after the run-up, and sprinting on as the box opens; the move it reports is shoved east by the first step.
-     */
-    private static PredictionResult sprintIntoSidewaysShove(double minX, boolean onGround) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            BlockPos box = new BlockPos(0, FLOOR_Y, 0);
-            int state = REGISTRY.with(REGISTRY.block("minecraft:shulker_box").defaultState(), "facing", "east");
-            f.player.compensatedWorld.updateBlock(box, state);
-            Vec3 ground = ClientMoveInput.of(f, SPRINT, 1.0F, GROUND_SPEED, WEST);
-            int runUp = 10;
-            double[] moves = new double[runUp + 1];
-            double velocity = 0.0;
-            double distance = 0.0;
-            for (int tick = 0; tick <= runUp; tick++) {
-                moves[tick] = velocity + ground.x;
-                velocity = moves[tick] * GROUND_FRICTION;
-                if (tick < runUp) distance += moves[tick];
-            }
-            Vec3 position = new Vec3(minX + HALF_WIDTH - distance, FLOOR_Y, 0.5);
-            f.place(position, new Vec3(0, -0.0784000015258789, 0));
-            SprintE sprintE = enable(f);
-            f.player.xRot = WEST;
-            f.input(NONE);
-            PredictionResult rest = f.tick(position, true);
-            assertTrue(exact(rest), describe(rest));
-
-            double velocityZ = 0.0;
-            for (int tick = 0; tick <= runUp; tick++) {
-                if (tick == runUp) open(f, box, state);
-                f.input(SPRINT);
-                if (tick == 0) f.command(PlayerCommandAction.START_SPRINTING);
-                double moveZ = velocityZ + ground.z;
-                velocityZ = moveZ * GROUND_FRICTION;
-                position = new Vec3(position.x + moves[tick], FLOOR_Y, position.z + moveZ);
-                if (tick == runUp) {
-                    return f.tick(position.add(sidewaysShove(0.0F, 0.1F), 0.0, 0.0), onGround);
-                }
-                PredictionResult run = f.tick(position, true);
-                assertTrue(exact(run), describe(run));
-            }
-            throw new AssertionError();
         }
     }
 

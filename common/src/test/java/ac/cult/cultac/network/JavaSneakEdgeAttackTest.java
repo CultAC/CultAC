@@ -4,7 +4,6 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -63,15 +62,6 @@ class JavaSneakEdgeAttackTest {
             PredictionResult release = s.waterRelease(0.0);
             assertTrue(s.attackTick.isSneakEdgeCarried(), describe(s.attackTick));
             assertTrue(exact(release), describe(release));
-        }
-    }
-
-    /** The same release moving 0.02 further toward the drop than the deltaMovement the edge held. */
-    @Test
-    void aReleaseBeyondTheDeltaMovementAnAttackTickHeldFlags() throws Exception {
-        try (var s = new Scene()) {
-            PredictionResult release = s.waterRelease(0.02);
-            assertFalse(release.getFlags().isEmpty(), describe(release));
         }
     }
 

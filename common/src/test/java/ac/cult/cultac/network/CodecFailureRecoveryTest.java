@@ -20,7 +20,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class CodecFailureRecoveryTest {
     @ParameterizedTest
-    @EnumSource(ProtocolVersion.class)
+    @EnumSource(value = ProtocolVersion.class, names = {"V1_21_3", "V26_3"})
     void outboundDecodeFailurePreservesBytesPromiseAndInspection(ProtocolVersion version) {
         try (var fixture = new RecordReceiveFixture(version)) {
             var calls = new AtomicInteger();

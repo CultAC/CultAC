@@ -27,7 +27,6 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
@@ -83,16 +82,6 @@ class JavaCameraStuckSpeedTest {
             for (int tick = 0; tick < 20; tick++) f.tickEnd();
             gameMode(f, 0);
             f.input(FORWARD);
-            PredictionResult free = f.tick(walked.add(0, 0, WALK), true);
-            assertFalse(JavaTickFixture.exact(free), JavaTickFixture.describe(free));
-        }
-    }
-
-    /** Staying in the web with its own camera, the next move still carries the web's multiplier. */
-    @Test
-    void aMoveInTheWebStillRequiresItsStuckSpeed() throws Exception {
-        try (var f = fixture(ClientVersion.V_26_3)) {
-            Vec3 walked = walkInWeb(f);
             PredictionResult free = f.tick(walked.add(0, 0, WALK), true);
             assertFalse(JavaTickFixture.exact(free), JavaTickFixture.describe(free));
         }

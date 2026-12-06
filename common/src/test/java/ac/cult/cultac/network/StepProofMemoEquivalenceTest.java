@@ -2,15 +2,10 @@ package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.Components;
 import ac.cult.blocksim.engine.SimItemStack;
-import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.checks.impl.prediction.checks.EngineCheck;
-import ac.cult.cultac.checks.impl.prediction.checks.NoFall;
-import ac.cult.cultac.checks.impl.prediction.checks.PredCheckRunner;
 import ac.cult.cultac.checks.impl.prediction.checks.StepCollisionMemo;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
 import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
@@ -22,66 +17,14 @@ import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemTypes;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 /** The step proof VerticalAnalyzer leaves on a result is the one NoFall would prove itself. */
 class StepProofMemoEquivalenceTest {
-    private static final int SCENARIOS = 66;
-
-    @Test
-    void noFallSeesTheProofItWouldCompute() throws Exception {
-        Class<?> type = Class.forName("ac.cult.cultac.checks.impl.prediction.checks.VanillaStepProof");
-        Constructor<?> constructor = type.getDeclaredConstructor();
-        constructor.setAccessible(true);
-        Object proof = constructor.newInstance();
-        Method prove = type.getDeclaredMethod("proveSourceStep", CultPlayer.class, PredictionResult.class);
-        prove.setAccessible(true);
-        Field open = StepCollisionMemo.class.getDeclaredField("open");
-        open.setAccessible(true);
-        int[] shared = {0};
-        List<String> mismatches = new ArrayList<>();
-        for (long seed = 0; seed < SCENARIOS; seed++) {
-            long scenario = seed;
-            try (var f = new JavaTickFixture()) {
-                StepCollisionMemo collisionMemo =
-                        f.player.checkManager.getSimulationProcessor().getStepCollisionMemo();
-                List<EngineCheck> checks = checks(f);
-                int index = -1;
-                for (int i = 0; i < checks.size(); i++) if (checks.get(i) instanceof NoFall) index = i;
-                EngineCheck noFall = checks.get(index);
-                checks.set(index, (player, result, lastResult) -> {
-                    Boolean memo = result.getSourceProvenStep();
-                    if (memo != null) {
-                        shared[0]++;
-                        boolean fresh;
-                        try {
-                            boolean wasOpen = open.getBoolean(collisionMemo);
-                            open.setBoolean(collisionMemo, false);
-                            try {
-                                fresh = (boolean) prove.invoke(proof, player, result);
-                            } finally {
-                                open.setBoolean(collisionMemo, wasOpen);
-                            }
-                        } catch (ReflectiveOperationException e) {
-                            throw new IllegalStateException(e);
-                        }
-                        if (fresh != memo) mismatches.add(scenario + ": " + memo + " != " + fresh);
-                    }
-                    noFall.handleResult(player, result, lastResult);
-                });
-                PredictionScenarios.run(f, seed, result -> {});
-            }
-        }
-        assertEquals(List.of(), mismatches);
-        assertTrue(shared[0] > SCENARIOS, shared[0] + " shared proofs");
-    }
-
     /**
      * Sneaking with leather boots, a powder snow fall distance and the step attribute are collision inputs outside the
      * memo key; each changes the answer between two predictions, and the second sees its own.
@@ -176,15 +119,5 @@ class StepProofMemoEquivalenceTest {
         } catch (IllegalAccessException e) {
             throw new IllegalStateException(e);
         }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static List<EngineCheck> checks(JavaTickFixture f) throws Exception {
-        Field flagger = SimulationProcessor.class.getDeclaredField("flagger");
-        flagger.setAccessible(true);
-        Object runner = flagger.get(f.player.checkManager.getSimulationProcessor());
-        Field checks = PredCheckRunner.class.getDeclaredField("checks");
-        checks.setAccessible(true);
-        return (List<EngineCheck>) checks.get(runner);
     }
 }

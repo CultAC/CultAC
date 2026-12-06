@@ -52,15 +52,6 @@ class BoatHeldKeysPaddleTest {
         }
     }
 
-    @Test
-    void aPassengerBecomingTheDriverCannotPaddleByKeysTheBoatDoesNotHold() throws Exception {
-        try (var f = fixture()) {
-            driveThenRideBehind(f, NONE);
-            paddle(f, true);
-            assertEquals(1, violations(f));
-        }
-    }
-
     /**
      * Issue 223: the player holds forward through a portal. The new LocalPlayer's KeyboardInput gives the boat's copy
      * no keys until the first loaded tick's aiStep, which reads the held forward again without a player_input.

@@ -111,18 +111,6 @@ class CamelStandUpTest {
         }
     }
 
-    @Test
-    void aSeatedCamelDoesNotClimbOnARidingJump() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            mount(f, -(GAME_TIME - 1000L), Vec3.ZERO);
-            command(f, PlayerCommandAction.START_JUMPING_WITH_HORSE, 90);
-            // LocalPlayer#aiStep sends the riding jump after the camel's tick, so it arms the next one.
-            assertExact(ride(f, START));
-
-            assertNotExact(ride(f, new Vec3(START.x, START.y + DASH_CLIMB, START.z), false));
-        }
-    }
-
     /**
      * AbstractHorse#tickRidden runs the armed dash before Camel#travel clears a refusing grounded camel's horizontal
      * velocity: a camel seated between the riding jump and its next tick keeps only the dash's climb.

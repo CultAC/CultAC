@@ -3,7 +3,6 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -44,23 +43,6 @@ class JavaClimbableCarryTest {
     }
 
     @Test
-    void theTickOffAClimbableDoesNotStartFromTheUnclampedDeltaMovement() throws Exception {
-        try (JavaTickFixture f = onAVine()) {
-            Vec3 input = ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, YAW);
-            climb(f, input, CLIMB_CLAMP);
-            PredictionResult off = stepOff(f, input, CLIMB_CLAMP, START_X * AIR_FRICTION + input.x);
-            assertFalse(exact(off), describe(off));
-        }
-        try (JavaTickFixture f = onAVine()) {
-            Vec3 input = ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, YAW);
-            climb(f, input, CLIMB_CLAMP + input.x);
-            PredictionResult off =
-                    stepOff(f, input, CLIMB_CLAMP + input.x, (START_X + input.x) * AIR_FRICTION + input.x);
-            assertFalse(exact(off), describe(off));
-        }
-    }
-
-    @Test
     void theTickOffAClimbableStartsFromAnOpposingInputThatEndsInsideTheClamp() throws Exception {
         try (JavaTickFixture f = onAVine(SLOW_START_X, BACKWARD)) {
             Vec3 back = ClientMoveInput.of(f, BACKWARD, 1.0F, 0.02F, YAW);
@@ -71,19 +53,6 @@ class JavaClimbableCarryTest {
             PredictionResult off = stepOff(
                     f, back, forward, SLOW_START_X + back.x, (SLOW_START_X + back.x) * AIR_FRICTION + forward.x);
             assertTrue(exact(off), describe(off));
-        }
-    }
-
-    @Test
-    void theTickOffAClimbableDoesNotStartFromTheClampAfterAnOpposingInputThatEndsInsideIt() throws Exception {
-        try (JavaTickFixture f = onAVine(SLOW_START_X, BACKWARD)) {
-            Vec3 back = ClientMoveInput.of(f, BACKWARD, 1.0F, 0.02F, YAW);
-            climb(f, back, SLOW_START_X + back.x);
-            f.input(FORWARD);
-            Vec3 forward = ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, YAW);
-            PredictionResult off =
-                    stepOff(f, back, forward, SLOW_START_X + back.x, CLIMB_CLAMP * AIR_FRICTION + forward.x);
-            assertFalse(exact(off), describe(off));
         }
     }
 

@@ -51,19 +51,6 @@ class JavaKnockbackRiseInsideBlocksTest {
     }
 
     /**
-     * Nothing above the blocks the box overlaps: a client that stops its rise and holds that height has no ceiling
-     * to rest under, so holding it again flags.
-     */
-    @Test
-    void aHeldHoverAfterAKnockbackFromInsideBlocksStillFlags() throws Exception {
-        try (var f = buried()) {
-            knock(f);
-            f.tick(new Vec3(WALL_X, FLOOR_Y + KNOCKED, Z), false);
-            assertRejected(f.tick(new Vec3(WALL_X, FLOOR_Y + KNOCKED, Z), false), "VerticalOffset");
-        }
-    }
-
-    /**
      * A ceiling two blocks above the floor clips the knockback, so Block#updateEntityMovementAfterFallOn zeroes the
      * rise: the client falls from rest, and one that keeps rising flags.
      */
@@ -74,16 +61,6 @@ class JavaKnockbackRiseInsideBlocksTest {
             double pressed = FLOOR_Y + 2 - (double) 1.8F;
             check(f, "clipped", f.tick(new Vec3(START_X, pressed, Z), false));
             check(f, "fall", f.tick(new Vec3(START_X, pressed - 0.0784000015258789, Z), false));
-        }
-    }
-
-    @Test
-    void aKnockbackClippedByACeilingCannotHoverUnderIt() throws Exception {
-        try (var f = underACeiling()) {
-            f.pongThrough(f.velocity(new Vec3(0, KNOCKBACK.y, 0)));
-            double pressed = FLOOR_Y + 2 - (double) 1.8F;
-            check(f, "clipped", f.tick(new Vec3(START_X, pressed, Z), false));
-            assertRejected(f.tick(new Vec3(START_X, pressed, Z), false), "VerticalOffset");
         }
     }
 

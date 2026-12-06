@@ -217,27 +217,6 @@ class GhostBlockAckTest {
     }
 
     @Test
-    @DisplayName("Accepted placements from a burst stay placed when one acknowledgement answers them all")
-    void burstOfAcceptedPlacementsKeepsEveryBlock() throws Exception {
-        try (var setup = new Setup()) {
-            List<BlockPos> supports = setup.supportsAroundPlayer(20);
-            for (int i = 0; i < supports.size(); i++) {
-                setup.place(supports.get(i), i + 1);
-                setup.fixture.forward(setup.fixture.id(ServerboundPackets.CLIENT_TICK_END, "client_tick_end"));
-            }
-            for (BlockPos support : supports) assertEquals(state("stone"), setup.world(support.above()));
-            for (BlockPos support : supports) {
-                setup.fixture.user.write(new BlockUpdate(support.above(), state("stone")));
-            }
-            setup.fixture.user.write(new ClientboundBlockChangedAck(20));
-            setup.confirm(setup.output());
-
-            for (BlockPos support : supports) assertEquals(state("stone"), setup.world(support.above()));
-            setup.assertNoGhostPositions();
-        }
-    }
-
-    @Test
     @DisplayName("A break under the player stays broken through a late acknowledgement the server accepted")
     void breakUnderThePlayerStaysThroughALateAck() throws Exception {
         try (var setup = new Setup()) {

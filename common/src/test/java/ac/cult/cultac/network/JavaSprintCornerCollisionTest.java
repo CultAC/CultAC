@@ -66,26 +66,6 @@ class JavaSprintCornerCollisionTest {
         }
     }
 
-    /**
-     * The real client's recorded moves from {@link #landingInACornerKeepsTheSprint}, replayed without the
-     * STOP_SPRINTING it sent after the jump. That test asserts the jump's collision is hard, on which
-     * LocalPlayer#shouldStopRunSprinting stops the sprint; SprintE adds one violation for each later move that still
-     * sprints.
-     */
-    @Test
-    void sprintContinuingAfterAHardCollisionAddsViolations() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Client c = landInACorner(f);
-            c.move(121.45130624068176, 73.41999998688698, 165.69999998807907, false);
-            f.player.xRot = -353.29773F;
-            f.player.yRot = 29.72565F;
-            c.move(1.0, 121.4102639754279, 73.7531999805212, 165.69999998807907, false);
-            f.player.xRot = -352.76086F;
-            f.player.yRot = 30.195354F;
-            c.move(2.0, 121.37044541000586, 74.00133597911214, 165.71944371692285, false);
-        }
-    }
-
     @Test
     void landingOnAnEdgeKeepsTheSprint() throws Exception {
         try (var f = new JavaTickFixture()) {

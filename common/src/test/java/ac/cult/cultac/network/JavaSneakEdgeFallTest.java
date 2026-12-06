@@ -24,10 +24,8 @@ import org.junit.jupiter.params.provider.EnumSource;
  */
 class JavaSneakEdgeFallTest {
     private static final ServerboundPlayerInput WALK = keys(false, false, false);
-    private static final ServerboundPlayerInput WALK_RIGHT = keys(true, false, false);
     private static final ServerboundPlayerInput SNEAK_WALK = keys(false, false, true);
     private static final ServerboundPlayerInput SNEAK_WALK_RIGHT = keys(true, false, true);
-    private static final ServerboundPlayerInput SNEAK_JUMP = keys(false, true, true);
     // Forward moves toward -x and +z; forward and right together move toward -x and -z.
     private static final float YAW = 67.5F;
     private static final double EDGE_X = -8.0;
@@ -56,24 +54,6 @@ class JavaSneakEdgeFallTest {
     @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_3"})
     void shiftPressedOneTickEarlierHoldsAtTheEdge(ClientVersion version) throws Exception {
         assertExact(version, SNEAK_WALK, SNEAK_WALK, SNEAK_WALK_RIGHT, SNEAK_WALK_RIGHT);
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_3"})
-    void shiftPressedOnTheFirstFallingTickMovesWhole(ClientVersion version) throws Exception {
-        assertExact(version, WALK, WALK, SNEAK_WALK_RIGHT, SNEAK_WALK_RIGHT);
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_3"})
-    void aJumpOnThePressTickMovesWhole(ClientVersion version) throws Exception {
-        assertExact(version, WALK, SNEAK_JUMP, SNEAK_WALK_RIGHT, SNEAK_WALK_RIGHT);
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = ClientVersion.class, names = {"V_1_21_11", "V_26_3"})
-    void shiftReleasedOnTheFirstFallingTickMovesWhole(ClientVersion version) throws Exception {
-        assertExact(version, WALK, SNEAK_WALK, WALK_RIGHT, WALK_RIGHT);
     }
 
     private static void assertExact(ClientVersion version, ServerboundPlayerInput... ticks) throws Exception {

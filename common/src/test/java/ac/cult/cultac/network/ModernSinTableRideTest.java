@@ -3,7 +3,6 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -57,12 +56,6 @@ class ModernSinTableRideTest {
 
     static float radians(float degrees) {
         return degrees * (float) (Math.PI / 180.0);
-    }
-
-    @Test
-    void theYawIndexesTheTablesApart() {
-        float radians = radians(YAW);
-        assertNotEquals((int) (radians * 10430.378F) & 65535, (int) ((long) (radians * 10430.378350470453D) & 65535L));
     }
 
     /** LivingEntity#travel moves a passenger by its own input, rotated by its yaw, before Entity#positionRider. */

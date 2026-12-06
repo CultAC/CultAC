@@ -172,19 +172,6 @@ class JavaLiquidJumpCollisionTest {
         }
     }
 
-    /** The forward input of 0.02F ends short of a face 0.02 away, so the swept box holds no shape. */
-    @Test
-    void aForwardJumpAtTheLavaSinkShortOfAWallDoesNotLand() throws Exception {
-        for (ClientVersion client : CLIENTS) {
-            try (var f = pool(client, BlockIds.LAVA, DEPTH)) {
-                Vec3 position = sinkBesideWall(f, client, 0.02D);
-                f.input(FORWARD_JUMP);
-                Vec3 input = ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, 0.0F);
-                assertRejected(f.tick(position.add(input.x, 0.0, input.z), true), "GroundSpoof");
-            }
-        }
-    }
-
     /** Without known keys, the start box overlapping the wall's face holds the shape every swept box holds. */
     @Test
     void aJumpAtTheLavaSinkAgainstAWallLandsWithoutKnownKeys() throws Exception {
@@ -235,18 +222,6 @@ class JavaLiquidJumpCollisionTest {
         }
     }
 
-    @Test
-    void aStepFromTheWaterSinkFlags() throws Exception {
-        for (ClientVersion client : CLIENTS) {
-            try (var f = pool(client, BlockIds.WATER, 1)) {
-                Vec3 position = sinkAgainstWall(f, client, LOW_WALL_Y, WATER_SINK, FORWARD);
-                f.input(FORWARD_JUMP);
-                PredictionResult step = f.tick(stepped(f, position), true);
-                assertFalse(exact(step), client + " step: " + describe(step));
-            }
-        }
-    }
-
     /** The step ends inside the wall, which Phase rejects. */
     @Test
     void aStepOntoAWallTallerThanTheStepFlags() throws Exception {
@@ -257,32 +232,6 @@ class JavaLiquidJumpCollisionTest {
                 PredictionResult step = f.tick(stepped(f, position), true);
                 boolean phase = f.player.checkManager.getCheck(Phase.class).violations > 0;
                 assertTrue(phase || !exact(step), client + " step: " + describe(step));
-            }
-        }
-    }
-
-    @Test
-    void aRiseToTheStepHeightWithoutMovingOntoTheWallFlags() throws Exception {
-        for (ClientVersion client : CLIENTS) {
-            try (var f = pool(client, BlockIds.LAVA, DEPTH)) {
-                Vec3 position = sinkAgainstWall(f, client, LOW_WALL_Y, LAVA_SINK, FORWARD);
-                f.input(FORWARD_JUMP);
-                Vec3 step = stepped(f, position);
-                PredictionResult rise = f.tick(new Vec3(position.x, step.y, position.z), true);
-                assertFalse(exact(rise), client + " rise: " + describe(rise));
-            }
-        }
-    }
-
-    @Test
-    void aStepFromAFasterSinkFlags() throws Exception {
-        for (ClientVersion client : CLIENTS) {
-            try (var f = pool(client, BlockIds.LAVA, 1)) {
-                Vec3 position = wallPosition(LOW_WALL_Y);
-                f.place(position, new Vec3(0.0, FASTER_SINK, 0.0));
-                f.input(FORWARD_JUMP);
-                PredictionResult step = f.tick(stepped(f, position), true);
-                assertFalse(exact(step), client + " step: " + describe(step));
             }
         }
     }

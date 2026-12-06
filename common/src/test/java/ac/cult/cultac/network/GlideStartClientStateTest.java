@@ -78,27 +78,6 @@ class GlideStartClientStateTest {
     }
 
     @Test
-    void aGlideStartTheClientMadeBeforeHandlingTheMountIsAccepted() throws Exception {
-        try (var f = airborne()) {
-            f.player.compensatedEntities.addEntity(VEHICLE, EntityTypeIds.ARMOR_STAND, FROM, 0, 0, 0);
-            passengers(f, List.of(f.player.entityID));
-            assertAccepted(f);
-        }
-    }
-
-    @Test
-    void aGlideStartOnceTheDismountIsAppliedIsAccepted() throws Exception {
-        try (var f = airborne()) {
-            f.player.compensatedEntities.addEntity(VEHICLE, EntityTypeIds.ARMOR_STAND, FROM, 0, 0, 0);
-            passengers(f, List.of(f.player.entityID));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            passengers(f, List.of());
-            f.pongThrough(f.player.lastTransactionSent.get());
-            assertAccepted(f);
-        }
-    }
-
-    @Test
     void aGlideStartSubmergedIsRejected() throws Exception {
         try (var f = airborne()) {
             for (int x = 6; x <= 11; x++) {

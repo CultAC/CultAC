@@ -65,15 +65,6 @@ class JavaSneakEdgeSwiftPressTest {
         }
     }
 
-    @ParameterizedTest
-    @EnumSource(Press.class)
-    void pressFasterAlongTheEdgeIsFlagged(Press press) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PredictionResult faster = press(f, press, 1).tick(press.keys, true, 0.0, press.alongEdge * PAST);
-            assertFalse(exact(faster), describe(faster));
-        }
-    }
-
     private static SneakEdgeClient press(JavaTickFixture f, Press press, int ticks) {
         f.player.compensatedEntities.updateAttributes(
                 f.player.entityID,

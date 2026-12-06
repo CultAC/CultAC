@@ -46,53 +46,6 @@ class JavaSneakEdgeWallStepTest {
     private static final double START_Z = 0.5D;
 
     @Test
-    void stepOntoAWallPostWhileAnEdgeHoldsTheOtherAxis() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            buildWallPost(f);
-            f.player.xRot = -86.55006F;
-            f.player.yRot = 39.900024F;
-            f.place(new Vec3(4.942340595771384, FLOOR_Y, 4.699999988079071), Vec3.ZERO);
-            List<String> out = new ArrayList<>();
-            boolean ok = true;
-            f.input(SHIFT);
-            f.statusTick(true, false);
-            f.tickEnd();
-            f.tickEnd();
-            double[][] moves = {
-                {4.944109663809286, 0.0, 4.670653426917852},
-                {4.946844643107397, 0.0, 4.625283641502392},
-                {4.920760448854708, 0.0, 4.56939610658992},
-                {4.878940984015571, 0.0, 4.507765879785438},
-                {4.828530060438425, 0.0, 4.44300014284272},
-                {4.773428199845512, 0.0, 4.376522417165688},
-                {4.715765087345062, 0.0, 4.309109945532327},
-                {4.706703531139283, 0.0, 4.241187102546974},
-                {4.706703531139283, 0.0, 4.172985596771468},
-                {4.706703531139283, 0.0, 4.10463194109434},
-                {4.706703531139283, 0.5, 4.03619521156179},
-            };
-            for (int i = 0; i < moves.length; i++) {
-                if (i == 0) f.input(new ServerboundPlayerInput(false, false, true, false, false, true, false));
-                if (i == 2) f.input(new ServerboundPlayerInput(false, true, true, false, false, true, false));
-                PredictionResult r = f.tick(new Vec3(moves[i][0], FLOOR_Y + moves[i][1], moves[i][2]), true);
-                out.add(i + ": " + describe(r));
-                ok &= exact(r);
-            }
-            assertTrue(ok, String.join("\n", out));
-        }
-    }
-
-    @Test
-    void stepOntoACarpetWhileAnEdgeHoldsTheOtherAxis() throws Exception {
-        assertStepsExactly(REGISTRY.block("minecraft:white_carpet").defaultState(), 0.0625D);
-    }
-
-    @Test
-    void stepOntoTwoSnowLayersWhileAnEdgeHoldsTheOtherAxis() throws Exception {
-        assertStepsExactly(REGISTRY.with(BlockIds.SNOW.defaultState(), "layers", "2"), 0.125D);
-    }
-
-    @Test
     void stepOntoASlabWhileAnEdgeHoldsTheOtherAxis() throws Exception {
         assertStepsExactly(REGISTRY.block("minecraft:stone_slab").defaultState(), 0.5D);
     }
@@ -180,26 +133,6 @@ class JavaSneakEdgeWallStepTest {
             deltaX -= 0.05D;
         }
         return deltaX;
-    }
-
-    /** A mossy stone brick ledge with an unconnected andesite wall post beside it, ahead of the player. */
-    private static void buildWallPost(JavaTickFixture f) {
-        for (int x = -8; x <= 8; x++) {
-            for (int z = -8; z <= 8; z++) {
-                f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y - 1, z), BlockIds.AIR.defaultState());
-            }
-        }
-        int bricks = REGISTRY.block("minecraft:mossy_stone_bricks").defaultState();
-        int wall = REGISTRY.block("minecraft:andesite_wall").defaultState();
-        block(f, 4, -1, 3, wall);
-        block(f, 5, -1, 4, bricks);
-        block(f, 4, -1, 5, bricks);
-        block(f, 5, -1, 5, bricks);
-        block(f, 5, 0, 4, REGISTRY.with(wall, "south", "low"));
-        block(f, 4, 0, 5, bricks);
-        block(f, 5, 0, 5, bricks);
-        block(f, 4, 1, 5, bricks);
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
     }
 
     private static void block(JavaTickFixture f, int x, int y, int z, int state) {

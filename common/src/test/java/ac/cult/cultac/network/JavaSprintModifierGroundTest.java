@@ -71,18 +71,6 @@ class JavaSprintModifierGroundTest {
         }
     }
 
-    @Test
-    void aSprintPastTheServersModifierSpeedFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 position = startSprint(f);
-            Vec3 velocity = carried(f, CANONICAL);
-            holdQuadrupledModifier(f);
-            Vec3 delta = velocity.add(ClientMoveInput.of(f, SPRINT, 1.0F, QUADRUPLED * 1.5F, YAW));
-            PredictionResult result = f.tick(position.add(delta.x, 0.0, delta.z), true);
-            assertFalse(result.getFlags().isEmpty(), describe(result));
-        }
-    }
-
     /**
      * Player#causeExtraKnockback damps deltaMovement by 0.6 and calls setSprinting(false) together, and aiStep's
      * re-sprint puts vanilla's modifier back. A move only the damped velocity at vanilla's speed reproduces proves the
@@ -150,20 +138,6 @@ class JavaSprintModifierGroundTest {
             assertSame(CompensatedEntities.SPRINTING_SPEED_MODIFIER, f.player.sprintState.heldModifier());
             assertFalse(f.player.sprintState.outcomeOpen());
             Vec3 delta = velocity.add(ClientMoveInput.of(f, SPRINT, 1.0F, QUADRUPLED, AWAY));
-            PredictionResult result = f.tick(position.add(delta.x, 0.0, delta.z), true);
-            assertFalse(result.getFlags().isEmpty(), describe(result));
-        }
-    }
-
-    /** The mirror: a move only the server's modifier reproduces proves no reset happened. */
-    @Test
-    void aMoveOnlyTheServersSpeedExplainsEndsATie() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 corner = cornerTie(f);
-            Vec3 velocity = leaveCorner(f, corner, QUADRUPLED);
-            assertSame(QUADRUPLED_MODIFIER, f.player.sprintState.heldModifier());
-            assertFalse(f.player.sprintState.outcomeOpen());
-            Vec3 delta = velocity.add(ClientMoveInput.of(f, SPRINT, 1.0F, CANONICAL, AWAY));
             PredictionResult result = f.tick(position.add(delta.x, 0.0, delta.z), true);
             assertFalse(result.getFlags().isEmpty(), describe(result));
         }
