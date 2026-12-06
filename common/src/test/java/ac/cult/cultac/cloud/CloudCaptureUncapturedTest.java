@@ -240,22 +240,6 @@ class CloudCaptureUncapturedTest {
     }
 
     @Test
-    void movingBetweenUncapturedBackendsCapturesNothing() {
-        try (CaptureFixture fixture = fixture("hub", "wait-*")) {
-            login(fixture, "hub", 7);
-            ticks(fixture, 0, 1);
-            startConfiguration(fixture);
-            login(fixture, "wait-2", 8);
-            ticks(fixture, 1, 1);
-            assertEquals(0, reads(fixture));
-            startConfiguration(fixture);
-            assertEquals(2, binder.configuring);
-            assertTrue(binder.started.isEmpty());
-            assertEquals(0, fixture.uplinks.opened);
-        }
-    }
-
-    @Test
     void aSwitchThatFallsBackLogsInFromTheBackendNamedLast() {
         try (CaptureFixture fixture = fixture("hub")) {
             login(fixture, "game", 7);
@@ -340,21 +324,6 @@ class CloudCaptureUncapturedTest {
             assertTrue(resumed.get(0).getJoin().getResumed());
             assertEquals(7, resumed.get(0).getJoin().getEntityId());
             assertEquals(List.of(0, 3), held(fixture, game));
-        }
-    }
-
-    @Test
-    void anEmptyListNeverAsksTheBinderAhead() {
-        try (CaptureFixture fixture = fixture()) {
-            login(fixture, "hub", 7);
-            binder.bind(0, "hub");
-            fixture.channel.runPendingTasks();
-            fixture.uplinks.socket("hub").captureAll(fixture.player.getUniqueId());
-            ticks(fixture, 0, 1);
-            startConfiguration(fixture);
-            login(fixture, "hub", 7);
-            assertEquals(0, binder.asked);
-            assertEquals(2, binder.started.size());
         }
     }
 

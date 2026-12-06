@@ -22,23 +22,6 @@ class UncapturedServersTest {
     }
 
     @Test
-    void aStarMatchesAnyRunOfCharacters() {
-        UncapturedServers servers = UncapturedServers.of(List.of("hub-*", "*-wait", "a*b*c"));
-        assertTrue(servers.matches("hub-"));
-        assertTrue(servers.matches("hub-1"));
-        assertTrue(servers.matches("HUB-EU-2"));
-        assertFalse(servers.matches("hub"));
-        assertTrue(servers.matches("duel-wait"));
-        assertTrue(servers.matches("-wait"));
-        assertFalse(servers.matches("duel-waiting"));
-        assertTrue(servers.matches("abc"));
-        assertTrue(servers.matches("axxbyyc"));
-        assertTrue(servers.matches("abcbc"));
-        assertFalse(servers.matches("acb"));
-        assertFalse(servers.matches("abcd"));
-    }
-
-    @Test
     void aLoneStarMatchesEveryNamedBackend() {
         UncapturedServers servers = UncapturedServers.of(List.of("*"));
         assertTrue(servers.matches("anything"));

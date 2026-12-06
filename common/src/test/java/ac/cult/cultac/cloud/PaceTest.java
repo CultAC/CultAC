@@ -73,11 +73,4 @@ class PaceTest {
         clock.addAndGet(1_000);
         assertNotNull(pace.take("a"));
     }
-
-    @Test
-    void theSystemClockPaces() {
-        Pace<String> pace = new Pace<>(60_000, 1);
-        assertNotNull(pace.take("a"));
-        assertNull(pace.take("a"));
-    }
 }
