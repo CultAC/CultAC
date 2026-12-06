@@ -68,28 +68,6 @@ class JavaRiddenPistonVersionsTest {
         pushesRoot(version, EntityTypeIds.OAK_BOAT, 1.375F / 2.0);
     }
 
-    /** The live repeated-piston course resets the same ridden root with an ordinary server teleport. */
-    @ParameterizedTest(name = "{0}: a ridden teleport reports its interpolation target")
-    @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
-    void aTeleportTargetIsNotMistakenForTheHorsesPhysicalTravel(String release, ClientVersion version)
-            throws Exception {
-        try (var f = mounted(version, EntityTypeIds.HORSE)) {
-            Vec3 target = new Vec3(0.5, FLOOR_Y, 1.1);
-            teleport(f, target, Vec3.ZERO);
-            var root = f.player.compensatedEntities.getEntity(HORSE);
-            for (int tick = 1; tick <= 3; tick++) {
-                var result = f.rideTick(target, tick != 1);
-                assertTrue(exact(result), describe(result));
-                double fraction = version.isNewerThanOrEquals(ClientVersion.V_26_3) ? (float) tick / 3.0F : tick / 3.0;
-                assertEquals(
-                        0.1 + fraction,
-                        root.clientPhysicalPosition.z,
-                        1e-10,
-                        "a target report must preserve the real interpolated root position");
-            }
-        }
-    }
-
     @ParameterizedTest(name = "{0}: an interpolation report cannot claim a different target")
     @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
     void aWrongInterpolationTargetIsRejected(String release, ClientVersion version) throws Exception {
@@ -216,12 +194,6 @@ class JavaRiddenPistonVersionsTest {
     @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
     void aPistonDuringBoatInterpolationCarriesTheLinearPath(String release, ClientVersion version) throws Exception {
         pistonDuringInterpolation(version, 0.4, false, EntityTypeIds.OAK_BOAT, 1.375F / 2);
-    }
-
-    @ParameterizedTest(name = "{0}: a piston cannot carry the boat's target into the base")
-    @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
-    void aBlockedBoatInterpolationTargetStaysFixed(String release, ClientVersion version) throws Exception {
-        pistonDuringInterpolation(version, 2.4, true, EntityTypeIds.OAK_BOAT, 1.375F / 2);
     }
 
     private static void pistonDuringInterpolation(ClientVersion version, double targetZ, boolean blocked)

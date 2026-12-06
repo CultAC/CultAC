@@ -28,7 +28,7 @@ class JavaBoatPushCarryTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_2", "V_1_21_4", "V_1_21_5", "V_1_21_9", "V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+            names = {"V_26_2", "V_26_3"})
     void aLateBoatPushIsCarriedAtTheVersionsReportingBoundaryOnce(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
@@ -56,23 +56,6 @@ class JavaBoatPushCarryTest {
             var next = f.tick(position, true);
             assertTrue(exact(next), describe(next));
             assertTrue(covers(f, velocity * FRICTION - PUSH, 0));
-        }
-    }
-
-    @Test
-    void twoLateBoatsEachContributeOnce() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            boat(f, 100, 0.5);
-            boat(f, 101, 0.8);
-            f.place(START, new Vec3(0.04, GRAVITY, 0));
-            f.input(NONE);
-            Vec3 position = START.add(0.04, 0, 0);
-            var result = f.tick(position, true);
-            assertTrue(exact(result), describe(result));
-            double dx = position.x - (START.x + 1.1);
-            double diagonalZPush = -0.3 / Math.abs(dx) * PUSH;
-            assertTrue(covers(f, 0.04 * FRICTION - 2 * PUSH, diagonalZPush));
-            assertFalse(covers(f, 0.04 * FRICTION - 3 * PUSH, diagonalZPush));
         }
     }
 

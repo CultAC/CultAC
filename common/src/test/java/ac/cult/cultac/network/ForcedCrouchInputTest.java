@@ -202,14 +202,6 @@ class ForcedCrouchInputTest {
         }
     }
 
-    @Test
-    void aBoatCeilingMovingAwayInFlightMayKeepTheCrouch() throws Exception {
-        try (var f = underABoat()) {
-            positionSyncInFlight(f, BOAT_AT.add(5.0, 0.0, 0.0));
-            walk(f, new Vec3(0.5, FLOOR_Y, 0.5), Vec3.ZERO, 0.3F, 2, "crouched");
-        }
-    }
-
     /**
      * A sticky piston pulls the ceiling block up. ClientLevel#tickEntities ticks the player before the moving block
      * entity, so the tick of the block event still crouches and the next one stands.

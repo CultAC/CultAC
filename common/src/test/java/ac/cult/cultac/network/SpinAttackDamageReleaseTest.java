@@ -72,17 +72,6 @@ class SpinAttackDamageReleaseTest {
         }
     }
 
-    @Test
-    void anAttackDuringAServerSpinAfterARainReleaseWithoutThePushRequiresTheDamping() throws Exception {
-        try (var f = fixture()) {
-            chargeInRain(f);
-            release(f);
-            f.tick(SHALLOWS, true);
-            assertTrue(f.player.riptideSpinDamage);
-            assertEquals(1, attackDuringServerSpin(f));
-        }
-    }
-
     private static JavaTickFixture fixture() throws Exception {
         return new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11);
     }

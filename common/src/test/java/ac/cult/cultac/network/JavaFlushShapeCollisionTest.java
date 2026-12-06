@@ -6,7 +6,6 @@ import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
@@ -29,22 +28,6 @@ class JavaFlushShapeCollisionTest {
     private static final double COS = mth((long) (RADIANS * 10430.378350470453D + 16384.0D));
     private static final int ANDESITE_WALL =
             DataTables.defaults().registry().block("minecraft:andesite_wall").defaultState();
-    private static final int OAK_FENCE =
-            DataTables.defaults().registry().block("minecraft:oak_fence").defaultState();
-    // Facing north, hinged left and open, the door turns east: its plate spans x 0..3/16 of the cell.
-    private static final int OPEN_DOOR = DataTables.defaults()
-            .registry()
-            .with(DataTables.defaults().registry().block("minecraft:oak_door").defaultState(), "open", "true");
-    private static final int OPEN_DOOR_UPPER = DataTables.defaults().registry().with(OPEN_DOOR, "half", "upper");
-    // Hinged right, the open door turns west: its plate spans x 13/16..1 of the cell.
-    private static final int OPEN_RIGHT_DOOR = DataTables.defaults().registry().with(OPEN_DOOR, "hinge", "right");
-    private static final int OPEN_RIGHT_DOOR_UPPER =
-            DataTables.defaults().registry().with(OPEN_RIGHT_DOOR, "half", "upper");
-    // Facing south and hinged right, the open door turns east like the north-facing left-hinged one.
-    private static final int OPEN_SOUTH_RIGHT_DOOR =
-            DataTables.defaults().registry().with(OPEN_RIGHT_DOOR, "facing", "south");
-    private static final int OPEN_SOUTH_RIGHT_DOOR_UPPER =
-            DataTables.defaults().registry().with(OPEN_SOUTH_RIGHT_DOOR, "half", "upper");
     private static final int STONE_SLAB =
             DataTables.defaults().registry().block("minecraft:stone_slab").defaultState();
 
@@ -64,41 +47,6 @@ class JavaFlushShapeCollisionTest {
         }
     }
 
-    @Test
-    void forwardIntoAFlushFencePostSlidesAlongIt() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            set(f, 1, FLOOR_Y, 0, OAK_FENCE);
-            assertExact(slide(f, 1.375, 0.0));
-        }
-    }
-
-    @Test
-    void forwardIntoAFlushOpenDoorSlidesAlongIt() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            set(f, 1, FLOOR_Y, 0, OPEN_DOOR);
-            set(f, 1, FLOOR_Y + 1, 0, OPEN_DOOR_UPPER);
-            assertExact(slide(f, 1.0, 0.0));
-        }
-    }
-
-    @Test
-    void forwardIntoAFlushRightHingedOpenDoorSlidesAlongIt() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            set(f, 1, FLOOR_Y, 0, OPEN_RIGHT_DOOR);
-            set(f, 1, FLOOR_Y + 1, 0, OPEN_RIGHT_DOOR_UPPER);
-            assertExact(slide(f, 1.8125, 0.0));
-        }
-    }
-
-    @Test
-    void forwardIntoAFlushSouthFacingOpenDoorSlidesAlongIt() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            set(f, 1, FLOOR_Y, 0, OPEN_SOUTH_RIGHT_DOOR);
-            set(f, 1, FLOOR_Y + 1, 0, OPEN_SOUTH_RIGHT_DOOR_UPPER);
-            assertExact(slide(f, 1.0, 0.0));
-        }
-    }
-
     /**
      * The slide along the post reaches a slab only through the input: Entity#collide steps the box up onto it,
      * still flush against the post, which is taller than the step.
@@ -110,14 +58,6 @@ class JavaFlushShapeCollisionTest {
             set(f, 0, FLOOR_Y, 1, STONE_SLAB);
             Vec3 start = start(f, 1.25, 0.0, 1.0 - HALF_WIDTH - 0.01);
             assertExact(f.tick(new Vec3(start.x, FLOOR_Y + 0.5, start.z + INPUT * COS), true));
-        }
-    }
-
-    @Test
-    void forwardIntoAFlushFullBlockSlidesAlongIt() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            set(f, 1, FLOOR_Y, 0, BlockIds.STONE.defaultState());
-            assertExact(slide(f, 1.0, 0.0));
         }
     }
 

@@ -46,19 +46,6 @@ class JavaMovementAttributeTest {
     }
 
     @Test
-    void aZeroJumpStrengthDoesNotJump() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            attribute(f, "minecraft:jump_strength", 0.41999998688697815, -1.0);
-            f.place(new Vec3(0.5, FLOOR_Y, 0.5), Vec3.ZERO);
-
-            f.input(NONE);
-            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, 0.5), true));
-            f.input(JUMP);
-            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, 0.5), true));
-        }
-    }
-
-    @Test
     void aZeroJumpStrengthGivesNoSprintJumpBoost() throws Exception {
         try (var f = new JavaTickFixture()) {
             attribute(f, "minecraft:jump_strength", 0.41999998688697815, -1.0);

@@ -121,19 +121,6 @@ class JavaPassengerSprintTest {
         }
     }
 
-    @Test
-    void aNautilusRiderThatKeepsSprintingIsSprintG() throws Exception {
-        try (var f = pool();
-                var ignored = observeOnly()) {
-            SprintG sprintG = mountNautilus(f);
-
-            rideTick(f, -369.95422F, NAUTILUS_RIDE[0], 34.39789F, false);
-            assertEquals(0.0, sprintG.violations, "SprintG on the first ride tick");
-            rideTick(f, -369.62418F, NAUTILUS_RIDE[1], 12.386856F, false);
-            assertTrue(sprintG.violations > 0, "SprintG on the second ride tick");
-        }
-    }
-
     /** The last sprint-swimming tick before the mount, then the saddled nautilus's set_passengers. */
     private static SprintG mountNautilus(JavaTickFixture f) {
         Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));

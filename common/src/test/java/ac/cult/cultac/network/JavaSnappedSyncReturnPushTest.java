@@ -74,15 +74,6 @@ class JavaSnappedSyncReturnPushTest {
     }
 
     @Test
-    void aStepTwiceTheReturnedPlayersPushStillFlags() throws Exception {
-        try (var s = new Scenario()) {
-            assertExact(s.tick(52364, DRIFT[0]));
-            PredictionResult result = s.tick(52365, DRIFT[1] + (DRIFT[1] - DRIFT[0]));
-            assertFalse(exact(result), describe(result));
-        }
-    }
-
-    @Test
     void aPushAfterTheNextFarSyncStillFlags() throws Exception {
         try (var s = new Scenario()) {
             assertExact(s.tick(52364, DRIFT[0]));

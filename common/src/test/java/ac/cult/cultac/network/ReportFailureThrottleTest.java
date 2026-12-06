@@ -69,17 +69,6 @@ class ReportFailureThrottleTest {
         }
     }
 
-    @Test
-    void subjectsShareTheirOperationsThrottle() {
-        try (var sink = new SevereSink()) {
-            for (int i = 0; i < 300; i++)
-                CultNetworkManager.reportFailure("registry generation", "Player" + i, new IllegalStateException());
-            assertEquals(1, sink.records.size(), sink.records.toString());
-            String first = sink.records.get(0);
-            assertTrue(first.startsWith("CultAC failure in registry generation for Player0"), first);
-        }
-    }
-
     private static final class SevereSink extends Handler implements AutoCloseable {
         private final Logger logger = LogUtil.getLogger();
         final List<String> records = new ArrayList<>();

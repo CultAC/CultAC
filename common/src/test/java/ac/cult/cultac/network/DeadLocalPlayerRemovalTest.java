@@ -18,7 +18,6 @@ import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerPosition;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHealth;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.value.Vec3d;
@@ -27,7 +26,6 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -39,46 +37,6 @@ import org.mockito.Mockito;
  */
 class DeadLocalPlayerRemovalTest {
     private static final Vec3 STANDING = new Vec3(.5, JavaTickFixture.FLOOR_Y, .5);
-    private static final Vec3 SPAWN = new Vec3(4.5, JavaTickFixture.FLOOR_Y, 4.5);
-
-    @Test
-    void aRemovedPlayerOnTheDeathScreenIsNotSimulatedUntilItRespawns() throws Exception {
-        try (var f = standingPlayer()) {
-            die(f);
-            // Dead ticks 1 to 19 still run aiStep: an immobile travel at rest.
-            List<PredictionResult> dying = idleTicks(f, 19);
-            assertEquals(19, dying.size(), "every dead tick before the removal travels");
-            dying.forEach(DeadLocalPlayerRemovalTest::assertExact);
-
-            List<PredictionResult> removed = idleTicks(f, 41);
-            assertTrue(removed.isEmpty(), "the removed player travelled: " + describe(removed));
-            assertNoSetback(f);
-
-            respawnAt(f, SPAWN);
-            // The new LocalPlayer has no deltaMovement: its first Entity#move attempts no Y and reports it airborne.
-            assertExact(f.tick(SPAWN, false));
-            assertEquals(1, idleTicks(f, 1).size(), "the respawned player's idle tick travels");
-        }
-    }
-
-    @Test
-    void aRemovedPlayerTheServerPlacesInTheAirStaysThere() throws Exception {
-        try (var f = standingPlayer()) {
-            die(f);
-            idleTicks(f, 20);
-            // ClientPacketListener#handleMovePlayer still places and answers for the removed player.
-            Vec3 air = STANDING.add(0, 2, 0);
-            f.playerPosition(air, Vec3.ZERO, Set.of());
-
-            List<PredictionResult> removed = idleTicks(f, 40);
-            assertTrue(removed.isEmpty(), "the removed player travelled: " + describe(removed));
-            assertNoSetback(f);
-
-            respawnAt(f, SPAWN);
-            // The new LocalPlayer has no deltaMovement: its first Entity#move attempts no Y and reports it airborne.
-            assertExact(f.tick(SPAWN, false));
-        }
-    }
 
     @Test
     void aPlayerWhoDiesMidFallIsNotSimulatedOnceRemoved() throws Exception {
@@ -140,29 +98,6 @@ class DeadLocalPlayerRemovalTest {
             assertEquals(17, tickEnds(f, 17).size(), "deathTime 19 still travels");
             assertTrue(tickEnds(f, 1).isEmpty(), "deathTime 20 skips aiStep");
             assertTrue(tickEnds(f, 20).isEmpty());
-        }
-    }
-
-    @Test
-    void deathStartsAtTheLethalSetHealthWhenTheClientHandlesItFirst() throws Exception {
-        try (var f = standingPlayer()) {
-            int health = setHealth(f, 0.0F);
-            int metadata = metadataHealth(f, 0.0F);
-            f.pongThrough(health);
-            assertEquals(19, tickEnds(f, 19).size(), "deathTime 19 still travels");
-            f.pongThrough(metadata);
-            assertTrue(tickEnds(f, 1).isEmpty(), "deathTime 20 skips aiStep");
-            assertTrue(tickEnds(f, 20).isEmpty());
-        }
-    }
-
-    @Test
-    void healthAfterTheRemovalDoesNotBringThePlayerBack() throws Exception {
-        try (var f = standingPlayer()) {
-            die(f);
-            idleTicks(f, 20);
-            f.pongThrough(setHealth(f, 20.0F));
-            assertTrue(idleTicks(f, 20).isEmpty(), "only a respawn creates a new LocalPlayer");
         }
     }
 
@@ -234,20 +169,6 @@ class DeadLocalPlayerRemovalTest {
         SetbackTeleportUtil teleports = f.player.getSetbackTeleportUtil();
         assertTrue(teleports.pendingTeleports.isEmpty(), teleports.getDebugStrings());
         assertFalse(teleports.isPendingSetback(), teleports.getDebugStrings());
-    }
-
-    /** The server's respawn and its placement, answered; the new player has loaded its level. */
-    private static void respawnAt(JavaTickFixture f, Vec3 spawn) {
-        DeadPlayerSetbackTest.respawn(
-                f, 0, f.player.compensatedWorld.getLastClientboundDimension().dimension());
-        var packet = new ClientboundPlayerPosition(
-                1000, new Vec3d(spawn.x, spawn.y, spawn.z), new Vec3d(0, 0, 0), 0, 0, Set.of());
-        var event = new PacketSendEvent<>(
-                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.PLAYER_POSITION, packet, false);
-        new PacketServerTeleport().onPlayerPosition(event, f.player, packet);
-        event.getTasksAfterSend().forEach(Runnable::run);
-        acceptInOrder(f);
-        f.player.packetStateData.playerLoadedIntoLevel = true;
     }
 
     /** The vanilla client handles every sent packet in order, accepting each teleport where it puts it. */

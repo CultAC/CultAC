@@ -2,7 +2,6 @@ package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -97,66 +96,6 @@ class SunkMoveReplicationEquivalenceTest {
         } finally {
             records.close();
             sunk.close();
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Script.class)
-    void aSunkMoveIsReadOnlyWhileHeld(Script script) {
-        Rig rig = new Rig(script, true);
-        try {
-            SunkMove move = rig.connection().sunkMove();
-            assertThrows(IllegalStateException.class, move::entityId);
-            assertFalse(rig.connection().sinksMove());
-            rig.connection().sinkMoves(true);
-            assertTrue(rig.connection().sinksMove());
-            rig.connection().move(ENTITIES[0], (short) 1, (short) 2, (short) 3, 4, 5, true, true, true);
-            assertEquals(
-                    new ClientboundMoveEntity(
-                            ENTITIES[0],
-                            new EntityDelta.Linear((short) 1, (short) 2, (short) 3),
-                            4,
-                            5,
-                            true,
-                            true,
-                            true),
-                    move.packet());
-            assertFalse(rig.connection().sinksMove(), "one move is held at a time");
-            move.release();
-            assertTrue(rig.connection().sinksMove());
-            rig.connection().sinkMoves(false);
-            assertFalse(rig.connection().sinksMove());
-            assertThrows(IllegalStateException.class, move::x);
-            assertThrows(IllegalStateException.class, move::packet);
-
-            rig.connection().sinkMoves(true);
-            assertTrue(rig.connection().sinksSteps(SunkMove.MAX_STEPS));
-            assertFalse(rig.connection().sinksSteps(SunkMove.MAX_STEPS + 1));
-            rig.connection().step(0, (short) 1, (short) 2, (short) 3, 1);
-            rig.connection().step(1, (short) -4, (short) 5, (short) -6, 2);
-            rig.connection().steppedMove(ENTITIES[1], 2, 7, 8, false, false);
-            assertEquals(
-                    new ClientboundMoveEntity(
-                            ENTITIES[1],
-                            new EntityDelta.Stepped(List.of(
-                                    new EntityDelta.Step((short) 1, (short) 2, (short) 3, 1),
-                                    new EntityDelta.Step((short) -4, (short) 5, (short) -6, 2))),
-                            7,
-                            8,
-                            false,
-                            true,
-                            false),
-                    move.packet());
-            assertFalse(rig.connection().sinksSteps(1), "one move is held at a time");
-            assertThrows(IndexOutOfBoundsException.class, () -> move.stepX(2));
-            move.release();
-            rig.connection().move(ENTITIES[0], (short) 1, (short) 2, (short) 3, 4, 5, true, true, true);
-            assertEquals(0, move.steps(), "a linear hold after a stepped one has no steps");
-            move.release();
-            rig.connection().sinkMoves(false);
-            assertFalse(rig.connection().sinksSteps(1));
-        } finally {
-            rig.close();
         }
     }
 

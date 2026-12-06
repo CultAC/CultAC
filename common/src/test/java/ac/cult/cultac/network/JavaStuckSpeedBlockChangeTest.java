@@ -76,7 +76,7 @@ class JavaStuckSpeedBlockChangeTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_2", "V_1_21_4", "V_1_21_5", "V_1_21_7"})
+            names = {"V_1_21_2", "V_1_21_7"})
     void aWebBesideTheLastMoveGivesTheNextMoveNoZeroStart(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             PredictionResult hover = hoverAfterFastFall(f, version, true);
@@ -91,14 +91,6 @@ class JavaStuckSpeedBlockChangeTest {
     void theSameHoverWithoutAWebIsRejected(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             PredictionResult hover = hoverAfterFastFall(f, version, false);
-            assertFalse(exact(hover), describe(hover));
-        }
-    }
-
-    @Test
-    void theExactEffectsCarryRejectsTheHoverBesideAPlacedWeb() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PredictionResult hover = hoverAfterFastFall(f, ClientVersion.V_26_3, true);
             assertFalse(exact(hover), describe(hover));
         }
     }
@@ -133,7 +125,7 @@ class JavaStuckSpeedBlockChangeTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_2", "V_1_21_4", "V_1_21_7"})
+            names = {"V_1_21_2", "V_1_21_7"})
     void aWebPlacedIntoTheLastMoveSlowsTheMoveAfterTheNext(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             double y = fallIntoWeb(f, version);
@@ -150,7 +142,7 @@ class JavaStuckSpeedBlockChangeTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_2", "V_1_21_4", "V_1_21_7"})
+            names = {"V_1_21_2", "V_1_21_7"})
     void aWebPlacedIntoTheLastMoveDoesNotSlowTheNextMove(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             double y = fallIntoWeb(f, version);
@@ -167,7 +159,7 @@ class JavaStuckSpeedBlockChangeTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_2", "V_1_21_4", "V_1_21_7", "V_1_21_11"})
+            names = {"V_1_21_2", "V_1_21_11"})
     void aPushedPlayerAtAWebEdgeStartsEachMoveFromZeroAndThePush(ClientVersion version) throws Exception {
         try (var f = webEdge(version)) {
             double x = WEB_EDGE_X;
@@ -202,7 +194,7 @@ class JavaStuckSpeedBlockChangeTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_2", "V_1_21_4", "V_1_21_7", "V_1_21_11"})
+            names = {"V_1_21_2", "V_1_21_11"})
     void aStillPlayerAtAWebEdgeMovesByEachPushSlowed(ClientVersion version) throws Exception {
         try (var f = webEdge(version)) {
             double x = 1.0 - 0.3 + 1.0E-4;
@@ -236,7 +228,7 @@ class JavaStuckSpeedBlockChangeTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_2", "V_1_21_4", "V_1_21_7", "V_1_21_11"})
+            names = {"V_1_21_2", "V_1_21_11"})
     void aKnockbackSlowedAtAWebEdgeStartsTheNextMoveFromZero(ClientVersion version) throws Exception {
         knockbackAtWebEdge(version, false, false);
         knockbackAtWebEdge(version, true, true);

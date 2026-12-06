@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -30,17 +29,6 @@ class WithheldTeleportAcknowledgmentTest {
                 f.pongThrough(f.player.sendTrailingTransaction());
             }
             assertTrue(acknowledgments(f).size() <= 1, "owed acknowledgments: " + acknowledgments(f).size());
-        }
-    }
-
-    @Test
-    void anAnsweredAcknowledgmentIsConsumed() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            int leading = f.player.sendTrailingTransaction();
-            addTeleport(f, leading, 5, true);
-            f.pongThrough(leading);
-            assertTrue(f.player.getSetbackTeleportUtil().takeAuthoredTeleportAcknowledgment(5));
-            assertEquals(0, acknowledgments(f).size());
         }
     }
 

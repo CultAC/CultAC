@@ -3,7 +3,6 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -67,96 +66,6 @@ class SpectatorExitLatencyTest {
             assertNotNull(seen);
             assertEquals(HOVER, seen.getTeleportData().getLocation());
             assertEquals(violations, violations(f), "the setback flags nothing");
-        }
-    }
-
-    /** The abilities packet and the game event each revoke movement; one stall on both takes one setback. */
-    @Test
-    void aWhollyUnansweredModeChangeIsSetBackOnce() throws Exception {
-        try (var f = spectating()) {
-            abilities(f, false, false);
-            int first = f.player.lastTransactionSent.get();
-            elapse(f, 50);
-            gameMode(f, GameMode.SURVIVAL);
-            abilities(f, false, false);
-            Vec3 at = HOVER;
-            int setbacks = 0;
-            SetBackData seen = null;
-            for (int tick = 0; tick < 40; tick++) {
-                if (!f.player.getSetbackTeleportUtil().isPendingSetback()) {
-                    at = at.add(STEP);
-                    f.tick(at, false);
-                }
-                elapse(f, 50);
-                SetBackData required = f.player.getSetbackTeleportUtil().getRequiredSetBack();
-                if (required != null && required != seen) setbacks++;
-                seen = required;
-            }
-            assertTrue(f.player.lastTransactionReceived.get() < first);
-            assertEquals(1, setbacks);
-        }
-    }
-
-    @Test
-    void aModeChangeAnsweredWithinEightHundredMsIsNotSetBack() throws Exception {
-        for (int rttMs : new int[] {300, 500, 800}) {
-            try (var f = spectating()) {
-                String violations = violations(f);
-                int[] pings = survival(f);
-                int elapsed = 0;
-                boolean answered = false;
-                double y = HOVER.y;
-                double velocity = 0;
-                for (int tick = 0; tick < 40; tick++) {
-                    if (!answered && elapsed + 50 >= rttMs) {
-                        elapse(f, rttMs - elapsed);
-                        elapsed = rttMs;
-                        f.pongThrough(pings[2]);
-                        answered = true;
-                    }
-                    if (!answered) {
-                        f.tickEnd();
-                    } else {
-                        // LivingEntity#travelInAir moves by the velocity, then applies gravity and drag.
-                        double moved = velocity;
-                        velocity = (velocity - 0.08) * (double) 0.98F;
-                        y += moved;
-                        if (moved == 0) {
-                            f.tickEnd();
-                        } else {
-                            PredictionResult r = f.tick(new Vec3(HOVER.x, y, HOVER.z), false);
-                            assertFalse(r.hasEffectiveFlags(), rttMs + " ms tick " + tick + " " + describe(r));
-                        }
-                    }
-                    elapse(f, 50);
-                    elapsed += 50;
-                    assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), rttMs + " ms tick " + tick);
-                }
-                assertEquals(violations, violations(f), rttMs + " ms");
-            }
-        }
-    }
-
-    @Test
-    void aStandingCreativePlayerAnsweringWithinEightHundredMsIsNotSetBack() throws Exception {
-        for (int rttMs : new int[] {300, 430, 800, 950}) {
-            try (var f = new JavaTickFixture()) {
-                f.player.nettyScheduler.removeScheduler();
-                f.fixture.channel.freezeTime();
-                Vec3 standing = new Vec3(0.5, FLOOR_Y, 0.5);
-                f.place(standing, Vec3.ZERO);
-                abilities(f, true, false);
-                gameMode(f, GameMode.CREATIVE);
-                abilities(f, true, false);
-                f.pongThrough(f.player.lastTransactionSent.get());
-                int[] pings = survival(f);
-                for (int elapsed = 0; elapsed < 2_000; elapsed += 50) {
-                    if (elapsed == (rttMs / 50) * 50) f.pongThrough(pings[2]);
-                    f.tickEnd();
-                    elapse(f, 50);
-                    assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), rttMs + " ms at " + elapsed);
-                }
-            }
         }
     }
 

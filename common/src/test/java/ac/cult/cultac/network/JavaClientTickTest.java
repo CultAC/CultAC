@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
-import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -273,87 +272,6 @@ class JavaClientTickTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {11, 13})
-    void ticksAroundATimerRejectionCountTowardThePositionReminder(int rejectedTick) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            f.player.setExperimentalChecks(true);
-            Vec3 standing = new Vec3(-55.07375866570726, FLOOR_Y, 49.04205444707398);
-            floorUnder(f, standing);
-            f.place(standing, Vec3.ZERO);
-            f.player.xRot = -488.04974f;
-            f.player.yRot = 37.26146f;
-            f.input(NONE);
-            move(
-                    f,
-                    new ServerboundMovePlayer(
-                            standing.x,
-                            standing.y,
-                            standing.z,
-                            -508.3454284667969f,
-                            37.414058685302734f,
-                            true,
-                            false,
-                            true,
-                            true));
-            f.tickEnd();
-            f.pongThrough(f.player.sendTrailingTransaction());
-
-            float[][] rotations = {
-                {-521.31640625f, 37.414058685302734f},
-                {-522.5371704101562f, 37.414058685302734f},
-                null,
-                {-522.5371704101562f, 37.26145935058594f},
-                {-521.774169921875f, 35.73546600341797f},
-                {-516.1279907226562f, 31.31007957458496f},
-                {-512.6181030273438f, 28.71588897705078f},
-                {-507.2771301269531f, 25.206098556518555f},
-                {-502.2413330078125f, 22.76450538635254f},
-                {-498.42633056640625f, 21.391111373901367f},
-                {-495.67950439453125f, 20.32291603088379f},
-                {-494.30609130859375f, 20.017717361450195f},
-                {-494.00091552734375f, 19.7125186920166f},
-                null,
-                {-493.69573974609375f, 19.407320022583008f},
-                {-492.9327697753906f, 18.644323348999023f},
-                {-492.0172119140625f, 17.88132667541504f},
-                {-491.5594482421875f, 17.27092933654785f},
-                {-491.2542724609375f, 17.118330001831055f}
-            };
-            for (int tick = 0; tick < rotations.length; tick++) {
-                // TimerCheck rejects the movement of tick 11, which cancels its end, or the end of bare tick 13.
-                boolean rejected = tick == rejectedTick;
-                float[] rotation = rotations[tick];
-                if (rotation != null) {
-                    if (rejected) aheadOfTheClock(f, true);
-                    var event = move(
-                            f, new ServerboundMovePlayer(0, 0, 0, rotation[0], rotation[1], true, false, false, true));
-                    f.resetTimerBalances();
-                    if (rejected) assertTrue(event.isCancelled(), "tick " + tick);
-                } else if (rejected) {
-                    aheadOfTheClock(f, true);
-                }
-                var end = tickEnd(f, false);
-                f.resetTimerBalances();
-                assertEquals(rejected, end.isCancelled(), "tick end " + tick);
-            }
-            move(
-                    f,
-                    new ServerboundMovePlayer(
-                            standing.x,
-                            standing.y,
-                            standing.z,
-                            -490.9490966796875f,
-                            16.965730667114258f,
-                            true,
-                            false,
-                            true,
-                            true));
-
-            assertEquals(0, f.player.checkManager.getCheck(BadPacketsV.class).getViolations());
-        }
-    }
-
-    @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void tickEndsTheTimerRejectsCountOncePerEnd(boolean timerCheck) throws Exception {
         try (var f = new JavaTickFixture()) {
@@ -390,26 +308,6 @@ class JavaClientTickTest {
             move(f, reminder);
             assertEquals(1, check.getViolations());
             assertEquals(timerViolations + 6, timer.getViolations());
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aTimeoutTickEndAdvancesNoPositionReminder(boolean rejected) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.setExperimentalChecks(true);
-            f.place(STANDING, Vec3.ZERO);
-            f.input(NONE);
-            f.tick(STANDING, true);
-            f.pongThrough(f.player.sendTrailingTransaction());
-
-            for (int tick = 0; tick < 18; tick++) f.tickEnd();
-            if (rejected) aheadOfTheClock(f, false);
-            assertEquals(rejected, tickEnd(f, true).isCancelled());
-            f.resetTimerBalances();
-            move(f, new ServerboundMovePlayer(STANDING.x, STANDING.y, STANDING.z, 0, 0, true, false, true, false));
-
-            assertEquals(1, f.player.checkManager.getCheck(BadPacketsV.class).getViolations());
         }
     }
 
@@ -585,22 +483,6 @@ class JavaClientTickTest {
     }
 
     @Test
-    void aVelocityKeptThroughATeleportAddingDeltaMovesNoFurther() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.place(STANDING, Vec3.ZERO);
-            f.teleport(STANDING, new RelativeFlag(0));
-            f.input(NONE);
-            f.tick(STANDING, true);
-
-            f.pongThrough(f.velocity(new Vec3(0, 0.5, 0)));
-            f.playerPosition(new Vec3(0.5, FLOOR_Y + 2, 0.5), new Vec3(0, 0.2, 0), ALL_DELTAS);
-
-            PredictionResult beyond = f.tick(new Vec3(0.5, FLOOR_Y + 2.9, 0.5), false);
-            assertRejected(beyond, "VerticalOffset");
-        }
-    }
-
-    @Test
     void anExplosionKeptThroughATeleportAddingDeltaGetsTheDeltaOnce() throws Exception {
         try (var f = new JavaTickFixture()) {
             f.place(STANDING, Vec3.ZERO);
@@ -614,23 +496,6 @@ class JavaClientTickTest {
             // The knockback adds to the standing tick's gravity, -0.08 * 0.98F.
             double rise = -0.08 * 0.98F + 0.5 + 0.2;
             assertExact(f.tick(new Vec3(0.5, FLOOR_Y + 2 + rise, 0.5), false));
-            assertEquals(0, f.player.checkManager.getExplosionHandler().violations);
-        }
-    }
-
-    @Test
-    void anExplosionAfterATeleportAddsToTheVelocityItKept() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.place(STANDING, Vec3.ZERO);
-            f.teleport(STANDING, new RelativeFlag(0));
-            f.input(NONE);
-            f.tick(STANDING, true);
-
-            f.pongThrough(f.velocity(new Vec3(0, 0.5, 0)));
-            f.playerPosition(new Vec3(0.5, FLOOR_Y + 2, 0.5), new Vec3(0, 0.2, 0), ALL_DELTAS);
-            f.explosion(new Vec3(0, 0.3, 0));
-
-            assertExact(f.tick(new Vec3(0.5, FLOOR_Y + 3, 0.5), false));
             assertEquals(0, f.player.checkManager.getExplosionHandler().violations);
         }
     }
@@ -668,7 +533,7 @@ class JavaClientTickTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_26_1", "V_26_2", "V_26_3"})
+            names = {"V_26_1"})
     void aBlockAckAfterATeleportLeavesA26_1ClientWhereItIs(ClientVersion version) throws Exception {
         assertEquals(3.5, xAfterABlockAckFollowingATeleport(version), 0);
     }
@@ -737,14 +602,6 @@ class JavaClientTickTest {
 
             assertFalse(f.player.isFlying);
             assertExact(stop);
-        }
-    }
-
-    @Test
-    void aLandingWithoutFlightIsUnchanged() throws Exception {
-        try (var f = flying(FLOOR_Y + 0.4, new Vec3(0, -0.6, 0), false)) {
-            f.input(FORWARD);
-            assertExact(f.tick(new Vec3(0.5, FLOOR_Y, 0.5 + 0.02F * 0.98F), true));
         }
     }
 

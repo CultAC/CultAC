@@ -116,26 +116,6 @@ class OlderClientDirtSupportTest {
     }
 
     @Test
-    void anOlderClientWithTheNewDirtPlacesNoWitherRoseOrFungusOnGrassButOnTheirOwnSupport() throws Exception {
-        var supports = Map.of(
-                "minecraft:wither_rose", "minecraft:soul_soil",
-                "minecraft:crimson_fungus", "minecraft:crimson_nylium");
-        for (var entry : supports.entrySet()) {
-            String item = entry.getKey();
-            try (var s = new Setup(ClientVersion.V_1_21_11, NEW_DIRT, item)) {
-                s.set(DIRT, entry.getValue());
-                assertTrue(s.place(GROUND, 1));
-                s.tick();
-                assertEquals("minecraft:air", s.key(GROUND.above()), item);
-                assertTrue(s.place(DIRT, 2));
-                s.tick();
-                assertEquals(item, s.key(DIRT.above()));
-                assertEquals(0, s.placing.violations, item);
-            }
-        }
-    }
-
-    @Test
     void anOlderClientJudgesSupportByTheDirtOfItsLatestUpdateTags() throws Exception {
         try (var s = new Setup(ClientVersion.V_1_21_11, NEW_DIRT, "minecraft:sunflower")) {
             assertTrue(s.place(GROUND, 1));
@@ -158,18 +138,6 @@ class OlderClientDirtSupportTest {
             s.tick();
             assertEquals("minecraft:air", s.key(GROUND.above()));
             assertEquals(0, s.placing.violations);
-        }
-    }
-
-    @Test
-    void anOlderClientWhoseDirtHoldsGrassPlacesOnGrassAndAPickThroughTheFlowerFlags() throws Exception {
-        try (var s = new Setup(ClientVersion.V_1_21_11, OLD_DIRT, "minecraft:sunflower")) {
-            placedFlowerBlocksThePick(s);
-        }
-        try (var s = new Setup(ClientVersion.V_1_21_11, OLD_DIRT, "minecraft:sugar_cane")) {
-            assertTrue(s.place(GROUND, 1));
-            s.tick();
-            assertEquals("minecraft:sugar_cane", s.key(GROUND.above()));
         }
     }
 

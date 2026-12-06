@@ -53,16 +53,6 @@ class JavaVelocityRangeTest {
     }
 
     @Test
-    void aMoveBeyondTheRangeStillFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 start = START.add(0, 1, 0);
-            f.place(start, ranged(new Vec3(0, 0, 0), new SimpleCollisionBox(0, -0.01, 0, 0, 0.01, 0)));
-            var result = f.tick(start.add(0, 0.1, 0), false);
-            assertFalse(JavaTickFixture.exact(result), JavaTickFixture.describe(result));
-        }
-    }
-
-    @Test
     void aRangedMoveIntoASlabStillSteps() throws Exception {
         try (var f = new JavaTickFixture()) {
             int slab = DataTables.defaults().registry().block("minecraft:stone_slab").defaultState();

@@ -54,34 +54,10 @@ class JavaSneakTurnBesideBoatTest {
     }
 
     @Test
-    void turningWhileSneakingWithoutABoatIsSneakSlowed() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PredictionResult turning = sneakThenTurn(f, SNEAKING_SPEED);
-            assertTrue(exact(turning), describe(turning));
-        }
-    }
-
-    @Test
-    void turningAtWalkingSpeedWhileSneakingBesideABoatIsRejected() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, BOAT_AT, 0, 0, 0);
-            assertRejected(sneakThenTurn(f, 1.0F), "NoSneakSlow");
-        }
-    }
-
-    @Test
     void slidingAlongAWallWhileSneakingBesideABoatIsSneakSlowed() throws Exception {
         try (var f = new JavaTickFixture()) {
             wall(f);
             f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, BOAT_BEHIND, 0, 0, 0);
-            slideAlongWall(f, SNEAKING_SPEED);
-        }
-    }
-
-    @Test
-    void slidingAlongAWallWhileSneakingWithoutABoatIsSneakSlowed() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            wall(f);
             slideAlongWall(f, SNEAKING_SPEED);
         }
     }

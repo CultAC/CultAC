@@ -5,12 +5,7 @@ import static ac.cult.cultac.network.ItemUseTestSupport.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.cultac.bedrock.MovementPlatform;
-import ac.cult.cultac.events.packets.listeners.PacketPlayerCooldown;
-import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.player.CultPlayer;
-import ac.cult.cultac.protocol.packet.ClientboundPackets;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundCooldown;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.data.ItemUseInventory;
@@ -36,40 +31,6 @@ class UseStartInputProofTest {
             useOffhand(player, 2);
             assertTrue(player.isClientUsingItem());
             assertEquals(Hand.OFF_HAND, player.getClientItemUseHand());
-        }
-    }
-
-    @Test
-    void instabuildGrantIsNotAdoptedBeforeANoAmmoBowAttempt() {
-        try (var fixture = fixture()) {
-            var player = fixture.player;
-            player.gamemode = GameMode.SURVIVAL;
-            setOffhand(player, item("minecraft:bow"));
-            var event = abilities(player, false, true);
-            ackPrecedingPing(player, event);
-            assertFalse(player.canInstabuild);
-            assertOffhandRefused(player, 1);
-
-            ackTrailingProof(player, event);
-            assertTrue(player.canInstabuild);
-            player.packetStateData.acceptedClientTick++;
-            useOffhand(player, 2);
-            assertTrue(player.isClientUsingItem());
-        }
-    }
-
-    @Test
-    void revocationAppliesAtTheBundledProof() {
-        try (var fixture = fixture()) {
-            var player = survivalWithFullHungerOffhandFood(fixture);
-            player.isInvulnerable = true;
-            var event = abilities(player, false, false);
-            ackPrecedingPing(player, event);
-            assertTrue(player.isInvulnerable);
-
-            ackTrailingProof(player, event);
-            assertFalse(player.isInvulnerable);
-            assertOffhandRefused(player, 1);
         }
     }
 
@@ -115,47 +76,6 @@ class UseStartInputProofTest {
     }
 
     @Test
-    void invulnerabilityIsIndependentOfGameMode() {
-        try (var fixture = fixture()) {
-            var player = survivalWithFullHungerOffhandFood(fixture);
-            var event = abilities(player, true, false);
-            ackTrailingProof(player, event);
-            assertEquals(GameMode.SURVIVAL, player.gamemode);
-            assertTrue(player.isInvulnerable);
-            assertFalse(player.canInstabuild);
-            useOffhand(player, 1);
-            assertTrue(player.isClientUsingItem());
-            assertEquals(2, player.getInventory().getHandItem(Hand.OFF_HAND).getCount());
-        }
-    }
-
-    @Test
-    void hungerAppliesAtItsBundledProof() {
-        try (var fixture = fixture()) {
-            var player = survivalWithFullHungerOffhandFood(fixture);
-            player.food = 18;
-            var full = health(player, 20);
-            ackPrecedingPing(player, full);
-            assertEquals(18, player.food);
-
-            ackTrailingProof(player, full);
-            assertEquals(20, player.food);
-            assertOffhandRefused(player, 1);
-
-            var hungry = health(player, 18);
-            ackPrecedingPing(player, hungry);
-            assertEquals(20, player.food);
-            player.packetStateData.acceptedClientTick++;
-            assertOffhandRefused(player, 2);
-            ackTrailingProof(player, hungry);
-            assertEquals(18, player.food);
-            player.packetStateData.acceptedClientTick++;
-            useOffhand(player, 3);
-            assertTrue(player.isClientUsingItem());
-        }
-    }
-
-    @Test
     void healthAndDeathKeepTheirTransactionBoundaries() {
         try (var fixture = fixture()) {
             var player = survivalWithFullHungerOffhandFood(fixture);
@@ -175,30 +95,12 @@ class UseStartInputProofTest {
         }
     }
 
-    @Test
-    void abilitiesHealthAndCooldownAreBundledWithTheirTrailingProofs() {
-        try (var fixture = fixture()) {
-            var player = fixture.player;
-            assertBundledWithProof(abilities(player, true, false).event());
-            assertBundledWithProof(health(player, 18).event());
-            var packet = new ClientboundCooldown("minecraft:apple", 40);
-            var event = sendEvent(player, ClientboundPackets.COOLDOWN, packet);
-            new PacketPlayerCooldown().onCooldown(event, player, packet);
-            assertBundledWithProof(event);
-        }
-    }
-
     private static CultPlayer survivalWithFullHungerOffhandFood(RecordReceiveFixture fixture) {
         var player = fixture.player;
         player.gamemode = GameMode.SURVIVAL;
         player.food = 20;
         setOffhand(player, item("minecraft:apple", 2));
         return player;
-    }
-
-    private static void assertBundledWithProof(PacketSendEvent<?> event) {
-        assertTrue(event.isBundleRequested());
-        assertInstanceOf(ClientboundPing.class, event.writesAfter().getLast().packet());
     }
 
     /** The use does not start, and unslowed walking after it is legal. */

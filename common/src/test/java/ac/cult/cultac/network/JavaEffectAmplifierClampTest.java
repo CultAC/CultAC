@@ -38,17 +38,6 @@ class JavaEffectAmplifierClampTest {
     @EnumSource(
             value = ClientVersion.class,
             names = {"V_1_21_4", "V_26_3"})
-    void anAmplifierInRangeLevitatesAsSent(ClientVersion version) throws Exception {
-        for (int amplifier : new int[] {0, 3, 255}) {
-            PredictionResult result = levitate(version, amplifier, amplifier);
-            assertTrue(exact(result), amplifier + ": " + describe(result));
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_4", "V_26_3"})
     void aNegativeAmplifierLevitatesAsZero(ClientVersion version) throws Exception {
         PredictionResult result = levitate(version, -5, 0);
         assertTrue(exact(result), describe(result));

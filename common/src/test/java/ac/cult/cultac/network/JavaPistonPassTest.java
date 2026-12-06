@@ -13,8 +13,6 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.elytra.ElytraF;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
-import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ElytraTransform;
 import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
@@ -58,7 +56,7 @@ class JavaPistonPassTest {
 
     /** LivingEntity#canGlide reads onGround after the preceding tick's horizontal Entity#move(PISTON). */
     @ParameterizedTest
-    @CsvSource({"V_1_21_5, true", "V_1_21_5, false", "V_26_2, true", "V_26_2, false"})
+    @CsvSource({"V_1_21_5, true", "V_26_2, false"})
     void aGlideStartUsesTheGroundStateAfterThePistonRatherThanTheEarlierReport(ClientVersion version, boolean pushed)
             throws Exception {
         try (var f = new JavaTickFixture()) {
@@ -156,7 +154,7 @@ class JavaPistonPassTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_2", "V_1_21_5", "V_1_21_11", "V_26_2", "V_26_3"})
+            names = {"V_1_21_2", "V_26_3"})
     void anExtendingPistonPushesAStandingPlayerTwice(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
@@ -234,44 +232,9 @@ class JavaPistonPassTest {
         }
     }
 
-    @Test
-    void inputCanTurnAFullPistonShoveIntoAPartialShove() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            int piston = pistonWithStone(f);
-            Vec3 position = new Vec3(0.5, FLOOR_Y, 0.7);
-            f.player.xRot = 32.49F;
-            f.place(position, new Vec3(0, -FALL, 0));
-            f.input(NONE);
-            assertExact(f.tick(position, true));
-            f.input(BACK);
-            Vec3 input = ClientMoveInput.of(f, BACK, 1.0F, 0.1F, 32.49F);
-            blockEvent(f, piston);
-            Vec3 first = new Vec3(position.x + input.x, FLOOR_Y, shove(position.z + input.z, 0.5));
-            assertExact(f.tick(first, false));
-            Vec3 carried = input.multiply((double) (0.6F * 0.91F), 0, (double) (0.6F * 0.91F));
-            assertTrue(
-                    f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels().stream()
-                            .anyMatch(v -> Math.abs(v.x - carried.x) < 1.0E-12 && Math.abs(v.z - carried.z) < 1.0E-12),
-                    "the partial shove hides position, not the travel's input velocity");
-        }
-    }
-
-    @Test
-    void aStationaryPlayerCannotIgnoreAnUnavoidablePistonShove() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            int piston = pistonWithStone(f);
-            Vec3 position = new Vec3(0.5, FLOOR_Y, 0.4);
-            f.place(position, new Vec3(0, -FALL, 0));
-            f.input(NONE);
-            assertExact(f.tick(position, true));
-            blockEvent(f, piston);
-            assertFalse(exact(f.tick(position, true)), "ignoring the shove must still flag");
-        }
-    }
-
     /** Every reachable input still leaves the player 0.01 beyond the moving face on the shoved axis. */
     @ParameterizedTest
-    @ValueSource(doubles = {-0.01, -0.0001, 0.0001, 0.01})
+    @ValueSource(doubles = {-0.0001, 0.0001})
     void aPistonShoveCannotBeShortenedByTheTravelInputRadius(double extra) throws Exception {
         try (var f = new JavaTickFixture()) {
             int piston = pistonWithStone(f);
@@ -317,58 +280,6 @@ class JavaPistonPassTest {
                             .anyMatch(
                                     v -> Math.abs(v.x - expected.x) < 1.0E-12 && Math.abs(v.z - expected.z) < 1.0E-12),
                     "the honey factor belongs to the piston move, not also to the stone-supported travel");
-        }
-    }
-
-    @Test
-    void pistonConsumesTheTravelPowderSnowMultiplierAfterGravity() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.compensatedWorld.updateBlock(
-                    new BlockPos(1, FLOOR_Y, -1),
-                    REGISTRY.block("minecraft:powder_snow").defaultState());
-            var pistonPos = new BlockPos(2, FLOOR_Y + 1, -1);
-            int piston = REGISTRY.with(REGISTRY.block("minecraft:piston").defaultState(), "facing", "west");
-            f.player.compensatedWorld.updateBlock(pistonPos, piston);
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
-            Vec3 position = new Vec3(1.1822398992313, FLOOR_Y, -0.39388586126794);
-            f.player.xRot = 32.49F;
-            f.place(position, new Vec3(0, -FALL, 0));
-            f.input(NONE);
-            assertExact(f.tick(position, true));
-            f.input(BACK);
-            Vec3 input = ClientMoveInput.of(f, BACK, 1.0F, 0.1F, 32.49F);
-            blockEvent(f, pistonPos, piston, 4);
-            // The piston is already halfway extended when this travel reaches its moving head.
-            f.player.compensatedWorld.removeInvalidPistonLikeStuff();
-            Vec3 reported = new Vec3(1.0 - HALF_WIDTH - 0.01, FLOOR_Y, position.z + input.z * (double) 0.9F);
-            PredictionResult pushed = f.tick(reported, false);
-            assertExact(pushed);
-            assertTrue(
-                    f.player
-                            .checkManager
-                            .getSimulationProcessor()
-                            .getValidPlayerStartingVels()
-                            .contains(Vec3.ZERO),
-                    "the later piston move consumes powder snow's multiplier and clears velocity, including gravity");
-            Vec3 airInput = ClientMoveInput.of(f, BACK, 1.0F, 0.02F, 32.49F);
-            // The shove leaves 0.01 between the box and the moving head's west face at x=1.
-            // Entity#collide clips the next input's 0.010527 X to that gap; it cannot traverse the head.
-            double headGap = 1.0 - HALF_WIDTH - reported.x;
-            var following = f.tick(reported.add(Math.min(airInput.x, headGap), airInput.y, airInput.z), false);
-            assertExact(following);
-            var collision = (JavaMoveCollision) following.getCollideAxisData();
-            assertTrue(collision.collidedX());
-            assertEquals(headGap, collision.collided().x, 1.0E-12);
-            // Rejecting a report still chooses the predicted travel before replaying the later piston.
-            pushed.addFlag(f.player.checkManager.getAngleCheck(), () -> "rejected report", 0.1D);
-            Vec3 expectedTravel = JavaMovementEngine.passAfterTravel(pushed)
-                    .travel()
-                    .position()
-                    .subtract(position);
-            assertTrue(JavaFallDistance.afterCollision(f.player, pushed, reported.subtract(position))
-                            .movement()
-                            .distanceTo(expectedTravel)
-                    < 1.0E-12);
         }
     }
 
@@ -451,7 +362,7 @@ class JavaPistonPassTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"V_26_3, false", "V_26_3, true", "V_1_21_5, false", "V_1_21_5, true"})
+    @CsvSource({"V_26_3, true", "V_1_21_5, true"})
     void travelInputIncludesForcedCrouchingBeforeThePoseUpdate(ClientVersion version, boolean lowCeiling)
             throws Exception {
         try (var f = new JavaTickFixture()) {

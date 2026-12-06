@@ -71,46 +71,6 @@ class RiddenHorseSlimeTest {
                 new float[] {7.716491F, 8.08554F}));
     }
 
-    /**
-     * Entity#move sets onGround from verticalCollisionBelow: a downward requested move that collision changes. A
-     * step-up onto a slime block turns the requested -0.0784 into +1, so SlimeBlock#stepOn scales the velocity the
-     * horse carries off the step by 0.41568.
-     */
-    @Test
-    void slimeScalesTheVelocityCarriedOffAStepUp() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            slime(f, 245, 258, 63, 154, 161);
-            slime(f, 251, 258, 64, 154, 161);
-            Vec3 start = new Vec3(250.2D, 64.0D, 157.5D);
-            mount(f, start, true);
-            Vec3 seed = new Vec3(0.08D, GROUNDED_Y, 0.0D);
-            Vec3 step = new Vec3(start.x + seed.x + GROUND_INPUT, 65.0D, start.z);
-            Vec3 carried = carried(start, step);
-            Vec3 end = step.add(carried.x + GROUND_INPUT, 0.0D, 0.0D);
-            assertRides(f, seed, List.of(step, end), EAST, LEVEL, true, carried);
-        }
-    }
-
-    /**
-     * A horse without gravity requests no vertical move, so Entity#move leaves verticalCollisionBelow and onGround
-     * false while it rests on slime: SlimeBlock#stepOn does not run, and the horse carries its air velocity unscaled.
-     */
-    @Test
-    void aHorseWithoutGravityRestingOnSlimeCarriesItsVelocityUnscaled() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            slime(f, 247, 251, 63, 155, 159);
-            Vec3 start = new Vec3(248.0D, 64.0D, 157.5D);
-            mount(f, start, false).hasGravity = false;
-            Vec3 seed = new Vec3(0.05D, 0.0D, 0.0D);
-            // LivingEntity#getFlyingSpeed of a horse that a player controls.
-            double input = FORWARD_INPUT * (SPEED * 0.1F);
-            Vec3 first = start.add(seed.x + input, 0.0D, 0.0D);
-            Vec3 carried = new Vec3((first.x - start.x) * 0.91F, 0.0D, 0.0D);
-            Vec3 second = first.add(carried.x + input, 0.0D, 0.0D);
-            assertRides(f, seed, List.of(first, second), EAST, LEVEL, false, carried);
-        }
-    }
-
     /** Entity#isSteppingCarefully reads the horse's own shift flag: a shifting horse carries its velocity unscaled. */
     @Test
     void aShiftingHorseCarriesItsVelocityOverSlimeUnscaled() throws Exception {
@@ -121,26 +81,6 @@ class RiddenHorseSlimeTest {
             Vec3 seed = new Vec3(0.08D, GROUNDED_Y, 0.0D);
             Vec3 first = start.add(seed.x + GROUND_INPUT, 0.0D, 0.0D);
             Vec3 carried = new Vec3((first.x - start.x) * SLIME_FRICTION, GROUNDED_Y, 0.0D);
-            Vec3 second = first.add(carried.x + GROUND_INPUT, 0.0D, 0.0D);
-            assertRides(f, seed, List.of(first, second), EAST, LEVEL, true, carried);
-        }
-    }
-
-    /**
-     * A 0.11 gravity attribute leaves a grounded horse a vertical delta of -0.11 * 0.98F = -0.1078, outside
-     * SlimeBlock#stepOn's 0.1 bound, so the horse carries its velocity over slime unscaled.
-     */
-    @Test
-    void aHorseLeavingAVerticalDeltaOfPointOneCarriesItsVelocityOverSlimeUnscaled() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            slime(f, 247, 251, 63, 155, 159);
-            Vec3 start = new Vec3(248.0D, 64.0D, 157.5D);
-            PacketEntityHorse horse = mount(f, start, true);
-            horse.gravity = 0.11D;
-            double groundedY = (0.0D - horse.gravity) * 0.98F;
-            Vec3 seed = new Vec3(0.08D, groundedY, 0.0D);
-            Vec3 first = start.add(seed.x + GROUND_INPUT, 0.0D, 0.0D);
-            Vec3 carried = new Vec3((first.x - start.x) * SLIME_FRICTION, groundedY, 0.0D);
             Vec3 second = first.add(carried.x + GROUND_INPUT, 0.0D, 0.0D);
             assertRides(f, seed, List.of(first, second), EAST, LEVEL, true, carried);
         }

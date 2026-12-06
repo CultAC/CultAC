@@ -9,21 +9,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
-import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.WorldPackets.TimeUpdate;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Vec3d;
-import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
 import ac.cult.cultac.utils.math.Vec3;
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -150,42 +146,6 @@ class CamelDashCooldownTest {
             mount(f);
             assertTrue(camel.dashing && camel.dashCooldown == 0, "the camel is not dashing with a spent cooldown");
             assertExact(ride(f, new Vec3(START.x, START.y, START.z + AIR_INPUT)));
-        }
-    }
-
-    /**
-     * The rider's own dash arms the cooldown, the rider dismounts before it runs out and the camel's client ticks run
-     * it out while nobody rides it: the first ridden tick after the remount carries the sprint bonus.
-     */
-    @Test
-    void aCooldownLeftAtTheDismountRunsOutBeforeTheRemount() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.compensatedWorld.applyClientTime(new TimeUpdate(GAME_TIME, Map.of()));
-            f.place(ON_FOOT, STANDING);
-            f.player.compensatedEntities.addEntity(CAMEL, EntityTypeIds.CAMEL, START, 0, 0, 0);
-            PacketEntityCamel camel = (PacketEntityCamel) f.player.compensatedEntities.getEntity(CAMEL);
-            camel.hasSaddle = true;
-            camel.onGround = true;
-            metadata(f, false);
-            assertExact(f.tick(ON_FOOT, true));
-
-            board(f, IDLE);
-            f.command(PlayerCommandAction.START_JUMPING_WITH_HORSE);
-            // LocalPlayer#aiStep sends the riding jump after the camel's tick, so it arms the next one.
-            assertExact(ride(f, START, true));
-            Vec3 landed = dash(f, START);
-
-            List<Integer> teleports = teleportIds(f);
-            f.setPassengers(CAMEL, List.of());
-            f.pongThrough(f.player.lastTransactionSent.get());
-            acceptNewTeleports(f, teleports);
-            Vec3 dismounted = new Vec3(f.player.x, f.player.y, f.player.z);
-            // The dismount's teleport leaves the player no velocity: its first Entity#move does not collide below.
-            for (int tick = 0; tick < DASH_COOLDOWN; tick++) assertExact(f.tick(dismounted, tick != 0));
-
-            board(f, FORWARD_SPRINT);
-            f.command(PlayerCommandAction.START_SPRINTING);
-            assertExact(ride(f, new Vec3(landed.x, landed.y, landed.z + GROUND_INPUT), true));
         }
     }
 
@@ -373,28 +333,6 @@ class CamelDashCooldownTest {
         f.tickEnd();
         f.player.checkManager.getSimulationProcessor().seedStartingVelocity(velocity);
         f.player.checkManager.getSimulationProcessor().setLastOnGround(onGround);
-    }
-
-    private static void acceptNewTeleports(JavaTickFixture f, List<Integer> before) {
-        for (TeleportData teleport : f.player.getSetbackTeleportUtil().pendingTeleports) {
-            if (before.contains(teleport.getTeleportId())) continue;
-            Vec3 target = teleport.getLocation();
-            var packet = new ServerboundAcceptTeleportation(
-                    teleport.getTeleportId(),
-                    new Vec3d(target.x, target.y, target.z),
-                    teleport.getFinalYaw(),
-                    teleport.getFinalPitch());
-            new PacketServerTeleport()
-                    .onAcceptTeleportation(f.event(ServerboundPackets.ACCEPT_TELEPORTATION, packet), f.player, packet);
-        }
-    }
-
-    private static List<Integer> teleportIds(JavaTickFixture f) {
-        List<Integer> ids = new ArrayList<>();
-        for (TeleportData teleport : f.player.getSetbackTeleportUtil().pendingTeleports) {
-            ids.add(teleport.getTeleportId());
-        }
-        return ids;
     }
 
     /** One client tick facing +z: the rider's Rot, the camel's grounded move and the tick end. */

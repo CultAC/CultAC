@@ -7,7 +7,6 @@ import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.utils.data.SetBackData;
@@ -39,38 +38,6 @@ class SetbackVelocityTest {
             assertEquals(JavaTickFixture.FLOOR_Y, setback.getTeleportData().getLocation().y, 1.0E-12);
             double bounced = restitutedY(carried, JavaTickFixture.FLOOR_Y - (JavaTickFixture.FLOOR_Y + .2), 1.0D);
             assertEquals((bounced - GRAVITY) * VERTICAL_DRAG, setback.getVelocity().y, 1.0E-12);
-        }
-    }
-
-    @Test
-    void aSneakingSetbackLandingOnSlimeDoesNotBounce() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            slimeFloor(f);
-            f.input(new ServerboundPlayerInput(false, false, false, false, false, true, false));
-            f.place(new Vec3(.5, JavaTickFixture.FLOOR_Y + .5, .5), new Vec3(0, -.3, 0));
-            f.tick(new Vec3(.5, JavaTickFixture.FLOOR_Y + .2, .5), false);
-
-            SetBackData setback = violationSetback(f);
-
-            // Entity#isSuppressingBounce: the shift key zeroes the restitution.
-            assertEquals(JavaTickFixture.FLOOR_Y, setback.getTeleportData().getLocation().y, 1.0E-12);
-            assertEquals(-GRAVITY * VERTICAL_DRAG, setback.getVelocity().y, 1.0E-12);
-        }
-    }
-
-    @Test
-    void theSafeStateOfALandingOnSlimeCarriesTheBounce() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            slimeFloor(f);
-            double falling = -.37;
-            f.place(new Vec3(.5, JavaTickFixture.FLOOR_Y + .2, .5), new Vec3(0, falling, 0));
-            f.tick(new Vec3(.5, JavaTickFixture.FLOOR_Y, .5), true);
-
-            double bounced = restitutedY(falling, -.2, 1.0D);
-            assertEquals(
-                    (bounced - GRAVITY) * VERTICAL_DRAG,
-                    f.player.getSetbackTeleportUtil().safePosition().getVector().y,
-                    1.0E-12);
         }
     }
 

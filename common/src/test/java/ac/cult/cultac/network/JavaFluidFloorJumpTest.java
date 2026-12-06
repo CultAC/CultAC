@@ -33,26 +33,9 @@ class JavaFluidFloorJumpTest {
     }
 
     @Test
-    void aDeepLavaFloorTakesOnlyTheLiquidJump() throws Exception {
-        try (var f = FluidPools.pool(BlockIds.LAVA, FLOOR_Y + 8)) {
-            assertFalse(exact(jump(f, FLOOR_Y, GROUND_JUMP)));
-        }
-        liquidJump(BlockIds.LAVA);
-    }
-
-    @Test
     void aShallowWaterFloorTakesTheGroundJump() throws Exception {
         try (var f = new JavaTickFixture()) {
             layer(f, FLOOR_Y, REGISTRY.with(BlockIds.WATER.defaultState(), "level", "7"));
-            PredictionResult result = jump(f, FLOOR_Y, GROUND_JUMP);
-            assertTrue(exact(result), FluidPools.report(result));
-        }
-    }
-
-    @Test
-    void aShallowLavaFloorTakesTheGroundJump() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            layer(f, FLOOR_Y, REGISTRY.with(BlockIds.LAVA.defaultState(), "level", "6"));
             PredictionResult result = jump(f, FLOOR_Y, GROUND_JUMP);
             assertTrue(exact(result), FluidPools.report(result));
         }

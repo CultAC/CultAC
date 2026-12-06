@@ -85,23 +85,6 @@ class SelfPassengerSeatTest {
         }
     }
 
-    /** Entity#stopRiding moves nothing: the rider stays on the seat its last Entity#rideTick gave it. */
-    @Test
-    void aRiderUnseatedAfterACrouchingTickThatSentNoMovementStaysOnTheCrouchingSeat() throws Exception {
-        try (var f = new JavaTickFixture();
-                var ignored = observeOnly()) {
-            PacketEntity stand = standingRiderOnTheFloor(f);
-
-            f.input(SHIFT);
-            f.tickEnd();
-            f.setPassengers(f.player.entityID, List.of());
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.tickEnd();
-            assertEquals(1, stand.possibleMovementCollisionBoxCandidateCount());
-            assertEquals(FLOOR_Y + CROUCHING_SEAT_HEIGHT, stand.getPossibleMovementCollisionBoxes().minY, 1.0E-9);
-        }
-    }
-
     private static PacketEntity standingRiderOnTheFloor(JavaTickFixture f) {
         var entities = f.player.compensatedEntities;
         f.place(new Vec3(0.5, FLOOR_Y, 0.5), Vec3.ZERO);

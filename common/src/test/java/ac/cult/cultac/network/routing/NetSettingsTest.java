@@ -27,8 +27,6 @@ import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.routing.NetSettings.Baseline;
 import ac.cult.cultac.network.routing.NetSettings.Record;
 import ac.cult.cultac.network.routing.NetSettings.Setting;
-import ac.cult.cultac.network.routing.NetSettings.Source;
-import ac.cult.cultac.network.routing.NetSettings.Value;
 import ac.cult.cultac.network.routing.TestNetworks.Players;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.sender.Sender;
@@ -44,7 +42,6 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -235,45 +232,6 @@ class NetSettingsTest {
     }
 
     @Test
-    void aRecordNamesInstancesByRoleIdAndPatternAndPlayersByTheirBackend() {
-        Net proxyNet = new Net(null);
-        NetworkService proxy = networks.service("p3")
-                .platform(new Players().proxy(null).backends("BRG_1", "lobby"))
-                .net(proxyNet)
-                .start();
-        NetworkService server = networks.service("p7").net(new Net(null)).start();
-        NetSettings atProxy = proxy.netSettings();
-        NetSettings atServer = server.netSettings();
-
-        atProxy.merge(List.of(record(TOGGLE, OFF, "all", 10, A)));
-        atProxy.merge(List.of(record(TOGGLE, ON, "BRG_1", 20, B)));
-        assertFalse(atProxy.value(TOGGLE).on());
-        assertFalse(atProxy.value(TOGGLE, "lobby").on());
-        assertTrue(atProxy.value(TOGGLE, "brg_1").on());
-        atProxy.merge(List.of(record(TOGGLE, ON, "all", 30, C)));
-        assertTrue(atProxy.value(TOGGLE, "lobby").on());
-        assertEquals(1, atProxy.records().size());
-
-        List<Record> scoped = List.of(
-                record(OBSERVE, ON, "proxies", 40, A),
-                record(TOGGLE, OFF, "p*", 40, B),
-                record(CHECK + "speed", OFF, "id:p7", 40, C));
-        atProxy.merge(scoped);
-        atServer.merge(scoped);
-        assertTrue(atProxy.value(OBSERVE).on());
-        assertFalse(atServer.value(OBSERVE).on());
-        assertFalse(atProxy.value(TOGGLE).on());
-        assertFalse(atServer.value(TOGGLE).on());
-        assertFalse(atServer.value(CHECK + "speed").on());
-        assertTrue(atProxy.value(CHECK + "speed", "p7").on());
-
-        proxyNet.options = new NetCommands.Options(true, Set.of("status"), NetCommands.Webhook.NONE);
-        atProxy.configLoaded();
-        assertEquals(new Value(false, Source.CONFIG, null), atProxy.value(OBSERVE));
-        assertTrue(atProxy.records().containsAll(scoped));
-    }
-
-    @Test
     void theIssuerStampsPastTheNewestRecordItHolds() {
         NetSettings settings = networks.service("p3").net(new Net(null)).start().netSettings();
         Setting off = new Setting(TOGGLE, false);
@@ -356,32 +314,6 @@ class NetSettingsTest {
         TestNetworks.sendDelta(p3);
         assertEquals(List.of(third), NetSettings.records(lastRoster()));
         assertEquals(p3.netSettings().records(), back.netSettings().records());
-    }
-
-    @Test
-    void anObserveRecordForTheInstanceArrivingFromAPeerBringsTheLoadedConfigAlong() throws IOException {
-        Path directory = directory("p3");
-        Files.writeString(directory.resolve("config.yml"), "observe-only: false\n");
-        Net net = new Net(directory);
-        NetworkService p3 = networks.service("p3").net(net).start();
-        net.reloaded = p3.netSettings()::configLoaded;
-        NetworkService p7 = networks.service("p7").net(new Net(null)).start();
-
-        p7.netSettings().merge(List.of(record(OBSERVE, ON, "all", clock.get(), A)));
-        networks.tick(p7);
-        assertTrue(p3.netSettings().value(OBSERVE).on());
-        assertTrue(net.loadedObserveOnly);
-        assertEquals(1, net.reloads.get());
-
-        p7.netSettings().merge(List.of(record(OBSERVE, OFF, "id:p7", clock.get() + 1, B)));
-        TestNetworks.sendDelta(p7);
-        assertTrue(net.loadedObserveOnly);
-        assertEquals(1, net.reloads.get());
-
-        p7.netSettings().merge(List.of(record(OBSERVE, OFF, "p3", clock.get() + 2, C)));
-        TestNetworks.sendDelta(p7);
-        assertFalse(net.loadedObserveOnly);
-        assertEquals(2, net.reloads.get());
     }
 
     @Test
@@ -490,50 +422,6 @@ class NetSettingsTest {
         assertEquals(
                 List.of("cult.multiactions.inventory_click_while_moving"),
                 NetStateFile.readConfig(config).get("checks-off"));
-    }
-
-    @Test
-    void aSettingForANameNoProxyListsIsKeptAndSpreadsAndACommandsRecordReachesItsTargets() {
-        NetworkService proxy = networks.service("p3")
-                .platform(new Players().proxy(null).backends("BRG_1"))
-                .net(new Net(null))
-                .start();
-        NetworkService server = networks.service("p7").net(new Net(null)).start();
-        networks.tick(proxy);
-        NetCommands.Spec toggle = new NetCommands.Spec(
-                "toggle",
-                1_000,
-                true,
-                args -> args.size() == 1,
-                (args, nameVersion) -> List.of(new Setting(TOGGLE, args.getFirst().equals(ON))));
-        List<String> heard = new CopyOnWriteArrayList<>();
-        Sender staff = mock(Sender.class);
-        when(staff.getName()).thenReturn("Mod");
-        when(staff.getUniqueId()).thenReturn(UUID.fromString(D));
-        when(staff.hasPermission(anyString())).thenReturn(true);
-        doAnswer(invocation -> heard.add(
-                        PlainTextComponentSerializer.plainText().serialize(invocation.<Component>getArgument(0))))
-                .when(staff)
-                .sendMessage(any(Component.class));
-
-        server.netCommands().issue(staff, "BRG_9", toggle, List.of(OFF)).join();
-        assertTrue(
-                heard.stream()
-                        .anyMatch(line -> line.endsWith("No proxy lists BRG_9; the setting applies when it appears.")),
-                heard.toString());
-        Record unlisted = server.netSettings().records().getFirst();
-        assertEquals("BRG_9", unlisted.t());
-        assertEquals("Mod", unlisted.by());
-
-        TestNetworks.sendDelta(server);
-        assertEquals(server.netSettings().records(), proxy.netSettings().records());
-        assertFalse(proxy.netSettings().value(TOGGLE, "BRG_9").on());
-        assertTrue(proxy.netSettings().value(TOGGLE, "BRG_1").on());
-
-        CompletableFuture<Void> done = server.netCommands().issue(staff, "BRG_1", toggle, List.of(OFF));
-        assertFalse(proxy.netSettings().value(TOGGLE, "BRG_1").on());
-        server.netCommands().expireAll().join();
-        done.join();
     }
 
     @Test

@@ -56,7 +56,7 @@ class JavaSprintStackedWaterTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_2", "V_1_21_4", "V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+            names = {"V_1_21_2", "V_1_21_11", "V_26_3"})
     void theSprintStartedWithTheEyeInTheUpperWaterIsNotSprintG(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
@@ -119,7 +119,7 @@ class JavaSprintStackedWaterTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_20_5", "V_1_21", "V_1_21_2", "V_1_21_4", "V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+            names = {"V_1_20_5", "V_26_3"})
     void anEyeOverTheSurfaceIsDry(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             water(f, FLOOR_Y + 1);

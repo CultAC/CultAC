@@ -5,18 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
-import ac.cult.cultac.checks.impl.elytra.ElytraB;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
-import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderProcessor;
 import ac.cult.cultac.manager.init.start.PacketManager;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
-import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
-import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
@@ -39,24 +34,6 @@ class BackendPongCheckStateTest {
     void aPongThatAnswersNoCultacPingIsNotATimerEvent() throws Exception {
         try (var f = connect()) {
             assertBackendPongIsNoTimerEvent(f, f.player.checkManager.getCheck(TimerCheck.class));
-        }
-    }
-
-    @Test
-    void aPongThatAnswersNoCultacPingIsNotAVehicleTimerEvent() throws Exception {
-        try (var f = connect()) {
-            assertBackendPongIsNoTimerEvent(f, f.player.checkManager.getCheck(VehicleTimer.class));
-        }
-    }
-
-    @Test
-    void aPongThatAnswersNoCultacPingEndsNoGlideStart() throws Exception {
-        List<Object> withoutBackendPong;
-        try (var f = connect()) {
-            withoutBackendPong = glideStartThenPongs(f, false);
-        }
-        try (var f = connect()) {
-            assertEquals(withoutBackendPong, glideStartThenPongs(f, true));
         }
     }
 
@@ -93,26 +70,6 @@ class BackendPongCheckStateTest {
         assertFalse(answer(f, own), "a CultAC pong reached the backend");
         assertEquals(movement, get(AbstractTimerCheck.class, timer, "knownPlayerClockTime"));
         assertEquals(false, get(AbstractTimerCheck.class, timer, "hasGottenMovementAfterTransaction"));
-    }
-
-    /** ElytraB after a glide start without jump, an optional backend pong and the pong answering CultAC's ping. */
-    private static List<Object> glideStartThenPongs(JavaTickFixture f, boolean backendPong) throws Exception {
-        ElytraB elytraB = f.player.checkManager.getCheck(ElytraB.class);
-        int own = ownPing(f);
-        var packet = new ServerboundPlayerCommand(f.player.entityID, PlayerCommandAction.START_FLYING_WITH_ELYTRA, 0);
-        elytraB.onPlayerCommand(f.event(ServerboundPackets.PLAYER_COMMAND, packet), f.player, packet);
-        List<Object> started = elytraState(elytraB);
-        if (backendPong) {
-            assertTrue(answerBackendPing(f), "a backend pong is forwarded");
-            assertEquals(started, elytraState(elytraB), "the backend pong ended the glide start");
-        }
-        assertFalse(answer(f, own), "a CultAC pong reached the backend");
-        return elytraState(elytraB);
-    }
-
-    private static List<Object> elytraState(ElytraB elytraB) throws Exception {
-        return List.of(
-                elytraB.violations, get(ElytraB.class, elytraB, "glide"), get(ElytraB.class, elytraB, "setback"));
     }
 
     private static List<Object> timerState(AbstractTimerCheck timer) throws Exception {

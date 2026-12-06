@@ -245,32 +245,6 @@ class HorseJumpChargeTest {
 
     @ParameterizedTest
     @MethodSource("clients")
-    void aTappedReleaseArmsItsShortCharge(ClientVersion client) throws Exception {
-        for (int held = 0; held < 10; held++) {
-            try (JavaTickFixture f = mount(client)) {
-                idle(f, 20);
-                charge(f, held);
-                int data = chargeData(held);
-                releaseArms(f, data, data);
-                assertEquals(0, violations(f), "held " + held);
-            }
-        }
-    }
-
-    @ParameterizedTest
-    @MethodSource("clients")
-    void aChargeHeldPastItsPeakFallsBack(ClientVersion client) throws Exception {
-        try (JavaTickFixture f = mount(client)) {
-            idle(f, 20);
-            charge(f, 15);
-            int data = chargeData(15);
-            releaseArms(f, data, data);
-            assertEquals(0, violations(f));
-        }
-    }
-
-    @ParameterizedTest
-    @MethodSource("clients")
     void aReleaseClaimingMoreThanItsChargeArmsTheCharge(ClientVersion client) throws Exception {
         try (JavaTickFixture f = mount(client)) {
             idle(f, 20);

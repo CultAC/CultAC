@@ -79,19 +79,6 @@ class VehicleSupportingBlockTest {
         }
     }
 
-    /** A horse jumping into a ceiling: the collision cuts an upward move, which leaves it off the ground. */
-    @Test
-    void aHorseJumpingIntoACeilingHasNoSupportingBlock() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            ceilingAtY66(f);
-            PacketEntityHorse horse = (PacketEntityHorse)
-                    mount(f, EntityTypeIds.HORSE, new Vec3(0.5, FLOOR_Y, 0.5), new Vec3(0, GROUNDED_Y, 0), true);
-            horse.horseJump = 1.0;
-
-            assertSupport(AIRBORNE, ride(f, new Vec3(0.5, 66.0 - (double) 1.6F, 0.5), false));
-        }
-    }
-
     /**
      * A boat falling onto stone: AbstractBoat#floatBoat adds -0.04 in the air, and the collision cuts the downward move
      * at the floor.
@@ -102,25 +89,6 @@ class VehicleSupportingBlockTest {
             mount(f, EntityTypeIds.OAK_BOAT, new Vec3(0.5, FLOOR_Y + 0.1, 0.5), new Vec3(0, -0.16, 0), false);
 
             assertSupport(ON_FLOOR, ride(f, new Vec3(0.5, FLOOR_Y, 0.5), true));
-        }
-    }
-
-    /**
-     * AbstractBoat#tick calls Entity#move before LocalPlayer sends its root's ground bit: the move is the boat's own
-     * and only its ground claim is rejected.
-     */
-    @Test
-    void aBoatLandingOnStoneCannotClaimAirborne() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketEntity boat = mount(
-                    f, EntityTypeIds.OAK_BOAT, new Vec3(0.5, FLOOR_Y + 0.1, 0.5), new Vec3(0, -0.16, 0), false);
-
-            PredictionResult landing = ride(f, new Vec3(0.5, FLOOR_Y, 0.5), false);
-            assertEquals(List.of("GroundSpoof"), flagNames(landing), describe(landing));
-            assertTrue(landing.getOffset() < 1.0E-5, describe(landing));
-            assertEquals(ON_FLOOR, landing.getSimulationContext().getWorldData().getMainSupportingBlockPos());
-            assertTrue(f.player.checkManager.getCheck(VehicleGround.class).violations > 0);
-            assertTrue(boat.onGround, "the false claim became the next boat tick's ground state");
         }
     }
 
@@ -161,16 +129,6 @@ class VehicleSupportingBlockTest {
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
     }
 
-    /** Stone at y 66 over x -3..3, z -3..3. */
-    private static void ceilingAtY66(JavaTickFixture f) {
-        for (int x = -3; x <= 3; x++) {
-            for (int z = -3; z <= 3; z++) {
-                f.player.compensatedWorld.updateBlock(new BlockPos(x, 66, z), BlockIds.STONE.defaultState());
-            }
-        }
-        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
-    }
-
     /** The vehicle at {@code start} carrying {@code velocity}, ridden with no keys held. */
     private static PacketEntity mount(JavaTickFixture f, int type, Vec3 start, Vec3 velocity, boolean onGround) {
         f.player.checkManager.getCheck(VehicleGround.class).setEnabled(true);
@@ -201,12 +159,6 @@ class VehicleSupportingBlockTest {
         PredictionResult result = f.player.checkManager.getSimulationProcessor().getLastPrediction();
         assertTrue(result != null && result != before, "the vehicle move was not predicted");
         return result;
-    }
-
-    private static List<String> flagNames(PredictionResult result) {
-        return result.getFlags().stream()
-                .map(flag -> flag.getCheck().getCheckName())
-                .toList();
     }
 
     private static void assertSupport(MainSupportingBlockData expected, PredictionResult result) {

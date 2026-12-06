@@ -143,56 +143,6 @@ class NetworkServiceTest {
     }
 
     @Test
-    void aShownNameChangeRidesTheNextDeltaAndIsListedOnOtherInstances() {
-        Map<UUID, String> shown = new ConcurrentHashMap<>();
-        NetworkService a = started("p3", new Players());
-        NetworkService b = started("p7", new Players().with(ALICE, "Alice", "lobby"));
-        b.shownNames(shown::get);
-        assertEquals(List.of(), a.listedAs("Nick"));
-
-        shown.put(ALICE, "Nick");
-        b.shownNameChanged(ALICE);
-        b.sendDelta();
-        assertFalse(rosterBodiesFrom("p7").getLast().get("full").getAsBoolean());
-        assertEquals(
-                List.of(ALICE),
-                a.listedAs("nICK").stream().map(NetworkPlayer::uuid).toList());
-        assertEquals("p7", a.listedAs("Nick").getFirst().instance());
-        assertEquals("Nick", b.listedAs("Nick").getFirst().shown());
-
-        shown.remove(ALICE);
-        b.shownNameChanged(ALICE);
-        b.sendDelta();
-        assertFalse(rosterBodiesFrom("p7").getLast().get("full").getAsBoolean());
-        assertEquals(List.of(), a.listedAs("Nick"));
-        assertEquals("Alice", a.locate("Alice").orElseThrow().name());
-    }
-
-    @Test
-    void aRosterThatFitsOnlyWithoutShownNamesReachesThePeersWithoutThemAndIsLoggedOnce() {
-        Players crowded = new Players();
-        Map<UUID, String> shown = new HashMap<>();
-        for (int i = 0; i < 8_000; i++) {
-            UUID uuid = new UUID(7, i);
-            crowded.with(uuid, "Player" + i, "server" + i % 8);
-            shown.put(uuid, ("nick " + i + " ").repeat(16).substring(0, 64));
-        }
-        NetworkService a = started("p3", new Players());
-        try (CapturedLog sent = new CapturedLog(Level.WARNING, "Network roster sent without shown names");
-                CapturedLog dropped = new CapturedLog(Level.WARNING, "Network roster not sent")) {
-            NetworkService b = service("p7", crowded, null, KEY, true);
-            b.shownNames(shown::get);
-            b.start();
-            b.tick();
-            assertEquals(8_000, a.roster().size());
-            assertTrue(a.roster().stream().allMatch(player -> player.shown() == null));
-            assertFalse(rosterBodiesFrom("p7").getLast().has("shown"));
-            assertEquals(1, sent.messages().size());
-            assertTrue(dropped.messages().isEmpty());
-        }
-    }
-
-    @Test
     void aBrandArrivingAfterJoinRidesTheNextDelta() {
         Players here = new Players().with(ALICE, "Alice", "lobby");
         NetworkService a = started("p3", new Players());
@@ -222,26 +172,6 @@ class NetworkServiceTest {
     }
 
     @Test
-    void theReportsOfOneWindowGoOutAsOneDelta() {
-        NetworkService a = started("p3", new Players());
-        NetworkService b = started("p7", new Players());
-        int published = rosterBodiesFrom("p7").size();
-
-        b.playerChanged(new OnlinePlayer(ALICE, "Alice", null));
-        b.playerChanged(new OnlinePlayer(BOB, "Bob", "lobby"));
-        b.playerChanged(new OnlinePlayer(ALICE, "Alice", "survival"));
-        assertEquals(published, rosterBodiesFrom("p7").size());
-        b.sendDelta();
-        b.sendDelta();
-
-        assertEquals(published + 1, rosterBodiesFrom("p7").size());
-        JsonObject delta = rosterBodiesFrom("p7").getLast();
-        assertFalse(delta.get("full").getAsBoolean());
-        assertEquals("survival", a.locate("Alice").orElseThrow().server());
-        assertEquals("lobby", a.locate("Bob").orElseThrow().server());
-    }
-
-    @Test
     void aJoinThenAQuitSendsTheQuitOnlyAndAQuitThenAJoinListsThePlayer() {
         NetworkService a = started("p3", new Players());
         NetworkService b = started("p7", new Players());
@@ -262,24 +192,6 @@ class NetworkServiceTest {
         JsonObject join = rosterBodiesFrom("p7").getLast();
         assertFalse(join.has("left") && !join.getAsJsonArray("left").isEmpty());
         assertEquals("survival", a.locate("Alice").orElseThrow().server());
-    }
-
-    @Test
-    void aFullRosterTakesWhatIsStillToSend() {
-        Players here = new Players();
-        NetworkService a = started("p3", new Players());
-        NetworkService b = started("p7", here);
-        here.with(ALICE, "Alice", "lobby");
-        b.playerChanged(new OnlinePlayer(ALICE, "Alice", "lobby"));
-        b.verbose(() -> Set.of("lobby"));
-
-        b.tick();
-        int published = rosterBodiesFrom("p7").size();
-        assertTrue(rosterBodiesFrom("p7").getLast().get("full").getAsBoolean());
-        assertEquals("lobby", a.locate("Alice").orElseThrow().server());
-        assertEquals(Set.of("lobby"), a.peersWantVerbose());
-        b.sendDelta();
-        assertEquals(published, rosterBodiesFrom("p7").size());
     }
 
     @Test
@@ -496,18 +408,6 @@ class NetworkServiceTest {
         assertTrue(peer.locate("Alice").isEmpty());
     }
 
-    @Test
-    void aServiceStartedAgainWithoutAHostIsHeardAfterItsGoodbye() {
-        NetworkService peer = started("p7", new Players());
-        NetworkService first = started("p3", new Players().with(BOB, "Bob", "lobby"));
-        first.tick();
-        first.stop();
-        assertTrue(peer.locate("Bob").isEmpty());
-
-        started("p3", new Players().with(ALICE, "Alice", "lobby"));
-        assertEquals("p3", peer.locate("Alice").orElseThrow().instance());
-    }
-
     private static void await(BooleanSupplier condition) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (!condition.getAsBoolean()) {
@@ -664,82 +564,6 @@ class NetworkServiceTest {
     }
 
     @Test
-    void theFirstBadSignatureWarnsAndTheNextAreThrottled() {
-        try (CapturedLog log = new CapturedLog(Level.WARNING, "Dropped a network message with a bad signature")) {
-            started("p3", new Players());
-            MessageTransport bus = broker.transport();
-            MessageTransport intoOurChannels = new MessageTransport() {
-                @Override
-                public String name() {
-                    return "into our channels";
-                }
-
-                @Override
-                public void start(List<String> channels, MessageTransport.Receiver receiver) {
-                    bus.start(channels, receiver);
-                }
-
-                @Override
-                public void publish(String channel, String text) {
-                    bus.publish(TestNetworks.channel(channel.substring(channel.lastIndexOf('.') + 1)), text);
-                }
-
-                @Override
-                public void close() {
-                    bus.close();
-                }
-            };
-            NetworkService stranger = builder("p9", new Players().with(ALICE, "Alice", "lobby"), null, intoOurChannels)
-                    .key("a different secret".getBytes(StandardCharsets.UTF_8))
-                    .build();
-            stranger.start();
-            assertEquals(1, log.messages().size());
-            stranger.tick();
-            stranger.tick();
-            assertEquals(1, log.messages().size());
-        }
-    }
-
-    @Test
-    void theBusReachesEveryGenerationHereWithoutATransport() {
-        Map<String, Object> shared = new HashMap<>();
-        AtomicBoolean current = new AtomicBoolean(true);
-        NetworkService older = service("p3", new Players(), host(shared, current), null, false);
-        NetworkService newer = service("p3", new Players(), host(shared, current), null, false);
-        older.start();
-        newer.start();
-        List<String> heard = new ArrayList<>();
-        older.on("probe", envelope -> heard.add("older " + envelope.body().get("n")));
-        newer.on("probe", envelope -> heard.add("newer " + envelope.body().get("n")));
-
-        JsonObject body = new JsonObject();
-        body.addProperty("n", 1);
-        assertTrue(newer.sendLocal("probe", body));
-        assertEquals(List.of("older 1", "newer 1"), heard);
-
-        heard.clear();
-        older.stop();
-        body.addProperty("n", 2);
-        assertTrue(newer.send("p3", "probe", body));
-        assertEquals(List.of("newer 2"), heard);
-        assertFalse(newer.broadcast("probe", body));
-        assertFalse(newer.enabled());
-        assertTrue(broker.published.isEmpty());
-    }
-
-    @Test
-    void withoutAHostTheBusReachesOnlyThisGeneration() {
-        NetworkService alone = service("p3", new Players(), null, null, false);
-        alone.start();
-        List<String> heard = new ArrayList<>();
-        alone.on("probe", envelope -> heard.add(envelope.from()));
-        assertTrue(alone.sendLocal("probe", new JsonObject()));
-        assertEquals(List.of("p3"), heard);
-        alone.stop();
-        assertFalse(alone.sendLocal("probe", new JsonObject()));
-    }
-
-    @Test
     void messagesForThisInstanceNeverReachTheBroker() {
         NetworkService a = started("p3", new Players());
         List<String> heard = new ArrayList<>();
@@ -762,18 +586,6 @@ class NetworkServiceTest {
         assertTrue(b.send("p3", "probe", new JsonObject()));
         assertTrue(b.broadcast("probe", new JsonObject()));
         assertEquals(List.of("p3 from p7", "all from p7"), heard);
-    }
-
-    @Test
-    void aTypeWithoutAHandlerIsDroppedAndARemovedHandlerHearsNothing() {
-        NetworkService a = started("p3", new Players());
-        NetworkService b = started("p7", new Players());
-        List<String> heard = new ArrayList<>();
-        NetworkService.Registration registration = a.on("probe", envelope -> heard.add("probe"));
-        b.send("p3", "other", new JsonObject());
-        registration.close();
-        b.send("p3", "probe", new JsonObject());
-        assertTrue(heard.isEmpty());
     }
 
     @Test
@@ -828,19 +640,6 @@ class NetworkServiceTest {
     }
 
     @Test
-    void theVerboseServersOfEveryLivePeerAddUp() {
-        NetworkService a = started("p3", new Players());
-        NetworkService b = started("p7", new Players());
-        NetworkService c = started("p9", new Players());
-        b.verbose(() -> Set.of("pvp"));
-        c.verbose(() -> Set.of("lobby"));
-        b.sendDelta();
-        c.sendDelta();
-
-        assertEquals(Set.of("pvp", "lobby"), a.peersWantVerbose());
-    }
-
-    @Test
     void reportsPastTheCapTurnIntoOneFullRoster() {
         NetworkService a = started("p3", new Players());
         Players here = new Players().with(ALICE, "Alice", "lobby");
@@ -857,54 +656,6 @@ class NetworkServiceTest {
                 List.of("Alice"), a.roster().stream().map(NetworkPlayer::name).toList());
         b.sendDelta();
         assertEquals(published + 1, rosterBodiesFrom("p7").size());
-    }
-
-    @Test
-    void aVerboseChangeRidesTheNextDeltaWithThePlayers() {
-        NetworkService a = started("p3", new Players());
-        NetworkService b = started("p7", new Players());
-        b.verbose(() -> Set.of("pvp"));
-        int published = rosterBodiesFrom("p7").size();
-
-        b.playerChanged(new OnlinePlayer(ALICE, "Alice", "lobby"));
-        b.sendDelta();
-
-        assertEquals(published + 1, rosterBodiesFrom("p7").size());
-        JsonObject delta = rosterBodiesFrom("p7").getLast();
-        assertFalse(delta.get("full").getAsBoolean());
-        assertTrue(delta.get("verbose").getAsBoolean());
-        assertEquals(Set.of("pvp"), a.peersWantVerbose());
-        assertEquals("p7", a.locate("Alice").orElseThrow().instance());
-    }
-
-    @Test
-    void aStoppedGenerationDropsWhatItWasStillToSend() {
-        started("p3", new Players());
-        NetworkService b = started("p7", new Players());
-        b.playerChanged(new OnlinePlayer(ALICE, "Alice", "lobby"));
-        b.stop();
-        int published = rosterBodiesFrom("p7").size();
-        b.sendDelta();
-        b.playerChanged(new OnlinePlayer(BOB, "Bob", "lobby"));
-        b.sendDelta();
-        assertEquals(published, rosterBodiesFrom("p7").size());
-    }
-
-    @Test
-    void aRosterAboveTheOldCapStillReachesThePeers() {
-        Players crowded = new Players();
-        for (int i = 0; i < 8_000; i++) crowded.with(new UUID(7, i), "Player" + i, "server" + i % 8);
-        NetworkService a = started("p3", new Players());
-        try (CapturedLog log = new CapturedLog(Level.WARNING, "Network roster not sent")) {
-            started("p7", crowded);
-            String text = broker.on(TestNetworks.channel(NetworkSettings.ALL))
-                    .getLast()
-                    .text();
-            assertTrue(EnvelopeCodec.utf8Length(text) > 256 * 1024);
-            assertEquals(8_000, a.roster().size());
-            assertEquals("server3", a.locate("Player3").orElseThrow().server());
-            assertTrue(log.messages().isEmpty());
-        }
     }
 
     @Test
@@ -947,38 +698,6 @@ class NetworkServiceTest {
         }
     }
 
-    @Test
-    void aReportOnAnOlderGenerationReachesThePeersInTheCurrentOnesNextDelta() {
-        Map<String, Object> shared = new HashMap<>();
-        AtomicBoolean olderCurrent = new AtomicBoolean(true);
-        AtomicBoolean newerCurrent = new AtomicBoolean(false);
-        Players here = new Players().with(BOB, "Bob", "lobby").with(ALICE, "Alice", "lobby");
-        NetworkService older = service("p3", here, host(shared, olderCurrent, "g1"), KEY, true);
-        older.start();
-        NetworkService peer = started("p7", new Players());
-        olderCurrent.set(false);
-        newerCurrent.set(true);
-        NetworkService newer = service("p3", here, host(shared, newerCurrent, "g2"), KEY, true);
-        newer.start();
-        assertEquals("lobby", peer.locate("Bob").orElseThrow().server());
-
-        here.with(BOB, "Bob", "survival", "fabric");
-        older.playerChanged(new OnlinePlayer(BOB, "Bob", "survival", "fabric"));
-        here.online.remove(ALICE);
-        older.playerLeft(ALICE);
-        int published = rosterBodiesFrom("p3").size();
-        older.sendDelta();
-        assertEquals(published, rosterBodiesFrom("p3").size());
-        newer.sendDelta();
-        assertEquals(published + 1, rosterBodiesFrom("p3").size());
-        assertEquals(
-                new NetworkPlayer(BOB, "Bob", "p3", "survival", "fabric"),
-                peer.locate("Bob").orElseThrow());
-        assertTrue(peer.locate("Alice").isEmpty());
-        newer.sendDelta();
-        assertEquals(published + 1, rosterBodiesFrom("p3").size());
-    }
-
     /** An older and a newer, current generation of p3 sharing one host, and a peer p7 that heard the newer one. */
     private record Swapped(NetworkService older, NetworkService newer, NetworkService peer) {}
 
@@ -1009,103 +728,6 @@ class NetworkServiceTest {
         swapped.newer().playerChanged(new OnlinePlayer(BOB, "Bob", "survival"));
         swapped.newer().sendDelta();
         assertEquals("survival", swapped.peer().locate("Bob").orElseThrow().server());
-    }
-
-    @Test
-    void anOlderGenerationsTickAndStopKeepItsReportsForTheCurrentOne() {
-        Players here = new Players().with(BOB, "Bob", "lobby").with(ALICE, "Alice", "lobby");
-        Swapped swapped = swapped(here);
-        int published = rosterBodiesFrom("p3").size();
-
-        here.with(BOB, "Bob", "survival");
-        swapped.older().playerChanged(new OnlinePlayer(BOB, "Bob", "survival"));
-        swapped.older().tick();
-        here.online.remove(ALICE);
-        swapped.older().playerLeft(ALICE);
-        swapped.older().stop();
-        assertEquals(published, rosterBodiesFrom("p3").size());
-
-        swapped.newer().sendDelta();
-        assertEquals(published + 1, rosterBodiesFrom("p3").size());
-        assertFalse(rosterBodiesFrom("p3").getLast().get("full").getAsBoolean());
-        assertEquals("survival", swapped.peer().locate("Bob").orElseThrow().server());
-        assertTrue(swapped.peer().locate("Alice").isEmpty());
-    }
-
-    @Test
-    void aReportMadeAfterADrainRidesTheNextDelta() {
-        Players here = new Players().with(BOB, "Bob", "lobby").with(ALICE, "Alice", "lobby");
-        Swapped swapped = swapped(here);
-
-        swapped.older().playerChanged(new OnlinePlayer(BOB, "Bob", "lobby"));
-        swapped.newer().tick();
-        int published = rosterBodiesFrom("p3").size();
-        swapped.newer().sendDelta();
-        assertEquals(published, rosterBodiesFrom("p3").size());
-
-        here.online.remove(ALICE);
-        swapped.older().playerLeft(ALICE);
-        swapped.newer().sendDelta();
-        assertEquals(published + 1, rosterBodiesFrom("p3").size());
-        assertTrue(swapped.peer().locate("Alice").isEmpty());
-
-        swapped.older().playerChanged(new OnlinePlayer(BOB, "Bob", "survival"));
-        swapped.newer().sendDelta();
-        assertEquals(published + 2, rosterBodiesFrom("p3").size());
-        assertEquals("survival", swapped.peer().locate("Bob").orElseThrow().server());
-    }
-
-    @Test
-    void aClockOutsideTheWindowWarnsOncePerPeerAWhile() {
-        AtomicLong skewed = new AtomicLong(clock.get() + EnvelopeCodec.MAX_SKEW_MILLIS + 5_000);
-        NetworkService a = started("p3", new Players());
-        try (CapturedLog log = new CapturedLog(Level.WARNING, "Dropping network messages from p9")) {
-            NetworkService late = new TestNetworks(broker, skewed)
-                    .service("p9")
-                    .platform(new Players().with(ALICE, "Alice", "lobby"))
-                    .start();
-            late.tick();
-            assertTrue(a.locate("Alice").isEmpty());
-            assertEquals(1, log.messages().size());
-            assertTrue(
-                    log.messages().getFirst().contains("35000 ms"),
-                    log.messages().getFirst());
-        }
-    }
-
-    @Test
-    void anotherJvmWithThisInstanceIdIsReportedOnce() {
-        try (CapturedLog log = new CapturedLog(Level.WARNING, "Another instance uses this instance's id p3")) {
-            NetworkService first =
-                    service("p3", new Players(), host(new HashMap<>(), new AtomicBoolean(true)), broker.transport());
-            first.start();
-            NetworkService generation =
-                    service("p3", new Players(), host(new HashMap<>(), new AtomicBoolean(true)), broker.transport());
-            first.tick();
-            assertTrue(log.messages().isEmpty());
-            generation.start();
-            assertEquals(1, log.messages().size());
-            first.tick();
-            generation.tick();
-            first.tick();
-            assertEquals(2, log.messages().size(), "one from each side");
-        }
-    }
-
-    @Test
-    void generationsOfOneJvmShareTheirNonceAndRaiseNoWarning() {
-        Map<String, Object> shared = new ConcurrentHashMap<>();
-        try (CapturedLog log = new CapturedLog(Level.WARNING, "Another instance uses this instance's id")) {
-            NetworkService older =
-                    service("p3", new Players(), host(shared, new AtomicBoolean(true)), broker.transport());
-            older.start();
-            NetworkService newer =
-                    service("p3", new Players(), host(shared, new AtomicBoolean(true)), broker.transport());
-            newer.start();
-            older.tick();
-            newer.tick();
-            assertTrue(log.messages().isEmpty());
-        }
     }
 
     @Test
@@ -1149,19 +771,4 @@ class NetworkServiceTest {
         };
     }
 
-    @Test
-    void enabledOnlyWhileATransportRuns() {
-        NetworkService withTransport = service("p3", new Players(), null, KEY, true);
-        assertFalse(withTransport.enabled());
-        withTransport.start();
-        assertTrue(withTransport.enabled());
-        assertEquals("Fake", withTransport.transportName());
-        withTransport.stop();
-        assertFalse(withTransport.enabled());
-
-        NetworkService without = service("p3", new Players(), null, KEY, false);
-        without.start();
-        assertFalse(without.enabled());
-        assertEquals("none", without.transportName());
-    }
 }

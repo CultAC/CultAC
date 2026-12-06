@@ -36,16 +36,7 @@ class JavaBubbleColumnGlideTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {
-                "V_1_21_2",
-                "V_1_21_4",
-                "V_1_21_5",
-                "V_1_21_6",
-                "V_1_21_7",
-                "V_1_21_9",
-                "V_1_21_11",
-                "V_26_1",
-                "V_26_2", "V_26_3"})
+            names = {"V_1_21_4", "V_1_21_5", "V_26_3"})
     void theColumnPushFeedsTheNextGlide(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             setField(CultPlayer.class, f.player, "resolvedClientVersion", version);

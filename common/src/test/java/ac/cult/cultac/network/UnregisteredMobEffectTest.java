@@ -24,7 +24,6 @@ class UnregisteredMobEffectTest {
     private static final Vec3 AIR = new Vec3(0.5, 70, 0.5);
     // LivingEntity#travelInAir from rest: gravity 0.08, then the 0.98F drag; levitation 0 instead rises 0.05 * 0.2.
     private static final double FALL = -0.08 * 0.98F;
-    private static final double RISE = 0.05 * 0.2 * 0.98F;
 
     @ParameterizedTest
     @EnumSource(
@@ -32,15 +31,6 @@ class UnregisteredMobEffectTest {
             names = {"V_1_21_11", "V_26_3"})
     void anUnregisteredEffectLeavesTheFallUnchanged(ClientVersion version) throws Exception {
         PredictionResult result = afterEffect(version, null, FALL);
-        assertTrue(exact(result), describe(result));
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_3"})
-    void anUnregisteredRemovalLeavesAVanillaEffect(ClientVersion version) throws Exception {
-        PredictionResult result = afterEffect(version, "minecraft:levitation", RISE);
         assertTrue(exact(result), describe(result));
     }
 

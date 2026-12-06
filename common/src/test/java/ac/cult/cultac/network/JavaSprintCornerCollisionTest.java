@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
-import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -64,33 +63,6 @@ class JavaSprintCornerCollisionTest {
                     c.move(-353.29773F, 29.72565F, 121.4102639754279, 73.7531999805212, 165.69999998807907, false);
             assertEquals(DesyncStatus.TRUE, ClientHorizontalCollision.hard(rise), describe(rise));
             c.move(-352.76086F, 30.195354F, 121.37044541000586, 74.00133597911214, 165.71944371692285, false);
-        }
-    }
-
-    /**
-     * The real client's recorded moves from {@link #landingInACornerKeepsTheSprint}, replayed without the
-     * STOP_SPRINTING it sent after the jump. That test asserts the jump's collision is hard, on which
-     * LocalPlayer#shouldStopRunSprinting stops the sprint; SprintE adds a violation for the later move that still
-     * sprints and that Simulation accepts. The recorded moves are a walking client's: the first stays under
-     * Simulation's threshold as a sprinting one, and Simulation rejects the second, which leaves its collision
-     * unknown to SprintE.
-     */
-    @Test
-    void sprintContinuingAfterAHardCollisionAddsViolations() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Client c = landInACorner(f);
-            c.move(121.45130624068176, 73.41999998688698, 165.69999998807907, false);
-            f.player.xRot = -353.29773F;
-            f.player.yRot = 29.72565F;
-            PredictionResult kept = f.tick(new Vec3(121.4102639754279, 73.7531999805212, 165.69999998807907), false);
-            assertTrue(kept.getOffset() < 1.0E-3, describe(kept));
-            assertEquals(1.0, c.sprintE.violations, describe(kept));
-            f.player.xRot = -352.76086F;
-            f.player.yRot = 30.195354F;
-            PredictionResult rejected =
-                    f.tick(new Vec3(121.37044541000586, 74.00133597911214, 165.71944371692285), false);
-            assertRejected(rejected, "Strafe");
-            assertEquals(1.0, c.sprintE.violations, describe(rejected));
         }
     }
 

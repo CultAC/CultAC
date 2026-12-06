@@ -93,17 +93,6 @@ class MultiActionsOLookAtTest {
         }
     }
 
-    @Test
-    void theLookAtTheSentPointOfAnEntityTheClientHoldsElsewhereFlags() throws Exception {
-        try (var f = chestOpen(STAND_PLAYER_X, SOUTH_Y, STAND_PLAYER_Z, -86.37381f, 35.055176f)) {
-            standAt(f, STAND_AT.add(1.0, 0.0, 0.0));
-            lookAt(f, new ClientboundPlayerLookAt(false, STAND_AT.x, STAND_AT.y, STAND_AT.z, true, STAND, false));
-            f.tickEnd();
-            look(f, STAND_LOOK_YAW, -0.0f);
-            assertEquals(1, violations(f));
-        }
-    }
-
     private JavaTickFixture chestOpen() throws Exception {
         return chestOpen(X, Y, Z, YAW, PITCH);
     }

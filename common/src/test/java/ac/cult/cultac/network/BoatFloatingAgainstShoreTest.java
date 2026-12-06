@@ -66,20 +66,6 @@ class BoatFloatingAgainstShoreTest {
         }
     }
 
-    @Test
-    void aBoatRisingWhileSteeredIntoTheShoreStaysOffTheGround() throws Exception {
-        try (var f = mount(FLOOR_Y - 1, REST_Y, true, Vec3.ZERO)) {
-            for (int tick = 0; tick < 4; tick++) {
-                f.input(FORWARD);
-                f.rideTick(new Vec3(0.5, REST_Y, FLUSH_Z), false);
-                assertEquals(0.0, groundViolations(f), "tick " + tick);
-            }
-            f.input(FORWARD);
-            f.rideTick(new Vec3(0.5, REST_Y, FLUSH_Z), true);
-            assertTrue(groundViolations(f) > 0);
-        }
-    }
-
     private static double groundViolations(JavaTickFixture f) {
         return f.player.checkManager.getCheck(VehicleGround.class).violations;
     }

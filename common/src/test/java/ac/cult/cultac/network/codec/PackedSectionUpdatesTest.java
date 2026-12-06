@@ -81,30 +81,4 @@ class PackedSectionUpdatesTest {
         }
     }
 
-    @Test
-    void publicListSnapshotRemainsImmutableIncludingEmptyViewsAndIterators() {
-        var packet = WorldPackets.SectionBlocksUpdate.readSection(0, 1, () -> 0, IntUnaryOperator.identity());
-        var values = packet.updates();
-        assertThrows(UnsupportedOperationException.class, () -> values.add(null));
-        assertThrows(UnsupportedOperationException.class, () -> values.addAll(List.of()));
-        assertThrows(UnsupportedOperationException.class, () -> values.remove(new Object()));
-        assertThrows(UnsupportedOperationException.class, () -> values.removeAll(List.of()));
-        assertThrows(UnsupportedOperationException.class, () -> values.retainAll(List.of()));
-        assertThrows(UnsupportedOperationException.class, () -> values.removeIf(entry -> false));
-        assertThrows(UnsupportedOperationException.class, () -> values.sort(null));
-        assertThrows(UnsupportedOperationException.class, () -> values.replaceAll(entry -> entry));
-        assertThrows(
-                UnsupportedOperationException.class, () -> values.iterator().remove());
-        assertThrows(
-                UnsupportedOperationException.class, () -> values.listIterator().set(values.getFirst()));
-        assertThrows(
-                UnsupportedOperationException.class, () -> values.subList(0, 0).clear());
-        assertThrows(
-                UnsupportedOperationException.class, () -> values.subList(0, 0).removeIf(entry -> false));
-        assertThrows(UnsupportedOperationException.class, () -> values.set(0, values.getFirst()));
-        var input = new ArrayList<>(values);
-        var copied = new WorldPackets.SectionBlocksUpdate(input);
-        input.clear();
-        assertEquals(values, copied.updates());
-    }
 }

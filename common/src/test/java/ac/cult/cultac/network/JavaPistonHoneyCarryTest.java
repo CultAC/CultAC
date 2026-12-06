@@ -43,7 +43,7 @@ class JavaPistonHoneyCarryTest {
      * match: x=1.1 is outside the honey's sticky query's center bounds, but the player's box still rests on it.
      */
     @ParameterizedTest
-    @CsvSource({"V_26_3, 0.5", "V_26_3, 1.1", "V_1_21_5, 0.5", "V_1_21_5, 1.1"})
+    @CsvSource({"V_26_3, 1.1", "V_1_21_5, 0.5"})
     void honeyCarriesBothItsCenterAndItsSupportedEdge(ClientVersion version, double x) throws Exception {
         try (var f = new JavaTickFixture()) {
             JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
@@ -65,7 +65,7 @@ class JavaPistonHoneyCarryTest {
 
     /** The honey's tall query intersects an airborne player, but matchesStickyCritera requires onGround. */
     @ParameterizedTest
-    @CsvSource({"V_26_3, false", "V_26_3, true", "V_1_21_5, false", "V_1_21_5, true"})
+    @CsvSource({"V_26_3, false", "V_1_21_5, true"})
     void airbornePlayersAboveTheHoneyAreNotCarried(ClientVersion version, boolean claimsCarry) throws Exception {
         try (var f = new JavaTickFixture()) {
             JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);

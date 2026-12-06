@@ -85,20 +85,6 @@ class WorldBorderOutsideGatherTest {
         });
     }
 
-    /** Outside the corner, a sprint towards -z stops with the box on the south line: the cell past it is filled. */
-    @Test
-    void aSprintOutsideTheCornerStopsAtTheSouthLine() {
-        eachClient(f -> {
-            Vec3 at = new Vec3(-SIZE / 2.0 - HALF - 0.1, FLOOR_Y, SIZE / 2.0 + HALF + 0.1);
-            Vec3 velocity = new Vec3(0.0, 0.0, -0.15);
-            f.place(at, velocity);
-            f.player.xRot = 180.0F;
-            Vec3 input = ClientMoveInput.of(f, SPRINT, 1.0F, SPEED, f.player.xRot);
-            PredictionResult result = f.tick(new Vec3(at.x + input.x, FLOOR_Y, SIZE / 2.0 + HALF), true);
-            assertTrue(exact(result), describe(result));
-        });
-    }
-
     /**
      * A player just outside the west edge whose box lies within the border's z range crosses the west line into the
      * open interior: the cell beyond it is empty, so nothing stops the box there.

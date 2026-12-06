@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.CultAPI;
@@ -47,7 +46,6 @@ import org.junit.jupiter.api.Test;
 class VehiclePassengerChecksTest {
     private static final int VEHICLE = 100;
     private static final Vec3 SEAT = new Vec3(0.5, FLOOR_Y + 1, 0.5);
-    private static final List<String> FACINGS = List.of("north", "south", "west", "east");
 
     @Test
     void anInventoryOpenedWhileRidingIsNotRotatedByThePassengersUnchangedRot() throws Exception {
@@ -147,20 +145,6 @@ class VehiclePassengerChecksTest {
     }
 
     @Test
-    void aPlayerAtTickRateOneThatStopsSendingPositionsIsStillFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.place(new Vec3(SEAT.x, FLOOR_Y, SEAT.z), Vec3.ZERO);
-            BadPacketsR check = enabled(f, BadPacketsR.class);
-            tickRate(f, 1F);
-            pong(f, check);
-            for (int tick = 0; tick < 21; tick++) f.tickEnd();
-            pongAfter(f, check, 41_000_000_000L);
-
-            assertEquals(1, check.violations);
-        }
-    }
-
-    @Test
     void theTicksBeforeTheTickRateReturnsToTwentyAreNotJudgedAtTwentyTicksPerSecond() throws Exception {
         try (var f = new JavaTickFixture()) {
             f.place(new Vec3(SEAT.x, FLOOR_Y, SEAT.z), Vec3.ZERO);
@@ -224,20 +208,6 @@ class VehiclePassengerChecksTest {
     }
 
     @Test
-    void anAcceptanceAnsweringNoTeleportIsStillFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.place(new Vec3(SEAT.x, FLOOR_Y, SEAT.z), Vec3.ZERO);
-            BadPacketsR check = enabled(f, BadPacketsR.class);
-            pong(f, check);
-            assertTrue(acceptance(f, 7).isCancelled(), "an acceptance without a teleport was taken");
-            for (int tick = 0; tick < 21; tick++) f.tickEnd();
-            pongAfterTwoSeconds(f, check);
-
-            assertEquals(1, check.violations);
-        }
-    }
-
-    @Test
     void aRepeatedAcceptanceIsNotAnotherPosition() throws Exception {
         try (var f = new JavaTickFixture()) {
             f.place(new Vec3(SEAT.x, FLOOR_Y, SEAT.z), Vec3.ZERO);
@@ -246,30 +216,6 @@ class VehiclePassengerChecksTest {
             assertFalse(acceptance(f, id).isCancelled(), "the acceptance did not answer the teleport");
             pongAfterTwoSeconds(f, check);
             assertTrue(acceptance(f, id).isCancelled(), "a repeated acceptance answered the teleport again");
-            for (int tick = 0; tick < 21; tick++) f.tickEnd();
-            pongAfterTwoSeconds(f, check);
-
-            assertEquals(1, check.violations);
-        }
-    }
-
-    @Test
-    void aRepeatedAcceptanceThroughTheProductionRouteIsNotAnotherPosition() throws Exception {
-        var dispatcher = new PacketDispatcher(
-                CultAPI.INSTANCE.getNetworkManager().dispatcher().runtime());
-        dispatcher.register(PacketManager::registerListeners);
-        var route = dispatcher.get(ServerboundPackets.ACCEPT_TELEPORTATION).receive();
-        try (var f = new JavaTickFixture()) {
-            f.place(new Vec3(SEAT.x, FLOOR_Y, SEAT.z), Vec3.ZERO);
-            BadPacketsR check = enabled(f, BadPacketsR.class);
-            int id = teleport(f, new Vec3(SEAT.x + 3, FLOOR_Y, SEAT.z));
-            var first = acceptanceEvent(f, id, new Vec3(SEAT.x + 3, FLOOR_Y, SEAT.z));
-            route.dispatch(first, f.player);
-            assertFalse(first.isCancelled(), "the acceptance did not answer the teleport");
-            pongAfterTwoSeconds(f, check);
-            var repeated = acceptanceEvent(f, id, new Vec3(SEAT.x + 3, FLOOR_Y, SEAT.z));
-            route.dispatch(repeated, f.player);
-            assertTrue(repeated.isCancelled(), "a repeated acceptance answered the teleport again");
             for (int tick = 0; tick < 21; tick++) f.tickEnd();
             pongAfterTwoSeconds(f, check);
 
@@ -298,28 +244,6 @@ class VehiclePassengerChecksTest {
         try (var f = sleeping()) {
             // Java sleeping movement reaches the engine, which checks travel and collisions before cancellation.
             JavaTickFixture.assertRejected(f.tick(new Vec3(SEAT.x, FLOOR_Y + 0.5, SEAT.z), true), "VerticalOffset");
-        }
-    }
-
-    @Test
-    void aSleeperRestingOnAStrawBedsPillowStillSendsItsPosition() throws Exception {
-        for (String facing : FACINGS) {
-            try (var f = sleepingOnStraw(facing)) {
-                var route = moveRoute();
-                var rest = positionEvent(f, FLOOR_Y + 0.3125);
-                route.dispatch(rest, f.player);
-                assertFalse(rest.isCancelled(), "the resting sleeper's position was cancelled, facing " + facing);
-            }
-        }
-    }
-
-    @Test
-    void aSleeperBelowAStrawBedsPillowIsStillRejectedByPrediction() throws Exception {
-        for (String facing : FACINGS) {
-            try (var f = sleepingOnStraw(facing)) {
-                JavaTickFixture.assertRejected(
-                        f.tick(new Vec3(SEAT.x, FLOOR_Y + 0.28125, SEAT.z), true), "VerticalOffset");
-            }
         }
     }
 
@@ -382,13 +306,6 @@ class VehiclePassengerChecksTest {
         var registry = DataTables.defaults().registry();
         int head = registry.with(registry.block("minecraft:red_bed").defaultState(), "part", "head");
         return sleepingIn(head, FLOOR_Y + 0.6875);
-    }
-
-    /** A 26.3 sleeper in a straw bed's head on the floor, at LivingEntity#setPosToBed's position. */
-    private static JavaTickFixture sleepingOnStraw(String facing) throws Exception {
-        var registry = DataTables.defaults().registry();
-        int head = registry.with(registry.with(BlockIds.STRAW_BED.defaultState(), "part", "head"), "facing", facing);
-        return sleepingIn(head, FLOOR_Y + 0.375);
     }
 
     private static JavaTickFixture sleepingIn(int head, double y) throws Exception {

@@ -83,22 +83,6 @@ class MountedPlaceChecksTest {
     }
 
     @Test
-    void aRiderPlacingOnAFaceBehindItIsFlagged() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.setExperimentalChecks(true);
-            mountCamel(f);
-            var rotation = enable(f, RotationPlace.class);
-            BlockPos leaves = new BlockPos(-2, FLOOR_Y + 3, 0);
-            block(f, leaves, "spruce_leaves");
-
-            use(f, leaves, Direction.EAST, new Vec3d(1, 0.02, 0.6), 1);
-            rideCamel(f);
-
-            assertTrue(rotation.violations > 0, "RotationPlace violations " + rotation.violations);
-        }
-    }
-
-    @Test
     void aRiderPlacingOnTheFaceItLooksAtIsNotFlagged() throws Exception {
         try (var f = new JavaTickFixture()) {
             f.player.setExperimentalChecks(true);

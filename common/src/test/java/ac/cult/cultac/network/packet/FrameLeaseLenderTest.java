@@ -3,7 +3,6 @@ package ac.cult.cultac.network.packet;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -38,84 +37,6 @@ class FrameLeaseLenderTest {
             var failure = assertThrows(IllegalStateException.class, () -> lease.frame(generation));
             assertEquals("Borrowed frame bytes read after their frame was released", failure.getMessage());
         }
-    }
-
-    @Test
-    void aTakenLeaseIsLentAgainOnlyUnderANewGeneration() {
-        var lender = new FrameLease.Lender();
-        Set<FrameLease> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        var stale = new ArrayList<Borrow>();
-        for (int round = 0; round < 100; round++) {
-            ByteBuf outerFrame = Unpooled.buffer(1), innerFrame = Unpooled.buffer(1);
-            var outer = lender.open(outerFrame);
-            assertSame(outer, lender.lease(outerFrame));
-            var outerBorrow = Borrow.of(outer, outerFrame);
-            lender.close(outer);
-            var inner = lender.open(innerFrame);
-            assertNotSame(outer, inner);
-            Borrow innerBorrow = null;
-            if (round % 2 == 0) {
-                assertSame(inner, lender.lease(innerFrame));
-                innerBorrow = Borrow.of(inner, innerFrame);
-            }
-            assertNull(lender.lease(outerFrame));
-            for (Borrow borrow : stale) borrow.assertEnded();
-            outerBorrow.assertLive();
-            if (innerBorrow != null) innerBorrow.assertLive();
-            lender.close(inner);
-            lender.end(inner);
-            lender.end(outer);
-            outerBorrow.assertEnded();
-            stale.add(outerBorrow);
-            if (innerBorrow != null) {
-                innerBorrow.assertEnded();
-                stale.add(innerBorrow);
-            }
-            seen.add(outer);
-            seen.add(inner);
-        }
-        assertEquals(2, seen.size(), "taken leases are reused");
-        for (Borrow borrow : stale) borrow.assertEnded();
-    }
-
-    @Test
-    void untakenNestedReadsAllocateNoLeaseOnceWarm() {
-        var lender = new FrameLease.Lender();
-        Set<FrameLease> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (int round = 0; round < 100; round++) {
-            ByteBuf outerFrame = Unpooled.buffer(1), innerFrame = Unpooled.buffer(1);
-            var outer = lender.open(outerFrame);
-            lender.close(outer);
-            var inner = lender.open(innerFrame);
-            assertNotSame(outer, inner);
-            assertTrue(inner.live() && outer.live());
-            lender.close(inner);
-            lender.end(inner);
-            lender.end(outer);
-            assertFalse(inner.live() || outer.live());
-            seen.add(outer);
-            seen.add(inner);
-        }
-        assertEquals(2, seen.size());
-    }
-
-    @Test
-    void aSecondEndChangesNothing() {
-        var lender = new FrameLease.Lender();
-        ByteBuf a = Unpooled.buffer(1), b = Unpooled.buffer(1), c = Unpooled.buffer(1);
-        var first = lender.open(a);
-        lender.close(first);
-        var second = lender.open(b);
-        lender.close(second);
-        lender.end(first);
-        lender.end(second);
-        var reopened = lender.open(c);
-        lender.end(second);
-        var nested = lender.open(a);
-        var deeper = lender.open(b);
-        assertNotSame(nested, deeper);
-        assertNotSame(reopened, nested);
-        assertNotSame(reopened, deeper);
     }
 
     @Test

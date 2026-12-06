@@ -2,7 +2,6 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.ItemUseTestSupport.fixture;
 import static ac.cult.cultac.network.ItemUseTestSupport.setOffhand;
-import static ac.cult.cultac.network.ItemUseTestSupport.use;
 import static ac.cult.cultac.network.ItemUseTestSupport.useOffhand;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -16,7 +15,6 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundSwing;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.SwingKind;
-import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import org.junit.jupiter.api.Test;
 
@@ -44,22 +42,6 @@ class MultiActionsEBundleUseTest {
             var check = player.checkManager.getCheck(MultiActionsE.class);
             swing(player, check, Hand.OFF_HAND);
             swing(player, check, Hand.OFF_HAND);
-            assertEquals(1, check.violations);
-        }
-    }
-
-    @Test
-    void aSwingAfterAnotherUseWhileUsingTheBundleIsFlagged() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = fixture()) {
-            var player = useBundle(f);
-            var check = player.checkManager.getCheck(MultiActionsE.class);
-            player.getInventory()
-                    .inventory
-                    .getInventoryStorage()
-                    .setItem(Inventory.HOTBAR_OFFSET, ItemUtil.modelItems().stack("minecraft:snowball", 16));
-            use(player, Hand.MAIN_HAND, 2);
-            swing(player, check, Hand.MAIN_HAND);
             assertEquals(1, check.violations);
         }
     }

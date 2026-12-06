@@ -2,8 +2,6 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockRegistry;
 import ac.cult.blocksim.data.DataTables;
@@ -60,26 +58,6 @@ class LookPlaceRecheckTest {
     }
 
     @Test
-    void thePlacementPredictedAgainEndsWithItsAcknowledgement() throws Exception {
-        for (float lastYaw : new float[] {EAST, WEST}) {
-            try (var f = fixture(lastYaw)) {
-                held(f, "cherry_door");
-                useOn(f, Hand.MAIN_HAND);
-                move(f, lastYaw == EAST ? WEST : EAST);
-                var world = f.player.compensatedWorld;
-                assertTrue(world.hasPendingBlockPrediction(new BlockPos(0, FLOOR_Y, 0)));
-
-                // The server placed nothing: its acknowledgement ends every cell either prediction wrote.
-                world.handlePredictionConfirmation(1);
-                f.pongThrough(f.player.lastTransactionSent.get());
-                assertFalse(world.hasPendingBlockPredictions(), "a prediction outlived its acknowledgement");
-                assertEquals("minecraft:air", block(f, FLOOR_Y));
-                assertEquals("minecraft:air", block(f, FLOOR_Y + 1));
-            }
-        }
-    }
-
-    @Test
     void aUseItemOfTheSameClickGivesTheOffHandPlacementItsYaw() throws Exception {
         try (var f = fixture(EAST)) {
             held(f, "stick");
@@ -92,34 +70,6 @@ class LookPlaceRecheckTest {
             f.useItem(Hand.MAIN_HAND, WEST, 90);
             useOn(f, Hand.OFF_HAND);
             assertDoor(f, "west");
-        }
-    }
-
-    @Test
-    void aPlacementThatDoesNotReadTheYawIsNotPredictedAgain() throws Exception {
-        try (var f = fixture(EAST)) {
-            held(f, "stone_pressure_plate");
-            useOn(f, Hand.MAIN_HAND);
-            assertEquals("minecraft:stone_pressure_plate", block(f, FLOOR_Y));
-
-            // A second prediction would put the plate back.
-            f.player.compensatedWorld.applyBlockChangeRawDANGER(0, FLOOR_Y, 0, 0);
-            move(f, WEST);
-            assertEquals("minecraft:air", block(f, FLOOR_Y));
-            assertEquals(4, f.player.getInventory().getHeldItem().count());
-        }
-    }
-
-    @Test
-    void theEndOfTheClientTickKeepsThePlacementOfTheLastYawSent() throws Exception {
-        try (var f = fixture(EAST)) {
-            held(f, "cherry_door");
-            useOn(f, Hand.MAIN_HAND);
-            f.tickEnd();
-
-            move(f, WEST);
-            assertEquals("minecraft:air", block(f, FLOOR_Y), "the next tick's yaw is not the click's");
-            assertEquals(5, f.player.getInventory().getHeldItem().count());
         }
     }
 

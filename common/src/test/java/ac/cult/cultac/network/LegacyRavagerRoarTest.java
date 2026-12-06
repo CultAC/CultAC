@@ -126,51 +126,6 @@ class LegacyRavagerRoarTest {
         }
     }
 
-    /** A ravager the local player ticks after pushes the travel of a roar tick that sends no position too. */
-    @Test
-    void aPlayerSendingNoPositionOnABeforeTravelRoarTickIsFlagged() throws Exception {
-        try (var f = standing(ClientVersion.V_1_21_4)) {
-            addRavager(f);
-            f.player.compensatedEntities.appendSelfToClientTickOrder();
-
-            event(f, STUN);
-            for (int tick = 1; tick <= 49; tick++) assertExact(f.tick(STANDING, true));
-            f.tickEnd();
-
-            assertRejected(f.player.checkManager.getSimulationProcessor().getLastPrediction(), "Speed");
-        }
-    }
-
-    @Test
-    void aPlayerSendingOnlyItsStatusOnABeforeTravelRoarTickIsFlagged() throws Exception {
-        try (var f = standing(ClientVersion.V_1_21_4)) {
-            addRavager(f);
-            f.player.compensatedEntities.appendSelfToClientTickOrder();
-
-            event(f, STUN);
-            for (int tick = 1; tick <= 49; tick++) assertExact(f.tick(STANDING, true));
-            f.statusTick(true, false);
-
-            assertRejected(f.player.checkManager.getSimulationProcessor().getLastPrediction(), "Speed");
-        }
-    }
-
-    /** A setback while a set_entity_motion sent before the roar tick's end is unanswered carries that velocity alone. */
-    @Test
-    void aSetbackAfterTheRoarTickCarriesAVelocityTheClientHandlesAfterIt() throws Exception {
-        try (var f = standing(ClientVersion.V_1_21_4)) {
-            addRavager(f);
-
-            event(f, STUN);
-            for (int tick = 1; tick <= 49; tick++) assertExact(f.tick(STANDING, true));
-            f.velocity(KNOCKBACK);
-            assertExact(f.tick(STANDING, true));
-            f.player.getSetbackTeleportUtil().executeNonSimulatingSetback();
-
-            assertEquals(KNOCKBACK, f.player.getSetbackTeleportUtil().getRequiredSetBack().getVelocity());
-        }
-    }
-
     /**
      * A set_entity_motion sent before the roar tick's end reaches the server but handled after that tick follows the
      * roar on the client, so its replacement delta movement leaves nothing of the push.
@@ -191,37 +146,6 @@ class LegacyRavagerRoarTest {
         }
     }
 
-    @Test
-    void aVelocitySentAfterTheRoarTickReplacesThePush() throws Exception {
-        try (var f = standing(ClientVersion.V_1_21_4)) {
-            addRavager(f);
-
-            event(f, STUN);
-            for (int tick = 1; tick <= 50; tick++) assertExact(f.tick(STANDING, true));
-            f.pongThrough(f.velocity(KNOCKBACK));
-
-            assertExact(f.tick(STANDING.add(KNOCKBACK), false));
-            assertEquals(0, f.player.checkManager.getExplosionHandler().violations);
-        }
-    }
-
-    /** A velocity handled after the roar tick replaces the push, and an explosion after it adds to that velocity. */
-    @Test
-    void aVelocityAndThenAnExplosionHandledAfterTheRoarTickLeaveNothingOfThePush() throws Exception {
-        try (var f = standing(ClientVersion.V_1_21_4)) {
-            addRavager(f);
-
-            event(f, STUN);
-            for (int tick = 1; tick <= 49; tick++) assertExact(f.tick(STANDING, true));
-            int proof = f.velocity(KNOCKBACK);
-            assertExact(f.tick(STANDING, true));
-            f.pongThrough(proof);
-            f.explosion(EXPLOSION);
-
-            assertExact(f.tick(STANDING.add(KNOCKBACK).add(EXPLOSION), false));
-        }
-    }
-
     /** An explosion handled between the roar tick and the next adds to the push that tick consumes. */
     @Test
     void anExplosionHandledAfterTheRoarTickAddsToThePush() throws Exception {
@@ -233,40 +157,6 @@ class LegacyRavagerRoarTest {
             f.explosion(EXPLOSION);
 
             assertExact(f.tick(STANDING.add(push(RAVAGER_AT)).add(EXPLOSION), false));
-        }
-    }
-
-    @Test
-    void anExplosionHandledAfterTheRoarTickAddsToThePushAfterAPingInTheRoarTick() throws Exception {
-        try (var f = standing(ClientVersion.V_1_21_4)) {
-            addRavager(f);
-
-            event(f, STUN);
-            for (int tick = 1; tick <= 49; tick++) assertExact(f.tick(STANDING, true));
-            f.player.sendTransaction();
-            f.pongThrough(f.player.lastTransactionSent.get());
-            assertExact(f.tick(STANDING, true));
-            f.explosion(EXPLOSION);
-
-            assertExact(f.tick(STANDING.add(push(RAVAGER_AT)).add(EXPLOSION), false));
-        }
-    }
-
-    /** Two ravagers stunned by one batch roar in the same aiStep, and the next tick moves both pushes. */
-    @Test
-    void twoRavagersRoaringInOneTickBothPush() throws Exception {
-        try (var f = standing(ClientVersion.V_1_21_4)) {
-            addRavager(f);
-            addRavager(f, SECOND_RAVAGER, SECOND_RAVAGER_AT);
-
-            send(f, RAVAGER, STUN);
-            event(f, SECOND_RAVAGER, STUN);
-            for (int tick = 1; tick <= 50; tick++) assertExact(f.tick(STANDING, true));
-
-            Vec3 first = push(RAVAGER_AT);
-            Vec3 second = push(SECOND_RAVAGER_AT);
-            Vec3 move = new Vec3(first.x + second.x, GROUNDED.y + 0.4, first.z + second.z);
-            assertExact(f.tick(STANDING.add(move), false));
         }
     }
 

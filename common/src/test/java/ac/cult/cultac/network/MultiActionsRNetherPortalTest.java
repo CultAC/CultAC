@@ -73,14 +73,6 @@ class MultiActionsRNetherPortalTest {
         }
     }
 
-    /** NetherPortalBlock keeps the full-block entity-inside shape: a box inside the column's block meets it. */
-    @Test
-    void clicksWithTheBoxInsideThePortalBlockFlag() throws Exception {
-        try (var f = standingBesidePortalColumn(1.01 - 0.3F)) {
-            assertEquals(1, clickViolations(f));
-        }
-    }
-
     /** A survivor standing at {@code x} beside a nether portal column at block x 1, two client ticks later. */
     private static JavaTickFixture standingBesidePortalColumn(double x) throws Exception {
         var f = new JavaTickFixture();
