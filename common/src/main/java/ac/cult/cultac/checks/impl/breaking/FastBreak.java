@@ -6,7 +6,6 @@ import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.checks.type.BlockBreakListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
-import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
@@ -74,9 +73,8 @@ public class FastBreak extends Check implements BlockBreakListener {
 
             startTick = clientTicks;
             startTickSwings = 0;
-            // The STOP's destroyDelay runs down by at most one per client tick. From 26.4
-            // MultiPlayerGameMode#startDestroyBlock clears it when a new target starts.
-            startDestroyDelay = receivedStop && !clearsDestroyDelayOnStart()
+            // The STOP's destroyDelay runs down by at most one per client tick
+            startDestroyDelay = receivedStop
                     ? CultMath.clamp(DESTROY_DELAY_TICKS + 1 - (clientTicks - lastStopTick), 0, DESTROY_DELAY_TICKS)
                     : 0;
         }
@@ -123,10 +121,6 @@ public class FastBreak extends Check implements BlockBreakListener {
     @CultPacketHandler("serverbound.client_tick_end")
     public void onClientTickEnd(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {
         clientTicks++;
-    }
-
-    private boolean clearsDestroyDelayOnStart() {
-        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4);
     }
 
     /** ClientPacketListener#handleLogin's new MultiPlayerGameMode starts its destroyDelay at 0. */
