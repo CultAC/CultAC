@@ -122,7 +122,7 @@ public final class CloudCapture implements PlayerObserver {
     private static final double PICK_RANGE = 6;
     private static final int MAX_EYES = 8;
     /** The last protocol whose packet ids and player text codecs a capture knows. */
-    static final int LAST_PROTOCOL = 777;
+    static final int LAST_PROTOCOL = ProtocolVersion.MODEL.protocol();
     /** Segments discarded because no backend was named for them in time. */
     static final AtomicLong unbound = new AtomicLong();
     /** Diagnostics cuts dropped because their player's loop already had {@link #MAX_WAITING_CUTS} to take. */
