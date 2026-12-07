@@ -22,7 +22,7 @@ public enum ProtocolVersion {
     public static final ProtocolVersion MODEL = V26_4;
 
     /** A 26.4 client's handshake carries 778 or this number; both are {@link #V26_4}. */
-    public static final int V26_4_SECOND_PROTOCOL = 1073742176;
+    public static final int V26_4_SECOND_PROTOCOL = 1073742177;
 
     private static final ProtocolVersion[] LOOKUP = values();
     private final int protocol;
