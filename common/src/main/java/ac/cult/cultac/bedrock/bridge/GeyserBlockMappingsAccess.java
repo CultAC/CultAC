@@ -1,5 +1,6 @@
 package ac.cult.cultac.bedrock.bridge;
 
+import ac.cult.cultac.protocol.ProtocolVersion;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Map;
@@ -13,8 +14,9 @@ final class GeyserBlockMappingsAccess {
 
     private GeyserBlockMappingsAccess() {}
 
+    /** The Java protocol Geyser speaks, as CultAC numbers it. */
     static int javaProtocolVersion() {
-        return (int) invoke(JavaProtocol.ACCESSOR, null);
+        return ProtocolVersion.canonical((int) invoke(JavaProtocol.ACCESSOR, null));
     }
 
     @SuppressWarnings("unchecked")
