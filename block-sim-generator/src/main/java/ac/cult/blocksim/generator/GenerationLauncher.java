@@ -12,7 +12,7 @@ import java.util.HexFormat;
 public final class GenerationLauncher {
     /** The model version of the bundled tables and the one client build they are generated from. */
     public static final String VERSION = "26.4";
-    public static final String CLIENT_SHA256 = "70f1f1e0f5bb96c31b67191bad86d28e0a5dc3b285557799d4cd766271f495ef";
+    public static final String CLIENT_SHA256 = "db9a102dc6a7e8dafa01229085107cc8869d53dd196f8ec1f25743b9ed9743fc";
 
     public static void main(String[] args) throws Exception {
         if (args.length < 5 || args.length > 7) throw new IllegalArgumentException("output, vanilla jar, libraries, worker classes, reports and optional block/property handles required");
