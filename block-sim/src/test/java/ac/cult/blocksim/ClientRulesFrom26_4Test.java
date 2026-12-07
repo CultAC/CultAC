@@ -50,8 +50,8 @@ class ClientRulesFrom26_4Test {
         return run(world, owner, version, HolderSets.Overlay.EMPTY, BreakSession.State.initial(ITEMS.empty()), action);
     }
 
-    @Test void aNewDigTargetClearsTheDestroyDelayFrom26_4() {
-        // MultiPlayerGameMode#startDestroyBlock: destroyDelay = 0 in the branch that starts a new target.
+    @Test void aNewDigTargetKeepsTheDestroyDelayOnEveryClient() {
+        // MultiPlayerGameMode#startDestroyBlock leaves destroyDelay alone; continueDestroyBlock runs it down.
         for (var version : BlockSimClientVersion.values()) {
             var world = new World(); world.states.put(ABOVE, state("stone"));
             var afterStop = new BreakSession.State(false, FLOOR, null, ITEMS.empty(), 0.0F, 0.0F, 5);
@@ -59,11 +59,11 @@ class ClientRulesFrom26_4Test {
                     new SimAction.StartBreak(ABOVE, Direction.UP));
             assertTrue(started.breaking().destroying(), version.toString());
             assertEquals(List.of(new BreakSession.Packet(BreakSession.Action.START, ABOVE, Direction.UP)), started.breakActions());
-            assertEquals(from26_4(version) ? 0 : 5, started.breaking().delay(), version.toString());
+            assertEquals(5, started.breaking().delay(), version.toString());
             var next = run(world, started.player(), version, HolderSets.Overlay.EMPTY, started.breaking(),
                     new SimAction.ContinueBreak(ABOVE, Direction.UP));
-            assertEquals(from26_4(version), next.breaking().progress() > 0.0F, version.toString());
-            assertEquals(from26_4(version) ? 0 : 4, next.breaking().delay(), version.toString());
+            assertEquals(0.0F, next.breaking().progress(), version.toString());
+            assertEquals(4, next.breaking().delay(), version.toString());
         }
     }
 
