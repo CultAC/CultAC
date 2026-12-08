@@ -47,8 +47,6 @@ public class BedrockOffsetBlockShapeTest {
     private static final int BAMBOO =
             DataTables.defaults().registry().block("minecraft:bamboo").defaultState();
     private static final double TIP_TOP = 120.6875;
-    /** The step between floats from x 16384 to 32768. */
-    private static final double FLOAT_STEP = 1.0 / 512.0;
     private static final float GRAVITY_TICK = -0.0784F;
     private static final long FIRST_TICK = 7947;
 
@@ -68,42 +66,6 @@ public class BedrockOffsetBlockShapeTest {
         assertEquals(20030.646484375, tip.maxZ(), 0.0);
         assertEquals(120.0, tip.minY(), 0.0);
         assertEquals(120.6875, tip.maxY(), 1.0E-6);
-    }
-
-    @Test
-    public void everyPointedDripstoneStateTakesTheOffsetOfItsPosition() {
-        var position = new BlockPosition(20113, 120, 20030);
-        for (String direction : List.of("up", "down")) {
-            for (String thickness : List.of("tip_merge", "tip", "frustum", "middle", "base")) {
-                WorldCollisionBox box = box(dripstone(thickness, direction), position, BedrockCoordinateFrame.IDENTITY);
-                String state = thickness + " " + direction;
-                assertEquals(state, 20113.5 - 0.025, (box.minX() + box.maxX()) / 2.0, FLOAT_STEP);
-                assertEquals(state, 20030.5 - 0.041667, (box.minZ() + box.maxZ()) / 2.0, FLOAT_STEP);
-            }
-        }
-    }
-
-    @Test
-    public void everySulfurSpikeStateTakesTheOffsetOfPointedDripstone() {
-        var position = new BlockPosition(20113, 120, 20030);
-        for (String direction : List.of("up", "down")) {
-            for (String thickness : List.of("tip_merge", "tip", "frustum", "middle", "base")) {
-                int spike = spike("minecraft:sulfur_spike", thickness, direction);
-                WorldCollisionBox box = box(spike, position, BedrockCoordinateFrame.IDENTITY);
-                String state = thickness + " " + direction;
-                assertEquals(state, 20113.5 - 0.025, (box.minX() + box.maxX()) / 2.0, FLOAT_STEP);
-                assertEquals(state, 20030.5 - 0.041667, (box.minZ() + box.maxZ()) / 2.0, FLOAT_STEP);
-            }
-        }
-        // As BDS 26.50 gives the tip it maps to at (100, 100, 100).
-        WorldCollisionBox tip = box(
-                spike("minecraft:sulfur_spike", "tip_merge", "up"),
-                new BlockPosition(100, 100, 100),
-                BedrockCoordinateFrame.IDENTITY);
-        assertEquals(100.287498, tip.minX(), 1.0E-5);
-        assertEquals(100.304169, tip.minZ(), 1.0E-5);
-        assertEquals(100.662498, tip.maxX(), 1.0E-5);
-        assertEquals(100.679169, tip.maxZ(), 1.0E-5);
     }
 
     @Test

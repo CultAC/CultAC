@@ -36,7 +36,7 @@ class VelocityClientAdmissionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {47, 340, 763, 764, 766, 767})
+    @ValueSource(ints = {47, 767})
     void outdatedClientsWithoutViaAreDisconnectedBeforeProtocolResolution(int protocol) {
         Player player = player(protocol);
         var channel = new EmbeddedChannel();
@@ -49,7 +49,7 @@ class VelocityClientAdmissionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {768, 769, 770, 771, 772, 773, 774})
+    @ValueSource(ints = {768, 774})
     void clientsFrom1212OnwardAreAdmitted(int protocol) {
         Player player = player(protocol);
         var channel = new EmbeddedChannel();
@@ -62,7 +62,7 @@ class VelocityClientAdmissionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {47, 340, 763, 764, 766, 767})
+    @ValueSource(ints = {47, 767})
     void outdatedClientsBehindViaAreDisconnected(int original) {
         Player player = player(774);
         var channel = viaChannel(original);

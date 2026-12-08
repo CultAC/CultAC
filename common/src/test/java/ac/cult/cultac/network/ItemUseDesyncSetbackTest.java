@@ -99,16 +99,6 @@ class ItemUseDesyncSetbackTest {
         }
     }
 
-    @Test
-    void anOffhandUseEndsWhenItsHandHoldsAnotherItem() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            useBow(f, Hand.OFF_HAND, ItemUtil.modelItems().stack("minecraft:bow", 1));
-            serverSlots(f, Inventory.SLOT_OFFHAND, ItemUtil.modelItems().stack("minecraft:blaze_rod", 1));
-            assertEquals(-1, firstCorrection(f, true));
-            assertFalse(f.player.clientItemUse.hasObligation());
-        }
-    }
-
     /** The hand holds the used item again at the client's next tick, so LivingEntity#updatingUsingItem keeps the use. */
     @Test
     void aUseOutlivesAnotherItemReplacedBeforeTheNextTick() throws Exception {

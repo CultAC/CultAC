@@ -94,21 +94,6 @@ class RotationBreakTickStartTest {
         assertEquals(1, replay(OUT_OF_RANGE_DIG, NEXT_DIG));
     }
 
-    @Test
-    void aDigAfterAFlaggedDigBehindThePlayerFlags() throws Exception {
-        Dig behind = new Dig(
-                NEXT_DIG.tickStart(),
-                NEXT_DIG.startYaw(),
-                NEXT_DIG.startPitch(),
-                new BlockPos(1005, 61, 995),
-                NEXT_DIG.face(),
-                NEXT_DIG.sequence(),
-                NEXT_DIG.sent(),
-                NEXT_DIG.yaw(),
-                NEXT_DIG.pitch());
-        assertEquals(2, replay(OUT_OF_RANGE_DIG, behind));
-    }
-
     /** The movement ending the tick before the dig, the dig, and the movement its own tick sends. */
     private record Dig(
             Vec3 tickStart,

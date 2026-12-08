@@ -7,7 +7,6 @@ import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.utils.data.SetBackData;
@@ -15,6 +14,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 
 /**
  * A setback that rejects a movement sends the position and velocity the 26.3 client reaches by one input-less tick

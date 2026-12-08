@@ -38,10 +38,17 @@ Bedrock notes
   16 characters, or the `CULTAC_NETWORK_SECRET` environment variable) on both. The extension then marks the Java
   connections of the Bedrock sessions it inspects and the server leaves them to it instead of inspecting Geyser's Java
   projection a second time. Keep the secret as private as a proxy forwarding secret: a valid mark leaves a connection
-  uninspected by the server. Without a secret on both sides, every connection is inspected where it arrives.
+  uninspected by the server. Without a secret on both sides, every connection is inspected where it arrives. The mark
+  carries its time, so the clocks of the two machines must agree to within 30 seconds.
+* This also holds with a Velocity proxy (tested on 4.3.1) between the extension and the servers, and after every
+  server switch there. If that proxy runs the CultAC plugin, give it the same `network.secret` too: it then leaves the
+  marked Bedrock sessions to the extension, keeps inspecting Java players, and passes the extension's bridge on to the
+  server. Without the secret, the proxy inspects Geyser's Java projection of those players and drops the extension's
+  bridge.
 * That server or mod then also acts as the extension's companion for those sessions: set the same `bridge.secret` in
   both CultAC configs and leave the companion out (it refuses to start next to CultAC). It serves only connections
-  that carried a valid mark, and starts when the server starts; a change of either secret needs a restart.
+  that carried a valid mark, and starts when the server starts; a change of either secret needs a restart. A CultAC
+  Velocity proxy in between and the companions behind it use that same `bridge.secret`.
 
 ## Pull Requests
 

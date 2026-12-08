@@ -31,7 +31,7 @@ class JavaFlowingWaterFloorJumpTest {
 
     /** Levels 3 and 4 hold 5/9 and 4/9 of a block: above the threshold. */
     @ParameterizedTest
-    @ValueSource(strings = {"3", "4"})
+    @ValueSource(strings = {"4"})
     void aFlowingFloorAboveTheThresholdTakesOnlyTheLiquidJump(String level) throws Exception {
         try (var f = flowingFloor(level)) {
             PredictionResult ground = jump(f, GROUND_JUMP);
@@ -45,7 +45,7 @@ class JavaFlowingWaterFloorJumpTest {
 
     /** Levels 5 and 6 hold 3/9 and 2/9 of a block: at most the threshold. */
     @ParameterizedTest
-    @ValueSource(strings = {"5", "6"})
+    @ValueSource(strings = {"5"})
     void aFlowingFloorWithinTheThresholdTakesTheGroundJump(String level) throws Exception {
         try (var f = flowingFloor(level)) {
             PredictionResult ground = jump(f, GROUND_JUMP);

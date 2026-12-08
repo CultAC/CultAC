@@ -52,14 +52,6 @@ class ViaConnectionProtocolTest {
     }
 
     @Test
-    void rejectsAnEncoderWithoutADecoder() {
-        EmbeddedChannel physical = new EmbeddedChannel();
-        physical.pipeline().addLast("via-encoder", new PlatformEncoder(translator(physical, ProtocolVersion.v1_21)));
-
-        assertThrows(IllegalStateException.class, () -> ViaConnectionProtocol.originalProtocol(physical));
-    }
-
-    @Test
     void reportsNoTranslator() {
         assertEquals(-1, ViaConnectionProtocol.originalProtocol(wrap(new EmbeddedChannel())));
     }

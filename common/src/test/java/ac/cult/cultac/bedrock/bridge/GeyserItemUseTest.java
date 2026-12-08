@@ -22,6 +22,8 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.inventory.Inventory;
+import ac.cult.cultac.utils.latency.BlockActionReconciler;
+import ac.cult.cultac.utils.latency.ServerUseLimit;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -30,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import org.cloudburstmc.math.vector.Vector3f;
 import org.cloudburstmc.math.vector.Vector3i;
 import org.cloudburstmc.nbt.NbtMap;
@@ -314,6 +317,51 @@ public class GeyserItemUseTest {
         }
     }
 
+    @Test
+    public void aUseOnABlockPastTheNinthOfTheServersWindowIsWithheldBeforeGeyserWritesIt() throws Exception {
+        try (var h = new Harness()) {
+            var support = new BlockPos(0, 64, 0);
+            h.seed(support);
+            h.position(.5, 65, 1.5);
+            SetbackFixtures.setLoaded(h.player.getSetbackTeleportUtil(), true);
+            long[] nanos = h.clock();
+            for (int use = 1; use <= 9; use++) {
+                assertTrue("use " + use, GeyserItemUse.allow(h.session, h.player, useOn(support, 1)));
+                h.session.getWorldCache().nextPredictionSequence();
+                GeyserItemUse.observe(h.session, h.player, useOn(support, 1), use - 1);
+            }
+            when(h.session.getGeyser().getWorldManager().blockAt(any(), eq(0), eq(64), eq(0)))
+                    .thenThrow(new IllegalStateException("restored"));
+            var restored = assertThrows(
+                    IllegalStateException.class,
+                    () -> GeyserItemUse.allow(h.session, h.player, useOn(support, 1)));
+            assertEquals("restored", restored.getMessage());
+
+            reset(h.session.getGeyser().getWorldManager());
+            nanos[0] += 350_000_000L;
+            assertTrue(GeyserItemUse.allow(h.session, h.player, useOn(support, 1)));
+        }
+    }
+
+    @Test
+    public void aUsePastTheNinthOfTheWindowIsWithheldWhereTheProxyAppliesTheLimitAlone() throws Exception {
+        try (var h = new Harness()) {
+            SetbackFixtures.setLoaded(h.player.getSetbackTeleportUtil(), true);
+            h.player.blockActionReconciler.serverUseThreshold(300, true);
+            long[] nanos = h.clock();
+            var use = new InventoryTransactionPacket();
+            use.setTransactionType(InventoryTransactionType.ITEM_USE);
+            use.setActionType(1);
+            for (int handled = 1; handled <= 9; handled++) {
+                assertTrue("use " + handled, GeyserItemUse.allow(h.session, h.player, use));
+            }
+            assertFalse(GeyserItemUse.allow(h.session, h.player, use));
+
+            nanos[0] += 300_000_000L;
+            assertTrue(GeyserItemUse.allow(h.session, h.player, use));
+        }
+    }
+
     private static InventoryTransactionPacket useOn(BlockPos pos, int face) {
         var packet = new InventoryTransactionPacket();
         packet.setTransactionType(InventoryTransactionType.ITEM_USE);
@@ -349,6 +397,19 @@ public class GeyserItemUseTest {
             player.gamemode = GameMode.SURVIVAL;
             var cache = new WorldCache(session);
             when(session.getWorldCache()).thenReturn(cache);
+        }
+
+        /** The clock of the player's use limits, stopped; advance it through the returned cell. */
+        long[] clock() throws Exception {
+            long[] nanos = {1L << 40};
+            for (String limit : new String[] {"useLimit", "bridgeUseLimit"}) {
+                var field = BlockActionReconciler.class.getDeclaredField(limit);
+                field.setAccessible(true);
+                var clock = ServerUseLimit.class.getDeclaredField("clock");
+                clock.setAccessible(true);
+                clock.set(field.get(player.blockActionReconciler), (LongSupplier) () -> nanos[0]);
+            }
+            return nanos;
         }
 
         void seed(BlockPos pos) {

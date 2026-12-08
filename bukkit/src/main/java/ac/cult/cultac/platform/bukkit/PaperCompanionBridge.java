@@ -9,8 +9,8 @@ import ac.cult.cultac.network.CompanionBridgeSettings;
 
 /**
  * The companion bridge for a CultAC Geyser extension in front of this server: the Bedrock sessions it inspects, and
- * which this server leaves to it, get the server actions the companion plugin would give them. Only connections whose
- * handshake carried the extension's valid mark are served.
+ * which this server leaves to it, get the server actions the companion plugin would give them. Only connections that
+ * carried the extension's valid mark are served.
  */
 final class PaperCompanionBridge implements StartableInitable, StoppableInitable {
     private volatile PaperBridge bridge;

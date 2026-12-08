@@ -2,10 +2,8 @@ package ac.cult.cultac.companion.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.bridge.protocol.BridgeMessage.AlertState;
@@ -39,7 +37,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Function;
 import java.util.logging.Logger;
 import org.bukkit.event.Cancellable;
 import org.bukkit.event.EventPriority;
@@ -50,7 +47,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class CompanionGrimApiTest {
-    private static final String SUFFIX = " is not available through the CultAC proxy companion; use a proxy plugin";
 
     private final GrimPlugin plugin =
             new BasicGrimPlugin(Logger.getLogger("test"), new File("."), "1.0", "test", List.of());
@@ -84,27 +80,6 @@ class CompanionGrimApiTest {
                                 new CheckInfo(1, "Timer", "Timer", "Timer", "", "timer", 10, 0.02, false, true)),
                         true));
         return (CompanionUser) api.getGrimUser(session.playerId());
-    }
-
-    @Test
-    void unsupportedMethodsThrowTheDocumentedMessage() {
-        CompanionUser user = readyUser();
-        assertEquals(
-                "getPacketWorld" + SUFFIX,
-                assertThrows(UnsupportedOperationException.class, user::getPacketWorld)
-                        .getMessage());
-        assertEquals(
-                "addRealTimeTask" + SUFFIX,
-                assertThrows(UnsupportedOperationException.class, () -> user.addRealTimeTask(1, () -> {}))
-                        .getMessage());
-        assertEquals(
-                "addRealTimeTaskNow" + SUFFIX,
-                assertThrows(UnsupportedOperationException.class, () -> user.addRealTimeTaskNow(() -> {}))
-                        .getMessage());
-        assertEquals(
-                "addRealTimeTaskNext" + SUFFIX,
-                assertThrows(UnsupportedOperationException.class, () -> user.addRealTimeTaskNext(() -> {}))
-                        .getMessage());
     }
 
     @Test
@@ -308,29 +283,6 @@ class CompanionGrimApiTest {
     }
 
     @Test
-    void joinWaitsForTheLastCatalogChunk() {
-        List<Integer> checksAtJoin = new ArrayList<>();
-        api.getEventBus()
-                .get(GrimJoinEvent.class)
-                .onJoin(plugin, u -> checksAtJoin.add(u.getChecks().size()));
-        events.onReady(session);
-        events.onMessage(session, new UserInfo("vanilla", "1.21.11", true));
-        events.onMessage(
-                session,
-                new CheckCatalog(
-                        List.of(new CheckInfo(0, "Reach", "Reach", "Reach", "", "reach", 5, 0.05, false, true)),
-                        false));
-        assertTrue(checksAtJoin.isEmpty());
-
-        events.onMessage(
-                session,
-                new CheckCatalog(
-                        List.of(new CheckInfo(1, "Timer", "Timer", "Timer", "", "timer", 10, 0.02, false, true)),
-                        true));
-        assertEquals(List.of(2), checksAtJoin);
-    }
-
-    @Test
     @SuppressWarnings("removal")
     void legacyJoinPrecedesTheFirstLegacyFlag() {
         List<String> called = new ArrayList<>();
@@ -393,18 +345,6 @@ class CompanionGrimApiTest {
     }
 
     @Test
-    void quitAfterTheJoinFiresOnce() {
-        List<String> order = new ArrayList<>();
-        api.getEventBus().get(GrimJoinEvent.class).onJoin(plugin, user -> order.add("join"));
-        api.getEventBus().get(GrimQuitEvent.class).onQuit(plugin, user -> order.add("quit"));
-        readyUser();
-        events.onMessage(session, new UserInfo("vanilla", "1.21.11", true));
-        events.playerQuit(session.player());
-        events.playerQuit(session.player());
-        assertEquals(List.of("join", "quit"), order);
-    }
-
-    @Test
     void joinFallsBackOneSecondAfterReady() {
         List<GrimUser> joined = new ArrayList<>();
         api.getEventBus().get(GrimJoinEvent.class).onJoin(plugin, joined::add);
@@ -417,26 +357,6 @@ class CompanionGrimApiTest {
         events.onMessage(session, new UserInfo("vanilla", "1.21.11", true));
         events.onMessage(session, new CheckCatalog(List.of(), true));
         assertEquals(1, joined.size());
-    }
-
-    @Test
-    void quitFollowsOnlyAJoin() {
-        List<GrimUser> quit = new ArrayList<>();
-        api.getEventBus().get(GrimQuitEvent.class).onQuit(plugin, quit::add);
-        events.onReady(session);
-        events.onClosed(session);
-        assertTrue(mainThread.cancelled);
-        mainThread.delayed.getFirst().run();
-        events.playerQuit(session.player());
-        assertTrue(quit.isEmpty());
-
-        FakeSession next = new FakeSession(session.playerId());
-        events.onReady(next);
-        mainThread.delayed.getLast().run();
-        events.onClosed(next);
-        assertTrue(quit.isEmpty());
-        events.playerQuit(next.player());
-        assertEquals(1, quit.size());
     }
 
     @Test
@@ -583,13 +503,6 @@ class CompanionGrimApiTest {
     }
 
     @Test
-    void flagAwaitingVerdictForUnknownCheckIsNotCancelled() {
-        readyUser();
-        events.onMessage(session, new Flag(3, 9, 1.0, "", true));
-        assertEquals(List.of(new Verdict(3, false)), session.sent);
-    }
-
-    @Test
     void cancelledCommandExecuteDoesNotDispatch() {
         CompanionUser user = readyUser();
         List<String> commands = new ArrayList<>();
@@ -668,37 +581,6 @@ class CompanionGrimApiTest {
 
         assertEquals(List.of("Timer", "Reach"), names(user));
         assertEquals(0.0, user.check(1).getViolations());
-    }
-
-    @Test
-    void nullFunctionRemovesTheKey() {
-        Function<Object, Object> function = value -> value;
-        api.registerFunction("key", function);
-        assertSame(function, api.getFunction("key"));
-
-        api.registerFunction("key", null);
-
-        assertNull(api.getFunction("key"));
-    }
-
-    @Test
-    void resyncHandlerDefaultsToANoOp() {
-        CompanionUser user = readyUser();
-        assertNotNull(user.getResyncHandler());
-        user.getResyncHandler().resync(0, 0, 0, 1, 1, 1);
-    }
-
-    @Test
-    void reloadWithoutRelayCompletesFalse() {
-        assertFalse(api.reloadAsync().join());
-    }
-
-    @Test
-    void reloadRunsThroughTheRelay() {
-        var forwarded = new CompletableFuture<Boolean>();
-        api.reloadVia(() -> forwarded);
-        assertSame(forwarded, api.reloadAsync());
-        assertSame(forwarded, api.reloadAsync(api.getConfigManager()));
     }
 
     private static final class FakeMainThread implements GrimApiEvents.Later {

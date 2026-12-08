@@ -23,7 +23,12 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 import org.jetbrains.annotations.Nullable;
 
-/** Reject client actions without admitting their writes to the simulation world. Owner-thread only. */
+/**
+ * Reject client actions without admitting their writes to the simulation world. Every use_item and use_item_on the
+ * server does not receive ends here: the world keeps the server's states, the states the client wrote are held as the
+ * client's alone, and the client is sent the server's states and stacks with an acknowledgement of the sequence.
+ * Owner-thread only.
+ */
 public final class BlockActionReconciler {
     /** ServerGamePacketListenerImpl#restartClientLoadTimerAfterRespawn. */
     private static final int CLIENT_LOADED_TIMEOUT_TICKS = 60;
@@ -33,7 +38,7 @@ public final class BlockActionReconciler {
     private final CultPlayer player;
     private final ArrayDeque<Correction> pending = new ArrayDeque<>();
     private int lastForwarded = -1;
-    private int lastConfirmedServerAck = -1;
+    private int lastServerAck = -1;
     private @Nullable BlockPos serverDestroyPos;
     private boolean serverWaitingForRespawn;
     private boolean serverWonGame;
@@ -41,6 +46,11 @@ public final class BlockActionReconciler {
     private int loadTimerStartTick;
     private final Set<Integer> rejectedInteractionSlots = new LinkedHashSet<>();
     private int interactionCorrectionTick = -1;
+    private final ServerUseLimit useLimit = new ServerUseLimit();
+    /** The uses Geyser wrote for a Bedrock client, counted as it writes them. */
+    private final ServerUseLimit bridgeUseLimit = new ServerUseLimit();
+
+    private boolean enforcesUseLimit;
 
     public BlockActionReconciler(CultPlayer player) {
         this.player = player;
@@ -58,6 +68,47 @@ public final class BlockActionReconciler {
             serverAwaitingLoad = false;
         }
         return serverAwaitingLoad;
+    }
+
+    /**
+     * The server's spam-limiter.incoming-packet-threshold in milliseconds, not positive when it is disabled, and
+     * whether this proxy applies it in place of servers that have it disabled.
+     */
+    public void serverUseThreshold(int millis, boolean enforced) {
+        useLimit.threshold(millis);
+        useLimit.alone(enforced);
+        bridgeUseLimit.threshold(millis);
+        enforcesUseLimit = enforced;
+    }
+
+    /**
+     * ServerGamePacketListenerImpl#checkLimit: handleUseItemOn and handleUseItem return from a use past the ninth of a
+     * window without acknowledging its sequence. True when the next use_item or use_item_on forwarded would be one.
+     */
+    public boolean serverLimitsUse() {
+        var hold = player.user.getCultConnection().forwardHold();
+        return !useLimit.handles(hold.holding(ServerboundUseItem.class, ServerboundUseItemOn.class));
+    }
+
+    /**
+     * {@link #serverLimitsUse} for the {@code uses} use_item_on and use_item Geyser writes for one Bedrock
+     * transaction, asked before Geyser translates it: true when the server would return from one of them. Geyser
+     * writes them from its session thread before any of them leaves, so they are counted there as well.
+     */
+    public boolean serverLimitsBridgeUses(int uses) {
+        boolean limited = false;
+        for (int use = 0; use < uses; use++) limited |= !useLimit.handles(use);
+        return limited || !enforcesUseLimit && !bridgeUseLimit.handles(uses - 1);
+    }
+
+    /** Geyser wrote {@code uses} use_item_on and use_item for a Bedrock transaction. */
+    public void bridgeUsesWritten(int uses) {
+        for (int use = 0; use < uses; use++) bridgeUseLimit.left();
+    }
+
+    /** Called as each use_item and use_item_on is passed on to the server. */
+    public void useReachedServer() {
+        useLimit.left();
     }
 
     /** The ServerGamePacketListenerImpl constructor starts the load timer. */
@@ -100,7 +151,7 @@ public final class BlockActionReconciler {
         serverDestroyPos = null;
         startLoadTimer();
         if (!died || player.isBedrockMovement() || player.isObserveOnly()) return;
-        lastForwarded = Math.min(lastForwarded, lastConfirmedServerAck);
+        lastForwarded = Math.min(lastForwarded, lastServerAck);
         for (Correction correction : pending) correction.barrier = Math.min(correction.barrier, lastForwarded);
         int dropped = player.compensatedWorld.highestUnacknowledgedPredictionSequence();
         if (sameLevel && dropped >= 0) {
@@ -119,9 +170,9 @@ public final class BlockActionReconciler {
         if (!player.isBedrockMovement()) lastForwarded = Math.max(lastForwarded, sequence);
     }
 
-    /** Called after the backend acknowledgement and its preceding updates are client-confirmed. */
-    public void confirmServerAck(int sequence) {
-        lastConfirmedServerAck = Math.max(lastConfirmedServerAck, sequence);
+    /** Called once the backend acknowledgement and the updates before it are written to the client. */
+    public void serverAckSent(int sequence) {
+        lastServerAck = Math.max(lastServerAck, sequence);
         drain();
     }
 
@@ -130,28 +181,39 @@ public final class BlockActionReconciler {
         if (packet instanceof ServerboundUseItemOn place) {
             player.compensatedWorld.advanceClientPredictionSequence(place.sequence());
             rejectPlace(place);
+        } else if (packet instanceof ServerboundUseItem use) {
+            player.compensatedWorld.advanceClientPredictionSequence(use.sequence());
+            ClientBlockActions.Prediction prediction = PlaceHandler.handleWithheldUseItem(player, use);
+            if (prediction != null) rejectUse(use, prediction);
         } else if (packet instanceof ServerboundPlayerAction dig && isPredictedDig(dig.action())) {
             player.compensatedWorld.advanceClientPredictionSequence(dig.sequence());
             rejectDig(dig);
         }
     }
 
+    /** A use-on the server does not receive. */
     public void rejectPlace(ServerboundUseItemOn packet) {
         // Observe-only forwards a rejected action, so the server acknowledges it.
         if (player.isObserveOnly()) {
             forwarded(packet.sequence());
             return;
         }
-        enqueuePlace(packet, PlaceHandler.predictRejectedUseItemOn(player, packet));
+        ClientBlockActions.Prediction prediction = PlaceHandler.predictRejectedUseItemOn(player, packet);
+        holdClientOnly(prediction, packet.sequence());
+        enqueuePlace(packet, prediction);
     }
 
-    /** A place whose prediction was applied before the action was withheld from the server. */
-    public void rejectPlace(ServerboundUseItemOn packet, ClientBlockActions.Prediction prediction) {
+    /**
+     * A use-on the server does not receive, whose prediction entered the simulation world as the batch
+     * {@code batch} of {@link CompensatedWorld#withholdPrediction}.
+     */
+    public void rejectPlace(ServerboundUseItemOn packet, ClientBlockActions.Prediction prediction, int batch) {
         if (player.isBedrockMovement()) return;
         if (player.isObserveOnly()) {
             forwarded(packet.sequence());
             return;
         }
+        player.compensatedWorld.withholdPrediction(batch);
         enqueuePlace(packet, prediction);
     }
 
@@ -162,7 +224,7 @@ public final class BlockActionReconciler {
         enqueue(correction, packet.hand(), prediction);
     }
 
-    /** A use whose prediction was applied before the action was withheld from the server. */
+    /** A use the server does not receive, with the prediction of {@link PlaceHandler#handleWithheldUseItem}. */
     public void rejectUse(ServerboundUseItem packet, ClientBlockActions.Prediction prediction) {
         if (player.isBedrockMovement()) return;
         if (prediction.writes().isEmpty() && prediction.inventory().isEmpty()) return;
@@ -170,7 +232,30 @@ public final class BlockActionReconciler {
             forwarded(packet.sequence());
             return;
         }
+        holdClientOnly(prediction, packet.sequence());
         enqueue(correction(packet.sequence()), packet.hand(), prediction);
+    }
+
+    /**
+     * A use the server does not receive, whose prediction entered the simulation world as the batch {@code batch} of
+     * {@link CompensatedWorld#withholdPrediction}.
+     */
+    public void rejectUse(ServerboundUseItem packet, ClientBlockActions.Prediction prediction, int batch) {
+        if (player.isBedrockMovement()) return;
+        if (prediction.writes().isEmpty() && prediction.inventory().isEmpty()) return;
+        if (player.isObserveOnly()) {
+            forwarded(packet.sequence());
+            return;
+        }
+        player.compensatedWorld.withholdPrediction(batch);
+        enqueue(correction(packet.sequence()), packet.hand(), prediction);
+    }
+
+    private void holdClientOnly(ClientBlockActions.Prediction prediction, int sequence) {
+        if (prediction.result().decline() != null) return;
+        for (var write : prediction.writes()) {
+            player.compensatedWorld.holdClientOnly(write.getKey(), write.getValue(), sequence);
+        }
     }
 
     /**
@@ -298,7 +383,7 @@ public final class BlockActionReconciler {
     }
 
     private void drain() {
-        while (!pending.isEmpty() && pending.getFirst().barrier <= lastConfirmedServerAck) {
+        while (!pending.isEmpty() && pending.getFirst().barrier <= lastServerAck) {
             send(pending.removeFirst());
         }
     }
@@ -328,7 +413,7 @@ public final class BlockActionReconciler {
         pending.clear();
         rejectedInteractionSlots.clear();
         lastForwarded = -1;
-        lastConfirmedServerAck = -1;
+        lastServerAck = -1;
         serverDestroyPos = null;
     }
 

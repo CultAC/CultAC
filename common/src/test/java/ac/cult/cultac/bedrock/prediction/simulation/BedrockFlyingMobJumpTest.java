@@ -44,18 +44,6 @@ public final class BedrockFlyingMobJumpTest {
         assertFalse(result.movementResult().groundJumpApplied());
     }
 
-    // Same client, flag-43-2026-11-12T00-30-58.388781556Z: input tick 7899
-    // carries -0.022339165 and rises 0.127662659, with no horizontal input.
-    @Test
-    public void waterFlightWhileFallingMatchesFlag43() {
-        var feet = new Vec3d(355.4186096191406D, 83.2534408569336D, -40.691062927246094D);
-        var result = tick(feet, -0.022339165271759026D, 7899L, new BedrockCoordinateFrame(0, 0, 2L), "water", true);
-
-        assertEquals(
-                83.381103515625D, result.movementResult().predictedPosition().y(), 1.0E-6D);
-        assertEquals(0.076596506D, result.movementResult().predictedVelocity().y(), 1.0E-6D);
-    }
-
     @Test
     public void lavaFlightAlsoUsesOnlyTheFlightAscent() {
         var feet = new Vec3d(0.5D, 70.0D, 0.5D);

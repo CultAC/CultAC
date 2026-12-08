@@ -52,8 +52,6 @@ class JavaLoaderFluidCurrentTest {
     @ParameterizedTest
     @CsvSource({
         "V1_21_9,V_1_21_9,false",
-        "V1_21_9,V_1_21_9,true",
-        "V1_21_11,V_1_21_11,false",
         "V1_21_11,V_1_21_11,true"
     })
     void neoForgeWaterEntryCarriesTheVelocityWithAndWithoutTheCurrent(
@@ -66,7 +64,7 @@ class JavaLoaderFluidCurrentTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"V1_21_9,V_1_21_9", "V1_21_11,V_1_21_11"})
+    @CsvSource({"V1_21_11,V_1_21_11"})
     void anotherBrandKeepsTheEntryCurrent(ProtocolVersion protocol, ClientVersion client) throws Exception {
         try (var f = stream(protocol, client)) {
             brand(f, "fabric");

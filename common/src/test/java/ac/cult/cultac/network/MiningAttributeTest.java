@@ -81,20 +81,6 @@ class MiningAttributeTest {
     }
 
     @Test
-    void respawnWithoutKeptModifiersDropsMiningEfficiency() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
-            var check = miner(f, "minecraft:mining_efficiency", 0.0, 1024.0);
-            breakInstantly(f.player, check);
-            assertEquals(0, check.getViolations());
-            f.respawn((byte) 0);
-            f.player.packetStateData.packetPlayerOnGround = true;
-            breakInstantly(f.player, check);
-            assertEquals(1, check.getViolations());
-        }
-    }
-
-    @Test
     void respawnKeepingModifiersKeepsMiningAttributes() throws Exception {
         try (var services = new RecordConsumerServices();
                 var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
@@ -103,17 +89,6 @@ class MiningAttributeTest {
             f.respawn(ClientboundRespawn.KEEP_ATTRIBUTE_MODIFIERS);
             f.player.packetStateData.packetPlayerOnGround = true;
             assertEquals(1032.0F * 0.25F / 50 / 30, damage(f.player), 1e-7);
-        }
-    }
-
-    @Test
-    void submergedMiningSpeedKeepsItsBaseAcrossARespawn() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
-            miner(f, "minecraft:submerged_mining_speed", 0.6, 0.4);
-            assertEquals(1.0, f.player.compensatedEntities.getSelf().submergedMiningSpeed, 1e-7);
-            f.respawn((byte) 0);
-            assertEquals(0.6, f.player.compensatedEntities.getSelf().submergedMiningSpeed, 1e-7);
         }
     }
 

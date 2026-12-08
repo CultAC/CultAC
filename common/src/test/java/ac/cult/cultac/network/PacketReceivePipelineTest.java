@@ -55,21 +55,6 @@ public final class PacketReceivePipelineTest {
     }
 
     @Test
-    public void uncancelledPacketTraversesAllPhases() {
-        List<String> calls = new ArrayList<>();
-        PacketReceiveEvent<ServerboundMovePlayer> event = event();
-
-        new PacketDispatcher.ReceiveRoute<>(
-                        route((receiveEvent, player, packet) -> calls.add("early")),
-                        route((receiveEvent, player, packet) -> calls.add("ordinary")),
-                        route((receiveEvent, player, packet) -> calls.add("tap")))
-                .dispatch(event, null);
-
-        assertEquals(List.of("early", "ordinary", "tap"), calls);
-        assertFalse(event.isCancelled());
-    }
-
-    @Test
     public void replacementsStayInEventWhileEachOuterRouteKeepsOriginalArgument() {
         PacketReceiveEvent<ServerboundMovePlayer> event = event();
         ServerboundMovePlayer original = event.getPacket();

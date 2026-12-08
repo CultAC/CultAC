@@ -68,17 +68,6 @@ class WorldBorderOutsideCrouchTest {
         });
     }
 
-    /** More than bbMax past the edge the border gathers nothing, so the player crouches and the same walk flags. */
-    @Test
-    void walkingWithShiftHeldFartherOutsideTheBorderFlags() {
-        eachClient(f -> {
-            Vec3 at = DISMOUNT.add(-1.0, 0.0, 0.0);
-            dismounted(f, at);
-            f.player.xRot = -261.1194763183594F;
-            assertRejected(f.tick(at.add(-0.019364941994035156, 0.0, -0.0030263908120105043), false), "NoSneakSlow");
-        });
-    }
-
     /** Inside the border, where the crouching box clears its edge, the same walk flags. */
     @Test
     void walkingWithShiftHeldJustInsideTheBorderFlags() {

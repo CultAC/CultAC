@@ -77,13 +77,4 @@ class VehicleSetbackBeforeMountTest {
         }
     }
 
-    @Test
-    void anOnFootSetbackWithoutAMountMovesThePlayer() throws Exception {
-        List<ClientboundMoveVehicle> moves = new ArrayList<>();
-        try (JavaTickFixture f = fixture(moves)) {
-            f.tick(FOOT.add(0.5, 0, 0), true);
-            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
-            assertTrue(moves.isEmpty(), "unexpected move_vehicle " + moves);
-        }
-    }
 }

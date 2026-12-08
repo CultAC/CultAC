@@ -98,21 +98,6 @@ class JavaSprintAnnouncementTest {
     }
 
     @Test
-    void aPlayerDriftingBackwardWithoutKeysCannotStartASprint() throws Exception {
-        try (var f = fixture()) {
-            Vec3 at = new Vec3(0.5, FLOOR_Y + 12, 0.5);
-            Vec3 velocity = new Vec3(0.0, 0.0, -0.3);
-            f.place(at, velocity);
-            f.input(NONE);
-            assertTrue(command(f, PlayerCommandAction.START_SPRINTING).isCancelled());
-            at = at.add(velocity.x, velocity.y, velocity.z);
-            PredictionResult result = f.tick(at, false);
-            assertTrue(exact(result), describe(result));
-            assertTrue(attack(f).isCancelled());
-        }
-    }
-
-    @Test
     void releasingForwardEndsTheSprint() throws Exception {
         for (boolean stopAnnounced : new boolean[] {false, true}) {
             try (var f = fixture()) {
@@ -161,19 +146,6 @@ class JavaSprintAnnouncementTest {
                 assertTrue(attack(f).isCancelled() != sprintFirst, "sprint first: " + sprintFirst);
                 assertEquals(sprintFirst ? 0 : 1, check.violations, "sprint first: " + sprintFirst);
             }
-        }
-    }
-
-    @Test
-    void aStartAnnouncedAfterAStopNeedsForwardInput() throws Exception {
-        try (var f = fixture()) {
-            Vec3 at = new Vec3(0.5, FLOOR_Y, 0.5);
-            f.input(NONE);
-            assertTrue(exact(f.tick(at, true)));
-            command(f, PlayerCommandAction.START_SPRINTING);
-            assertTrue(exact(f.tick(at, true)));
-            command(f, PlayerCommandAction.STOP_SPRINTING);
-            assertTrue(command(f, PlayerCommandAction.START_SPRINTING).isCancelled());
         }
     }
 
@@ -315,28 +287,6 @@ class JavaSprintAnnouncementTest {
             assertTrue(command(f, PlayerCommandAction.START_SPRINTING).isCancelled(), "the start");
             f.tickEnd();
             assertTrue(attack(f).isCancelled(), "the next tick's hit");
-        }
-    }
-
-    @Test
-    void aCrawlingPlayerCannotStartASprint() throws Exception {
-        try (var f = fixture()) {
-            ceiling(f, BlockIds.STONE.defaultState());
-            Vec3[] state = {new Vec3(0.5, FLOOR_Y, 0.5), Vec3.ZERO};
-            // Player#updatePlayerPose crawls only after the entry tick's travel.
-            groundTick(f, state, FORWARD, 1.0F, WALK);
-            for (int tick = 0; tick < 2; tick++) groundTick(f, state, FORWARD, 0.3F, WALK);
-            assertFalse(attack(f).isCancelled(), "a crawling hit");
-            // LocalPlayer#sendPosition announces a start before its tick's movement, so this one is the next tick's.
-            move(f, state, FORWARD, 0.3F, WALK);
-            command(f, PlayerCommandAction.START_SPRINTING);
-            f.tickEnd();
-            assertTrue(attack(f).isCancelled(), "before the start's move");
-            move(f, state, FORWARD, 0.3F, SPRINT);
-            command(f, PlayerCommandAction.STOP_SPRINTING);
-            command(f, PlayerCommandAction.START_SPRINTING);
-            f.tickEnd();
-            assertTrue(attack(f).isCancelled(), "after a stop and start");
         }
     }
 

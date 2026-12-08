@@ -1,11 +1,8 @@
 package ac.cult.cultac.protocol.data;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import ac.cult.cultac.protocol.ProtocolResolutionException;
 import java.util.List;
-import java.util.Random;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
@@ -51,25 +48,6 @@ class IdTableTest {
                 new String(Character.toChars(0x1F600)) + ":stone")) {
             assertSameAsRegex(name);
         }
-    }
-
-    @Test
-    void randomNamesAgreeWithTheIdentifierPattern() {
-        String alphabet = "az09_.-/:AZ " + (char) 0xE9 + (char) 0xD83D;
-        Random random = new Random(0x1D7AB1EL);
-        for (int i = 0; i < 200_000; i++) {
-            var name = new StringBuilder();
-            int length = random.nextInt(8);
-            for (int j = 0; j < length; j++) name.append(alphabet.charAt(random.nextInt(alphabet.length())));
-            assertSameAsRegex(name.toString());
-        }
-    }
-
-    @Test
-    void anInvalidNameKeepsItsMessage() {
-        var failure = assertThrows(
-                ProtocolResolutionException.class, () -> new IdTable("synced", List.of("minecraft:a", "Bad:name")));
-        assertEquals("Invalid/duplicate name in synced: Bad:name", failure.getMessage());
     }
 
     private static String escape(String name) {

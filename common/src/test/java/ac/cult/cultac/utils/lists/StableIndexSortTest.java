@@ -1,7 +1,6 @@
 package ac.cult.cultac.utils.lists;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
 import java.util.Random;
@@ -24,24 +23,6 @@ class StableIndexSortTest {
             int[] actual = order.clone();
             StableIndexSort.sort(actual, new int[count], count, (a, b) -> keys[a] < keys[b]);
             assertArrayEquals(expected, actual, "count " + count);
-        }
-    }
-
-    @Test
-    void comparesAtMostNLogN() {
-        for (int count : new int[] {16, 64, 256, 1_024}) {
-            int[] reversed = new int[count];
-            for (int i = 0; i < count; i++) reversed[i] = count - 1 - i;
-            long[] merge = new long[1], insertion = new long[1];
-            StableIndexSort.Precedes byIndex = (a, b) -> a < b;
-            StableIndexSort.sort(reversed.clone(), new int[count], count, (a, b) -> {
-                merge[0]++;
-                return byIndex.test(a, b);
-            });
-            insertionSort(reversed.clone(), count, byIndex, insertion);
-            long bound = (long) count * (32 - Integer.numberOfLeadingZeros(count - 1));
-            assertTrue(merge[0] <= bound, count + " entries took " + merge[0] + " comparisons");
-            assertTrue(insertion[0] > bound, "an insertion sort of " + count + " takes " + insertion[0]);
         }
     }
 

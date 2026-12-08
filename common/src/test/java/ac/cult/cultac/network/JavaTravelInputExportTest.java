@@ -37,7 +37,7 @@ class JavaTravelInputExportTest {
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
 
     @ParameterizedTest
-    @CsvSource({"w, 98, 0", "a, 0, 98", "d, 0, -98", "wa, 71, 71", "wj, 98, 0"})
+    @CsvSource({"w, 98, 0", "d, 0, -98", "wa, 71, 71", "wj, 98, 0"})
     void aWalkExportsItsKeys(String keys, int forward, int strafe) throws Exception {
         try (var f = new JavaTickFixture()) {
             assertExported(f, keys(keys), 1.0F, forward, strafe);

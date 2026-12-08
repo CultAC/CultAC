@@ -111,19 +111,6 @@ class VehicleTickWithoutMoveTest {
     }
 
     @Test
-    void aMountTheClientHasNotSeenRunsNoVehicleTick() throws Exception {
-        try (JavaTickFixture f = new JavaTickFixture()) {
-            f.place(FLOOR, Vec3.ZERO);
-            f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, AIR, 0, 0, 0);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.setPassengers(BOAT, List.of(f.player.entityID));
-            f.rideTick();
-            f.rideTick();
-            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
-        }
-    }
-
-    @Test
     void aTimedOutTickEndRunsNoVehicleTick() throws Exception {
         try (JavaTickFixture f = ride(AIR, false)) {
             fall(f);

@@ -155,6 +155,8 @@ class ObserveOnlyCallSiteTest {
             [isExempt()] SetbackPolicy.isExempt() is true in observe-only
             manager/player/setback/SetbackPolicy.java#executeTooHighLatencySetback(String,boolean) blockMovementsUntilResync
             manager/player/setback/SetbackPolicy.java#executeViolationSetback(PredictionResult,Check) blockMovementsUntilResync
+            [resyncs()] SetbackPolicy.resyncs() is false in observe-only
+            manager/player/setback/SetbackPolicy.java#executeForceResync(String) blockMovementsUntilResync
             [shouldBlockMovement()] true in observe-only only before the world loads; the codec forwards the client's packet
             checks/impl/movement/timer/AbstractTimerCheck.java#recordModernMovePlayerPacket(PacketReceiveEvent,boolean) setCancelled
             checks/impl/movement/timer/DumbTimer.java#rejectTick(PacketReceiveEvent) setCancelled
@@ -189,6 +191,7 @@ class ObserveOnlyCallSiteTest {
             manager/player/SetbackTeleportUtil.java#sendDismounted(SetBackData) sendSetback
             utils/latency/BlockActionReconciler.java#rejectEarly(Object) rejectDig
             utils/latency/BlockActionReconciler.java#rejectEarly(Object) rejectPlace
+            utils/latency/BlockActionReconciler.java#rejectEarly(Object) rejectUse
             utils/latency/BlockActionReconciler.java#send(Correction) sendCorrections
             utils/latency/BlockPredictionAckSender.java#sendAck(CultPlayer,int,Collection) sendCorrections
             utils/latency/BlockPredictionAckSender.java#sendCorrections(CultPlayer,int,boolean,Collection,Collection) sendCorrections
@@ -219,6 +222,7 @@ class ObserveOnlyCallSiteTest {
             checks/impl/movement/SetbackBlocker.java#onInteract(PacketReceiveEvent,CultPlayer,ServerboundInteract) setCancelled
             checks/impl/movement/SetbackBlocker.java#onJavaMovePlayerAfterChecks(PacketReceiveEvent) setCancelled
             checks/impl/movement/SetbackBlocker.java#onPlayerAction(PacketReceiveEvent,CultPlayer,ServerboundPlayerAction) setCancelled
+            events/packets/listeners/CheckManagerListener.java#onUseItemOn(PacketReceiveEvent,CultPlayer,ServerboundUseItemOn) resync
             events/packets/listeners/CheckManagerListener.java#receiveBedrockMovePlayer(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) replace
             events/packets/listeners/CheckManagerListener.java#receiveBedrockMovePlayer(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) setCancelled x3
             events/packets/listeners/CheckManagerListener.java#receiveBedrockMoveVehicle(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,Vec3) setCancelled x2
@@ -234,6 +238,7 @@ class ObserveOnlyCallSiteTest {
             events/packets/listeners/PacketServerTeleport.java#onAcceptTeleportation(PacketReceiveEvent,CultPlayer,ServerboundAcceptTeleportation) replace
             events/packets/listeners/PacketServerTeleport.java#onAcceptTeleportation(PacketReceiveEvent,CultPlayer,ServerboundAcceptTeleportation) setCancelled
             manager/player/PluginChannelManager.java#handle(String,byte[],PacketReceiveEvent) setCancelled
+            manager/player/PluginChannelManager.java#withholdLargeChannelList(byte[],PacketReceiveEvent) setCancelled
             utils/latency/CompensatedInventory.java#onContainerClick(PacketReceiveEvent,CultPlayer,InventoryClick) setCancelled x2
             [] CultAC stays the only source of the linear interpolation channel it offers
             events/packets/listeners/PacketServerChannels.java#onCustomPayload(PacketSendEvent,ClientboundCustomPayload) cancelFinally
@@ -327,6 +332,7 @@ class ObserveOnlyCallSiteTest {
             reload/host/GenerationManager.java#beginStop(Path) shutdown
             reload/host/GenerationManager.java#disconnect(Object) disconnect
             reload/host/GenerationManager.java#handoff(Object,Object) disconnect x2
+            reload/host/GenerationManager.java#pin(Object) disconnect
             reload/host/GenerationManager.java#stop() shutdown
             reload/host/HostBootstrap.java#stop(Path) shutdown
             reload/host/VanillaChannelHook.java#admit(GenerationManager,Channel,BooleanSupplier,Consumer) disconnect
@@ -408,6 +414,8 @@ class ObserveOnlyCallSiteTest {
             [] the private Velocity companion channel is consumed by the bridge
             bridge/proxy/BridgeHub.java#interceptBackendPayload(PacketEvent,ClientboundCustomPayload) cancelFinally
             bridge/proxy/BridgeHub.java#stripClientPayload(PacketEvent,ServerboundCustomPayload) cancelFinally
+            [] a Geyser extension's inspection mark is CultAC's own payload, consumed where it is read
+            network/UpstreamInspection.java#received(PacketReceiveEvent,ServerboundCustomPayload,byte @Nullable [],boolean,long) cancelFinally
             """;
 
     @Test

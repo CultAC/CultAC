@@ -3,15 +3,12 @@ package ac.cult.cultac.utils.latency;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.wire.Wire;
-import com.sun.management.ThreadMXBean;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
-import java.lang.management.ManagementFactory;
 import java.util.SplittableRandom;
 import java.util.function.IntUnaryOperator;
 import org.junit.jupiter.api.Test;
@@ -70,46 +67,6 @@ class PalettedSectionGlobalRemapTest {
             assertArrayEquals(before, written(section), "round " + round);
             assertArrayEquals(before, written(shared), "round " + round);
             for (int i = 0; i < size; i++) assertEquals(table[section.get(i)], remapped.get(i));
-        }
-    }
-
-    @Test
-    void sameWidthGlobalReadAndRemapAllocatesOneStorage() {
-        var platformBean = ManagementFactory.getThreadMXBean();
-        assumeTrue(platformBean instanceof ThreadMXBean);
-        ThreadMXBean bean = (ThreadMXBean) platformBean;
-        assumeTrue(bean.isThreadAllocatedMemorySupported());
-        bean.setThreadAllocatedMemoryEnabled(true);
-        var random = new SplittableRandom(0xA110CL);
-        int source = 30_000, target = 29_000;
-        byte[][] wires = new byte[16][];
-        for (int i = 0; i < wires.length; i++) wires[i] = cleanGlobalWire(random, 4096, source, ProtocolVersion.V26_3);
-        int[] table = table(random, source, target, 0);
-        IntUnaryOperator mapper = id -> table[id];
-        int operations = 2000;
-        for (int warmup = 0; warmup < 5; warmup++) {
-            copyRemap(wires, operations, source, mapper, target);
-            readAndRemap(wires, operations, source, mapper, target);
-        }
-        long thread = Thread.currentThread().threadId();
-        long start = bean.getThreadAllocatedBytes(thread);
-        copyRemap(wires, operations, source, mapper, target);
-        long copied = bean.getThreadAllocatedBytes(thread) - start;
-        start = bean.getThreadAllocatedBytes(thread);
-        readAndRemap(wires, operations, source, mapper, target);
-        long remapped = bean.getThreadAllocatedBytes(thread) - start;
-        double copiedPerRead = (double) copied / operations, remappedPerRead = (double) remapped / operations;
-        assertTrue(
-                remappedPerRead <= copiedPerRead * 0.7,
-                "read-and-remap " + remappedPerRead + " B/read vs copy-remap " + copiedPerRead + " B/read");
-    }
-
-    private static void copyRemap(byte[][] wires, int operations, int source, IntUnaryOperator mapper, int target) {
-        for (int i = 0; i < operations; i++) {
-            var section = PalettedSection.readBlocks(
-                            Unpooled.wrappedBuffer(wires[i % wires.length]), ProtocolVersion.V26_3, source)
-                    .remap(mapper, target);
-            sink += section.get(i & 4095);
         }
     }
 

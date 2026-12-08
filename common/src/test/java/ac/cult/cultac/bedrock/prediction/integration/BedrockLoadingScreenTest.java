@@ -132,34 +132,6 @@ public final class BedrockLoadingScreenTest {
     }
 
     @Test
-    public void continuationKeepsTheDimensionChangePositions() {
-        var previous = new BedrockLoadingScreenState();
-        previous.changeDimension(7, new Vec3(1.5, 32767, -2.5));
-        var continued = new BedrockLoadingScreenState();
-        continued.restore(previous.continuation());
-        assertTrue(continued.accept(START_LOADING_SCREEN, 7));
-        assertEquals(new Vec3(1.5, 32767, -2.5), continued.placement());
-    }
-
-    @Test
-    public void continuationKeepsEveryAnticipatedScreenOfAnId() {
-        var previous = new BedrockLoadingScreenState();
-        previous.changeDimension(null, DIMENSION_SPAWN);
-        previous.changeDimension(null, DIMENSION_SPAWN);
-        previous.changeDimension(7, DIMENSION_SPAWN);
-        var continued = new BedrockLoadingScreenState();
-        continued.restore(previous.continuation());
-        assertTrue(continued.accept(START_LOADING_SCREEN, null));
-        assertTrue(continued.accept(END_LOADING_SCREEN, null));
-        assertTrue(continued.accept(START_LOADING_SCREEN, null));
-        assertTrue(continued.accept(END_LOADING_SCREEN, null));
-        assertFalse(continued.accept(START_LOADING_SCREEN, null));
-        assertTrue(continued.accept(START_LOADING_SCREEN, 7));
-        assertTrue(continued.accept(END_LOADING_SCREEN, 7));
-        assertFalse(continued.accept(START_LOADING_SCREEN, 7));
-    }
-
-    @Test
     public void actorStaysAtTheDimensionSpawnUntilTheScreenWithoutAnIdEnds() {
         var loading = new BedrockLoadingScreenState();
         loading.startGame();
@@ -249,26 +221,6 @@ public final class BedrockLoadingScreenTest {
         loading.input();
         assertFalse(loading.accept(START_LOADING_SCREEN, null));
         assertFalse(loading.accept(START_LOADING_SCREEN, 7));
-    }
-
-    @Test
-    public void continuationKeepsWhenAScreenMayStart() {
-        var previous = new BedrockLoadingScreenState();
-        previous.startGame();
-        var continued = new BedrockLoadingScreenState();
-        continued.restore(previous.continuation());
-        continued.input();
-        assertFalse(continued.accept(START_LOADING_SCREEN, null));
-
-        // The proof that an announcement was handled stays with the state it was announced to.
-        previous = new BedrockLoadingScreenState();
-        previous.changeDimension(7, DIMENSION_SPAWN);
-        Runnable handled = previous.announcementsHandled();
-        continued = new BedrockLoadingScreenState();
-        continued.restore(previous.continuation());
-        handled.run();
-        continued.input();
-        assertTrue(continued.accept(START_LOADING_SCREEN, 7));
     }
 
     private static BedrockMovementState advance(

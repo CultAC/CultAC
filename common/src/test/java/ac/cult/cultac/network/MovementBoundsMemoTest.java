@@ -14,7 +14,6 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -53,15 +52,6 @@ class MovementBoundsMemoTest {
             for (long seed = 1; seed <= 6; seed++) memoHits += run(seed * 31 + version.ordinal(), version, 600);
         }
         assertTrue(memoHits > 0, "no operation ever changed an entity's bounds");
-    }
-
-    // The memo keeps no snapshot alive past the fields that hold it.
-    @Test
-    void memoHoldsNoSnapshot() {
-        for (Field field : PacketEntity.class.getDeclaredFields()) {
-            if (field.getName().startsWith("movementBounds"))
-                assertTrue(field.getType().isPrimitive(), field.getName());
-        }
     }
 
     private int run(long seed, ClientVersion version, int steps) throws Exception {

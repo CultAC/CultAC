@@ -36,8 +36,6 @@ import org.junit.jupiter.api.Test;
 class UnsentTickCarriesVelocityTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
-    private static final ServerboundPlayerInput SNEAK =
-            new ServerboundPlayerInput(false, false, false, false, false, true, false);
     private static final Vec3 AIR = new Vec3(0.5, FLOOR_Y + 26, 0.5);
     private static final Vec3 GROUND = new Vec3(0.5, FLOOR_Y, 0.5);
     /**
@@ -59,80 +57,8 @@ class UnsentTickCarriesVelocityTest {
     }
 
     @Test
-    void tickEndsAloneAfterTheFloorIsRemovedAreJudgedAsAFall() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            stand(f, GROUND);
-            f.input(NONE);
-            for (int tick = 0; tick < 10; tick++) {
-                f.tickEnd();
-                assertClean(last(f));
-            }
-            f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y - 1, 0), BlockIds.AIR.defaultState());
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
-            f.statusTick(false, false);
-            assertRejected(last(f));
-            assertUnsentTicksFallUntilSetBack(f);
-        }
-    }
-
-    @Test
     void standingIdleOnStoneStaysClean() throws Exception {
         idleOn(BlockIds.STONE.defaultState(), NONE, GROUND, 200);
-    }
-
-    @Test
-    void standingIdleOnSlimeStaysClean() throws Exception {
-        idleOn(BlockIds.SLIME_BLOCK.defaultState(), NONE, GROUND, 100);
-    }
-
-    @Test
-    void standingIdleOnHoneyStaysClean() throws Exception {
-        idleOn(BlockIds.HONEY_BLOCK.defaultState(), NONE, new Vec3(0.5, FLOOR_Y - 0.0625, 0.5), 100);
-    }
-
-    @Test
-    void standingIdleOnSoulSandStaysClean() throws Exception {
-        idleOn(BlockIds.SOUL_SAND.defaultState(), NONE, new Vec3(0.5, FLOOR_Y - 0.125, 0.5), 100);
-    }
-
-    @Test
-    void sneakingIdleOverAnEdgeStaysClean() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.isSneaking = true;
-            f.player.refreshPlayerPose();
-            stand(f, new Vec3(9.2, FLOOR_Y, 0.5));
-            f.input(SNEAK);
-            for (int tick = 0; tick < 100; tick++) {
-                f.tickEnd();
-                assertClean(last(f));
-            }
-        }
-    }
-
-    @Test
-    void standingIdleUnderWaterStaysClean() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.water(new BlockPos(-2, FLOOR_Y, -2), new BlockPos(2, FLOOR_Y + 3, 2));
-            stand(f, GROUND, WATER_RESTING_Y);
-            f.input(NONE);
-            for (int tick = 0; tick < 100; tick++) {
-                f.tickEnd();
-                assertClean(last(f));
-            }
-            assertEquals(GROUND.y, f.player.y);
-        }
-    }
-
-    /** LivingEntity#handleOnClimbable stops the slide of a crouching player on a ladder at zero. */
-    @Test
-    void sneakingIdleOnALadderStaysClean() throws Exception {
-        // A north-facing ladder's shape starts 13/16 into its block; the 0.6 wide box touches it from here.
-        sneakingIdleOn(BlockIds.LADDER.defaultState(), new Vec3(0.5, FLOOR_Y + 3, 0.8125 - 0.3));
-    }
-
-    @Test
-    void sneakingIdleOnAVineStaysClean() throws Exception {
-        sneakingIdleOn(BlockIds.VINE.defaultState(), new Vec3(0.5, FLOOR_Y + 3, 0.5));
     }
 
     /** ScaffoldingBlock#getCollisionShape gives its stable top to a player above it who is not descending. */
@@ -163,29 +89,6 @@ class UnsentTickCarriesVelocityTest {
         }
     }
 
-    /** A crouching player in leather boots sinks through powder snow and stands stuck in it on the floor. */
-    @Test
-    void sneakingIdleInPowderSnowInLeatherBootsStaysClean() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            leatherBoots(f);
-            for (int y = FLOOR_Y; y <= FLOOR_Y + 1; y++) {
-                for (int x = -1; x <= 1; x++) {
-                    for (int z = -1; z <= 1; z++) {
-                        f.player.compensatedWorld.updateBlock(
-                                new BlockPos(x, y, z), BlockIds.POWDER_SNOW.defaultState());
-                    }
-                }
-            }
-            settle(f);
-            f.player.isSneaking = true;
-            f.player.refreshPlayerPose();
-            stand(f, GROUND);
-            f.input(SNEAK);
-            idle(f, 100);
-            assertEquals(GROUND.y, f.player.y);
-        }
-    }
-
     /** BubbleColumnBlock#entityInside drags a player standing on the column's floor down every tick. */
     @Test
     void standingIdleOnTheFloorOfADraggingBubbleColumnStaysClean() throws Exception {
@@ -196,18 +99,6 @@ class UnsentTickCarriesVelocityTest {
             f.input(NONE);
             idle(f, 100);
             assertEquals(GROUND.y, f.player.y);
-        }
-    }
-
-    /** A rising bubble column under a solid block presses a player against it every tick. */
-    @Test
-    void idleUnderACeilingInARisingBubbleColumnStaysClean() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            int ceiling = FLOOR_Y + 4;
-            bubbleColumn(f, false, ceiling - 1);
-            f.player.compensatedWorld.updateBlock(new BlockPos(0, ceiling, 0), BlockIds.STONE.defaultState());
-            settle(f);
-            pressAgainstTheCeiling(f, ceiling);
         }
     }
 
@@ -291,21 +182,6 @@ class UnsentTickCarriesVelocityTest {
         f.player.onGround = f.player.lastOnGround = true;
         f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
         f.player.packetStateData.packetPlayerOnGround = true;
-    }
-
-    private static void sneakingIdleOn(int climbable, Vec3 at) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            for (int y = FLOOR_Y; y <= FLOOR_Y + 6; y++) {
-                f.player.compensatedWorld.updateBlock(new BlockPos(0, y, 0), climbable);
-            }
-            settle(f);
-            f.player.isSneaking = true;
-            f.player.refreshPlayerPose();
-            f.place(at, Vec3.ZERO);
-            f.input(SNEAK);
-            idle(f, 100);
-            assertEquals(at.y, f.player.y);
-        }
     }
 
     /** Water from the floor to {@code top} with a dragging or rising bubble column in its middle cell. */

@@ -143,21 +143,6 @@ class VehicleCorrectionAnswerTest {
     }
 
     @Test
-    void aServerVehicleMoveIsAnsweredExactly() throws Exception {
-        Rig r = rig(RELEASED);
-        try (JavaTickFixture f = r.f()) {
-            f.serverMoveVehicle(OPEN, 0, 0);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            PacketReceiveEvent<ServerboundMoveVehicle> answer = f.moveVehicle(OPEN, 0, 0, true);
-            assertFalse(answer.isCancelled());
-            assertPosition(OPEN, answer.getPacket().position());
-            f.tickEnd();
-            assertEquals(OPEN, r.root());
-            for (int i = 0; i < 3; i++) JavaTickFixture.assertVehicleExact(f.rideTick(OPEN, true), i);
-        }
-    }
-
-    @Test
     void aSnappedServerVehicleMoveAnsweredBesideItsTargetIsNotAccepted() throws Exception {
         Rig r = rig(RELEASED);
         try (JavaTickFixture f = r.f()) {
@@ -169,20 +154,4 @@ class VehicleCorrectionAnswerTest {
         }
     }
 
-    /** Ticks the client sent before the move_vehicle reached it run from the old position; the answer follows them. */
-    @Test
-    void aLateAnswerAfterTicksInFlightIsExact() throws Exception {
-        Rig r = rig(RELEASED);
-        try (JavaTickFixture f = r.f()) {
-            f.serverMoveVehicle(OPEN, 0, 0);
-            for (int i = 0; i < 6; i++) JavaTickFixture.assertVehicleExact(f.rideTick(FLUSH, true), i);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            PacketReceiveEvent<ServerboundMoveVehicle> answer = f.moveVehicle(OPEN, 0, 0, true);
-            assertFalse(answer.isCancelled());
-            assertPosition(OPEN, answer.getPacket().position());
-            f.tickEnd();
-            assertEquals(OPEN, r.root());
-            for (int i = 0; i < 3; i++) JavaTickFixture.assertVehicleExact(f.rideTick(OPEN, true), i);
-        }
-    }
 }

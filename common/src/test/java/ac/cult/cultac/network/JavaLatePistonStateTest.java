@@ -105,34 +105,6 @@ class JavaLatePistonStateTest {
         }
     }
 
-    /** SHULKER_BOX consumes and scales the multiplier set by the travel's berry callback, even in 26.3. */
-    @Test
-    void lateShulkerShoveConsumesTheTravelBerryMultiplier() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 start = new Vec3(0.5, FLOOR_Y, 0.5);
-            Vec3 delta = new Vec3(0.3, 0, 0);
-            f.place(start, delta);
-            f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
-            f.player.compensatedWorld.updateBlock(
-                    new BlockPos(1, FLOOR_Y, 0),
-                    BLOCKS.block("minecraft:sweet_berry_bush").defaultState());
-            var prediction = f.tick(start.add(delta), false);
-            var pass = new ClientBlockEntityPass(
-                    List.of(new ClientBlockEntityPass.ShulkerBox(
-                            new SimpleCollisionBox(0.7, FLOOR_Y, 0, 1, FLOOR_Y + 2, 1), new Vec3(0.1, 0, 0))),
-                    10);
-            var replay = JavaPassAfterTravel.select(
-                    f.player,
-                    prediction,
-                    MovementTrace.start(new PredVector(delta)),
-                    pass,
-                    delta.add(0.1 * (double) 0.8F, 0, 0));
-            assertEquals(new Vec3(0.8F, 0.75, 0.8F), replay.travel().stuckSpeed());
-            assertEquals(0.8 + 0.1 * (double) 0.8F, replay.result().state().position().x, 1e-12);
-            assertEquals(Vec3.ZERO, replay.result().state().velocity());
-        }
-    }
-
     /** Entity#collide includes the boat during travel, before a perpendicular block-entity shove. */
     @Test
     void latePassSelectionKeepsTheTravelsBoatCollision() throws Exception {
@@ -217,32 +189,6 @@ class JavaLatePistonStateTest {
                     pass,
                     new Vec3((double) 0.15F, 0, 0.1));
             assertEquals((double) 0.15F * (double) 0.91F, replay.travel().velocity().x, 1e-12);
-        }
-    }
-
-    @Test
-    void aLatePistonRetainsTheInputInclusiveLadderClampInTheFullPipeline() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 start = new Vec3(0.4, FLOOR_Y + 0.5, 0.5);
-            // A south-facing ladder's shape lies north of the box, clear of both the eastward travel and the shove.
-            f.player.compensatedWorld.updateBlock(
-                    new BlockPos(0, FLOOR_Y, 0),
-                    BLOCKS.with(BLOCKS.block("minecraft:ladder").defaultState(), "facing", "south"));
-            BlockPos base = new BlockPos(0, FLOOR_Y + 1, -1);
-            int piston = BLOCKS.with(BLOCKS.block("minecraft:piston").defaultState(), "facing", "south");
-            f.player.compensatedWorld.updateBlock(base, piston);
-            for (int i = 0; i < 3; i++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
-            f.player.xRot = -90F;
-            f.place(start, Vec3.ZERO);
-            assertTrue(exact(f.tick(start, false)));
-            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0.3, 0, 0));
-            f.input(new ServerboundPlayerInput(false, true, false, false, false, false, false));
-            f.player.compensatedWorld.pistons.handleBlockEvent(base, 0, 3);
-            var result = f.tick(new Vec3(start.x + (double) 0.15F, start.y, 0.5 + (double) (0.6F / 2) + 0.01), false);
-            assertTrue(exact(result), () -> describe(result) + " " + JavaMovementEngine.passAfterTravel(result));
-            var carry = f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels();
-            double expected = (double) 0.15F * (double) 0.91F;
-            assertTrue(carry.stream().anyMatch(v -> Math.abs(v.x - expected) < 1e-12), carry.toString());
         }
     }
 

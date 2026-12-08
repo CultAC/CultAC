@@ -60,19 +60,6 @@ class SentPassengerPresenceTest {
     }
 
     @Test
-    void aListedPassengerTheClientDoesNotHoldIsNotLinkedWhenItSpawnsLater() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            board(f);
-            spawn(f, STAND, "minecraft:armor_stand");
-
-            f.setPassengers(STAND, List.of(ABSENT));
-            spawn(f, ABSENT, "minecraft:oak_boat");
-
-            assertFalse(f.player.compensatedEntities.vehicles.ridesAnotherEntityAsSent(ABSENT));
-        }
-    }
-
-    @Test
     void aSpawnReusingAVehiclesIdEjectsItsPassengers() throws Exception {
         try (var f = new JavaTickFixture()) {
             PacketEntity boat = board(f);

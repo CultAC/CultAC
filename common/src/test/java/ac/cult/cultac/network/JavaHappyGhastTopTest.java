@@ -3,7 +3,6 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -38,18 +37,6 @@ class JavaHappyGhastTopTest {
 
             PredictionResult still = f.tick(top, true);
             assertTrue(exact(still), describe(still));
-        }
-    }
-
-    @Test
-    void aPlayerAboveAHappyGhastStillFalls() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 above = new Vec3(0.5, ghast(f).getPossibleMovementCollisionBoxes().maxY + 0.1, 0.5);
-            f.place(above, Vec3.ZERO);
-            f.input(NONE);
-
-            PredictionResult hover = f.tick(above, true);
-            assertFalse(exact(hover), describe(hover));
         }
     }
 

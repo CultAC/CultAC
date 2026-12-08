@@ -4,11 +4,15 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import io.netty.buffer.UnpooledByteBufAllocator;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -91,6 +95,63 @@ class UpstreamInspectionTest {
             assertTrue(inspected.isEmpty());
         } finally {
             received.release();
+            close(connection);
+        }
+    }
+
+    @Test
+    void aConfigurationMarkIsValidOnceUnderItsSecretWithinTheWindow() {
+        long now = System.currentTimeMillis();
+        byte[] mark = UpstreamInspection.configurationToken(KEY, now);
+        byte[] other = "some other secret, also long".getBytes(StandardCharsets.UTF_8);
+        assertFalse(UpstreamInspection.validConfiguration(other, mark, now), "another secret");
+        assertFalse(UpstreamInspection.validConfiguration(KEY, mark, now + 31_000), "made too long ago");
+        assertFalse(UpstreamInspection.validConfiguration(KEY, mark, now - 31_000), "made too far ahead");
+        assertFalse(UpstreamInspection.validConfiguration(KEY, Arrays.copyOf(mark, mark.length - 1), now), "cut short");
+        byte[] changed = mark.clone();
+        changed[9] ^= 1;
+        assertFalse(UpstreamInspection.validConfiguration(KEY, changed, now), "another nonce under the same MAC");
+        assertTrue(UpstreamInspection.validConfiguration(KEY, mark, now + 29_000));
+        assertFalse(UpstreamInspection.validConfiguration(KEY, mark, now + 29_000), "a mark counts once");
+    }
+
+    @Test
+    void aHandshakeMarkIsNoConfigurationMark() {
+        ByteBuf marked = marked();
+        try {
+            String host = UpstreamInspection.Handshake.read(marked).host();
+            String token = host.substring(host.indexOf(UpstreamInspection.MARKER) + UpstreamInspection.MARKER.length());
+            byte[] bytes = Base64.getUrlDecoder().decode(token);
+            assertFalse(UpstreamInspection.validConfiguration(KEY, bytes, System.currentTimeMillis()));
+        } finally {
+            marked.release();
+        }
+    }
+
+    @Test
+    void theConfigurationMarkIsACustomPayloadOnItsChannel() {
+        byte[] token = UpstreamInspection.configurationToken(KEY, System.currentTimeMillis());
+        ByteBuf frame = UpstreamInspection.configurationMark(UnpooledByteBufAllocator.DEFAULT, 2, token);
+        try {
+            assertEquals(2, Wire.readVarInt(frame));
+            assertEquals(UpstreamInspection.CHANNEL, Wire.readIdentifier(frame));
+            byte[] data = new byte[frame.readableBytes()];
+            frame.readBytes(data);
+            assertArrayEquals(token, data);
+        } finally {
+            frame.release();
+        }
+    }
+
+    @Test
+    void onlyAnInspectedSessionWithASecretIsMarkedInConfiguration() {
+        var connection = connection();
+        try {
+            assertNull(
+                    UpstreamInspection.configurationMark(connection, UnpooledByteBufAllocator.DEFAULT, KEY),
+                    "a connection the extension does not inspect as Bedrock");
+            assertNull(UpstreamInspection.configurationMark(connection, UnpooledByteBufAllocator.DEFAULT, null));
+        } finally {
             close(connection);
         }
     }

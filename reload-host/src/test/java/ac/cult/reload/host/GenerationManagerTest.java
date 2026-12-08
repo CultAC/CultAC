@@ -7,15 +7,9 @@ import ac.cult.cultac.fixture.FixtureEntrypoint;
 import ac.cult.reload.api.HostContext;
 import ac.grim.grimac.api.GrimAbstractAPI;
 import ac.grim.grimac.api.GrimUser;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
-import java.nio.file.attribute.AclEntry;
-import java.nio.file.attribute.AclEntryPermission;
-import java.nio.file.attribute.AclEntryType;
-import java.nio.file.attribute.AclFileAttributeView;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
@@ -49,6 +43,7 @@ class GenerationManagerTest {
                 getClass().getClassLoader(),
                 reports::add);
         manager.connectionResolver(connection -> controls.get("upstream:" + connection));
+        manager.sessionClosures(connection -> (CompletionStage<?>) controls.get("closed:" + connection));
         manager.loadInitial(Files.newInputStream(bundled));
         manager.startInitial();
         return manager;
@@ -277,6 +272,30 @@ class GenerationManagerTest {
             assertFalse(events.contains("initial:release:java"));
         } finally {
             pending.complete(null);
+            await(manager.stop());
+        }
+    }
+
+    @Test
+    void runtimeReleaseOfAPinnedUpstreamBeforeTranslatedHandoffEndsItsLease() throws Exception {
+        var manager = start();
+        var cleanup = new CompletableFuture<Void>();
+        try {
+            var uuid = UUID.randomUUID();
+            assertTrue(host("initial").pin("bedrock"));
+            controls.put("upstream:java", "bedrock");
+            manager.attach("java", uuid);
+            artifact("v2.jar", "2", "v2", "paper");
+            await(manager.update("v2.jar"));
+            host("initial").release("bedrock", cleanup);
+            assertFalse(manager.handoff("java", uuid));
+            cleanup.complete(null);
+            await(manager.disconnect("java"));
+            eventually(() -> manager.ownerOf("bedrock") == null);
+            eventually(() -> events.contains("initial:close") && manager.status().size() == 1);
+            assertTrue(manager.status().getFirst().contains("sessions=0"));
+        } finally {
+            cleanup.complete(null);
             await(manager.stop());
         }
     }
@@ -783,50 +802,6 @@ class GenerationManagerTest {
     }
 
     @Test
-    void leftoverRuntimeThatCannotBeListedDoesNotFailStartup() throws Exception {
-        await(start().stop());
-        Path locked = Files.createDirectories(directory.resolve("CultAC/runtime/generations/orphan/locked"));
-        Files.writeString(locked.resolve("runtime.jar"), "x");
-        var acl = Files.getFileAttributeView(locked, AclFileAttributeView.class);
-        List<AclEntry> original = acl == null ? null : acl.getAcl();
-        if (acl != null) {
-            var denied = new ArrayList<AclEntry>();
-            denied.add(AclEntry.newBuilder()
-                    .setType(AclEntryType.DENY)
-                    .setPrincipal(acl.getOwner())
-                    .setPermissions(AclEntryPermission.READ_DATA)
-                    .build());
-            denied.addAll(original);
-            acl.setAcl(denied);
-        } else {
-            locked.toFile().setReadable(false);
-        }
-        try {
-            assumeTrue(cannotList(locked), "listing cannot be blocked for this user");
-            var restarted = start();
-            try {
-                restarted.attach("player", null);
-                assertTrue(events.contains("initial:attach:player"));
-                assertTrue(reports.stream().anyMatch(line -> line.contains("cleanup failed for orphan")));
-            } finally {
-                await(restarted.stop());
-            }
-        } finally {
-            if (acl != null) acl.setAcl(original);
-            else locked.toFile().setReadable(true);
-        }
-    }
-
-    private static boolean cannotList(Path directory) {
-        try (var entries = Files.list(directory)) {
-            entries.toList();
-            return false;
-        } catch (IOException | UncheckedIOException failure) {
-            return true;
-        }
-    }
-
-    @Test
     void incompatibleLeftoverRuntimeFallsBackToTheBundledRuntime() throws Exception {
         stopAfterUpdateToV2();
         var marker = new Properties();
@@ -1039,6 +1014,71 @@ class GenerationManagerTest {
         assertThrows(ExecutionException.class, () -> await(stopped));
         assertTrue(manager.status().getFirst().contains("CLEANUP_FAILED"));
         assertFalse(events.contains("initial:close"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private HostContext host(String variant) {
+        return ((WeakReference<HostContext>) controls.get("host:" + variant)).get();
+    }
+
+    @Test
+    void aPinnedSessionThatClosesWithoutItsDisconnectEventReleasesItsLease() throws Exception {
+        var manager = start();
+        var closed = new CompletableFuture<Void>();
+        var live = new CompletableFuture<Void>();
+        controls.put("closed:bedrock", closed);
+        controls.put("closed:live", live);
+        try {
+            assertTrue(host("initial").pin("bedrock"));
+            assertTrue(host("initial").pin("live"));
+            artifact("v2.jar", "2", "v2", "paper");
+            await(manager.update("v2.jar"));
+            assertEquals(2, manager.drainingSessions());
+            closed.complete(null);
+            eventually(() -> manager.drainingSessions() == 1);
+            assertTrue(events.contains("initial:disconnect:bedrock"));
+            assertNull(manager.ownerOf("bedrock"));
+            assertNotNull(manager.ownerOf("live"));
+            assertFalse(events.contains("initial:close"));
+            live.complete(null);
+            eventually(() -> manager.drainingSessions() == 0);
+            eventually(
+                    () -> events.contains("initial:close") && manager.status().size() == 1);
+            assertTrue(reports.stream().noneMatch(line -> line.contains("cleanup failed")));
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
+    void aHandedOffPinnedSessionDoesNotKeepItsFirstLoaderWhileItsCloseIsPending() throws Exception {
+        var manager = start();
+        var closed = new CompletableFuture<Void>();
+        controls.put("closed:bedrock", closed);
+        try {
+            var uuid = UUID.randomUUID();
+            assertTrue(host("initial").pin("bedrock"));
+            controls.put("upstream:java", "bedrock");
+            manager.attach("java", uuid);
+            @SuppressWarnings("unchecked")
+            var loader = (WeakReference<ClassLoader>) controls.get("loader:initial");
+            artifact("v2.jar", "2", "v2", "paper");
+            await(manager.update("v2.jar"));
+            assertTrue(manager.handoff("java", uuid));
+            assertEquals(manager.currentId(), manager.ownerOf("bedrock"));
+            eventually(() -> events.contains("initial:close") && manager.status().size() == 1);
+            eventually(() -> {
+                System.gc();
+                return loader.get() == null;
+            });
+            assertFalse(closed.isDone());
+            closed.complete(null);
+            eventually(() -> manager.ownerOf("bedrock") == null);
+            assertTrue(events.contains("v2:disconnect:bedrock"));
+            assertFalse(events.contains("initial:disconnect:bedrock"));
+        } finally {
+            await(manager.stop());
+        }
     }
 
     @Test

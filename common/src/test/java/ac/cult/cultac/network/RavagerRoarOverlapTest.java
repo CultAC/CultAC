@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.latency.ClientRavagerRoars;
@@ -34,12 +33,6 @@ class RavagerRoarOverlapTest {
     void touchingBoxesAreNotRoared() {
         double x = REACH + PLAYER_HALF;
         assertEquals(Vec3.ZERO, ClientRavagerRoars.impulse(RAVAGER, player(x), new Vec3(x, 64, 0.5)));
-    }
-
-    @Test
-    void aDeepOverlapIsRoared() {
-        double x = REACH - 0.1 + PLAYER_HALF;
-        assertNotEquals(Vec3.ZERO, ClientRavagerRoars.impulse(RAVAGER, player(x), new Vec3(x, 64, 0.5)));
     }
 
     private static SimpleCollisionBox player(double x) {

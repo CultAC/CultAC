@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
-import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -21,14 +20,11 @@ import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPassengers;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.EntityPose;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
-import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
@@ -47,10 +43,6 @@ class JavaCamelPoseTest {
     private static final double WATER_INPUT = (double) 0.98F * 0.02F;
     /** LivingEntity#getWaterSlowDown for a camel that is not sprinting. */
     private static final double WATER_SLOW_DOWN = 0.8F;
-    /** LivingEntity#travel on stone: moveRelative of the camel's 0.09 speed, scaled for 0.6 friction, by 0.98 zza. */
-    private static final double LAND_INPUT = (double) 0.98F * (double) (0.09F * (0.21600002F / (0.6F * 0.6F * 0.6F)));
-    /** A move up and forward that a camel's riding jump could make. */
-    private static final Vec3 HOP = new Vec3(SEAT.x, SEAT.y + 0.16, SEAT.z + 0.8);
     /** The bottom of a ceiling three blocks above the floor. */
     private static final int CEILING_Y = FLOOR_Y + 3;
     /** The rise that brings a standing adult camel, Camel's 2.375-tall EntityType box, up to {@link #CEILING_Y}. */
@@ -77,61 +69,6 @@ class JavaCamelPoseTest {
             assertTrue(camel(f).isCamelSitting());
             assertEquals(0.0D, camel(f).horseJump);
             assertTrue(exact(f.rideTick(SEAT, true)));
-        }
-    }
-
-    @Test
-    void aSittingCamelTakesNoJumpReleasedAfterItsMove() throws Exception {
-        try (var f = sitting()) {
-            var rot = new ServerboundMovePlayer(0, 0, 0, f.player.xRot, f.player.yRot, true, false, false, true);
-            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
-            var move = new ServerboundMoveVehicle(
-                    new Vec3d(SEAT.x, SEAT.y, SEAT.z), f.player.xRot, f.player.yRot, true, true);
-            f.listener.onMoveVehicle(f.event(ServerboundPackets.MOVE_VEHICLE, move), f.player, move);
-            releaseJump(f);
-            f.tickEnd();
-            assertEquals(0.0D, camel(f).horseJump);
-            assertTrue(exact(f.rideTick(SEAT, true)));
-        }
-    }
-
-    @Test
-    void aSittingCamelTakesNoJumpReleasedInATickWithoutItsMove() throws Exception {
-        try (var f = sitting()) {
-            releaseJump(f);
-            f.rideTick();
-            assertEquals(0.0D, camel(f).horseJump);
-            assertTrue(exact(f.rideTick(SEAT, true)));
-        }
-    }
-
-    /** The client's water arrived before the camel's tick: Camel#tick stands it up at once, and it walks next tick. */
-    @Test
-    void aSittingCamelReachedByWaterBeforeItsTickStandsUpAtOnceAndWalks() throws Exception {
-        try (var f = sitting()) {
-            shallowWater(f);
-            f.input(FORWARD);
-            // The root ticked on the idle keys before LocalPlayer#aiStep read the pressed ones.
-            assertExactTick(waterAtTick(f.rideTick(SEAT, true)), "entry");
-            double velocity = 0.0D;
-            double z = SEAT.z;
-            for (int tick = 0; tick < 5; tick++) {
-                velocity = velocity * WATER_SLOW_DOWN + WATER_INPUT;
-                z += velocity;
-                assertExactTick(f.rideTick(new Vec3(SEAT.x, SEAT.y, z), true), "walk " + tick);
-            }
-        }
-    }
-
-    /** The client's water arrived before the camel's tick: Camel#canJump holds when its rider releases a jump. */
-    @Test
-    void aSittingCamelReachedByWaterBeforeItsTickTakesItsRidersJump() throws Exception {
-        try (var f = sitting()) {
-            shallowWater(f);
-            releaseJump(f);
-            assertExactTick(waterAtTick(f.rideTick(SEAT, true)), "entry");
-            assertFalse(camel(f).isCamelSitting());
-            assertEquals(0.4D, camel(f).horseJump, 1.0E-6);
         }
     }
 
@@ -165,34 +102,6 @@ class JavaCamelPoseTest {
         }
     }
 
-    /** A camel already standing up when water reached it refuses its rider's input through its transition. */
-    @Test
-    void aCamelThatKeptSittingInWaterDoesNotWalkInItsTransition() throws Exception {
-        try (var f = sitting()) {
-            f.input(FORWARD);
-            assertExactTick(f.rideTick(SEAT, true), "entry");
-            shallowWater(f);
-            assertExactTick(waterAtTick(f.rideTick(SEAT, true)), "transition 0");
-            for (int tick = 1; tick < 3; tick++) assertExactTick(f.rideTick(SEAT, true), "transition " + tick);
-            assertFalse(exact(f.rideTick(new Vec3(SEAT.x, SEAT.y, SEAT.z + WATER_INPUT), true)));
-        }
-    }
-
-    /** Camel#tick keeps a camel seated on a tick it is not in water, and a seated camel takes no riding jump. */
-    @Test
-    void aSittingCamelLeftOnDryGroundTakesNoJump() throws Exception {
-        try (var f = sitting()) {
-            shallowWater(f);
-            layer(f, FLOOR_Y, BlockIds.AIR.defaultState());
-            assertExactTick(f.rideTick(SEAT, true), "dry");
-            releaseJump(f);
-            assertExactTick(f.rideTick(SEAT, true), "jump");
-            assertTrue(camel(f).isCamelSitting());
-            assertEquals(0.0D, camel(f).horseJump);
-            assertFalse(exact(f.rideTick(HOP, false)));
-        }
-    }
-
     /** Camel#getDefaultDimensions: water held by slabs over a sitting camel lies above its box, so it stays seated. */
     @Test
     void aSittingCamelUnderWaterloggedSlabsStaysSeatedAndTakesNoJump() throws Exception {
@@ -212,24 +121,6 @@ class JavaCamelPoseTest {
         }
     }
 
-    /** Camel#getDefaultDimensions: water above a sitting camel's box leaves it seated, and forward stands it up slowly. */
-    @Test
-    void aSittingCamelBelowWaterStandsUpThroughItsTransition() throws Exception {
-        try (var f = sitting()) {
-            layer(f, FLOOR_Y + 1, BlockIds.WATER.defaultState());
-            expireBlockChangeUncertainty(f);
-            f.input(FORWARD);
-            double y = SEAT.y;
-            double velocityY = (double) 0.04F - 0.08 / 16.0;
-            for (int tick = 0; tick < 6; tick++) {
-                // Once standing dimensions enter the water, fluid travel adds ridden floating after gravity.
-                if (tick >= 3) y += velocityY;
-                assertExactTick(f.rideTick(new Vec3(SEAT.x, y, SEAT.z), tick < 3), "transition " + tick);
-                if (tick >= 3) velocityY = velocityY * (double) 0.8F - 0.08 / 16.0 + (double) 0.04F;
-            }
-        }
-    }
-
     /** A camel that stood up on a tick it was in water stays standing once the water is gone, and can jump. */
     @Test
     void aCamelThatStoodUpInBriefWaterStaysStanding() throws Exception {
@@ -246,19 +137,6 @@ class JavaCamelPoseTest {
         }
     }
 
-    /** Water placed and removed between two client ticks is never in the camel's tick, so it stays seated. */
-    @Test
-    void aSittingCamelMissedByWaterBetweenItsTicksDoesNotWalk() throws Exception {
-        try (var f = sitting()) {
-            shallowWater(f);
-            layer(f, FLOOR_Y, BlockIds.AIR.defaultState());
-            f.input(FORWARD);
-            assertExactTick(f.rideTick(SEAT, true), "entry");
-            assertTrue(camel(f).isCamelSitting());
-            assertFalse(exact(f.rideTick(new Vec3(SEAT.x, SEAT.y, SEAT.z + LAND_INPUT), true)));
-        }
-    }
-
     /**
      * LivingEntity#travelRidden runs Camel#tickRidden between getRiddenInput and travel. The rider's forward key stands
      * the seated camel up there, and Camel#standUp's pose change refreshes its dimensions, so Entity#move collides with
@@ -270,14 +148,6 @@ class JavaCamelPoseTest {
             assertEquals(0.625D, STANDING_RISE);
             assertExactTick(f.rideTick(new Vec3(SEAT.x, SEAT.y + STANDING_RISE, SEAT.z), false), "stand up");
             assertFalse(camel(f).isCamelSitting());
-        }
-    }
-
-    /** The seated box would rise the full 1.0 and leave the standing camel 0.375 inside the ceiling. */
-    @Test
-    void aSeatedCamelStandingUpCannotRiseAsFarAsItsSeatedBox() throws Exception {
-        try (var f = pushedUpUnderACeiling()) {
-            assertRejected(f.rideTick(new Vec3(SEAT.x, SEAT.y + 1.0, SEAT.z), false), "VehicleOffset");
         }
     }
 

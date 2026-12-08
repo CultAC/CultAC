@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
-import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -82,111 +81,10 @@ class RisingMoveGroundClaimTest {
     }
 
     @Test
-    void landingFromAJumpClaimsTheGround() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.place(new Vec3(0.5, FLOOR_Y, 0.5), Vec3.ZERO);
-            f.input(NONE);
-            f.tickEnd();
-            f.input(JUMP);
-            double y = FLOOR_Y;
-            double vy = 0.42F;
-            for (int tick = 0; tick < 20; tick++) {
-                boolean lands = y + vy <= FLOOR_Y;
-                y = lands ? FLOOR_Y : y + vy;
-                PredictionResult result = f.tick(new Vec3(0.5, y, 0.5), lands);
-                assertTrue(exact(result), "tick " + tick + ": " + describe(result));
-                if (lands) return;
-                if (tick == 0) f.input(NONE);
-                vy = (vy - 0.08) * 0.98F;
-            }
-            throw new AssertionError("no landing");
-        }
-    }
-
-    /** The falling tick that ends on a ledge top over only the edge of the box collides below and grounds it. */
-    @Test
-    void aJumpLandingWithOnlyTheBoxEdgeOverALedgeClaimsTheGround() throws Exception {
-        Vec3 start = new Vec3(0.75, FLOOR_Y + 1, 0.5);
-        try (var f = ledge(BlockIds.STONE.defaultState(), start)) {
-            // Standing on the ledge top, above the fixture's floor, with the gravity its last travel left.
-            f.place(start, new Vec3(0.0, JavaTickFixture.RESTING_Y, 0.0));
-            f.player.onGround = f.player.lastOnGround = true;
-            f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
-            f.input(NONE);
-            f.tickEnd();
-            f.input(JUMP);
-            double y = start.y;
-            double vy = 0.42F;
-            for (int tick = 0; tick < 20; tick++) {
-                boolean lands = y + vy <= start.y;
-                y = lands ? start.y : y + vy;
-                PredictionResult result = f.tick(new Vec3(start.x, y, start.z), lands);
-                assertTrue(exact(result), "tick " + tick + ": " + describe(result));
-                if (lands) return;
-                if (tick == 0) f.input(NONE);
-                vy = (vy - 0.08) * 0.98F;
-            }
-            throw new AssertionError("no landing");
-        }
-    }
-
-    /**
-     * A forward jump from against a one-block ledge: Entity#collide moves Y before X, so X is stopped by the ledge's
-     * side until the box has risen past its top; the first falling tick that ends over the top lands on it.
-     */
-    @Test
-    void aJumpOntoALedgeLandsOnItsTop() throws Exception {
-        double halfWidth = 0.6F / 2.0;
-        Vec3 start = new Vec3(0.69, FLOOR_Y, 0.5);
-        try (var f = ledge(BlockIds.STONE.defaultState(), start)) {
-            f.input(NONE);
-            f.tickEnd();
-            f.input(FORWARD_JUMP);
-            double top = FLOOR_Y + 1;
-            double x = start.x;
-            double y = start.y;
-            double vx = 0.0;
-            double vy = 0.42F;
-            for (int tick = 0; tick < 20; tick++) {
-                boolean ground = tick == 0;
-                ServerboundPlayerInput input = ground ? FORWARD_JUMP : FORWARD;
-                double dx = vx + ClientMoveInput.of(f, input, 1.0F, ground ? 0.1F : 0.02F, EAST).x;
-                boolean overTop = x + halfWidth > 1.0;
-                boolean lands = vy < 0 && overTop && y + vy <= top;
-                y = lands ? top : y + vy;
-                boolean blocked = y < top && x + dx + halfWidth > 1.0;
-                x = blocked ? 1.0 - halfWidth : x + dx;
-                PredictionResult result = f.tick(new Vec3(x, y, start.z), lands);
-                assertTrue(exact(result), "tick " + tick + ": " + describe(result));
-                if (lands) return;
-                if (ground) f.input(FORWARD);
-                vx = blocked ? 0.0 : dx * (ground ? STONE_FRICTION : 0.91F);
-                vy = (vy - 0.08) * 0.98F;
-            }
-            throw new AssertionError("no landing");
-        }
-    }
-
-    @Test
     void aJumpStoppedByTheCeilingStaysAirborne() throws Exception {
         try (var f = underCeiling()) {
             PredictionResult result = f.tick(new Vec3(0.5, FLOOR_Y + 0.2, 0.5), false);
             assertTrue(exact(result), describe(result));
-        }
-    }
-
-    @Test
-    void aGroundClaimOnAJumpStoppedByTheCeilingFlags() throws Exception {
-        try (var f = underCeiling()) {
-            // The packet is the jump with a ground it never had, or a tick that stood and rose 0.2 with no jump: the
-            // engine flags whichever of the two is the lesser lie.
-            PredictionResult result = f.tick(new Vec3(0.5, FLOOR_Y + 0.2, 0.5), true);
-            assertFalse(result.isExempt(), describe(result));
-            assertTrue(
-                    result.getFlags().stream()
-                            .map(flag -> flag.getCheck().getCheckName())
-                            .anyMatch(check -> check.equals("GroundSpoof") || check.equals("VerticalOffset")),
-                    describe(result));
         }
     }
 

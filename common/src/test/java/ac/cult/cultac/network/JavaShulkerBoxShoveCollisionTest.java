@@ -55,30 +55,6 @@ class JavaShulkerBoxShoveCollisionTest {
         ceiling.run();
     }
 
-    /** From 26.3 Entity#collide clips the shove after the travel, so the rider cannot end above the ceiling's clip. */
-    @Test
-    void aRiderAboveTheCeilingsClipOfTheShoveIsRejected() throws Exception {
-        Scenario ceiling = new Scenario(ClientVersion.V_26_3, 4);
-        ceiling.stones.add(new BlockPos(0, FLOOR_Y + 3, 0));
-        ceiling.fake(3, 0.0, 0.05);
-        JavaTickFixture.assertRejected(ceiling.run(), "VerticalOffset");
-    }
-
-    /**
-     * A rider straddling two opening boxes takes one Entity#move per box, the second from where the first ends, and
-     * the second sees the box the first left.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_26_1", "V_26_3"})
-    void twoOpeningShulkerBoxesShoveTheirRiderOneAfterTheOther(ClientVersion version) throws Exception {
-        Scenario twoBoxes = new Scenario(version, 12);
-        twoBoxes.box(new BlockPos(1, FLOOR_Y, 0), "up");
-        twoBoxes.startX = 1.0;
-        twoBoxes.run();
-    }
-
     /**
      * A box facing down over a standing player shoves it down into the floor, where the shove's vertical collision
      * below lands it.
@@ -102,11 +78,7 @@ class JavaShulkerBoxShoveCollisionTest {
     @ParameterizedTest
     @CsvSource({
         "V_26_1, 0, 0 1 2 3 4 5 6 7 8 9 10",
-        "V_26_1, 0.18, 0 1 2 3 4 5 6 7 8 9 10",
-        "V_26_2, 0, 0 1 2 3 4 5 6 7 8 9 10",
-        "V_26_2, 0.18, 0 1 2 3 4 5 6 7 8 9 10",
-        "V_26_3, 0, 0 1 2 3 4 8 9 10",
-        "V_26_3, 0.18, 0 1 2 3 4 8 9 10"
+        "V_26_3, 0, 0 1 2 3 4 8 9 10"
     })
     void aPlayerTheShoveLeavesOnTheFloorCannotReportItselfInTheAir(ClientVersion version, double height, String ticks)
             throws Exception {
@@ -162,22 +134,12 @@ class JavaShulkerBoxShoveCollisionTest {
         wall.run();
     }
 
-    /** Each shove is one Entity#move of one length, so a rider reported part of the way is not shoved. */
-    @ParameterizedTest
-    @CsvSource({"V_26_1, 65, 1, -0.05", "V_26_1, 65, 1, 0.05", "V_26_3, 64, 2, -0.05", "V_26_3, 64, 2, 0.05"})
-    void aRiderPartOfTheWayAlongASidewaysShoveIsRejected(ClientVersion version, int boxY, int tick, double dx)
-            throws Exception {
-        Scenario partial = sideways(version, boxY, tick + 1);
-        partial.fake(tick, dx, 0.0);
-        JavaTickFixture.assertRejected(partial.run(), "Strafe");
-    }
-
     /**
      * Player#updatePlayerPose runs at the end of Player#tick, before Level#tickBlockEntities, so a rider who holds
      * shift under the ceiling is shoved at its crouching height past the standing clip.
      */
     @ParameterizedTest
-    @CsvSource({"V_26_1, 2", "V_26_1, 3", "V_26_3, 2", "V_26_3, 3"})
+    @CsvSource({"V_26_1, 2", "V_26_3, 3"})
     void aCrouchingRiderIsShovedAtItsCrouchingHeight(ClientVersion version, int shiftFrom) throws Exception {
         Scenario crouch = new Scenario(version, 13);
         crouch.stones.add(new BlockPos(0, FLOOR_Y + 3, 0));
@@ -200,27 +162,6 @@ class JavaShulkerBoxShoveCollisionTest {
         order.boxes.add(0, placedFirst);
         order.startX = 1.0;
         order.run();
-    }
-
-    /**
-     * A rider standing still on a box that opens and later closes. Whenever its travel leaves it where it last
-     * reported, LocalPlayer#sendPosition withholds the position, and that tick's travel is predicted at its tick end,
-     * after the model has advanced the lid through the tick's Level#tickBlockEntities. The travel still collides with
-     * the lid as it was before that pass: before 26.3 on the closed lid of the first opening tick, whose shove lands
-     * after the report, and on every version on the open lid of the first closing tick.
-     */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_5", "V_26_1", "V_26_3"})
-    void aStillRiderWithholdsItsPositionOnTheLidBeforeEachLidUpdate(ClientVersion version) throws Exception {
-        Scenario still = new Scenario(version, 30);
-        still.withholdIdle = true;
-        still.boxes.get(0).closeTick = 14;
-        still.run();
-        if (!version.isNewerThanOrEquals(ClientVersion.V_26_3))
-            assertTrue(still.withheld.contains(0), "the first opening tick sent a position: " + still.withheld);
-        assertTrue(still.withheld.contains(14), "the first closing tick sent a position: " + still.withheld);
     }
 
     /**

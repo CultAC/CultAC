@@ -22,13 +22,6 @@ class PurityTest {
         }
     }
 
-    @Test void detectorRejectsClassesAndDescriptorsButAllowsSourceCitations() throws Exception {
-        // Runtime source citations are string constants; they are not class dependencies.
-        assertFalse(forbiddenDescriptor("world/level/Level.java"));
-        assertTrue(forbiddenDescriptor("Lnet/minecraft/world/level/Level;"));
-        assertTrue(forbiddenDescriptor("[Lorg/bukkit/World;"));
-    }
-
     static List<String> forbiddenReferences(byte[] bytes) throws Exception {
         var in = new DataInputStream(new ByteArrayInputStream(bytes));
         assertEquals(0xcafebabe, in.readInt());

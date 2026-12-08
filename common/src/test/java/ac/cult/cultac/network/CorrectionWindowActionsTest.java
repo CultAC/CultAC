@@ -166,7 +166,7 @@ class CorrectionWindowActionsTest {
             s.output();
             assertTrue(s.interact(InteractAction.INTERACT).isCancelled());
             assertTrue(slots(s.output()).isEmpty());
-            s.player.blockActionReconciler.confirmServerAck(s.sequence);
+            s.player.blockActionReconciler.serverAckSent(s.sequence);
             assertEquals(List.of(s.menuSlot(Inventory.HOTBAR_OFFSET)),
                     slots(s.output()).stream().map(InventoryPackets.Slot::slot).toList());
         }

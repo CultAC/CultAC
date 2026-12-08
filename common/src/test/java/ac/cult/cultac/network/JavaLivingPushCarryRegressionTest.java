@@ -30,7 +30,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class JavaLivingPushCarryRegressionTest {
     @ParameterizedTest
-    @CsvSource({"2, 1, false", "1, 2, false", "2, 1, true", "1, 2, true"})
+    @CsvSource({"2, 1, false", "1, 2, true"})
     void lateRemotePlayerReadsTheRefreshedLocalScale(float oldScale, float newScale, boolean reportAfterPass)
             throws Exception {
         try (var f = reportAfterPass

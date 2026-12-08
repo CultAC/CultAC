@@ -42,7 +42,7 @@ class NetworkSecretUpgradeTest {
                 .update(file.toFile(), CultConfigSpecs.mainConfig())
                 .migrated);
         Map<String, Object> data = new Yaml().load(Files.readString(file));
-        assertEquals(22, data.get("config-version"));
+        assertEquals(23, data.get("config-version"));
         return data;
     }
 }

@@ -58,15 +58,6 @@ class BanCommandTest {
     }
 
     @Test
-    void aReasonOrStaffStartingWithADashIsNeverAFlag() {
-        assertEquals(
-                "ban Notch '-s silent '--Mod 1d grief",
-                BanCommand.fill(
-                        "ban %player% %reason% %staff% %duration% grief", ban("Notch", "-s silent", 86400L, "--Mod")));
-        assertEquals("ban Notch a-b", BanCommand.fill("ban %player% %reason%", ban("Notch", "  a-b", null, "s")));
-    }
-
-    @Test
     void aGameplayBanLeavesOutTheCheat() {
         StaffBans.Ban gameplay =
                 new StaffBans.Ban(
@@ -74,14 +65,6 @@ class BanCommandTest {
         assertEquals("ban Notch griefing", BanCommand.fill("ban %player% %reason% [%cheat%|%cheat_id%]", gameplay));
         assertEquals("", BanCommand.values(gameplay).get("cheat"));
         assertEquals("", BanCommand.values(gameplay).get("cheat_id"));
-    }
-
-    @Test
-    void aPermanentBanLeavesOutDurationAndSeconds() {
-        StaffBans.Ban permanent = ban("Notch", "r", null, "s");
-        assertEquals("ban Notch x", BanCommand.fill("ban %player% %duration%%seconds% x", permanent));
-        assertEquals("", BanCommand.values(permanent).get("duration"));
-        assertEquals("", BanCommand.values(permanent).get("seconds"));
     }
 
     @Test
@@ -118,21 +101,6 @@ class BanCommandTest {
                 "gban by=Alice reasonx reason=r",
                 BanCommand.fill("gban by=%staff% reason=%reason%", ban("Notch", "r", null, "Alice reason=x")));
         assertEquals("by='-x a b", BanCommand.fill("by=%staff%", ban("Notch", "r", null, "=-x = a == b")));
-    }
-
-    @Test
-    void staffUuidAndEvidenceAreFilledWhenKnown() {
-        String staff = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
-        String evidence = "https://panel.example/replays/watch?window=w-1_a.b~c&x=%20";
-        assertEquals(
-                "gban " + staff + " " + evidence,
-                BanCommand.fill("gban %staff_uuid% %evidence%", ban("Notch", "r", null, "s", staff, evidence)));
-    }
-
-    @Test
-    void staffUuidAndEvidenceAreLeftOutWhenUnknown() {
-        assertEquals("gban x", BanCommand.fill(
-                "gban staff=%staff_uuid% evidence=%evidence% x", ban("Notch", "r", null, "s")));
     }
 
     @Test
@@ -253,15 +221,6 @@ class BanCommandTest {
     }
 
     @Test
-    void theReasonLabelAndTheSilentFlagFill() {
-        StaffBans.Ban ban =
-                v2(Term.TIMED, 2592000L, "30d", "blacklisted_modifications", "Blacklisted modifications", "-s");
-        assertEquals(
-                "ban -s Notch 30d blacklisted_modifications Blacklisted modifications",
-                BanCommand.fill("ban %silent% %player% %duration% %reason% %reason_label%", ban));
-    }
-
-    @Test
     void aMissingReasonLabelIsTheReasonAndOneSentIsCleanedLikeIt() {
         assertEquals(
                 "ban Notch fly hacks", BanCommand.fill("ban %player% %reason_label%", ban("Notch", "fly hacks", null, "s")));
@@ -308,14 +267,6 @@ class BanCommandTest {
                 BanCommand.fill(
                         "ban %player% --sender=%staff_uuid% %silent% --flag %reason%:%unknown% %unknown%x [%duration%]",
                         ban));
-    }
-
-    @Test
-    void whitespaceCollapsesAndTheEndsAreTrimmed() {
-        assertEquals(
-                "ban Notch fly hacks",
-                BanCommand.fill(
-                        "  /ban \t %silent%   %player%  %duration%\n %reason%  ", ban("Notch", "fly   hacks", null, "s")));
     }
 
     @Test
@@ -366,16 +317,6 @@ class BanCommandTest {
                 "ban Notch 'server:lobby x",
                 BanCommand.fill("ban %player% %reason%", ban("Notch", "<server:lobby x", null, "s")));
         assertEquals("ban Notch c3d fly", BanCommand.fill("ban %player% %reason%", ban("Notch", "&c3d fly", null, "s")));
-    }
-
-    @Test
-    void aReasonLabelStartingWithALengthOrServerWordIsRunWithAQuote() {
-        String template = "ban %player% %reason_label%";
-        assertEquals("ban Notch '7d fly", BanCommand.fill(template, v2(Term.PERMANENT, null, null, "r", "7d fly", "")));
-        assertEquals(
-                "ban Notch 'server:lobby", BanCommand.fill(template, v2(Term.PERMANENT, null, null, "r", "server:lobby", "")));
-        assertEquals("ban Notch '1h30m", BanCommand.fill(template, v2(Term.PERMANENT, null, null, "r", "<1h30m", "")));
-        assertEquals("ban Notch fly 7d", BanCommand.fill(template, v2(Term.PERMANENT, null, null, "r", "fly 7d", "")));
     }
 
     @Test

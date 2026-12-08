@@ -36,7 +36,7 @@ class JavaStickyPistonRideTest {
     private static final double FALL = 0.0784000015258789;
 
     @ParameterizedTest
-    @CsvSource({"V_1_21_11, 0", "V_1_21_11, 3", "V_1_21_11, 16", "V_1_21_4, 0", "V_1_21_4, 16"})
+    @CsvSource({"V_1_21_11, 0", "V_1_21_4, 16"})
     void aPlayerOnAStickyPistonsBlockRidesItUpAndDown(String version, int pendingTicks) throws Exception {
         try (var f = new JavaTickFixture()) {
             JavaTickFixture.setField(

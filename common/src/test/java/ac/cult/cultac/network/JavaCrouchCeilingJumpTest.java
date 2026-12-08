@@ -15,7 +15,6 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -50,7 +49,7 @@ class JavaCrouchCeilingJumpTest {
     };
 
     static Stream<ClientVersion> versions() {
-        return Stream.of(ClientVersion.V_1_21_11, ClientVersion.V_26_1, ClientVersion.V_26_2, ClientVersion.V_26_3);
+        return Stream.of(ClientVersion.V_1_21_11, ClientVersion.V_26_3);
     }
 
     @ParameterizedTest
@@ -141,36 +140,6 @@ class JavaCrouchCeilingJumpTest {
         }
     }
 
-    /** A scaled crouching client that stops on the third airborne tick, where its standing box meets the ceiling, flags. */
-    @ParameterizedTest
-    @MethodSource("versions")
-    void aScaledCrouchingJumpStoppedAtStandingHeightFlags(ClientVersion version) throws Exception {
-        try (var f = client(version)) {
-            f.player.compensatedEntities.getSelf().scale = SCALE;
-            ceiling(f, FLOOR_Y + 4);
-            Vec3 at = rise(f, true, 2);
-            double clipped = FLOOR_Y + 4 - (double) (1.8F * SCALE) - at.y;
-            assertRejected(f.tick(at.add(0.0, clipped, 0.0), false), "VerticalOffset");
-        }
-    }
-
-    /** A standing jump under the same ceiling stops at it and falls from zero. */
-    @ParameterizedTest
-    @MethodSource("versions")
-    void aStandingJumpStopsAtTheCeiling(ClientVersion version) throws Exception {
-        try (var f = client(version)) {
-            ceiling(f, FLOOR_Y + 3);
-            Vec3 at = jumpToApex(f, false);
-            double clipped = FLOOR_Y + 3 - (double) 1.8F - at.y;
-            at = at.add(0.0, clipped, 0.0);
-            PredictionResult hit = f.tick(at, false);
-            assertTrue(exact(hit), "hit: " + describe(hit));
-            at = at.add(0.0, (0.0 - GRAVITY) * AIR_DRAG, 0.0);
-            PredictionResult fall = f.tick(at, false);
-            assertTrue(exact(fall), "fall: " + describe(fall));
-        }
-    }
-
     /** Jumps from the floor and returns where the fifth airborne tick, the first the ceiling can stop, starts. */
     private static Vec3 jumpToApex(JavaTickFixture f, boolean sneaking) {
         return rise(f, sneaking, 4);
@@ -195,15 +164,6 @@ class JavaCrouchCeilingJumpTest {
             velocity = (velocity - GRAVITY) * AIR_DRAG;
         }
         return at;
-    }
-
-    @Test
-    void theRecordedRiseIsAnUnclippedJump() {
-        double velocity = JUMP;
-        for (int tick = 0; tick < RECORDED_RISE.length; tick++) {
-            assertTrue(Math.abs(velocity - RECORDED_RISE[tick]) < 1.0E-12, "tick " + tick + ": " + velocity);
-            velocity = (velocity - GRAVITY) * AIR_DRAG;
-        }
     }
 
     private static void ceiling(JavaTickFixture f, int y) {

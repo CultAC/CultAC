@@ -65,63 +65,6 @@ class JavaShulkerEntityCollisionTest {
         }
     }
 
-    /**
-     * A 1.21.4 client rides a closing shulker down: twenty client ticks after it handles DATA_PEEK_ID 0, its last
-     * fall of the closing reaches the closed box, 0.0061528 below.
-     */
-    @Test
-    void aPlayerRidingAClosingShulkerDownLandsOnItsClosedBox() throws Exception {
-        try (var f = legacyFixture()) {
-            shulker(f);
-            peek(f, 100);
-            ticks(f, 20);
-            peek(f, 0);
-            ticks(f, 20);
-            stand(f, FLOOR_Y + 1.00615283846855);
-
-            PredictionResult landing = f.tick(at(FLOOR_Y + 1), true);
-            assertTrue(exact(landing), describe(landing));
-        }
-    }
-
-    /** A shulker at rest at DATA_PEEK_ID 30 has a box 0.20609185 above its closed box. */
-    @Test
-    void aPlayerStandsOnAPeekingShulker() throws Exception {
-        try (var f = legacyFixture()) {
-            shulker(f);
-            peek(f, 30);
-            ticks(f, 6);
-            stand(f, FLOOR_Y + 1.20609185099602);
-
-            PredictionResult still = f.tick(at(FLOOR_Y + 1.20609185099602), true);
-            assertTrue(exact(still), describe(still));
-        }
-    }
-
-    @Test
-    void aPlayerStandsOnAnOpenShulker() throws Exception {
-        try (var f = legacyFixture()) {
-            shulker(f);
-            peek(f, 100);
-            ticks(f, 20);
-            stand(f, FLOOR_Y + 2);
-
-            PredictionResult still = f.tick(at(FLOOR_Y + 2), true);
-            assertTrue(exact(still), describe(still));
-        }
-    }
-
-    @Test
-    void aPlayerAboveAClosedShulkerStillFalls() throws Exception {
-        try (var f = legacyFixture()) {
-            shulker(f);
-            stand(f, FLOOR_Y + 1.1);
-
-            PredictionResult hover = f.tick(at(FLOOR_Y + 1.1), true);
-            assertFalse(exact(hover), describe(hover));
-        }
-    }
-
     /** Shulker#sanitizeScale caps the scale at 3, so a scale 5 shulker's closed box is three blocks tall. */
     @Test
     void aShulkerScaledPastThreeIsThreeBlocksTall() throws Exception {

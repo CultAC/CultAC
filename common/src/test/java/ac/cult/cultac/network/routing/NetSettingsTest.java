@@ -27,8 +27,6 @@ import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.routing.NetSettings.Baseline;
 import ac.cult.cultac.network.routing.NetSettings.Record;
 import ac.cult.cultac.network.routing.NetSettings.Setting;
-import ac.cult.cultac.network.routing.NetSettings.Source;
-import ac.cult.cultac.network.routing.NetSettings.Value;
 import ac.cult.cultac.network.routing.TestNetworks.Players;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.sender.Sender;
@@ -44,7 +42,6 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -58,6 +55,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import ac.cult.cultac.network.routing.NetSettings.Source;
+import ac.cult.cultac.network.routing.NetSettings.Value;
+import java.util.Set;
 
 class NetSettingsTest {
     private static final String A = "00000000-0000-0000-0000-00000000000a";

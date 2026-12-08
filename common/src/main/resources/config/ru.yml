@@ -190,6 +190,16 @@ experimental-checks: false
 # нам просто кикнуть игрока? Это необходимо, так как некоторые ограничители пакетов не учитывают пакеты, отмененные Гримом.
 packet-spam-threshold: 100
 
+# Paper обрабатывает девять пакетов использования (use_item, use_item_on) за это число миллисекунд и игнорирует
+# остальные; на них отвечает сам Cult. Укажите здесь значение spam-limiter.incoming-packet-threshold из
+# paper-global.yml серверов или -1, если оно там отключено. Изменение применяется после перезагрузки конфигурации.
+incoming-packet-threshold: 300
+
+# Установите true, когда в paper-global.yml каждого сервера указано spam-limiter.incoming-packet-threshold: disabled.
+# Тогда Cult применяет incoming-packet-threshold вместо серверов, поэтому оставьте число выше. Оставьте false, пока
+# хотя бы один сервер применяет своё значение. Изменение применяется после перезагрузки конфигурации.
+enforce-incoming-packet-threshold: false
+
 # Cult может обеспечить, чтобы у игрока, выведенного из состояния полёта, пинг не превышал X мс
 # Это связано с тем, что Cult пока не проверяет игроков, находящихся в полёте
 # Для отключения используйте -1
@@ -456,8 +466,9 @@ cult:
 #   3: MultiActionsC, D and H are InventoryA, B and C. MultiActionsI, J, K, L and S are one
 #      check, InventoryD, whose verbose names the action. MultiActionsM, N, O, P, Q, R and T
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
+#   4: Freecam is FreecamA.
 # A file without this line is read as version 1.
-check-name-version: 3
+check-name-version: 4
 
 config-flavor: V2
-config-version: 22
+config-version: 23

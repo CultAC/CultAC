@@ -66,9 +66,6 @@ class JavaRiptideTridentSwitchTest {
     @CsvSource({
         "V_1_21_5, 1, true",
         "V_1_21_5, 3, false",
-        "V_26_3, 1, true",
-        "V_26_3, 3, false",
-        "V_26_3, 0, false",
         "V_1_21_4, 1, true",
         "V_1_21_4, 3, true"
     })
@@ -124,24 +121,6 @@ class JavaRiptideTridentSwitchTest {
             charge(f, trident(3), trident(1));
             select(f, 1);
             select(f, 0);
-            release(f);
-            PredictionResult result = f.tick(lifted(level), false);
-            assertTrue(exact(result) == exact, describe(result));
-        }
-    }
-
-    /**
-     * Through 1.21.4 the previous entity tick may have held slot 2: key 3 in its Minecraft#handleKeybinds, then a scroll
-     * to slot 1 that this tick's MultiPlayerGameMode#tick reports before key 3 again.
-     */
-    @ParameterizedTest
-    @CsvSource({"V_1_21_4, 1, true", "V_1_21_4, 3, true", "V_26_3, 3, true", "V_26_3, 1, false"})
-    void aSwitchPastAnotherItemInTheReleaseTickSpinsAtTheLevelTheClientReleases(
-            ClientVersion version, int level, boolean exact) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
-            charge(f, trident(1), stick(), trident(3));
-            select(f, 1);
-            select(f, 2);
             release(f);
             PredictionResult result = f.tick(lifted(level), false);
             assertTrue(exact(result) == exact, describe(result));

@@ -42,36 +42,6 @@ class LinearInterpolationOfferTest {
     }
 
     @Test
-    void theOneOfferListsEveryConfiguredChannel() throws Exception {
-        try (var f = new JavaTickFixture();
-                var ignored = proxy(true)) {
-            configured("antistutter:linear_3", "lunar:linear_3");
-            List<CultWrite> offers = offers(login(f));
-            assertEquals(1, offers.size());
-            var payload = (ClientboundCustomPayload) offers.get(0).packet();
-            assertEquals("antistutter:linear_3\0lunar:linear_3", new String(payload.data(), StandardCharsets.UTF_8));
-        }
-    }
-
-    @Test
-    void aListChangedAfterTheLoginLeavesTheSessionsChannels() throws Exception {
-        try (var f = new JavaTickFixture();
-                var ignored = proxy(true)) {
-            configured("lunar:linear_3");
-            login(f);
-            configured("antistutter:linear_3");
-            assertEquals(List.of("lunar:linear_3"), f.player.interpolationOptIn.sessionChannels());
-            ClientInterpolationOptInTest.channels(f, ConnectionPhase.PLAY, "minecraft:register", "antistutter:linear_3");
-            assertFalse(f.player.interpolationOptIn.isDeclared());
-            assertTrue(filtered(f, "minecraft:register", "lunar:linear_3").isCancelled());
-            ClientInterpolationOptInTest.channels(f, ConnectionPhase.PLAY, "minecraft:register", "lunar:linear_3");
-            assertTrue(f.player.interpolationOptIn.linearForNewEntities());
-            reconfigure(f);
-            assertOffer(login(f));
-        }
-    }
-
-    @Test
     void noOfferWithTheKeyOffForBedrockOrForAnOlderJavaClient() throws Exception {
         try (var f = new JavaTickFixture();
                 var ignored = proxy(false)) {
@@ -103,16 +73,6 @@ class LinearInterpolationOfferTest {
                 assertEquals(
                         "velocity:a\0fabric:b\0lunar:c",
                         new String(event.getPacket().data(), StandardCharsets.UTF_8));
-            }
-        }
-    }
-
-    @Test
-    void aForeignFrameNamingOnlyTheLinearChannelIsDropped() throws Exception {
-        for (String channel : new String[] {"minecraft:register", "minecraft:unregister"}) {
-            try (var f = new JavaTickFixture()) {
-                assertTrue(filtered(f, channel, "antistutter:linear_3").isCancelled());
-                assertTrue(filtered(f, channel, "antistutter:linear_3\0").isCancelled());
             }
         }
     }

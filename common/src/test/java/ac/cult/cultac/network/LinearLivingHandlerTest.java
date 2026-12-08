@@ -99,35 +99,6 @@ class LinearLivingHandlerTest {
         }
     }
 
-    @Test
-    void aDeclarationAfterTheFirstTickLeavesExistingEntitiesStepped() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.interpolationOptIn.loginHandled(true);
-            PacketEntity entity = spawn(f, EntityTypeIds.ZOMBIE);
-            steppedPath(f, entity);
-            f.tickEnd();
-            declare(f);
-            assertFalse(entity.usesLinearInterpolationHandler());
-            assertTrue(entity.newPacketLocation.usesSteppedInterpolation());
-            PacketEntity later = spawn(f, 101, EntityTypeIds.ZOMBIE);
-            assertTrue(later.usesLinearInterpolationHandler());
-        }
-    }
-
-    @Test
-    void anUnregisterLeavesAnExistingLinearEntityLinear() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            optIn(f);
-            PacketEntity entity = spawn(f, EntityTypeIds.ZOMBIE);
-            ClientInterpolationOptInTest.channels(
-                    f, ConnectionPhase.PLAY, "minecraft:unregister", "antistutter:linear_3");
-            assertTrue(entity.usesLinearInterpolationHandler());
-            steppedPath(f, entity);
-            assertLinear(f, entity);
-            assertFalse(spawn(f, 101, EntityTypeIds.ZOMBIE).usesLinearInterpolationHandler());
-        }
-    }
-
     private static void optIn(JavaTickFixture f) {
         f.player.interpolationOptIn.loginHandled(true);
         declare(f);

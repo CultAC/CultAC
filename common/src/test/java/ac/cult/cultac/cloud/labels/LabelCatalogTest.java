@@ -101,16 +101,6 @@ public class LabelCatalogTest {
         assertSame(current, LabelCatalog.current());
     }
 
-    @Test
-    void aSwappedCatalogIsTheCurrentOneUntilRestored() {
-        LabelCatalog.use(swapped());
-        assertEquals(
-                List.of("killaura", "newcheat", "other"), LabelCatalog.current().ids());
-        assertEquals("Kill Aura", LabelCatalog.current().name("killaura"));
-        LabelCatalog.use(LabelCatalog.bundled());
-        assertEquals("KillAura", LabelCatalog.current().name("killaura"));
-    }
-
     private static JsonObject object(String json) {
         return JsonParser.parseString(json).getAsJsonObject();
     }

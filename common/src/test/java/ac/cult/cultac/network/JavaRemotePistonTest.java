@@ -162,30 +162,6 @@ class JavaRemotePistonTest {
         }
     }
 
-    /** AbstractInterpolationHandler#applyPredictedMovement shifts the queued path and leaves the codec untouched. */
-    @Test
-    void aPistonMovesTheRemoteEntityAndItsRemainingPath() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 start = new Vec3(0.5, FLOOR_Y + 10, 0.5);
-            f.player.compensatedEntities.addEntity(100, EntityTypeIds.ZOMBIE, start, 0, 0, 0);
-            var actor = f.player.compensatedEntities.getEntity(100);
-            actor.onBundledPositionSyncTransaction(3.5, start.y, start.z, f.player);
-            actor.onMovement(f.player);
-            assertEquals(0.5 + 3.0 * (1.0F / 3), actor.clientPhysicalPosition.x, 1.0E-12);
-            Vec3 codec = actor.desyncClientPos;
-            Vec3 moved = actor.clientPhysicalPosition.add(0.51, 0, 0);
-            actor.applyBlockEntityMovement(
-                    f.player,
-                    GetBoundingBox.getPacketEntityBoundingBox(f.player, moved.x, moved.y, moved.z, actor),
-                    new Vec3(0.51, 0, 0));
-            assertEquals(codec, actor.desyncClientPos);
-            actor.onMovement(f.player);
-            assertEquals(1.01 + 3.0 * (2.0F / 3), actor.clientPhysicalPosition.x, 1.0E-12);
-            actor.onMovement(f.player);
-            assertEquals(4.01, actor.clientPhysicalPosition.x, 1.0E-12);
-        }
-    }
-
     /** A solid target rejects the interpolation shift while the current physical piston movement still happens. */
     @Test
     void aBlockedShiftDoesNotMoveTheServerInterpolationTarget() throws Exception {

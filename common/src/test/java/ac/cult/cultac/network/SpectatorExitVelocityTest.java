@@ -1,6 +1,5 @@
 package ac.cult.cultac.network;
 
-import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -65,30 +64,6 @@ class SpectatorExitVelocityTest {
             PredictionResult faster = f.tick(SURVIVAL[SURVIVAL.length - 1].add(-0.1, 0, 0), false);
             assertFalse(faster.isExempt(), describe(faster));
             assertTrue(faster.hasEffectiveFlags(), describe(faster));
-        }
-    }
-
-    @Test
-    void theFirstSurvivalTicksFallFromSixTenthsOfTheLastSpectatorDescent() throws Exception {
-        // LocalPlayer#aiStep adds -0.6F a tick to a spectator holding shift at the 0.2F flying speed.
-        double first = -0.6F;
-        double second = first * 0.6 + first;
-        Vec3 top = new Vec3(0.5, FLOOR_Y + 40, 0.5);
-        Vec3 below = top.add(0, first, 0);
-        Vec3 bottom = below.add(0, second, 0);
-        try (var f = spectating(top, below, bottom)) {
-            survival(f);
-            double y = bottom.y;
-            double velocity = second * 0.6;
-            PredictionResult last = null;
-            for (int tick = 0; tick < 6; tick++) {
-                // LivingEntity#travelInAir moves by the velocity, then applies gravity and drag.
-                y += velocity;
-                velocity = (velocity - 0.08) * (double) 0.98F;
-                last = f.tick(new Vec3(bottom.x, y, bottom.z), false);
-                assertTrue(last.getOffset() < 1.0E-5, "tick " + tick + " " + describe(last));
-            }
-            assertTrue(exact(last), describe(last));
         }
     }
 

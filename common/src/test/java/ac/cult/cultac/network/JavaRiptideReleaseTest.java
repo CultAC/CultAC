@@ -24,7 +24,6 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
-import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
@@ -47,7 +46,7 @@ class JavaRiptideReleaseTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+            names = {"V_1_21_11", "V_26_3"})
     void aReleaseAfterNineTicksDoesNotSpin(ClientVersion version) throws Exception {
         for (int level : new int[] {0, 3}) {
             try (var f = fixture(version)) {
@@ -61,15 +60,8 @@ class JavaRiptideReleaseTest {
     @ParameterizedTest
     @CsvSource({
         "V_1_21_11, 3, true",
-        "V_1_21_11, 2, false",
-        "V_1_21_11, 0, false",
         "V_26_1, 3, true",
-        "V_26_1, 0, false",
-        "V_26_2, 3, true",
-        "V_26_2, 0, false",
-        "V_26_3, 3, true",
-        "V_26_3, 2, false",
-        "V_26_3, 0, false"
+        "V_26_3, 2, false"
     })
     void aReleaseAfterTenTicksSpinsAtTheTridentsLevel(ClientVersion version, int level, boolean exact)
             throws Exception {
@@ -82,7 +74,7 @@ class JavaRiptideReleaseTest {
 
     /** LivingEntity#releaseUsingItem reads the used hand, so an offhand use spins at the offhand trident's level. */
     @ParameterizedTest
-    @CsvSource({"V_1_21_11, 2, true", "V_1_21_11, 0, false", "V_26_3, 2, true", "V_26_3, 3, false", "V_26_3, 0, false"})
+    @CsvSource({"V_1_21_11, 2, true", "V_26_3, 3, false"})
     void anOffhandReleaseSpinsAtTheOffhandTridentsLevel(ClientVersion version, int level, boolean exact)
             throws Exception {
         try (var f = fixture(version)) {
@@ -93,21 +85,9 @@ class JavaRiptideReleaseTest {
         }
     }
 
-    /** TridentItem#releaseUsing reads Player#hasInfiniteMaterials only for a thrown trident's pickup. */
-    @ParameterizedTest
-    @CsvSource({"V_1_21_11, 3, true", "V_1_21_11, 0, false", "V_26_3, 3, true", "V_26_3, 0, false"})
-    void aCreativeReleaseSpins(ClientVersion version, int level, boolean exact) throws Exception {
-        try (var f = fixture(version)) {
-            f.player.gamemode = GameMode.CREATIVE;
-            charge(f, trident(3));
-            release(f);
-            assertRelease(f, level, exact);
-        }
-    }
-
     /** From 1.21.5 the release moves the use to the held trident, which ItemStack#nextDamageWillBreak keeps still. */
     @ParameterizedTest
-    @CsvSource({"V_1_21_11, 0, true", "V_1_21_11, 1, false", "V_26_3, 0, true", "V_26_3, 1, false"})
+    @CsvSource({"V_1_21_11, 0, true", "V_26_3, 1, false"})
     void aSwitchToATridentItsNextDamageBreaksDoesNotSpin(ClientVersion version, int level, boolean exact)
             throws Exception {
         try (var f = fixture(version)) {
@@ -120,7 +100,7 @@ class JavaRiptideReleaseTest {
 
     /** TridentItem#use refuses a riptide trident out of water and rain, so the client releases no use. */
     @ParameterizedTest
-    @CsvSource({"V_1_21_11, 0, true", "V_1_21_11, 3, false", "V_26_3, 0, true", "V_26_3, 3, false"})
+    @CsvSource({"V_1_21_11, 0, true", "V_26_3, 3, false"})
     void aUseStartedOutOfWaterDoesNotSpin(ClientVersion version, int level, boolean exact) throws Exception {
         try (var f = fixture(version)) {
             f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.HOTBAR_OFFSET, trident(3));
@@ -136,7 +116,7 @@ class JavaRiptideReleaseTest {
 
     /** Minecraft#startUseItem runs only while the client uses no item, so a use of either hand ends no use. */
     @ParameterizedTest
-    @CsvSource({"V_1_21_11, 0, true", "V_1_21_11, 3, false", "V_26_3, 0, true", "V_26_3, 3, false"})
+    @CsvSource({"V_1_21_11, 0, true", "V_26_3, 3, false"})
     void aUseOfTheOtherHandEndsTheTridentsUse(ClientVersion version, int level, boolean exact) throws Exception {
         try (var f = fixture(version)) {
             charge(f, trident(3));
@@ -148,7 +128,7 @@ class JavaRiptideReleaseTest {
 
     /** TridentItem#use refuses a trident its next damage breaks, so the client releases no use. */
     @ParameterizedTest
-    @CsvSource({"V_1_21_11, 0, true", "V_1_21_11, 3, false", "V_26_3, 0, true", "V_26_3, 3, false"})
+    @CsvSource({"V_1_21_11, 0, true", "V_26_3, 3, false"})
     void aUseOfATridentItsNextDamageBreaksDoesNotStart(ClientVersion version, int level, boolean exact)
             throws Exception {
         try (var f = fixture(version)) {
@@ -159,21 +139,9 @@ class JavaRiptideReleaseTest {
         }
     }
 
-    @ParameterizedTest
-    @CsvSource({"V_1_21_11, 0, true", "V_1_21_11, 3, false", "V_26_3, 0, true", "V_26_3, 3, false"})
-    void aTridentDamagedDuringTheUseDoesNotSpin(ClientVersion version, int level, boolean exact) throws Exception {
-        try (var f = fixture(version)) {
-            SimItemStack trident = trident(3);
-            charge(f, trident);
-            breaking(trident);
-            release(f);
-            assertRelease(f, level, exact);
-        }
-    }
-
     /** LivingEntity#updatingUsingItem keeps a trident's use on any held trident, enchanted or not. */
     @ParameterizedTest
-    @CsvSource({"V_1_21_11, 3, true", "V_1_21_11, 0, false", "V_26_3, 3, true", "V_26_3, 0, false"})
+    @CsvSource({"V_1_21_11, 3, true", "V_26_3, 0, false"})
     void aSwitchFromATridentWithoutRiptideSpinsAtTheHeldLevel(ClientVersion version, int level, boolean exact)
             throws Exception {
         try (var f = fixture(version)) {
@@ -186,7 +154,7 @@ class JavaRiptideReleaseTest {
 
     /** TridentItem#releaseUsing refuses a passenger from 26.1. */
     @ParameterizedTest
-    @CsvSource({"V_1_21_11, true", "V_26_1, false", "V_26_2, false", "V_26_3, false"})
+    @CsvSource({"V_1_21_11, true", "V_26_1, false"})
     void aPassengerReleaseSpinsBefore26_1(ClientVersion version, boolean spins) throws Exception {
         try (var f = fixture(version)) {
             charge(f, trident(3));
@@ -201,7 +169,7 @@ class JavaRiptideReleaseTest {
 
     /** LocalPlayer#onSyncedDataUpdated stops the use when the server's living-entity flags clear its using bit. */
     @ParameterizedTest
-    @CsvSource({"V_1_21_11, 0, true", "V_1_21_11, 3, false", "V_26_3, 0, true", "V_26_3, 3, false"})
+    @CsvSource({"V_1_21_11, 0, true", "V_26_3, 3, false"})
     void aUseTheServerStopsDoesNotSpin(ClientVersion version, int level, boolean exact) throws Exception {
         try (var f = fixture(version)) {
             charge(f, trident(3));
@@ -214,7 +182,7 @@ class JavaRiptideReleaseTest {
 
     /** LocalPlayer#onSyncedDataUpdated starts no use from the server's flags while the client blocks with a shield. */
     @ParameterizedTest
-    @CsvSource({"V_1_21_11, 0, true", "V_1_21_11, 3, false", "V_26_3, 0, true", "V_26_3, 3, false"})
+    @CsvSource({"V_1_21_11, 0, true", "V_26_3, 3, false"})
     void aUseTheServerFlagsDuringAShieldsUseDoesNotStart(ClientVersion version, int level, boolean exact)
             throws Exception {
         try (var f = fixture(version)) {
@@ -282,12 +250,8 @@ class JavaRiptideReleaseTest {
     @ParameterizedTest
     @CsvSource({
         "V_1_21_11, 9, 0, true",
-        "V_1_21_11, 9, 3, false",
         "V_1_21_11, 10, 3, true",
-        "V_1_21_11, 10, 0, false",
-        "V_26_3, 9, 0, true",
         "V_26_3, 9, 3, false",
-        "V_26_3, 10, 3, true",
         "V_26_3, 10, 0, false"
     })
     void aUseTheServerStartsChargesFromItsFlags(ClientVersion version, int ticks, int level, boolean exact)

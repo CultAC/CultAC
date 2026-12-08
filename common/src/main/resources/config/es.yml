@@ -195,6 +195,16 @@ experimental-checks: false
 # no cuentan los paquetes cancelados por Cult.
 packet-spam-threshold: 100
 
+# Paper procesa nueve paquetes de uso (use_item, use_item_on) por cada tantos milisegundos e ignora el resto; a esos
+# les responde Cult. Pon aquí el valor de spam-limiter.incoming-packet-threshold del paper-global.yml de los
+# servidores, o -1 donde esté desactivado. Un cambio se aplica al recargar.
+incoming-packet-threshold: 300
+
+# Ponlo en true cuando el paper-global.yml de cada servidor tenga spam-limiter.incoming-packet-threshold: disabled.
+# Cult aplica entonces incoming-packet-threshold en lugar de los servidores, así que deja el número ahí. Déjalo en
+# false mientras algún servidor aplique el suyo. Un cambio se aplica al recargar.
+enforce-incoming-packet-threshold: false
+
 # Cult puede hacer cumplir que un jugador que ha salido del estado de vuelo no tenga más de X ms de ping
 # Esto se debe a que Cult actualmente no comprueba a los jugadores que están volando
 # Para desactivar, usa -1
@@ -460,8 +470,9 @@ cult:
 #   3: MultiActionsC, D and H are InventoryA, B and C. MultiActionsI, J, K, L and S are one
 #      check, InventoryD, whose verbose names the action. MultiActionsM, N, O, P, Q, R and T
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
+#   4: Freecam is FreecamA.
 # A file without this line is read as version 1.
-check-name-version: 3
+check-name-version: 4
 
 config-flavor: V2
-config-version: 22
+config-version: 23

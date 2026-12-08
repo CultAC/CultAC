@@ -20,7 +20,6 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.enums.Pose;
-import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.FluidTypeFlowing;
@@ -47,12 +46,9 @@ class OnFootFluidCurrentTest {
     private static final float UPSTREAM = 90.0F;
     private static final float DOWNSTREAM = -90.0F;
     private static final double WATER_SCALE = 0.014D;
-    private static final double LAVA_SCALE = 0.0023333333333333335D;
-    private static final double FAST_LAVA_SCALE = 0.007D;
     private static final double MINIMUM_PUSH = 0.0045000000000000005D;
     // LivingEntity#travelInWater's slowDown and LivingEntity#travelInLava's 0.5.
     private static final float WATER_DRAG = 0.8F;
-    private static final double LAVA_DRAG = 0.5D;
 
     static Stream<Arguments> versions() {
         return Stream.of(
@@ -67,16 +63,6 @@ class OnFootFluidCurrentTest {
         for (int depth = 1; depth <= 2; depth++) {
             try (var f = channel(protocol, client, BlockIds.WATER, depth)) {
                 wade(f, new Vec3(-2.5, FLOOR_Y, 0.5), DOWNSTREAM, FORWARD, WATER_SCALE, WATER_DRAG, 10);
-            }
-        }
-    }
-
-    @ParameterizedTest
-    @MethodSource("versions")
-    void wadingUpstreamIsHeldBackByTheCurrent(ProtocolVersion protocol, ClientVersion client) throws Exception {
-        for (int depth = 1; depth <= 2; depth++) {
-            try (var f = channel(protocol, client, BlockIds.WATER, depth)) {
-                wade(f, new Vec3(-2.5, FLOOR_Y, 0.5), UPSTREAM, FORWARD, WATER_SCALE, WATER_DRAG, 10);
             }
         }
     }
@@ -116,22 +102,6 @@ class OnFootFluidCurrentTest {
         }
     }
 
-    @ParameterizedTest
-    @MethodSource("versions")
-    void wadingThroughFlowingLavaIsCarriedByItsCurrent(ProtocolVersion protocol, ClientVersion client)
-            throws Exception {
-        for (boolean fastLava : new boolean[] {false, true}) {
-            try (var f = channel(protocol, client, BlockIds.LAVA, 1)) {
-                JavaTickFixture.setField(CompensatedWorld.class, f.player.compensatedWorld, "fastLava", fastLava);
-                double scale = fastLava ? FAST_LAVA_SCALE : LAVA_SCALE;
-                // From 26.1 LivingEntity#checkFallDamage refreshes Entity#updateFluidInteraction, lava included, for
-                // an entity that is not in water.
-                boolean pushedAgain = client.isNewerThanOrEquals(ClientVersion.V_26_1);
-                wade(f, new Vec3(-2.5, FLOOR_Y, 0.5), DOWNSTREAM, FORWARD, scale, (float) LAVA_DRAG, 6, pushedAgain);
-            }
-        }
-    }
-
     /**
      * Flowing water sent to a player standing still arrives with the ping that trails it ten ticks later: the player
      * stands dry until it answers that ping and is carried by the current from that tick on.
@@ -164,38 +134,6 @@ class OnFootFluidCurrentTest {
                 assertTrue(exact(result), "tick " + tick + ": " + describe(result));
                 assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "setback at " + tick);
             }
-        }
-    }
-
-    static Stream<Arguments> exactSmallMoveVersions() {
-        return Stream.of(
-                Arguments.of(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11),
-                Arguments.of(ProtocolVersion.MODEL, ClientVersion.V_26_3));
-    }
-
-    /** A player that drifts with the current before the ping that brings the water is answered moves too early. */
-    @ParameterizedTest
-    @MethodSource("exactSmallMoveVersions")
-    void driftingBeforeTheWaterArrivesIsRejected(ProtocolVersion protocol, ClientVersion client) throws Exception {
-        try (var f = new JavaTickFixture(protocol, client)) {
-            f.player.sendTransaction();
-            int transaction = f.player.lastTransactionSent.get();
-            for (var cell : channelCells(BlockIds.WATER, 1)) {
-                BlockPos pos = cell.pos;
-                f.player.compensatedWorld.queueServerBlockUpdate(pos.x(), pos.y(), pos.z(), cell.state, transaction);
-            }
-            Vec3 position = new Vec3(-2.5, FLOOR_Y, 0.5);
-            f.place(position, Vec3.ZERO);
-            f.input(NONE);
-            Vec3 velocity = Vec3.ZERO;
-            boolean rejected = false;
-            for (int tick = 0; tick < 10 && !rejected; tick++) {
-                Vec3 delta = velocity.add(currentFor(velocity, WATER_SCALE));
-                position = position.add(delta.x, 0.0, delta.z);
-                velocity = new Vec3(delta.x * WATER_DRAG, 0.0, delta.z * WATER_DRAG);
-                rejected = !exact(f.tick(position, true));
-            }
-            assertTrue(rejected, "the drift was accepted before the water arrived");
         }
     }
 

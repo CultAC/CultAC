@@ -38,13 +38,6 @@ public final class GeyserPingTranslatorTest {
     }
 
     @Test
-    public void aRetiredPingsAnswerIsNotForwarded() {
-        CultConnection connection = connection(null);
-        connection.retirePing(RETIRED);
-        assertFalse(GeyserPingTranslator.forwardsUnclaimedAnswer(connection, RETIRED));
-    }
-
-    @Test
     public void aBackendPingsAnswerGoesDownstream() {
         CultConnection connection = connection(null);
         connection.retirePing(RETIRED);

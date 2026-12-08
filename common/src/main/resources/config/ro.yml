@@ -195,6 +195,16 @@ experimental-checks: false
 # deconectăm jucătorul? Este necesar deoarece unele limitatoare de pachete nu numără pachetele anulate de Cult.
 packet-spam-threshold: 100
 
+# Paper tratează nouă pachete de utilizare (use_item, use_item_on) la atâtea milisecunde și le ignoră pe celelalte;
+# la acelea răspunde Cult. Pune aici valoarea spam-limiter.incoming-packet-threshold din paper-global.yml al
+# serverelor sau -1 dacă acolo este dezactivată. O modificare se aplică la reîncărcare.
+incoming-packet-threshold: 300
+
+# Pune true după ce paper-global.yml al fiecărui server are spam-limiter.incoming-packet-threshold: disabled. Cult
+# aplică atunci incoming-packet-threshold în locul serverelor, deci păstrează numărul acolo. Lasă false cât timp
+# vreun server îl aplică pe al său. O modificare se aplică la reîncărcare.
+enforce-incoming-packet-threshold: false
+
 # Cult poate aplica ca un jucător scos din starea de zbor să nu aibă mai mult de X ms ping
 # Deoarece Cult nu verifică în prezent jucătorii care zboară
 # Pentru dezactivare, folosește -1
@@ -461,8 +471,9 @@ cult:
 #   3: MultiActionsC, D and H are InventoryA, B and C. MultiActionsI, J, K, L and S are one
 #      check, InventoryD, whose verbose names the action. MultiActionsM, N, O, P, Q, R and T
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
+#   4: Freecam is FreecamA.
 # A file without this line is read as version 1.
-check-name-version: 3
+check-name-version: 4
 
 config-flavor: V2
-config-version: 22
+config-version: 23

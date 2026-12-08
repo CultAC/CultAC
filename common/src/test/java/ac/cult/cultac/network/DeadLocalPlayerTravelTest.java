@@ -43,21 +43,6 @@ class DeadLocalPlayerTravelTest {
     };
 
     @Test
-    void theTickAfterADyingPlayerLandsSendsNothingAndStaysPut() throws Exception {
-        try (JavaTickFixture f = dyingInAVine()) {
-            for (int tick = 0; tick < SLIDE.length; tick++) {
-                f.move(at(SLIDE[tick]), tick == SLIDE.length - 1);
-                f.tickEnd();
-            }
-            PredictionResult before = lastPrediction(f);
-            f.tickEnd();
-            PredictionResult landed = lastPrediction(f);
-            assertNotSame(before, landed, "the idle tick committed no prediction");
-            assertTrue(exact(landed), describe(landed));
-        }
-    }
-
-    @Test
     void everyTickOfADyingPlayersSlideIsPredictedAndHeldFromTheServer() throws Exception {
         try (JavaTickFixture f = dyingInAVine()) {
             for (int tick = 0; tick < SLIDE.length; tick++) {

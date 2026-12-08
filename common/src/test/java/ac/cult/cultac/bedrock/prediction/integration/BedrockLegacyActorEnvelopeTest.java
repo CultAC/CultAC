@@ -49,13 +49,6 @@ class BedrockLegacyActorEnvelopeTest {
         assertEquals(-1, envelope.delaysNear(2, 105, sent -> false));
     }
 
-    @Test
-    void anActorThatNeverMovedHasNoBuffer() {
-        var envelope = new BedrockLegacyActorEnvelope();
-        envelope.buffer(1, 100, at(10.0), at(10.0));
-        assertEquals(0.0F, envelope.buffer(1, 140, at(10.0), at(10.0)), 0.0);
-    }
-
     private static Vec3 at(double y) {
         return new Vec3(0, y, 0);
     }

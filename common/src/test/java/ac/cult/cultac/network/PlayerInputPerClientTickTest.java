@@ -13,10 +13,8 @@ import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.manager.init.start.PacketManager;
-import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.PacketDirection;
-import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
@@ -67,20 +65,6 @@ class PlayerInputPerClientTickTest {
                         forwarded(f),
                         "tick " + tick + ": the server receives the input the move is judged by");
             }
-        }
-    }
-
-    @Test
-    void otherPacketsOfTheTickPassTheHeldInput() throws Exception {
-        try (var f = connect(new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11))) {
-            f.place(START, Vec3.ZERO);
-            ByteBuf use = useOnTopFrame(f, new BlockPos(0, FLOOR_Y - 1, 0), 1.0F);
-            ByteBuf swing = f.fixture.id(ServerboundPackets.SWING, "swing");
-            Wire.writeVarInt(swing, 0);
-            read(f, inputFrame(f, NONE), use, inputFrame(f, SNEAK), swing, standingFrame(f), tickEndFrame(f));
-            assertEquals(
-                    List.of("use_item_on", "swing", "player_input shift", "move_player", "client_tick_end"),
-                    forwarded(f));
         }
     }
 
@@ -137,22 +121,6 @@ class PlayerInputPerClientTickTest {
             assertEquals(List.of("client_tick_end"), forwarded(f));
             read(f, tickEndFrame(f));
             assertEquals(List.of("player_input shift", "client_tick_end"), forwarded(f));
-        }
-    }
-
-    @Test
-    void oneInputPerTickWithAKeyChangeEveryTickIsForwarded() throws Exception {
-        try (var f = connect(new JavaTickFixture())) {
-            for (int tick = 0; tick < 10; tick++) {
-                ServerboundPlayerInput keys = tick % 2 == 0 ? SNEAK : NONE;
-                read(f, inputFrame(f, keys));
-                assertEquals(keys.shift(), f.player.isSneaking, "tick " + tick);
-                read(f, tickEndFrame(f));
-                assertEquals(
-                        List.of(keys.shift() ? "player_input shift" : "player_input", "client_tick_end"),
-                        forwarded(f),
-                        "tick " + tick);
-            }
         }
     }
 

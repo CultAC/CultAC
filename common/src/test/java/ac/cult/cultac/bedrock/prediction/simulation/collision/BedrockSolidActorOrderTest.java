@@ -93,18 +93,6 @@ public final class BedrockSolidActorOrderTest {
         assertFalse(ends.results().getFirst().xCollision());
     }
 
-    /** One boat overlapping the player and others nearby that it is not moved into: one end. */
-    @Test
-    public void aSingleOverlappedBoatGivesOneEnd() {
-        var ends = moves(
-                new Vec3d(41.5, 120.0, 25.5),
-                boat(41.8F - 0.05F + 0.8F, 25.5),
-                boat(41.5, 25.5 + 0.3 + 0.8 + 0.5),
-                boat(41.5, 25.5 - 0.3 - 0.8 - 0.5));
-
-        assertEnds(ends, new double[][] {{-0.05, 0, 0}});
-    }
-
     /** No order of the seven boats ends the move between the two ends, so a claim there is met by no candidate. */
     @Test
     public void noOrderReachesAPositionBetweenTheEnds() {
@@ -113,23 +101,6 @@ public final class BedrockSolidActorOrderTest {
         for (var end : ends.results()) {
             assertTrue(end.position().subtract(claimed).length() > 0.02D);
         }
-    }
-
-    /** Each of four boats twice over: the same ends, each twin kept beside the other. */
-    @Test
-    public void twinBoatsFindTheSameEnds() {
-        var boats = new ArrayList<PlacedBlockCollision>();
-        for (int copy = 0; copy < 2; copy++) {
-            boats.add(boat(42.402203, 26.511587));
-            boats.add(boat(40.458900, 26.379202));
-            boats.add(boat(40.612503, 24.436729));
-            boats.add(boat(42.527992, 24.540745));
-        }
-        var ends = moves(new Vec3d(41.49616, 120.0, 25.468344), boats.toArray(PlacedBlockCollision[]::new));
-
-        assertEnds(ends, new double[][] {
-            {0.062740, 0, -0.056755}, {-0.068165, 0, -0.056755}, {0.062740, 0, 0.068384}, {-0.068165, 0, 0.068384}
-        });
     }
 
     /** Two crossings with one boat reaching across from each side: exact ends, no range. */

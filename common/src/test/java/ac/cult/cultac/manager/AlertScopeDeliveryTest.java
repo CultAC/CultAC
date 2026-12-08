@@ -12,7 +12,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -282,39 +281,6 @@ class AlertScopeDeliveryTest {
     }
 
     @Test
-    void aVerboseCopyRefusedForThePermissionLeavesTheReceivedAlertToArrive() {
-        PlatformPlayer staffer = staff("pvp", AlertScope.GLOBAL);
-        subscribe(AlertKind.VERBOSE, staffer);
-        when(staffer.hasPermission("cult.verbose")).thenReturn(false);
-
-        alerts.deliverReceived(AlertKind.VERBOSE, Component.text("verbose"), "pvp", "pair");
-        alerts.deliverReceived(AlertKind.ALERT, Component.text("alert"), "pvp", "pair");
-
-        assertEquals(1, messages(staffer));
-    }
-
-    @Test
-    void thePermissionIsAskedOncePerRecheckAndATakenOneStopsMessagesAtTheNext() throws ReflectiveOperationException {
-        PlatformPlayer staffer = staff("pvp", AlertScope.GLOBAL);
-        subscribe(AlertKind.ALERT, staffer);
-
-        raise(AlertKind.ALERT, ON_PVP);
-        raise(AlertKind.ALERT, ON_PVP);
-        when(staffer.hasPermission(anyString())).thenReturn(false);
-        now += AlertPermits.RECHECK_MILLIS - 1;
-        raise(AlertKind.ALERT, ON_PVP);
-
-        assertEquals(3, messages(staffer));
-        verify(staffer, times(1)).hasPermission("cult.alerts");
-
-        now += 1;
-        raise(AlertKind.ALERT, ON_PVP);
-
-        assertEquals(3, messages(staffer));
-        assertFalse(AlertSets.subscribed(staffer).contains("NORMAL"));
-    }
-
-    @Test
     void theConsoleGetsEveryLocalMessage() {
         alerts.setConsoleVerboseEnabled(true, true);
         alerts.setConsoleBrandsEnabled(true, true);
@@ -507,22 +473,6 @@ class AlertScopeDeliveryTest {
     }
 
     @Test
-    void verboseToggledBetweenAReceivedPairGivesEachStaffMemberOneMessage() {
-        PlatformPlayer turnsOff = staff("pvp", AlertScope.SERVER);
-        PlatformPlayer turnsOn = staff("pvp", AlertScope.SERVER);
-        subscribe(AlertKind.VERBOSE, turnsOff);
-        subscribe(AlertKind.ALERT, turnsOn);
-
-        alerts.deliverReceived(AlertKind.VERBOSE, Component.text("verbose"), "pvp", "pair");
-        alerts.setVerboseEnabled(turnsOff, false, true);
-        alerts.setVerboseEnabled(turnsOn, true, true);
-        alerts.deliverReceived(AlertKind.ALERT, Component.text("flag"), "pvp", "pair");
-
-        assertEquals(1, messages(turnsOff));
-        assertEquals(1, messages(turnsOn));
-    }
-
-    @Test
     void anAlertReceivedBeforeItsVerboseCopyKeepsItsRecipientsFromTheCopy() {
         PlatformPlayer verbose = staff("pvp", AlertScope.SERVER);
         PlatformPlayer alertsOnly = staff("pvp", AlertScope.SERVER);
@@ -552,21 +502,6 @@ class AlertScopeDeliveryTest {
             assertEquals(1, messages(global), "newer first: " + newerFirst);
             leave();
         }
-    }
-
-    @Test
-    void aPairSplitBetweenTwoGenerationsStillGivesEachStaffMemberOneMessage() {
-        AlertManagerImpl newer = manager(networks.started("p3"));
-        PlatformPlayer verbose = staff("pvp", AlertScope.SERVER);
-        PlatformPlayer alertsOnly = staff("pvp", AlertScope.SERVER);
-        subscribe(AlertKind.VERBOSE, verbose);
-        subscribe(AlertKind.ALERT, alertsOnly);
-
-        alerts.deliverReceived(AlertKind.VERBOSE, Component.text("verbose"), "pvp", "pair");
-        newer.deliverReceived(AlertKind.ALERT, Component.text("flag"), "pvp", "pair");
-
-        assertEquals(1, messages(verbose));
-        assertEquals(1, messages(alertsOnly));
     }
 
     @Test

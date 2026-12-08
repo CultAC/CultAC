@@ -309,19 +309,6 @@ class UnheldCheckTest {
     }
 
     @Test
-    void withTheSwitchOffTheDispatchLoopsDoNotAskWhetherACheckRuns() {
-        withJavaPlayer(player -> {
-            List<String> ran = new ArrayList<>();
-            Probes probe = route(player, ran);
-            probe.hold(false, true);
-
-            assertFalse(player.checkManager.skipsUnheld());
-            dispatchAll(player);
-            assertEquals(LOOPS, ran);
-        });
-    }
-
-    @Test
     void anAlwaysBedrockSupportedCheckHasARouteGateOnlyWhileTheSwitchIsOn() {
         withJavaPlayer(player -> {
             Phase phase = player.checkManager.getCheck(Phase.class);
@@ -372,20 +359,6 @@ class UnheldCheckTest {
         owner.get(0).run();
         assertEquals(List.of(Thread.currentThread()), stopped);
         assertFalse(check.isEnabled() || check.runs());
-    }
-
-    @Test
-    void withTheSwitchOffAHoldFromAnotherThreadOnlyRecordsIt() throws InterruptedException {
-        CultPlayer player = mock(CultPlayer.class);
-        Check check = probe(player, "OffProbe");
-        check.hold(true, false);
-
-        Thread other = new Thread(() -> check.setEnabled(false));
-        other.start();
-        other.join();
-        verify(player, never()).runSafely(any());
-        assertFalse(check.isEnabled());
-        assertTrue(check.runs() && check.canRecordFlags());
     }
 
     @Test

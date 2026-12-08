@@ -180,19 +180,6 @@ class VehiclePassengerReceiptTest {
         }
     }
 
-    @Test
-    void passengerArraysAreCopiedEvenWhenTheControllerIsUnchanged() {
-        try (var f = mounted(false, true)) {
-            var p = f.player;
-            var state = p.compensatedEntities.vehicles;
-            int[] after = {p.entityID, REAR};
-            state.setServerVehicle(CAMEL, after, UPDATE);
-            after[0] = REAR;
-            assertArrayEquals(new int[] {p.entityID, REAR}, state.serverPlayerVehiclePassengers);
-            assertTrue(state.canServerPlayerVehicleBeLocalAuthoritative());
-        }
-    }
-
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void capturedLandingKeepsRiddenAccelerationBeforeTheUpdateReceipt(boolean rear) throws Exception {

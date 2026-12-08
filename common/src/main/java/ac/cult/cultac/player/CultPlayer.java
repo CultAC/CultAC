@@ -1698,6 +1698,9 @@ public class CultPlayer implements GrimUser {
     public void onReload() {
         ConfigManager config = CultAPI.INSTANCE.getConfigManager().getConfig();
         spamThreshold = config.getIntElse("packet-spam-threshold", 100);
+        blockActionReconciler.serverUseThreshold(
+                config.getIntElse("incoming-packet-threshold", 300),
+                config.getBooleanElse("enforce-incoming-packet-threshold", false));
         spoofHealth = config.getBooleanElse("cult.networking.spoof-health", false);
     }
 

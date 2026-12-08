@@ -111,6 +111,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.ClientBlockEntityPass;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.lists.EvictingQueue;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.VectorUtils;
@@ -165,6 +166,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     int lastWorldEyeFluidContact = 0;
     PredCheckRunner flagger = new PredCheckRunner(this.player);
+    private final TeleportGroundHold groundHold = new TeleportGroundHold(this.player);
+    /** Whether the last accepted movement in a teleport's window was predicted with the sent columns. */
+    private boolean preferInFlight;
+    // A tick without a position is judged by the prediction that probes it.
+    private boolean judgesProbe;
     DesyncStatus lastOnGround = DesyncStatus.FALSE;
     LastInstance lastFlying = new LastInstance(this.player);
     boolean lastSneaking = false;
@@ -203,6 +209,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private boolean rideTicksSinceLastPrediction;
     /** Whether the last prediction was a Java LocalPlayer that a login or respawn has since replaced. */
     private boolean lastPredictionOfReplacedPlayer;
+    /** Whether the last unpredicted tick under another camera since the last prediction left no stuck multiplier. */
+    private boolean cameraTickClearedStuckSpeed;
 
     private final PassengerRideTick passengerRideTick = new PassengerRideTick();
 
@@ -928,19 +936,19 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                                 this.player.xRot,
                                 this.player.yRot);
                         boolean didFlagNoFall = result.hasFlag(NoFallPseudo.class);
-                        if (didFlagNoFall) {
+                        if (didFlagNoFall || result.isGroundHeld()) {
                             Boolean desiredOnGround = result.getDesiredOnGround();
                             if (desiredOnGround != null) {
                                 this.player.packetStateData.stageDesiredOnGround(desiredOnGround);
                             }
 
-                            if (!result.isExempt()) {
+                            if (didFlagNoFall && !result.isExempt()) {
                                 ((NoFallExecutor) this.player.checkManager.getListener(NoFallExecutor.class))
                                         .flag("nopos,g=" + flying.onGround());
                             }
                         }
 
-                        if (!didFlagNoFall || result.isExempt()) {
+                        if (!didFlagNoFall && !result.isGroundHeld() || result.isExempt()) {
                             this.lastOnGround = DesyncStatus.fromBoolean(flying.onGround());
                         }
                         this.stageUnsentLanding(result);
@@ -979,7 +987,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             } finally {
                 this.predictingReportedMove = false;
             }
-            boolean didFlagNoFall = result != null && !result.isExempt() && result.hasFlag(NoFallPseudo.class);
+            boolean didFlagNoFall = result != null
+                    && !result.isExempt()
+                    && (result.hasFlag(NoFallPseudo.class) || result.isGroundHeld());
             if (didFlagNoFall) {
                 Boolean desiredOnGround = result.getDesiredOnGround();
                 if (desiredOnGround != null) {
@@ -1013,6 +1023,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         PredictionResult result =
                 new PredictionResult(this.player, null, null, null, teleportData, new ArrayList(), new ArrayList());
         result.setTeleport(true);
+        if (!this.player.isBedrockMovement() && !this.player.compensatedEntities.getSelf().inVehicle()) {
+            this.groundHold.teleportAccepted(teleportData);
+        } else {
+            this.groundHold.reset();
+        }
         Vec3 position = teleportData.getLocation();
         this.player.boundingBox =
                 GetBoundingBox.getCollisionBoxForPlayer(this.player, position.x, position.y, position.z);
@@ -1596,6 +1611,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         MovementProfile movementProfile = MovementProfiles.forPlayer(this.player);
         PredictionResult result =
                 this.callPrediction(diff, from, to, false, xRot, yRot, authoredMovementFrame, movementProfile);
+        this.groundHold.apply(result);
         // A move over 20 blocks is legitimate only up to the longest travel the engine produced this tick (a
         // large jump boost or jump strength, a velocity, a riptide); anything longer than that and the report's own
         // rounding is rejected before any state is committed.
@@ -1734,10 +1750,23 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.lastMovementWasSetback = false;
             }
             this.validPlayerStartingVels.clear();
-            PredictionCommit commit = preparedCommit == null
-                    ? MovementEngines.requireForProfile(movementProfile)
-                            .commitNextTick(this.player, result, this.lastPrediction, diff, this.profileCarry)
-                    : preparedCommit;
+            PredictionCommit commit = preparedCommit;
+            if (commit == null) {
+                // The movement's end state is resolved in the world it was predicted in.
+                this.player.compensatedWorld.setInFlightView(result.isInFlightWorld());
+                this.player.compensatedWorld.setClientOnlyView(result.isClientOnlyWorld());
+                this.player.compensatedWorld.setRestView(result.isClientRestWorld());
+                this.player.compensatedWorld.setServerStateView(result.isServerStateWorld());
+                try {
+                    commit = MovementEngines.requireForProfile(movementProfile)
+                            .commitNextTick(this.player, result, this.lastPrediction, diff, this.profileCarry);
+                } finally {
+                    this.player.compensatedWorld.setInFlightView(false);
+                    this.player.compensatedWorld.setClientOnlyView(false);
+                    this.player.compensatedWorld.setRestView(false);
+                    this.player.compensatedWorld.setServerStateView(false);
+                }
+            }
             PredictionCarry carryBefore = this.profileCarry;
             int eyeContactBefore = this.lastWorldEyeFluidContact;
             this.applyProfileCommit(commit);
@@ -1768,6 +1797,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.carriedPush = CarriedPush.IDENTITY;
             this.rideTicksSinceLastPrediction = false;
             this.lastPredictionOfReplacedPlayer = false;
+            this.cameraTickClearedStuckSpeed = false;
             this.pushesWhileLoadingLevel = null;
             this.ticksWhileLoadingLevel = 0;
             this.lastXRot = xRot;
@@ -2442,7 +2472,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 : sent;
         Vec3 movement = end == position ? Vec3.ZERO : end.subtract(position);
         MovementProfile movementProfile = MovementProfiles.forPlayer(this.player);
-        PredictionResult result = this.callPrediction(movement, position, end, true, xRot, yRot, null, movementProfile);
+        PredictionResult result;
+        this.judgesProbe = true;
+        try {
+            result = this.callPrediction(movement, position, end, true, xRot, yRot, null, movementProfile);
+        } finally {
+            this.judgesProbe = false;
+        }
         this.handlePossibleRealities(result);
         this.player.compensatedEntities.vehicles.consumeVehicleSwitchPredictionOffset(result);
         boolean exactWithheldTravel = false;
@@ -2510,7 +2546,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 }
             }
         }
-        if (result.getFlags().isEmpty() && !result.isExempt()) {
+        this.groundHold.apply(result);
+        if (result.getFlags().isEmpty() && !result.isExempt() && !result.isGroundHeld()) {
             PredictionResult committed = result;
             if (end != position) {
                 if (!exactWithheldTravel) {
@@ -2522,6 +2559,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                                     travelled, position, sent, this.player.getMovementThreshold())
                             : null;
                     if (withheld != null) {
+                        withheld.setClientOnlyWorld(travelled.isClientOnlyWorld());
+                        withheld.setClientRestWorld(travelled.isClientRestWorld());
+                        withheld.setServerStateWorld(travelled.isServerStateWorld());
                         this.handlePossibleRealities(withheld);
                         committed = withheld;
                         movement = withheld.getAcceptedClosestToTarget();
@@ -2533,7 +2573,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.callPredictionEndListeners(committed, null);
             this.commitPredictionState(committed, end, movement, xRot, yRot, movementProfile, tableCommit);
             this.lastOnGround = DesyncStatus.fromBoolean(reportedOnGround);
-        } else if (!result.isExempt() && result.hasEffectiveFlags()) {
+        } else if (!result.isExempt() && (result.hasEffectiveFlags() || result.isGroundHeld())) {
             // LocalPlayer#sendPosition withholds a position only within 2.0E-4 of xLast and before the 20th tick, so
             // this tick ended there. Exact forward input can expose the violation as geometric offset as well
             // as InputKeys; every failed invariant must reach the normal listeners, just like a sent move.
@@ -2572,7 +2612,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      */
     private void advanceCameraClientTick(Vec3 position, float xRot, float yRot) {
         if (this.cameraTravelUnknown || this.player.isFlying || !this.passengerRideTick.keepsNoInput(this.player)) {
-            this.cameraTravelUnknown = true;
+            this.loseCameraTravel();
             return;
         }
         MovementProfile movementProfile = MovementProfiles.forPlayer(this.player);
@@ -2581,7 +2621,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.player.compensatedEntities.vehicles.consumeVehicleSwitchPredictionOffset(probe);
         JavaUnreportedTravel.End end = probe.isExempt() ? null : JavaUnreportedTravel.unique(this.player, probe, null);
         if (end == null) {
-            this.cameraTravelUnknown = true;
+            this.loseCameraTravel();
             return;
         }
         Vec3 movement = end.position().subtract(position);
@@ -2590,7 +2630,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         PredictionResult travelled =
                 this.callPrediction(movement, position, end.position(), false, xRot, yRot, null, movementProfile);
         if (travelled.isExempt() || !travelled.getFlags().isEmpty()) {
-            this.cameraTravelUnknown = true;
+            this.loseCameraTravel();
             return;
         }
         this.handlePossibleRealities(travelled);
@@ -2598,6 +2638,35 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.callPredictionEndListeners(travelled, null);
         this.commitPredictionState(travelled, end.position(), movement, xRot, yRot, movementProfile);
         this.lastOnGround = DesyncStatus.fromBoolean(end.onGround());
+    }
+
+    /**
+     * The camera tick's travel ran where the engine cannot follow. Unless Player#tick made it noPhysics, its Entity#move
+     * applied and cleared the stuck multiplier, and Player#makeStuckInBlock set one again unless the tick flew.
+     */
+    private void loseCameraTravel() {
+        this.cameraTravelUnknown = true;
+        if (this.isClientSpectator()) return;
+        this.cameraTickClearedStuckSpeed = this.player.isFlying;
+        if (!(this.profileCarry instanceof JavaPredictionCarry carry)) return;
+        this.profileCarry = this.player.isFlying
+                ? carry.withoutStuckSpeed()
+                : carry.withOrWithoutStuckSpeed(this.lastRequiredStuckSpeed());
+    }
+
+    private Vec3 lastRequiredStuckSpeed() {
+        if (this.lastPrediction == null || this.lastPrediction.getSimulationContext() == null) return null;
+        var stuck = this.lastPrediction.getSimulationContext().getWorldData().getStuckSpeed();
+        return stuck == null ? null : stuck.getStuckSpeedMultiplier();
+    }
+
+    /**
+     * Player#isSpectator on the client, which Player#tick copies into noPhysics: AbstractClientPlayer#gameMode reads the
+     * local player's own PlayerInfo, not the game mode a game_event sets.
+     */
+    private boolean isClientSpectator() {
+        var info = this.player.compensatedEntities.clientPlayerModes.get(this.player.playerUUID);
+        return info != null && info.mode() == GameMode.SPECTATOR;
     }
 
     /**
@@ -2710,6 +2779,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             float yRot,
             AuthoredMovementFrame authoredMovementFrame,
             MovementProfile movementProfile) {
+        this.lastOnGround = this.groundHold.startGround(this.lastOnGround);
         PredictionResult result = this.getPredictionResult(
                 this.player,
                 this.validPlayerStartingVels,
@@ -2808,6 +2878,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     public void handleRespawn() {
+        this.groundHold.reset();
         this.lastOnGround = DesyncStatus.FALSE;
         this.landedUnsent = false;
         this.lastFlying.setRaw(20);
@@ -2877,7 +2948,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         player.compensatedEntities.beginMovementPositionReads();
         scratch.openKeptHandlers();
         try {
-            return predictBorderGathers(
+            return predictClientOnlyBlocks(
                     player,
                     startingVel,
                     lastPrediction,
@@ -2894,6 +2965,215 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             stepCollisionMemo.close();
             scratch.closeKeptHandlers();
             player.clientFluidTagOrder = previousFluidOrder;
+        }
+    }
+
+    /**
+     * The prediction in the engine's world and, when it flags while the client holds block states the server does not
+     * have, in the ClientLevel with those states: MultiPlayerGameMode#useItemOn and #useItem write their prediction
+     * whether or not the server receives the use, and the client collides with it until it applies the correction. A
+     * movement only the second world accepts rests on a state the server does not have; GhostBlockMitigator resyncs
+     * the client, so it reaches neither the server nor the safe position. It is tried only where that resync is sent.
+     *
+     * <p>Before it, the movement is predicted with each block of {@link CompensatedWorld#placedBlocksMeeting} alone:
+     * the server received that placement and a vanilla client stands on the block until it applies the
+     * acknowledgement. A movement such a world accepts is the client's; it is no safe position.
+     *
+     * <p>A movement that flags beside a placement the client has not ended is predicted with the server's states at
+     * the positions predicted for it: the client holds those wherever its own prediction changed nothing.
+     * GhostBlockMitigator resyncs that movement as well.
+     */
+    private PredictionResult predictClientOnlyBlocks(
+            CultPlayer player,
+            Set<Vec3> startingVel,
+            PredictionResult lastPrediction,
+            Vec3 target,
+            Vec3 start,
+            Vec3 end,
+            boolean testing,
+            float xRot,
+            float yRot,
+            AuthoredMovementFrame authoredMovementFrame,
+            MovementProfile movementProfile) {
+        PredictionResult selected = predictInFlightColumns(
+                player,
+                startingVel,
+                lastPrediction,
+                target,
+                start,
+                end,
+                testing,
+                xRot,
+                yRot,
+                authoredMovementFrame,
+                movementProfile);
+        CompensatedWorld world = player.compensatedWorld;
+        if (testing && !this.judgesProbe
+                || player.isBedrockMovement()
+                || selected.getFlags().isEmpty()
+                || selected.isExempt()
+                || this.isExempt(movementProfile, selected.getSimulationContext())
+                || !player.getSetbackTeleportUtil().resyncsClient()) return selected;
+        boolean pending = world.hasPendingBlockPredictions()
+                && player.getGhostBlockMitigator().meetsPendingPlacement(start, end);
+        boolean preferred = this.preferInFlight;
+        long[] placed = world.placedBlocksMeeting(start, end);
+        for (int view = 0; view < placed.length + 2; view++) {
+            boolean rest = view < placed.length;
+            boolean clientOnly = view == placed.length;
+            if (!rest && (clientOnly ? !world.holdsClientOnly() : !pending)) continue;
+            // The memo holds colliders gathered in the other world.
+            stepCollisionMemo.clear();
+            if (rest) world.setRestView(placed[view], true);
+            else if (clientOnly) world.setClientOnlyView(true);
+            else world.setServerStateView(true);
+            try {
+                PredictionResult other = predictInFlightColumns(
+                        player,
+                        startingVel,
+                        lastPrediction,
+                        target,
+                        start,
+                        end,
+                        testing,
+                        xRot,
+                        yRot,
+                        authoredMovementFrame,
+                        movementProfile);
+                if (other.getFlags().isEmpty()) {
+                    if (rest) {
+                        world.restOn(placed[view]);
+                        other.setClientRestWorld(true);
+                    } else if (clientOnly) other.setClientOnlyWorld(true);
+                    else other.setServerStateWorld(true);
+                    return other;
+                }
+                this.preferInFlight = preferred;
+            } finally {
+                world.setRestView(false);
+                world.setClientOnlyView(false);
+                world.setServerStateView(false);
+                stepCollisionMemo.clear();
+            }
+        }
+        return selected;
+    }
+
+    /**
+     * The prediction in the engine's world and, inside a teleport's window while a column under the box is not proven,
+     * in the world with the columns the server sent as it sent them, whose proofs are in flight: a client that has
+     * handled the packets stands and walks on them before its answer arrives. The second world is tried when the first
+     * prediction flags after reading such a column, and the better candidate is kept; a movement accepted in either
+     * world keeps that world first for the next predictions of the window. A movement the sent world accepts and the
+     * engine's world rejects shows the client holds a sent column it read: the oldest such column under the moving box
+     * (or of all it read, when none is under it) and every column sent before it stay as sent in both worlds for the
+     * rest of the window.
+     */
+    private PredictionResult predictInFlightColumns(
+            CultPlayer player,
+            Set<Vec3> startingVel,
+            PredictionResult lastPrediction,
+            Vec3 target,
+            Vec3 start,
+            Vec3 end,
+            boolean testing,
+            float xRot,
+            float yRot,
+            AuthoredMovementFrame authoredMovementFrame,
+            MovementProfile movementProfile) {
+        if (player.isBedrockMovement() || !this.groundHold.inFlightWorld()) {
+            this.preferInFlight = false;
+            if (!testing) player.compensatedWorld.forgetHandledInFlight();
+            return predictBorderGathers(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile);
+        }
+        CompensatedWorld world = player.compensatedWorld;
+        boolean preferred = this.preferInFlight;
+        boolean chosen = preferred;
+        PredictionResult selected = null;
+        world.watchInFlight();
+        world.setInFlightView(preferred);
+        try {
+            selected = predictBorderGathers(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile);
+            selected.setInFlightWorld(preferred);
+            if (!world.readInFlight() || selected.getFlags().isEmpty() || selected.isExempt()) {
+                if (testing || !preferred || !world.readInFlight() || !acceptedInFlight(selected)) return selected;
+                long held = oldestInFlightReadUnder(player, start, end);
+                var border = player.checkManager.getWorldBorder();
+                boolean gather = border.getUncertainGather();
+                // The memo holds colliders gathered in the other world.
+                stepCollisionMemo.clear();
+                world.setInFlightView(false);
+                try {
+                    PredictionResult engine = predictBorderGathers(
+                            player,
+                            startingVel,
+                            lastPrediction,
+                            target,
+                            start,
+                            end,
+                            false,
+                            xRot,
+                            yRot,
+                            authoredMovementFrame,
+                            movementProfile);
+                    if (!acceptedInFlight(engine)) world.handledInFlightThrough(held);
+                } finally {
+                    border.setUncertainGather(gather);
+                }
+                return selected;
+            }
+            // The memo holds colliders gathered in the other world.
+            stepCollisionMemo.clear();
+            world.setInFlightView(!preferred);
+            world.watchInFlight();
+            PredictionResult other = predictBorderGathers(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile);
+            other.setInFlightWorld(!preferred);
+            if (JavaMovementEngine.INSTANCE.isBetterCandidate(other, selected)) {
+                selected = other;
+                chosen = !preferred;
+            }
+            if (!testing && chosen && !preferred && acceptedInFlight(selected)) {
+                world.handledInFlightThrough(oldestInFlightReadUnder(player, start, end));
+            }
+            return selected;
+        } finally {
+            world.setInFlightView(false);
+            world.stopWatchingInFlight();
+            stepCollisionMemo.clear();
+            if (!testing && selected != null) this.preferInFlight = selected.getFlags().isEmpty() ? chosen : preferred;
         }
     }
 
@@ -2979,6 +3259,24 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.debugUncertaintyOnTick = ThreadLocalRandom.current().nextDouble(100.0D) < chance;
         }
         return this.debugUncertaintyOnTick;
+    }
+
+    private static boolean acceptedInFlight(PredictionResult result) {
+        return result.getFlags().isEmpty() || result.isExempt();
+    }
+
+    /**
+     * {@link CompensatedWorld#oldestInFlightRead} over the columns of the blocks the player's box touches from
+     * {@code start} to {@code end}.
+     */
+    private static long oldestInFlightReadUnder(CultPlayer player, Vec3 start, Vec3 end) {
+        SimpleCollisionBox from = GetBoundingBox.getCollisionBoxForPlayer(player, start.x, start.y, start.z);
+        SimpleCollisionBox to = GetBoundingBox.getCollisionBoxForPlayer(player, end.x, end.y, end.z);
+        return player.compensatedWorld.oldestInFlightRead(
+                (int) Math.floor(Math.min(from.minX, to.minX) - 1.0E-7) >> 4,
+                (int) Math.floor(Math.max(from.maxX, to.maxX) + 1.0E-7) >> 4,
+                (int) Math.floor(Math.min(from.minZ, to.minZ) - 1.0E-7) >> 4,
+                (int) Math.floor(Math.max(from.maxZ, to.maxZ) + 1.0E-7) >> 4);
     }
 
     /**
@@ -3808,7 +4106,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     private boolean shouldCarryLastRequiredStuckSpeed(PredictionResult lastPrediction) {
-        if (this.rideTicksSinceLastPrediction || this.lastPredictionOfReplacedPlayer) {
+        if (this.rideTicksSinceLastPrediction
+                || this.lastPredictionOfReplacedPlayer
+                || this.cameraTickClearedStuckSpeed) {
             return false;
         } else if (lastPrediction != null && lastPrediction.getSimulationContext() != null) {
             PacketEntity lastVehicle = lastPrediction.getSimulationContext().getVehicle();

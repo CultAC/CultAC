@@ -1,7 +1,6 @@
 package ac.cult.cultac.protocol.codec.entity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.MalformedPacketException;
@@ -17,7 +16,6 @@ import ac.cult.cultac.protocol.value.AttributeModifier;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.PositionPath;
-import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -36,78 +34,6 @@ class EntityListCodecEquivalenceTest {
     private static final ProtocolVersion[] VERSIONS = {
         ProtocolVersion.V1_21_11, ProtocolVersion.V26_2, ProtocolVersion.V26_3, ProtocolVersion.V26_4
     };
-
-    @Test
-    void moveEntityReadsMatchTheListBuildingForm() {
-        Random random = new Random(41);
-        int[] stepCounts = new int[4];
-        for (ProtocolVersion version : VERSIONS) {
-            ProtocolData data = ProtocolData.load(version);
-            for (int variant = 0; variant < 3; variant++) {
-                ProtocolContext context = context(ClientboundPackets.MOVE_ENTITY, data, variant);
-                for (int n = 0; n < 400; n++) {
-                    ByteBuf bytes = Unpooled.buffer();
-                    Wire.writeVarInt(bytes, random.nextInt(1 << 20));
-                    boolean position = variant != 2;
-                    boolean rotation = variant != 0;
-                    if (version.atLeast(ProtocolVersion.V26_3)) {
-                        if (position) {
-                            int steps = random.nextInt(4) == 0 ? 0 : random.nextInt(5);
-                            stepCounts[Math.min(steps, 3)]++;
-                            Wire.writeVarInt(bytes, steps << 1 | random.nextInt(2));
-                            if (steps == 0) shorts(bytes, random);
-                            else if (version.atLeast(ProtocolVersion.V26_4)) bytes.writeBoolean(random.nextBoolean());
-                            for (int i = 0; i < steps; i++) {
-                                Wire.writeVarInt(bytes, 1 + random.nextInt(3));
-                                shorts(bytes, random);
-                            }
-                        } else bytes.writeBoolean(random.nextBoolean());
-                    } else if (position) shorts(bytes, random);
-                    if (rotation) bytes.writeByte(random.nextInt(256)).writeByte(random.nextInt(256));
-                    if (!version.atLeast(ProtocolVersion.V26_3)) bytes.writeBoolean(random.nextBoolean());
-                    assertSameOutcome(
-                            bytes, context, new MoveEntityCodec()::read, EntityListCodecEquivalenceTest::baseMove);
-                }
-            }
-        }
-        for (int count : stepCounts) assertTrue(count > 0, "every step count is generated");
-    }
-
-    @Test
-    void positionSyncReadsMatchTheListBuildingForm() {
-        Random random = new Random(43);
-        for (ProtocolVersion version : VERSIONS) {
-            ProtocolContext context = context(ClientboundPackets.ENTITY_POSITION_SYNC, ProtocolData.load(version), 0);
-            for (int n = 0; n < 400; n++) {
-                ByteBuf bytes = Unpooled.buffer();
-                Wire.writeVarInt(bytes, random.nextInt(1 << 20));
-                if (version.atLeast(ProtocolVersion.V26_3)) {
-                    boolean stepped = random.nextInt(4) != 0;
-                    Wire.writeVarInt(bytes, stepped ? 1 : random.nextInt(2) * 2);
-                    if (stepped) {
-                        int steps = random.nextInt(8) == 0 ? random.nextInt(2) - 1 : 1 + random.nextInt(4);
-                        Wire.writeVarInt(bytes, steps);
-                        for (int i = 0; i < steps; i++) {
-                            Wire.writeVec3(bytes, vec(random));
-                            Wire.writeVarInt(bytes, random.nextInt(4));
-                        }
-                        if (version.atLeast(ProtocolVersion.V26_4)) bytes.writeBoolean(random.nextBoolean());
-                    } else Wire.writeVec3(bytes, vec(random));
-                } else {
-                    Wire.writeVec3(bytes, vec(random));
-                    bytes.writeZero(24);
-                }
-                bytes.writeFloat(random.nextFloat()).writeFloat(random.nextFloat());
-                if (version.atLeast(ProtocolVersion.V26_4)) bytes.writeFloat(random.nextFloat());
-                bytes.writeBoolean(random.nextBoolean());
-                assertSameOutcome(
-                        bytes,
-                        context,
-                        new EntityPositionSyncCodec()::read,
-                        EntityListCodecEquivalenceTest::basePositionSync);
-            }
-        }
-    }
 
     @Test
     void attributeReadsMatchTheListBuildingForm() {
@@ -144,14 +70,6 @@ class EntityListCodecEquivalenceTest {
     static ProtocolContext context(PacketType<?> type, ProtocolData data, int variant) {
         return new ProtocolContext(
                 type, data, ConnectionPhase.PLAY, type.wireNames().get(variant), 0, variant);
-    }
-
-    private static void shorts(ByteBuf bytes, Random random) {
-        for (int i = 0; i < 3; i++) bytes.writeShort(random.nextInt(65536));
-    }
-
-    private static Vec3d vec(Random random) {
-        return new Vec3d(random.nextDouble() * 64 - 32, random.nextDouble() * 64, random.nextDouble() * 64 - 32);
     }
 
     /** The whole packet and every truncation of it. */

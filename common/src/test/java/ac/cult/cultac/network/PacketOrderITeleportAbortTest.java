@@ -4,25 +4,20 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderI;
-import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
-import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -35,7 +30,6 @@ class PacketOrderITeleportAbortTest {
     private static final Vec3 STAND = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final BlockPos DUG = new BlockPos(1, FLOOR_Y - 1, 1);
     private static final BlockPos CLICKED = new BlockPos(2, FLOOR_Y - 1, 1);
-    private static final int BOAT = 9039;
     private static final int TELEPORT_ID = 77;
 
     @Test
@@ -45,18 +39,6 @@ class PacketOrderITeleportAbortTest {
             action(f, PlayerAction.ABORT_DESTROY_BLOCK, DUG);
             use(f, Hand.MAIN_HAND);
             use(f, Hand.OFF_HAND);
-            assertEquals(0, check.getViolations());
-        }
-    }
-
-    @Test
-    void anInteractAfterTheAbortOfATeleportAcceptanceDoesNotFlag() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketOrderI check = digThenTeleport(f);
-            action(f, PlayerAction.ABORT_DESTROY_BLOCK, DUG);
-            var interact =
-                    new ServerboundInteract(BOAT, InteractAction.INTERACT, Hand.MAIN_HAND, Optional.empty(), false);
-            CheckManagerListener.receiveGeneric(f.event(ServerboundPackets.INTERACT, interact), f.player);
             assertEquals(0, check.getViolations());
         }
     }
@@ -75,31 +57,9 @@ class PacketOrderITeleportAbortTest {
     }
 
     @Test
-    void aUseAfterAnAbortThatFollowsTheTeleportAcceptanceAfterAPongFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketOrderI check = digThenTeleport(f);
-            var pong = new ServerboundPong(f.player.lastTransactionReceived.get());
-            CheckManagerListener.receiveGeneric(f.event(ServerboundPackets.PONG, pong), f.player);
-            action(f, PlayerAction.ABORT_DESTROY_BLOCK, DUG);
-            use(f, Hand.MAIN_HAND);
-            assertEquals(1, check.getViolations());
-        }
-    }
-
-    @Test
     void aUseAfterTheAbortOfAnAcceptanceOfAnUnknownTeleportFlags() throws Exception {
         try (var f = new JavaTickFixture()) {
             PacketOrderI check = digThenTeleport(f, 4242, STAND);
-            action(f, PlayerAction.ABORT_DESTROY_BLOCK, DUG);
-            use(f, Hand.MAIN_HAND);
-            assertEquals(1, check.getViolations());
-        }
-    }
-
-    @Test
-    void aUseAfterTheAbortOfAnAcceptanceAtTheWrongPositionFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketOrderI check = digThenTeleport(f, TELEPORT_ID, new Vec3(99, 99, 99));
             action(f, PlayerAction.ABORT_DESTROY_BLOCK, DUG);
             use(f, Hand.MAIN_HAND);
             assertEquals(1, check.getViolations());

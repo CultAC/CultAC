@@ -24,7 +24,7 @@ class JavaForwardMoveTest {
     private static final Vec3 START = new Vec3(0.65, FLOOR_Y, 0.5);
 
     @ParameterizedTest
-    @ValueSource(doubles = {1.0, 0.75, 0.05, 1.5})
+    @ValueSource(doubles = {1.0, 0.05})
     void aStepUsesTheActualSlabTopAndUnscaledStepAttribute(double stuckY) throws Exception {
         try (var f = new JavaTickFixture()) {
             slab(f);

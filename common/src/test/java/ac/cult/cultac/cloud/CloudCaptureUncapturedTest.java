@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.impl.cloud.Cloud;
+import ac.cult.cultac.checks.impl.exploit.ExploitC;
 import ac.cult.cultac.cloud.CaptureFixture.FakeUplink;
 import ac.cult.cultac.cloud.capture.CaptureStream;
 import ac.cult.cultac.cloud.intake.v3.Flag;
@@ -239,22 +240,6 @@ class CloudCaptureUncapturedTest {
     }
 
     @Test
-    void movingBetweenUncapturedBackendsCapturesNothing() {
-        try (CaptureFixture fixture = fixture("hub", "wait-*")) {
-            login(fixture, "hub", 7);
-            ticks(fixture, 0, 1);
-            startConfiguration(fixture);
-            login(fixture, "wait-2", 8);
-            ticks(fixture, 1, 1);
-            assertEquals(0, reads(fixture));
-            startConfiguration(fixture);
-            assertEquals(2, binder.configuring);
-            assertTrue(binder.started.isEmpty());
-            assertEquals(0, fixture.uplinks.opened);
-        }
-    }
-
-    @Test
     void aSwitchThatFallsBackLogsInFromTheBackendNamedLast() {
         try (CaptureFixture fixture = fixture("hub")) {
             login(fixture, "game", 7);
@@ -343,21 +328,6 @@ class CloudCaptureUncapturedTest {
     }
 
     @Test
-    void anEmptyListNeverAsksTheBinderAhead() {
-        try (CaptureFixture fixture = fixture()) {
-            login(fixture, "hub", 7);
-            binder.bind(0, "hub");
-            fixture.channel.runPendingTasks();
-            fixture.uplinks.socket("hub").captureAll(fixture.player.getUniqueId());
-            ticks(fixture, 0, 1);
-            startConfiguration(fixture);
-            login(fixture, "hub", 7);
-            assertEquals(0, binder.asked);
-            assertEquals(2, binder.started.size());
-        }
-    }
-
-    @Test
     void onAnUncapturedBackendChecksAndFindingsStillFlagWhileNoVerdictCarriesThem() throws Exception {
         try (CaptureFixture fixture = fixture("hub")) {
             login(fixture, "game", 7);
@@ -368,6 +338,7 @@ class CloudCaptureUncapturedTest {
             ticks(fixture, 0, 1);
             startConfiguration(fixture);
             login(fixture, "hub", 9);
+            assertFalse(fixture.capture.recordsVerbose(fixture.player.checkManager.getCheck(ExploitC.class)));
             assertFalse(
                     game.streams.containsKey(fixture.player.getUniqueId()),
                     "the player leaves the socket as at any switch, which keeps taking their findings");

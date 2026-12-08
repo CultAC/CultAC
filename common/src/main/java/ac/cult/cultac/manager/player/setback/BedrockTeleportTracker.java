@@ -57,6 +57,20 @@ public final class BedrockTeleportTracker {
 
     private BedrockCoordinateFrame activeBedrockCoordinateFrame = BedrockCoordinateFrame.IDENTITY;
 
+    // JavaStartConfigurationTranslator blanks the client's chunks; the position teleport after the next login is
+    // Geyser's first placement of the actor in the level that follows.
+    private boolean levelLeft;
+
+    /** The Java connection started a configuration: Geyser leaves the client in a level without blocks. */
+    public void levelLeft() {
+        levelLeft = true;
+    }
+
+    /** Whether the client still falls through the level a configuration blanked, with no placement sent since. */
+    public boolean awaitsLevel() {
+        return levelLeft;
+    }
+
     public BedrockCoordinateFrame getActiveBedrockCoordinateFrame() {
         return activeBedrockCoordinateFrame;
     }
@@ -383,6 +397,7 @@ public final class BedrockTeleportTracker {
             return;
         }
 
+        if (provenance == BedrockTeleportProvenance.GEYSER) levelLeft = false;
         TeleportData data = new TeleportData(clamped, new RelativeFlag(0), Vec3.ZERO, proofTransaction, 0);
         data.setPositionOnly(true);
         data.setBedrockOperation(operation);

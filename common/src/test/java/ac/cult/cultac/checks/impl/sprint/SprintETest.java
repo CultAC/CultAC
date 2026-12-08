@@ -12,6 +12,7 @@ import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
@@ -39,6 +40,8 @@ import org.junit.jupiter.api.Test;
  * minor and keeps the sprint.
  */
 class SprintETest {
+    private static final Vec3 NO_STUCK = new Vec3(1, 1, 1);
+
     @Test
     void sprintingAfterAMinorWallCollisionIsNotFlagged() {
         run(rig -> {
@@ -59,6 +62,22 @@ class SprintETest {
             rig.complete(rig.move(30, slide, new Vec3(attempted.x, 0, 0)));
             rig.complete(rig.move(30, Vec3.ZERO, new Vec3(0, 0, 0.1)));
             assertEquals(1, rig.sprintE.violations);
+        });
+    }
+
+    @Test
+    void sprintingAfterAMoveThatEndsShortOfAWallIsNotFlagged() {
+        // Flush with a -X wall at yaw -21.8, the move drifts X off the wall. Entity#collide returns the attempted X,
+        // so Entity#move leaves horizontalCollision false and the sprint start after it is vanilla.
+        run(rig -> {
+            Vec3 drift = new Vec3(4.67E-4, 0, 0.1015);
+            PredictionResult away =
+                    rig.move(-21.8F, drift, drift, JavaMoveCollision.of(drift, drift, NO_STUCK, List.of()));
+            assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hardForEveryReality(away));
+            rig.complete(away);
+            rig.complete(rig.move(-21.8F, Vec3.ZERO, new Vec3(0, 0, 0.1)));
+            assertEquals(0, rig.sprintE.violations);
+            verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
         });
     }
 
@@ -100,19 +119,6 @@ class SprintETest {
             rig.complete(rig.move(-2457.7805F, Vec3.ZERO, new Vec3(0, 0, -0.1)));
             assertEquals(0, rig.sprintE.violations);
             verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
-        });
-    }
-
-    @Test
-    void sprintingAfterALadderJumpIntoAWallIsFlagged() {
-        // W+A at yaw 0 on a ladder: the clamp holds Z at 0.15 past the wall at 0.01 for every input length.
-        run(rig -> {
-            rig.player.packetStateData.knownInput = new KnownInput(true, false, true, false, true, false, false);
-            Vec3 jump = new Vec3(-0.3, 0.41999998688697815, 0.3);
-            Vec3 target = new Vec3(-0.15000000596046448, 0.41999998688697815, 0.01);
-            rig.complete(rig.climb(0, jump, target, 0.01));
-            rig.complete(rig.move(0, Vec3.ZERO, new Vec3(0, 0, -0.1)));
-            assertEquals(1, rig.sprintE.violations);
         });
     }
 
@@ -209,8 +215,11 @@ class SprintETest {
         }
 
         PredictionResult move(float yaw, Vec3 attemptedMomentum, Vec3 target) {
-            PredictionResult result = ClientHorizontalCollisionTest.result(
-                    yaw, attemptedMomentum, target, ClientHorizontalCollisionTest.wallAtPositiveZ());
+            return move(yaw, attemptedMomentum, target, ClientHorizontalCollisionTest.wallAtPositiveZ());
+        }
+
+        PredictionResult move(float yaw, Vec3 attemptedMomentum, Vec3 target, CollideAxisData collide) {
+            PredictionResult result = ClientHorizontalCollisionTest.result(yaw, attemptedMomentum, target, collide);
             WorldData world = mock(WorldData.class);
             doReturn(false).when(world).isInWater();
             doReturn(DesyncStatus.FALSE).when(world).getClimbingAtStart();

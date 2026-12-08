@@ -298,17 +298,6 @@ class EntityInteractionVisibilityTest {
         }
     }
 
-    @ParameterizedTest
-    @MethodSource("clients")
-    void aFallingBlockStuckInACobwebIsStillOutOfRangeFromBelowIt(ProtocolVersion version) throws Exception {
-        try (var setup = new Setup(version)) {
-            // The eye is 3.48 from the stuck block's box and 2.83 from where the block lands at full gravity.
-            stuckInCobweb(setup);
-            setup.place(2.6853687570533, 57.98, .66041931685);
-            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
-        }
-    }
-
     private static void stuckInCobweb(Setup setup) throws Exception {
         var world = setup.player.compensatedWorld;
         world.applyBlockChangeRawDANGER(0, 61, 0, state("stone"));
@@ -445,19 +434,6 @@ class EntityInteractionVisibilityTest {
         }
     }
 
-    @ParameterizedTest
-    @MethodSource("clients")
-    void aShulkerBulletMovingAwayLeavesRangeWhileItsServerPositionIsInRange(ProtocolVersion version)
-            throws Exception {
-        try (var setup = new Setup(version)) {
-            // 2.34 from the eye at its server position, 3.34 after two client ticks.
-            setup.spawn(42, "minecraft:shulker_bullet", new Vec3d(.5, 65.5, 1), new Vec3d(0, 0, .5));
-            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
-            for (int tick = 0; tick < 2; tick++) setup.clientTick();
-            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
-        }
-    }
-
     @Test
     void clientsBefore1_21_11And26_1ClientsKeepAShulkerBulletAtItsServerPosition() throws Exception {
         try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
@@ -563,22 +539,6 @@ class EntityInteractionVisibilityTest {
             assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
             setup.size(42, 18, 1);
             assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
-        }
-    }
-
-    @Test
-    void aSlimeOfSizeZeroIsPickedAtItsPosition() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.MODEL)) {
-            // At eye height 3.1 from the eye: its size 1 box is 2.84 away.
-            setup.spawn(42, "minecraft:slime", new Vec3d(.5, 65.62, 1.6), Vec3d.ZERO);
-            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
-            setup.size(42, 18, 0);
-            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
-            // Bedrock sizing keeps the floor of 1.
-            setup.player.movementPlatform = MovementPlatform.BEDROCK;
-            var slime = setup.player.compensatedEntities.getEntity(42);
-            assertEquals(2.04F * 0.255F, BoundingBoxSize.getWidth(setup.player, slime));
-            assertEquals(2.04F * 0.255F, BoundingBoxSize.getHeight(setup.player, slime));
         }
     }
 

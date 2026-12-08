@@ -88,14 +88,14 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
 
     @CultPacketHandler
     public void onUseItem(PacketReceiveEvent<ServerboundUseItem> event, CultPlayer player, ServerboundUseItem packet) {
-        use(packet.hand(), packet.sequence());
+        use(packet.hand(), packet.sequence(), true);
     }
 
     @CultPacketHandler
     public void onUseItemOn(
             PacketReceiveEvent<ServerboundUseItemOn> event, CultPlayer player, ServerboundUseItemOn packet) {
         // BrushItem#useOn starts using from a block interaction.
-        use(packet.hand(), packet.sequence());
+        use(packet.hand(), packet.sequence(), false);
     }
 
     @CultPacketHandler
@@ -241,10 +241,15 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
         return String.format(Locale.ROOT, "balance=%.3f flagAbove=%.3f", balance.balance(), balance.maxDebt());
     }
 
-    private void use(Hand hand, int sequence) {
+    private void use(Hand hand, int sequence, boolean useItem) {
         if (!player.usesModernJavaItemUse()) return;
         view.period(period());
-        view.use(hand == Hand.OFF_HAND, sequence, now.getAsLong(), List.of(serverHandStack(hand)));
+        view.use(
+                hand == Hand.OFF_HAND,
+                sequence,
+                now.getAsLong(),
+                List.of(serverHandStack(hand)),
+                ServerItemUseView.clientCanStart(player.getInventory().getHandItem(hand), useItem));
     }
 
     private ServerItemUseView.Profile resolve(boolean offhand, List<SimItemStack> captured) {

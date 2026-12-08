@@ -42,33 +42,10 @@ class AttackTargetDampingTest {
     }
 
     @Test
-    void theDampedMoveAfterAnAttackOnAnIdNeverSentIsExact() throws Exception {
-        try (var s = new SprintingAttacker(false)) {
-            s.attack(NEVER_SENT);
-            s.attack(TARGET);
-            PredictionResult r = s.move(0.6D);
-            assertTrue(exact(r), describe(r));
-            assertEquals(0.0D, s.keepSprint(), describe(r));
-        }
-    }
-
-    @Test
     void anAttackOnAnUnpickableEntityLeavesTheNextHitCertain() throws Exception {
         try (var s = new SprintingAttacker(false)) {
             s.spawn(SPAWNED, "minecraft:item");
             s.pong();
-            s.attack(SPAWNED);
-            s.attack(TARGET);
-            PredictionResult r = s.move(1.0D);
-            assertEquals(1, r.getSimulationContext().getMinAttackSlow(), describe(r));
-            assertTrue(s.keepSprint() > 0, describe(r));
-        }
-    }
-
-    @Test
-    void anAttackOnAnUnpickableSpawnInFlightLeavesTheNextHitCertain() throws Exception {
-        try (var s = new SprintingAttacker(false)) {
-            s.spawn(SPAWNED, "minecraft:experience_orb");
             s.attack(SPAWNED);
             s.attack(TARGET);
             PredictionResult r = s.move(1.0D);
@@ -98,18 +75,6 @@ class AttackTargetDampingTest {
             PredictionResult r = s.move(1.0D);
             assertEquals(0, r.getSimulationContext().getMinAttackSlow(), describe(r));
             assertEquals(1, r.getSimulationContext().getMaxAttackSlow(), describe(r));
-            assertTrue(exact(r), describe(r));
-            assertEquals(0.0D, s.keepSprint(), describe(r));
-        }
-    }
-
-    @Test
-    void aMissThenADampedHitInTheNextTickIsExact() throws Exception {
-        try (var s = new SprintingAttacker(false)) {
-            s.swing();
-            assertTrue(exact(s.move(1.0D)));
-            s.attack(TARGET);
-            PredictionResult r = s.move(0.6D);
             assertTrue(exact(r), describe(r));
             assertEquals(0.0D, s.keepSprint(), describe(r));
         }

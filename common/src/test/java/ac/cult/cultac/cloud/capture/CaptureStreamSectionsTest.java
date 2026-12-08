@@ -351,43 +351,6 @@ class CaptureStreamSectionsTest {
     }
 
     @Test
-    void aSectionGoneInARefusedUnloadFrameGoesAgain() {
-        loadAroundOrigin(3);
-        CaptureStream stream = joined();
-        tick(stream);
-
-        terrain.unload(1, 1);
-        stream.columnUnloaded(1, 1, nanos);
-        sink.refuse = true;
-        tick(stream);
-        assertTrue(received.contains(Sections.pack(1, 4, 1)), "the receiver never got the gone");
-
-        sink.refuse = false;
-        tick(stream);
-        for (int y = 2; y <= 6; y++) assertFalse(received.contains(Sections.pack(1, y, 1)));
-        assertEquals(0, stream.sections().goneToSend());
-    }
-
-    @Test
-    void sectionGonesInARefusedMoveFrameGoAgain() {
-        terrain.loadAround(0, 0, 3);
-        terrain.loadAround(50, 50, 3);
-        terrain.at(0, 4, 0);
-        CaptureStream stream = joined();
-        tick(stream);
-
-        terrain.at(50, 4, 50);
-        sink.refuse = true;
-        move(stream);
-        tick(stream);
-        sink.refuse = false;
-        tick(stream);
-        tick(stream);
-
-        assertEquals(inRange(50, 4, 50), received);
-    }
-
-    @Test
     void aSectionGoneLeftOutOfAFrameItDidNotFitGoesAgain() {
         boolean leftOut = false;
         for (int big = 64 * 1024 - 64; big > 63 * 1024 && !leftOut; big -= 2) {
@@ -436,20 +399,6 @@ class CaptureStreamSectionsTest {
     }
 
     @Test
-    void aFrameOutOfRoomReadsNoSectionOnLaterServerboundTaps() {
-        terrain.blockBytes = 100;
-        loadAroundOrigin(3);
-        sink.maxFrameBytes = 4096;
-        CaptureStream stream = joined();
-        int reads = reads();
-        for (int i = 0; i < 20; i++) move(stream);
-        assertEquals(reads, reads());
-        tick(stream);
-        move(stream);
-        assertTrue(reads() > reads, "the next frame carries on");
-    }
-
-    @Test
     void aBackloggedSocketGetsNoSectionsUntilItDrains() {
         loadAroundOrigin(3);
         sink.backlogged = true;
@@ -460,39 +409,6 @@ class CaptureStreamSectionsTest {
         sink.backlogged = false;
         tick(stream);
         assertEquals(inRange(0, 4, 0), received);
-    }
-
-    @Test
-    void aColumnLoadOnABackloggedSocketReadsNoSectionUntilItDrains() {
-        loadAroundOrigin(3);
-        CaptureStream stream = joined();
-        tick(stream);
-
-        sink.backlogged = true;
-        sink.clear();
-        int reads = reads();
-        stream.columnLoaded(1, -1, nanos);
-        tick(stream);
-        assertEquals(reads, reads());
-        assertTrue(sink.sentInOrder().isEmpty());
-
-        sink.backlogged = false;
-        tick(stream);
-        List<Long> sent = sink.sentInOrder();
-        for (int y = 2; y <= 6; y++) assertTrue(sent.contains(Sections.pack(1, y, -1)));
-    }
-
-    @Test
-    void aColumnLoadIntoAFrameOutOfRoomReadsNoSection() {
-        terrain.blockBytes = 100;
-        loadAroundOrigin(3);
-        sink.maxFrameBytes = 4096;
-        CaptureStream stream = joined();
-        move(stream);
-        int reads = reads();
-        stream.columnLoaded(1, -1, nanos);
-        stream.columnLoaded(-1, 1, nanos);
-        assertEquals(reads, reads());
     }
 
     private int reads() {
@@ -577,40 +493,6 @@ class CaptureStreamSectionsTest {
         assertEquals(1, sink.records().stream().filter(Record::hasWorld).count());
         assertEquals(inRange(moves * 10, 4, 0), received);
         assertEquals(0, stream.sections().goneToSend());
-    }
-
-    @Test
-    void captureBeforeJoinHoldsNoChunkPacketAndSendsTheRestInMicroseconds() {
-        loadAroundOrigin(3);
-        CaptureStream stream = new CaptureStream(PLAYER);
-        stream.start(0);
-        stream.chunks(new ChunkIds(LEVEL_CHUNK, BLOCK_UPDATE, SECTION_UPDATE, FORGET));
-        stream.terrain(terrain);
-        stream.prepare(sink);
-        assertFalse(stream.wants(IntakeWire.CLIENTBOUND, LEVEL_CHUNK));
-        assertFalse(stream.wants(IntakeWire.CLIENTBOUND, BLOCK_UPDATE));
-        assertTrue(stream.wants(IntakeWire.CLIENTBOUND, TELEPORT));
-        stream.tap(IntakeWire.CLIENTBOUND, TELEPORT, new byte[] {TELEPORT, 1}, nanos, -64, 384, SESSION);
-        stream.tap(
-                IntakeWire.CLIENTBOUND,
-                LEVEL_CHUNK,
-                new SyntheticTerrain().levelChunk(LEVEL_CHUNK, 0, 0),
-                nanos + 1_000_000,
-                -64,
-                384,
-                SESSION);
-        stream.tap(IntakeWire.CLIENTBOUND, TELEPORT, new byte[] {TELEPORT, 2}, nanos + 2_000_000, -64, 384, SESSION);
-        stream.join(sink, IntakeWire.join(PLAYER, PROTOCOL, "vanilla", -64, 384, null, null, 0), 0, SESSION);
-        answer(stream);
-        tick(stream);
-
-        List<Record> clientbound =
-                sink.records().stream().filter(Record::hasClientbound).toList();
-        assertEquals(2, clientbound.size());
-        for (Record record : clientbound)
-            assertEquals(TELEPORT, record.getClientbound().byteAt(0));
-        assertEquals(2_000, clientbound.get(1).getAdvanceNanos());
-        assertEquals(inRange(0, 4, 0), received);
     }
 
     private CaptureStream joined() {

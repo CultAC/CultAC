@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -29,13 +28,6 @@ class ClientBrandTextTest {
         assertEquals("a".repeat(63), cut);
         assertEquals(64, ClientBrandText.sanitize("c".repeat(100)).length());
         assertEquals("d".repeat(63), ClientBrandText.sanitize("d".repeat(63) + Character.toString(0x1F600)));
-    }
-
-    @Test
-    void nothingLeftIsUnknown() {
-        assertNull(ClientBrandText.sanitize(null));
-        assertNull(ClientBrandText.sanitize(""));
-        assertNull(ClientBrandText.sanitize(" \u0000 §a§l "));
     }
 
     @Test

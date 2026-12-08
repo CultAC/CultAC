@@ -136,7 +136,43 @@ public final class CloudCapture implements PlayerObserver {
     private static final List<Class<? extends ReachCheck>> REACH_CHECKS =
             List.of(PlayerReach.class, EntityReach.class, BedrockPlayerReach.class, BedrockEntityReach.class);
     /** The checks whose flags carry their verbose; none of their verbose holds text a player wrote. */
-    static final Set<String> VERBOSE_CHECKS = Set.of("BadPacketsH", "Timer");
+    static final Set<String> VERBOSE_CHECKS = Set.of(
+            "Timer",
+            "ExploitC",
+            "ExploitF",
+            "CrashC",
+            "CrashD",
+            "CrashE",
+            "CrashF",
+            "CrashH",
+            "CrashI",
+            "BadPacketsA",
+            "BadPacketsD",
+            "BadPacketsE",
+            "BadPacketsF",
+            "BadPacketsG",
+            "BadPacketsH",
+            "BadPacketsL",
+            "BadPacketsN",
+            "BadPacketsO",
+            "BadPacketsP",
+            "BadPacketsQ",
+            "BadPacketsR",
+            "BadPacketsT",
+            "BadPacketsV",
+            "BadPacketsVehicle",
+            "BadPacketsW",
+            "BadPacketsWindow",
+            "BadPacketsY",
+            "PacketOrderB",
+            "PacketOrderC",
+            "PacketOrderD",
+            "PacketOrderE",
+            "PacketOrderF",
+            "PacketOrderG",
+            "PacketOrderI",
+            "PacketOrderK",
+            "PacketOrderL");
 
     private static volatile SegmentBinder binder = SegmentBinder.NONE;
     private static volatile Uplinks uplinks = Uplinks.NONE;
@@ -338,7 +374,7 @@ public final class CloudCapture implements PlayerObserver {
         if (channel == null || idle || check instanceof Cloud || check instanceof CloudFlagCheck) return;
         try {
             String name = checkName(check);
-            String text = verbose != null && VERBOSE_CHECKS.contains(name) && streaming() && tickFlags.verboseRoom()
+            String text = verbose != null && VERBOSE_CHECKS.contains(name) && keepsVerbose() && tickFlags.verboseRoom()
                     ? render(verbose)
                     : null;
             tickFlags.add(name, violations, text);
@@ -359,7 +395,7 @@ public final class CloudCapture implements PlayerObserver {
 
     @Override
     public boolean recordsVerbose(Check check) {
-        if (!streaming() || check instanceof Cloud || check instanceof CloudFlagCheck) return false;
+        if (!keepsVerbose() || idle || check instanceof Cloud || check instanceof CloudFlagCheck) return false;
         try {
             return VERBOSE_CHECKS.contains(checkName(check));
         } catch (Throwable failure) {
@@ -506,6 +542,16 @@ public final class CloudCapture implements PlayerObserver {
     /** Whether the tick's attack geometry and target sight go out; read on the player's packet thread. */
     boolean streaming() {
         return channel != null && !unstreamed && capturing;
+    }
+
+    /**
+     * Whether a flag's verbose is kept: while a segment captures, and out of play, where a flag between segments rides
+     * the next verdict.
+     */
+    boolean keepsVerbose() {
+        return channel != null
+                && !unstreamed
+                && (capturing || player.user.getEncoderState() != ConnectionPhase.PLAY);
     }
 
     /** Mirrors the stream's state for the packet thread; on the event loop after the stream changes. */

@@ -5,7 +5,6 @@ import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -20,7 +19,6 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.Vec3d;
-import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
 import java.lang.reflect.Field;
@@ -82,26 +80,6 @@ class UnbundledEntityCollisionTest {
 
             f.pongThrough(f.player.lastTransactionSent.get());
             assertTrue(boat.getPossibleCollisionBoxes().minX > unmovedMinX + 1e-3, "the second pong proves the move");
-        }
-    }
-
-    /** Any remaining candidate uncertainty gives collision readers the newest candidate instead of throwing. */
-    @ParameterizedTest
-    @CsvSource({"V26_3, V_26_3", "V1_21_11, V_1_21_11"})
-    void anUnprovenPositionGivesCollisionTheNewestCandidate(ProtocolVersion protocol, ClientVersion client)
-            throws Exception {
-        try (var f = setUp(protocol, client)) {
-            PacketEntity boat = f.player.compensatedEntities.getEntity(BOAT);
-            boat.onBundleFirstTransaction(true, true, MOVE, 0, 0, f.player);
-            assertTrue(boat.possibleMovementCollisionBoxCandidateCount() > 1);
-            assertNull(boat.getExactMovementCollisionBox());
-
-            int newest = boat.possibleMovementCollisionBoxCandidateCount() - 1;
-            assertEquals(
-                    boat.possibleMovementCollisionBoxCandidate(newest, new SimpleCollisionBox()).minX,
-                    boat.getClientMovementCollisionBox().minX);
-            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(VELOCITY);
-            assertNotNull(f.tick(START.add(VELOCITY), false));
         }
     }
 

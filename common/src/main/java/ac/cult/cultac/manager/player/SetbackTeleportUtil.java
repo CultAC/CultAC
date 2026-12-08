@@ -179,6 +179,11 @@ public class SetbackTeleportUtil extends CultProcessor
         policy.executeForceResync(cause);
     }
 
+    /** Whether {@link #executeForceResync} leaves a setback pending: it sends one unless one already is. */
+    public boolean resyncsClient() {
+        return policy.resyncs();
+    }
+
     public void executeNonSimulatingSetback() {
         policy.executeNonSimulatingSetback();
     }
@@ -232,6 +237,7 @@ public class SetbackTeleportUtil extends CultProcessor
     public void levelLeft() {
         safePositions.clear();
         gate.levelLeft();
+        bedrock.levelLeft();
         corrections.drop();
         player.checkManager.getSimulationProcessor().getLastMovementTime().clear();
     }
