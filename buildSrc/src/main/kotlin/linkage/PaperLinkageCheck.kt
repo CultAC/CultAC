@@ -15,6 +15,7 @@ import org.gradle.api.tasks.TaskAction
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.Handle
+import org.objectweb.asm.Label
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
@@ -24,6 +25,9 @@ import java.util.zip.ZipFile
 /**
  * Fails on every method, field or class reference from the plugin's classes into the server-provided API packages
  * that does not resolve, by name and descriptor through the owner's supertypes, against the baseline server API.
+ *
+ * It also fails on a cast of a value such a reference returns to a library type the baseline holds only relocated
+ * (under a `shaded` package): the reference links, since generics erase the type, and the cast fails when it runs.
  */
 @CacheableTask
 abstract class PaperLinkageCheck : DefaultTask() {
@@ -81,17 +85,43 @@ abstract class PaperLinkageCheck : DefaultTask() {
                     }
                     fun handle(h: Handle) = member(h.owner, h.name, h.desc, h.tag <= Opcodes.H_PUTSTATIC)
                     return object : MethodVisitor(Opcodes.ASM9) {
-                        override fun visitMethodInsn(opcode: Int, owner: String, n: String, d: String, isInterface: Boolean) = member(owner, n, d, false)
-                        override fun visitFieldInsn(opcode: Int, owner: String, n: String, d: String) = member(owner, n, d, true)
-                        override fun visitTypeInsn(opcode: Int, t: String) = type(t)
+                        // The in-scope member whose value the instruction before this one left on the stack.
+                        private var produced: String? = null
+
+                        override fun visitMethodInsn(opcode: Int, owner: String, n: String, d: String, isInterface: Boolean) {
+                            member(owner, n, d, false)
+                            produced = "$owner.$n".takeIf { inScope(owner) && Type.getReturnType(d).sort == Type.OBJECT }
+                        }
+                        override fun visitFieldInsn(opcode: Int, owner: String, n: String, d: String) {
+                            member(owner, n, d, true)
+                            val read = opcode == Opcodes.GETFIELD || opcode == Opcodes.GETSTATIC
+                            produced = "$owner.$n".takeIf { read && inScope(owner) }
+                        }
+                        override fun visitTypeInsn(opcode: Int, t: String) {
+                            type(t)
+                            val from = produced
+                            produced = null
+                            if (opcode != Opcodes.CHECKCAST || from == null) return
+                            pool.relocated(t)?.let { failures += "$site -> cast of $from to $t (the baseline relocates it to $it)" }
+                        }
                         override fun visitLdcInsn(value: Any?) {
+                            produced = null
                             if (value is Type && value.sort == Type.OBJECT) type(value.internalName)
                             if (value is Handle) handle(value)
                         }
                         override fun visitInvokeDynamicInsn(n: String, d: String, bsm: Handle, vararg args: Any?) {
+                            produced = null
                             handle(bsm)
                             args.filterIsInstance<Handle>().forEach(::handle)
                         }
+                        override fun visitInsn(opcode: Int) { produced = null }
+                        override fun visitIntInsn(opcode: Int, operand: Int) { produced = null }
+                        override fun visitVarInsn(opcode: Int, varIndex: Int) { produced = null }
+                        override fun visitJumpInsn(opcode: Int, label: Label) { produced = null }
+                        override fun visitIincInsn(varIndex: Int, increment: Int) { produced = null }
+                        override fun visitTableSwitchInsn(min: Int, max: Int, dflt: Label, vararg labels: Label) { produced = null }
+                        override fun visitLookupSwitchInsn(dflt: Label, keys: IntArray, labels: Array<out Label>) { produced = null }
+                        override fun visitMultiANewArrayInsn(descriptor: String, dimensions: Int) { produced = null }
                     }
                 }
             }, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
@@ -133,6 +163,7 @@ abstract class PaperLinkageCheck : DefaultTask() {
     private class ClassPool {
         private val bytes = HashMap<String, ByteArray>()
         private val infos = HashMap<String, Info?>()
+        private val shaded = HashMap<String, String>()
 
         fun add(name: String, data: ByteArray) {
             bytes.putIfAbsent(name, data)
@@ -143,9 +174,16 @@ abstract class PaperLinkageCheck : DefaultTask() {
             ZipFile(file).use { zip ->
                 zip.entries().asSequence()
                     .filter { it.name.endsWith(".class") && !it.name.startsWith("META-INF/") }
-                    .forEach { e -> zip.getInputStream(e).use { add(e.name.removeSuffix(".class"), it.readBytes()) } }
+                    .forEach { e ->
+                        val name = e.name.removeSuffix(".class")
+                        zip.getInputStream(e).use { add(name, it.readBytes()) }
+                        if ("/shaded/" in name) shaded.putIfAbsent(name.substringAfter("/shaded/"), name)
+                    }
             }
         }
+
+        /** Where the archives hold [name] relocated, when they do not hold it under its own name. */
+        fun relocated(name: String): String? = if (name in bytes) null else shaded[name]
 
         fun info(name: String): Info? = infos.getOrPut(name) {
             val data = bytes[name]
