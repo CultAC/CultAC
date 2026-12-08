@@ -6,9 +6,10 @@ import java.lang.reflect.Method;
 import java.util.Map;
 import org.cloudburstmc.protocol.bedrock.data.definitions.BlockDefinition;
 import org.geysermc.geyser.api.block.custom.CustomBlockState;
+import org.geysermc.geyser.registry.BlockRegistries;
 import org.geysermc.geyser.registry.type.BlockMappings;
 
-/** Geyser moved GameProtocol and shades the custom-block map's return type in platform jars. */
+/** Geyser moved GameProtocol and relocates the fastutil maps it hands out in platform jars. */
 final class GeyserBlockMappingsAccess {
     private static final Method CUSTOM_BLOCK_STATES = method(BlockMappings.class, "getCustomBlockStateDefinitions");
 
@@ -23,6 +24,14 @@ final class GeyserBlockMappingsAccess {
     static Map<CustomBlockState, ? extends BlockDefinition> customBlockStates(BlockMappings mappings) {
         // Both the shaded and unshaded fastutil interfaces implement java.util.Map.
         return (Map<CustomBlockState, ? extends BlockDefinition>) invoke(CUSTOM_BLOCK_STATES, mappings);
+    }
+
+    /** Geyser's block mappings by Bedrock protocol. */
+    @SuppressWarnings("unchecked")
+    static Map<Integer, BlockMappings> versions() {
+        // Read as a plain object first: a cast to the fastutil interface fails on the relocated map of a platform jar.
+        Object versions = BlockRegistries.BLOCKS.get();
+        return (Map<Integer, BlockMappings>) versions;
     }
 
     private static Method method(Class<?> type, String name) {
