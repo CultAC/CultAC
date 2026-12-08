@@ -14,7 +14,6 @@ import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
 import java.util.function.ToIntFunction;
 import org.cloudburstmc.nbt.NbtMap;
-import org.geysermc.geyser.registry.BlockRegistries;
 import org.geysermc.geyser.registry.type.BlockMappings;
 import org.geysermc.geyser.registry.type.GeyserBedrockBlock;
 import org.geysermc.geyser.session.GeyserSession;
@@ -94,7 +93,7 @@ final class GeyserClientBlockStates {
     static BlockMappings newest() {
         BlockMappings newest = null;
         int newestProtocol = Integer.MIN_VALUE;
-        for (var entry : BlockRegistries.BLOCKS.get().entrySet()) {
+        for (var entry : GeyserBlockMappingsAccess.versions().entrySet()) {
             if (entry.getKey() > newestProtocol) {
                 newestProtocol = entry.getKey();
                 newest = entry.getValue();
