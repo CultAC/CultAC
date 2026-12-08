@@ -671,6 +671,10 @@ class ServerUseLimitTest {
 
         /** Three ticks at rest, flags forgotten. */
         void settle() {
+            // LocalPlayer#sendPosition sends StatusOnly when its first tick on the floor sets onGround.
+            receive(f.fixture.encode(
+                    ServerboundPackets.MOVE_PLAYER,
+                    new ServerboundMovePlayer(0, 0, 0, f.player.xRot, f.player.yRot, true, false, false, false)));
             for (int i = 0; i < 3; i++) endTick();
             flags.clear();
             setbacks = 0;
