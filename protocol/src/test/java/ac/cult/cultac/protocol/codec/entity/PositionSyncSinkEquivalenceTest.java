@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Test;
  */
 class PositionSyncSinkEquivalenceTest {
     private static final ProtocolVersion[] VERSIONS = {
-        ProtocolVersion.V1_21_11, ProtocolVersion.V26_2, ProtocolVersion.V26_3
+        ProtocolVersion.V1_21_11, ProtocolVersion.V26_2, ProtocolVersion.V26_3, ProtocolVersion.V26_4
     };
     private static final double[] SPECIAL = {
         0.0, -0.0, Double.NaN, Double.longBitsToDouble(0x7ff8_0000_0000_0001L), Double.POSITIVE_INFINITY, -1e-300
@@ -49,13 +49,22 @@ class PositionSyncSinkEquivalenceTest {
         }
 
         @Override
-        public void positionSync(int entityId, double x, double y, double z, float yaw, float pitch, boolean onGround) {
+        public void positionSync(
+                int entityId,
+                double x,
+                double y,
+                double z,
+                float yaw,
+                float pitch,
+                float headYaw,
+                boolean hasHeadYaw,
+                boolean onGround) {
             syncs++;
             bits = new long[] {
                 Double.doubleToRawLongBits(x), Double.doubleToRawLongBits(y), Double.doubleToRawLongBits(z)
             };
             sunk = new ClientboundEntityPositionSync(
-                    entityId, new PositionPath.Linear(new Vec3d(x, y, z)), yaw, pitch, onGround);
+                    entityId, new PositionPath.Linear(new Vec3d(x, y, z)), yaw, pitch, headYaw, hasHeadYaw, onGround);
         }
     }
 
@@ -149,14 +158,16 @@ class PositionSyncSinkEquivalenceTest {
                     Wire.writeVec3(bytes, vec(random));
                     Wire.writeVarInt(bytes, random.nextInt(4));
                 }
+                if (version.atLeast(ProtocolVersion.V26_4)) bytes.writeBoolean(random.nextBoolean());
             } else Wire.writeVec3(bytes, vec(random));
         } else {
             Wire.writeVec3(bytes, vec(random));
             for (int i = 0; i < 24; i++) bytes.writeByte(random.nextInt(256));
         }
         bytes.writeFloat(random.nextInt(10) == 0 ? Float.NaN : random.nextFloat() * 360 - 180)
-                .writeFloat(random.nextFloat() * 180 - 90)
-                .writeBoolean(random.nextBoolean());
+                .writeFloat(random.nextFloat() * 180 - 90);
+        if (version.atLeast(ProtocolVersion.V26_4)) bytes.writeFloat(random.nextFloat() * 360 - 180);
+        bytes.writeBoolean(random.nextBoolean());
         if (random.nextInt(10) == 0) bytes.writeByte(random.nextInt(256));
         return bytes;
     }

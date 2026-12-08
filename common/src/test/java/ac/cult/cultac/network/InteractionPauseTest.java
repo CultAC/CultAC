@@ -27,7 +27,7 @@ import org.junit.jupiter.api.Test;
 class InteractionPauseTest {
     @Test
     void aPauseDropsInteractionsUntilItResyncsFromTheServerViews() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var inventory = f.player.getInventory();
             var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
@@ -64,7 +64,7 @@ class InteractionPauseTest {
 
     @Test
     void aZeroDurationEndsAnActivePauseImmediately() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             List<Runnable> scheduled = new ArrayList<>();
             var pause = new InteractionPause(f.player, (task, millis) -> scheduled.add(task));

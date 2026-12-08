@@ -201,6 +201,7 @@ class SunkMoveReplicationEquivalenceTest {
                         .steppedMove(
                                 packet.entityId(),
                                 steps.size(),
+                                stepped.startImmediately(),
                                 packet.yaw(),
                                 packet.pitch(),
                                 packet.onGround(),
@@ -256,6 +257,8 @@ class SunkMoveReplicationEquivalenceTest {
                             end.z(),
                             packet.yaw(),
                             packet.pitch(),
+                            packet.headYaw(),
+                            packet.hasHeadYaw(),
                             packet.onGround());
             sunkSyncs++;
             try {

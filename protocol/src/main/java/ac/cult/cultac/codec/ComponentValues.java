@@ -354,15 +354,20 @@ final class ComponentValues {
                             potion.customName()));
         }
         if (value instanceof Consumable1_21_2 consumable) {
-            return NbtOps.serialize(
+            var sound = context instanceof ValueContext source
+                    ? ModelSounds.modelled(consumable.sound(), source)
+                    : consumable.sound();
+            Tag result = NbtOps.serialize(
                     context,
-                    Consumable1_21_2.TYPE26_3,
+                    modelType(name),
                     new Consumable1_21_2(
                             consumable.consumeSeconds(),
                             consumable.animationType(),
-                            consumable.sound(),
+                            sound,
                             consumable.hasConsumeParticles(),
                             ComponentConsumeValues.normalized(consumable.consumeEffects())));
+            ModelSounds.silence(result, "sound", sound);
+            return result;
         }
         if (value instanceof DeathProtection protection) {
             return NbtOps.serialize(
@@ -385,21 +390,48 @@ final class ComponentValues {
             return new StringTag(context.registryAccess()
                     .registryKey("block_transformer", (Integer) value)
                     .toString());
-        if (value instanceof Equippable equipment
-                && context instanceof ValueContext source
-                && !source.version().atLeast(ac.cult.cultac.protocol.ProtocolVersion.V1_21_6)) {
-            return NbtOps.serialize(context, Equippable.TYPE1_21_5, equipment);
+        if (value instanceof Equippable equipment && context instanceof ValueContext source) {
+            // Wire schemas before 1.21.6 have no shearing fields; their record's shearing sound is a placeholder.
+            boolean shears = source.version().atLeast(ac.cult.cultac.protocol.ProtocolVersion.V1_21_6);
+            var equip = ModelSounds.modelled(equipment.soundEvent(), source);
+            var shearing = shears ? ModelSounds.modelled(equipment.shearingSound(), source) : null;
+            Tag result = NbtOps.serialize(
+                    context,
+                    shears || ModelSounds.optional() ? modelType(name) : Equippable.TYPE1_21_5,
+                    new Equippable(
+                            equipment.equipmentSlot(),
+                            equip,
+                            equipment.model(),
+                            equipment.cameraOverlay(),
+                            equipment.allowedEntities(),
+                            equipment.dispensable(),
+                            equipment.swappable(),
+                            equipment.damageOnHurt(),
+                            equipment.equipOnInteract(),
+                            equipment.canBeSheared(),
+                            shearing));
+            ModelSounds.silence(result, "equip_sound", equip);
+            if (shears) ModelSounds.silence(result, "shearing_sound", shearing);
+            return result;
         }
         // Opaque values must not be cast to a newer version's record type. Their
         // source reader/writer owns that schema, including components since removed.
         if (!WireValueDecoder.PROJECTED_COMPONENTS.contains(name))
             return TextValues.component(
                     name, NbtOps.serialize(context, (Type) data.key().type(), value));
-        int id = ac.cult.cultac.protocol.data.ModelRegistryData.load(ac.cult.cultac.protocol.ProtocolVersion.V26_3)
+        return NbtOps.serialize(context, modelType(name), value);
+    }
+
+    /** The model's type of component {@code name}, whose persistent form a projected value takes. */
+    @SuppressWarnings("rawtypes")
+    private static Type modelType(String name) {
+        int id = ac.cult.cultac.protocol.data.ModelRegistryData.load(ac.cult.cultac.protocol.ProtocolVersion.MODEL)
                 .registry("minecraft:data_component_type")
                 .id(Key.namespaced(name));
-        var key = VersionedTypes.V26_3.structuredData().key(id);
+        var key = PrivateCodecService.types(ac.cult.cultac.protocol.ProtocolVersion.MODEL)
+                .structuredData()
+                .key(id);
         if (key == null) throw new IllegalArgumentException("Missing model component " + name);
-        return NbtOps.serialize(context, (Type) key.type(), value);
+        return key.type();
     }
 }

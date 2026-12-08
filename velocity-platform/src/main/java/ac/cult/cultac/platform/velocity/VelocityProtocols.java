@@ -25,7 +25,7 @@ final class VelocityProtocols {
         int protocol = viaDecoder != null && viaEncoder != null
                 ? originalVersion(viaDecoder, viaEncoder, channel)
                 : player.getProtocolVersion().getProtocol();
-        if (protocol > NEWEST.protocol()) {
+        if (ProtocolVersion.canonical(protocol) > NEWEST.protocol()) {
             VelocityTransport.refuse(
                     player,
                     VelocityTransport.REFUSED,
@@ -49,7 +49,9 @@ final class VelocityProtocols {
         if (decoded != encoded) {
             throw new IllegalStateException("Velocity client codec formats disagree: " + decoded + " / " + encoded);
         }
-        if (player.getProtocolVersion() == null || player.getProtocolVersion().getProtocol() != decoded.protocol()) {
+        // A Velocity that knows 26.4 by its second number gives that number for the player and for its codecs.
+        if (player.getProtocolVersion() == null
+                || ProtocolVersion.canonical(player.getProtocolVersion().getProtocol()) != decoded.protocol()) {
             throw new IllegalStateException("Velocity player protocol differs from its physical codecs");
         }
         ChannelHandler viaDecoder = pipeline.get("via-decoder");

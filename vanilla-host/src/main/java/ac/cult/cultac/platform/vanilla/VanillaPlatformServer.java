@@ -1,5 +1,6 @@
 package ac.cult.cultac.platform.vanilla;
 
+import ac.cult.cultac.companion.bridge.VanillaCommandTree;
 import ac.cult.cultac.platform.api.CommandOutcome;
 import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.platform.api.ServerFacts;
@@ -47,7 +48,7 @@ public class VanillaPlatformServer implements PlatformServer {
                 var commands = VanillaServer.get().getCommands();
                 String trimmed = command.startsWith("/") ? command.substring(1) : command;
                 String root = trimmed.split(" ", 2)[0].toLowerCase(Locale.ROOT);
-                boolean known = commands.getDispatcher().getRoot().getChild(root) != null;
+                boolean known = VanillaCommandTree.has(commands, root);
                 commands.performPrefixedCommand(source, command);
                 result.complete(CommandOutcome.of(known));
             } catch (RuntimeException failure) {

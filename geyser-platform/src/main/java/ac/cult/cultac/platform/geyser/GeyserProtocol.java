@@ -1,6 +1,8 @@
 package ac.cult.cultac.platform.geyser;
 
-/** The Java protocol this Geyser speaks, from either location of its protocol table. */
+import ac.cult.cultac.protocol.ProtocolVersion;
+
+/** The Java protocol this Geyser speaks, from either location of its protocol table, as CultAC numbers it. */
 final class GeyserProtocol {
     private static final int JAVA = read();
 
@@ -15,8 +17,8 @@ final class GeyserProtocol {
             "org.geysermc.geyser.network.bedrock.GameProtocol", "org.geysermc.geyser.network.GameProtocol"
         }) {
             try {
-                return (Integer)
-                        Class.forName(type).getMethod("getJavaProtocolVersion").invoke(null);
+                return ProtocolVersion.canonical(
+                        (Integer) Class.forName(type).getMethod("getJavaProtocolVersion").invoke(null));
             } catch (ReflectiveOperationException | LinkageError absent) {
                 // The other Geyser generation's location.
             }

@@ -2,6 +2,7 @@ package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.data.FluidTags;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -115,7 +116,11 @@ public final class FlightToggle {
         if (data.swimmingPossible)
             return prediction.getSimulationContext().getWorldData().mayBeInWater();
         Vec3 start = prediction.getSimulationContext().getStart();
-        return ClientFluidQueries.eyeContactInWater(player, data.eyeFluidContactBeforeTick)
+        // From 26.4 the start reads isEyeInFluid: the eye of the baseTick it runs in.
+        boolean eye = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
+                ? prediction.getSimulationContext().getWorldData().isEyeInWater()
+                : ClientFluidQueries.eyeContactInWater(player, data.eyeFluidContactBeforeTick);
+        return eye
                 && ClientFluidQueries.is(
                         player,
                         ClientFluidQueries.fluidAt(

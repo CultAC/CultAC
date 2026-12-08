@@ -36,9 +36,9 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundExplode;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveMinecart;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerRotation;
@@ -412,7 +412,7 @@ class ReachInteractionRangeTest {
 
     @Test
     void anExplosionAddsToTheMotionBeforeItAndAMotionReplacesTheExplosionBeforeIt() throws Exception {
-        // ClientPacketListener#handleExplosion pushes .5 onto the motion's .5: from 5 to 4 plus 1 leaves no segment.
+        // ClientPacketListener#handleAddEntityMotion adds .5 to the motion's .5: from 5 to 4 plus 1 leaves no segment.
         try (var setup = new Setup()) {
             setup.hold("{\"min_reach\":5,\"max_reach\":4,\"hitbox_margin\":1}");
             setup.drift(0);
@@ -720,7 +720,7 @@ class ReachInteractionRangeTest {
     }
 
     private static final List<ProtocolVersion> CODEC_BASE_VERSIONS =
-            List.of(ProtocolVersion.V26_3, ProtocolVersion.V1_21_4);
+            List.of(ProtocolVersion.MODEL, ProtocolVersion.V26_3, ProtocolVersion.V1_21_4);
 
     // ClientPacketListener#handleTeleportEntity places the entity and keeps the base relative moves decode from.
     @Test
@@ -776,7 +776,7 @@ class ReachInteractionRangeTest {
         assertEquals(
                 List.of(),
                 trackedAfterAMove(
-                        () -> new Setup(ProtocolVersion.V26_3, ProtocolVersion.V26_2),
+                        () -> new Setup(ProtocolVersion.MODEL, ProtocolVersion.V26_2),
                         "minecraft:zombie",
                         (setup, id) -> setup.teleport(id, new Vec3(.5, 64, 10)),
                         steps,
@@ -789,7 +789,7 @@ class ReachInteractionRangeTest {
         assertEquals(
                 List.of(),
                 trackedAfterAMove(
-                        () -> new Setup(ProtocolVersion.V26_3),
+                        () -> new Setup(ProtocolVersion.MODEL),
                         "minecraft:item_frame",
                         (setup, id) -> setup.teleport(id, new Vec3(.5, 64, 10)),
                         new EntityDelta.Linear((short) 0, (short) 0, (short) 1024),
@@ -802,7 +802,7 @@ class ReachInteractionRangeTest {
         assertEquals(
                 List.of(),
                 trackedAfterAMove(
-                        () -> new Setup(ProtocolVersion.V26_3),
+                        () -> new Setup(ProtocolVersion.MODEL),
                         "minecraft:minecart",
                         (setup, id) -> setup.moveMinecart(id, new Vec3(.5, 64, 10)),
                         new EntityDelta.Linear((short) 0, (short) 0, (short) 1024),
@@ -959,10 +959,10 @@ class ReachInteractionRangeTest {
         int nextEntity = 100;
 
         Setup() throws Exception {
-            this(ProtocolVersion.V26_3, false);
+            this(ProtocolVersion.MODEL, false);
         }
 
-        // A client that joined with this version, not one Via translates from 26.3.
+        // A client that joined with this version on a host of it, not one Via translates from the model.
         Setup(ProtocolVersion version) throws Exception {
             this(version, true);
         }
@@ -976,7 +976,10 @@ class ReachInteractionRangeTest {
         private Setup(ProtocolVersion version, boolean originalClient) throws Exception {
             // Simulation's flag verbose needs the tags DataStoreLifecycle registers at startup.
             VerboseCodecs.ensureRegistered();
-            fixture = new RecordReceiveFixture(version, false);
+            // A host of another version is an older host under the model, as Paper and Velocity configure it.
+            fixture = version == ProtocolVersion.MODEL
+                    ? new RecordReceiveFixture(version, false)
+                    : RecordReceiveFixture.olderHost(version, false);
             if (originalClient)
                 Mockito.when(fixture.connection.platform().getClientProtocol()).thenReturn(version);
             services.useNetwork(fixture.manager);
@@ -1149,13 +1152,14 @@ class ReachInteractionRangeTest {
             assertNotNull(knockback.firstBread);
         }
 
-        // An explosion pushing the player this far along +z, its proof answered before the next pick.
+        // An explosion pushing the player this far along +z, its proof answered before the next pick: the
+        // add_entity_motion ServerExplosion#hurtEntities sends on the model wire.
         void explosion(double push) {
             bind();
-            var packet = new ClientboundExplode(new Vec3d(player.x, player.y, player.z), new Vec3d(0, 0, push));
+            var packet = new ClientboundAddEntityMotion(player.entityID, new Vec3d(0, 0, push));
             var event = new PacketSendEvent<>(
-                    fixture.user, ConnectionPhase.PLAY, ClientboundPackets.EXPLODE, packet, false);
-            player.checkManager.getExplosionHandler().onExplode(event, player, packet);
+                    fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ADD_ENTITY_MOTION, packet, false);
+            player.checkManager.getExplosionHandler().onAddEntityMotion(event, player, packet);
             event.getTasksAfterSend().forEach(Runnable::run);
             pongThrough(player.lastTransactionSent.get());
             assertNotNull(player.checkManager.getExplosionHandler().secondBread);
@@ -1169,16 +1173,16 @@ class ReachInteractionRangeTest {
             var motionPacket = new ClientboundEntityMotion(player.entityID, new Vec3d(0, 0, speed));
             var motion = new PacketSendEvent<>(
                     fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_MOTION, motionPacket, false);
-            var explodePacket = new ClientboundExplode(new Vec3d(player.x, player.y, player.z), new Vec3d(0, 0, push));
+            var explodePacket = new ClientboundAddEntityMotion(player.entityID, new Vec3d(0, 0, push));
             var explode = new PacketSendEvent<>(
-                    fixture.user, ConnectionPhase.PLAY, ClientboundPackets.EXPLODE, explodePacket, false);
+                    fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ADD_ENTITY_MOTION, explodePacket, false);
             motion.sharedPing(ping);
             explode.sharedPing(ping);
             var knockback = player.checkManager.getKnockbackHandler();
             var explosion = player.checkManager.getExplosionHandler();
-            if (!motionFirst) explosion.onExplode(explode, player, explodePacket);
+            if (!motionFirst) explosion.onAddEntityMotion(explode, player, explodePacket);
             knockback.handleEntityVelocity(motion, motionPacket);
-            if (motionFirst) explosion.onExplode(explode, player, explodePacket);
+            if (motionFirst) explosion.onAddEntityMotion(explode, player, explodePacket);
             motion.getTasksAfterSend().forEach(Runnable::run);
             explode.getTasksAfterSend().forEach(Runnable::run);
             assertEquals(ping, knockback.getLastSent().getTransaction());

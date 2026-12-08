@@ -14,7 +14,7 @@ class SupportPlacementTest {
     private static final DataTables DATA;
     private static final BlockPos POS = new BlockPos(0, 64, 0);
     static {
-        try { DATA = DataTables.load("26.3"); }
+        try { DATA = DataTables.load(DataTables.VERSION); }
         catch (Exception e) { throw new ExceptionInInitializerError(e); }
     }
     private static int state(String key) { return DATA.registry().block("minecraft:" + key).defaultState(); }
@@ -28,12 +28,24 @@ class SupportPlacementTest {
         assertTrue(level.behavior(state("rail")).canSurvive(level, state("rail"), POS));
     }
 
-    @Test void mushroomsUseSolidRenderRatherThanLegacySolidity() {
-        var level = level(Map.of(POS.relative(Direction.DOWN), state("glass")));
+    @Test void mushroomsUseSolidRenderRatherThanLegacySolidityBefore26_4() {
+        var level = level(Map.of(POS.relative(Direction.DOWN), state("glass")), BlockSimClientVersion.V26_3);
         assertTrue(DATA.registry().facts(state("glass")).has(ac.cult.blocksim.data.StateFacts.SOLID));
         assertFalse(level.behavior(state("brown_mushroom")).canSurvive(level, state("brown_mushroom"), POS));
-        level = level(Map.of(POS.relative(Direction.DOWN), state("stone")));
+        level = level(Map.of(POS.relative(Direction.DOWN), state("stone")), BlockSimClientVersion.V26_3);
         assertTrue(level.behavior(state("brown_mushroom")).canSurvive(level, state("brown_mushroom"), POS));
+    }
+
+    @Test void mushroomsNeedOnlyACentreSupportFrom26_4() {
+        // MushroomBlock#canSurvive is Block.canSupportCenter(below, UP) alone from 26.4.
+        for (String below : new String[]{"glass", "stone", "oak_fence"}) {
+            var level = level(Map.of(POS.relative(Direction.DOWN), state(below)), BlockSimClientVersion.V26_4);
+            assertTrue(level.behavior(state("red_mushroom")).canSurvive(level, state("red_mushroom"), POS), below);
+        }
+        for (String below : new String[]{"air", "oak_leaves", "torch", "ladder"}) {
+            var level = level(Map.of(POS.relative(Direction.DOWN), state(below)), BlockSimClientVersion.V26_4);
+            assertFalse(level.behavior(state("red_mushroom")).canSurvive(level, state("red_mushroom"), POS), below);
+        }
     }
 
     @Test void railSupportLossSchedulesNoClientRemoval() {
@@ -83,7 +95,8 @@ class SupportPlacementTest {
         assertEquals(SimInteraction.PASS, level.behavior(state("iron_trapdoor")).useWithoutItem(state("iron_trapdoor"), use));
     }
 
-    private static SimLevel level(Map<BlockPos, Integer> states) {
+    private static SimLevel level(Map<BlockPos, Integer> states) { return level(states, BlockSimClientVersion.MODEL); }
+    private static SimLevel level(Map<BlockPos, Integer> states, BlockSimClientVersion version) {
         SimWorldView view = new StubWorldView() {
             public int stateAt(BlockPos pos) { return states.getOrDefault(pos, state("air")); }
             public boolean isLoaded(BlockPos pos) { return true; }
@@ -95,6 +108,6 @@ class SupportPlacementTest {
             public boolean waterEvaporatesAt(ac.cult.blocksim.engine.BlockPos pos) { return false; }
         public ac.cult.blocksim.engine.BlockEntityData blockEntityAt(ac.cult.blocksim.engine.BlockPos pos) { return null; }
         };
-        return new SimLevel(view, DATA.registry(), new BehaviorRegistry(DATA));
+        return new SimLevel(view, DATA.registry(), new BehaviorRegistry(DATA), version);
     }
 }

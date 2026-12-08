@@ -14,6 +14,7 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -25,6 +26,7 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -118,6 +120,44 @@ class JavaShulkerEntityCollisionTest {
         var f = new JavaTickFixture();
         setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_1_21_4);
         return f;
+    }
+
+    /**
+     * A plugin's DATA_PEEK_ID of 127 opens the peek to 1.27, and 100 then closes it. Through 26.3
+     * Shulker#updatePeekAmount caps a closing peek at 1, so it is fully open again after one tick; from 26.4
+     * Mth#approach closes it by 0.05 a tick, over six.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_3", "V_26_4"})
+    void aPeekPastFullyOpenClosesByItsVersionsStep(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+            shulker(f);
+            peek(f, 100);
+            ticks(f, 20);
+            double open = top(f);
+            assertEquals(FLOOR_Y + 2, open, 1.0E-6);
+
+            peek(f, 127);
+            ticks(f, 6);
+            double past = top(f);
+            assertTrue(past < open - 0.1, "past " + past);
+
+            peek(f, 100);
+            ticks(f, 1);
+            if (version == ClientVersion.V_26_4) {
+                assertTrue(top(f) > past + 0.01 && top(f) < open - 0.05, "one tick " + top(f));
+                ticks(f, 4);
+                assertTrue(top(f) < open, "five ticks " + top(f));
+                ticks(f, 1);
+            }
+            assertEquals(open, top(f));
+        }
+    }
+
+    private static double top(JavaTickFixture f) {
+        return f.player.compensatedEntities.getEntity(SHULKER).getPossibleMovementCollisionBoxes().maxY;
     }
 
     /** A shulker attached to the floor below it, on the block centre (0.5, 0.5). */

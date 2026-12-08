@@ -48,7 +48,7 @@ class PistonNeighbourShapeUpdateTest {
     @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
     void pullingAFenceAwayDisconnectsTheFencesBesideItAsTheClientHandlesTheEvent(String release, ClientVersion version)
             throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             var world = f.player.compensatedWorld;
             world.updateBlock(new BlockPos(-2, FLOOR_Y, 0), BlockIds.STONE.defaultState());
             world.updateBlock(new BlockPos(2, FLOOR_Y, 0), BlockIds.STONE.defaultState());
@@ -93,7 +93,7 @@ class PistonNeighbourShapeUpdateTest {
     @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
     void aPlayerWalksThroughTheArmThePulledBlockLeftInTheEventsTick(String release, ClientVersion version)
             throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             var world = f.player.compensatedWorld;
             int gate = REGISTRY.with(
                     REGISTRY.with(REGISTRY.block("minecraft:oak_fence_gate").defaultState(), "facing", "south"),

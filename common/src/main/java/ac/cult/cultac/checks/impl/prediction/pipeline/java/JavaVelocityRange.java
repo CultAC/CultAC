@@ -520,21 +520,32 @@ public final class JavaVelocityRange {
      * itself when its range lies on one side.
      */
     public static List<PredVector> splitAtSlowSquare(PredVector vector) {
+        return splitAtSlowSquare(vector, 0.0D, 0.0D);
+    }
+
+    /**
+     * {@link #splitAtSlowSquare(PredVector)} for the square where the velocity pushed by {@code pushX} and
+     * {@code pushZ} is under 0.003 on both axes, which holds every velocity 26.4's
+     * EntityFluidInteraction#applyCurrentsTo raises a weak impulse for.
+     */
+    public static List<PredVector> splitAtSlowSquare(PredVector vector, double pushX, double pushZ) {
         SimpleCollisionBox range = vector.getVelocityRange();
         if (range == null) return List.of(vector);
         double x0 = vector.x + range.minX, x1 = vector.x + range.maxX;
         double z0 = vector.z + range.minZ, z1 = vector.z + range.maxZ;
-        double inLow = Math.nextUp(-SLOW), inHigh = Math.nextDown(SLOW);
-        boolean meets = x0 <= inHigh && x1 >= inLow && z0 <= inHigh && z1 >= inLow;
-        boolean inside = x0 >= inLow && x1 <= inHigh && z0 >= inLow && z1 <= inHigh;
+        double lowX = -SLOW - pushX, highX = SLOW - pushX, lowZ = -SLOW - pushZ, highZ = SLOW - pushZ;
+        double inLowX = Math.nextUp(lowX), inHighX = Math.nextDown(highX);
+        double inLowZ = Math.nextUp(lowZ), inHighZ = Math.nextDown(highZ);
+        boolean meets = x0 <= inHighX && x1 >= inLowX && z0 <= inHighZ && z1 >= inLowZ;
+        boolean inside = x0 >= inLowX && x1 <= inHighX && z0 >= inLowZ && z1 <= inHighZ;
         if (!meets || inside) return List.of(vector);
         var parts = new ArrayList<PredVector>(5);
-        double midLow = Math.max(x0, inLow), midHigh = Math.min(x1, inHigh);
-        part(parts, vector, range, x0, Math.min(x1, -SLOW), z0, z1);
-        part(parts, vector, range, Math.max(x0, SLOW), x1, z0, z1);
-        part(parts, vector, range, midLow, midHigh, z0, Math.min(z1, -SLOW));
-        part(parts, vector, range, midLow, midHigh, Math.max(z0, SLOW), z1);
-        part(parts, vector, range, midLow, midHigh, Math.max(z0, inLow), Math.min(z1, inHigh));
+        double midLow = Math.max(x0, inLowX), midHigh = Math.min(x1, inHighX);
+        part(parts, vector, range, x0, Math.min(x1, lowX), z0, z1);
+        part(parts, vector, range, Math.max(x0, highX), x1, z0, z1);
+        part(parts, vector, range, midLow, midHigh, z0, Math.min(z1, lowZ));
+        part(parts, vector, range, midLow, midHigh, Math.max(z0, highZ), z1);
+        part(parts, vector, range, midLow, midHigh, Math.max(z0, inLowZ), Math.min(z1, inHighZ));
         return parts;
     }
 

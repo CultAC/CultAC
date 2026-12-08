@@ -1,6 +1,5 @@
 package ac.cult.cultac.utils.latency;
 
-import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.SimLevel;
 import ac.cult.cultac.events.packets.PacketWorldBorder;
 import ac.cult.cultac.player.CultPlayer;
@@ -55,11 +54,7 @@ final class ClientPistonLevel {
         var binding = ClientBlockActions.binding(player);
         var view = new BlockSimulatorWorldView(
                 world, player.checkManager.getListener(PacketWorldBorder.class), binding.states());
-        SimLevel level = binding.simulator()
-                .level(
-                        view,
-                        binding.tags(),
-                        BlockSimClientVersion.of(binding.client().protocol()));
+        SimLevel level = binding.simulator().level(view, binding.tags(), ClientBlockActions.rules(player));
         return new ClientPistonLevel(world, level, binding.states(), commits);
     }
 

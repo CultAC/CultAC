@@ -7,6 +7,7 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.math.Vec3;
 
 /** A fluid current computed into owned scratch, allocating nothing once its player's view exists. */
 public final class FluidCurrent {
@@ -15,6 +16,8 @@ public final class FluidCurrent {
     public double z;
     /** Contact exists even when its accumulated flow is zero or below the current cutoff. */
     public boolean touching;
+
+    private static final double MINIMUM_PUSH = 0.0045000000000000005D;
 
     private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
     private final double[] flow = new double[3];
@@ -36,7 +39,43 @@ public final class FluidCurrent {
             double scale) {
         return compute(player, entityBox, playerEntity, velocityX, velocityZ, fluidTag, scale,
                 entityBox.minX + .001D, entityBox.minY + .001D, entityBox.minZ + .001D,
-                entityBox.maxX - .001D, entityBox.maxY - .001D, entityBox.maxZ - .001D);
+                entityBox.maxX - .001D, entityBox.maxY - .001D, entityBox.maxZ - .001D, true);
+    }
+
+    /**
+     * EntityFluidInteraction.CurrentAccumulator#getImpulse for {@code fluidTag} on {@code entityBox} into x, y, z, or
+     * false with none: {@link #compute} without the minimum push, which 26.4 applies once to the fluids' sum.
+     */
+    public boolean computeImpulse(
+            CultPlayer player, SimpleCollisionBox entityBox, boolean playerEntity, FluidTags fluidTag, double scale) {
+        return compute(player, entityBox, playerEntity, 0, 0, fluidTag, scale,
+                entityBox.minX + .001D, entityBox.minY + .001D, entityBox.minZ + .001D,
+                entityBox.maxX - .001D, entityBox.maxY - .001D, entityBox.maxZ - .001D, false);
+    }
+
+    /** {@link #computeImpulse} on the interaction box {@link #computePassenger} takes. */
+    public boolean computePassengerImpulse(
+            CultPlayer player, SimpleCollisionBox body, SimpleCollisionBox interaction, FluidTags tag, double scale) {
+        return compute(player, body, true, 0, 0, tag, scale,
+                interaction.minX, interaction.minY, interaction.minZ,
+                interaction.maxX, interaction.maxY, interaction.maxZ, false);
+    }
+
+    /**
+     * EntityFluidInteraction#applyCurrentsTo from 26.4 on the summed {@code impulse} of every touched fluid: while the
+     * pushed horizontal velocity stays under 0.003, an impulse between 1.0E-5F and the minimum push grows to it.
+     */
+    public static Vec3 pushedImpulse(double velocityX, double velocityZ, Vec3 impulse) {
+        double x = velocityX + impulse.x, z = velocityZ + impulse.z;
+        return x * x + z * z < 9.0E-6 ? raisedImpulse(impulse) : impulse;
+    }
+
+    /** {@code impulse} at the minimum push when its length lies between 1.0E-5F and that push, else itself. */
+    public static Vec3 raisedImpulse(Vec3 impulse) {
+        double length = Math.sqrt(impulse.x * impulse.x + impulse.y * impulse.y + impulse.z * impulse.z);
+        if (!(length > 1.0E-5F && length < MINIMUM_PUSH)) return impulse;
+        return new Vec3(
+                impulse.x / length * MINIMUM_PUSH, impulse.y / length * MINIMUM_PUSH, impulse.z / length * MINIMUM_PUSH);
     }
 
     /** Entity#getFluidInteractionBox after the ridden boat clips the already-deflated passenger box. */
@@ -45,13 +84,14 @@ public final class FluidCurrent {
             double velocityX, double velocityZ, FluidTags tag, double scale) {
         return compute(player, body, true, velocityX, velocityZ, tag, scale,
                 interaction.minX, interaction.minY, interaction.minZ,
-                interaction.maxX, interaction.maxY, interaction.maxZ);
+                interaction.maxX, interaction.maxY, interaction.maxZ, true);
     }
 
     private boolean compute(
             CultPlayer player, SimpleCollisionBox entityBox, boolean playerEntity,
             double velocityX, double velocityZ, FluidTags fluidTag, double scale,
-            double minBoxX, double fluidMinY, double minBoxZ, double maxBoxX, double maxBoxY, double maxBoxZ) {
+            double minBoxX, double fluidMinY, double minBoxZ, double maxBoxX, double maxBoxY, double maxBoxZ,
+            boolean minimumPush) {
         this.touching = false;
         if (!ClientFluidQueries.hasLoadedFluidNeighborhood(player, entityBox)) return false;
         int minX = (int) Math.floor(minBoxX);
@@ -150,7 +190,10 @@ public final class FluidCurrent {
         currentY *= scale;
         currentZ *= scale;
         double length = Math.sqrt(currentX * currentX + currentY * currentY + currentZ * currentZ);
-        if (Math.abs(velocityX) < 0.003 && Math.abs(velocityZ) < 0.003 && length < 0.0045000000000000005) {
+        if (minimumPush
+                && Math.abs(velocityX) < 0.003
+                && Math.abs(velocityZ) < 0.003
+                && length < 0.0045000000000000005) {
             if (length < 1.0E-5F) {
                 currentX = 0.0D;
                 currentY = 0.0D;

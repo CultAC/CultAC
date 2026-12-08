@@ -12,7 +12,7 @@ public final class LightningRodBehavior extends BlockBehavior {
     public int placementState(BlockDefinition block, PlacementContext context) {
         var registry = context.level().registry();
         int state = registry.with(block.defaultState(), "facing", context.clickedFace().name().toLowerCase(Locale.ROOT));
-        return registry.with(state, "waterlogged", Boolean.toString(context.level().fluidAt(context.clickedPos()).is("minecraft:water")));
+        return registry.with(state, "waterlogged", Boolean.toString(context.level().fluidAt(context.clickedPos()).isSourceOfType("minecraft:water")));
     }
 
     @Override

@@ -87,8 +87,8 @@ class WorldBorderGatherTest {
                 new Lerp(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9, 10.0, 20.0, 1L, 10.0),
                 new Lerp(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9, 2000.0, 10.0, 1L, 5.0),
                 new Lerp(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9, 20.0, 10.0, 600_000L, 10.0),
-                new Lerp(ProtocolVersion.V26_3, ClientVersion.V_26_3, 20.0, 10.0, 0L, 5.0),
-                new Lerp(ProtocolVersion.V26_3, ClientVersion.V_26_3, 20.0, 10.0, 2L, 5.0));
+                new Lerp(ProtocolVersion.MODEL, ClientVersion.V_26_3, 20.0, 10.0, 0L, 5.0),
+                new Lerp(ProtocolVersion.MODEL, ClientVersion.V_26_3, 20.0, 10.0, 2L, 5.0));
         List<Executable> rows = new ArrayList<>();
         for (Lerp lerp : lerps) {
             for (boolean through : new boolean[] {false, true}) {

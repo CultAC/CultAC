@@ -20,10 +20,13 @@ public record DataTables(String version, String vanillaSha256, String reportSha2
                          Set<String> enabledFeatures,
                          BlockRegistry registry, List<ItemDefinition> items,
                          Map<String, Set<String>> tags) {
+    /** The model version of the bundled tables: block state, item and entity IDs are this version's. */
+    public static final String VERSION = "26.4";
+
     private static final class Defaults {
         static final DataTables VALUE;
         static {
-            try { VALUE = load("26.3"); }
+            try { VALUE = load(VERSION); }
             catch (IOException failure) { throw new ExceptionInInitializerError(failure); }
         }
     }

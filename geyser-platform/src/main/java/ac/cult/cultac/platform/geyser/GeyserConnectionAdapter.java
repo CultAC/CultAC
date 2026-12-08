@@ -106,7 +106,7 @@ final class GeyserConnectionAdapter implements PlatformConnection {
     @Override
     public @Nullable ProtocolVersion getObservedProtocol() {
         int protocol = GeyserProtocol.javaProtocol();
-        return protocol < 768 || protocol > 777 ? null : ProtocolVersion.of(protocol);
+        return protocol < 768 || protocol > ProtocolVersion.MODEL.protocol() ? null : ProtocolVersion.of(protocol);
     }
 
     @Override

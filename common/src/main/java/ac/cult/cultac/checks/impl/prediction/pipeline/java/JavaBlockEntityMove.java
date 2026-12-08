@@ -157,7 +157,8 @@ final class JavaBlockEntityMove {
         if (env.actor() == player.compensatedEntities.getSelf() && player.gamemode == GameMode.SPECTATOR) {
             return new Moved(new JavaPassState(state.position().add(delta), state.velocity(), state.onGround(),
                     state.support(), state.stuckSpeed(), state.fallDistance(), state.pistonDeltas(),
-                    state.powderContact(), state.inWater(), state.inLava(), state.playerEyeFluidContact()),
+                    state.powderContact(), state.inWater(), state.inLava(), state.playerEyeFluidContact(),
+                    state.sweptWater()),
                     false, delta, delta);
         }
         ClientPistonDeltas deltas = state.pistonDeltas();
@@ -224,7 +225,9 @@ final class JavaBlockEntityMove {
                         .mainSupportingBlockAfter(state.support(), env.box(position), movement, onGround, position)
                 : state.support();
 
-        boolean runsCallback = JavaFallDistance.runsFallDamageCallback(env.version(), env.authoritative(), actor);
+        // From 26.4 Entity#move runs no fall callback: Entity#applyEffectsFromBlocks does, after the move.
+        boolean runsCallback = JavaFallDistance.runsFallDamageCallback(env.version(), env.authoritative(), actor)
+                && !JavaFallDistance.fallsInBlockPass(env.version());
         var fluids = runsCallback
                 ? JavaLivingMoveFluids.apply(
                         player, env.version(), actor, env.box(position), velocity, state.inWater(), state.inLava(),
@@ -291,7 +294,8 @@ final class JavaBlockEntityMove {
                         state.powderContact(),
                         fluids.inWater(),
                         fluids.inLava(),
-                        eyeInWater),
+                        eyeInWater,
+                        state.sweptWater()),
                 true,
                 delta,
                 movement,
@@ -380,6 +384,14 @@ final class JavaBlockEntityMove {
         return applyEffectsFromBlocks(env, state, from, false, null, List.of());
     }
 
+    /** What a block pass left: the state, and AbstractBoat#lastYd where its checkFallDamage ran for a boat. */
+    record Effects(JavaPassState state, Double boatLastYd) {}
+
+    /** {@link #applyEffectsFromBlocks(Environment, JavaPassState, Vec3)} with the boat state the pass wrote. */
+    static Effects pistonEffects(Environment env, JavaPassState state, Vec3 from) {
+        return effectsFromBlocks(env, state, from, false, null, List.of());
+    }
+
     /**
      * LivingEntity#aiStep's Entity#applyEffectsFromBlocks after the local actor's travel: from 1.21.5 it replays
      * {@link SimulationContext#getMovesBeforeTravel} before the travel's own move.
@@ -394,6 +406,17 @@ final class JavaBlockEntityMove {
     }
 
     private static JavaPassState applyEffectsFromBlocks(
+            Environment env,
+            JavaPassState state,
+            Vec3 from,
+            boolean stationary,
+            Vec3 delta,
+            List<JavaInsideBlockEffects.RecordedMove> recordedBefore) {
+        return effectsFromBlocks(env, state, from, stationary, delta, recordedBefore)
+                .state();
+    }
+
+    private static Effects effectsFromBlocks(
             Environment env,
             JavaPassState state,
             Vec3 from,
@@ -415,20 +438,41 @@ final class JavaBlockEntityMove {
                         player, env.context(), start, state.position(), delta, env.pose(), recordedBefore)
                 : JavaInsideBlockEffects.scan(
                         player, env.remoteActor(), state.position(), env.box(start), env.box(state.position()), delta);
+        // From 26.4 the pass of an entity the client controls keeps the fall distance; Entity#isAffectedByBlocks
+        // leaves a spectator out.
+        JavaFallDistance.BlockPass fall = env.authoritative()
+                        && JavaFallDistance.fallsInBlockPass(env.version())
+                        && !(env.actor() == player.compensatedEntities.getSelf()
+                                && player.gamemode == GameMode.SPECTATOR)
+                ? JavaFallDistance.BlockPass.afterTravel(
+                                recordedBefore, start, state.position(), state.inWater(), state.inLava())
+                        .afterSweeping(state.sweptWater())
+                : null;
         JavaInsideBlockEffects.State effects = JavaInsideBlockEffects.resolveBlockEntityMove(
-                player, env.context(), scan, state.fallDistance(), velocity, state.onGround(), env.movementPatch());
-        return new JavaPassState(
-                state.position(),
-                effects.velocity(),
+                player,
+                env.context(),
+                scan,
+                state.fallDistance(),
+                velocity,
                 state.onGround(),
-                state.support(),
-                effects.stuckSpeed() != null ? effects.stuckSpeed() : state.stuckSpeed(),
-                effects.fallDistance(),
-                state.pistonDeltas(),
-                state.powderContact() || effects.powderContact(),
-                state.inWater(),
-                state.inLava(),
-                state.playerEyeFluidContact());
+                env.movementPatch(),
+                env.actor(),
+                fall);
+        return new Effects(
+                new JavaPassState(
+                        state.position(),
+                        effects.velocity(),
+                        state.onGround(),
+                        state.support(),
+                        effects.stuckSpeed() != null ? effects.stuckSpeed() : state.stuckSpeed(),
+                        effects.fallDistance(),
+                        state.pistonDeltas(),
+                        state.powderContact() || effects.powderContact(),
+                        state.inWater(),
+                        state.inLava(),
+                        state.playerEyeFluidContact(),
+                        fall == null ? state.sweptWater() : fall.sweptWater()),
+                fall == null ? null : fall.boatLastYd());
     }
 
     /** Entity/LivingEntity defaults and the entity types overriding Attributes.STEP_HEIGHT. */

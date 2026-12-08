@@ -33,7 +33,7 @@ class JavaRiptideSwapClickTest {
 
     @Test
     void swapsThroughTheMainInventoryMoveEachTridentToItsButtonsSlot() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
             swapRiptideIIIntoTheFirstSlot(f);
             InventoryStorage storage = f.player.getInventory().inventory.getInventoryStorage();
             assertEquals(2, RiptideUtil.getRiptideLevel(storage.getItem(Inventory.HOTBAR_OFFSET)));
@@ -44,14 +44,14 @@ class JavaRiptideSwapClickTest {
 
     @Test
     void theReleaseSpinsAtTheSwappedInTridentsLevel() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
             swapRiptideIIIntoTheFirstSlot(f);
             charge(f);
             release(f);
             var result = f.tick(lifted(2), false);
             assertTrue(exact(result), describe(result));
         }
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
             swapRiptideIIIntoTheFirstSlot(f);
             charge(f);
             release(f);
@@ -61,7 +61,7 @@ class JavaRiptideSwapClickTest {
 
     @Test
     void aReleaseWithoutTheSwapsStillSpinsAtTheHeldLevel() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
             stock(f);
             charge(f);
             release(f);

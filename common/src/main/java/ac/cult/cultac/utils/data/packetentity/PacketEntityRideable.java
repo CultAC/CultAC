@@ -80,18 +80,15 @@ public class PacketEntityRideable extends PacketEntity {
     protected void onBaseTick(CultPlayer player, Vec3 at) {}
 
     /**
-     * Entity#baseTick's water then lava current on a tick the client does not move this root: updateFluidInteraction
-     * pushes every entity, controlled or not.
+     * Entity#baseTick's fluid currents on a tick the client does not move this root: updateFluidInteraction pushes
+     * every entity, controlled or not.
      */
     public Vec3 withBaseTickCurrents(CultPlayer player, Vec3 velocity) {
         if (baseTickPosition == null || baseTickClientTick != player.packetStateData.acceptedClientTick)
             return velocity;
         var box = GetBoundingBox.getPacketEntityBoundingBox(
                 player, baseTickPosition.x, baseTickPosition.y, baseTickPosition.z, this);
-        Vec3 water = WaterCurrent.calculateNonPlayerWaterCurrent(player, box, velocity);
-        if (water != null) velocity = velocity.add(water);
-        Vec3 lava = WaterCurrent.calculateNonPlayerLavaCurrent(player, box, velocity);
-        return lava == null ? velocity : velocity.add(lava);
+        return WaterCurrent.withNonPlayerCurrents(player, box, velocity);
     }
 
     /**

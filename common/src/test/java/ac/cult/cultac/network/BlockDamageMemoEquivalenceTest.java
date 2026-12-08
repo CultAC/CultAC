@@ -68,7 +68,7 @@ class BlockDamageMemoEquivalenceTest {
     /** True when some call computed a damage rather than failing. */
     private static boolean run(MovementPlatform version, long seed, int steps) throws Exception {
         try (var services = new RecordConsumerServices();
-                var record = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var record = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             record.user.bind(mock(PlatformPlayer.class));
             CultPlayer player = record.player;
             player.movementPlatform = version;

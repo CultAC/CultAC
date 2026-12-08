@@ -59,13 +59,13 @@ class SlimeSizeMetadataTest {
      */
     @Test
     void aSulfurCubeTakesTheCubeMobDimensionsForItsSize() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var entities = f.player.compensatedEntities;
             int sulfurCube = EntityTypes.defaults().byKey("sulfur_cube").id();
             entities.addEntity(1076, sulfurCube, new Vec3(412.5, 67.0, -181.5), 0, 0, 0);
             entities.addEntity(1077, sulfurCube, new Vec3(420.5, 67.0, -181.5), 0, 0, 0);
-            size(entities, 1076, 2, ProtocolVersion.V26_3);
-            int sizeIndex = WatchableIndexUtil.forModel(ProtocolVersion.V26_3).slimeSize();
+            size(entities, 1076, 2, ProtocolVersion.MODEL);
+            int sizeIndex = WatchableIndexUtil.forModel(ProtocolVersion.MODEL).slimeSize();
             entities.updateEntityMetadata(
                     1077,
                     List.of(
@@ -79,7 +79,7 @@ class SlimeSizeMetadataTest {
     /** Entity#refreshDimensions resizes a seated slime around the feet its vehicle placed it at. */
     @Test
     void aSizeUpdateResizesASeatedSlimeAroundItsSeat() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var entities = f.player.compensatedEntities;
             entities.addEntity(4342, EntityTypeIds.OAK_BOAT, new Vec3(0.5, 64, 0.5), 0, 0, 0);
             entities.addEntity(4343, EntityTypeIds.SLIME, new Vec3(0.5, 64, 0.5), 0, 0, 0);
@@ -89,7 +89,7 @@ class SlimeSizeMetadataTest {
             entities.positionPassenger(boat, slime);
             SimpleCollisionBox seated = slime.getPossibleMovementCollisionBoxes();
 
-            size(entities, 4343, 4, ProtocolVersion.V26_3);
+            size(entities, 4343, 4, ProtocolVersion.MODEL);
             assertBox(
                     slime.getPossibleMovementCollisionBoxes(),
                     (seated.minX + seated.maxX) / 2.0,

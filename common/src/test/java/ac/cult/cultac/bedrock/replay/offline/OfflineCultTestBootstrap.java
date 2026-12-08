@@ -111,7 +111,7 @@ public final class OfflineCultTestBootstrap {
         if (!networkConfigured) {
             networkConfigured = true;
             manager.configureTransport(
-                    TestProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3)),
+                    TestProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL)),
                     () -> {},
                     () -> CompletableFuture.completedFuture(null));
         }

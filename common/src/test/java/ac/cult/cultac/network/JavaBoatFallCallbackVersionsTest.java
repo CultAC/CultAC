@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /** AbstractBoat#checkFallDamage samples deltaMovement.y on every permitted Entity#move, before restitution. */
@@ -134,6 +135,32 @@ class JavaBoatFallCallbackVersionsTest {
                         result.boatLastYd(),
                         1e-13,
                         "the callback samples deltaMovement, independently of the -0.25 position change");
+        }
+    }
+
+    /**
+     * From 26.4 AbstractBoat#tick's second Entity#applyEffectsFromBlocks accumulates nothing, but its
+     * Entity#checkInsideBlocks still runs Entity#onInsideBlock: a vine the boat's position passes through resets the
+     * distance the first pass added after its own reset. Before 26.4 only Entity#move's ray resets, on a move of a
+     * block or more.
+     */
+    @ParameterizedTest
+    @CsvSource({"V_26_4, true", "V_26_3, false"})
+    void aBoatFallingThroughVinesKeepsNoFallDistanceFrom26_4(ClientVersion version, boolean resets) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 start = FLOOR.add(0, 10.5, 0);
+            mount(f, version, start);
+            f.player.compensatedWorld.updateBlock(
+                    new BlockPos(0, FLOOR_Y + 10, 0),
+                    REGISTRY.block("minecraft:vine").defaultState());
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            var first = f.rideTick(start.add(0, -0.04, 0), false);
+            assertTrue(exact(first), describe(first));
+            var second = f.rideTick(start.add(0, -0.04 - 0.08, 0), false);
+            assertTrue(exact(second), describe(second));
+            var carry = (JavaPredictionCarry)
+                    f.player.checkManager.getSimulationProcessor().getCurrentPredictionCarry();
+            assertEquals(resets ? 0 : (double) 0.04F + (double) 0.08F, carry.fallDistance(), 1e-13);
         }
     }
 

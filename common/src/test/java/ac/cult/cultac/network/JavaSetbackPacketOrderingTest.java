@@ -43,7 +43,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void aMismatchedAcceptTeleportationReachesTheServerOnlyInObserveOnly(boolean observeOnly) throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3);
+        try (var setup = new Setup(ProtocolVersion.MODEL);
                 var ignored = RecordReceiveFixture.observeOnly(observeOnly)) {
             setup.fixture.registrar.register(routes -> routes.receive(
                     ServerboundPackets.ACCEPT_TELEPORTATION,
@@ -77,7 +77,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3"})
+            names = {"V26_2", "V26_3", "V26_4"})
     void aProvenTeleportResponseCompletesTheSetbackWithoutBeingBlocked(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             var teleports = setup.player.getSetbackTeleportUtil();
@@ -112,7 +112,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3"})
+            names = {"V26_2", "V26_3", "V26_4"})
     void everyRelativeTeleportOfABurstSentBeforeTheFirstResponseIsAccepted(ProtocolVersion version)
             throws Exception {
         try (var setup = new Setup(version)) {
@@ -153,7 +153,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3"})
+            names = {"V26_2", "V26_3", "V26_4"})
     void aTeleportProcessedWithoutItsResponseIsWithheld(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             var teleports = setup.player.getSetbackTeleportUtil();
@@ -205,7 +205,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3"})
+            names = {"V26_2", "V26_3", "V26_4"})
     void blockedReminderIsPredictedAndResetsTheCounter(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             setup.pendingSetback();
@@ -238,7 +238,7 @@ class JavaSetbackPacketOrderingTest {
      */
     @Test
     void movementAfterLocalPlayerTickDeathCannotChangeThePredictionAnchor() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             PacketEntitySelf self = setup.player.compensatedEntities.getSelf();
             self.isDead = true;
             self.setHealth(0);
@@ -264,7 +264,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @ValueSource(strings = {"Timer", "TickTimer", "DumbTimer"})
     void timerRejectedPositionNeverReachesPrediction(String timer) throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             if (timer.equals("DumbTimer")) {
                 var dumb = setup.player.checkManager.getListener(DumbTimer.class);
                 setField(DumbTimer.class, dumb, "balance", (double) System.nanoTime() + 1_000_000_000L);
@@ -312,7 +312,7 @@ class JavaSetbackPacketOrderingTest {
         Setup(ProtocolVersion version) throws Exception {
             services = new RecordConsumerServices(version);
             // These fixtures use a 26.3 client on each host wire. Older hosts still dispatch
-            // 26.3 model values, including the received registry/tag domain, in production.
+            // model values, including the received registry/tag domain, in production.
             fixture = RecordReceiveFixture.olderHost(version);
             services.useNetwork(fixture.manager);
             player = fixture.player;

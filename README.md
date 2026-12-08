@@ -13,12 +13,13 @@ Discord: https://discord.gg/nyeVp7UFau
 ## Compatibility
 
 
-* Java client support: 1.21.2 though 26.3
+* Java client support: 1.21.2 through 26.4
   * Older clients are not supported and are disconnected when they join (observe-only lets them join uninspected)
-* Paper 1.21.2, 1.21.11, 26.2, or 26.3.
+* Paper 1.21.2, 1.21.11, 26.2, 26.3, or 26.4.
 * Velocity; see the [CultAC Companion](paper-companion/README.md) for backend servers behind the Velocity plugin or the
   Geyser extension (Paper, Fabric and Sponge)
-* Fabric 26.2 or 26.3 dedicated servers, with Fabric API (`fabric-bootstrap/build/libs/CultAC-fabric.jar` in `mods/`)
+* Fabric 26.2, 26.3 or 26.4 dedicated servers, with Fabric API
+  (`fabric-bootstrap/build/libs/CultAC-fabric.jar` in `mods/`)
 * Sponge API 20 (SpongeVanilla 26.2 or 26.3; `sponge-bootstrap/build/libs/CultAC-sponge.jar` in `mods/`)
 * Any Geyser (Standalone, Spigot, Velocity, Fabric, ...) as a Geyser extension
   (`geyser-bootstrap/build/libs/CultAC-geyser-extension.jar` in Geyser's `extensions/`); it inspects Bedrock players only
@@ -145,7 +146,7 @@ What makes Cult stand out against other anticheats?
   It uses Via's directed paths and tag handlers without private player connections or exported rewrite tables.
 * Vanilla holders keep their bootstrap defaults. Immutable connection snapshots supply tags and item defaults,
   and the isolated placement runtime reads tags from each request without a shared model lock.
-* Older Velocity protocols resolve dynamic registry entries by name against the 26.3 defaults, while preserving
+* Older Velocity protocols resolve dynamic registry entries by name against the 26.4 defaults, while preserving
   received dimension types.
 * The anticheat can scale to many hundreds of players, if not more
 * Thread safety is carefully thought out

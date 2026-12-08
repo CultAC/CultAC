@@ -22,6 +22,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.collisions.BedrockMovingBlockShape;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import java.util.Set;
 import java.util.UUID;
 import org.cloudburstmc.protocol.bedrock.data.PlayerAuthInputData;
@@ -66,8 +67,19 @@ public final class BedrockPlayerState {
     private boolean fenceConnectionsFromNeighbours;
     private BedrockBlockShapeContext.Connections connections = BedrockBlockShapeContext.Connections.NONE;
 
+    // The stand-in states this session's client holds by server state; null until its bridge session is known.
+    private volatile Int2IntMap clientBlockStates;
+
     public boolean derivedShapesKnown() {
         return derivedShapesKnown;
+    }
+
+    public Int2IntMap clientBlockStates() {
+        return clientBlockStates;
+    }
+
+    public void clientBlockStates(Int2IntMap replacements) {
+        clientBlockStates = replacements;
     }
 
     public boolean derivesShapesFromNeighbours() {

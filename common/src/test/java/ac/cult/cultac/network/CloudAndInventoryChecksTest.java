@@ -26,7 +26,7 @@ class CloudAndInventoryChecksTest {
     @Test
     void skinPartsChangedWhileAMovementKeyIsHeldFlag() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var check = new SkinBlinker(f.player);
             f.player.packetStateData.knownInput = FORWARD;
             check.onClientInformation(information(f, 0x7F), f.player, information(0x7F));
@@ -40,7 +40,7 @@ class CloudAndInventoryChecksTest {
     @Test
     void skinPartsChangedWithOnlyToggledKeysDownDoNotFlag() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var check = new SkinBlinker(f.player);
             f.player.packetStateData.knownInput = TOGGLED;
             check.onClientInformation(information(f, 0x7F), f.player, information(0x7F));
@@ -52,7 +52,7 @@ class CloudAndInventoryChecksTest {
 
     @Test
     void aHeldSlotChangeWithAnInventoryOpenFlags() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var check = spy(new MultiActionsT(f.player));
             doReturn(true).when(check).flag();
             doReturn(true).when(check).shouldModifyPackets();
@@ -74,7 +74,7 @@ class CloudAndInventoryChecksTest {
     @Test
     void cloudFindingsBelowTheConfiguredConfidenceDoNotFlag() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var check = new Cloud(f.player);
             var minConfidence = Cloud.class.getDeclaredField("minConfidence");
             minConfidence.setAccessible(true);
@@ -89,7 +89,7 @@ class CloudAndInventoryChecksTest {
     @Test
     void cloudFindingsOutsideZeroToOneDoNotFlag() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var check = new Cloud(f.player);
             for (double confidence : new double[] {
                 Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, -0.1, 1.5
@@ -105,7 +105,7 @@ class CloudAndInventoryChecksTest {
     @Test
     void cloudFindingsFlagAtMostSixHundredAMinute() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var check = new Cloud(f.player);
             for (int i = 0; i < 601; i++) check.finding("aim.tiny_yaw", 0.9, "yaw=0.0004");
             assertEquals(600, check.getViolations());

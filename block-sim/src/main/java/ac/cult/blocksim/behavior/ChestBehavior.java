@@ -42,7 +42,7 @@ public class ChestBehavior extends BlockBehavior {
         if (type.equals("single") && !context.secondaryUseActive()) type = chestType(level, base, pos, facing);
         int state = level.registry().with(base, "facing", facing.name().toLowerCase(Locale.ROOT));
         state = level.registry().with(state, "type", type);
-        return level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(pos).is("minecraft:water")));
+        return level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(pos).isSourceOfType("minecraft:water")));
     }
 
     protected String chestType(SimLevel level, int state, BlockPos pos, Direction facing) {

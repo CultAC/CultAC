@@ -495,7 +495,7 @@ class BridgeServiceTest {
 
     private static PacketDispatcher dispatcher() {
         return new PacketDispatcher(ProtocolRuntime.create(
-                ProtocolData.load(ProtocolVersion.V26_3), ClientPacketCodecs.connectionCatalog(), 32767));
+                ProtocolData.load(ProtocolVersion.MODEL), ClientPacketCodecs.connectionCatalog(), 32767));
     }
 
     private static Logger recording(List<String> messages) {

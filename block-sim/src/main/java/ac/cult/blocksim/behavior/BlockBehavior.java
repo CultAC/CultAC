@@ -64,7 +64,7 @@ public class BlockBehavior {
     }
 
     public VoxelShape supportShape(SimLevel level, int state, BlockPos pos) {
-        return level.registry().shapes().support(state);
+        return level.registry().supportShape(state, level.clientVersion());
     }
 
     public VoxelShape collisionShape(SimLevel level, int state, BlockPos pos) {

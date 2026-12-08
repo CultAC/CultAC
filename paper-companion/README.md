@@ -58,7 +58,7 @@ opens one bridge session per Bedrock player each time the server puts that playe
 
 ## Fabric and Sponge
 
-`fabric-companion/build/libs/CultAC-companion-fabric.jar` (Fabric 26.2 or 26.3 with Fabric API, in `mods/`) and
+`fabric-companion/build/libs/CultAC-companion-fabric.jar` (Fabric 26.2, 26.3 or 26.4 with Fabric API, in `mods/`) and
 `sponge-companion/build/libs/CultAC-companion-sponge.jar` (Sponge API 20, in `mods/`) are the companion for those
 servers. They refuse to start next to the CultAC mod or plugin.
 

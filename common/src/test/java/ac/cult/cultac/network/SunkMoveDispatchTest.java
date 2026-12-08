@@ -189,6 +189,8 @@ class SunkMoveDispatchTest {
                         ? 0
                         : random.nextInt(8) == 0 ? SunkMove.MAX_STEPS + random.nextInt(3) : 1 + random.nextInt(3);
                 Wire.writeVarInt(bytes, steps << 1 | random.nextInt(2));
+                // VecDelta#write puts startImmediately ahead of a stepped delta's steps from 26.4.
+                if (steps != 0 && version.atLeast(ProtocolVersion.V26_4)) bytes.writeBoolean(random.nextBoolean());
                 for (int i = 0; i < steps; i++) {
                     Wire.writeVarInt(bytes, 1 + random.nextInt(3));
                     shorts(bytes, random);

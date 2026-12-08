@@ -18,6 +18,7 @@ import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ModelRegistryData;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.latency.PalettedSection;
 import ac.cult.cultac.utils.latency.SectionPool;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
@@ -96,7 +97,7 @@ class ChunkReadPathTest {
 
     private static Outcome native26(long seed, Read read, boolean player, boolean unresolved) throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3, player)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL, player)) {
             String level = "test:read-path-" + LEVELS.incrementAndGet();
             if (player) {
                 var world = fixture.player.compensatedWorld;
@@ -309,8 +310,9 @@ class ChunkReadPathTest {
     }
 
     /**
-     * A pinned 26.3 chunk body at (2, -3): heightmaps, {@code sections} sections of air, single states, local palettes
-     * of widths 4-8 and global ones with single, local and global biomes, a ticker candidate and a chest, empty light.
+     * A model wire chunk body at (2, -3): heightmaps, {@code sections} sections of air, single states, local palettes
+     * of widths 4-8 and global ones with single biomes and biomes in a list and in a hashed palette, a ticker candidate
+     * and a chest, empty light.
      */
     private static byte[] nativeBody(SplittableRandom random, int sections) {
         var names = ModelRegistryNamesState.defaults();
@@ -333,11 +335,13 @@ class ChunkReadPathTest {
                 column.writeShort(nonEmpty);
                 column.writeShort(kind == 0 ? 0 : random.nextInt(4097));
                 container(column, states, 4, 8, STATES);
-                int[] biomes = new int[64];
+                // The model wire's biome container: a cell per block, local to eight bits.
+                int cells = PalettedSection.biomeCells(ProtocolVersion.MODEL);
+                int[] biomes = new int[cells];
                 Arrays.fill(biomes, random.nextInt(BIOMES));
-                if (i % 3 == 1) for (int j = 32; j < 64; j++) biomes[j] = random.nextInt(BIOMES);
-                if (i % 3 == 2) for (int j = 0; j < 64; j++) biomes[j] = random.nextInt(BIOMES);
-                container(column, biomes, 1, 3, BIOMES);
+                if (i % 3 == 1) for (int j = cells / 2; j < cells; j++) biomes[j] = j % 5 == 0 ? i % BIOMES : biomes[0];
+                if (i % 3 == 2) for (int j = 0; j < cells; j++) biomes[j] = random.nextInt(BIOMES);
+                container(column, biomes, 1, 8, BIOMES);
             }
             out.writeInt(2);
             out.writeInt(-3);

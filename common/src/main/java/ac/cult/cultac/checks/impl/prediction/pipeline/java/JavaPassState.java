@@ -10,7 +10,8 @@ import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
  * mainSupportingBlockPos with onGroundNoBlocks, stuckSpeedMultiplier (null when zero), fallDistance and the piston
  * deltas, plus the powder contact accumulated since this tick's Entity#baseTick cleared it. Water/lava contact is
  * the fluid refresh state left by travel and each reached virtual fall callback, not a fresh position query.
- * The player eye cache belongs to the local player even when this pass moves its root vehicle.
+ * The player eye cache belongs to the local player even when this pass moves its root vehicle. sweptWater is
+ * EntityFluidInteraction's touchedWhileMoving for a water, set by any block pass since this tick's Entity#baseTick.
  */
 public record JavaPassState(
         Vec3 position,
@@ -23,7 +24,8 @@ public record JavaPassState(
         boolean powderContact,
         boolean inWater,
         boolean inLava,
-        int playerEyeFluidContact) {
+        int playerEyeFluidContact,
+        boolean sweptWater) {
 
     /** WATER membership at refresh; queries across tag updates use playerEyeFluidContact. */
     public boolean playerEyeInWater() {
@@ -53,7 +55,8 @@ public record JavaPassState(
                 powderContact,
                 inWater,
                 inLava,
-                ClientFluidQueries.eyeContactFromWater(playerEyeInWater));
+                ClientFluidQueries.eyeContactFromWater(playerEyeInWater),
+                false);
     }
 
     public JavaPassState(
@@ -78,7 +81,8 @@ public record JavaPassState(
                 powderContact,
                 inWater,
                 inLava,
-                0);
+                0,
+                false);
     }
 
     public JavaPassState(
@@ -114,6 +118,25 @@ public record JavaPassState(
         this(position, velocity, onGround, support, stuckSpeed, fallDistance, pistonDeltas, false);
     }
 
+    /** This state with {@code swept} for whether the actor's block passes met a water this tick. */
+    public JavaPassState withSweptWater(boolean swept) {
+        return swept == sweptWater
+                ? this
+                : new JavaPassState(
+                        position,
+                        velocity,
+                        onGround,
+                        support,
+                        stuckSpeed,
+                        fallDistance,
+                        pistonDeltas,
+                        powderContact,
+                        inWater,
+                        inLava,
+                        playerEyeFluidContact,
+                        swept);
+    }
+
     public JavaPassState withPosition(Vec3 position) {
         return new JavaPassState(
                 position,
@@ -126,7 +149,8 @@ public record JavaPassState(
                 powderContact,
                 inWater,
                 inLava,
-                playerEyeFluidContact);
+                playerEyeFluidContact,
+                sweptWater);
     }
 
     public JavaPassState withVelocity(Vec3 velocity) {
@@ -141,7 +165,8 @@ public record JavaPassState(
                 powderContact,
                 inWater,
                 inLava,
-                playerEyeFluidContact);
+                playerEyeFluidContact,
+                sweptWater);
     }
 
     public JavaPassState withPistonDeltas(ClientPistonDeltas pistonDeltas) {
@@ -156,6 +181,7 @@ public record JavaPassState(
                 powderContact,
                 inWater,
                 inLava,
-                playerEyeFluidContact);
+                playerEyeFluidContact,
+                sweptWater);
     }
 }

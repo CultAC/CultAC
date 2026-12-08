@@ -121,6 +121,9 @@ public class PacketEntity {
     public @Nullable ClientTamableOwner tamable;
     public boolean isBaby = false;
     public boolean hasGravity = true;
+    // Entity#fallDistance as the last tick the local player controlled this living entity left it. Unridden, the
+    // client runs neither its travel nor its Entity#applyEffectsFromBlocks, so it is still there on the next ride.
+    public double keptFallDistance;
     public double gravity = 0.08D;
     public double bounciness = 0.0D;
     public double frictionModifier = 1.0D;
@@ -222,9 +225,22 @@ public class PacketEntity {
         clientPhysicalYawCurrent = state.yawCurrent();
     }
 
+    /** Adopts a detached replay as tracked state, keeping the tracked seat ordinary position readers inherit. */
+    void resumeTrackedPhysics(ClientPhysicsSnapshot state) {
+        SimpleCollisionBox seat = passengerPhysicalBox;
+        restorePhysics(state);
+        passengerPhysicalBox = seat;
+    }
+
     public void setPacketDeltaMovement(Vec3 movement) {
         if (runPhysicsPaths(() -> setPacketDeltaMovement(movement))) return;
         deltaMovement = movement;
+    }
+
+    /** ClientPacketListener#handleAddEntityMotion: the delta movement gains the impulse. */
+    public void addPacketDeltaMovement(Vec3 impulse) {
+        if (runPhysicsPaths(() -> addPacketDeltaMovement(impulse))) return;
+        deltaMovement = deltaMovement.add(impulse);
     }
 
     public void setPacketOnGround(boolean ground) {
@@ -1079,6 +1095,7 @@ public class PacketEntity {
 
     void setRiderReplayPosition(SimpleCollisionBox box) {
         blockEntityPhysicalBox = null;
+        // The tracked seat stays with the tracked state: the replay's own seat is this position.
         passengerPhysicalBox = null;
         clientPhysicalPosition = positionFromCollisionBox(box);
         clientPhysicalPositionExact = true;
@@ -1087,6 +1104,7 @@ public class PacketEntity {
     /** ClientLevel#tickPassenger calls commonTick before rideTick's push and subsequent positionRider. */
     void replayRiderCommonTick(CultPlayer player) {
         blockEntityPhysicalBox = null;
+        passengerPhysicalBox = null;
         if (!hasActiveLocalRootInterpolation()) return;
         stepInterpolation(player);
         if (oldPacketLocation != null) {

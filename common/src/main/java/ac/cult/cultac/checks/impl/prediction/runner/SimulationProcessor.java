@@ -43,6 +43,7 @@ import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAiStepSprint;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAiStepSprint.SprintBlock;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaBlockEntityPass;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaEntityVelocityTicks;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaInsideBlockEffects;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMathRouter;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
@@ -193,6 +194,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private boolean cameraTravelUnknown;
     // Whether the prediction under way is judged against a position the client sent; only such a move shows its build.
     private boolean predictingReportedMove;
+    // Whether a tick that sent no movement landed, and no movement has carried its onGround to the server since.
+    private boolean landedUnsent;
     // PacketStateData#acceptedClientTick of the client tick whose entity moves before travel have been replayed.
     private int entityMovesTick = Integer.MIN_VALUE;
     private int debugUncertaintyTick = Integer.MIN_VALUE;
@@ -388,7 +391,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (perState) {
             starts.addAll(carry.states());
         } else {
-            double fallDistance = carry == null ? 0.0D : carry.fallDistance();
+            double fallDistance = carry == null ? actor.keptFallDistance : carry.fallDistance();
             Vec3 stuck =
                     world.getStuckSpeed() == null ? null : world.getStuckSpeed().getStuckSpeedMultiplier();
             for (Vec3 velocity : this.validPlayerStartingVels)
@@ -446,7 +449,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     state.powderContact(),
                     stateFluidContact(state, true, waterBeforePass),
                     stateFluidContact(state, false, lavaBeforePass),
-                    state.playerEyeFluidContact());
+                    state.playerEyeFluidContact(),
+                    state.sweptWater());
             boolean forks = JavaMovementPatch.forksPistonRule(
                     this.player.getClientVersion(), this.player.provenMovementPatch, state.movementPatch());
             for (int fork = 0; fork < (forks ? 2 : 1); fork++) {
@@ -523,7 +527,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                                 state.fluidTagOrder(),
                                 state.spinRebound())
                         .withFallDistance(end.fallDistance(), fallHigh)
-                        .withVanillaMath(state.vanillaMath());
+                        .withVanillaMath(state.vanillaMath())
+                        .withSweptWater(end.sweptWater());
                 // The 1.21.9 alternative stays only where its stuck-scaled moves changed the outcome.
                 if (fork == 1 && after.contains(next.withPatch(state.movementPatch()))) continue;
                 if (!after.contains(next)) after.add(next);
@@ -588,6 +593,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     after.getFirst().powderContact());
             world.setStuckSpeed(new StuckSpeedData(after.getFirst().stuckSpeed(), null));
         }
+        JavaFallDistance.keepOnVehicle(this.player, this.profileCarry);
     }
 
     /** Late callbacks read the contact cached by the complete travel state that reached them. */
@@ -945,6 +951,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         if (!didFlagNoFall && !result.isGroundHeld() || result.isExempt()) {
                             this.lastOnGround = DesyncStatus.fromBoolean(flying.onGround());
                         }
+                        this.stageUnsentLanding(result);
                     } else {
                         // PlayerInput precedes the passenger Rot each riding tick, even
                         // when this passenger never commits a vehicle prediction.
@@ -994,6 +1001,12 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             } else {
                 this.lastOnGround = DesyncStatus.fromBoolean(packetOnGround);
             }
+            // LocalPlayer#sendPosition sends the position Entity#move left, so the client was never at one that rises
+            // where no accepted move does: the move is set back.
+            if (result != null && !result.isExempt() && result.isUnmovedRise()) {
+                this.player.checkManager.getNoFall().executeViolationSetback();
+            }
+            this.stageUnsentLanding(result);
 
             this.player.onGround = packetOnGround;
         }
@@ -1846,6 +1859,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 && (!sprintAnnounced || this.wasUnderwater(result, carryBefore, eyeContactBefore, false));
         Pose exit = swim.exitPose();
         boolean stayed = false;
+        Boolean exitEye = null;
         Vec3 from = context.getStart();
         if (exit != null) {
             // A swimming client's updateSwimming needs only isInWater, which its taller box has where the engine swims.
@@ -1858,33 +1872,42 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                                             this.player.compensatedWorld,
                                             BlockPos.containing(from.x, from.y, from.z)),
                                     FluidTags.WATER));
-            stayed = resumable
-                    ? !swim.exitSwimming()
-                            && !sprintAnnounced
-                            && !swim.exitUnderwaterInEvery(
-                                    this.wasUnderwater(result, carryBefore, eyeContactBefore, true))
-                    : !sprintAnnounced
-                            || swim.exitUnderwaterInAny(
-                                    this.wasUnderwater(result, carryBefore, eyeContactBefore, false));
+            // Out of the swim with LocalPlayer#isUnderWater, aiStep's isInShallowWater lets the sprint stand.
+            boolean sprintStands = !sprintAnnounced
+                    || swim.exitUnderwaterInAny(this.wasUnderwater(result, carryBefore, eyeContactBefore, false));
+            if (!resumable) {
+                stayed = sprintStands;
+            } else if (context.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4)) {
+                // From 26.4 Entity#updateSwimming starts the swim on isEyeInFluid, the eye this tick's
+                // Entity#baseTick sampled in the pose the client stood out of the swim in.
+                exitEye = this.exitEyeInWater(from, exit);
+                stayed = !swim.exitSwimming() && !exitEye && sprintStands;
+            } else {
+                stayed = !swim.exitSwimming()
+                        && !sprintAnnounced
+                        && !swim.exitUnderwaterInEvery(this.wasUnderwater(result, carryBefore, eyeContactBefore, true));
+            }
         }
         if (!left && !stayed) {
             swim.endExit();
             return;
         }
-        boolean underwater = false;
-        if (stayed) {
-            float scale = this.player.dimensionScale;
-            SimpleCollisionBox body = GetBoundingBox.getBoundingBoxFromPosAndSize(
-                    new SimpleCollisionBox(), from.x, from.y, from.z, exit.width * scale, exit.height * scale);
-            underwater = ClientFluidQueries.eyesInWater(this.player, body, from, from.y + exit.eyeHeight * scale);
-        }
+        boolean underwater = stayed && (exitEye != null ? exitEye : this.exitEyeInWater(from, exit));
         swim.onPossibleExit(
                 this.exitPose(context, posePass, stayed ? exit : this.player.pose), left, stayed, underwater);
     }
 
+    /** The eye Entity#baseTick samples at {@code from} for a client standing out of the swim in {@code exit}. */
+    private boolean exitEyeInWater(Vec3 from, Pose exit) {
+        float scale = this.player.dimensionScale;
+        SimpleCollisionBox body = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                new SimpleCollisionBox(), from.x, from.y, from.z, exit.width * scale, exit.height * scale);
+        return ClientFluidQueries.eyesInWater(this.player, body, from, from.y + exit.eyeHeight * scale);
+    }
+
     /**
-     * LocalPlayer#isUnderWater as the committed tick's Entity#updateSwimming read it, in any or in {@code every} state
-     * the engine's client started that tick from.
+     * LocalPlayer#isUnderWater as the committed tick read it, in any or in {@code every} state the engine's client
+     * started that tick from: the eye Player#updateIsUnderwater took before the tick's Entity#baseTick.
      */
     private boolean wasUnderwater(
             PredictionResult result, @Nullable PredictionCarry carryBefore, int eyeContactBefore, boolean every) {
@@ -2165,6 +2188,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.validPlayerStartingVels = new ReusableVelocitySet(velocities);
             }
             this.profileCarry = commit.carry();
+            JavaFallDistance.keepOnVehicle(this.player, this.profileCarry);
         }
     }
 
@@ -2419,6 +2443,21 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return this.predictingStationaryTick;
     }
 
+    /** Whether the prediction running now is judged against a position the client sent. */
+    public boolean isPredictingReportedMove() {
+        return this.predictingReportedMove;
+    }
+
+    /** Stages the onGround of a landing no movement carried, for the movement the server is about to receive. */
+    private void stageUnsentLanding(PredictionResult result) {
+        if (!this.landedUnsent
+                || result == null
+                || result.isExempt()
+                || this.player.getSetbackTeleportUtil().isPendingSetback()) return;
+        this.landedUnsent = false;
+        this.player.packetStateData.stageDesiredOnGround(true);
+    }
+
     private PredictionResult advanceNoPositionClientTick(Vec3 position, float xRot, float yRot) {
         // sendPosition emits StatusOnly if its cached ground bit changes. With no movement packet,
         // travel's reported ground is still that cache, even if last tick's later piston move cleared
@@ -2544,6 +2583,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.commitPredictionState(result, end, movement, xRot, yRot, movementProfile);
             this.lastOnGround = DesyncStatus.fromBoolean(
                     result.getDesiredOnGround() == null ? reportedOnGround : result.getDesiredOnGround());
+            // LocalPlayer#sendPosition sends StatusOnly whenever onGround changes. A tick that landed and sent no
+            // movement gave the server no onGround, so the next movement carries it.
+            if (this.predictingAtTickEnd && !reportedOnGround && Boolean.TRUE.equals(result.getDesiredOnGround())) {
+                this.landedUnsent = true;
+            }
         } else if (result.isExempt()) {
             // An exempt tick still ran LocalPlayer#tick, so it commits its simulated travel as a sent exempt move does.
             if (end != position) this.commitPlayerPosition(end);
@@ -2836,6 +2880,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     public void handleRespawn() {
         this.groundHold.reset();
         this.lastOnGround = DesyncStatus.FALSE;
+        this.landedUnsent = false;
         this.lastFlying.setRaw(20);
         this.lastSneaking = false;
         this.player.packetStateData.bedrockTranslatedMovement.clear();

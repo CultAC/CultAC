@@ -249,7 +249,7 @@ class JavaVehicleControlRegainTest {
             float pitch = pig.clientPhysicalPitch;
             Vec3 velocity = new Vec3(0.04, 0.01, -0.05);
             seed(f, velocity);
-            pig.boost.onSynced(100);
+            pig.boost.onSynced(100, false);
             float factor = pig.boost.factor(version);
             int step = interpolation.getExactInterpolationStep();
             int proof = correction(f, target, 120, 60);
@@ -362,7 +362,7 @@ class JavaVehicleControlRegainTest {
     void pairedTickCannotAcceptACorrection(String release, ClientVersion version) throws Exception {
         try (var f = mounted(version)) {
             PacketEntityRideable pig = pig(f);
-            pig.boost.onSynced(100);
+            pig.boost.onSynced(100, false);
             int proof = correction(f, START, 120, 60);
             var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, true, false, false, true);
             f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);

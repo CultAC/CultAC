@@ -49,7 +49,7 @@ class BoatAtWorldBorderTest {
     @Test
     void aBoatAtRestJustOutsideTheBorderReachReportsNoGround() throws Exception {
         for (int water : new int[] {0, 15, 62, 63, 127, 255}) {
-            atRestJustOutsideTheReach(ProtocolVersion.V26_3, ClientVersion.V_26_3, water);
+            atRestJustOutsideTheReach(ProtocolVersion.MODEL, ClientVersion.V_26_3, water);
             atRestJustOutsideTheReach(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11, water);
         }
     }
@@ -145,7 +145,7 @@ class BoatAtWorldBorderTest {
      */
     @Test
     void aShrinkingBorderIsGatheredOnTheTickItComesWithinReach() throws Exception {
-        shrinkingBorder(ProtocolVersion.V26_3, ClientVersion.V_26_3);
+        shrinkingBorder(ProtocolVersion.MODEL, ClientVersion.V_26_3);
         shrinkingBorder(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
     }
 

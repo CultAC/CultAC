@@ -2064,7 +2064,7 @@ public class CultPlayer implements GrimUser {
         }
         // Offline fixtures and pre-authentication callers may have no identity.
         // Never cache this fallback or resolve a different session by account UUID.
-        return ClientVersion.fromProtocolVersion(ProtocolVersion.V26_3.protocol());
+        return ClientVersion.fromProtocolVersion(ProtocolVersion.MODEL.protocol());
     }
 
     @Override

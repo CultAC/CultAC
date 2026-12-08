@@ -69,7 +69,7 @@ class JavaWrongMathTest {
             value = ClientVersion.class,
             names = {"V_1_21_2", "V_1_21_4", "V_1_21_11", "V_26_3"})
     void firstFastMathMoveAndPerTickModeChangesAreExact(ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, version)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
             Vec3 position = new Vec3(0.5, FLOOR_Y, 0.5);
             Vec3 velocity = Vec3.ZERO;
             f.place(position, new Vec3(0, -0.08D * 0.98F, 0));

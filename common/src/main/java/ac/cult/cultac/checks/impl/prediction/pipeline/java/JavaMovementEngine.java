@@ -811,19 +811,34 @@ public final class JavaMovementEngine implements MovementEngine {
             double fallRange,
             TickGround tick) {
         var states = new LinkedHashSet<JavaPredictionCarry.State>(velocities.size());
+        boolean blockPass =
+                JavaFallDistance.fallsInBlockPass(result.getSimulationContext().getVersion());
         for (Vec3 velocity : velocities) {
+            // From 26.4 the travel's block pass scales and resets both ends of a carried fall distance range.
+            double range = fallRange > 0 && blockPass
+                    ? fallRangeAfterBlocks(player, result, moved, scan, velocity, fallRange)
+                    : fallRange;
             for (var outcome : beforeBlockEntityPass(player, result, moved, scan, end, velocity)) {
                 var effects = outcome.effects();
+                // AbstractBoat#checkFallDamage of the first state's pass wrote the lastYd the boat keeps.
+                if (states.isEmpty()) result.setJavaBoatLastYd(outcome.boatLastYd());
                 var pass = passAfterTravel(result);
-                if (pass != null) effects = afterPass(player, result, pass, end, effects);
-                states.add(carriedState(result, moved, end, effects, outcome.spinRebound(), fallRange, tick));
+                boolean swept = outcome.sweptWater();
+                if (pass != null) {
+                    JavaPassState after = afterPass(player, result, pass, end, effects, swept);
+                    effects = effects(after);
+                    swept = after.sweptWater();
+                }
+                states.add(carriedState(result, moved, end, effects, outcome.spinRebound(), range, tick)
+                        .withSweptWater(swept));
                 if (pass == null || !player.loaderFluids.buildsApart()) continue;
                 // The pass moves the actor alike on either build of a claimed mod loader, so the report cannot tell
                 // them apart: carry what the other build's checkFallDamage leaves too.
                 boolean simulated = player.loaderFluids.select(!player.loaderFluids.simulatesWithoutCurrent());
                 try {
-                    var other = afterPass(player, result, pass, end, outcome.effects());
-                    states.add(carriedState(result, moved, end, other, outcome.spinRebound(), fallRange, tick));
+                    JavaPassState other = afterPass(player, result, pass, end, outcome.effects(), outcome.sweptWater());
+                    states.add(carriedState(result, moved, end, effects(other), outcome.spinRebound(), range, tick)
+                            .withSweptWater(other.sweptWater()));
                 } finally {
                     player.loaderFluids.restore(simulated);
                 }
@@ -913,6 +928,34 @@ public final class JavaMovementEngine implements MovementEngine {
         }
     }
 
+    /**
+     * How far above the low end the high end of a carried fall distance range ends after the travel's block pass,
+     * which starts {@code range} above {@code moved}'s distance.
+     */
+    private static double fallRangeAfterBlocks(
+            CultPlayer player,
+            PredictionResult result,
+            JavaFallDistance.Moved moved,
+            JavaInsideBlockEffects.Scan scan,
+            Vec3 velocity,
+            double range) {
+        if (result.getSimulationContext().isNoPhysics()) return range;
+        var high = new JavaFallDistance.Moved(
+                moved.fallDistance() + range,
+                moved.movement(),
+                moved.landed(),
+                moved.touchingWater(),
+                moved.touchingLava(),
+                moved.playerEyeFluidContact(),
+                moved.fluidHeights());
+        return Math.max(
+                0,
+                JavaInsideBlockEffects.resolveAfterMove(player, result, scan, high, velocity)
+                                .fallDistance()
+                        - JavaInsideBlockEffects.resolveAfterMove(player, result, scan, moved, velocity)
+                                .fallDistance());
+    }
+
     /** A carried velocity's end-of-tick state after {@code scan}'s block pass, on the root's ground {@code tick}. */
     private static JavaPredictionCarry.State carriedState(
             PredictionResult result,
@@ -945,7 +988,12 @@ public final class JavaMovementEngine implements MovementEngine {
                 fallHigh);
     }
 
-    record TravelState(JavaInsideBlockEffects.State effects, boolean spinRebound) {}
+    /**
+     * {@code boatLastYd} is AbstractBoat#lastYd as the travel's block pass wrote it from 26.4, else null, and
+     * {@code sweptWater} whether that pass met a water.
+     */
+    record TravelState(
+            JavaInsideBlockEffects.State effects, boolean spinRebound, Double boatLastYd, boolean sweptWater) {}
 
     /** The same post-travel effects for late-pass selection and for committed carry. */
     static List<TravelState> beforeBlockEntityPass(
@@ -955,12 +1003,27 @@ public final class JavaMovementEngine implements MovementEngine {
             JavaInsideBlockEffects.Scan scan,
             Vec3 end,
             Vec3 velocity) {
+        return beforeBlockEntityPass(
+                player, result, moved, scan, end, velocity, JavaInsideBlockEffects.travelFall(result, moved));
+    }
+
+    /** {@link #beforeBlockEntityPass} with the block pass's fall bookkeeping {@code fall}, null before 26.4. */
+    static List<TravelState> beforeBlockEntityPass(
+            CultPlayer player,
+            PredictionResult result,
+            JavaFallDistance.Moved moved,
+            JavaInsideBlockEffects.Scan scan,
+            Vec3 end,
+            Vec3 velocity,
+            JavaFallDistance.BlockPass fall) {
         SimulationContext context = result.getSimulationContext();
         var effects = context.isNoPhysics()
                 // Entity#isAffectedByBlocks is false; the old stuck multiplier was never consumed.
                 ? new JavaInsideBlockEffects.State(
                         moved.fallDistance(), velocity, context.getRequiredCurrentMoveStuckSpeed())
-                : JavaInsideBlockEffects.resolveAfterMove(player, result, scan, moved, velocity);
+                : JavaInsideBlockEffects.resolveAfterMove(player, result, scan, moved, velocity, fall);
+        Double boatLastYd = fall == null || context.isNoPhysics() ? null : fall.boatLastYd();
+        boolean sweptWater = fall != null && !context.isNoPhysics() && fall.sweptWater();
         var states = new ArrayList<TravelState>();
         // LivingEntity#aiStep: blocks -> spin attack/rebound -> remaining actor tick -> later entity ticks.
         // Deferring the rebound to the next tick would also scale those later entities' pushes and boosts.
@@ -974,7 +1037,9 @@ public final class JavaMovementEngine implements MovementEngine {
                 states.add(new TravelState(
                         new JavaInsideBlockEffects.State(
                                 afterSpin.fallDistance(), next, afterSpin.stuckSpeed(), afterSpin.powderContact()),
-                        spin.rebound()));
+                        spin.rebound(),
+                        boatLastYd,
+                        sweptWater));
         }
         return states;
     }
@@ -984,12 +1049,13 @@ public final class JavaMovementEngine implements MovementEngine {
      * with the onGround and supporting block that travel's Entity#move left, on this state's velocity, stuck speed
      * and fall distance.
      */
-    private static JavaInsideBlockEffects.State afterPass(
+    private static JavaPassState afterPass(
             CultPlayer player,
             PredictionResult result,
             JavaPassAfterTravel pass,
             Vec3 end,
-            JavaInsideBlockEffects.State effects) {
+            JavaInsideBlockEffects.State effects,
+            boolean sweptWater) {
         SimulationContext context = result.getSimulationContext();
         JavaPassState travel = pass.travel();
         var start = new JavaPassState(
@@ -1003,8 +1069,9 @@ public final class JavaMovementEngine implements MovementEngine {
                 effects.powderContact(),
                 travel.inWater(),
                 travel.inLava(),
-                travel.playerEyeFluidContact());
-        JavaPassState after = JavaBlockEntityPass.run(
+                travel.playerEyeFluidContact(),
+                sweptWater);
+        return JavaBlockEntityPass.run(
                         player,
                         context,
                         context.getPassAfterTravel(),
@@ -1013,8 +1080,11 @@ public final class JavaMovementEngine implements MovementEngine {
                         context.isSneaking(),
                         context.getStart())
                 .state();
+    }
+
+    private static JavaInsideBlockEffects.State effects(JavaPassState state) {
         return new JavaInsideBlockEffects.State(
-                after.fallDistance(), after.velocity(), after.stuckSpeed(), after.powderContact());
+                state.fallDistance(), state.velocity(), state.stuckSpeed(), state.powderContact());
     }
 
     /**

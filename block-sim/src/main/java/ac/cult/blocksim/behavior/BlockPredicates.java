@@ -4,9 +4,13 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.HolderSets;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.BlockPos;
+import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.Direction;
+import ac.cult.blocksim.engine.SimFluidState;
 import ac.cult.blocksim.engine.SimLevel;
+import ac.cult.blocksim.engine.SimWorldView;
 import ac.cult.blocksim.engine.shapes.Shapes;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import java.util.Locale;
 import java.util.Set;
@@ -42,7 +46,7 @@ final class BlockPredicates {
             case "minecraft:matching_blocks" -> HolderSets.contains(data, "block", predicate.get("blocks"), data.registry().block(level.stateAt(pos)).key());
             case "minecraft:matching_block_tag" -> data.tags().getOrDefault("block:" + HolderSets.identifier(predicate.get("tag").getAsString()), Set.of())
                     .contains(data.registry().block(level.stateAt(pos)).key());
-            case "minecraft:matching_fluids" -> HolderSets.contains(data, "fluid", predicate.get("fluids"), level.fluidAt(pos).type());
+            case "minecraft:matching_fluids" -> matchesFluid(level, level.fluidAt(pos), predicate);
             case "minecraft:matching_biomes" -> HolderSets.contains(data, "worldgen/biome", predicate.get("biomes"), level.biomeKeyAt(origin));
             case "minecraft:replaceable" -> data.registry().facts(level.stateAt(pos)).has(StateFacts.REPLACEABLE);
             case "minecraft:solid" -> data.registry().facts(level.stateAt(pos)).has(StateFacts.SOLID);
@@ -58,8 +62,55 @@ final class BlockPredicates {
             // its serialized offset is not applied by the pinned client implementation.
             case "minecraft:unobstructed" -> level.isUnobstructed(Shapes.block().move(origin.x(), origin.y(), origin.z()));
             case "minecraft:volume_match" -> volume(level, origin, predicate);
+            // BelowHeightmapPredicate (26.4) reads a client heightmap the world view does not carry.
+            case "minecraft:below_heightmap" -> throw new SimWorldView.UndecidedQueryException("below_heightmap block predicate");
             default -> throw new IllegalArgumentException("Unsupported block predicate " + predicate.get("type"));
         };
+    }
+
+    /**
+     * MatchingFluidsPredicate. A client before 26.4 holds a flowing liquid as a second fluid type, so a listed fluid
+     * matches by that name; tags are held in the model's names, where both are one type. 26.4 adds the state predicate.
+     */
+    private boolean matchesFluid(SimLevel level, SimFluidState fluid, JsonObject predicate) {
+        JsonElement fluids = predicate.get("fluids");
+        if (level.clientVersion().before(BlockSimClientVersion.V26_4)) {
+            boolean tag = fluids.isJsonPrimitive() && fluids.getAsString().startsWith("#");
+            return HolderSets.contains(data, "fluid", fluids, tag ? fluid.type() : fluid.legacyType());
+        }
+        if (!HolderSets.contains(data, "fluid", fluids, fluid.type())) return false;
+        if (!predicate.has("state")) return true;
+        for (var matcher : predicate.getAsJsonObject("state").entrySet()) {
+            if (!matchesFluidProperty(fluid, matcher.getKey(), matcher.getValue())) return false;
+        }
+        return true;
+    }
+
+    /** StatePropertiesPredicate over a 26.4 fluid state: {@code source} and {@code level} 1 to 8; the empty fluid has neither. */
+    private static boolean matchesFluidProperty(SimFluidState fluid, String name, JsonElement matcher) {
+        if (fluid.isEmpty()) return false;
+        boolean level = name.equals("level");
+        if (!level && !name.equals("source")) return false;
+        int actual = level ? fluid.amount() : fluid.isSource() ? 1 : 0;
+        if (matcher.isJsonPrimitive()) {
+            Integer expected = fluidPropertyValue(level, matcher.getAsString());
+            return expected != null && expected == actual;
+        }
+        var range = matcher.getAsJsonObject();
+        for (String bound : new String[]{"min", "max"}) {
+            if (!range.has(bound)) continue;
+            Integer value = fluidPropertyValue(level, range.get(bound).getAsString());
+            if (value == null || (bound.equals("min") ? actual < value : actual > value)) return false;
+        }
+        return true;
+    }
+
+    private static Integer fluidPropertyValue(boolean level, String value) {
+        if (!level) return value.equals("true") ? Integer.valueOf(1) : value.equals("false") ? Integer.valueOf(0) : null;
+        try {
+            int parsed = Integer.parseInt(value);
+            return parsed >= 1 && parsed <= 8 ? parsed : null;
+        } catch (NumberFormatException invalid) { return null; }
     }
 
     private boolean volume(SimLevel level, BlockPos origin, JsonObject predicate) {

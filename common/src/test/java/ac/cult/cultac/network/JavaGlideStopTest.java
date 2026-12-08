@@ -20,7 +20,7 @@ class JavaGlideStopTest {
     @Test
     void leavingScaffoldingCommitsTheGlideStopBeforeTheNextAirTick() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             // Flag 19: the preceding tick starts in scaffolding and ends in air.
             // Vanilla travelFallFlying -> travelInAir -> stopFallFlying runs on that starting block.
@@ -71,7 +71,7 @@ class JavaGlideStopTest {
     @Test
     void aTickWithoutAPositionPacketStillCommitsTheGlideStop() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var start = new Vec3(4.5, 64.5, 4.5);
             prepare(player, start, ClientVersion.V_26_3);
@@ -89,7 +89,7 @@ class JavaGlideStopTest {
     @Test
     void waterTravelDoesNotApplyTheDryClimbableGlideStop() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var start = new Vec3(4.5, 64.2, 4.5);
             prepare(player, start, ClientVersion.V_26_3);
@@ -111,7 +111,7 @@ class JavaGlideStopTest {
 
     private void assertGlideContinues(int state, ClientVersion version) throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var start = new Vec3(4.5, 64.5, 4.5);
             prepare(player, start, version);

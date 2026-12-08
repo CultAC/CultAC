@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 class HandshakeReentryTest {
     @Test
     void handshakeReadResumeCannotDecodeLoginBeforeCultFinishesTheHandshake() {
-        var runtime = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3));
+        var runtime = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL));
         var routes = new TestTransportRoutes(runtime);
         var channel = new EmbeddedChannel();
         var connection = new CultConnection(channel, routes.dispatcher, ignored -> null);

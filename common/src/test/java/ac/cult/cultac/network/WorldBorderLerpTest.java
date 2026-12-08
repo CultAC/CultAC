@@ -16,7 +16,7 @@ class WorldBorderLerpTest {
     @Test
     void aLerpingBorderCollidesAtItsPreviousTickSize() throws Exception {
         for (ClientVersion client : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3)) {
-            try (var f = new JavaTickFixture(ProtocolVersion.V26_3, client)) {
+            try (var f = new JavaTickFixture(ProtocolVersion.MODEL, client)) {
                 PacketWorldBorder border = f.player.checkManager.getWorldBorder();
                 set(border, "oldDiameter", 16.0D);
                 set(border, "newDiameter", 3.0D);

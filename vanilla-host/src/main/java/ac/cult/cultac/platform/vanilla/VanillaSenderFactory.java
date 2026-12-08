@@ -21,7 +21,19 @@ public final class VanillaSenderFactory extends SenderFactory<CommandSourceStack
     }
 
     public Sender console() {
-        return wrap(VanillaServer.get().createCommandSourceStack());
+        var server = VanillaServer.get();
+        CommandSourceStack stack = server.createCommandSourceStack();
+        // From 26.4 the server has no console source until its respawn dimension is loaded.
+        if (stack == null)
+            stack = new CommandSourceStack(
+                    server,
+                    net.minecraft.world.phys.Vec3.ZERO,
+                    net.minecraft.world.phys.Vec2.ZERO,
+                    null,
+                    net.minecraft.server.permissions.LevelBasedPermissionSet.OWNER,
+                    net.minecraft.network.chat.Component.literal("Server"),
+                    server);
+        return wrap(stack);
     }
 
     @Override

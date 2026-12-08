@@ -95,6 +95,7 @@ public final class PlayerText {
     /** Clientbound packets of numbers, positions, flags and registry ids alone, sent as they are. */
     static final Set<String> TEXT_FREE_CLIENTBOUND = Set.of(
             "add_entity",
+            "add_entity_motion",
             "add_experience_orb",
             "add_transient_block",
             "animate",
@@ -786,8 +787,10 @@ public final class PlayerText {
                 case "set_player_team" -> team();
                 case "explode" -> {
                     ClientboundPackets.EXPLODE.codec().read(in, explode);
-                    values.particle(in, this);
-                    sound();
+                    // 26.4 sends the particle and the sound each behind a presence flag.
+                    boolean optional = version.atLeast(ProtocolVersion.V26_4);
+                    if (!optional || in.readBoolean()) values.particle(in, this);
+                    if (!optional || in.readBoolean()) sound();
                     if (version.atLeast(ProtocolVersion.V1_21_9)) {
                         int particles = count();
                         for (int i = 0; i < particles; i++) {
@@ -796,7 +799,8 @@ public final class PlayerText {
                             Wire.readVarInt(in); // Weight.
                         }
                     }
-                    if (version.atLeast(ProtocolVersion.V26_3)) in.skipBytes(1); // Plays its sound.
+                    // Plays its sound: on 26.3 alone, whose successor leaves the sound absent instead.
+                    if (version.atLeast(ProtocolVersion.V26_3) && !optional) in.skipBytes(1);
                 }
                 case "level_particles" -> {
                     if (version.atLeast(ProtocolVersion.V26_3)) {

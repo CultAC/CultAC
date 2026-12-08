@@ -200,9 +200,7 @@ public final class SectionPool {
             boolean emptyKeepsContents) {
         internCallCounter.incrementAndGet();
 
-        if (section.isEmpty()
-                && !section.hasFluid()
-                && !(emptyKeepsContents && section.maybeHas(CachedSection::isNotAir))) {
+        if (section.isEmpty() && !section.hasFluid() && !(emptyKeepsContents && holdsBlocks(section))) {
             internDedupCounter.incrementAndGet();
             return new ReinternResult(CANONICAL_AIR, true, 0);
         }
@@ -298,6 +296,15 @@ public final class SectionPool {
 
     private static boolean isUniform(CachedSection section) {
         return section.states().isUniform();
+    }
+
+    /**
+     * Whether a cell of {@code section} can hold a block. A section emptied cell by cell keeps the blocks in its
+     * palette while every cell is air.
+     */
+    private static boolean holdsBlocks(CachedSection section) {
+        return section.maybeHas(CachedSection::isNotAir)
+                && !(isUniform(section) && !CachedSection.isNotAir(section.getStateId(0)));
     }
 
     synchronized int nonUniformPoolSize() {

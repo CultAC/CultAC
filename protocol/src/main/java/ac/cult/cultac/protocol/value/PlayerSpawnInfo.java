@@ -2,7 +2,10 @@ package ac.cult.cultac.protocol.value;
 
 import java.util.Objects;
 
-/** Consumed spawn fields; the dimension type ID belongs to the server's dynamic registry. */
+/**
+ * Consumed spawn fields; the dimension type ID belongs to the server's dynamic registry. {@code biomeZoomSeed} is 0
+ * from 26.4, whose CommonPlayerSpawnInfo carries none.
+ */
 public record PlayerSpawnInfo(
         int dimensionTypeId,
         String dimension,

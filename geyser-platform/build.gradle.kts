@@ -91,3 +91,6 @@ tasks.shadowJar {
     }
 }
 tasks.assemble { dependsOn(tasks.shadowJar) }
+
+// Run with -PgeyserLinkageJars=<jars> to check this module against another Geyser build.
+checkGeyserLinkage()

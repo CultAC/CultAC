@@ -199,7 +199,17 @@ public record JavaPassAfterTravel(
                 player, replay, player.checkManager.getSimulationProcessor().getLastPrediction(), null);
         var results = new ArrayList<JavaPassAfterTravel>(velocities.size());
         for (Vec3 velocity : velocities) {
-            for (var outcome : JavaMovementEngine.beforeBlockEntityPass(player, replay, fall, scan, end, velocity)) {
+            // From 26.4 the travel's block pass keeps the fall distance over the movements the scan sweeps.
+            JavaFallDistance.BlockPass blockPass = JavaFallDistance.fallsInBlockPass(context.getVersion())
+                    ? JavaFallDistance.BlockPass.afterTravel(
+                            travelContext.getMovesBeforeTravel(),
+                            moved ? moveStart : context.getStart(),
+                            end,
+                            fall.touchingWater(),
+                            fall.touchingLava())
+                    : null;
+            for (var outcome :
+                    JavaMovementEngine.beforeBlockEntityPass(player, replay, fall, scan, end, velocity, blockPass)) {
                 var effects = outcome.effects();
                 var state = new JavaPassState(
                         end,
@@ -217,7 +227,8 @@ public record JavaPassAfterTravel(
                         effects.powderContact(),
                         fall.touchingWater(),
                         fall.touchingLava(),
-                        fall.playerEyeFluidContact());
+                        fall.playerEyeFluidContact(),
+                        outcome.sweptWater());
                 results.add(new JavaPassAfterTravel(
                         state,
                         pose,

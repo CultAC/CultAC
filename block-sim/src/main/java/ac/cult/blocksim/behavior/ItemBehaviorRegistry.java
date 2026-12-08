@@ -37,7 +37,7 @@ public final class ItemBehaviorRegistry {
         var families = new HashMap<String, ItemBehavior>();
         families.put("net.minecraft.world.item.Item", generalItem);
         var thrown = new SimpleUseItemBehavior(generalItem, SimpleUseItemBehavior.Kind.THROW);
-        for (String family : new String[]{"EggItem", "EnderpearlItem", "ExperienceBottleItem", "SnowballItem", "WindChargeItem"})
+        for (String family : new String[]{"EggItem", "EnderpearlItem", "ExperienceBottleItem", "IceBallItem", "SnowballItem", "WindChargeItem"})
             families.put("net.minecraft.world.item." + family, thrown);
         var acknowledge = new SimpleUseItemBehavior(generalItem, SimpleUseItemBehavior.Kind.ACKNOWLEDGE);
         for (String family : new String[]{"EmptyMapItem", "FishingRodItem", "WritableBookItem", "WrittenBookItem"})
@@ -82,7 +82,8 @@ public final class ItemBehaviorRegistry {
         families.put("net.minecraft.world.item.ScaffoldingBlockItem", new BlockItemBehavior(data, items, generalItem, obstruction, components, BlockItemBehavior.Kind.SCAFFOLDING));
         families.put("net.minecraft.world.item.HangingSignItem", new BlockItemBehavior(data, items, generalItem, obstruction, components, BlockItemBehavior.Kind.HANGING_SIGN));
         families.put("net.minecraft.world.item.SolidBucketItem", new BlockItemBehavior(data, items, generalItem, obstruction, components, BlockItemBehavior.Kind.SOLID_BUCKET));
-        families.put("net.minecraft.world.item.PlaceOnWaterBlockItem", new BlockItemBehavior(data, items, generalItem, obstruction, components, BlockItemBehavior.Kind.WATER_SURFACE));
+        // PlaceOnWaterBlockItem until 26.3, PlaceOnFluidBlockItem from 26.4.
+        families.put("net.minecraft.world.item.PlaceOnFluidBlockItem", new BlockItemBehavior(data, items, generalItem, obstruction, components, BlockItemBehavior.Kind.WATER_SURFACE));
         families.putAll(additionalFamilies);
         for (var item : data.items()) {
             for (String type : item.bindings().get("classHierarchy").split(",")) {

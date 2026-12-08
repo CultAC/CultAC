@@ -70,7 +70,7 @@ class DeadLocalPlayerRemovalTest {
     @Test
     void theRemovalTicksPositionReminderIsDeadMovement() throws Exception {
         // 26.2's LocalPlayer#tick runs sendPosition after tickDeath; 26.3's Minecraft#tick sends nothing once removed.
-        try (var f = standingPlayer(new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_2))) {
+        try (var f = standingPlayer(new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_2))) {
             die(f);
             idleTicks(f, 19);
             // The removal tick skips aiStep; LocalPlayer#sendPosition still sends its 20-tick reminder.

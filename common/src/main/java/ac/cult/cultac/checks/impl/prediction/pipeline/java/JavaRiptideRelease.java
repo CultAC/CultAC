@@ -52,7 +52,8 @@ public final class JavaRiptideRelease {
                         carry != null && carry.powderContact(),
                         water == null ? world.isInWater() : water,
                         lava == null ? world.isInLava() : lava,
-                        world.getEyeFluidContact());
+                        world.getEyeFluidContact(),
+                        false);
                 JavaPassState moved = null;
                 JavaBlockEntityMove.Moved lifted = null;
                 if (lift) {

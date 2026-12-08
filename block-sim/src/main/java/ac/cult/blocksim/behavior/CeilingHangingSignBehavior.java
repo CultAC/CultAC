@@ -32,7 +32,7 @@ public final class CeilingHangingSignBehavior extends SignBehavior {
         int rotation = attached ? Rotation16.fromDegrees(context.rotation() + 180.0F) : Rotation16.fromDirection(direction.opposite());
         int state = level.registry().with(block.defaultState(), "attached", Boolean.toString(attached));
         state = level.registry().with(state, "rotation", Integer.toString(rotation));
-        return level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(context.clickedPos()).type().equals("minecraft:water")));
+        return level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(context.clickedPos()).isSourceOfType("minecraft:water")));
     }
     @Override
     public int updateShape(SimLevel level, int state, BlockPos pos, Direction direction, BlockPos neighborPos, int neighborState) {

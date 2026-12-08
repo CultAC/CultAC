@@ -36,7 +36,7 @@ public final class BedrockClientBlockShapeMappings {
 
     public static void initialize() {
         BedrockCollisionOverrideCatalog artifact = BedrockCollisionOverrideCatalog.bundled();
-        int nativeModelProtocol = ProtocolVersion.V26_3.protocol();
+        int nativeModelProtocol = ProtocolVersion.MODEL.protocol();
         ClientVersion catalogVersion = ClientVersion.fromProtocolVersion(artifact.javaProtocol());
         int[] mappings = BedrockServerStateMappings.create(
                 nativeModelProtocol,
@@ -81,7 +81,7 @@ public final class BedrockClientBlockShapeMappings {
     }
 
     static Snapshot build(BedrockCollisionOverrideCatalog catalog) {
-        return build(catalog, ClientVersion.fromProtocolVersion(ProtocolVersion.V26_3.protocol()));
+        return build(catalog, ClientVersion.fromProtocolVersion(ProtocolVersion.MODEL.protocol()));
     }
 
     static Snapshot build(BedrockCollisionOverrideCatalog catalog, ClientVersion catalogVersion) {

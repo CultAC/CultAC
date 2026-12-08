@@ -74,7 +74,7 @@ class MultiActionsOSignEditorTest {
     }
 
     private JavaTickFixture chestOpen() throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3);
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3);
         enableCheck(f);
         f.tickEnd();
         look(f, YAW);

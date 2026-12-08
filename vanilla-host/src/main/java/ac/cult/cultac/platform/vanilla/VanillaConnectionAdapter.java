@@ -58,7 +58,8 @@ public final class VanillaConnectionAdapter implements PlatformConnection {
         if (authenticatedProfile() == null) return null;
         int protocol = ViaVersionUtil.isAvailable() ? ViaConnectionProtocol.originalProtocol(channel) : -1;
         if (protocol == -1) protocol = SharedConstants.getProtocolVersion();
-        if (protocol < 768 || protocol > 777) return null;
+        protocol = ProtocolVersion.canonical(protocol);
+        if (protocol < 768 || protocol > ProtocolVersion.MODEL.protocol()) return null;
         return ProtocolVersion.of(protocol);
     }
 

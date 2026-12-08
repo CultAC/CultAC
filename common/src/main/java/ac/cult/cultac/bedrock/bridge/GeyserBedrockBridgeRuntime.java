@@ -3,6 +3,7 @@ package ac.cult.cultac.bedrock.bridge;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.logging.BedrockPacketLogOutboundHandler;
 import ac.cult.cultac.bedrock.logging.BedrockPacketLogger;
+import ac.cult.cultac.bedrock.player.BedrockClientBlockStates;
 import ac.cult.cultac.bedrock.player.BedrockClientChunks;
 import ac.cult.cultac.bedrock.player.BedrockLoadingScreenState;
 import ac.cult.cultac.bedrock.prediction.BedrockPredictionDebug;
@@ -139,7 +140,6 @@ import org.geysermc.geyser.session.GeyserSession;
 import org.geysermc.geyser.session.cache.BlockBreakHandler;
 import org.geysermc.geyser.util.BlockUtils;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction;
-import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerAction;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerActionPacket;
 
 public final class GeyserBedrockBridgeRuntime {
@@ -199,6 +199,7 @@ public final class GeyserBedrockBridgeRuntime {
 
         GeyserUtil.forceForwardPlayerPing();
         refreshCollisionMappings();
+        BedrockClientBlockStates.install(GeyserClientBlockStates::of);
         if (ViaVersionUtil.isAvailable() && !Via.getManager().isInitialized()) {
             Via.getManager().addPostEnableListener(RuntimeEnvironment.guard(() -> {
                 if (started) {
@@ -296,6 +297,7 @@ public final class GeyserBedrockBridgeRuntime {
 
     public static synchronized void stop() {
         started = false;
+        BedrockClientBlockStates.uninstall();
         if (sprintTranslator != null) {
             sprintTranslator.close();
             sprintTranslator = null;
@@ -1341,7 +1343,7 @@ public final class GeyserBedrockBridgeRuntime {
             BlockBreakHandler breaking = connection.getBlockBreakHandler();
             if (!block.equals(breaking.getCurrentBlockPos())) return;
             connection.sendDownstreamGamePacket(
-                    new ServerboundPlayerActionPacket(PlayerAction.CANCEL_DIGGING, block, Direction.DOWN, 0));
+                    new ServerboundPlayerActionPacket(GeyserPlayerActions.ABORT_DIG, block, Direction.DOWN, 0));
             breaking.reset();
         }
 

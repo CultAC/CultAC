@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 class InventoryValidationTest {
     private static InventoryItem item(String key, int count) {
         return new InventoryItem(
-                ModelRegistryData.load(ProtocolVersion.V26_3)
+                ModelRegistryData.load(ProtocolVersion.MODEL)
                         .registry("minecraft:item")
                         .id(key),
                 count);

@@ -19,7 +19,7 @@ class BlockSimulatorTest {
     private static final MiningSpeed.State MINING = new MiningSpeed.State(true, false, 0, 1, .2, -1, -1, -1);
     static {
         try {
-            DATA = DataTables.load("26.3"); ITEMS = new ItemRegistry(DATA);
+            DATA = DataTables.load(DataTables.VERSION); ITEMS = new ItemRegistry(DATA);
             var templates = new ItemTemplates(ITEMS);
             ItemBehavior unused = new ItemBehavior() {
                 public SimInteraction useOn(UseContext context) { return SimInteraction.PASS; }
@@ -53,7 +53,7 @@ class BlockSimulatorTest {
     @Test void sharedFactoryUsesReceivedDefaultsForReplacementBucketsAndPottedItems() throws Exception {
         var marker = com.google.gson.JsonParser.parseString("\"Client registry default\"");
         var items = new ItemRegistry(DATA, key -> ITEMS.defaults(key).with("minecraft:custom_name", marker));
-        var simulator = BlockSimulator.create(DATA, items, InteractionRegistries.load("26.3"), (context, state, shape) -> true,
+        var simulator = BlockSimulator.create(DATA, items, InteractionRegistries.load(DataTables.VERSION), (context, state, shape) -> true,
             new ConsumableBehavior(context -> { throw new AssertionError("These actions do not consume food"); }));
         var action = new SimAction.UseOn(Hand.MAIN_HAND, new BlockHit(GROUND, Direction.UP, new Vec3(.5, 65, .5), false));
         var owner = player("powder_snow_bucket");
@@ -143,7 +143,8 @@ class BlockSimulatorTest {
             if (variant == 2) stack.components(stack.components().with("minecraft:block_transformer",
                 new com.google.gson.JsonPrimitive("minecraft:shovel")));
             var result = simulator.simulate(action, new SimInput(world(true), owner,
-                new SimCooldowns(0, Map.of()), null, BreakSession.State.initial(ITEMS.empty())));
+                new SimCooldowns(0, Map.of()), null, BreakSession.State.initial(ITEMS.empty()),
+                HolderSets.Overlay.EMPTY, BlockSimClientVersion.V26_3));
             assertEquals(variant != 1, result.interaction().consumesAction());
             assertEquals(variant == 1 ? 0 : 1, result.writes().size());
             if (variant != 1) assertEquals(state("dirt_path"), result.writes().getFirst().newState());

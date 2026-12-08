@@ -2,6 +2,7 @@ package ac.cult.blocksim.behavior;
 
 import ac.cult.blocksim.data.BlockDefinition;
 import ac.cult.blocksim.engine.BlockPos;
+import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.Direction;
 import ac.cult.blocksim.engine.SimLevel;
 import ac.cult.blocksim.engine.shapes.Shapes;
@@ -16,8 +17,11 @@ public final class SpeleothemBehavior extends BlockBehavior {
     public SpeleothemBehavior(Set<String> speleothems) { this.speleothems = Set.copyOf(speleothems); }
     private static Direction tip(SimLevel level, int state) { return Direction.valueOf(level.registry().value(state, "vertical_direction").toUpperCase(Locale.ROOT)); }
 
+    /** SpeleothemBlock.isSpeleothemWithDirection: from 26.4 a tagged block that is no SpeleothemBlock has no direction. */
     private boolean sameDirection(SimLevel level, int state, Direction direction) {
-        return speleothems.contains(level.registry().block(state).key()) && tip(level, state) == direction;
+        return speleothems.contains(level.registry().block(state).key())
+            && (level.clientVersion().before(BlockSimClientVersion.V26_4) || isFamily(level, state, "SpeleothemBlock"))
+            && tip(level, state) == direction;
     }
 
     private boolean valid(SimLevel level, int state, BlockPos pos, Direction direction) {
@@ -60,7 +64,18 @@ public final class SpeleothemBehavior extends BlockBehavior {
         if (direction == null) return -1;
         state = level.registry().with(state, "vertical_direction", direction.name().toLowerCase(Locale.ROOT));
         state = level.registry().with(state, "thickness", thickness(level, state, pos, direction, !context.secondaryUseActive()));
-        return level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(pos).is("minecraft:water")));
+        state = level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(pos).isSourceOfType("minecraft:water")));
+        return level.registry().hasProperty(state, "attached")
+            ? level.registry().with(state, "attached", Boolean.toString(startsColumn(level, state, pos))) : state;
+    }
+
+    /** IcicleBlock.getStateForPlacement: isStalactiteStartPos or isStalagmiteStartPos, the block behind is not this block. */
+    private boolean startsColumn(SimLevel level, int state, BlockPos pos) {
+        for (Direction direction : new Direction[]{Direction.DOWN, Direction.UP}) {
+            if (sameDirection(level, state, direction)
+                && !level.registry().sameBlock(level.stateAt(pos.relative(direction.opposite())), state)) return true;
+        }
+        return false;
     }
 
     @Override

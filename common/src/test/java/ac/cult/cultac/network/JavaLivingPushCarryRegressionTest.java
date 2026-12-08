@@ -34,7 +34,7 @@ class JavaLivingPushCarryRegressionTest {
     void lateRemotePlayerReadsTheRefreshedLocalScale(float oldScale, float newScale, boolean reportAfterPass)
             throws Exception {
         try (var f = reportAfterPass
-                ? new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)
+                ? new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)
                 : new JavaTickFixture(ProtocolVersion.V26_2, ClientVersion.V_26_2)) {
             Vec3 start = new Vec3(0.5, 80, 0.5);
             f.place(start, Vec3.ZERO);

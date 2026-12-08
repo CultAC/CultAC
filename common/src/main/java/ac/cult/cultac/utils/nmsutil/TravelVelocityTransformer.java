@@ -4,6 +4,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaInsideBlockEffects;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRiddenTravel;
@@ -136,7 +137,7 @@ public final class TravelVelocityTransformer {
                     keepBranches);
             if ((waterTravel || lavaTravel) && !(context.getVehicle() instanceof PacketEntityHappyGhast)) {
                 // HappyGhast#travel uses travelFlying.
-                if (horizontalCollision && !nautilusWaterTravel)
+                if (horizontalCollision && !nautilusWaterTravel && hopsOutOfFluid(player, context))
                     for (int i = branchStart, size = frictions.size(); i < size; i++) {
                         Vec3 velocity = frictions.get(i);
                         var free = JavaFluidHopVelocity.isFree(player, result, velocity);
@@ -179,6 +180,18 @@ public final class TravelVelocityTransformer {
         }
 
         return frictions;
+    }
+
+    /**
+     * From 26.4 LivingEntity#jumpOutOfFluid hops only an entity that is jumping, swimming or has a controlling
+     * passenger; the vehicle travelling here is the one the player controls.
+     */
+    private static boolean hopsOutOfFluid(CultPlayer player, SimulationContext context) {
+        return player.isBedrockMovement()
+                || context.getVersion().isOlderThan(ClientVersion.V_26_4)
+                || context.getVehicle() != null
+                || ClientKeyInput.jumping(player)
+                || context.getWorldData().isSwimming();
     }
 
     /**

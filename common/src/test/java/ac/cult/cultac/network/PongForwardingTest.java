@@ -262,7 +262,7 @@ class PongForwardingTest {
 
     private static final class Client implements AutoCloseable {
         final RecordConsumerServices services = new RecordConsumerServices();
-        final RecordReceiveFixture f = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        final RecordReceiveFixture f = new RecordReceiveFixture(ProtocolVersion.MODEL);
         final AutoCloseable observeOnly;
         final PlatformPlayer platform = mock(PlatformPlayer.class);
         final int pingType = clientbound("ping");

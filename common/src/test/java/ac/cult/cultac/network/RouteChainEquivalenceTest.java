@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test;
 /** Routes call exactly what a loop over their handlers calls: same order, arguments, event state and failure. */
 class RouteChainEquivalenceTest {
     private static final PacketHandlerScanner SCANNER =
-            new PacketHandlerScanner(TestProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3)));
+            new PacketHandlerScanner(TestProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL)));
     private static final CultPlayer PLAYER = mock(CultPlayer.class);
 
     @Test

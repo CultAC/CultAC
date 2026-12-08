@@ -3,6 +3,7 @@ package ac.cult.cultac.utils.nmsutil;
 import ac.cult.blocksim.data.FluidTags;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.runner.PredictionScratch;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
@@ -43,6 +44,46 @@ public final class WaterCurrent {
         SimpleCollisionBox entityBox = getWaterCurrentInteractionBox(scratchBox(player), player, context, position);
         return calculateFluidCurrent(
                 player, entityBox, vehicle == null, velocityBeforeCurrent, FluidTags.LAVA, lavaCurrentScale(player));
+    }
+
+    /**
+     * The impulses EntityFluidInteraction#applyCurrentsTo sums from 26.4, one for each fluid touching the player or its
+     * controlled root at {@code position}, before the minimum push; null where no fluid has one.
+     */
+    public static Vec3 calculateImpulse(CultPlayer player, SimulationContext context, Vec3 position) {
+        SimpleCollisionBox box = getWaterCurrentInteractionBox(scratchBox(player), player, context, position);
+        return calculateImpulse(player, box, context.getVehicle() == null);
+    }
+
+    /** {@link #calculateImpulse(CultPlayer, SimulationContext, Vec3)} for the entity whose box is {@code entityBox}. */
+    public static Vec3 calculateImpulse(CultPlayer player, SimpleCollisionBox entityBox, boolean playerEntity) {
+        if (!FluidCurrent.mayTouchFluid(player, entityBox)) return null;
+        FluidCurrent current = new FluidCurrent();
+        Vec3 impulse = null;
+        if (current.computeImpulse(player, entityBox, playerEntity, FluidTags.WATER, 0.014D))
+            impulse = new Vec3(current.x, current.y, current.z);
+        if (current.computeImpulse(player, entityBox, playerEntity, FluidTags.LAVA, lavaCurrentScale(player)))
+            impulse = impulse == null
+                    ? new Vec3(current.x, current.y, current.z)
+                    : impulse.add(current.x, current.y, current.z);
+        return impulse;
+    }
+
+    /**
+     * {@code velocity} after Entity#updateFluidInteraction pushes a non-player entity in {@code entityBox}: by water
+     * and then by lava, whose minimum-push test reads the velocity water changed, or from 26.4 by their one sum.
+     */
+    public static Vec3 withNonPlayerCurrents(CultPlayer player, SimpleCollisionBox entityBox, Vec3 velocity) {
+        if (!player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)) {
+            Vec3 impulse = calculateImpulse(player, entityBox, false);
+            return impulse == null
+                    ? velocity
+                    : velocity.add(FluidCurrent.pushedImpulse(velocity.x, velocity.z, impulse));
+        }
+        Vec3 water = calculateNonPlayerWaterCurrent(player, entityBox, velocity);
+        if (water != null) velocity = velocity.add(water);
+        Vec3 lava = calculateNonPlayerLavaCurrent(player, entityBox, velocity);
+        return lava == null ? velocity : velocity.add(lava);
     }
 
     public static Vec3 calculateNonPlayerWaterCurrent(

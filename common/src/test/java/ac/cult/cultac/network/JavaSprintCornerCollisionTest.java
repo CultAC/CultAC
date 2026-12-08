@@ -242,7 +242,7 @@ class JavaSprintCornerCollisionTest {
      */
     @Test
     void aMinorCollisionMeasuresTheAngleWithTheSineTablesInputLength() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
             f.input(FORWARD);
             Vec3 start = new Vec3(0.040633049108459114, -0.0784000015258789, 0.1440767104512006);
             Vec3 target = new Vec3(0.04996279180568308, 0.0, 0.26476004861785896);
@@ -281,7 +281,7 @@ class JavaSprintCornerCollisionTest {
      */
     @Test
     void aCollisionOnlyOneAcceptedStartingVelocityMeetsIsNotHard() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
             f.input(SPRINT);
             Vec3 target = new Vec3(-5.261263668216998E-4, -0.046906671964435986, -0.04582122501415142);
             Vec3 clipped = new Vec3(-0.02082176970108284, -0.46085035948982184, -0.0228242643455535);
@@ -322,7 +322,7 @@ class JavaSprintCornerCollisionTest {
      */
     @Test
     void aCollisionEveryAcceptedStartingVelocityMeetsStaysHard() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
             f.input(SPRINT);
             Vec3 target = new Vec3(-7.248394140333403E-4, -0.046906671964435986, -0.04582122501415142);
             Vec3 clipped = new Vec3(-0.02082176970108284, -0.46085035948982184, -0.0228242643455535);

@@ -117,7 +117,11 @@ public class BoatTransform implements UncertaintyHandler {
 
         BoatTickResult tick = turnedTo(player, result, yaw);
         BoatTickState state = tick.state();
-        if (JavaFallDistance.runsFallDamageCallback(context.getVersion(), true)) {
+        if (JavaFallDistance.fallsInBlockPass(context.getVersion())) {
+            // From 26.4 AbstractBoat#checkFallDamage runs in the block pass after the move, on the deltaMovement the
+            // move's collisions and that pass's callbacks left.
+            if (result.getJavaBoatLastYd() != null) state = state.withLastYd(result.getJavaBoatLastYd());
+        } else if (JavaFallDistance.runsFallDamageCallback(context.getVersion(), true)) {
             Vec3 stuck = context.getRequiredCurrentMoveStuckSpeed();
             boolean consumesStuck = context.consumesStuckSpeed() || stuck != null && stuck.lengthSqr() > 1.0E-7;
             state = state.withLastYd(state.nullifyNextY() || consumesStuck ? 0 : tick.vector().y);
@@ -255,11 +259,9 @@ public class BoatTransform implements UncertaintyHandler {
         SimpleCollisionBox fluidBox = player.boatData.fluidInteractionBox == null
                 ? context.getFromMaximumExtent()
                 : player.boatData.fluidInteractionBox;
-        Vec3 water = WaterCurrent.calculateNonPlayerWaterCurrent(player, fluidBox, vector);
-        if (water != null) vector = vector.add(water);
-        // The lava current's minimum-push test reads the delta the water current already changed.
-        Vec3 lava = WaterCurrent.calculateNonPlayerLavaCurrent(player, fluidBox, vector);
-        return lava == null ? vector : vector.add(lava);
+        // The lava current's minimum-push test reads the delta the water current already changed; from 26.4
+        // EntityFluidInteraction#applyCurrentsTo sums both under one test.
+        return WaterCurrent.withNonPlayerCurrents(player, fluidBox, vector);
     }
 
     private static FloatBoatResult floatBoat(

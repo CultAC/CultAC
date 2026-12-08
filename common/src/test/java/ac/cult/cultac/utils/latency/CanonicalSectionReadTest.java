@@ -35,7 +35,11 @@ class CanonicalSectionReadTest {
     private static final int SOURCE = 30_000;
     private static final int BIOMES = 90;
     private static final ProtocolVersion[] VERSIONS = {
-        ProtocolVersion.V1_21_4, ProtocolVersion.V1_21_5, ProtocolVersion.V26_1, ProtocolVersion.V26_3
+        ProtocolVersion.V1_21_4,
+        ProtocolVersion.V1_21_5,
+        ProtocolVersion.V26_1,
+        ProtocolVersion.V26_3,
+        ProtocolVersion.V26_4
     };
 
     @Test
@@ -95,16 +99,16 @@ class CanonicalSectionReadTest {
         int singles = 0;
         for (int round = 0; round < 4000; round++) {
             byte[] wire =
-                    variant(random, container(random, ProtocolVersion.V26_3, false, BIOMES, round % 5 == 0), round);
+                    variant(random, container(random, ProtocolVersion.MODEL, false, BIOMES, round % 5 == 0), round);
             for (int path = 0; path < 2; path++) {
                 List<ByteBuf> copying = buffers(wire), read = buffers(wire);
                 for (int kind = 0; kind < copying.size(); kind++) {
                     ByteBuf full = copying.get(kind), input = read.get(kind);
                     try {
                         String expected = values(() -> {
-                            var section = PalettedSection.readBiomes(full, ProtocolVersion.V26_3, BIOMES);
-                            int[] values = new int[64];
-                            for (int i = 0; i < 64; i++) values[i] = section.get(i);
+                            var section = PalettedSection.readBiomes(full, ProtocolVersion.MODEL, BIOMES);
+                            int[] values = new int[section.size()];
+                            for (int i = 0; i < values.length; i++) values[i] = section.get(i);
                             return values;
                         });
                         boolean uniform = path == 1;
@@ -195,7 +199,7 @@ class CanonicalSectionReadTest {
         var random = new SplittableRandom(0x2EC5L);
         int canonical = 0;
         for (int round = 0; round < 3000; round++) {
-            byte[] wire = container(random, ProtocolVersion.V26_3, true, STATES, false);
+            byte[] wire = container(random, ProtocolVersion.MODEL, true, STATES, false);
             if (round % 3 == 0) wire = new byte[] {0, 0};
             int nonEmpty = round % 4 == 0 ? random.nextInt(4097) : round % 11 == 0 ? -1 : 0;
             int fluids = round % 5 == 0 ? random.nextInt(4097) : round % 2 == 0 ? -1 : 0;
@@ -206,7 +210,7 @@ class CanonicalSectionReadTest {
                         ? PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire))
                         : PalettedSection.readCanonicalBlocksPooled(
                                         Unpooled.wrappedBuffer(wire),
-                                        ProtocolVersion.V26_3,
+                                        ProtocolVersion.MODEL,
                                         STATES,
                                         IntUnaryOperator.identity(),
                                         STATES,
@@ -312,9 +316,13 @@ class CanonicalSectionReadTest {
         assertNotSame(first, canonicalBlocks(new byte[] {0, 1}, STATES - 1));
         for (int round = 0; round < 3; round++)
             for (int target = 60; target < 64; target++) {
-                var biome = canonicalBiome(5, target);
-                assertSame(biome, canonicalBiome(5, target));
-                assertEquals(5, biome.get(63));
+                // A section of the 4x4x4 noise cells and one of 26.4's cell per block are each canonical.
+                for (var version : List.of(ProtocolVersion.V26_3, ProtocolVersion.V26_4)) {
+                    var biome = canonicalBiome(version, 5, target);
+                    assertSame(biome, canonicalBiome(version, 5, target));
+                    assertEquals(PalettedSection.biomeCells(version), biome.size());
+                    assertEquals(5, biome.get(biome.size() - 1));
+                }
             }
     }
 
@@ -363,7 +371,7 @@ class CanonicalSectionReadTest {
     private static PalettedSection canonicalBlocks(byte[] wire, int target) {
         return PalettedSection.readCanonicalBlocksPooled(
                         Unpooled.wrappedBuffer(wire),
-                        ProtocolVersion.V26_3,
+                        ProtocolVersion.MODEL,
                         STATES,
                         IntUnaryOperator.identity(),
                         target,
@@ -371,10 +379,10 @@ class CanonicalSectionReadTest {
                 .states();
     }
 
-    private static PalettedSection canonicalBiome(int biome, int target) {
+    private static PalettedSection canonicalBiome(ProtocolVersion version, int biome, int target) {
         return PalettedSection.readCanonicalBiomes(
                 Unpooled.wrappedBuffer(new byte[] {0, (byte) biome}),
-                ProtocolVersion.V26_3,
+                version,
                 BIOMES,
                 IntUnaryOperator.identity(),
                 target);
@@ -481,7 +489,7 @@ class CanonicalSectionReadTest {
     }
 
     private static int[] values(PalettedSection section) {
-        int[] values = new int[64];
+        int[] values = new int[section.size()];
         for (int i = 0; i < values.length; i++) values[i] = section.get(i);
         return values;
     }
@@ -531,12 +539,14 @@ class CanonicalSectionReadTest {
     }
 
     /**
-     * A block or biome container with random width, palette (duplicates included) and stored codes; half of them hold
-     * a single entry, some of those outside the registry.
+     * A block or biome container of {@code version}'s wire with random width, palette (duplicates included) and stored
+     * codes; half of them hold a single entry, some of those outside the registry. A biome container holds 64 cells and
+     * is local to 3 bits before 26.4, and from it a cell per block, local to 8 bits.
      */
     private static byte[] container(
             SplittableRandom random, ProtocolVersion version, boolean blocks, int source, boolean malformed) {
-        int size = blocks ? 4096 : 64, minimum = blocks ? 4 : 1, maximum = blocks ? 8 : 3;
+        int size = blocks ? 4096 : PalettedSection.biomeCells(version), minimum = blocks ? 4 : 1;
+        int maximum = blocks || version.atLeast(ProtocolVersion.V26_4) ? 8 : 3;
         int globalBits = 32 - Integer.numberOfLeadingZeros(source - 1);
         int wireBits = random.nextBoolean() ? 0 : random.nextInt(maximum + 2);
         boolean global = wireBits > maximum;
