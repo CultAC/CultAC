@@ -188,6 +188,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private boolean cameraTravelUnknown;
     // Whether the prediction under way is judged against a position the client sent; only such a move shows its build.
     private boolean predictingReportedMove;
+    // Whether a tick that sent no movement landed, and no movement has carried its onGround to the server since.
+    private boolean landedUnsent;
     // PacketStateData#acceptedClientTick of the client tick whose entity moves before travel have been replayed.
     private int entityMovesTick = Integer.MIN_VALUE;
     private int debugUncertaintyTick = Integer.MIN_VALUE;
@@ -941,6 +943,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         if (!didFlagNoFall || result.isExempt()) {
                             this.lastOnGround = DesyncStatus.fromBoolean(flying.onGround());
                         }
+                        this.stageUnsentLanding(result);
                     } else {
                         // PlayerInput precedes the passenger Rot each riding tick, even
                         // when this passenger never commits a vehicle prediction.
@@ -988,6 +991,12 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             } else {
                 this.lastOnGround = DesyncStatus.fromBoolean(packetOnGround);
             }
+            // LocalPlayer#sendPosition sends the position Entity#move left, so the client was never at one that rises
+            // where no accepted move does: the move is set back.
+            if (result != null && !result.isExempt() && result.isUnmovedRise()) {
+                this.player.checkManager.getNoFall().executeViolationSetback();
+            }
+            this.stageUnsentLanding(result);
 
             this.player.onGround = packetOnGround;
         }
@@ -2404,6 +2413,21 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return this.predictingStationaryTick;
     }
 
+    /** Whether the prediction running now is judged against a position the client sent. */
+    public boolean isPredictingReportedMove() {
+        return this.predictingReportedMove;
+    }
+
+    /** Stages the onGround of a landing no movement carried, for the movement the server is about to receive. */
+    private void stageUnsentLanding(PredictionResult result) {
+        if (!this.landedUnsent
+                || result == null
+                || result.isExempt()
+                || this.player.getSetbackTeleportUtil().isPendingSetback()) return;
+        this.landedUnsent = false;
+        this.player.packetStateData.stageDesiredOnGround(true);
+    }
+
     private PredictionResult advanceNoPositionClientTick(Vec3 position, float xRot, float yRot) {
         // sendPosition emits StatusOnly if its cached ground bit changes. With no movement packet,
         // travel's reported ground is still that cache, even if last tick's later piston move cleared
@@ -2519,6 +2543,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.commitPredictionState(result, end, movement, xRot, yRot, movementProfile);
             this.lastOnGround = DesyncStatus.fromBoolean(
                     result.getDesiredOnGround() == null ? reportedOnGround : result.getDesiredOnGround());
+            // LocalPlayer#sendPosition sends StatusOnly whenever onGround changes. A tick that landed and sent no
+            // movement gave the server no onGround, so the next movement carries it.
+            if (this.predictingAtTickEnd && !reportedOnGround && Boolean.TRUE.equals(result.getDesiredOnGround())) {
+                this.landedUnsent = true;
+            }
         } else if (result.isExempt()) {
             // An exempt tick still ran LocalPlayer#tick, so it commits its simulated travel as a sent exempt move does.
             if (end != position) this.commitPlayerPosition(end);
@@ -2780,6 +2809,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     public void handleRespawn() {
         this.lastOnGround = DesyncStatus.FALSE;
+        this.landedUnsent = false;
         this.lastFlying.setRaw(20);
         this.lastSneaking = false;
         this.player.packetStateData.bedrockTranslatedMovement.clear();

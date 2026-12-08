@@ -125,6 +125,11 @@ public class PredictionResult {
     @Setter
     Boolean desiredOnGround = null;
 
+    /** Whether the position the client sent rises though the accepted move does not. */
+    @Getter
+    @Setter
+    boolean unmovedRise;
+
     @Setter
     Object profileResult;
 
