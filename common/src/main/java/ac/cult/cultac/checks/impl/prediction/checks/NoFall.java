@@ -78,13 +78,17 @@ public class NoFall implements EngineCheck {
         double validY = result.getAcceptedClosestToTarget().y;
         double targetY = result.getTarget().y;
         // > 0 resets fall damage, we must protect against this
-        if (validY <= 0 && targetY > 0 && !result.getSimulationContext().isOnGround()) {
+        boolean sent = player.checkManager.getSimulationProcessor().isPredictingReportedMove();
+        if (validY <= 0
+                && targetY > 0
+                && (sent || !result.getSimulationContext().isOnGround())) {
             result.addFlag(
                     noFallPseudo,
                     () -> NumFormatter.formatNumberStandard(targetY) + " > "
                             + NumFormatter.formatNumberStandard(validY),
                     0.1);
             flaggedNoFall = true;
+            result.setUnmovedRise(sent);
         }
 
         if (flaggedNoFall) {

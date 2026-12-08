@@ -135,6 +135,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private boolean preferInFlight;
     // A tick without a position is judged by the prediction that probes it.
     private boolean judgesProbe;
+    // Whether the prediction under way is judged against a position the client sent.
+    private boolean predictingReportedMove;
     DesyncStatus lastOnGround = DesyncStatus.FALSE;
     LastInstance lastFlying = new LastInstance(this.player);
     boolean lastSneaking = false;
@@ -480,13 +482,19 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             }
 
             boolean packetOnGround = positionUpdate.isOnGround();
-            PredictionResult result = this.callPrediction(
-                    positionUpdate.getTo(),
-                    positionUpdate.getFrom(),
-                    packetOnGround,
-                    this.player.xRot,
-                    this.player.yRot,
-                    positionUpdate.getAuthoredMovementFrame());
+            PredictionResult result;
+            this.predictingReportedMove = true;
+            try {
+                result = this.callPrediction(
+                        positionUpdate.getTo(),
+                        positionUpdate.getFrom(),
+                        packetOnGround,
+                        this.player.xRot,
+                        this.player.yRot,
+                        positionUpdate.getAuthoredMovementFrame());
+            } finally {
+                this.predictingReportedMove = false;
+            }
             boolean didFlagNoFall = result != null
                     && !result.isExempt()
                     && (result.hasFlag(NoFallPseudo.class) || result.isGroundHeld());
@@ -500,6 +508,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 }
             } else {
                 this.lastOnGround = DesyncStatus.fromBoolean(packetOnGround);
+            }
+            // LocalPlayer#sendPosition sends the position Entity#move left, so the client was never at one that rises
+            // where no accepted move does: the move is set back.
+            if (result != null && !result.isExempt() && result.isUnmovedRise()) {
+                this.player.checkManager.getNoFall().executeViolationSetback();
             }
 
             this.player.onGround = packetOnGround;
@@ -3278,6 +3291,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     @Generated
     public DesyncStatus getLastOnGround() {
         return this.lastOnGround;
+    }
+
+    /** Whether the prediction running now is judged against a position the client sent. */
+    public boolean isPredictingReportedMove() {
+        return this.predictingReportedMove;
     }
 
     public void setLastOnGround(DesyncStatus lastOnGround) {

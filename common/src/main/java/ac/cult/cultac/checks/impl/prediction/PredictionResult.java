@@ -146,6 +146,11 @@ public class PredictionResult {
     @Setter
     Boolean desiredOnGround = null;
 
+    /** Whether the position the client sent rises though the accepted move does not. */
+    @Getter
+    @Setter
+    boolean unmovedRise;
+
     /** Whether the tick is a zero move holding the ground the client stood on at a teleport's destination. */
     @Getter
     @Setter
