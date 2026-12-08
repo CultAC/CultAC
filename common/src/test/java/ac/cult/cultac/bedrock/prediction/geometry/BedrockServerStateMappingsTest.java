@@ -7,46 +7,52 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.protocol.ProtocolVersion;
-import ac.cult.cultac.protocol.data.ModelBlockStates;
-import ac.cult.cultac.protocol.data.ModelRegistryData;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
-/** The bundled Bedrock collision catalog indexes Java 26.3 block states; the model's states must reach them. */
+/** The bundled Bedrock collision catalog indexes the model's block states, the blocks 26.4 added among them. */
 class BedrockServerStateMappingsTest {
     @Test
-    void everyCatalogStateIsReachedFromTheModelStateOfTheSameName() {
+    void theCatalogHoldsEveryModelStateUnderItsOwnId() {
         OfflineCultTestBootstrap.installConfig();
         var catalog = BedrockCollisionOverrideCatalog.bundled();
-        ProtocolVersion catalogVersion = ProtocolVersion.of(catalog.javaProtocol());
-        assertEquals(ProtocolVersion.V26_3, catalogVersion);
-        int modelStates = DataTables.defaults().registry().stateCount();
+        assertEquals(ProtocolVersion.MODEL, ProtocolVersion.of(catalog.javaProtocol()));
+        var registry = DataTables.defaults().registry();
+        assertEquals(registry.stateCount(), catalog.javaStateCount());
         int[] toCatalog = BedrockServerStateMappings.create(
-                ProtocolVersion.MODEL.protocol(), modelStates, catalog.javaProtocol(), catalog.javaStateCount());
-        assertEquals(modelStates, toCatalog.length);
+                ProtocolVersion.MODEL.protocol(),
+                registry.stateCount(),
+                catalog.javaProtocol(),
+                catalog.javaStateCount());
+        for (int state = 0; state < toCatalog.length; state++) assertEquals(state, toCatalog[state]);
 
-        var catalogNames = ModelRegistryData.load(catalogVersion);
-        var modelNames = ModelRegistryData.load(ProtocolVersion.MODEL);
-        assertEquals(catalog.javaStateCount(), catalogNames.blockStates().size());
-        var forward = ModelBlockStates.load(catalogVersion, ProtocolVersion.MODEL);
-        int sameName = 0;
-        for (int catalogState = 0; catalogState < catalog.javaStateCount(); catalogState++) {
-            int modelState = forward.toModel(catalogState);
-            assertEquals(catalogState, toCatalog[modelState], catalogNames.blockStateName(catalogState));
-            if (catalogNames.blockStateName(catalogState).equals(modelNames.blockStateName(modelState))) sameName++;
+        // A wall 26.4 added has a Bedrock wall's boxes, state for state, where they differ from Java's.
+        var oldWall = registry.block("minecraft:diorite_wall");
+        int differing = 0;
+        for (String added : List.of("minecraft:calcite_wall", "minecraft:snow_brick_wall")) {
+            var wall = registry.block(added);
+            assertEquals(oldWall.stateCount(), wall.stateCount());
+            for (int index = 0; index < wall.stateCount(); index++) {
+                var boxes = catalog.override(wall.firstState() + index);
+                assertEquals(
+                        catalog.override(oldWall.firstState() + index),
+                        boxes,
+                        registry.serialize(wall.firstState() + index));
+                if (boxes.isPresent()) differing++;
+            }
         }
-        // Only the jukebox gained a property in 26.4; every other 26.3 state keeps its name.
-        assertEquals(catalog.javaStateCount() - 2, sameName);
-
-        // A block 26.4 added has no catalog state of its own and takes a 26.3 state's entry.
-        int brittleIce =
-                DataTables.defaults().registry().block("minecraft:brittle_ice").defaultState();
-        assertTrue(toCatalog[brittleIce] >= 0 && toCatalog[brittleIce] < catalog.javaStateCount());
-        var rekeyed = catalog.forServerStates(toCatalog);
-        int stairs =
-                DataTables.defaults().registry().block("minecraft:oak_stairs").defaultState();
+        assertEquals(2 * 306, differing);
+        int lonePost = registry.with(registry.block("minecraft:calcite_wall").defaultState(), "up", "false");
         assertEquals(
-                catalog.override(forward.toHost(stairs)).isPresent(),
-                rekeyed.override(stairs).isPresent());
+                List.of(new BlockAabb(0.25, 0.0, 0.25, 0.75, 1.5, 0.75)),
+                catalog.override(lonePost).orElseThrow().boxes());
+        // An ice crystal, an icicle and brittle ice have their Java shapes on Bedrock, so no entry.
+        for (String block : List.of("minecraft:ice_crystal", "minecraft:icicle", "minecraft:brittle_ice")) {
+            var states = registry.block(block);
+            for (int state = states.firstState(); state < states.firstState() + states.stateCount(); state++) {
+                assertTrue(catalog.override(state).isEmpty(), registry.serialize(state));
+            }
+        }
     }
 
     @Test
