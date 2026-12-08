@@ -265,7 +265,7 @@ class VisibilityRejectionRollbackTest {
 
     private static final class Setup implements AutoCloseable {
         final RecordConsumerServices services = new RecordConsumerServices();
-        final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.V26_3, false);
+        final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.MODEL, false);
         final ac.cult.cultac.player.CultPlayer player;
 
         Setup() throws Exception {

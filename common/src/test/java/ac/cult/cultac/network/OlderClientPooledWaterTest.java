@@ -114,7 +114,7 @@ class OlderClientPooledWaterTest {
      */
     @Test
     void aModelClientFallsThroughWaterItsReceivedCountLeavesOut() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
             loadModelSea(f);
             airFall(f, CENTER);
         }
@@ -126,7 +126,7 @@ class OlderClientPooledWaterTest {
      */
     @Test
     void aModelClientSwimsWhereTheNeighbouringColumnCountsFluid() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
             loadModelSea(f);
             countWaterBesideTheSea(f);
             var under = fall(f, 0.5, WATER_MOVE, true);
@@ -137,7 +137,7 @@ class OlderClientPooledWaterTest {
     /** A 26.3 section counts block changes from its received count, as LevelChunkSection#setBlockState does. */
     @Test
     void aModelClientCountsBlockChangesFromItsReceivedCount() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)) {
             loadModelSea(f);
             int base = SEA_CHUNK * 16;
             var world = f.player.compensatedWorld;

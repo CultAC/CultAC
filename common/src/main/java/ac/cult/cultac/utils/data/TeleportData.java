@@ -48,6 +48,10 @@ public class TeleportData {
 
     private float packetPitch = Float.NaN;
 
+    /** Whether the client rotates a delta through the Mth table of 26.4, which rounds its index. */
+    @Setter
+    private boolean roundedMth;
+
     @Setter
     int transaction;
 
@@ -138,6 +142,7 @@ public class TeleportData {
         copy.sentDuringVehicleDismount = sentDuringVehicleDismount;
         copy.packetYaw = packetYaw;
         copy.packetPitch = packetPitch;
+        copy.roundedMth = roundedMth;
         copy.bedrockOnGround = bedrockOnGround;
         copy.sentOnGround = sentOnGround;
         copy.bedrockTransportRevision = bedrockTransportRevision;
@@ -258,7 +263,8 @@ public class TeleportData {
 
         float yawDelta = sourceYaw - finalYaw;
         float pitchDelta = sourcePitch - finalPitch;
-        return vector.xRot((float) Math.toRadians(pitchDelta)).yRot((float) Math.toRadians(yawDelta));
+        return vector.xRot((float) Math.toRadians(pitchDelta), roundedMth)
+                .yRot((float) Math.toRadians(yawDelta), roundedMth);
     }
 
     private double applyDeltaAxis(double current, double change, boolean relative) {

@@ -60,7 +60,7 @@ final class CameraEyeHeight {
             case "happy_ghast" -> .46875F;
             case "villager" -> .63F;
             case "husk" -> .825F;
-            case "zombie", "drowned" -> .775F;
+            case "zombie", "drowned", "frostbite" -> .775F;
             case "piglin", "zombified_piglin" -> .78F;
             case "zombie_villager" -> .67F;
             case "hoglin", "zoglin" -> .625F;

@@ -3,10 +3,15 @@ package ac.cult.cultac.manager.datastore;
 import ac.grim.grimac.api.storage.verbose.VerboseSchema;
 import ac.grim.grimac.api.storage.verbose.VerboseTags;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** Shared renderers capture strings and numbers, never engine enum classes or model tables. */
 public final class SharedVerboseTags {
-    private static final Map<String, List<String>> catalogs = new HashMap<>();
+    /**
+     * The names each tag's stored values index. The first renderer registered under a tag serves every engine
+     * generation of the JVM, so it reads its names here, where a generation that knows more of them adds them.
+     */
+    private static final Map<String, List<String>> catalogs = new ConcurrentHashMap<>();
 
     private SharedVerboseTags() {}
 
@@ -18,16 +23,33 @@ public final class SharedVerboseTags {
         declarations.keySet().removeIf(key -> key instanceof Class<?> type && type.getClassLoader() == owner);
     }
 
-    private static synchronized void compatible(String name, List<String> values) {
-        var previous = catalogs.putIfAbsent(name, List.copyOf(values));
-        if (previous != null && !previous.equals(values))
-            throw new IllegalStateException("Verbose catalog " + name + " requires a bootstrap compatibility update");
+    /**
+     * Keeps the longer of the tag's names and {@code values}. A stored value indexes these names for as long as its
+     * row exists, and generations of two builds write rows side by side, so a build may only add names after the ones
+     * every earlier build stored.
+     */
+    private static synchronized void extend(String name, List<String> values) {
+        List<String> known = catalogs.get(name);
+        if (known == null || startsWith(values, known)) catalogs.put(name, List.copyOf(values));
+        else if (!startsWith(known, values))
+            throw new IllegalStateException(
+                    "Verbose catalog " + name + " moves a stored name: " + difference(known, values));
+    }
+
+    private static boolean startsWith(List<String> names, List<String> start) {
+        return names.size() >= start.size() && names.subList(0, start.size()).equals(start);
+    }
+
+    private static String difference(List<String> known, List<String> values) {
+        int index = 0;
+        while (known.get(index).equals(values.get(index))) index++;
+        return "index " + index + " is " + known.get(index) + ", not " + values.get(index);
     }
 
     public static void registerEnum(String name, Enum<?>[] values, boolean lower) {
-        List<String> labels = Arrays.stream(values).map(Enum::name).toList();
-        compatible(name, labels);
+        extend(name, Arrays.stream(values).map(Enum::name).toList());
         VerboseTags.register(name, List.of(VerboseSchema.TypeTag.VI), (in, ctx, out, fmt) -> {
+            List<String> labels = catalogs.get(name);
             int id = in.rvi();
             String text = id == 0 ? "null" : id > 0 && id <= labels.size() ? labels.get(id - 1) : "unknown(" + id + ")";
             out.append(lower ? text.toLowerCase(Locale.ROOT) : text);
@@ -35,11 +57,10 @@ public final class SharedVerboseTags {
     }
 
     public static void register(String name, List<String> labels, boolean unsigned, String negative, String missing) {
-        labels = List.copyOf(labels);
-        compatible(name, labels);
-        var names = labels;
+        extend(name, labels);
         VerboseTags.register(
                 name, List.of(unsigned ? VerboseSchema.TypeTag.VI : VerboseSchema.TypeTag.ZZ), (in, ctx, out, fmt) -> {
+                    List<String> names = catalogs.get(name);
                     int id = unsigned ? in.rvi() : in.rzz();
                     out.append(
                             id < 0

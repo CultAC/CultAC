@@ -26,7 +26,7 @@ public class CultDump implements BuildableCommand {
     private static final boolean PAPER = ReflectionUtils.hasClass("com.destroystokyo.paper.PaperConfig")
             || ReflectionUtils.hasClass("io.papermc.paper.configuration.Configuration");
     private static final ClientVersion SERVER_VERSION =
-            ClientVersion.fromProtocolVersion(ProtocolVersion.V26_3.protocol());
+            ClientVersion.fromProtocolVersion(ProtocolVersion.MODEL.protocol());
     private final Gson gson = new GsonBuilder().setPrettyPrinting().create();
     private String link = null; // these links should not expire for a while
 

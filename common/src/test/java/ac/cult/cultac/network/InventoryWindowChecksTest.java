@@ -53,7 +53,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 class InventoryWindowChecksTest {
     @Test
     void acknowledgedServerOpenReplacesClosedAndPreviousWindowPossibilities() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var state = f.player.openWindow;
             assertFalse(state.mustBeOpen());
             serverOpen(f, 7);
@@ -72,7 +72,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void clientCloseCannotDiscardAServerWindowItHasNotProcessedYet() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             serverOpen(f, 7);
             acknowledge(f, 2);
             serverOpen(f, 8);
@@ -89,7 +89,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void serverCloseIsPossibleBeforeItsProofAndCertainAfterward() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             serverOpen(f, 7);
             acknowledge(f, 2);
             var packet = new ac.cult.cultac.protocol.packet.clientbound.ClientboundContainerClose(7);
@@ -110,7 +110,7 @@ class InventoryWindowChecksTest {
     @Test
     void closedPlayerInventoryCanOpenThroughAFirstClickButAnotherWindowCannot() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var state = f.player.openWindow;
             var click = click(0, 36, WindowClickType.PICKUP);
@@ -131,7 +131,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void inventoryInputChecksUseKeysRatherThanMomentum() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.player.openWindow.onClientOpenOrCloseWindow(true);
             var check = spy(new MultiActionsH(f.player));
             doReturn(true).when(check).flag();
@@ -147,7 +147,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void aVanillaInventoryDropSwingMustBeFollowedByADropClick() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.player.openWindow.onClientOpenOrCloseWindow(true);
             var check = spy(new MultiActionsS(f.player));
             doReturn(true).when(check).flag();
@@ -164,7 +164,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void rateLimitedClickStillCarriesValidatedClientPrediction() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var inventory = f.player.getInventory();
             var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
             inventory.inventory.getInventoryStorage().setItem(36, stone.copy());
@@ -193,7 +193,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void cancelledWireClicksResendTheServerViewAndKeepPredictionUntilTheCorrectionProof() throws Exception {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             // No server authority: the correction is built only from packets the server sent.
             var platform = mock(PlatformPlayer.class);
             f.user.bind(platform);
@@ -254,7 +254,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void aCancelledClickNeverResendsSlotsTheServerHasNotDescribed() throws Exception {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var inventory = f.player.getInventory();
             var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
@@ -271,7 +271,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void aRejectedLocalPredictionIsCorrectedFromTheSettledServerView() throws Exception {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var inventory = f.player.getInventory();
             var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
@@ -310,7 +310,7 @@ class InventoryWindowChecksTest {
             value = PlayerAction.class,
             names = {"DROP_ITEM", "DROP_ALL_ITEMS"})
     void aHotbarDropIsNeverResentFromTheServerView(PlayerAction action) throws Exception {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var inventory = f.player.getInventory();
             var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
@@ -378,7 +378,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void aDialogOpenedFromALecternBookRunsItsCommandWithTheLecternStillOpen() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             serverOpen(f, 1, "minecraft:lectern", MenuType.LECTERN);
             acknowledge(f, 2);
             assertTrue(f.player.openWindow.mustBeOpen());
@@ -406,7 +406,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void aServerDialogOverAnOpenChestRunsItsCommandUntilTheChestScreenIsBackOnTop() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             serverOpen(f, 1);
             acknowledge(f, 2);
             var check = spy(new ChatE(f.player));
@@ -436,7 +436,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void aDialogCoversAContainerScreenOnlyWhenOneMayBeShown() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var idle = showDialog(f);
             var idleClear = clearDialog(f);
@@ -478,7 +478,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void aCommandTheConfiguredRegexMatchesPassesAnOpenChestOrHiddenChatWhileAnotherIsCancelled() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             serverOpen(f, 1);
             acknowledge(f, 2);
             var check = spy(new ChatE(f.player));

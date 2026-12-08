@@ -1,6 +1,7 @@
 package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.data.BlockFamilies;
+import ac.cult.blocksim.data.BlockTags;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
@@ -11,6 +12,8 @@ public final class InsideBlockEffectScan {
     public static final int POWDER = 1, WEB = 2, BERRY = 4, HONEY = 8, BUBBLE = 16;
     private static final int STUCK = POWDER | WEB | BERRY;
     private static final int ALL = STUCK | HONEY | BUBBLE;
+    // A fluid or a FALL_DAMAGE_RESETTING block, which only a 26.4 fall-distance pass reads.
+    private static final int FALL = 32;
     private static final int MAX_CELLS = 128;
     private static final double PADDING = 2.0D * 1.0E-5F;
 
@@ -26,21 +29,25 @@ public final class InsideBlockEffectScan {
 
     public static boolean mayHaveEffects(
             CultPlayer player, SimpleCollisionBox from, SimpleCollisionBox to, boolean stuckOnly) {
-        return mayHaveEffects(from, to, stuckOnly, player.compensatedWorld, null);
+        return mayHaveEffects(from, to, stuckOnly ? STUCK : ALL, player.compensatedWorld, null);
+    }
+
+    /**
+     * Whether the sweep from {@code from} to {@code to} may meet a fluid or a FALL_DAMAGE_RESETTING block, which
+     * Entity#applyEffectsFromBlocks reads for the fall distance from 26.4.
+     */
+    public static boolean mayAffectFall(CultPlayer player, SimpleCollisionBox from, SimpleCollisionBox to) {
+        return mayHaveEffects(from, to, FALL, player.compensatedWorld, null);
     }
 
     static boolean mayHaveEffects(
             SimpleCollisionBox from, SimpleCollisionBox to, boolean stuckOnly, StateLookup lookup) {
-        return mayHaveEffects(from, to, stuckOnly, null, lookup);
+        return mayHaveEffects(from, to, stuckOnly ? STUCK : ALL, null, lookup);
     }
 
     /** Reads states from {@code lookup}, or from {@code world} when it is null. */
     private static boolean mayHaveEffects(
-            SimpleCollisionBox from,
-            SimpleCollisionBox to,
-            boolean stuckOnly,
-            CompensatedWorld world,
-            StateLookup lookup) {
+            SimpleCollisionBox from, SimpleCollisionBox to, int wanted, CompensatedWorld world, StateLookup lookup) {
         if (from.minX > from.maxX
                 || from.minY > from.maxY
                 || from.minZ > from.maxZ
@@ -85,12 +92,14 @@ public final class InsideBlockEffectScan {
                 || z1 >= Integer.MAX_VALUE - 1) return true;
         long dx = (long) x1 - x0 + 1, dy = (long) y1 - y0 + 1, dz = (long) z1 - z0 + 1;
         if (dx > MAX_CELLS || dy > MAX_CELLS || dz > MAX_CELLS || dx * dy * dz > MAX_CELLS) return true;
-        int wanted = stuckOnly ? STUCK : ALL;
         for (int x = x0; x <= x1; x++)
             for (int y = y0; y <= y1; y++)
                 for (int z = z0; z <= z1; z++) {
                     int state = lookup == null ? world.getBlockStateIdAt(x, y, z) : lookup.get(x, y, z);
                     if ((effects(state) & wanted) != 0) return true;
+                    if (wanted == FALL
+                            && (BlockTags.FALL_DAMAGE_RESETTING.test(state)
+                                    || !ClientFluidQueries.modelFluid(state).isEmpty())) return true;
                 }
         return false;
     }

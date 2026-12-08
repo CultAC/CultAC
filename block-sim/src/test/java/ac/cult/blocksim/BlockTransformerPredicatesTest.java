@@ -103,7 +103,9 @@ class BlockTransformerPredicatesTest {
                 0, 0, false, false, true, true, SimPlayer.GameMode.SURVIVAL), stack, ITEMS.empty());
         return SIM.simulate(new SimAction.UseOn(Hand.MAIN_HAND,
                 new BlockHit(pos, Direction.UP, owner.state().position(), false)),
-                new SimInput(world, owner, new SimCooldowns(0, Map.of()), MINING, BreakSession.State.initial(ITEMS.empty()), tags));
+                // A 26.3 client writes the transformed block, which shows the predicate's answer.
+                new SimInput(world, owner, new SimCooldowns(0, Map.of()), MINING, BreakSession.State.initial(ITEMS.empty()), tags,
+                        BlockSimClientVersion.V26_3));
     }
 
     private static void assertTransform(SimResult result, boolean expected) {

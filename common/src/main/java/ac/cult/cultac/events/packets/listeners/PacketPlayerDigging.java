@@ -5,6 +5,7 @@ import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
@@ -29,6 +30,18 @@ public class PacketPlayerDigging {
         } else {
             RiptideUtil.clearTrackedUse(player);
         }
+    }
+
+    /**
+     * From 26.4 Minecraft#pauseGame ends a use with LocalPlayer#cancelUsingItem, which sends CANCEL_USE_ITEM and runs
+     * no ItemStack#releaseUsing. A wire before 26.4 has no such action and carries it as RELEASE_USE_ITEM, so there a
+     * 26.4 client's release is either one.
+     */
+    private static boolean releaseMayBeCancel(CultPlayer player) {
+        ProtocolVersion wire = player.user.getCultConnection().getObservedProtocol();
+        return wire != null
+                && !wire.atLeast(ProtocolVersion.V26_4)
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4);
     }
 
     @CultPacketHandler
@@ -58,11 +71,15 @@ public class PacketPlayerDigging {
                 if (!player.compensatedEntities.getSelf().inVehicle()) {
                     state.riptideLevel = j;
                     state.riptideAlternativeLevel = other != j ? other : 0;
-                    state.riptideReleaseCertain = other > 0 && RiptideUtil.isCertainRiptideRelease(player);
+                    state.riptideReleaseCertain =
+                            other > 0 && !releaseMayBeCancel(player) && RiptideUtil.isCertainRiptideRelease(player);
                 }
                 player.riptideSpinAttackTicks = 20;
                 player.riptideSpinCertain = state.riptideReleaseCertain;
             }
+            RiptideUtil.clearTrackedUse(player);
+        } else if (packet.action() == PlayerAction.CANCEL_USE_ITEM) {
+            // Player#cancelUsingItem stops the use without ItemStack#releaseUsing, so a charged trident does not spin.
             RiptideUtil.clearTrackedUse(player);
         }
 

@@ -20,6 +20,16 @@ public class VanillaMath {
         }
     }
 
+    // Mth rounds the index, mirrors negative angles and pins the quadrant entries from 26.4.
+    private static final float[] ROUNDED_SIN = MODERN_SIN.clone();
+
+    static {
+        ROUNDED_SIN[0] = 0.0F;
+        ROUNDED_SIN[16384] = 1.0F;
+        ROUNDED_SIN[32768] = 0.0F;
+        ROUNDED_SIN[49152] = -1.0F;
+    }
+
     private static final double FRAC_BIAS = Double.longBitsToDouble(4805340802404319232L);
     private static final double[] ASIN_TAB = new double[257];
     private static final double[] COS_TAB = new double[257];
@@ -72,15 +82,31 @@ public class VanillaMath {
     }
 
     public static float sin(ClientVersion version, float angle) {
+        if (version.isNewerThanOrEquals(ClientVersion.V_26_4)) return roundedSin(angle);
         return version.isOlderThan(ClientVersion.V_1_21_11)
                 ? sin(angle)
                 : MODERN_SIN[(int) ((long) (angle * 10430.378350470453D) & 65535L)];
     }
 
     public static float cos(ClientVersion version, float angle) {
+        if (version.isNewerThanOrEquals(ClientVersion.V_26_4)) return roundedCos(angle);
         return version.isOlderThan(ClientVersion.V_1_21_11)
                 ? cos(angle)
                 : MODERN_SIN[(int) ((long) (angle * 10430.378350470453D + 16384.0D) & 65535L)];
+    }
+
+    /** Mth#sin from 26.4. */
+    public static float roundedSin(float angle) {
+        return angle >= 0.0F
+                ? ROUNDED_SIN[(int) ((long) (angle * 10430.378350470453D + 0.5D) & 65535L)]
+                : -ROUNDED_SIN[(int) ((long) (-angle * 10430.378350470453D + 0.5D) & 65535L)];
+    }
+
+    /** Mth#cos from 26.4. */
+    public static float roundedCos(float angle) {
+        return angle >= 0.0F
+                ? ROUNDED_SIN[(int) ((long) (angle * 10430.378350470453D + 16384.0D + 0.5D) & 65535L)]
+                : ROUNDED_SIN[(int) ((long) (-angle * 10430.378350470453D + 16384.0D + 0.5D) & 65535L)];
     }
 
     public static float sin(float f) {

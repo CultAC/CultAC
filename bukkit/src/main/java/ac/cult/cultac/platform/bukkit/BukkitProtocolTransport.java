@@ -21,7 +21,7 @@ final class BukkitProtocolTransport {
         // Every connection's value codecs load here rather than on the first event loop.
         ac.cult.cultac.protocol.ProtocolCodecs.decoder();
         var runtime = ProtocolRuntime.create(
-                ProtocolData.load(ProtocolVersion.V26_3),
+                ProtocolData.load(ProtocolVersion.MODEL),
                 ClientPacketCodecs.catalog(
                         context -> context.state().require(ac.cult.cultac.protocol.data.RegistryNames.class),
                         context -> context.state().require(ac.cult.cultac.utils.latency.ClientWorldRegistries.class)),

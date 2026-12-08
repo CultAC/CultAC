@@ -17,16 +17,27 @@ public final class SunkPositionSync {
     boolean held;
     private int entityId;
     private double x, y, z;
-    private float yaw, pitch;
-    private boolean onGround;
+    private float yaw, pitch, headYaw;
+    private boolean onGround, hasHeadYaw;
 
-    void hold(int entityId, double x, double y, double z, float yaw, float pitch, boolean onGround) {
+    void hold(
+            int entityId,
+            double x,
+            double y,
+            double z,
+            float yaw,
+            float pitch,
+            float headYaw,
+            boolean hasHeadYaw,
+            boolean onGround) {
         this.entityId = entityId;
         this.x = x;
         this.y = y;
         this.z = z;
         this.yaw = yaw;
         this.pitch = pitch;
+        this.headYaw = headYaw;
+        this.hasHeadYaw = hasHeadYaw;
         this.onGround = onGround;
         held = true;
     }
@@ -75,6 +86,18 @@ public final class SunkPositionSync {
         return pitch;
     }
 
+    /** {@link ClientboundEntityPositionSync#headYaw}. */
+    public float headYaw() {
+        requireHeld();
+        return headYaw;
+    }
+
+    /** {@link ClientboundEntityPositionSync#hasHeadYaw}. */
+    public boolean hasHeadYaw() {
+        requireHeld();
+        return hasHeadYaw;
+    }
+
     public boolean onGround() {
         requireHeld();
         return onGround;
@@ -84,6 +107,6 @@ public final class SunkPositionSync {
     public ClientboundEntityPositionSync packet() {
         requireHeld();
         return new ClientboundEntityPositionSync(
-                entityId, new PositionPath.Linear(new Vec3d(x, y, z)), yaw, pitch, onGround);
+                entityId, new PositionPath.Linear(new Vec3d(x, y, z)), yaw, pitch, headYaw, hasHeadYaw, onGround);
     }
 }

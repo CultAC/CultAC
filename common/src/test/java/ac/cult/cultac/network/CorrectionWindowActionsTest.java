@@ -243,8 +243,8 @@ class CorrectionWindowActionsTest {
         int sequence;
 
         Setup() throws Exception {
-            services = new RecordConsumerServices(ProtocolVersion.V26_3);
-            fixture = RecordReceiveFixture.olderHost(ProtocolVersion.V26_3);
+            services = new RecordConsumerServices(ProtocolVersion.MODEL);
+            fixture = RecordReceiveFixture.olderHost(ProtocolVersion.MODEL);
             services.useNetwork(fixture.manager);
             player = fixture.player;
             setField(CultPlayer.class, player, "resolvedClientVersion", ClientVersion.V_26_3);

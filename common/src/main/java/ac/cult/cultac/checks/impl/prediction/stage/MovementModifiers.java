@@ -6,6 +6,7 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext.SpinRebound;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ElytraTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPush;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.data.TransactionVel;
@@ -90,7 +91,7 @@ public class MovementModifiers {
         }
 
         boolean canStartWithFluidHop =
-                fluidHopMode == FluidHopMode.INCLUDE && canStartWithFluidHop(state, lastResult, canTickSkip);
+                fluidHopMode == FluidHopMode.INCLUDE && canStartWithFluidHop(player, state, lastResult, canTickSkip);
         boolean canStartWithRiddenFluidHopFloat = canStartWithRiddenFluidHopFloat(lastResult);
         Set<Vec3> unrebounded = state.getSpinRebound() == SpinRebound.ONLY ? Set.of() : initial;
         if (canStartWithFluidHop) {
@@ -253,7 +254,9 @@ public class MovementModifiers {
         }
     }
 
-    private boolean canStartWithFluidHop(SimulationContext state, PredictionResult lastResult, boolean canTickSkip) {
+    private boolean canStartWithFluidHop(
+            CultPlayer player, SimulationContext state, PredictionResult lastResult, boolean canTickSkip) {
+        if (!hopsOutOfFluid(player, state, lastResult, canTickSkip)) return false;
         if (state.getWorldData().isCanFluidHop()) {
             return true;
         }
@@ -267,6 +270,26 @@ public class MovementModifiers {
         // following simulated client tick. Tick-skipped packets can span that exact tick.
         return lastResult.getSimulationContext().getWorldData().isCanFluidHop()
                 && lastResult.getSimulationContext().getWorldData().maybeInLiquid();
+    }
+
+    /**
+     * From 26.4 LivingEntity#jumpOutOfFluid hops only an entity that is jumping, swimming or has a controlling
+     * passenger: the vehicle the player controls, or the player whose last travel held the jump key or swam. A tick the
+     * client did not report can lie between that travel and this one, with the keys of either.
+     */
+    private static boolean hopsOutOfFluid(
+            CultPlayer player, SimulationContext state, PredictionResult lastResult, boolean canTickSkip) {
+        if (player.isBedrockMovement()
+                || state.getVersion().isOlderThan(ClientVersion.V_26_4)
+                || state.getVehicle() != null) {
+            return true;
+        }
+        if (canTickSkip && (state.getKeys().jump() || state.getWorldData().isSwimming())) return true;
+        SimulationContext last = lastResult == null ? null : lastResult.getSimulationContext();
+        return last != null
+                && (last.getVehicle() != null
+                        || last.getKeys().jump()
+                        || last.getWorldData() != null && last.getWorldData().isSwimming());
     }
 
     private boolean canStartWithRiddenFluidHopFloat(PredictionResult lastResult) {

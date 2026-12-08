@@ -68,6 +68,7 @@ class ProtocolRuntimeTest {
             connection.phase(ConnectionPhase.PLAY);
             // Expectations from the exact vanilla packet reports, independent of catalog predicates.
             var absent = new HashSet<>(Set.of("serverbound.pick_item", "serverbound.debug_sample_subscription"));
+            if (!version.atLeast(ProtocolVersion.V26_4)) absent.add("clientbound.add_entity_motion");
             if (!version.atLeast(ProtocolVersion.V26_3)) absent.add("clientbound.swing_animation");
             if (!version.atLeast(ProtocolVersion.V26_1))
                 absent.addAll(Set.of("serverbound.spectator_action", "serverbound.set_game_rule"));
@@ -173,14 +174,15 @@ class ProtocolRuntimeTest {
         }
     }
 
-    /** A rewritten acceptance keeps the wire format: the ID alone before 26.3, the position and rotation in 26.3. */
+    /** A rewritten acceptance keeps the wire format: the ID alone before 26.3, the position and rotation from 26.3. */
     @Test
     void acceptTeleportationWritesTheFormatItReads() {
         var position = new Vec3d(-0.0, 63.5875, 0.6286785847839);
-        for (ProtocolVersion version : List.of(ProtocolVersion.V1_21_3, ProtocolVersion.V26_2, ProtocolVersion.V26_3)) {
+        for (ProtocolVersion version :
+                List.of(ProtocolVersion.V1_21_3, ProtocolVersion.V26_2, ProtocolVersion.V26_3, ProtocolVersion.V26_4)) {
             CodecFixture connection = new CodecFixture(ProtocolRuntime.create(ProtocolData.load(version)));
             connection.phase(ConnectionPhase.PLAY);
-            boolean carriesPosition = version == ProtocolVersion.V26_3;
+            boolean carriesPosition = version.atLeast(ProtocolVersion.V26_3);
             var source = new ServerboundAcceptTeleportation(
                     61, carriesPosition ? position : null, carriesPosition ? -171.08188F : 0, carriesPosition ? 4 : 0);
             ByteBuf bytes = Unpooled.buffer();

@@ -53,6 +53,7 @@ import ac.cult.cultac.utils.latency.CompensatedInventory;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.lists.CorrectingPlayerInventoryStorage;
+import ac.cult.cultac.utils.math.TrigHandler;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
@@ -457,6 +458,7 @@ class ObserveOnlyTest {
         set(player, "lastTransactionReceived", received);
         when(player.getClientVersion()).thenReturn(ClientVersion.V_1_21_2);
         when(player.canSendPlayPackets()).thenReturn(true);
+        player.trigHandler = new TrigHandler(player);
         CompensatedEntities entities = mock(CompensatedEntities.class);
         CompensatedVehicleState vehicles = new ObjenesisStd().newInstance(CompensatedVehicleState.class);
         if (mounted) vehicles.serverPlayerVehicle = 3;

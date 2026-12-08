@@ -42,7 +42,10 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.logging.Logger;
 
-/** Only the configuration/PLAY conversion paths between 1.21.3 and 26.3 are registered. */
+/**
+ * Only the configuration/PLAY conversion paths between 1.21.3 and 26.3 are registered, and Cult's own value-only hop
+ * between 26.3 and 26.4.
+ */
 final class ModernProtocols {
     // Loaded mappings and types belong to the normal plugin loader's lifetime.
     // Closing a value-decoder facade does not reinitialize Via's private singleton.
@@ -96,6 +99,8 @@ final class ModernProtocols {
                     new Protocol26_1To26_2(), ProtocolVersion.getProtocol(776), ProtocolVersion.getProtocol(775));
             protocols.registerProtocol(
                     new Protocol26_2To26_3(), ProtocolVersion.getProtocol(777), ProtocolVersion.getProtocol(776));
+            protocols.registerProtocol(
+                    new Protocol26_3To26_4(), Protocol26_3To26_4.VERSION, ProtocolVersion.getProtocol(777));
             var backwards = new ViaBackwardsPlatform() {
                 @Override
                 public Logger getLogger() {
@@ -142,6 +147,8 @@ final class ModernProtocols {
                     new Protocol26_2To26_1(), ProtocolVersion.getProtocol(775), ProtocolVersion.getProtocol(776));
             protocols.registerProtocol(
                     new Protocol26_3To26_2(), ProtocolVersion.getProtocol(776), ProtocolVersion.getProtocol(777));
+            protocols.registerProtocol(
+                    new Protocol26_4To26_3(), ProtocolVersion.getProtocol(777), Protocol26_3To26_4.VERSION);
             // Wait through the registered futures rather than running plugin startup tasks.
             for (var protocol : protocols.getProtocols()) {
                 protocols.completeMappingDataLoading(protocol.getClass());

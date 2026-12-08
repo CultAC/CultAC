@@ -1,13 +1,11 @@
 package ac.cult.cultac.network.routing;
 
-import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.network.routing.NetCommands.Options;
 import ac.cult.cultac.network.routing.NetCommands.Reply;
 import ac.cult.cultac.network.routing.NetCommands.Spec;
 import ac.cult.cultac.network.routing.NetCommands.Target;
 import ac.cult.cultac.network.routing.NetCommands.Text;
 import ac.cult.cultac.network.routing.NetCommands.Webhook;
-import ac.cult.cultac.platform.api.PlatformPlugin;
 import ac.cult.cultac.platform.api.sender.Sender;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.LogUtil;
@@ -43,12 +41,12 @@ import org.jetbrains.annotations.Nullable;
  * {@link HostContext#installBuild}. The issuer looks {@code latest} up once, by default for the channel of its own build,
  * and sends the build number with the channel it must be signed for; when it cannot look it up, it sends
  * {@code latest} and each proxy looks it up. A proxy answers {@value #ACCEPTED} at once and its install line when the
- * install ends; other instances answer {@value #NOT_PROXY}, and a proxy whose loader cannot install builds answers
- * {@value #OLD_LOADER}. With {@code --canary} the targeted proxy with the lowest id other than the issuer installs
- * first, and the others are sent the command only once it activated the build. Each stage waits
- * {@value #ACCEPT_MILLIS} ms for every instance to accept and at most {@value #STAGE_MILLIS} ms for the install lines.
- * A targeted issuer installs the build on itself only after the last stage's summary, as that install retires the
- * engine generation showing the stages.
+ * install ends; other instances answer {@value #NOT_PROXY}, and a proxy still on a loader from before version 7 that
+ * cannot install builds answers {@value #OLD_LOADER}. With {@code --canary} the targeted proxy with the lowest id
+ * other than the issuer installs first, and the others are sent the command only once it activated the build. Each
+ * stage waits {@value #ACCEPT_MILLIS} ms for every instance to accept and at most {@value #STAGE_MILLIS} ms for the
+ * install lines. A targeted issuer installs the build on itself only after the last stage's summary, as that install
+ * retires the engine generation showing the stages.
  */
 final class NetUpdates {
     static final String NAME = "update";
@@ -86,21 +84,14 @@ final class NetUpdates {
 
     private static final Pattern NUMBER = Pattern.compile("[0-9]{1,18}");
     private static final Pattern CHANNEL = Pattern.compile("[A-Za-z0-9._/-]{1,200}");
-    private static final Pattern VERSION_NUMBER = Pattern.compile("-b([0-9]{1,18})-");
     private static final Pattern VERSION_CHANNEL = Pattern.compile("-b[0-9]{1,18}-([A-Za-z0-9._-]+)-[0-9a-f]{7,40}$");
 
     /** How this instance's loader installs numbered builds. */
     interface Builds {
-        /** Whether the loader installs builds for the engine; loaders built before {@link HostContext#installBuild} do not. */
-        boolean installs();
-
-        /** The loader's version, as its plugin descriptor names it. */
-        String loader();
-
-        /** As {@link HostContext#installBuild}; called only while {@link #installs}. */
+        /** As {@link HostContext#installBuild}. */
         CompletionStage<String> install(long number, @Nullable String branch, String requestedBy);
 
-        /** As {@link HostContext#latestBuild}; called only while {@link #installs}. */
+        /** As {@link HostContext#latestBuild}. */
         CompletionStage<Long> latest(String channel);
 
         /** Keeps this engine generation from stopping until the returned action runs. */
@@ -110,35 +101,14 @@ final class NetUpdates {
     }
 
     /** The builds of the loader this engine runs under. */
-    static final Builds CULT = new HostBuilds(HostContext.class, RuntimeEnvironment::host, () -> {
-        PlatformPlugin loader = CultAPI.INSTANCE.getPluginManager().getPlugin("cultac");
-        return loader == null ? "unknown" : loader.getVersion();
-    });
+    static final Builds CULT = new HostBuilds(RuntimeEnvironment::host);
 
-    /**
-     * The builds of {@code host}, whose type is {@code api} as the loader defines it.
-     * TODO(cultLoaderVersion>6): loaders of version 6 built before installBuild lack it and latestBuild, so both are
-     * looked up before either is called.
-     */
+    /** The builds of {@code host}. */
     static final class HostBuilds implements Builds {
-        private final boolean installs;
         private final Supplier<@Nullable HostContext> host;
-        private final Supplier<String> loader;
 
-        HostBuilds(Class<?> api, Supplier<@Nullable HostContext> host, Supplier<String> loader) {
-            this.installs = NetUpdates.installs(api);
+        HostBuilds(Supplier<@Nullable HostContext> host) {
             this.host = host;
-            this.loader = loader;
-        }
-
-        @Override
-        public boolean installs() {
-            return installs;
-        }
-
-        @Override
-        public String loader() {
-            return loader.get();
         }
 
         @Override
@@ -168,17 +138,6 @@ final class NetUpdates {
             } catch (RuntimeException ended) {
                 return () -> {};
             }
-        }
-    }
-
-    /** Whether {@code api} declares {@link HostContext#installBuild} and {@link HostContext#latestBuild}. */
-    static boolean installs(Class<?> api) {
-        try {
-            api.getMethod("installBuild", long.class, String.class, String.class);
-            api.getMethod("latestBuild", String.class);
-            return true;
-        } catch (NoSuchMethodException older) {
-            return false;
         }
     }
 
@@ -218,13 +177,6 @@ final class NetUpdates {
 
     static boolean valid(List<String> args) {
         return Wanted.parse(args) != null;
-    }
-
-    /** {@code b<N>} for a numbered version, else the version without its runtime digest. */
-    static String label(String version) {
-        String plain = version.split("@", 2)[0];
-        Matcher number = VERSION_NUMBER.matcher(plain);
-        return number.find() ? "b" + number.group(1) : plain;
     }
 
     /** The channel a numbered version was published on; null for any other version. */
@@ -333,7 +285,7 @@ final class NetUpdates {
         Wanted latest = new Wanted(null, channel, wanted.canary());
         if (wanted.number() != null) return CompletableFuture.completedFuture(wanted);
         Builds builds = local.builds();
-        if (channel == null || !builds.installs()) return CompletableFuture.completedFuture(latest);
+        if (channel == null) return CompletableFuture.completedFuture(latest);
         String signed = channel;
         try {
             return builds.latest(channel)
@@ -487,9 +439,6 @@ final class NetUpdates {
         if (!service.proxy()) return CompletableFuture.completedFuture(Reply.of(false, NOT_PROXY, Map.of()));
         Builds builds = local.builds();
         String engine = local.build();
-        if (!builds.installs())
-            return CompletableFuture.completedFuture(
-                    Reply.of(false, OLD_LOADER, Map.of("from", label(builds.loader()), "to", label(engine))));
         Wanted wanted = Wanted.parse(args);
         if (wanted == null)
             return CompletableFuture.completedFuture(Reply.of(false, "refused-invalid", Map.of("cmd", NAME)));

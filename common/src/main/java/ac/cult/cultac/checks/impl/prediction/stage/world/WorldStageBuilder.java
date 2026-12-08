@@ -239,6 +239,12 @@ public class WorldStageBuilder {
         // LocalPlayer#isUnderWater is the eye Player#updateIsUnderwater read before this tick's Entity#baseTick.
         boolean underwater = lastPrediction != null
                 && lastPrediction.getSimulationContext().getWorldData().isEyeInWater();
+        // From 26.4 a swim starts on isEyeInFluid, the eye this Entity#baseTick just sampled, where LocalPlayer's
+        // isUnderWater is the eye the previous one left.
+        boolean swimStartEye =
+                !player.isBedrockMovement() && simulationContext.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
+                        ? eyeInWater
+                        : underwater;
         // Entity#updateSwimming runs in Entity#baseTick, before LocalPlayer#aiStep updates the sprint and flying
         // flags; Player#updateSwimming clears it while flying, which only a flight kept since last tick proves.
         boolean swimming = simulationContext.getVehicle() == null
@@ -246,7 +252,7 @@ public class WorldStageBuilder {
                 && player.sprintState.flagBeforeAiStep()
                 && (player.swimState.swimming() && player.gamemode != GameMode.SPECTATOR
                         ? isInWater.determineOptimistically()
-                        : underwater && player.compensatedWorld.getWaterFluidLevelAt(from.x, from.y, from.z) > 0);
+                        : swimStartEye && player.compensatedWorld.getWaterFluidLevelAt(from.x, from.y, from.z) > 0);
         // Portal contact uses the swept inside-block volume.
         player.intersectedWithNetherPortal = player.isBedrockMovement()
                 ? Collisions.hasState(
@@ -299,7 +305,7 @@ public class WorldStageBuilder {
         boolean canJump = desyncLastOnGround.determineOptimistically()
                 && (!simulationContext.isOnGround()
                         || hasNegativeJumpBoost
-                        || canGroundJumpInShallowFluid(simulationContext, minFluidState, maxFluidState))
+                        || canGroundJumpInShallowFluid(player, simulationContext, minFluidState, maxFluidState))
                 && (simulationContext.getVehicle() == null
                         || simulationContext.getVehicle() instanceof PacketEntityHorse);
 
@@ -406,7 +412,10 @@ public class WorldStageBuilder {
     }
 
     private boolean canGroundJumpInShallowFluid(
-            SimulationContext simulationContext, FluidState minFluidState, FluidState maxFluidState) {
+            CultPlayer player,
+            SimulationContext simulationContext,
+            FluidState minFluidState,
+            FluidState maxFluidState) {
         if (!simulationContext.isOnGround()) {
             return false;
         }
@@ -414,8 +423,12 @@ public class WorldStageBuilder {
         // MCP-Reborn LivingEntity#aiStep calls jumpFromGround, not jumpInLiquid,
         // when this.onGround() is true and the current fluid height is at or
         // below Entity#getFluidJumpThreshold() (0.4 for normal players).
-        return minFluidState.canGroundJumpFromFluid()
-                || (simulationContext.getVehicle() == null && maxFluidState.canGroundJumpFromFluid());
+        // From 26.4 EntityFluidInteraction#getFluidsToJumpIn leaves the ground jump only where no touched fluid is
+        // deeper than the threshold.
+        boolean everyFluid =
+                !player.isBedrockMovement() && simulationContext.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4);
+        return minFluidState.canGroundJumpFromFluid(everyFluid)
+                || (simulationContext.getVehicle() == null && maxFluidState.canGroundJumpFromFluid(everyFluid));
     }
 
     @Data
@@ -429,9 +442,11 @@ public class WorldStageBuilder {
         boolean waterTimingUncertain;
         boolean lavaTimingUncertain;
 
-        private boolean canGroundJumpFromFluid() {
-            return (inWater && maxWaterHeight > 0.0D && maxWaterHeight <= 0.4D)
+        /** Whether a shallow fluid leaves the ground jump; with {@code everyFluid}, only while no fluid is deep. */
+        private boolean canGroundJumpFromFluid(boolean everyFluid) {
+            boolean shallow = (inWater && maxWaterHeight > 0.0D && maxWaterHeight <= 0.4D)
                     || (inLava && maxLavaHeight > 0.0D && maxLavaHeight <= 0.4D);
+            return shallow && !(everyFluid && (inWater && maxWaterHeight > 0.4D || inLava && maxLavaHeight > 0.4D));
         }
     }
 

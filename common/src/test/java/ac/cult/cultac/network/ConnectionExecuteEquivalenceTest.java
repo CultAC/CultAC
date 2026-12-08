@@ -33,7 +33,7 @@ import org.junit.jupiter.params.provider.EnumSource;
  * task was wrapped in a {@code runInModel} call: same runs, order, context, leases, failures and close behaviour.
  */
 class ConnectionExecuteEquivalenceTest {
-    private static final ProtocolRuntime RUNTIME = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3));
+    private static final ProtocolRuntime RUNTIME = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL));
 
     enum Platform {
         NONE,

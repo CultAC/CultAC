@@ -80,10 +80,16 @@ public final class MoveEntityCodec implements VariantCodec<ClientboundMoveEntity
         /**
          * The values of a stepped move that {@link MoveEntityCodec#read} returned as {@link #SUNK}: those of the packet it
          * would have returned, with its {@link EntityDelta.Stepped} delta as the {@code steps} values given to
-         * {@link #step}. The move has a position.
+         * {@link #step} and {@code startImmediately}. The move has a position.
          */
         default void steppedMove(
-                int entityId, int steps, float yaw, float pitch, boolean onGround, boolean hasRotation) {}
+                int entityId,
+                int steps,
+                boolean startImmediately,
+                float yaw,
+                float pitch,
+                boolean onGround,
+                boolean hasRotation) {}
     }
 
     @Override
@@ -102,6 +108,7 @@ public final class MoveEntityCodec implements VariantCodec<ClientboundMoveEntity
         int steps = 0;
         short x = 0, y = 0, z = 0;
         boolean ground = false;
+        boolean startImmediately = false;
         boolean modern = context.version().atLeast(ProtocolVersion.V26_3);
         if (modern) {
             if (position) {
@@ -109,10 +116,12 @@ public final class MoveEntityCodec implements VariantCodec<ClientboundMoveEntity
                 ground = (properties & 1) != 0;
                 steps = properties >>> 1;
                 if (steps != 0) {
+                    // 26.4's VecDelta#read takes startImmediately ahead of the steps.
+                    startImmediately = context.version().atLeast(ProtocolVersion.V26_4) && input.readBoolean();
                     if (context.state() instanceof Sink sink && sink.sinksSteps(steps)) {
                         stepSink = sink;
                         readSteps(input, steps, sink);
-                    } else stepped = readSteps(input, steps);
+                    } else stepped = readSteps(input, steps, startImmediately);
                 } else {
                     x = input.readShort();
                     y = input.readShort();
@@ -128,7 +137,7 @@ public final class MoveEntityCodec implements VariantCodec<ClientboundMoveEntity
         float pitch = rotation ? Wire.readAngle(input) : 0;
         if (!modern) ground = input.readBoolean();
         if (stepSink != null) {
-            stepSink.steppedMove(entityId, steps, yaw, pitch, ground, rotation);
+            stepSink.steppedMove(entityId, steps, startImmediately, yaw, pitch, ground, rotation);
             return SUNK;
         }
         if (stepped != null)
@@ -154,13 +163,13 @@ public final class MoveEntityCodec implements VariantCodec<ClientboundMoveEntity
             throw new MalformedPacketException("Entity delta step count exceeds remaining bytes: " + steps);
     }
 
-    private static EntityDelta.Stepped readSteps(ByteBuf input, int steps) {
+    private static EntityDelta.Stepped readSteps(ByteBuf input, int steps, boolean startImmediately) {
         requireSteps(input, steps);
         var result = new EntityDelta.Step[steps];
         for (int i = 0; i < steps; i++) {
             int ticks = Wire.readVarInt(input);
             result[i] = new EntityDelta.Step(input.readShort(), input.readShort(), input.readShort(), ticks);
         }
-        return new EntityDelta.Stepped(List.of(result));
+        return new EntityDelta.Stepped(List.of(result), startImmediately);
     }
 }

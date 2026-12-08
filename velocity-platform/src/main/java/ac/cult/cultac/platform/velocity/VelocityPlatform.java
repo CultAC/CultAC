@@ -135,7 +135,7 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
             });
             // Vanilla's command packet uses FriendlyByteBuf.readUtf() (32767 characters).
             var runtime = ProtocolRuntime.create(
-                    ProtocolData.load(ProtocolVersion.V26_3), ClientPacketCodecs.connectionCatalog(), 32767);
+                    ProtocolData.load(ProtocolVersion.MODEL), ClientPacketCodecs.connectionCatalog(), 32767);
             manager.configureTransport(runtime, transport::install, () -> {}, transport::remove);
             if (ac.cult.cultac.runtime.RuntimeEnvironment.host() == null)
                 CultAPI.INSTANCE
@@ -182,7 +182,9 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
             cloudBridge = bridged ? bridge : BridgeSessions.NONE;
             startCloudBackends();
         }
-        plugin.getLogger().info("CultAC is inspecting Velocity client connections using the bundled 26.3 model");
+        plugin.getLogger()
+                .info("CultAC is inspecting Velocity client connections using the bundled "
+                        + ProtocolVersion.MODEL.minecraftVersion() + " model");
         plugin.getLogger()
                 .info("Proxy mode: resyncs use the server state each backend sent; server tick ends are estimated "
                         + "from the backend stream.");

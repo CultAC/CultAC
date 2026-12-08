@@ -55,7 +55,7 @@ public final class ModelItemValues {
         this.version = Objects.requireNonNull(version);
         this.registries = Objects.requireNonNull(registries);
         this.items = Objects.requireNonNull(items);
-        this.mappings = decoder.mappings(version, ProtocolVersion.V26_3);
+        this.mappings = decoder.mappings(version, ProtocolVersion.MODEL);
         this.cache = cache;
         this.generation = cache == null ? null : Objects.requireNonNull(generation);
         this.cached = cache == null ? null : new CachedStacks();
@@ -448,7 +448,7 @@ public final class ModelItemValues {
     private String key(int id) {
         return registries.preserveIdentifiers()
                 ? registries.name("minecraft:item", id)
-                : ModelRegistryData.load(ProtocolVersion.V26_3)
+                : ModelRegistryData.load(ProtocolVersion.MODEL)
                         .registry("minecraft:item")
                         .name(mappings.item(id));
     }

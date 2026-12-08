@@ -63,7 +63,7 @@ import org.mockito.Mockito;
 
 /** A local intake service and the plugin globals the connection tests run against. */
 public final class ConnectionFixture {
-    static final ProtocolData DATA = ProtocolData.load(ProtocolVersion.V26_3);
+    static final ProtocolData DATA = ProtocolData.load(ProtocolVersion.MODEL);
     static final int LOGIN = id("login");
     static final int CHUNK = id("level_chunk_with_light");
     static final int SPAWN = id("add_entity");

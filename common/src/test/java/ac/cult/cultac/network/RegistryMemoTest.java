@@ -33,7 +33,7 @@ class RegistryMemoTest {
         var timelineTags = List.copyOf(new TreeSet<>(initial.tags().get(ClientWorldRegistries.TIMELINES).keySet()));
         var biomes = initial.registries().get(ClientWorldRegistries.BIOMES).size();
         var bindings = new ArrayList<DimensionData.Binding>();
-        var random = new Random(17);
+        var random = new Random(20);
         int hits = 0, builds = 0, failures = 0;
         for (int step = 0; step < 1500; step++) {
             switch (random.nextInt(10)) {
@@ -43,7 +43,7 @@ class RegistryMemoTest {
                         ClientWorldRegistries.BIOMES, payload(random, List.of("minecraft:is_overworld"), biomes));
                 case 4 -> {
                     if (random.nextInt(4) == 0)
-                        worlds.finish(knownPacks(initial), ProtocolVersion.V26_3, Map.of(
+                        worlds.finish(knownPacks(initial), ProtocolVersion.MODEL, Map.of(
                                 ClientWorldRegistries.TIMELINES, payload(random, timelineTags, timelines)),
                                 true);
                     else worlds.finish(Map.of(), ProtocolVersion.V1_21_11, Map.of(
@@ -77,7 +77,7 @@ class RegistryMemoTest {
     void simulatorTagsMatchTheMap() throws Exception {
         var state = new ClientComponentRegistries();
         var defaults = DataTables.defaults();
-        var versions = List.of(ProtocolVersion.V26_3, ProtocolVersion.V1_21_11);
+        var versions = List.of(ProtocolVersion.MODEL, ProtocolVersion.V1_21_11);
         var random = new Random(23);
         int hits = 0, queries = 0, failures = 0;
         for (int step = 0; step < 1000; step++) {
@@ -95,8 +95,8 @@ class RegistryMemoTest {
                                 "minecraft:worldgen/biome", List.of(new RegistryEntry("minecraft:plains", null))));
                         state.publish(
                                 state.stageConfiguration(
-                                        ProtocolVersion.V26_3, ProtocolVersion.V26_3, ProtocolVersion.V26_3, null),
-                                ProtocolVersion.V26_3);
+                                        ProtocolVersion.MODEL, ProtocolVersion.MODEL, ProtocolVersion.MODEL, null),
+                                ProtocolVersion.MODEL);
                     } else if (random.nextInt(4) == 0) state.fallback();
                 }
                 default -> {
@@ -126,7 +126,9 @@ class RegistryMemoTest {
         }
     }
 
-    private static RegistryTags.Payload payload(Random random, List<String> tags, int size) {
+    /** Random members of each tag from a generator of their own: the walk takes one draw whatever a registry holds. */
+    private static RegistryTags.Payload payload(Random walk, List<String> tags, int size) {
+        var random = new Random(walk.nextLong());
         var payload = new HashMap<String, List<Integer>>();
         for (String tag : tags) {
             var members = new ArrayList<Integer>();

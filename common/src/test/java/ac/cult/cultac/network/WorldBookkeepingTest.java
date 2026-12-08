@@ -24,7 +24,7 @@ class WorldBookkeepingTest {
     @Test
     void columnLookupsMatchTheMapAcrossEveryWrite() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var world = player.compensatedWorld;
             var dimension = player.getWorldRegistries().dimension(OVERWORLD);
@@ -92,7 +92,7 @@ class WorldBookkeepingTest {
     @Test
     void aRemovedOrReplacedColumnIsNeverAnswered() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var world = player.compensatedWorld;
             world.ensureValidationChunkLoaded(3, 4);
@@ -124,7 +124,7 @@ class WorldBookkeepingTest {
     @Test
     void anOffThreadReadLeavesTheOwnersColumnLookupAlone() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var world = player.compensatedWorld;
             var gated = new GatedChunks();
@@ -179,7 +179,7 @@ class WorldBookkeepingTest {
     @Test
     void theReinternBoundNeverPassesAPendingWrite() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var world = player.compensatedWorld;
             int stone = ac.cult.blocksim.data.DataTables.defaults()

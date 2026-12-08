@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -78,7 +79,12 @@ public class BoatTransform implements UncertaintyHandler {
         SimulationContext context = result.getSimulationContext();
         if (context.getVehicle() == null || !EntityTypeUtil.isBoat(context.getVehicle().type)) return;
 
-        turnedTo(player, result, yaw).state().apply(player);
+        BoatTickState state = turnedTo(player, result, yaw).state();
+        // From 26.4 AbstractBoat#checkFallDamage runs in the block pass after the move, on the deltaMovement the
+        // move's collisions and that pass's callbacks left.
+        if (JavaFallDistance.fallsInBlockPass(context.getVersion()) && result.getJavaBoatLastYd() != null)
+            state = state.withLastYd(result.getJavaBoatLastYd());
+        state.apply(player);
     }
 
     /**
@@ -206,6 +212,10 @@ public class BoatTransform implements UncertaintyHandler {
     }
 
     private static Vec3 applyBoatBaseTickWaterCurrent(CultPlayer player, SimpleCollisionBox fluidBox, Vec3 vector) {
+        // From 26.4 EntityFluidInteraction#applyCurrentsTo sums every touched fluid's impulse under one minimum push.
+        if (WaterCurrent.sumsImpulses(player)) {
+            return WaterCurrent.withSummedNonPlayerCurrents(player, fluidBox, vector);
+        }
         Vec3 current = WaterCurrent.calculateNonPlayerWaterCurrent(player, fluidBox, vector);
         return current == null ? vector : vector.add(current);
     }

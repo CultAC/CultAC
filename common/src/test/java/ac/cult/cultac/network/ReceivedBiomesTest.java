@@ -11,6 +11,7 @@ import ac.cult.cultac.protocol.WireValueDecoder;
 import ac.cult.cultac.protocol.data.ModelBlockStates;
 import ac.cult.cultac.utils.blockplace.BlockSimulatorWorldView;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
+import ac.cult.cultac.utils.latency.PalettedSection;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -21,7 +22,7 @@ class ReceivedBiomesTest {
     void receivedPalettesClampVerticallyReplaceAndUsePlainsForMissingClientChunks() throws Exception {
         OfflineCultTestBootstrap.installConfig();
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var world = player.compensatedWorld;
             var dimension = player.getWorldRegistries().dimension("minecraft:overworld");
@@ -33,7 +34,9 @@ class ReceivedBiomesTest {
             int desert = names.id("minecraft:worldgen/biome", "minecraft:desert");
             int plains = names.id("minecraft:worldgen/biome", "minecraft:plains");
             int forest = names.id("minecraft:worldgen/biome", "minecraft:forest");
-            int[][] palettes = new int[world.getLastClientboundSectionCount()][64];
+            // The model wire fills a column with a biome cell per block.
+            int[][] palettes =
+                    new int[world.getLastClientboundSectionCount()][PalettedSection.biomeCells(ProtocolVersion.MODEL)];
             for (var palette : palettes) Arrays.fill(palette, desert);
             Arrays.fill(palettes[0], plains);
             Arrays.fill(palettes[palettes.length - 1], forest);
@@ -41,7 +44,7 @@ class ReceivedBiomesTest {
             var view = new BlockSimulatorWorldView(
                     world,
                     player.checkManager.getListener(ac.cult.cultac.events.packets.PacketWorldBorder.class),
-                    ModelBlockStates.project(ProtocolVersion.V26_3, ProtocolVersion.V26_3, ProtocolVersion.V26_3));
+                    ModelBlockStates.project(ProtocolVersion.MODEL, ProtocolVersion.MODEL, ProtocolVersion.MODEL));
             var center = new ac.cult.blocksim.engine.BlockPos(8, 64, 8);
             assertEquals("minecraft:desert", view.biomeKeyAt(center));
             assertFalse(player.getWorldRegistries().canRain(view.biomeKeyAt(center), center, 63));
@@ -104,11 +107,11 @@ class ReceivedBiomesTest {
             var state = new ClientComponentRegistries();
             state.appendTags(new RegistryTags(Map.of(
                     "minecraft:worldgen/biome", new RegistryTags.Payload(Map.of("test:received", List.of(forest))))));
-            var first = state.blockSimulatorTags(ProtocolVersion.V26_3, ProtocolVersion.V26_3, DataTables.defaults());
+            var first = state.blockSimulatorTags(ProtocolVersion.MODEL, ProtocolVersion.MODEL, DataTables.defaults());
             assertEquals(java.util.Set.of("minecraft:forest"), first.tags().get("worldgen/biome:test:received"));
             assertEquals(java.util.Set.of(), first.tags().get("worldgen/biome:minecraft:is_overworld"));
             state.appendTags(new RegistryTags(Map.of("minecraft:worldgen/biome", RegistryTags.Payload.EMPTY)));
-            var cleared = state.blockSimulatorTags(ProtocolVersion.V26_3, ProtocolVersion.V26_3, DataTables.defaults());
+            var cleared = state.blockSimulatorTags(ProtocolVersion.MODEL, ProtocolVersion.MODEL, DataTables.defaults());
             assertFalse(cleared.tags().containsKey("worldgen/biome:test:received"));
             assertEquals(java.util.Set.of("minecraft:forest"), first.tags().get("worldgen/biome:test:received"));
 
@@ -118,10 +121,10 @@ class ReceivedBiomesTest {
             state.appendConfigurationRegistryData(new RegistryData(
                     "minecraft:worldgen/biome", List.of(new WireValueDecoder.RegistryEntry("minecraft:plains", null))));
             state.publish(
-                    state.stageConfiguration(ProtocolVersion.V26_3, ProtocolVersion.V26_3, ProtocolVersion.V26_3, null),
-                    ProtocolVersion.V26_3);
+                    state.stageConfiguration(ProtocolVersion.MODEL, ProtocolVersion.MODEL, ProtocolVersion.MODEL, null),
+                    ProtocolVersion.MODEL);
             var replacement =
-                    state.blockSimulatorTags(ProtocolVersion.V26_3, ProtocolVersion.V26_3, DataTables.defaults());
+                    state.blockSimulatorTags(ProtocolVersion.MODEL, ProtocolVersion.MODEL, DataTables.defaults());
             assertFalse(replacement.tags().containsKey("worldgen/biome:test:received"));
             assertEquals(java.util.Set.of(), replacement.tags().get("worldgen/biome:minecraft:is_overworld"));
 
@@ -136,7 +139,7 @@ class ReceivedBiomesTest {
                     view, defaults.registry(), new ac.cult.blocksim.behavior.BehaviorRegistry(defaults));
             assertFalse(original.behavior(snow).canSurvive(original, snow, snowPos));
             state.appendTags(new RegistryTags(Map.of("minecraft:block", RegistryTags.Payload.EMPTY)));
-            var rebound = state.blockSimulatorTags(ProtocolVersion.V26_3, ProtocolVersion.V26_3, defaults)
+            var rebound = state.blockSimulatorTags(ProtocolVersion.MODEL, ProtocolVersion.MODEL, defaults)
                     .apply(defaults);
             var changed = new ac.cult.blocksim.engine.SimLevel(
                     view, rebound.registry(), new ac.cult.blocksim.behavior.BehaviorRegistry(rebound));

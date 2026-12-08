@@ -1,5 +1,6 @@
 package ac.cult.cultac.utils.data.packetentity;
 
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -171,9 +172,15 @@ public class PacketEntityShulker extends PacketEntity {
         return targets.get(target - firstTarget);
     }
 
-    // Shulker#updatePeekAmount.
-    private static float step(float current, float target) {
+    // Shulker#updatePeekAmount. Through 26.3 a closing peek stays at or under 1 and an opening one at or over 0; from
+    // 26.4 Mth#approach steps a peek outside that range by 0.05 like any other.
+    private float step(float current, float target) {
         if (current == target) return current;
+        if (!player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)) {
+            return current < target
+                    ? Math.clamp(current + 0.05F, current, target)
+                    : Math.clamp(current - 0.05F, target, current);
+        }
         return current > target
                 ? CultMath.clamp(current - 0.05F, target, 1.0F)
                 : CultMath.clamp(current + 0.05F, 0.0F, target);

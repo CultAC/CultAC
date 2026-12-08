@@ -26,7 +26,7 @@ public final class BlockEntityComponentApplication implements BlockEntityCompone
         boolean pot = entity.type().equals("minecraft:decorated_pot");
         if (!container && !pot && !entity.isSign()) return;
         var stack = context.stack();
-        var input = new ComponentInput(stack.components(), entity.savedData());
+        var input = new ComponentInput(stack.components(), entity.savedData(), level.clientVersion());
         for (String key : entity.data().keys()) if (!entity.savedData().values().containsKey(key)) input.internalFields.put(key, entity.data().get(key));
         if (container) {
             int size = Integer.parseInt(bindings.get("blockEntity.containerSize"));

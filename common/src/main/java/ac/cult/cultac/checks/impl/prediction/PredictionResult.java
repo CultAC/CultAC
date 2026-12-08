@@ -40,6 +40,14 @@ public class PredictionResult {
     @ToString.Exclude
     JavaFallDistance.Moved javaCommittedMove;
 
+    /**
+     * AbstractBoat#lastYd as the travel's block pass left it for a 26.4 client's boat, set by the Java commit; null
+     * where that pass wrote none.
+     */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    Double javaBoatLastYd;
+
     /** Whether the committed next-tick velocities are the deltaMovement a sneaking edge's back-off left. */
     @EqualsAndHashCode.Exclude
     @ToString.Exclude
@@ -137,6 +145,11 @@ public class PredictionResult {
     @Getter
     @Setter
     Boolean desiredOnGround = null;
+
+    /** Whether the position the client sent rises though the accepted move does not. */
+    @Getter
+    @Setter
+    boolean unmovedRise;
 
     /** Whether the tick is a zero move holding the ground the client stood on at a teleport's destination. */
     @Getter

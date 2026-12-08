@@ -180,7 +180,7 @@ public class SuperDebug extends CultProcessor implements PostPredictionListener 
         sb.append("\nClient Brand: ");
         sb.append(player.getBrand());
         sb.append("\nServer Version: ");
-        sb.append(ProtocolVersion.V26_3.minecraftVersion());
+        sb.append(ProtocolVersion.MODEL.minecraftVersion());
         sb.append("\nPing: ");
         sb.append(player.getTransactionPing());
         sb.append(" ms\n\n");

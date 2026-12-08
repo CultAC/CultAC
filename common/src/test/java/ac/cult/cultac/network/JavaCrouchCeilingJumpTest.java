@@ -179,6 +179,6 @@ class JavaCrouchCeilingJumpTest {
         if (version == ClientVersion.V_1_21_11) return new JavaTickFixture(ProtocolVersion.V1_21_11, version);
         if (version == ClientVersion.V_26_1) return new JavaTickFixture(ProtocolVersion.V26_1, version);
         if (version == ClientVersion.V_26_2) return new JavaTickFixture(ProtocolVersion.V26_2, version);
-        return new JavaTickFixture(ProtocolVersion.V26_3, version);
+        return new JavaTickFixture(ProtocolVersion.MODEL, version);
     }
 }

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.MutableBundleContents;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
@@ -292,7 +293,8 @@ class MultiActionsEBundleDropTest {
 
     private static SimItemStack bundle(String key, int stacks) {
         var bundle = ItemUtil.modelItems().stack(key, 1);
-        var contents = new MutableBundleContents(bundle.components().bundle(), ItemUtil.modelItems());
+        var contents = new MutableBundleContents(
+                bundle.components().bundle(), ItemUtil.modelItems(), BlockSimClientVersion.MODEL);
         String[] items = {"minecraft:stone", "minecraft:dirt", "minecraft:cobblestone"};
         for (int i = 0; i < stacks; i++) contents.tryInsert(ItemUtil.modelItems().stack(items[i], 4));
         bundle.bundleContents(contents.toImmutable());

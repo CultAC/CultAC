@@ -65,7 +65,7 @@ final class ModelWorldValues {
     }
 
     /**
-     * A pinned 26.3 chunk, its sections decoded in the dimension of the attached player when {@code state} lends the
+     * A model wire chunk, its sections decoded in the dimension of the attached player when {@code state} lends the
      * frame and that dimension is resolved, see {@link #chunk(ByteBuf, RegistryNames, ClientboundDimensionData)}.
      */
     static WorldPackets.Chunk chunk(ByteBuf input, RegistryNames names, CodecState state) {
@@ -77,21 +77,21 @@ final class ModelWorldValues {
     }
 
     /**
-     * A pinned 26.3 chunk; without a {@code dimension} the sections stay bytes. With one, once the rest of the packet
+     * A model wire chunk; without a {@code dimension} the sections stay bytes. With one, once the rest of the packet
      * has read and nothing trails it, the sections decode as the world reader decodes them in that dimension; a column
      * that does not decode keeps its bytes, which the reader then decodes.
      */
     static WorldPackets.Chunk chunk(ByteBuf input, RegistryNames names, ClientboundDimensionData dimension) {
         IntFunction<String> types = blockEntityTypes(names);
         int x = input.readInt(), z = input.readInt();
-        long[] motionBlocking = MotionHeightmapValues.read(input, ProtocolVersion.V26_3);
+        long[] motionBlocking = MotionHeightmapValues.read(input, ProtocolVersion.MODEL);
         ByteBuf sections = input.readSlice(Wire.readLength(input, 2097152));
         if (dimension == null)
             return finishChunk(
-                    input, ProtocolVersion.V26_3, types, x, z, motionBlocking, ByteBufUtil.getBytes(sections), null);
+                    input, ProtocolVersion.MODEL, types, x, z, motionBlocking, ByteBufUtil.getBytes(sections), null);
         var tickers = new ArrayList<BlockPos>();
         var entities = blockEntities(input, types, x, z, tickers);
-        LightValueCodec.skip(input, ProtocolVersion.V26_3);
+        LightValueCodec.skip(input, ProtocolVersion.MODEL);
         var decoded = input.isReadable()
                 ? null
                 : SectionProjection.modelSections(

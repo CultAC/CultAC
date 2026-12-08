@@ -42,6 +42,32 @@ class SourceScannerTest {
         assertNotEquals(original, SourceScanner.scan(root).getFirst().bodyHash());
     }
 
+    @Test void theLocalInputAndInteractionEntryPointsAreAuditedByName() throws Exception {
+        Path client = root.resolve("client/Minecraft.java");
+        Files.createDirectories(client.getParent());
+        Files.writeString(client, """
+            package net.minecraft.client;
+            class Minecraft {
+                void pauseGame(boolean pause) { }
+                void continueAttack(boolean down) { }
+                void tick() { }
+            }
+            """);
+        Path player = root.resolve("world/entity/player/Player.java");
+        Files.createDirectories(player.getParent());
+        Files.writeString(player, """
+            package net.minecraft.world.entity.player;
+            class Player {
+                int interactOn(int entity) { return 1; }
+                void attack(int entity) { }
+                void aiStep() { }
+            }
+            """);
+        var audited = SourceScanner.scan(root).stream().map(e -> e.owner() + "#" + e.method()).toList();
+        assertEquals(java.util.List.of("net.minecraft.client.Minecraft#pauseGame", "net.minecraft.client.Minecraft#continueAttack",
+            "net.minecraft.world.entity.player.Player#interactOn", "net.minecraft.world.entity.player.Player#attack"), audited);
+    }
+
     @Test void malformedSourceCannotSilentlyReduceCoverage() throws Exception {
         Path file = root.resolve("world/item/Fixture.java");
         Files.createDirectories(file.getParent());

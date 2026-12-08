@@ -169,7 +169,7 @@ class SprintCItemUseTest {
 
     /** A client in water {@code depth} blocks deep over the floor, holding {@code offhand}, its keys forward. */
     private static JavaTickFixture pool(ClientVersion client, int depth, String offhand) throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V26_3, client);
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, client);
         for (int x = -8; x <= 8; x++) {
             for (int z = -8; z <= 8; z++) {
                 for (int y = FLOOR_Y; y < FLOOR_Y + depth; y++) {

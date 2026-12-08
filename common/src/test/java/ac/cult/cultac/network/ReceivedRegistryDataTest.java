@@ -8,6 +8,7 @@ import ac.cult.blocksim.data.nbt.NbtValue;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.network.codec.ObservedPacketValues;
 import ac.cult.cultac.network.packet.RegistryData;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.*;
 import ac.cult.cultac.protocol.data.ProtocolData;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -24,8 +25,8 @@ import org.junit.jupiter.api.Test;
 class ReceivedRegistryDataTest {
     private static void finish(ClientComponentRegistries state) {
         state.publish(
-                state.stageConfiguration(ProtocolVersion.V26_3, ProtocolVersion.V26_3, ProtocolVersion.V26_3, null),
-                ProtocolVersion.V26_3);
+                state.stageConfiguration(ProtocolVersion.MODEL, ProtocolVersion.MODEL, ProtocolVersion.MODEL, null),
+                ProtocolVersion.MODEL);
     }
 
     @Test
@@ -81,7 +82,7 @@ class ReceivedRegistryDataTest {
     void nativeAndOlderPacketPathsRetainCustomRawNbtAndKnownPackReferences() {
         var world = new ac.cult.cultac.utils.latency.ClientWorldRegistries(
                 ac.cult.cultac.utils.latency.ClientWorldRegistries.modelDefaults());
-        var runtime = TestProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3));
+        var runtime = TestProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL));
         var type = runtime.typeForKey("clientbound.registry_data");
         byte[] raw = BinaryNbt.write(new NbtValue.Compound(Map.of(
                 "opaque", new NbtValue.PrimitiveArray(NbtValue.Kind.LONG_ARRAY, List.of(Long.MIN_VALUE, 1L << 54)),
@@ -103,7 +104,7 @@ class ReceivedRegistryDataTest {
                         32767,
                         0,
                         CodecState.EMPTY);
-                RegistryData packet = version == ProtocolVersion.V26_3
+                RegistryData packet = version == ProtocolVersion.MODEL
                         ? (RegistryData) type.codec().read(input, codecContext)
                         : (RegistryData) new ObservedPacketValues(
                                         ProtocolCodecs.decoder(),
@@ -126,7 +127,7 @@ class ReceivedRegistryDataTest {
 
     @Test
     void receivedEnchantmentEffectsReplaceHostEffectsAndInvalidateActionBindings() throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             player.registryState = new ClientComponentRegistries();
@@ -232,44 +233,58 @@ class ReceivedRegistryDataTest {
 
     @Test
     void receivedTransformerBooleanFieldsControlConsumptionWithoutHostRebinding() throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
-            var player = fixture.player;
-            player.gamemode = GameMode.SURVIVAL;
-            player.x = .5;
-            player.y = 64;
-            player.z = -2;
-            player.boundingBox = new ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox(
-                    .2, 64, -2.3, .8, 65.8, -1.7, false);
-            player.compensatedWorld.ensureValidationChunkLoaded(0, 0);
-            var pos = new ac.cult.cultac.protocol.value.BlockPos(1, 63, 1);
-            player.registryState = new ClientComponentRegistries();
-            for (boolean consume : List.of(false, true)) {
-                var rule = new NbtValue.Compound(Map.of(
-                        "block_state_provider",
-                                new NbtValue.Compound(Map.of("id", new NbtValue.Text("minecraft:stone"))),
-                        "consume_on_use", new NbtValue.Numeric(NbtValue.Kind.INT, consume ? 256 : 0),
-                        "update_from_neighbors", new NbtValue.Numeric(NbtValue.Kind.BYTE, (byte) 1)));
-                var transforms = new NbtValue.Sequence(List.of(rule));
-                player.registryState.beginConfiguration();
-                player.registryState.appendConfigurationRegistryData(new RegistryData(
-                        "minecraft:block_transformer",
-                        List.of(new WireValueDecoder.RegistryEntry("minecraft:shovel", BinaryNbt.write(transforms)))));
-                finish(player.registryState);
-                player.compensatedWorld.updateBlock(
-                        pos,
-                        DataTables.defaults().registry().block("minecraft:dirt").defaultState());
-                var ownedItem = OfflineCultTestBootstrap.item("minecraft:stick", 3);
-                ownedItem.setComponent("minecraft:block_transformer", new NbtValue.Text("minecraft:shovel"));
-                player.getInventory().inventory.setHeldItem(ownedItem);
-                var place = new ac.cult.cultac.utils.anticheat.update.BlockPlace(
-                        player, Hand.MAIN_HAND, pos, ac.cult.cultac.protocol.value.Direction.UP, ownedItem, null);
-                place.setCursor(new ac.cult.cultac.utils.math.Vec3(.5, 1, .5));
-                ClientBlockActions.useOn(player, place);
-                assertEquals(
-                        DataTables.defaults().registry().block("minecraft:stone"),
-                        DataTables.defaults().registry().block(player.compensatedWorld.getBlockStateIdAt(pos)));
-                assertEquals(
-                        consume ? 2 : 3, player.getInventory().getHeldItem().getCount());
+        for (var client : List.of(ClientVersion.V_26_3, ClientVersion.V_26_4)) {
+            try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
+                var player = fixture.player;
+                var resolved = player.getClass().getDeclaredField("resolvedClientVersion");
+                resolved.setAccessible(true);
+                resolved.set(player, client);
+                player.gamemode = GameMode.SURVIVAL;
+                player.x = .5;
+                player.y = 64;
+                player.z = -2;
+                player.boundingBox = new ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox(
+                        .2, 64, -2.3, .8, 65.8, -1.7, false);
+                player.compensatedWorld.ensureValidationChunkLoaded(0, 0);
+                var pos = new ac.cult.cultac.protocol.value.BlockPos(1, 63, 1);
+                player.registryState = new ClientComponentRegistries();
+                for (boolean consume : List.of(false, true)) {
+                    var rule = new NbtValue.Compound(Map.of(
+                            "block_state_provider",
+                                    new NbtValue.Compound(Map.of("id", new NbtValue.Text("minecraft:stone"))),
+                            "consume_on_use", new NbtValue.Numeric(NbtValue.Kind.INT, consume ? 256 : 0),
+                            "update_from_neighbors", new NbtValue.Numeric(NbtValue.Kind.BYTE, (byte) 1)));
+                    var transforms = new NbtValue.Sequence(List.of(rule));
+                    player.registryState.beginConfiguration();
+                    player.registryState.appendConfigurationRegistryData(new RegistryData(
+                            "minecraft:block_transformer",
+                            List.of(new WireValueDecoder.RegistryEntry(
+                                    "minecraft:shovel", BinaryNbt.write(transforms)))));
+                    finish(player.registryState);
+                    player.compensatedWorld.updateBlock(
+                            pos,
+                            DataTables.defaults()
+                                    .registry()
+                                    .block("minecraft:dirt")
+                                    .defaultState());
+                    var ownedItem = OfflineCultTestBootstrap.item("minecraft:stick", 3);
+                    ownedItem.setComponent("minecraft:block_transformer", new NbtValue.Text("minecraft:shovel"));
+                    player.getInventory().inventory.setHeldItem(ownedItem);
+                    var place = new ac.cult.cultac.utils.anticheat.update.BlockPlace(
+                            player, Hand.MAIN_HAND, pos, ac.cult.cultac.protocol.value.Direction.UP, ownedItem, null);
+                    place.setCursor(new ac.cult.cultac.utils.math.Vec3(.5, 1, .5));
+                    ClientBlockActions.useOn(player, place);
+                    // BlockTransformer#transform sets the block on the client before 26.4, and from it only on the
+                    // server; the client consumes the stack on both.
+                    String transformed =
+                            client.isOlderThan(ClientVersion.V_26_4) ? "minecraft:stone" : "minecraft:dirt";
+                    assertEquals(
+                            DataTables.defaults().registry().block(transformed),
+                            DataTables.defaults().registry().block(player.compensatedWorld.getBlockStateIdAt(pos)),
+                            client.toString());
+                    assertEquals(
+                            consume ? 2 : 3, player.getInventory().getHeldItem().getCount(), client.toString());
+                }
             }
         }
     }

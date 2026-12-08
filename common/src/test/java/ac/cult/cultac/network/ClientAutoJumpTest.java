@@ -8,6 +8,8 @@ import ac.cult.cultac.checks.impl.multiactions.MultiActionsH;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAutoJump;
+import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
@@ -67,12 +69,13 @@ class ClientAutoJumpTest {
     /**
      * LocalPlayer#updateAutoJump skips a move whose dot with Entity#getForward is below -0.15F. Entity#getForward is
      * Vec3#directionFromRotation of the rotation in the client's Mth table: at -621.37573 the dot is just below it,
-     * at 1178.6298 just above it.
+     * at 1178.6298 just above it, in the table of a client before 26.4, which rounds its index.
      */
     @ParameterizedTest
     @CsvSource({"-621.37573, false", "1178.6298, true"})
-    void anAutomaticJumpFollowsTheClientsForwardVector(float yaw, boolean jumps) {
+    void anAutomaticJumpFollowsTheClientsForwardVector(float yaw, boolean jumps) throws Exception {
         try (var f = new RecordReceiveFixture(ProtocolVersion.V26_2)) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_26_2);
             prepare(f);
             f.player.xRot = yaw;
             f.player.yRot = 0.0F;

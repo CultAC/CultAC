@@ -5,8 +5,6 @@ import static ac.cult.cultac.codec.ComponentWrites.*;
 import ac.cult.cultac.protocol.ProtocolResolutionException;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.WireValueDecoder;
-import ac.cult.shaded.vialib.api.minecraft.Holder;
-import ac.cult.shaded.vialib.api.minecraft.SoundEvent;
 import ac.cult.shaded.vialib.api.minecraft.item.data.*;
 import ac.cult.shaded.vialib.api.minecraft.item.data.consumable.*;
 import ac.cult.shaded.vialib.api.type.Type;
@@ -37,9 +35,7 @@ final class ComponentConsumeValues {
         return new Consumable1_21_2(
                 floating(fields, "consume_seconds", 1.6F),
                 animation,
-                fields.contains("sound")
-                        ? ComponentSimpleWrites.sound(fields.get("sound"), registries)
-                        : Holder.<SoundEvent>of(id(registries, "sound_event", "minecraft:entity.generic.eat")),
+                ModelSounds.wire(fields, "sound", "minecraft:entity.generic.eat", version, registries),
                 bool(fields, "has_consume_particles", true),
                 effects(fields, "on_consume_effects", version, registries));
     }

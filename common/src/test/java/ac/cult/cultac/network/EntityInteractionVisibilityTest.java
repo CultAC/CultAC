@@ -62,7 +62,7 @@ import org.mockito.Mockito;
 
 class EntityInteractionVisibilityTest {
     static Stream<ProtocolVersion> clients() {
-        return Stream.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_3);
+        return Stream.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_3, ProtocolVersion.MODEL);
     }
 
     static Stream<Arguments> targets() {
@@ -316,7 +316,7 @@ class EntityInteractionVisibilityTest {
         // Stopped by the wall on the second tick, the block rises past the wall's top on the fourth. 1.21.11's
         // Entity#move and 26.3's restituteMovementAfterCollisions zero the collided axis; 26.2 keeps it and moves on.
         for (ClientVersion client : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3)) {
-            try (var setup = new Setup(ProtocolVersion.V26_3)) {
+            try (var setup = new Setup(ProtocolVersion.MODEL)) {
                 JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", client);
                 setup.player.compensatedWorld.applyBlockChangeRawDANGER(2, 64, 0, state("stone"));
                 setup.spawn(42, "minecraft:falling_block", new Vec3d(.5, 63.6, .5), new Vec3d(.6, .5, 0), 14845);
@@ -336,7 +336,7 @@ class EntityInteractionVisibilityTest {
     void aFallingBlockBouncesOffSlimeOnlyFrom26_3() throws Exception {
         // 26.3 restitutes client-side at 0.8 of slime's 1.0; earlier clients never bounce a client-side falling block.
         for (ClientVersion client : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3)) {
-            try (var setup = new Setup(ProtocolVersion.V26_3)) {
+            try (var setup = new Setup(ProtocolVersion.MODEL)) {
                 JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", client);
                 setup.player.compensatedWorld.applyBlockChangeRawDANGER(0, 63, 5, state("slime_block"));
                 setup.spawn(42, "minecraft:falling_block", new Vec3d(.5, 66, 5.5), Vec3d.ZERO, 14845);
@@ -519,7 +519,7 @@ class EntityInteractionVisibilityTest {
 
     @Test
     void aMagmaCubeIsPickedByItsSizeFromSpawnAndAfterEachSizeUpdate() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             // A magma cube 3.6 from the player: in range at size 4, out of range at size 1, its spawn size.
             setup.spawn(42, "minecraft:magma_cube", new Vec3d(.5, 64, -1.5 + 3.6), new Vec3d(0, 0, 0));
             assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
@@ -532,7 +532,7 @@ class EntityInteractionVisibilityTest {
 
     @Test
     void bedrockSizesAPhantomAsBefore() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             setup.player.movementPlatform = MovementPlatform.BEDROCK;
             setup.spawn(43, "minecraft:phantom", new Vec3d(.5, 65, 3), Vec3d.ZERO);
             var phantom = setup.player.compensatedEntities.getEntity(43);
@@ -547,7 +547,7 @@ class EntityInteractionVisibilityTest {
 
     @Test
     void aSlimeOfNegativeSizeSpansBelowItsPosition() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             // Size -4 is 2.08 by 2.08 below the position, 2.13 from the eye; above it, the box would be 3.32 away.
             setup.spawn(42, "minecraft:slime", new Vec3d(.5, 68.22, 1.6), Vec3d.ZERO);
             assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
@@ -558,7 +558,7 @@ class EntityInteractionVisibilityTest {
 
     @Test
     void aPhantomIsScaledByOnePlusFifteenHundredthsOfItsSize() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             // 42 is in range from size 6 on, 43 from size 1; 0 is the spawn size.
             setup.spawn(42, "minecraft:phantom", new Vec3d(.5, 65.2, 2.3), Vec3d.ZERO);
             setup.spawn(43, "minecraft:phantom", new Vec3d(.5, 65.2, 1.98), Vec3d.ZERO);
@@ -602,15 +602,15 @@ class EntityInteractionVisibilityTest {
     @Test
     void bundledSyncsOn263AndBedrockStartTheInterpolationAtThePreviousPosition() throws Exception {
         for (var platform : MovementPlatform.values()) {
-            for (var client : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_3}) {
-                try (var setup =
-                        new Setup(client == ClientVersion.V_26_3 ? ProtocolVersion.V26_3 : ProtocolVersion.V1_21_11)) {
+            for (var host : List.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_3, ProtocolVersion.MODEL)) {
+                var client = host == ProtocolVersion.V1_21_11 ? ClientVersion.V_1_21_11 : ClientVersion.V_26_3;
+                try (var setup = new Setup(host)) {
                     JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", client);
                     setup.player.movementPlatform = platform;
                     var fireball = afterBundledSync(setup, EntityTypeIds.FIREBALL);
                     double top = fireball.newPacketLocation.getPossibleLocationCombined(new SimpleCollisionBox()).maxY;
                     boolean placed = platform == MovementPlatform.JAVA && client == ClientVersion.V_1_21_11;
-                    assertEquals(!placed, top > SYNC_FROM.y, platform + " " + client);
+                    assertEquals(!placed, top > SYNC_FROM.y, platform + " " + client + " on " + host);
                 }
             }
         }
@@ -629,7 +629,7 @@ class EntityInteractionVisibilityTest {
 
     @Test
     void rangeToleranceRemainsOneMillimetreAtThePlayersEye() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             var visibility = new ClientVisibility(setup.player);
             setup.entity(42, EntityTypeIds.PLAYER, 1.8005);
             assertFalse(visibility.entityInteractionHidden(setup.player.compensatedEntities.getEntity(42), 0));
@@ -640,7 +640,7 @@ class EntityInteractionVisibilityTest {
 
     @Test
     void attacksAndMissingTargetsAreOwnedByOtherChecks() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             setup.entity(42, EntityTypeIds.COW, 1.5);
             setup.wall("stone");
             assertFalse(setup.route(42, InteractAction.ATTACK).isCancelled());
@@ -655,7 +655,7 @@ class EntityInteractionVisibilityTest {
     @Test
     @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void aPassengerListClosingARidingCycleIsRefused() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             // Entity#startRiding refuses a vehicle that rides the passenger, so boat 41 stays the root.
             setup.entity(41, EntityTypeIds.OAK_BOAT, 3.7);
             setup.entity(43, EntityTypeIds.OAK_BOAT, 3.7);
@@ -671,7 +671,7 @@ class EntityInteractionVisibilityTest {
     @Test
     @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void aRidingCycleAboveTheLocalPlayerEndsTheIndirectRidingWalk() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             setup.entity(41, EntityTypeIds.OAK_BOAT, 3.7);
             setup.entity(43, EntityTypeIds.OAK_BOAT, 3.7);
             setup.entity(44, EntityTypeIds.OAK_BOAT, 3.7);
@@ -698,7 +698,7 @@ class EntityInteractionVisibilityTest {
 
         Setup(ProtocolVersion version) throws Exception {
             this.version = version;
-            fixture = version == ProtocolVersion.V26_3
+            fixture = version == ProtocolVersion.MODEL
                     ? new RecordReceiveFixture(version, false)
                     : RecordReceiveFixture.olderHost(version, false);
             services.useNetwork(fixture.manager);

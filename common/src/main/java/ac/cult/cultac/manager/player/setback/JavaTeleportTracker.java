@@ -402,6 +402,7 @@ public final class JavaTeleportTracker {
             Boolean sentOnGround) {
         TeleportData data = new TeleportData(
                 position, flags, deltaMovement, transaction, teleportId, sourceYaw, sourcePitch, finalYaw, finalPitch);
+        data.setRoundedMth(player.trigHandler.roundsMth());
         data.setPacketRotation(packetYaw, packetPitch);
         data.setSentOnGround(sentOnGround);
         data.setSentWhileVehicle(player.compensatedEntities.vehicles.serverPlayerVehicle != null
@@ -507,6 +508,7 @@ public final class JavaTeleportTracker {
         int transaction = proofTransaction < 0 ? Integer.MAX_VALUE : proofTransaction;
         TeleportData data = new TeleportData(
                 position, flags, deltaMovement, transaction, 0, sourceYaw, sourcePitch, finalYaw, finalPitch);
+        data.setRoundedMth(player.trigHandler.roundsMth());
         data.setPositionOnly(true);
         pendingTeleports.addFirst(data);
     }

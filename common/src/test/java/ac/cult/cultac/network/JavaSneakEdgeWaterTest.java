@@ -520,7 +520,7 @@ class JavaSneakEdgeWaterTest {
     }
 
     private static double backedOffX(ClientVersion client) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, client)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, client)) {
             f.place(new Vec3(0.5, FLOOR_Y + 0.6 + 5.0E-6, 0.5), new Vec3(0.0, 0.0, 0.0));
             f.player.isSneaking = true;
             return Collisions.maybeBackOffFromEdge(

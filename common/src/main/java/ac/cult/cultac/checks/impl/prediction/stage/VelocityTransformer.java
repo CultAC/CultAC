@@ -14,10 +14,12 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.math.CultMath;
+import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
+import ac.cult.cultac.utils.nmsutil.FluidCurrent;
 import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.util.ArrayList;
 import java.util.List;
@@ -228,9 +230,25 @@ public class VelocityTransformer {
             return input;
         }
 
+        if (WaterCurrent.sumsImpulses(player)) return applySummedFluidCurrents(player, input);
+
         List<PredVector> transformed = new ArrayList<>(input.size());
         for (PredVector vector : input) {
             transformed.add(addFluidCurrents(player, vector));
+        }
+        return transformed;
+    }
+
+    /**
+     * EntityFluidInteraction#applyCurrentsTo from 26.4: the impulses of every touched fluid as one sum, which grows to
+     * the minimum push only for a velocity it leaves under 0.003.
+     */
+    private List<PredVector> applySummedFluidCurrents(CultPlayer player, List<PredVector> input) {
+        Vec3 impulse = WaterCurrent.calculateImpulse(player, simulationContext, simulationContext.getStart());
+        if (impulse == null || !isFinite(impulse)) return input;
+        List<PredVector> transformed = new ArrayList<>(input.size());
+        for (PredVector vector : input) {
+            transformed.add(vector.add(FluidCurrent.pushedImpulse(vector.x, vector.z, impulse), "fluid current"));
         }
         return transformed;
     }
@@ -349,7 +367,7 @@ public class VelocityTransformer {
         }
 
         if (vehicle instanceof PacketEntityNautilus) {
-            return getExactNautilusRiddenInput(simulationContext.getHorseInputs(), player.yRot);
+            return getExactNautilusRiddenInput(simulationContext.getHorseInputs(), player.yRot, player.trigHandler.roundsMth());
         }
 
         return null;
@@ -490,15 +508,17 @@ public class VelocityTransformer {
         return happyGhast.getRiddenInput(player, rawInputState, jumping, controllerPitch);
     }
 
-    static Vec3 getExactNautilusRiddenInput(Vec3 rawInputState, float controllerPitch) {
+    /** AbstractNautilus reads Mth directly; a Java client's table rounds its index from 26.4. */
+    static Vec3 getExactNautilusRiddenInput(Vec3 rawInputState, float controllerPitch, boolean roundedMth) {
         Vec3 modified = getExactControllerModifiedInputStatic(rawInputState);
         float sideways = (float) modified.x;
         float forwardKey = (float) modified.z;
         float forward = 0.0F;
         float vertical = 0.0F;
         if (forwardKey != 0.0F) {
-            forward = CultMath.cos(controllerPitch * ((float) Math.PI / 180.0F));
-            vertical = -CultMath.sin(controllerPitch * ((float) Math.PI / 180.0F));
+            float pitchRadians = controllerPitch * ((float) Math.PI / 180.0F);
+            forward = roundedMth ? VanillaMath.roundedCos(pitchRadians) : CultMath.cos(pitchRadians);
+            vertical = -(roundedMth ? VanillaMath.roundedSin(pitchRadians) : CultMath.sin(pitchRadians));
             if (forwardKey < 0.0F) {
                 forward *= -0.5F;
                 vertical *= -0.5F;
@@ -898,7 +918,7 @@ public class VelocityTransformer {
         // The passenger Rot packet immediately preceding MoveVehicle retains the
         // controller look in CultPlayer; the vehicle packet carries the root's
         // separately smoothed rotation in SimulationContext.
-        Vec3 look = getExactNautilusDashLook(player.xRot, player.yRot);
+        Vec3 look = getExactNautilusDashLook(player.xRot, player.yRot, player.trigHandler.roundsMth());
         float blockSpeedFactor = CultMath.lerp(
                 (float) nautilus.movementEfficiency,
                 BlockProperties.getEntityBlockSpeedFactor(
@@ -910,10 +930,17 @@ public class VelocityTransformer {
         return input.add(look.scale(magnitude), "Nautilus dash");
     }
 
-    static Vec3 getExactNautilusDashLook(float controllerYaw, float controllerPitch) {
+    static Vec3 getExactNautilusDashLook(float controllerYaw, float controllerPitch, boolean roundedMth) {
         // MCP-Reborn 26.1/26.2 Entity#calculateViewVector(xRot, yRot).
         float pitchRadians = controllerPitch * ((float) Math.PI / 180.0F);
         float yawRadians = -controllerYaw * ((float) Math.PI / 180.0F);
+        if (roundedMth) {
+            float cosPitch = VanillaMath.roundedCos(pitchRadians);
+            return new Vec3(
+                    VanillaMath.roundedSin(yawRadians) * cosPitch,
+                    -VanillaMath.roundedSin(pitchRadians),
+                    VanillaMath.roundedCos(yawRadians) * cosPitch);
+        }
         float cosPitch = CultMath.cos(pitchRadians);
         return new Vec3(
                 CultMath.sin(yawRadians) * cosPitch, -CultMath.sin(pitchRadians), CultMath.cos(yawRadians) * cosPitch);

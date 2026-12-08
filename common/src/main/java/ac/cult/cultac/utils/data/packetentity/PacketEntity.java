@@ -94,6 +94,9 @@ public class PacketEntity {
     public boolean isDead = false;
     public boolean isBaby = false;
     public boolean hasGravity = true;
+    // Entity#fallDistance as the last tick the local player controlled this living entity left it. Unridden, the
+    // client runs neither its travel nor its Entity#applyEffectsFromBlocks, so it is still there on the next ride.
+    public double keptFallDistance;
     public double gravity = 0.08D;
     public double bounciness = 0.0D;
     public double frictionModifier = 1.0D;

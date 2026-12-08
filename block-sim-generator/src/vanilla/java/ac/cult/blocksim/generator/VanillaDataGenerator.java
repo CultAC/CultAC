@@ -40,7 +40,6 @@ import net.minecraft.world.level.block.SupportType;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.status.ChunkPyramid;
-import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
@@ -50,6 +49,8 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 /** Data only: no placement, use, breaking or shape-update logic is generated. */
 public final class VanillaDataGenerator {
+    /** The model version these tables describe; the launcher pins the exact client build by hash. */
+    private static final String VERSION = "26.4";
     private static final java.util.IdentityHashMap<net.minecraft.world.level.block.state.properties.Property<?>, Integer> PROPERTY_IDS = new java.util.IdentityHashMap<>();
     private static final BlockPos[] POSITIONS = {
         new BlockPos(0, 0, 0), new BlockPos(1, 64, -3), new BlockPos(123, -17, 456), new BlockPos(-29_999_000, 200, 12_345)
@@ -60,6 +61,9 @@ public final class VanillaDataGenerator {
 
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
+        String gameVersion = SharedConstants.getCurrentVersion().id();
+        if (!gameVersion.equals(VERSION) && !gameVersion.startsWith(VERSION + "-"))
+            throw new IllegalStateException("Generator targets " + VERSION + " but the client jar is " + gameVersion);
         SharedConstants.CHECK_DATA_FIXER_SCHEMA = false;
         Bootstrap.bootStrap();
         // Client predicates such as BlockBehaviour#isSuffocating read builtin
@@ -110,7 +114,7 @@ public final class VanillaDataGenerator {
         Path dataFile = output.resolve("data.bin.gz");
         try (var out = new DataOutputStream(new BufferedOutputStream(new GZIPOutputStream(Files.newOutputStream(dataFile))))) {
             out.writeInt(0x4253494d); out.writeInt(5);
-            out.writeUTF("26.3"); out.writeUTF(sha256(Files.readAllBytes(jar))); out.writeUTF(sha256(blockReport));
+            out.writeUTF(VERSION); out.writeUTF(sha256(Files.readAllBytes(jar))); out.writeUTF(sha256(blockReport));
             writeStrings(out, FeatureFlags.REGISTRY.toNames(FeatureFlags.DEFAULT_FLAGS).stream().map(Object::toString).sorted().toList());
             out.writeInt(ChunkPyramid.MAX_CHUNK_COORDINATE_VALUE);
             out.writeInt(SHAPE_IDS.size());
@@ -156,7 +160,8 @@ public final class VanillaDataGenerator {
         }
         Files.deleteIfExists(output.resolve("blocks.json"));
         Map<String, Object> provenance = new LinkedHashMap<>();
-        provenance.put("version", "26.3"); provenance.put("vanillaJarSha256", sha256(Files.readAllBytes(jar)));
+        provenance.put("version", VERSION); provenance.put("gameVersion", gameVersion);
+        provenance.put("vanillaJarSha256", sha256(Files.readAllBytes(jar)));
         provenance.put("blockReportSha256", sha256(blockReport)); provenance.put("dataSha256", sha256(Files.readAllBytes(dataFile)));
         provenance.put("blocks", blocks.size()); provenance.put("states", facts.size()); provenance.put("items", BuiltInRegistries.ITEM.size());
         provenance.put("shapes", SHAPE_IDS.size()); provenance.put("tags", tags.size()); provenance.put("dynamicStates", dynamicStates);
@@ -196,7 +201,7 @@ public final class VanillaDataGenerator {
         try (var resources = new net.minecraft.server.packs.resources.MultiPackResourceManager(net.minecraft.server.packs.PackType.SERVER_DATA,
                      List.of(net.minecraft.server.packs.repository.ServerPacksSource.createVanillaPackSource().fullResources()));
              var out = new DataOutputStream(new BufferedOutputStream(new GZIPOutputStream(Files.newOutputStream(output))))) {
-            out.writeInt(0x43574446); out.writeInt(5); out.writeUTF("26.3"); out.writeUTF(sha256(Files.readAllBytes(jar)));
+            out.writeInt(0x43574446); out.writeInt(5); out.writeUTF(VERSION); out.writeUTF(sha256(Files.readAllBytes(jar)));
             out.writeInt(definitions.size());
             for (var definition : definitions) writeClientWorldRegistry(out, lookup, definition, resources);
             var attributes = net.minecraft.core.registries.BuiltInRegistries.ENVIRONMENT_ATTRIBUTE;
@@ -285,7 +290,7 @@ public final class VanillaDataGenerator {
                 """);
         for (String name : List.of(
                 "AGE_25", "AGE_4", "BELL_ATTACHMENT", "BOTTOM", "CANDLES", "CHEST_TYPE", "DOWN",
-                "DOUBLE_BLOCK_HALF", "DRAG", "EAST", "EGGS", "EXTENDED", "FACING", "FALLING",
+                "DOUBLE_BLOCK_HALF", "DRAG", "EAST", "EGGS", "EXTENDED", "FACING",
                 "HALF", "HORIZONTAL_FACING", "LAYERS", "NORTH", "OPEN", "PICKLES", "PISTON_TYPE",
                 "POTENT_SULFUR_STATE", "ROTATION_16", "SHORT", "SLAB_TYPE", "SOUTH", "STABILITY_DISTANCE", "TILT", "UP",
                 "WATERLOGGED", "WEST")) {
@@ -307,15 +312,15 @@ public final class VanillaDataGenerator {
         var source = new StringBuilder("""
                 package ac.cult.blocksim.data;
 
-                /** Generated 26.3 block handles; state lookup never resolves names. */
+                /** Generated %s block handles; state lookup never resolves names. */
                 public final class BlockIds {
                     private static final BlockRegistry REGISTRY = DataTables.defaults().registry();
-                """);
+                """.formatted(VERSION));
         for (String name : List.of(
                 "AIR", "ANVIL", "BAMBOO", "BEACON", "BUBBLE_COLUMN", "CAULDRON", "CAVE_VINES", "CAVE_VINES_PLANT",
                 "CHEST", "CHIPPED_ANVIL", "CHORUS_PLANT", "COBWEB", "CRYING_OBSIDIAN", "DAMAGED_ANVIL",
                 "END_GATEWAY", "END_PORTAL", "FARMLAND", "FIRE", "GLASS", "GLASS_PANE",
-                "GLOWSTONE", "GLOW_LICHEN", "HONEY_BLOCK", "IRON_BARS", "KELP", "KELP_PLANT",
+                "GLOWSTONE", "GLOW_LICHEN", "HONEY_BLOCK", "ICICLE", "IRON_BARS", "KELP", "KELP_PLANT",
                 "LADDER", "LAVA", "LECTERN", "LIGHT", "LILY_PAD", "MOVING_PISTON",
                 "NETHER_PORTAL", "OBSIDIAN", "PALE_MOSS_CARPET", "PISTON", "PISTON_HEAD", "PITCHER_CROP", "PLAYER_HEAD",
                 "PLAYER_WALL_HEAD", "POINTED_DRIPSTONE", "POTENT_SULFUR", "POWDER_SNOW", "REDSTONE_WIRE", "REINFORCED_DEEPSLATE", "RESPAWN_ANCHOR",
@@ -395,7 +400,7 @@ public final class VanillaDataGenerator {
         if (fluid.isSource()) flags |= 256;
         Vec3 offset = state.getOffset(pos);
         return new Facts(state.getDestroySpeed(world, pos), flags, BuiltInRegistries.FLUID.getKey(fluid.getType()).toString(),
-            fluid.getAmount(), fluid.hasProperty(FlowingFluid.FALLING) && fluid.getValue(FlowingFluid.FALLING),
+            fluid.getAmount(), fluid.isFalling(),
             Block.getId(fluid.createLegacyBlock()), sturdy, 0,
             shape(state.getCollisionShape(world, pos, CollisionContext.empty())),
             shape(outlineUsesOffset(state.getBlock()) ? state.getShape(world, pos, CollisionContext.empty()).move(-offset.x, -offset.y, -offset.z)
@@ -493,6 +498,7 @@ public final class VanillaDataGenerator {
                 String defaultNbt = prototype.saveWithoutMetadata(access).toString();
                 bindings.put("blockEntity.defaultNbt", defaultNbt);
                 bindings.put("blockEntity.classHierarchy", hierarchy(prototype.getClass()));
+                bindings.put("blockEntity.container", Boolean.toString(prototype instanceof net.minecraft.world.Container));
                 if (prototype instanceof net.minecraft.world.Container container) bindings.put("blockEntity.containerSize", Integer.toString(container.getContainerSize()));
                 else if (prototype instanceof net.minecraft.world.level.block.entity.CampfireBlockEntity campfire) bindings.put("blockEntity.containerSize", Integer.toString(campfire.getItems().size()));
                 for (var state : states) {
@@ -510,7 +516,7 @@ public final class VanillaDataGenerator {
             Block unwaxed = net.minecraft.world.item.HoneycombItem.WAX_OFF_BY_BLOCK.get().get(block);
             if (unwaxed != null) bindings.put("CopperChestBlock.unwaxed", BuiltInRegistries.BLOCK.getKey(unwaxed).toString());
         }
-        if (block instanceof LiquidBlock) bindings.put("fluidBucket", BuiltInRegistries.ITEM.getKey(block.defaultBlockState().getFluidState().getType().getBucket()).toString());
+        if (block instanceof LiquidBlock) bindings.put("fluidBucket", block.defaultBlockState().getFluidState().getType().getBucket().identifier().toString());
         bindings.put("hasOffsetFunction", Boolean.toString(block.defaultBlockState().hasOffsetFunction()));
         bindings.put("outlineUsesOffset", Boolean.toString(outlineUsesOffset(block)));
         bindings.put("offsetType", !block.defaultBlockState().hasOffsetFunction() ? "NONE"
@@ -583,7 +589,7 @@ public final class VanillaDataGenerator {
             return net.minecraft.core.cauldron.CauldronInteractions.CODEC.encodeStart(com.mojang.serialization.JsonOps.INSTANCE, dispatcher).getOrThrow().getAsString();
         if (value instanceof Number || value instanceof Boolean || value instanceof String) return value.toString();
         if (value instanceof net.minecraft.world.level.block.state.properties.BlockSetType type) {
-            return type.name() + ":canOpenByHand=" + type.canOpenByHand();
+            return "type:canOpenByHand=" + type.canOpenByHand();
         }
         if (value instanceof Map<?, ?> map) {
             var result = new TreeMap<String, String>();

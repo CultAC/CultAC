@@ -27,7 +27,7 @@ import org.junit.jupiter.api.Test;
  */
 class MoveEntitySinkEquivalenceTest {
     private static final ProtocolVersion[] VERSIONS = {
-        ProtocolVersion.V1_21_11, ProtocolVersion.V26_2, ProtocolVersion.V26_3
+        ProtocolVersion.V1_21_11, ProtocolVersion.V26_2, ProtocolVersion.V26_3, ProtocolVersion.V26_4
     };
 
     /** A test sink that keeps the last move it took as the record it stands for. */
@@ -78,11 +78,17 @@ class MoveEntitySinkEquivalenceTest {
 
         @Override
         public void steppedMove(
-                int entityId, int steps, float yaw, float pitch, boolean onGround, boolean hasRotation) {
+                int entityId,
+                int steps,
+                boolean startImmediately,
+                float yaw,
+                float pitch,
+                boolean onGround,
+                boolean hasRotation) {
             assertEquals(nextStep, steps);
             moves++;
             steppedMoves++;
-            var delta = new EntityDelta.Stepped(List.of(Arrays.copyOf(pending, steps)));
+            var delta = new EntityDelta.Stepped(List.of(Arrays.copyOf(pending, steps)), startImmediately);
             sunk = new ClientboundMoveEntity(entityId, delta, yaw, pitch, onGround, true, hasRotation);
         }
     }
@@ -181,6 +187,7 @@ class MoveEntitySinkEquivalenceTest {
                 int steps = random.nextInt(3) == 0 ? random.nextInt(4) : 0;
                 if (random.nextInt(40) == 0) steps = 1000;
                 Wire.writeVarInt(bytes, steps << 1 | random.nextInt(2));
+                if (steps != 0 && version.atLeast(ProtocolVersion.V26_4)) bytes.writeBoolean(random.nextBoolean());
                 for (int i = 0; i < (steps == 0 ? 0 : Math.min(steps, 4)); i++) {
                     Wire.writeVarInt(bytes, 1 + random.nextInt(3));
                     shorts(bytes, random);

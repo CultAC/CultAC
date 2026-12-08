@@ -57,6 +57,6 @@ public final class ClientVersionResolver {
                 // Fall through to the server's native protocol version
             }
         }
-        return ProtocolVersion.V26_3.protocol();
+        return ProtocolVersion.MODEL.protocol();
     }
 }

@@ -2,6 +2,7 @@ package ac.cult.cultac.network.protocol;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import ac.cult.cultac.protocol.ProtocolVersion;
 import org.junit.jupiter.api.Test;
 
 class ClientVersionTest {
@@ -19,6 +20,20 @@ class ClientVersionTest {
 
     @Test
     void aProtocolAboveTheNewestSupportedIsHigherThanSupported() {
-        assertEquals(ClientVersion.HIGHER_THAN_SUPPORTED_VERSIONS, ClientVersion.fromProtocolVersion(778));
+        assertEquals(ClientVersion.HIGHER_THAN_SUPPORTED_VERSIONS, ClientVersion.fromProtocolVersion(779));
+    }
+
+    @Test
+    void bothNumbersOf26_4ResolveToIt() {
+        assertEquals(ClientVersion.V_26_4, ClientVersion.fromProtocolVersion(778));
+        assertEquals("26.4", ClientVersion.fromProtocolVersion(778).getReleaseName());
+        assertEquals(ClientVersion.V_26_4, ClientVersion.fromProtocolVersion(ProtocolVersion.V26_4_SECOND_PROTOCOL));
+    }
+
+    @Test
+    void theNeighboursOf26_4sSecondNumberAreHigherThanSupported() {
+        int second = ProtocolVersion.V26_4_SECOND_PROTOCOL;
+        assertEquals(ClientVersion.HIGHER_THAN_SUPPORTED_VERSIONS, ClientVersion.fromProtocolVersion(second + 1));
+        assertEquals(ClientVersion.HIGHER_THAN_SUPPORTED_VERSIONS, ClientVersion.fromProtocolVersion(second - 1));
     }
 }

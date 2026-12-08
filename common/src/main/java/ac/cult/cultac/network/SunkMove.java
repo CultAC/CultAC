@@ -27,7 +27,7 @@ public final class SunkMove {
     private final short[] stepZ = new short[MAX_STEPS];
     private final int[] stepTicks = new int[MAX_STEPS];
     private float yaw, pitch;
-    private boolean onGround, hasPosition, hasRotation;
+    private boolean onGround, hasPosition, hasRotation, startImmediately;
 
     void step(int index, short x, short y, short z, int ticks) {
         stepX[index] = x;
@@ -36,9 +36,17 @@ public final class SunkMove {
         stepTicks[index] = ticks;
     }
 
-    void holdStepped(int entityId, int steps, float yaw, float pitch, boolean onGround, boolean hasRotation) {
+    void holdStepped(
+            int entityId,
+            int steps,
+            boolean startImmediately,
+            float yaw,
+            float pitch,
+            boolean onGround,
+            boolean hasRotation) {
         hold(entityId, (short) 0, (short) 0, (short) 0, yaw, pitch, onGround, true, hasRotation);
         this.steps = steps;
+        this.startImmediately = startImmediately;
     }
 
     void hold(
@@ -61,6 +69,7 @@ public final class SunkMove {
         this.hasPosition = hasPosition;
         this.hasRotation = hasRotation;
         steps = 0;
+        startImmediately = false;
         held = true;
     }
 
@@ -129,6 +138,12 @@ public final class SunkMove {
         return steps;
     }
 
+    /** {@link EntityDelta.Stepped#startImmediately} of a stepped move; false for a linear one. */
+    public boolean startImmediately() {
+        requireHeld();
+        return startImmediately;
+    }
+
     public short stepX(int index) {
         requireStep(index);
         return stepX[index];
@@ -162,7 +177,13 @@ public final class SunkMove {
             for (int i = 0; i < steps; i++)
                 result[i] = new EntityDelta.Step(stepX[i], stepY[i], stepZ[i], stepTicks[i]);
             return new ClientboundMoveEntity(
-                    entityId, new EntityDelta.Stepped(List.of(result)), yaw, pitch, onGround, true, hasRotation);
+                    entityId,
+                    new EntityDelta.Stepped(List.of(result), startImmediately),
+                    yaw,
+                    pitch,
+                    onGround,
+                    true,
+                    hasRotation);
         }
         EntityDelta delta = hasPosition ? new EntityDelta.Linear(x, y, z) : EntityDelta.ZERO;
         return new ClientboundMoveEntity(entityId, delta, yaw, pitch, onGround, hasPosition, hasRotation);

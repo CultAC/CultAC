@@ -27,10 +27,16 @@ public enum Direction {
         return new Direction[]{SOUTH, WEST, NORTH, EAST}[(int) Math.floor(yaw / 90.0 + 0.5) & 3];
     }
 
+    /** Direction.getApproximateNearest for a delta with a component above Float.MIN_VALUE, where every client agrees. */
     public static Direction approximateNearest(Vec3 delta) {
+        return approximateNearest(BlockSimClientVersion.V26_3, delta);
+    }
+
+    /** Direction.getApproximateNearest: a delta with no positive dot stays NORTH before 26.4 and is DOWN from 26.4. */
+    public static Direction approximateNearest(BlockSimClientVersion version, Vec3 delta) {
         float x = (float) delta.x(), y = (float) delta.y(), z = (float) delta.z();
         Direction result = NORTH;
-        float highest = Float.MIN_VALUE;
+        float highest = version.before(BlockSimClientVersion.V26_4) ? Float.MIN_VALUE : Float.NEGATIVE_INFINITY;
         for (Direction direction : values()) {
             float dot = x * direction.x + y * direction.y + z * direction.z;
             if (dot > highest) { highest = dot; result = direction; }
@@ -39,7 +45,7 @@ public enum Direction {
     }
 
     public static Direction[] orderedByNearest(float rotationYaw, float rotationPitch) {
-        return orderedByNearest(BlockSimClientVersion.V26_3, rotationYaw, rotationPitch);
+        return orderedByNearest(BlockSimClientVersion.MODEL, rotationYaw, rotationPitch);
     }
     public static Direction[] orderedByNearest(BlockSimClientVersion version, float rotationYaw, float rotationPitch) {
         float pitch = rotationPitch * (float) (Math.PI / 180.0);

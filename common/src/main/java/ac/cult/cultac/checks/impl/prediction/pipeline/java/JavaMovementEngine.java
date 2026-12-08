@@ -233,8 +233,10 @@ public final class JavaMovementEngine implements MovementEngine {
             var states = new ArrayList<JavaPredictionCarry.State>(velocities.size());
             for (Vec3 velocity : velocities) {
                 Vec3 stepped = JavaInsideBlockEffects.stepOn(player, result, moved, velocity);
-                var effects = JavaInsideBlockEffects.resolve(
-                        player, result, scan, moved.fallDistance(), stepped, moved.landed());
+                var fall = JavaInsideBlockEffects.travelFall(player, result, moved);
+                var effects = JavaInsideBlockEffects.resolve(player, result, scan, moved, stepped, fall);
+                // AbstractBoat#checkFallDamage of the first state's pass wrote the lastYd the boat keeps.
+                if (states.isEmpty()) result.setJavaBoatLastYd(fall == null ? null : fall.boatLastYd());
                 effects = afterActorTick(player, result.getSimulationContext(), moved.movement(), effects);
                 effects = GeyserVelocity.applyToState(player, result, end, effects);
                 ShulkerBoxShoveResult shove = shulkerBoxShoveAfterTravel(result);
@@ -305,8 +307,7 @@ public final class JavaMovementEngine implements MovementEngine {
         if (scan == null) return carry;
         List<JavaPredictionCarry.State> states = new ArrayList<>(carry.states());
         for (JavaPredictionCarry.State state : carry.states()) {
-            var effects = JavaInsideBlockEffects.resolve(
-                    player, last, scan, moved.fallDistance(), state.velocity(), moved.landed());
+            var effects = JavaInsideBlockEffects.resolve(player, last, scan, moved, state.velocity());
             if (effects.stuckSpeed() == null || effects.stuckSpeed().equals(state.stuckSpeed())) continue;
             var stuck = new JavaPredictionCarry.State(state.velocity(), effects.fallDistance(), effects.stuckSpeed());
             if (!states.contains(stuck)) states.add(stuck);

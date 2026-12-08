@@ -83,7 +83,7 @@ public final class RegistryTagValues {
                                 .toList());
             if (STATIC.contains(registry))
                 tags = new LinkedHashMap<>(
-                        ProtocolCodecs.projectTags(registry, tags, version, version, ProtocolVersion.V26_3));
+                        ProtocolCodecs.projectTags(registry, tags, version, version, ProtocolVersion.MODEL));
             var projected = new LinkedHashMap<String, List<Integer>>();
             for (var entry : tags.entrySet()) {
                 var ids = new ArrayList<Integer>();

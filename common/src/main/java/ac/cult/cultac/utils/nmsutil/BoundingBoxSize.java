@@ -114,11 +114,13 @@ public class BoundingBoxSize {
         double x = (box.maxX + box.minX) / 2.0;
         double y = box.minY;
         double z = (box.maxZ + box.minZ) / 2.0;
+        // Vec3#yRot reads Mth, whose table rounds its index for a Java client from 26.4.
+        boolean roundedMth = player.trigHandler.roundsMth();
 
         Vec3 passengerAttachment;
         if (entity instanceof PacketEntityTrackXRot xRotEntity && EntityTypeUtil.isBoat(entity.type)) {
             passengerAttachment = getBoatPassengerAttachmentPoint(
-                    entity, passenger, xRotEntity.interpYaw, passengerIndex, passengerCount);
+                    entity, passenger, xRotEntity.interpYaw, passengerIndex, passengerCount, roundedMth);
         } else if (entity instanceof PacketEntityCamel camel) {
             passengerAttachment =
                     getCamelPassengerAttachmentPoint(camel, passenger, player, passengerIndex, passengerCount);
@@ -129,7 +131,8 @@ public class BoundingBoxSize {
         // Vanilla Entity#positionRider subtracts the rider's current, scaled attachment
         // after the vehicle supplies its passenger point, including for stationary seats.
         var vehicleAttachment =
-                baseDimensions(passenger).vehicleAttachment(passenger.scale, getAttachmentYaw(passenger, player));
+                baseDimensions(passenger)
+                        .vehicleAttachment(passenger.scale, getAttachmentYaw(passenger, player), roundedMth);
         return new Vec3(
                 x + passengerAttachment.x - vehicleAttachment.x(),
                 y + passengerAttachment.y - vehicleAttachment.y(),
@@ -173,18 +176,19 @@ public class BoundingBoxSize {
             if (stand.actionMarker()) return new Vec3(0.0D, 0.0D, 0.0D);
             if (stand.isSmall()) dimensions *= 0.5F;
         }
+        boolean roundedMth = player.trigHandler.roundsMth();
         Vec3 passengerAttachment = nativeVector(
-                baseDimensions(vehicle).passengerAttachment(index, dimensions, vehicle.scale, vehicleYaw));
+                baseDimensions(vehicle).passengerAttachment(index, dimensions, vehicle.scale, vehicleYaw, roundedMth));
         if (vehicle instanceof PacketEntityHorse horse) {
             // MCP-Reborn AbstractHorse#getPassengerAttachmentPoint adds this rearing offset to the default point.
             passengerAttachment = passengerAttachment.add(
                     new Vec3(0.0D, 0.15D * horse.standAnimO * vehicle.scale, -0.7D * horse.standAnimO * vehicle.scale)
-                            .yRot(-vehicleYaw * ((float) Math.PI / 180F)));
+                            .yRot(-vehicleYaw * ((float) Math.PI / 180F), roundedMth));
         } else if (vehicle instanceof PacketEntityStrider strider) {
             // MCP-Reborn Strider#getPassengerAttachmentPoint adds a client-only
             // walk-animation Y offset before passenger positioning.
             passengerAttachment = passengerAttachment.add(
-                    0.0D, (float) strider.getPassengerAttachmentYOffset() * vehicle.scale, 0.0D);
+                    0.0D, (float) strider.getPassengerAttachmentYOffset(roundedMth) * vehicle.scale, 0.0D);
         }
         return passengerAttachment;
     }
@@ -216,7 +220,8 @@ public class BoundingBoxSize {
         }
         long poseTime = camel.poseTime(player.compensatedWorld.clientGameTime() - 1);
         float height = (float) getCamelBodyAnchorYOffset(camel, version, driver, scale, poseTime);
-        return new Vec3(0.0D, height, offset * scale).yRot(-getAttachmentYaw(camel, player) * ((float) Math.PI / 180F));
+        return new Vec3(0.0D, height, offset * scale)
+                .yRot(-getAttachmentYaw(camel, player) * ((float) Math.PI / 180F), player.trigHandler.roundsMth());
     }
 
     // MCP-Reborn 26.3 Camel#getBodyAnchorAnimationYOffset at partialTicks 0.
@@ -278,7 +283,12 @@ public class BoundingBoxSize {
     }
 
     private static Vec3 getBoatPassengerAttachmentPoint(
-            PacketEntity vehicle, PacketEntity passenger, float vehicleYaw, int passengerIndex, int passengerCount) {
+            PacketEntity vehicle,
+            PacketEntity passenger,
+            float vehicleYaw,
+            int passengerIndex,
+            int passengerCount,
+            boolean roundedMth) {
         int index = Math.max(passengerIndex, 0);
         float zOffset = getSingleBoatPassengerOffset(vehicle);
 
@@ -290,7 +300,7 @@ public class BoundingBoxSize {
         }
 
         double rideHeight = isRaft(vehicle) ? getHeight(vehicle) * 0.8888889F : getHeight(vehicle) / 3.0F;
-        return new Vec3(0.0D, rideHeight, zOffset).yRot(-vehicleYaw * ((float) Math.PI / 180F));
+        return new Vec3(0.0D, rideHeight, zOffset).yRot(-vehicleYaw * ((float) Math.PI / 180F), roundedMth);
     }
 
     private static float getSingleBoatPassengerOffset(PacketEntity vehicle) {
@@ -436,6 +446,7 @@ public class BoundingBoxSize {
             case "chicken" -> 0.3F;
             case "rabbit" -> 0.24F;
             case "zombie",
+                    "frostbite",
                     "drowned",
                     "husk",
                     "zombie_villager",
@@ -463,6 +474,7 @@ public class BoundingBoxSize {
                 case "camel", "camel_husk":
                     return 1.4F;
                 case "zombie",
+                        "frostbite",
                         "drowned",
                         "husk",
                         "zombie_villager",
@@ -478,6 +490,7 @@ public class BoundingBoxSize {
             case "chicken", "rabbit" -> 0.4F;
             case "squid", "glow_squid" -> 0.63F;
             case "zombie",
+                    "frostbite",
                     "drowned",
                     "husk",
                     "zombie_villager",

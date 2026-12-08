@@ -14,7 +14,7 @@ class ReceivedMiningTagsTest {
     @Test
     void miningUsesReceivedTagMembershipWithoutChangingServerBindings() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.packetStateData.packetPlayerOnGround = true;
             var shovel = OfflineCultTestBootstrap.item("minecraft:iron_shovel");

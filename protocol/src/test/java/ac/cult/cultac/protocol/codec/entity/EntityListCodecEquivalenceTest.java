@@ -32,7 +32,7 @@ import org.junit.jupiter.api.Test;
  */
 class EntityListCodecEquivalenceTest {
     private static final ProtocolVersion[] VERSIONS = {
-        ProtocolVersion.V1_21_11, ProtocolVersion.V26_2, ProtocolVersion.V26_3
+        ProtocolVersion.V1_21_11, ProtocolVersion.V26_2, ProtocolVersion.V26_3, ProtocolVersion.V26_4
     };
 
     @Test
@@ -130,7 +130,7 @@ class EntityListCodecEquivalenceTest {
             if (position) {
                 int properties = Wire.readVarInt(input);
                 ground = (properties & 1) != 0;
-                delta = baseDelta(input, properties >>> 1);
+                delta = baseDelta(input, properties >>> 1, context.version().atLeast(ProtocolVersion.V26_4));
             } else ground = input.readBoolean();
         } else if (position) delta = baseLinear(input);
         float yaw = rotation ? Wire.readAngle(input) : 0;
@@ -139,8 +139,10 @@ class EntityListCodecEquivalenceTest {
         return new ClientboundMoveEntity(entityId, delta, yaw, pitch, ground, position, rotation);
     }
 
-    private static EntityDelta baseDelta(ByteBuf input, int steps) {
+    /** VecDelta#read: from 26.4 a stepped delta's startImmediately precedes its step bound and steps. */
+    private static EntityDelta baseDelta(ByteBuf input, int steps, boolean startFlag) {
         if (steps == 0) return baseLinear(input);
+        boolean startImmediately = startFlag && input.readBoolean();
         if (steps > input.readableBytes() / 7)
             throw new MalformedPacketException("Entity delta step count exceeds remaining bytes: " + steps);
         var result = new ArrayList<EntityDelta.Step>(steps);
@@ -148,7 +150,7 @@ class EntityListCodecEquivalenceTest {
             int ticks = Wire.readVarInt(input);
             result.add(new EntityDelta.Step(input.readShort(), input.readShort(), input.readShort(), ticks));
         }
-        return new EntityDelta.Stepped(result);
+        return new EntityDelta.Stepped(result, startImmediately);
     }
 
     private static EntityDelta.Linear baseLinear(ByteBuf input) {
@@ -158,23 +160,27 @@ class EntityListCodecEquivalenceTest {
     static Object basePositionSync(ByteBuf input, ProtocolContext context) {
         int id = Wire.readVarInt(input);
         PositionPath position;
-        if (context.version().atLeast(ProtocolVersion.V26_3)) position = basePath(input);
+        boolean current = context.version().atLeast(ProtocolVersion.V26_4);
+        if (context.version().atLeast(ProtocolVersion.V26_3)) position = basePath(input, current);
         else {
             position = new PositionPath.Linear(Wire.readVec3(input));
             input.skipBytes(24);
         }
-        return new ClientboundEntityPositionSync(
-                id, position, input.readFloat(), input.readFloat(), input.readBoolean());
+        float yaw = input.readFloat(), pitch = input.readFloat();
+        // ClientboundEntityPositionSyncPacket from 26.4: yHeadRot between xRot and onGround.
+        float headYaw = current ? input.readFloat() : 0;
+        return new ClientboundEntityPositionSync(id, position, yaw, pitch, headYaw, current, input.readBoolean());
     }
 
-    private static PositionPath basePath(ByteBuf input) {
+    /** PositionPath.Stepped.STREAM_CODEC from 26.4: startImmediately follows the steps. */
+    private static PositionPath basePath(ByteBuf input, boolean startFlag) {
         if (Wire.readVarInt(input) != 1) return new PositionPath.Linear(Wire.readVec3(input));
         int count = Wire.readVarInt(input);
         if (count <= 0 || count > input.readableBytes() / 25)
             throw new MalformedPacketException("Invalid position step count " + count);
         var steps = new ArrayList<PositionPath.Step>(count);
         for (int i = 0; i < count; i++) steps.add(new PositionPath.Step(Wire.readVec3(input), Wire.readVarInt(input)));
-        return new PositionPath.Stepped(steps);
+        return new PositionPath.Stepped(steps, startFlag && input.readBoolean());
     }
 
     static Object baseAttributes(ByteBuf input, ProtocolContext context) {

@@ -479,7 +479,12 @@ public final class SneakEdgeBackoff {
                                 player, context, keys, itemUseMultiplier, movingSlowlyFactor, speed);
         if (input == null) return null;
         // Entity#baseTick's updateInWaterStateAndDoFluidPushing adds the water current before LocalPlayer#aiStep.
-        Vec3 current = water ? WaterCurrent.calculateWaterCurrent(player, context, context.getStart(), start) : null;
+        // From 26.4 EntityFluidInteraction#applyCurrentsTo adds the touched fluids' one summed impulse.
+        Vec3 current = !water
+                ? null
+                : WaterCurrent.sumsImpulses(player)
+                        ? summedCurrent(player, context, start)
+                        : WaterCurrent.calculateWaterCurrent(player, context, context.getStart(), start);
         double startX = current == null ? start.x : start.x + current.x;
         double startY = current == null ? start.y : start.y + current.y;
         double startZ = current == null ? start.z : start.z + current.z;
@@ -489,6 +494,11 @@ public final class SneakEdgeBackoff {
         Vec3 delta = new Vec3(startX + input.x, deltaY, startZ + input.z);
         if (!(Math.abs(delta.x) <= MAX_PROBED_AXIS) || !(Math.abs(delta.z) <= MAX_PROBED_AXIS)) return null;
         return delta;
+    }
+
+    private static Vec3 summedCurrent(CultPlayer player, SimulationContext context, Vec3 velocity) {
+        Vec3 impulse = WaterCurrent.calculateImpulse(player, context, context.getStart());
+        return impulse == null ? null : FluidCurrent.pushedImpulse(velocity.x, velocity.z, impulse);
     }
 
     /**

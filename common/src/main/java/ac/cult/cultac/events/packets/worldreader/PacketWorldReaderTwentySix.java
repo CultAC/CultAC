@@ -37,7 +37,7 @@ public class PacketWorldReaderTwentySix extends BasePacketWorldReader {
             var bytes = Unpooled.wrappedBuffer(packet.sections());
             try {
                 for (int i = 0; i < chunks.length; i++) {
-                    // Pinned 26.3 framing: both counts are the server's, kept as LevelChunkSection.read keeps them.
+                    // Model wire framing: both counts are the server's, kept as LevelChunkSection.read keeps them.
                     int nonEmpty = bytes.readShort();
                     int fluids = bytes.readShort();
                     var pool = SectionPool.existing(dimension.dimension(), packet.x(), i, packet.z());

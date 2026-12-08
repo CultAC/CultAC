@@ -122,7 +122,7 @@ class BadPacketsOKeepAliveTest {
 
     private static final class Fixture implements AutoCloseable {
         private final RecordConsumerServices services = new RecordConsumerServices();
-        private final RecordReceiveFixture network = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        private final RecordReceiveFixture network = new RecordReceiveFixture(ProtocolVersion.MODEL);
         private final BadPacketsO check = network.player.checkManager.getCheck(BadPacketsO.class);
 
         private Fixture() throws Exception {

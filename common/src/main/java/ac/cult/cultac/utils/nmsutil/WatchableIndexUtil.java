@@ -25,7 +25,11 @@ public final class WatchableIndexUtil {
 
     private WatchableIndexUtil() {}
 
-    /** Fields whose native inheritance or representation changed within protocols 768–777. */
+    /**
+     * Fields whose native inheritance or representation changed within the supported protocols. 26.4 moves none of
+     * them: its one new synced field, Zombie's DATA_FROSTBITE_CONVERSION_ID at 19, follows every Zombie field read here
+     * and shifts only ZombieVillager's three fields, to 20..22.
+     */
     public record Layout(
             int pigBoostTime,
             int striderBoostTime,
@@ -56,7 +60,7 @@ public final class WatchableIndexUtil {
             case V1_21_6, V1_21_7, V1_21_9 -> HAPPY_GHAST;
             case V1_21_11 -> NAUTILUS;
             case V26_1 -> AGE_LOCKED;
-            case V26_2, V26_3 -> CUBE_MOB;
+            case V26_2, V26_3, V26_4 -> CUBE_MOB;
         };
     }
     /** AgeableMob adds AGE_LOCKED in 26.1 before TamableAnimal's flags. */

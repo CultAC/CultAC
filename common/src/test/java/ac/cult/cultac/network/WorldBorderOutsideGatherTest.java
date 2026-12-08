@@ -42,7 +42,7 @@ class WorldBorderOutsideGatherTest {
     private record Client(ProtocolVersion protocol, ClientVersion version) {}
 
     private static final List<Client> CLIENTS = List.of(
-            new Client(ProtocolVersion.V26_3, ClientVersion.V_26_3),
+            new Client(ProtocolVersion.MODEL, ClientVersion.V_26_3),
             new Client(ProtocolVersion.V26_2, ClientVersion.V_26_2),
             new Client(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11));
 

@@ -31,7 +31,7 @@ public final class ItemStackActions implements StackActions {
         if (context.level().clientVersion().atLeast(BlockSimClientVersion.V26_3)
             && context.player() != null && result.consumesAction() && result.itemInteraction()) {
             var transformed = result.transformedStack() == null ? original : result.transformedStack();
-            return result.transformedTo(afterUse(transformed, context.player(), before));
+            return result.transformedTo(afterUse(transformed, context.player(), before, context.level().clientVersion()));
         }
         return result;
     }
@@ -45,29 +45,29 @@ public final class ItemStackActions implements StackActions {
         var result = behavior.use(context.forItem(item));
         if (instant && result.consumesAction()) {
             var transformed = result.transformedStack() == null ? original : result.transformedStack();
-            return result.transformedTo(afterUse(transformed, context.player(), before));
+            return result.transformedTo(afterUse(transformed, context.player(), before, context.level().clientVersion()));
         }
         return result;
     }
 
     public SimItemStack finishUsingItem(SimItemStack original, UseContext context) {
         var before = original.copy();
-        return afterUse(behaviors.finishUsingItem(context), context.player(), before);
+        return afterUse(behaviors.finishUsingItem(context), context.player(), before, context.level().clientVersion());
     }
 
-    private SimItemStack afterUse(SimItemStack used, SimPlayer player, SimItemStack before) {
+    private SimItemStack afterUse(SimItemStack used, SimPlayer player, SimItemStack before, BlockSimClientVersion version) {
         var remainder = before.components().get("minecraft:use_remainder");
         var cooldown = ItemComponents.useCooldown(before.components());
         SimItemStack result = used;
-        if (remainder != null) result = remainder(used, before, player);
+        if (remainder != null) result = remainder(used, before, player, version);
         if (cooldown != null) cooldowns.add(before, cooldown.ticks());
         return result;
     }
 
-    private SimItemStack remainder(SimItemStack used, SimItemStack before, SimPlayer player) {
+    private SimItemStack remainder(SimItemStack used, SimItemStack before, SimPlayer player, BlockSimClientVersion version) {
         if (player.state().infiniteMaterials() || used.count() >= before.count()) return used;
         var components = before.components();
-        var remainder = templates.create(ItemComponents.useRemainder(components));
+        var remainder = templates.create(ItemComponents.useRemainder(components), version);
         if (used.isEmpty()) return remainder;
         extraCreatedRemainder(remainder);
         return used;
