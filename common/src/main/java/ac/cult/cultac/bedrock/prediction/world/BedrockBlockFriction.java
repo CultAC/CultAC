@@ -65,7 +65,9 @@ public final class BedrockBlockFriction {
                 || "minecraft:packed_ice".equals(identifier)
                 || "packed_ice".equals(identifier)
                 || "minecraft:frosted_ice".equals(identifier)
-                || "frosted_ice".equals(identifier);
+                || "frosted_ice".equals(identifier)
+                || "minecraft:brittle_ice".equals(identifier)
+                || "brittle_ice".equals(identifier);
     }
 
     private static boolean isSlime(String identifier) {
