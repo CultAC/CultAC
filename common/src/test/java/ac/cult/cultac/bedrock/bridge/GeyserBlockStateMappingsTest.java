@@ -8,6 +8,8 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.cultac.bedrock.replay.offline.OfflineBlockStateParser;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.data.ModelBlockStates;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import org.geysermc.geyser.GeyserImpl;
 import org.geysermc.geyser.api.block.custom.CustomBlockData;
@@ -59,6 +61,21 @@ public class GeyserBlockStateMappingsTest {
             for (var state : BlockRegistries.BLOCK_STATES.get()) {
                 int serverState = OfflineBlockStateParser.parse(state.toString());
                 javaIds[serverState] = state.javaId();
+            }
+            // A session keys Geyser's states by Geyser's own protocol, so they must be that protocol's states in its
+            // order, whichever Java version this Geyser speaks.
+            var geyserVersion = ProtocolVersion.of(GeyserBlockMappingsAccess.javaProtocolVersion());
+            if (geyserVersion != ProtocolVersion.MODEL) {
+                var geyserStates = ModelBlockStates.load(geyserVersion, ProtocolVersion.MODEL);
+                assertEquals(BlockRegistries.BLOCK_STATES.get().size(), geyserStates.sourceCount());
+                for (var state : BlockRegistries.BLOCK_STATES.get()) {
+                    assertEquals(
+                            state.toString(),
+                            OfflineBlockStateParser.parse(state.toString()),
+                            geyserStates.toModel(state.javaId()));
+                }
+            } else {
+                assertEquals(BlockRegistries.BLOCK_STATES.get().size(), registry.stateCount());
             }
             for (var mappings : BlockRegistries.BLOCKS.get().values()) {
                 var palette = GeyserBlockStateMappings.invert(mappings, javaIds);
