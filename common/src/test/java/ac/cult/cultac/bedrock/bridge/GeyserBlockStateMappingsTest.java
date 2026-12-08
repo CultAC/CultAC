@@ -8,6 +8,7 @@ import ac.cult.cultac.bedrock.replay.offline.OfflineBlockStateParser;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ModelBlockStates;
+import java.util.BitSet;
 import org.geysermc.geyser.GeyserImpl;
 import org.geysermc.geyser.registry.BlockRegistries;
 import org.geysermc.geyser.registry.populator.BlockRegistryPopulator;
@@ -70,6 +71,32 @@ public class GeyserBlockStateMappingsTest {
                 }
             } else {
                 assertEquals(BlockRegistries.BLOCK_STATES.get().size(), registry.stateCount());
+            }
+            // A server state Geyser's Java version lacks reaches Geyser as another block's state. That block's own
+            // states keep its Bedrock block in the palette, though the newer block's states come first.
+            int crystal = registry.with(registry.block("minecraft:ice_crystal").defaultState(), "facing", "west");
+            int cluster = registry.with(registry.block("minecraft:amethyst_cluster").defaultState(), "facing", "west");
+            assertTrue(crystal < cluster);
+            int[] handedOn = javaIds.clone();
+            handedOn[crystal] = javaIds[cluster];
+            var lacking = new BitSet();
+            lacking.set(crystal);
+            for (var mappings : BlockRegistries.BLOCKS.get().values()) {
+                var tables = GeyserBlockStateMappings.tables(mappings, handedOn, lacking);
+                int clusterBlock = mappings.getBedrockBlock(javaIds[cluster]).getRuntimeId();
+                assertEquals(clusterBlock, tables.sentDefinitions()[crystal]);
+                assertEquals(cluster, (int) tables.palette().get(clusterBlock));
+                if (geyserVersion != ProtocolVersion.MODEL) {
+                    // The session's own tables find the states this Geyser lacks and hand them on the same way.
+                    var session = GeyserBlockStateMappings.tables(mappings);
+                    assertTrue(session.foreignStates().get(crystal));
+                    assertFalse(session.foreignStates().get(cluster));
+                    assertEquals(session.sentDefinitions()[cluster], session.sentDefinitions()[crystal]);
+                    assertEquals(cluster, (int) session.palette().get(session.sentDefinitions()[cluster]));
+                    for (int state : session.palette().values()) {
+                        assertFalse(registry.serialize(state), session.foreignStates().get(state));
+                    }
+                }
             }
             for (var mappings : BlockRegistries.BLOCKS.get().values()) {
                 var palette = GeyserBlockStateMappings.invert(mappings, javaIds);

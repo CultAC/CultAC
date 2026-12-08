@@ -11,6 +11,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntFunction;
+import java.util.function.IntPredicate;
 import java.util.function.ToIntFunction;
 import org.cloudburstmc.nbt.NbtMap;
 import org.geysermc.geyser.registry.BlockRegistries;
@@ -23,6 +24,9 @@ import org.geysermc.geyser.session.GeyserSession;
  * block a stand-in block instead, and that client's collision, friction and mining follow the stand-in. Like the
  * ViaBackwards replacements of an older Java client, each such server state maps once per Bedrock version to the state
  * whose own block the stand-in is: the state Geyser's newest Bedrock version sends that block for.
+ *
+ * <p>A Geyser that speaks an older Java version than the server never sees a block added since: ViaBackwards hands it
+ * another block's state, and every Bedrock version gets that block. Such a state is held as that block's state too.
  */
 final class GeyserClientBlockStates {
     private static final Map<BlockMappings, Int2IntMap> REPLACEMENTS = new IdentityHashMap<>();
@@ -42,9 +46,11 @@ final class GeyserClientBlockStates {
 
     private static Int2IntMap create(BlockMappings mappings) {
         BlockMappings newest = newest();
-        if (newest == null || newest == mappings) return Int2IntMaps.EMPTY_MAP;
-        return replacements(
-                mappings, GeyserBlockStateMappings.tables(mappings), newest, GeyserBlockStateMappings.tables(newest));
+        if (newest == null) return Int2IntMaps.EMPTY_MAP;
+        var session = GeyserBlockStateMappings.tables(mappings);
+        // The newest Bedrock version gets every block Geyser knows as itself.
+        if (newest == mappings && session.foreignStates().isEmpty()) return Int2IntMaps.EMPTY_MAP;
+        return replacements(mappings, session, newest, GeyserBlockStateMappings.tables(newest));
     }
 
     static Int2IntMap replacements(
@@ -65,6 +71,7 @@ final class GeyserClientBlockStates {
         return replacements(
                 session.sentDefinitions(),
                 latest.sentDefinitions(),
+                session.foreignStates()::get,
                 runtimeId -> Block.of(mappings.getDefinition(runtimeId)),
                 runtimeId -> Block.of(newest.getDefinition(runtimeId)),
                 block -> {
@@ -99,6 +106,7 @@ final class GeyserClientBlockStates {
     /**
      * @param sessionSent the runtime id the session's Bedrock version gets for each server state, or -1
      * @param newestSent the runtime id the newest Bedrock version gets for each server state, or -1
+     * @param foreign whether Geyser's Java version lacks a server state, so that it is sent as another block's state
      * @param sessionBlock the Bedrock block of a session runtime id, or null
      * @param newestBlock the Bedrock block of a newest-version runtime id, or null
      * @param newestState the server state the newest Bedrock version gets a Bedrock block for, or -1
@@ -107,6 +115,7 @@ final class GeyserClientBlockStates {
     static <B> Int2IntMap replacements(
             int[] sessionSent,
             int[] newestSent,
+            IntPredicate foreign,
             IntFunction<B> sessionBlock,
             IntFunction<B> newestBlock,
             ToIntFunction<B> newestState) {
@@ -120,7 +129,9 @@ final class GeyserClientBlockStates {
             if (sessionSent[primary] < 0 || newestSent[primary] < 0) continue;
             B sent = sessionBlock.apply(sessionSent[primary]);
             // The newest Bedrock version gets the same block: Geyser translates it, it does not stand in for it.
-            if (sent == null || sent.equals(newestBlock.apply(newestSent[primary]))) continue;
+            // A state Geyser lacks has no translation: the block it is sent as belongs to another state.
+            if (sent == null) continue;
+            if (!foreign.test(primary) && sent.equals(newestBlock.apply(newestSent[primary]))) continue;
             int standIn = newestState.applyAsInt(sent);
             // A state of the same block is an older Bedrock version lacking a property; its client derives the rest.
             if (standIn < 0 || registry.blockIndex(standIn) == registry.blockIndex(primary)) continue;
