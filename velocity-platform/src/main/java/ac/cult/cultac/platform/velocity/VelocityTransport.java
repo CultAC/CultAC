@@ -82,7 +82,9 @@ final class VelocityTransport {
     }
 
     synchronized void install() {
-        if (ProtocolVersion.MAXIMUM_VERSION.getProtocol() > VelocityProtocols.NEWEST.protocol()) {
+        int newestAccepted =
+                ac.cult.cultac.protocol.ProtocolVersion.canonical(ProtocolVersion.MAXIMUM_VERSION.getProtocol());
+        if (newestAccepted > VelocityProtocols.NEWEST.protocol()) {
             LogUtil.warn("This Velocity build accepts Minecraft "
                     + ProtocolVersion.MAXIMUM_VERSION.getMostRecentSupportedVersion()
                     + "; CultAC supports up to " + VelocityProtocols.NEWEST.minecraftVersion()

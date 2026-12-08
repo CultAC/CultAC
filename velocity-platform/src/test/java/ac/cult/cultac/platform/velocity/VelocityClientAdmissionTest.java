@@ -171,6 +171,67 @@ class VelocityClientAdmissionTest {
         return original;
     }
 
+    /** A Velocity that registers 26.4 under its second number gives it for the player and both codecs. */
+    @Test
+    void aPlayerVelocityKnowsBy26_4sSecondNumberIsRead() {
+        int second = ac.cult.cultac.protocol.ProtocolVersion.V26_4_SECOND_PROTOCOL;
+        for (int protocol : new int[] {second, 778}) {
+            var channel = codecChannel(second);
+            try {
+                var versions = VelocityProtocols.read(velocityPlayer(protocol), channel);
+                assertEquals(ac.cult.cultac.protocol.ProtocolVersion.V26_4, versions.observed());
+                assertEquals(ac.cult.cultac.protocol.ProtocolVersion.V26_4, versions.client());
+            } finally {
+                channel.finishAndReleaseAll();
+            }
+        }
+    }
+
+    @Test
+    void aPlayerOfAnotherVersionThanItsCodecsIsNotRead() {
+        var channel = codecChannel(ac.cult.cultac.protocol.ProtocolVersion.V26_4_SECOND_PROTOCOL);
+        try {
+            assertThrows(IllegalStateException.class, () -> VelocityProtocols.read(velocityPlayer(777), channel));
+        } finally {
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    private static EmbeddedChannel codecChannel(int protocol) {
+        var channel = new EmbeddedChannel();
+        channel.pipeline().addLast("minecraft-decoder", new WireCodec(new WireRegistry(new WireVersion(protocol))));
+        channel.pipeline().addLast("minecraft-encoder", new WireCodec(new WireRegistry(new WireVersion(protocol))));
+        return channel;
+    }
+
+    /** A player whose Velocity version carries {@code protocol}, a number the API of this build may not have. */
+    private static Player velocityPlayer(int protocol) {
+        ProtocolVersion version = mock(ProtocolVersion.class);
+        when(version.getProtocol()).thenReturn(protocol);
+        Player player = mock(Player.class);
+        when(player.getProtocolVersion()).thenReturn(version);
+        return player;
+    }
+
+    record WireVersion(int getProtocol) {}
+
+    static final class WireRegistry {
+        public final WireVersion version;
+
+        WireRegistry(WireVersion version) {
+            this.version = version;
+        }
+    }
+
+    /** Shaped like Velocity's codecs, which keep the version of their packets in a registry. */
+    static final class WireCodec extends ChannelDuplexHandler {
+        private final WireRegistry registry;
+
+        WireCodec(WireRegistry registry) {
+            this.registry = registry;
+        }
+    }
+
     private static EmbeddedChannel viaChannel(int original) {
         var channel = new EmbeddedChannel();
         var connection = new ViaConnection(channel, false, new ViaInfo(new ViaVersion(original)));
