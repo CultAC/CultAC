@@ -3,6 +3,7 @@ package ac.cult.cultac.bedrock.bridge;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.logging.BedrockPacketLogOutboundHandler;
 import ac.cult.cultac.bedrock.logging.BedrockPacketLogger;
+import ac.cult.cultac.bedrock.player.BedrockClientBlockStates;
 import ac.cult.cultac.bedrock.prediction.BedrockPredictionDebug;
 import ac.cult.cultac.bedrock.prediction.geometry.BedrockPositionTranslator;
 import ac.cult.cultac.bedrock.prediction.geometry.Vec3d;
@@ -142,6 +143,7 @@ public final class GeyserBedrockBridgeRuntime {
 
         GeyserUtil.forceForwardPlayerPing();
         refreshCollisionMappings();
+        BedrockClientBlockStates.install(GeyserClientBlockStates::of);
         if (ac.cult.cultac.network.protocol.util.viaversion.ViaVersionUtil.isAvailable()
                 && !com.viaversion.viaversion.api.Via.getManager().isInitialized()) {
             com.viaversion.viaversion.api.Via.getManager()
@@ -241,6 +243,7 @@ public final class GeyserBedrockBridgeRuntime {
 
     public static synchronized void stop() {
         started = false;
+        BedrockClientBlockStates.uninstall();
         if (sprintTranslator != null) {
             sprintTranslator.close();
             sprintTranslator = null;

@@ -1,6 +1,7 @@
 package ac.cult.cultac.utils.collisions;
 
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.cultac.bedrock.player.BedrockClientBlockStates;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.util.viaversion.ViaVersionUtil;
 import ac.cult.cultac.player.CultPlayer;
@@ -94,16 +95,18 @@ public final class ViaClientBlockShapeMappings {
      * Returns the current-server state that ViaVersion maps back from the state
      * visible to this client. This is the same round trip used by the baseline
      * FastBreak check and is needed even when the replacement has an identical
-     * collision shape but different mining properties.
+     * collision shape but different mining properties. A Bedrock client holds the stand-in its bridge sends.
      */
     public static int clientBlockStateId(CultPlayer player, int state) {
-        if (player == null || player.bedrockState != null) return state;
+        if (player == null) return state;
+        if (player.bedrockState != null) return BedrockClientBlockStates.clientBlockStateId(player, state);
         Replacement replacement = SNAPSHOT.get().replacement(player.getClientVersion(), state);
         return replacement == null ? state : replacement.stateId();
     }
 
     public static boolean replacesBlockStates(CultPlayer player) {
-        if (player == null || player.bedrockState != null) return false;
+        if (player == null) return false;
+        if (player.bedrockState != null) return BedrockClientBlockStates.replacesBlockStates(player);
         VersionMappings mapping = SNAPSHOT.get().versions().get(player.getClientVersion());
         return mapping != null && !mapping.replacements().isEmpty();
     }

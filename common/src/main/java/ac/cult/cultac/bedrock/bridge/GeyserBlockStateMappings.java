@@ -8,6 +8,7 @@ import ac.cult.cultac.bedrock.prediction.geometry.BedrockServerStateMappings;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ModelBlockStates;
 import ac.cult.cultac.protocol.value.Direction;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -18,15 +19,19 @@ import org.geysermc.geyser.registry.type.BlockMappings;
 
 /** Inverts the session palette through the same server-to-Geyser protocol mappings as collision shapes. */
 final class GeyserBlockStateMappings {
-    private static final Map<BlockMappings, Map<Integer, Integer>> PALETTES = new IdentityHashMap<>();
+    private static final Map<BlockMappings, Tables> TABLES = new IdentityHashMap<>();
 
     private GeyserBlockStateMappings() {}
 
-    static synchronized Map<Integer, Integer> palette(BlockMappings mappings) {
-        return PALETTES.computeIfAbsent(mappings, GeyserBlockStateMappings::create);
+    static Map<Integer, Integer> palette(BlockMappings mappings) {
+        return tables(mappings).palette();
     }
 
-    private static Map<Integer, Integer> create(BlockMappings mappings) {
+    static synchronized Tables tables(BlockMappings mappings) {
+        return TABLES.computeIfAbsent(mappings, GeyserBlockStateMappings::create);
+    }
+
+    private static Tables create(BlockMappings mappings) {
         int server = ProtocolVersion.MODEL.protocol();
         int geyser = GeyserBlockMappingsAccess.javaProtocolVersion();
         if (server != geyser && !BedrockServerStateMappings.hostTranslates(server, geyser)) {
@@ -44,16 +49,22 @@ final class GeyserBlockStateMappings {
                 DataTables.defaults().registry().stateCount(),
                 geyser,
                 mappings.getJavaToBedrockBlocks().length);
-        return invert(mappings, javaIds);
+        return tables(mappings, javaIds);
     }
 
     static Map<Integer, Integer> invert(BlockMappings mappings, int[] javaIds) {
+        return tables(mappings, javaIds).palette();
+    }
+
+    static Tables tables(BlockMappings mappings, int[] javaIds) {
         return invert(mappings, javaIds.length, serverId -> javaIds[serverId], serverId -> serverId);
     }
 
-    private static Map<Integer, Integer> invert(
+    private static Tables invert(
             BlockMappings mappings, int count, IntUnaryOperator javaIdOf, IntUnaryOperator serverIdOf) {
         var states = new HashMap<Integer, Integer>();
+        int[] sentDefinitions = new int[DataTables.defaults().registry().stateCount()];
+        Arrays.fill(sentDefinitions, -1);
         for (int index = 0; index < count; index++) {
             int javaId = javaIdOf.applyAsInt(index);
             var definition = mappings.getBedrockBlock(javaId);
@@ -61,6 +72,7 @@ final class GeyserBlockStateMappings {
             // Preserve the original registry lookup fallback for IDs outside the model.
             if (stateId < 0 || stateId >= DataTables.defaults().registry().stateCount())
                 stateId = BlockIds.AIR.defaultState();
+            else if (sentDefinitions[stateId] < 0) sentDefinitions[stateId] = definition.getRuntimeId();
             int state = BedrockBlockLayers.dry(stateId);
             states.putIfAbsent(definition.getRuntimeId(), state);
             // Inventory holders deliberately send vanilla definitions even with custom overrides.
@@ -99,7 +111,7 @@ final class GeyserBlockStateMappings {
                                     BlockIds.PLAYER_WALL_HEAD.defaultState(), direction.get3DDataValue()));
             }
         }
-        return Map.copyOf(states);
+        return new Tables(Map.copyOf(states), sentDefinitions);
     }
 
     static int resolve(Map<Integer, Integer> palette, BlockDefinition definition) {
@@ -107,4 +119,10 @@ final class GeyserBlockStateMappings {
         if (state == null) throw new IllegalStateException("Unmapped Geyser block definition: " + definition);
         return state;
     }
+
+    /**
+     * @param palette the server state each Bedrock block resolves to, by runtime id
+     * @param sentDefinitions for each server state, the runtime id of the block Geyser sends for it, or -1
+     */
+    record Tables(Map<Integer, Integer> palette, int[] sentDefinitions) {}
 }

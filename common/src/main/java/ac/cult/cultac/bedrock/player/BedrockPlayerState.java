@@ -11,6 +11,7 @@ import ac.cult.cultac.bedrock.protocol.BedrockClientAction;
 import ac.cult.cultac.bedrock.protocol.BedrockClientPoseState;
 import ac.cult.cultac.bedrock.protocol.BedrockMoveFrame;
 import ac.cult.cultac.bedrock.protocol.BedrockProtocolVersion;
+import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import java.util.Set;
 import java.util.UUID;
 import org.cloudburstmc.protocol.bedrock.data.PlayerAuthInputData;
@@ -32,6 +33,8 @@ public final class BedrockPlayerState {
 
     private BedrockProtocolVersion protocolVersion = BedrockProtocolVersion.UNKNOWN;
     private boolean setbacksEnabled = true;
+    // The stand-in states this session's client holds by server state; null until its bridge session is known.
+    private volatile Int2IntMap clientBlockStates;
     private BedrockAuthInputFrame lastOfferedFrame;
     private BedrockAuthInputFrame lastProcessedFrame;
     private long processedAuthInputSequence;
@@ -337,6 +340,14 @@ public final class BedrockPlayerState {
 
     public void setSetbacksEnabled(boolean setbacksEnabled) {
         this.setbacksEnabled = setbacksEnabled;
+    }
+
+    public Int2IntMap clientBlockStates() {
+        return clientBlockStates;
+    }
+
+    public void clientBlockStates(Int2IntMap replacements) {
+        clientBlockStates = replacements;
     }
 
     public boolean shouldEnforceSetbacks() {
