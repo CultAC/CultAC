@@ -61,6 +61,7 @@ public final class BlockIds {
     public static final BlockDefinition STICKY_PISTON = REGISTRY.block(2356);
     public static final BlockDefinition STONE = REGISTRY.block(1);
     public static final BlockDefinition STRAW_BED = REGISTRY.block(2289);
+    public static final BlockDefinition SULFUR_SPIKE = REGISTRY.block(35708);
     public static final BlockDefinition SWEET_BERRY_BUSH = REGISTRY.block(25127);
     public static final BlockDefinition TRAPPED_CHEST = REGISTRY.block(13388);
     public static final BlockDefinition TURTLE_EGG = REGISTRY.block(19276);

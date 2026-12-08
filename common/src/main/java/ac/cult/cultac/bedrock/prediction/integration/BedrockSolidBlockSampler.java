@@ -102,7 +102,7 @@ final class BedrockSolidBlockSampler {
         private SampleAccumulator(CultPlayer player, BedrockCollisionOverrideCatalog geometry) {
             this.player = player;
             this.geometry = geometry;
-            this.worldBuilder = new BedrockCollisionWorldBuilder(geometry);
+            this.worldBuilder = new BedrockCollisionWorldBuilder(geometry, player.bedrockState.blockShapeFrame());
         }
 
         private void add(int x, int y, int z) {

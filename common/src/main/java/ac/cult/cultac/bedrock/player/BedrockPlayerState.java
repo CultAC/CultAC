@@ -9,6 +9,7 @@ import ac.cult.cultac.bedrock.prediction.state.BedrockRidingJumpState;
 import ac.cult.cultac.bedrock.protocol.BedrockAuthInputFrame;
 import ac.cult.cultac.bedrock.protocol.BedrockClientAction;
 import ac.cult.cultac.bedrock.protocol.BedrockClientPoseState;
+import ac.cult.cultac.bedrock.protocol.BedrockCoordinateFrame;
 import ac.cult.cultac.bedrock.protocol.BedrockMoveFrame;
 import ac.cult.cultac.bedrock.protocol.BedrockProtocolVersion;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
@@ -356,6 +357,11 @@ public final class BedrockPlayerState {
 
     public BedrockAuthInputFrame getLastOfferedFrame() {
         return lastOfferedFrame;
+    }
+
+    /** The coordinate frame of this player's latest input, which places its position-shifted block shapes. */
+    public BedrockCoordinateFrame blockShapeFrame() {
+        return lastOfferedFrame == null ? BedrockCoordinateFrame.IDENTITY : lastOfferedFrame.getCoordinateFrame();
     }
 
     public String getLastAuthInputMatchStatus() {
