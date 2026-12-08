@@ -134,6 +134,7 @@ final class GeyserBlockStateMappings {
         return new Tables(
                 Map.copyOf(states),
                 sentStates,
+                sentDefinitions,
                 stairCornersSent(sentDefinitions),
                 chorusConnectionsSent(sentDefinitions),
                 fenceConnectionsSent(sentDefinitions),
@@ -176,17 +177,19 @@ final class GeyserBlockStateMappings {
      * @param palette the server state each Bedrock block resolves to, by runtime id
      * @param sentStates for each server state, the state {@code palette} resolves the block Geyser sends for it to,
      *     or -1 where Geyser has no block for it; a sent block resolving to the same state is its translation
+     * @param sentDefinitions for each server state, the runtime id of the block Geyser sends for it, or -1
      */
     /** The session palette inverted, the state the client holds for each sent state, and whether stairs carry corners. */
     record Tables(
             Map<Integer, Integer> palette,
             int[] sentStates,
+            int[] sentDefinitions,
             boolean stairCorners,
             boolean chorusConnections,
             boolean fenceConnections,
             BedrockBlockShapeContext.Connections connections) {
         Tables(Map<Integer, Integer> palette, int[] sentStates) {
-            this(palette, sentStates, true, true, true, BedrockBlockShapeContext.Connections.NONE);
+            this(palette, sentStates, new int[0], true, true, true, BedrockBlockShapeContext.Connections.NONE);
         }
     }
 
