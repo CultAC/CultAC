@@ -82,7 +82,6 @@ import org.geysermc.geyser.session.GeyserSession;
 import org.geysermc.geyser.session.cache.BlockBreakHandler;
 import org.geysermc.geyser.util.BlockUtils;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction;
-import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerAction;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerActionPacket;
 
 public final class GeyserBedrockBridgeRuntime {
@@ -1223,7 +1222,7 @@ public final class GeyserBedrockBridgeRuntime {
             BlockBreakHandler breaking = connection.getBlockBreakHandler();
             if (!block.equals(breaking.getCurrentBlockPos())) return;
             connection.sendDownstreamGamePacket(
-                    new ServerboundPlayerActionPacket(PlayerAction.CANCEL_DIGGING, block, Direction.DOWN, 0));
+                    new ServerboundPlayerActionPacket(GeyserPlayerActions.ABORT_DIG, block, Direction.DOWN, 0));
             breaking.reset();
         }
 
