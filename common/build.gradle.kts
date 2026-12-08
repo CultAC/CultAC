@@ -260,3 +260,6 @@ for (variant in listOf("apiElements", "runtimeElements")) {
         attributes.attribute(org.gradle.api.attributes.java.TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 21)
     }
 }
+
+// Run with -PgeyserLinkageJars=<jars> to check this module against another Geyser build.
+checkGeyserLinkage()
