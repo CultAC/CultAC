@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.combat;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.CloudVerboseOnly;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -24,6 +25,7 @@ import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
         stableKey = "cult.badpackets.riding_interact",
         description = "Interacted with their vehicle or an entity riding with them",
         experimental = true)
+@CloudVerboseOnly
 public final class RidingInteract extends Check implements CheckListener {
     private final ClientVisibilityProcessor visibility;
 

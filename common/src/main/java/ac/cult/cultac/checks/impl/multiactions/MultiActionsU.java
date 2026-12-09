@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.multiactions;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.CloudVerboseOnly;
 import ac.cult.cultac.checks.FormerName;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
@@ -23,6 +24,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
         stableKey = "cult.multiactions.inventory_pick_leave_bed",
         description = "Picked a block or left a bed while in an inventory",
         experimental = true)
+@CloudVerboseOnly
 public class MultiActionsU extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("action=pickBlock")
             .or("action=pickEntity")

@@ -630,6 +630,7 @@ class MultiActionsUPickLeaveBedTest {
     private static JavaTickFixture fixture(ClientVersion version) throws Exception {
         var f = new JavaTickFixture(ProtocolVersion.of(version.getProtocolVersion()), version);
         f.player.setExperimentalChecks(true);
+        f.player.checkManager.getListener(MultiActionsU.class).endTrial();
         f.player.platformPlayer = f.fixture.user.getPlayer();
         return f;
     }

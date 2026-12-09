@@ -512,6 +512,7 @@ class RidingInteractTest {
             ac.cult.cultac.checks.impl.verbose.VerboseCodecs.ensureRegistered();
             player.checkManager.allChecks.values().forEach(check -> check.setEnabled(false));
             check = player.checkManager.getCheck(RidingInteract.class);
+            check.endTrial();
             check.setEnabled(true);
             player.setExperimentalChecks(true);
             SetbackFixtures.setLoaded(player.getSetbackTeleportUtil(), true);

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 import ac.cult.cultac.bedrock.MovementPlatform;
+import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsU;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.manager.init.start.PacketManager;
@@ -15,6 +16,7 @@ import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -29,6 +31,8 @@ import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.ByteBuf;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -47,6 +51,24 @@ class BadPacketsURepeatedInputTest {
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final ServerboundPlayerInput FORWARD_JUMP =
             new ServerboundPlayerInput(true, false, false, false, true, false, false);
+
+    /** On trial the flag counts no violation and the player's observer takes it with its verbose. */
+    @Test
+    void onTrialARepeatedInputReachesOnlyTheObserver() throws Exception {
+        try (var f = new Fixture(ClientVersion.V_26_3, true)) {
+            var flags = new ArrayList<String>();
+            f.network.player.observer = new PlayerObserver() {
+                @Override
+                public void flagged(Check check, double violations, Supplier<String> verbose) {
+                    if (check == f.check) flags.add(violations + " " + verbose.get());
+                }
+            };
+            f.input(FORWARD_JUMP);
+            f.input(FORWARD_JUMP);
+            assertEquals(0, f.check.getViolations());
+            assertEquals(List.of("1.0 keys=17, replaced=false"), flags);
+        }
+    }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource(RELEASES)
@@ -338,11 +360,17 @@ class BadPacketsURepeatedInputTest {
         private final BadPacketsU check = network.player.checkManager.getCheck(BadPacketsU.class);
 
         private Fixture(ClientVersion version) throws Exception {
+            this(version, false);
+        }
+
+        /** {@code onTrial} leaves the check as production runs it; otherwise it runs as it will once enabled. */
+        private Fixture(ClientVersion version, boolean onTrial) throws Exception {
             services.useNetwork(network.manager);
             JavaTickFixture.setField(CultPlayer.class, network.player, "resolvedClientVersion", version);
             network.user.bind(mock(PlatformPlayer.class));
             network.player.nettyScheduler.removeScheduler();
             network.player.setExperimentalChecks(true);
+            if (!onTrial) check.endTrial();
         }
 
         private void input(ServerboundPlayerInput keys) {

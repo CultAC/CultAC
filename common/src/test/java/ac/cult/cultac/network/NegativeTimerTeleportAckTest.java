@@ -96,6 +96,7 @@ class NegativeTimerTeleportAckTest {
         f.player.setExperimentalChecks(true);
         f.place(GROUND, Vec3.ZERO);
         NegativeTimerCheck check = f.player.checkManager.getCheck(NegativeTimerCheck.class);
+        check.endTrial();
         assertFalse(check.isSwitchedOff(), "NegativeTimer is switched off");
         return check;
     }

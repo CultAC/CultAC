@@ -342,6 +342,7 @@ class InventoryCloseTickTest {
         var f = new JavaTickFixture();
         JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
         f.player.setExperimentalChecks(true);
+        check(f).endTrial();
         return f;
     }
 

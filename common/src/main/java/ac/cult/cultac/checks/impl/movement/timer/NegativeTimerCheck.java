@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.movement.timer;
 
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.CloudVerboseOnly;
 import ac.cult.cultac.checks.type.PostPredictionListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -28,6 +29,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
  *       balance, a passenger's included.
  * </ul>
  */
+@CloudVerboseOnly
 public class NegativeTimerCheck extends AbstractTimerCheck implements PostPredictionListener {
     public static final CheckInfo INFO = CheckInfo.builder()
             .name("NegativeTimer")

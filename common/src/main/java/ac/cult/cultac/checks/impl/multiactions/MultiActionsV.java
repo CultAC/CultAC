@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.multiactions;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.CloudVerboseOnly;
 import ac.cult.cultac.checks.FormerName;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
@@ -27,6 +28,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
         stableKey = "cult.multiactions.inventory_after_close",
         description = "Clicked in or closed an inventory again in the tick it closed one",
         experimental = true)
+@CloudVerboseOnly
 public class MultiActionsV extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("action=[click|close], window={sint}");
 

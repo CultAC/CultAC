@@ -537,6 +537,7 @@ class NegativeTimerTest {
         f.player.setExperimentalChecks(true);
         f.place(GROUND, RESTING);
         NegativeTimerCheck check = f.player.checkManager.getCheck(NegativeTimerCheck.class);
+        check.endTrial();
         accept(f, check);
         for (int tick = 0; tick < 40; tick++) fullSpeedTick(f, check);
         assertEquals(0, check.getViolations(), "full speed flagged");
@@ -611,6 +612,7 @@ class NegativeTimerTest {
         f.player.setExperimentalChecks(true);
         f.place(GROUND, Vec3.ZERO);
         NegativeTimerCheck check = f.player.checkManager.getCheck(NegativeTimerCheck.class);
+        check.endTrial();
         assertFalse(check.isSwitchedOff(), "NegativeTimer is switched off");
         // A pong, a tick end and a pong prove the client's frames tick at the full rate.
         answerOwnPing(f);

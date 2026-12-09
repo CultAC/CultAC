@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.sprint;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.CloudVerboseOnly;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaTravelInputs;
@@ -33,6 +34,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
         stableKey = "cult.sprint.no_forward",
         description = "Sprinting without holding forward",
         experimental = true)
+@CloudVerboseOnly
 public class SprintJ extends Check implements PostPredictionListener, ClientTickEndListener {
     private static final Verbose V = Verbose.of("forward={bool}, backward={bool}, swimming={bool}, started={bool}");
 

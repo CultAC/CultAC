@@ -647,6 +647,7 @@ class JavaSprintNoForwardTest {
     private static SprintJ enabled(JavaTickFixture f) {
         f.player.setExperimentalChecks(true);
         SprintJ check = f.player.checkManager.getCheck(SprintJ.class);
+        check.endTrial();
         check.setEnabled(true);
         check.reload();
         check.violations = 0;
