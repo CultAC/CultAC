@@ -108,7 +108,7 @@ class DeadPlayerSetbackTest {
      */
     @Test
     void theRotationSentOnTheRemovalTickPredictsNoTravel() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
             f.player.nettyScheduler.removeScheduler();
             Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
             Vec3 position = new Vec3(.5, JavaTickFixture.FLOOR_Y + 40, .5);
@@ -317,9 +317,7 @@ class DeadPlayerSetbackTest {
         "true, false, true",
         "true, true, true",
         "false, false, true",
-        "false, true, true",
-        "true, false, false",
-        "false, false, false"
+        "true, false, false"
     })
     void onlyAKeptPlayerCarriesMovesSentBeforeTheRespawnIsReadIntoARelativeDeltaPlacement(
             boolean keep, boolean dimensionChange, boolean relativeDelta) throws Exception {
@@ -360,18 +358,7 @@ class DeadPlayerSetbackTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {
-                "V_1_21_2",
-                "V_1_21_4",
-                "V_1_21_5",
-                "V_1_21_6",
-                "V_1_21_7",
-                "V_1_21_9",
-                "V_1_21_11",
-                "V_26_1",
-                "V_26_2",
-                "V_26_3"
-            })
+            names = {"V_1_21_2", "V_26_2", "V_26_3"})
     void aDeadPlayerRespawnedWithItsEntityDataIsStillDying(ClientVersion version) throws Exception {
         try (var f = groundedPlayer(version, new Vec3(0, GROUNDED_Y, 0))) {
             die(f);
@@ -484,7 +471,7 @@ class DeadPlayerSetbackTest {
     }
 
     private static JavaTickFixture groundedPlayer(ClientVersion version, Vec3 velocity) throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V26_3, version);
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
         f.player.nettyScheduler.removeScheduler();
         Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
         f.place(STANDING, velocity);

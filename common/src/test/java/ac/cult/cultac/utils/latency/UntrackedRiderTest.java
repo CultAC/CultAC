@@ -151,7 +151,7 @@ class UntrackedRiderTest {
             player.packetStateData.acceptedClientTick++;
             player.packetEntityReplication.onPlayerTickEnd(null);
             player.xRot = -90.0F;
-            player.yRot = 0.0F;
+            player.yRot = 30.0F;
             double beforeNear = reachViolations(player);
             attack(player, MOUNTED);
             assertEquals(beforeNear, reachViolations(player), "a legal attack used the rider's stale spawn box");
@@ -220,7 +220,7 @@ class UntrackedRiderTest {
             assertTrue(mounted.getPossibleCollisionBoxes().isIntersected(seat), "a non-ticking vehicle seated it");
 
             player.xRot = -90.0F;
-            player.yRot = 0.0F;
+            player.yRot = 30.0F;
             double before = reachViolations(player);
             attack(player, MOUNTED);
             assertEquals(before, reachViolations(player), "a legal attack used the rider's stale spawn box");
@@ -627,16 +627,20 @@ class UntrackedRiderTest {
 
     @ParameterizedTest
     @EnumSource(Client.class)
-    void ownTreeCoRidersAreNotSettledWhenTheyDismount(Client client) {
+    void ownTreeCoRidersKeepTheirSeatWhenTheyDismount(Client client) {
         CultPlayer player = world(client.version);
         try {
             mount(player, OWN_VEHICLE, CO_RIDER, SELF);
             for (int tick = 1; tick <= 3; tick++) step(player, tick, OWN_VEHICLE);
             PacketEntity coRider = entity(player, CO_RIDER);
-            var location = coRider.newPacketLocation;
+            SimpleCollisionBox seat = coRider.getPossibleMovementCollisionBoxes();
             Vec3 desync = coRider.desyncClientPos;
             mount(player, OWN_VEHICLE, SELF);
-            assertSame(location, coRider.newPacketLocation, "a tracked co-rider was re-anchored on dismount");
+            assertNull(coRider.getRiding());
+            SimpleCollisionBox left = coRider.getPossibleMovementCollisionBoxes();
+            assertEquals((seat.minX + seat.maxX) / 2, (left.minX + left.maxX) / 2, 1.0E-9, "left its seat: " + left);
+            assertEquals((seat.minZ + seat.maxZ) / 2, (left.minZ + left.maxZ) / 2, 1.0E-9, "left its seat: " + left);
+            assertEquals(seat.minY, left.minY, 0.04, "left its seat: " + left);
             assertSame(desync, coRider.desyncClientPos);
         } finally {
             close(player);

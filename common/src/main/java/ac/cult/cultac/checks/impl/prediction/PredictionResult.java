@@ -45,6 +45,14 @@ public class PredictionResult {
     JavaFallDistance.Moved javaCommittedMove;
 
     /**
+     * AbstractBoat#lastYd as the travel's block pass left it for a 26.4 client's boat, set by the Java commit; null
+     * where that pass wrote none.
+     */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    Double javaBoatLastYd;
+
+    /**
      * Where the last pass the runner replayed after this result's commit left its actor: the block entities after a
      * pre-26.3 report, or the shulkers ticking before the next travel. Null until such a pass moves it.
      */
@@ -117,6 +125,36 @@ public class PredictionResult {
     @Setter
     Boolean desiredOnGround = null;
 
+    /** Whether the position the client sent rises though the accepted move does not. */
+    @Getter
+    @Setter
+    boolean unmovedRise;
+
+    /** Whether the tick is a move holding the ground the client stood on at a teleport's destination. */
+    @Getter
+    @Setter
+    boolean groundHeld;
+
+    /** Whether the tick was predicted with the columns the server sent whose proofs are in flight. */
+    @Getter
+    @Setter
+    boolean inFlightWorld;
+
+    /** Whether the tick was predicted with the block states only the client holds, which the server does not have. */
+    @Getter
+    @Setter
+    boolean clientOnlyWorld;
+
+    /** Whether the tick was predicted with the one block only the client holds that it rests on. */
+    @Getter
+    @Setter
+    boolean clientRestWorld;
+
+    /** Whether the tick was predicted with the server's states at the positions of the predictions it has not ended. */
+    @Getter
+    @Setter
+    boolean serverStateWorld;
+
     @Setter
     Object profileResult;
 
@@ -172,6 +210,25 @@ public class PredictionResult {
         this.flagSeverity += flagSeverity;
         if (flags.isEmpty()) flags = new ArrayList<>(2);
         flags.add(new Flag(check, message, flagSeverity));
+    }
+
+    /** Drops the flags of {@code check} and their severity, leaving every other flag on this result. */
+    public void removeFlags(Class<? extends Check> check) {
+        if (getFlag(check) == null) {
+            return;
+        }
+        List<Flag> kept = new ArrayList<>(flags.size());
+        double severity = 0.0D;
+        for (Flag flag : flags) {
+            if (flag.getCheck().getClass() != check) {
+                kept.add(flag);
+                severity += flag.getSeverity();
+            }
+        }
+        flags = kept;
+        if (!isExempt) {
+            flagSeverity = severity;
+        }
     }
 
     public boolean hasFlag(Class<? extends Check> check) {

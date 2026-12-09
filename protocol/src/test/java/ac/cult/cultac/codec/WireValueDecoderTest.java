@@ -564,19 +564,19 @@ class WireValueDecoderTest {
     @Test
     void staticHolderNamesUseTheSourceVersionsDirectedMappings() {
         for (var version : ProtocolVersion.values()) {
-            var context = new ValueContext(names(version), version, decoder.mappings(version, ProtocolVersion.V26_3));
+            var context = new ValueContext(names(version), version, decoder.mappings(version, ProtocolVersion.MODEL));
             var source = ModelRegistryData.load(version);
             for (String registry :
                     List.of("minecraft:block", "minecraft:item", "minecraft:entity_type", "minecraft:sound_event")) {
                 var ids = source.registry(registry);
                 for (int id = 0; id < ids.size(); id++) {
                     if (registry.equals("minecraft:entity_type")
-                            && ModelIdMappings.project(version, ProtocolVersion.V26_3)
+                            && ModelIdMappings.project(version, ProtocolVersion.MODEL)
                                             .entity(id)
                                     < 0) continue;
                     var mapped = context.registryKey(registry, id).toString();
                     assertTrue(
-                            ModelRegistryData.load(ProtocolVersion.V26_3)
+                            ModelRegistryData.load(ProtocolVersion.MODEL)
                                             .registry(registry)
                                             .id(mapped)
                                     >= 0,
@@ -1261,7 +1261,7 @@ class WireValueDecoderTest {
                     input.readerIndex(start);
                     var components = ComponentValues.components(
                             types.item().read(input),
-                            new ValueContext(names, version, decoder.mappings(version, ProtocolVersion.V26_3)));
+                            new ValueContext(names, version, decoder.mappings(version, ProtocolVersion.MODEL)));
                     var hinted = new ArrayList<Map<String, WireValueDecoder.ComponentEncoding>>(
                             List.of(direct.componentEncodings(), value.componentEncodings()));
                     for (int capacity : new int[] {0, 1, 256}) hinted.add(components.encodings(capacity));

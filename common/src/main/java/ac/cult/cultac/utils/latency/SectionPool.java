@@ -66,7 +66,7 @@ public final class SectionPool {
      * A copy-on-write view of a pooled section whose contents the block container at the reader index holds exactly,
      * read past that container; null, with the reader index unchanged, when none does. A pooled section's storage is
      * not written until it leaves the pool under this lock, and the view marks it shared before then. The match carries
-     * the pooled section's fluid count, which equal contents share.
+     * no fluid count.
      */
     synchronized PalettedSection.PooledRead sharedBlocks(
             ByteBuf input,
@@ -74,7 +74,23 @@ public final class SectionPool {
             int sourceRegistrySize,
             IntUnaryOperator mapper,
             int targetRegistrySize) {
-        return sharedBlocks(input, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize, ReadCounts.NOW);
+        return sharedBlocks(
+                input, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize, ReadCounts.NOW, false);
+    }
+
+    /**
+     * As {@link #sharedBlocks(ByteBuf, boolean, int, IntUnaryOperator, int)}; with {@code countFluids} the match carries
+     * the fluid count of the pooled section's contents, which equal contents share, and never a count it received.
+     */
+    synchronized PalettedSection.PooledRead sharedBlocks(
+            ByteBuf input,
+            boolean lengthPrefixed,
+            int sourceRegistrySize,
+            IntUnaryOperator mapper,
+            int targetRegistrySize,
+            boolean countFluids) {
+        return sharedBlocks(
+                input, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize, ReadCounts.NOW, countFluids);
     }
 
     /** As {@link #sharedBlocks(ByteBuf, boolean, int, IntUnaryOperator, int)}, its counts going to {@code counts}. */
@@ -85,6 +101,17 @@ public final class SectionPool {
             IntUnaryOperator mapper,
             int targetRegistrySize,
             ReadCounts counts) {
+        return sharedBlocks(input, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize, counts, false);
+    }
+
+    private PalettedSection.PooledRead sharedBlocks(
+            ByteBuf input,
+            boolean lengthPrefixed,
+            int sourceRegistrySize,
+            IntUnaryOperator mapper,
+            int targetRegistrySize,
+            ReadCounts counts,
+            boolean countFluids) {
         counts.offer();
         if (nonUniformSections == null) return null;
         int copiedAt = PalettedSection.NO_WORD_COPY;
@@ -96,7 +123,8 @@ public final class SectionPool {
                     input, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize, copiedAt);
             if (copiedAt == PalettedSection.MATCHED) {
                 counts.hit(i + 1);
-                return new PalettedSection.PooledRead(states.copyOnWriteFromPool(), pooled.fluidCount());
+                return new PalettedSection.PooledRead(
+                        states.copyOnWriteFromPool(), countFluids ? pooled.countedFluidCount() : -1);
             }
         }
         counts.miss(candidates);
@@ -152,17 +180,27 @@ public final class SectionPool {
     }
 
     CachedSection internRetained(CachedSection section) {
-        return intern(section, 0, ComparisonBudget.unlimited(), true).section();
+        return internRetained(section, false);
+    }
+
+    /**
+     * The pooled section for {@code section}. With {@code emptyKeepsContents}, an empty section without fluid that
+     * holds a non-air state keeps its contents; without it, that section becomes the canonical air section.
+     */
+    CachedSection internRetained(CachedSection section, boolean emptyKeepsContents) {
+        return intern(section, 0, ComparisonBudget.unlimited(), true, emptyKeepsContents)
+                .section();
     }
 
     private ReinternResult intern(
             CachedSection section,
             int startComparisonIndex,
             ComparisonBudget comparisonBudget,
-            boolean retainReference) {
+            boolean retainReference,
+            boolean emptyKeepsContents) {
         internCallCounter.incrementAndGet();
 
-        if (section.isEmpty() && !section.hasFluid()) {
+        if (section.isEmpty() && !section.hasFluid() && !(emptyKeepsContents && holdsBlocks(section))) {
             internDedupCounter.incrementAndGet();
             return new ReinternResult(CANONICAL_AIR, true, 0);
         }
@@ -224,15 +262,19 @@ public final class SectionPool {
     }
 
     ReinternResult tryReinternRetained(
-            CachedSection section, int startComparisonIndex, ComparisonBudget comparisonBudget) {
-        return tryReintern(section, startComparisonIndex, comparisonBudget, true);
+            CachedSection section,
+            int startComparisonIndex,
+            ComparisonBudget comparisonBudget,
+            boolean emptyKeepsContents) {
+        return tryReintern(section, startComparisonIndex, comparisonBudget, true, emptyKeepsContents);
     }
 
     private ReinternResult tryReintern(
             CachedSection section,
             int startComparisonIndex,
             ComparisonBudget comparisonBudget,
-            boolean retainReference) {
+            boolean retainReference,
+            boolean emptyKeepsContents) {
         if (section.isShared()) {
             return new ReinternResult(section, true, 0);
         }
@@ -240,7 +282,8 @@ public final class SectionPool {
             return new ReinternResult(section, true, 0);
         }
 
-        ReinternResult result = intern(section, startComparisonIndex, comparisonBudget, retainReference);
+        ReinternResult result =
+                intern(section, startComparisonIndex, comparisonBudget, retainReference, emptyKeepsContents);
         if (result.complete() && result.section() != section) {
             tryReinternSuccessCounter.incrementAndGet();
         }
@@ -253,6 +296,15 @@ public final class SectionPool {
 
     private static boolean isUniform(CachedSection section) {
         return section.states().isUniform();
+    }
+
+    /**
+     * Whether a cell of {@code section} can hold a block. A section emptied cell by cell keeps the blocks in its
+     * palette while every cell is air.
+     */
+    private static boolean holdsBlocks(CachedSection section) {
+        return section.maybeHas(CachedSection::isNotAir)
+                && !(isUniform(section) && !CachedSection.isNotAir(section.getStateId(0)));
     }
 
     synchronized int nonUniformPoolSize() {
@@ -348,8 +400,11 @@ public final class SectionPool {
 
     private static boolean contentEquals(CachedSection a, CachedSection b) {
         if (a.isEmpty() != b.isEmpty()) return false;
-        if (a.hasFluid() != b.hasFluid()) return false;
-        if (a.isEmpty() && !a.hasFluid()) return true;
+        if (a.fluidCount() != b.fluidCount()) return false;
+        if (a.isEmpty()
+                && !a.hasFluid()
+                && !a.maybeHas(CachedSection::isNotAir)
+                && !b.maybeHas(CachedSection::isNotAir)) return true;
 
         return a.states().sameContents(b.states());
     }

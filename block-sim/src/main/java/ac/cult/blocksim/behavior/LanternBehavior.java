@@ -24,7 +24,7 @@ public final class LanternBehavior extends BlockBehavior {
         for (Direction direction : context.nearestLookingDirections()) {
             if (direction.horizontal()) continue;
             int state = level.registry().with(block.defaultState(), "hanging", Boolean.toString(direction == Direction.UP));
-            if (canSurvive(level, state, context.clickedPos())) return level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(context.clickedPos()).is("minecraft:water")));
+            if (canSurvive(level, state, context.clickedPos())) return level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(context.clickedPos()).isSourceOfType("minecraft:water")));
         }
         return -1;
     }

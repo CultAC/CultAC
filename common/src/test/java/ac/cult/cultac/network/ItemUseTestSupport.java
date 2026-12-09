@@ -46,7 +46,7 @@ final class ItemUseTestSupport {
 
     static RecordReceiveFixture fixture() {
         OfflineCultTestBootstrap.installConfig();
-        var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL);
         fixture.user.bind(mock(PlatformPlayer.class));
         return fixture;
     }

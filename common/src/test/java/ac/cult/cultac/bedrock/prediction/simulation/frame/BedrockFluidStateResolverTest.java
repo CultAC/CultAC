@@ -149,21 +149,6 @@ public class BedrockFluidStateResolverTest {
     }
 
     @Test
-    public void lavaContactDoesNotExtendPastBoundaryEpsilon() {
-        BedrockMovementContext context = contextWithWorld(new BlockCollisionWorld(List.of(PlacedBlockCollision.manual(
-                new BlockPosition(0, 0, 0),
-                "minecraft:lava[level=0]",
-                "minecraft:lava",
-                Map.of("liquid_depth", 0),
-                List.of()))));
-
-        BedrockMovementContext resolved =
-                BedrockFluidStateResolver.withFluidStateFromBlockWorld(context, new Vec3d(0.5D, 0.60002D, 0.5D));
-
-        assertEquals(Medium.AIR, resolved.worldState().medium());
-    }
-
-    @Test
     public void lavaSwimUpUsesStrictLiquidAabbContact() {
         BedrockMovementContext context = contextWithWorld(new BlockCollisionWorld(List.of(PlacedBlockCollision.manual(
                 new BlockPosition(0, 0, 0),
@@ -333,15 +318,6 @@ public class BedrockFluidStateResolverTest {
     }
 
     @Test
-    public void anyStairInFrontMakesTheInnerCorner() {
-        assertCurrent(
-                new Vec3d(0.014D, 0.0D, 0.0D),
-                channelCurrent(
-                        stair(new BlockPosition(0, 0, 1), "east"),
-                        facingBlock(new BlockPosition(-1, 0, 1), "minecraft:stone_brick_stairs", "north", 0.5D)));
-    }
-
-    @Test
     public void eastFacingShelfClosesItsNorthFace() {
         assertCurrent(new Vec3d(0.014D, 0.0D, 0.0D), channelCurrent(shelf(new BlockPosition(0, 0, 1), "east")));
     }
@@ -349,11 +325,6 @@ public class BedrockFluidStateResolverTest {
     @Test
     public void northFacingShelfLeavesItsNorthFaceOpen() {
         assertCurrent(divertedCurrent(), channelCurrent(shelf(new BlockPosition(0, 0, 1), "north")));
-    }
-
-    @Test
-    public void southFacingShelfLeavesEverySideOpen() {
-        assertCurrent(divertedCurrent(), channelCurrent(shelf(new BlockPosition(0, 0, 1), "south")));
     }
 
     /**

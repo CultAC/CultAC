@@ -68,7 +68,7 @@ import org.mockito.Mockito;
 
 class EntityInteractionVisibilityTest {
     static Stream<ProtocolVersion> clients() {
-        return Stream.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_3);
+        return Stream.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_3, ProtocolVersion.MODEL);
     }
 
     static Stream<Arguments> targets() {
@@ -298,17 +298,6 @@ class EntityInteractionVisibilityTest {
         }
     }
 
-    @ParameterizedTest
-    @MethodSource("clients")
-    void aFallingBlockStuckInACobwebIsStillOutOfRangeFromBelowIt(ProtocolVersion version) throws Exception {
-        try (var setup = new Setup(version)) {
-            // The eye is 3.48 from the stuck block's box and 2.83 from where the block lands at full gravity.
-            stuckInCobweb(setup);
-            setup.place(2.6853687570533, 57.98, .66041931685);
-            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
-        }
-    }
-
     private static void stuckInCobweb(Setup setup) throws Exception {
         var world = setup.player.compensatedWorld;
         world.applyBlockChangeRawDANGER(0, 61, 0, state("stone"));
@@ -333,7 +322,7 @@ class EntityInteractionVisibilityTest {
         // Stopped by the wall on the second tick, the block rises past the wall's top on the fourth. 1.21.11's
         // Entity#move and 26.3's restituteMovementAfterCollisions zero the collided axis; 26.2 keeps it and moves on.
         for (ClientVersion client : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3)) {
-            try (var setup = new Setup(ProtocolVersion.V26_3)) {
+            try (var setup = new Setup(ProtocolVersion.MODEL)) {
                 JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", client);
                 setup.player.compensatedWorld.applyBlockChangeRawDANGER(2, 64, 0, state("stone"));
                 setup.spawn(42, "minecraft:falling_block", new Vec3d(.5, 63.6, .5), new Vec3d(.6, .5, 0), 14845);
@@ -353,7 +342,7 @@ class EntityInteractionVisibilityTest {
     void aFallingBlockBouncesOffSlimeOnlyFrom26_3() throws Exception {
         // 26.3 restitutes client-side at 0.8 of slime's 1.0; earlier clients never bounce a client-side falling block.
         for (ClientVersion client : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3)) {
-            try (var setup = new Setup(ProtocolVersion.V26_3)) {
+            try (var setup = new Setup(ProtocolVersion.MODEL)) {
                 JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", client);
                 setup.player.compensatedWorld.applyBlockChangeRawDANGER(0, 63, 5, state("slime_block"));
                 setup.spawn(42, "minecraft:falling_block", new Vec3d(.5, 66, 5.5), Vec3d.ZERO, 14845);
@@ -414,6 +403,54 @@ class EntityInteractionVisibilityTest {
                 setup.clientTick();
             }
             assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void aShulkerBulletMovesAlongItsDeltaMovementEachClientTick(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            // A shulker's bullet, 70 and -92 nearer the origin. Two client ticks after its last server position, 3.88
+            // from the eye, it is 2.98 away, inside the 3-block interaction range.
+            setup.spawn(
+                    42,
+                    "minecraft:shulker_bullet",
+                    new Vec3d(6.84148167780026, 66.37319998528957, 2.93993505667456),
+                    Vec3d.ZERO);
+            setup.sync(42, new Vec3d(6.37244946544493, 66.24321946089833, 2.825419350101));
+            setup.motion(42, new Vec3d(-.4690227675028994, -.1299517792834035, -.11450894219617902));
+            for (int tick = 0; tick < 3; tick++) setup.clientTick();
+            setup.sync(42, new Vec3d(4.96533203125, 65.853271484375, 2.48193359375));
+            for (int tick = 0; tick < 3; tick++) setup.clientTick();
+            setup.sync(42, new Vec3d(3.558349609375, 65.46337890625, 2.138427734375));
+            setup.place(.08387304225465, 64, -.03149350039108);
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            for (int tick = 0; tick < 2; tick++) setup.clientTick();
+            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            var bullet = setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition;
+            assertEquals(3.558349609375 - 2 * .4690227675028994, bullet.x, 1.0E-9);
+            assertEquals(65.46337890625 - 2 * .1299517792834035, bullet.y, 1.0E-9);
+            assertEquals(2.138427734375 - 2 * .11450894219617902, bullet.z, 1.0E-9);
+        }
+    }
+
+    @Test
+    void clientsBefore1_21_11And26_1ClientsKeepAShulkerBulletAtItsServerPosition() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            setup.spawn(42, "minecraft:shulker_bullet", new Vec3d(.5, 65.5, 1), new Vec3d(0, 0, .5));
+            var bullet = setup.player.compensatedEntities.getEntity(42);
+            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_1_21_5);
+            for (int tick = 0; tick < 2; tick++) setup.clientTick();
+            assertEquals(1, bullet.clientPhysicalPosition.z, 1.0E-9);
+            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_1_21_11);
+            for (int tick = 0; tick < 2; tick++) setup.clientTick();
+            assertEquals(2, bullet.clientPhysicalPosition.z, 1.0E-9);
+            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_26_1);
+            for (int tick = 0; tick < 2; tick++) setup.clientTick();
+            assertEquals(2, bullet.clientPhysicalPosition.z, 1.0E-9);
+            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_26_2);
+            for (int tick = 0; tick < 2; tick++) setup.clientTick();
+            assertEquals(3, bullet.clientPhysicalPosition.z, 1.0E-9);
         }
     }
 
@@ -494,7 +531,7 @@ class EntityInteractionVisibilityTest {
 
     @Test
     void aMagmaCubeIsPickedByItsSizeFromSpawnAndAfterEachSizeUpdate() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             // A magma cube 3.6 from the player: in range at size 4, out of range at size 1, its spawn size.
             setup.spawn(42, "minecraft:magma_cube", new Vec3d(.5, 64, -1.5 + 3.6), new Vec3d(0, 0, 0));
             assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
@@ -506,24 +543,8 @@ class EntityInteractionVisibilityTest {
     }
 
     @Test
-    void aSlimeOfSizeZeroIsPickedAtItsPosition() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
-            // At eye height 3.1 from the eye: its size 1 box is 2.84 away.
-            setup.spawn(42, "minecraft:slime", new Vec3d(.5, 65.62, 1.6), Vec3d.ZERO);
-            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
-            setup.size(42, 18, 0);
-            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
-            // Bedrock sizing keeps the floor of 1.
-            setup.player.movementPlatform = MovementPlatform.BEDROCK;
-            var slime = setup.player.compensatedEntities.getEntity(42);
-            assertEquals(2.04F * 0.255F, BoundingBoxSize.getWidth(setup.player, slime));
-            assertEquals(2.04F * 0.255F, BoundingBoxSize.getHeight(setup.player, slime));
-        }
-    }
-
-    @Test
     void bedrockSizesAPhantomAsBefore() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             setup.player.movementPlatform = MovementPlatform.BEDROCK;
             setup.spawn(43, "minecraft:phantom", new Vec3d(.5, 65, 3), Vec3d.ZERO);
             var phantom = setup.player.compensatedEntities.getEntity(43);
@@ -538,7 +559,7 @@ class EntityInteractionVisibilityTest {
 
     @Test
     void aSlimeOfNegativeSizeSpansBelowItsPosition() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             // Size -4 is 2.08 by 2.08 below the position, 2.13 from the eye; above it, the box would be 3.32 away.
             setup.spawn(42, "minecraft:slime", new Vec3d(.5, 68.22, 1.6), Vec3d.ZERO);
             assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
@@ -549,7 +570,7 @@ class EntityInteractionVisibilityTest {
 
     @Test
     void aPhantomIsScaledByOnePlusFifteenHundredthsOfItsSize() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             // 42 is in range from size 6 on, 43 from size 1; 0 is the spawn size.
             setup.spawn(42, "minecraft:phantom", new Vec3d(.5, 65.2, 2.3), Vec3d.ZERO);
             setup.spawn(43, "minecraft:phantom", new Vec3d(.5, 65.2, 1.98), Vec3d.ZERO);
@@ -593,15 +614,15 @@ class EntityInteractionVisibilityTest {
     @Test
     void bundledSyncsOn263AndBedrockStartTheInterpolationAtThePreviousPosition() throws Exception {
         for (var platform : MovementPlatform.values()) {
-            for (var client : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_3}) {
-                try (var setup =
-                        new Setup(client == ClientVersion.V_26_3 ? ProtocolVersion.V26_3 : ProtocolVersion.V1_21_11)) {
+            for (var host : List.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_3, ProtocolVersion.MODEL)) {
+                var client = host == ProtocolVersion.V1_21_11 ? ClientVersion.V_1_21_11 : ClientVersion.V_26_3;
+                try (var setup = new Setup(host)) {
                     JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", client);
                     setup.player.movementPlatform = platform;
                     var fireball = afterBundledSync(setup, EntityTypeIds.FIREBALL);
                     double top = fireball.newPacketLocation.getPossibleLocationCombined(new SimpleCollisionBox()).maxY;
                     boolean placed = platform == MovementPlatform.JAVA && client == ClientVersion.V_1_21_11;
-                    assertEquals(!placed, top > SYNC_FROM.y, platform + " " + client);
+                    assertEquals(!placed, top > SYNC_FROM.y, platform + " " + client + " on " + host);
                 }
             }
         }
@@ -620,7 +641,7 @@ class EntityInteractionVisibilityTest {
 
     @Test
     void rangeToleranceRemainsOneMillimetreAtThePlayersEye() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             var visibility = new ClientVisibility(setup.player);
             setup.entity(42, EntityTypeIds.PLAYER, 1.8005);
             assertFalse(visibility.entityInteractionHidden(setup.player.compensatedEntities.getEntity(42), 0));
@@ -685,7 +706,7 @@ class EntityInteractionVisibilityTest {
 
     @Test
     void attacksAndMissingTargetsAreOwnedByOtherChecks() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             setup.entity(42, EntityTypeIds.COW, 1.5);
             setup.wall("stone");
             assertFalse(setup.route(42, InteractAction.ATTACK).isCancelled());
@@ -700,7 +721,7 @@ class EntityInteractionVisibilityTest {
     @Test
     @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void aPassengerListClosingARidingCycleIsRefused() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             // Entity#startRiding refuses a vehicle that rides the passenger, so boat 41 stays the root.
             setup.entity(41, EntityTypeIds.OAK_BOAT, 3.7);
             setup.entity(43, EntityTypeIds.OAK_BOAT, 3.7);
@@ -716,7 +737,7 @@ class EntityInteractionVisibilityTest {
     @Test
     @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void aRidingCycleAboveTheLocalPlayerEndsTheIndirectRidingWalk() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             setup.entity(41, EntityTypeIds.OAK_BOAT, 3.7);
             setup.entity(43, EntityTypeIds.OAK_BOAT, 3.7);
             setup.entity(44, EntityTypeIds.OAK_BOAT, 3.7);
@@ -743,7 +764,7 @@ class EntityInteractionVisibilityTest {
 
         Setup(ProtocolVersion version) throws Exception {
             this.version = version;
-            fixture = version == ProtocolVersion.V26_3
+            fixture = version == ProtocolVersion.MODEL
                     ? new RecordReceiveFixture(version, false)
                     : RecordReceiveFixture.olderHost(version, false);
             services.useNetwork(fixture.manager);

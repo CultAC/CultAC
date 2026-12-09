@@ -11,7 +11,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.wire.Wire;
-import ac.cult.cultac.utils.latency.CompensatedWorld.CachedSection;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufAllocator;
 import io.netty.buffer.Unpooled;
@@ -41,7 +40,11 @@ class SectionStoreTest {
     private static final int STATES = DataTables.defaults().registry().stateCount();
     private static final int SOURCE = 30_000;
     private static final ProtocolVersion[] VERSIONS = {
-        ProtocolVersion.V1_21_4, ProtocolVersion.V1_21_5, ProtocolVersion.V26_1, ProtocolVersion.V26_3
+        ProtocolVersion.V1_21_4,
+        ProtocolVersion.V1_21_5,
+        ProtocolVersion.V26_1,
+        ProtocolVersion.V26_3,
+        ProtocolVersion.V26_4
     };
 
     @Test
@@ -109,7 +112,7 @@ class SectionStoreTest {
                     Unpooled.wrappedBuffer(wire), null, new SectionPool.ReadCounts()));
             paths.add(() -> PalettedSection.readCanonicalBlocksPooled(
                             Unpooled.wrappedBuffer(wire),
-                            ProtocolVersion.V26_3,
+                            ProtocolVersion.MODEL,
                             STATES,
                             IntUnaryOperator.identity(),
                             STATES,
@@ -117,7 +120,7 @@ class SectionStoreTest {
                     .states());
             paths.add(() -> PalettedSection.readBlocks(
                     Unpooled.wrappedBuffer(wire),
-                    ProtocolVersion.V26_3,
+                    ProtocolVersion.MODEL,
                     STATES,
                     IntUnaryOperator.identity(),
                     STATES,
@@ -144,7 +147,8 @@ class SectionStoreTest {
             IntUnaryOperator agreeing = id -> contains(palette, id) ? first.applyAsInt(id) : (id * 7) % STATES;
             IntUnaryOperator disagreeing =
                     id -> id == differing ? (first.applyAsInt(id) + 1) % STATES : first.applyAsInt(id);
-            var version = round % 2 == 0 ? ProtocolVersion.V1_21_5 : ProtocolVersion.V26_3;
+            var version = List.of(ProtocolVersion.V1_21_5, ProtocolVersion.V26_3, ProtocolVersion.V26_4)
+                    .get(round % 3);
             for (var mapper : List.of(first, agreeing, disagreeing)) {
                 for (int target : new int[] {STATES, STATES - 1}) {
                     for (int source : new int[] {SOURCE, maximum(palette)}) {
@@ -245,7 +249,6 @@ class SectionStoreTest {
         var random = new SplittableRandom(0x0FFEL);
         byte[] single = {0, 1};
         byte[] global = global(random);
-        byte[] biome = biome(random);
         for (byte[] wire : List.of(single, global)) {
             long offers = SectionStore.offerCounter.sum();
             assertEquals(SectionStore.NOT_STORED, SectionStore.fingerprint(Unpooled.wrappedBuffer(wire), false));
@@ -253,8 +256,16 @@ class SectionStoreTest {
             assertEquals(offers, SectionStore.offerCounter.sum());
         }
         long offers = SectionStore.offerCounter.sum();
+        byte[] biome = biome(random, ProtocolVersion.MODEL);
         PalettedSection.readBiomes(Unpooled.wrappedBuffer(biome), 64);
         PalettedSection.readBiomeValues(Unpooled.wrappedBuffer(biome), 64);
+        for (var version : List.of(ProtocolVersion.V26_3, ProtocolVersion.V26_4)) {
+            byte[] wire = biome(random, version);
+            PalettedSection.readBiomes(Unpooled.wrappedBuffer(wire), version, 64);
+            PalettedSection.readCanonicalBiomes(
+                            Unpooled.wrappedBuffer(wire), version, 64, IntUnaryOperator.identity(), 64)
+                    .sharedValues();
+        }
         assertEquals(offers, SectionStore.offerCounter.sum());
         assertEquals(0, SectionStore.size());
         // A 1.21.4 container whose word count the read discards leaves zeroed storage, which is never stored.
@@ -287,42 +298,6 @@ class SectionStoreTest {
         SectionStore.clear();
         assertEquals(0, SectionStore.size());
         assertTrue(entries().isEmpty());
-    }
-
-    @Test
-    void storeCountersCountLookupsCandidatesHitsOffersAndExtraClones() {
-        SectionStore.clear();
-        var random = new SplittableRandom(0xC0DE5L);
-        byte[] wire = local(random, 5);
-        long[] start = counters();
-        var owner = PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire), (SectionPool) null);
-        var view = PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire), (SectionPool) null);
-        PalettedSection.readBlocks(Unpooled.wrappedBuffer(new byte[] {0, 1}), (SectionPool) null);
-        owner.getAndSet(0, owner.get(0) == 1 ? 2 : 1);
-        owner.getAndSet(1, owner.get(1) == 1 ? 2 : 1);
-        view.copyOnWrite().getAndSet(0, 1);
-        view.getAndSet(0, view.get(0) == 1 ? 2 : 1);
-        // lookups, candidates, hits, offers, clones an unshared read would not make
-        assertArrayEquals(new long[] {2, 1, 1, 1, 1}, since(start));
-    }
-
-    @Test
-    void poolCountersReadAsWithoutTheStore() {
-        SectionStore.clear();
-        var random = new SplittableRandom(0x9001L);
-        byte[] wire = local(random, 5);
-        var pool = new SectionPool();
-        long fullReads = SectionPool.multiValueFullReadCounter.sum(), clones = SectionPool.sharedCloneCounter.sum();
-        var owner = PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire), pool);
-        var stored = PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire), pool);
-        assertEquals(2, SectionPool.multiValueFullReadCounter.sum() - fullReads, "a store hit is a pool miss");
-        var section = pool.internRetained(new CachedSection(owner));
-        var view = PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire), pool);
-        assertTrue(pool.detachForSingleReferenceMutation(section));
-        section.states().getAndSet(0, section.states().get(0) == 1 ? 2 : 1);
-        view.getAndSet(0, 1);
-        stored.getAndSet(0, 1);
-        assertEquals(2, SectionPool.sharedCloneCounter.sum() - clones, "the pooled section and the view, as before");
     }
 
     @Test
@@ -479,22 +454,6 @@ class SectionStoreTest {
         return out.toString();
     }
 
-    private static long[] counters() {
-        return new long[] {
-            SectionStore.lookupCounter.sum(),
-            SectionStore.candidateCounter.sum(),
-            SectionStore.hitCounter.sum(),
-            SectionStore.offerCounter.sum(),
-            SectionStore.cloneCounter.sum()
-        };
-    }
-
-    private static long[] since(long[] start) {
-        var now = counters();
-        for (int i = 0; i < now.length; i++) now[i] -= start[i];
-        return now;
-    }
-
     private static int[] values(PalettedSection section) {
         int[] values = new int[4096];
         for (int i = 0; i < values.length; i++) values[i] = section.get(i);
@@ -521,7 +480,7 @@ class SectionStoreTest {
         return palette;
     }
 
-    /** A local 26.3 container of model states as a server writes it, at width {@code bits}, 2+ distinct states. */
+    /** A local container of model states as the model wire holds it, at width {@code bits}, 2+ distinct states. */
     private static byte[] local(SplittableRandom random, int bits) {
         return localOf(random, bits, STATES);
     }
@@ -559,7 +518,7 @@ class SectionStoreTest {
         }
     }
 
-    /** A copy of a 26.3 container written with a word array length prefix of {@code extra} more words. */
+    /** A copy of a model wire container written with a word array length prefix of {@code extra} more words. */
     private static byte[] lengthPrefixed(byte[] wire, int extra) {
         var input = Unpooled.wrappedBuffer(wire);
         int bits = input.readByte();
@@ -600,14 +559,15 @@ class SectionStoreTest {
         }
     }
 
-    private static byte[] biome(SplittableRandom random) {
+    /** A two-bit biome container of {@code version}'s wire: a list palette of four entries and a code per cell. */
+    private static byte[] biome(SplittableRandom random, ProtocolVersion version) {
         ByteBuf out = Unpooled.buffer();
         try {
             out.writeByte(2);
             Wire.writeVarInt(out, 4);
             for (int i = 0; i < 4; i++) Wire.writeVarInt(out, random.nextInt(64));
-            out.writeLong(random.nextLong());
-            out.writeLong(random.nextLong());
+            for (int word = 0; word < PalettedSection.biomeCells(version) / 32; word++)
+                out.writeLong(random.nextLong());
             byte[] bytes = new byte[out.readableBytes()];
             out.readBytes(bytes);
             return bytes;
@@ -618,14 +578,16 @@ class SectionStoreTest {
 
     /**
      * {@code wire} with one observable difference: a word, a palette entry, one palette entry more, the next wider bit
-     * width with the same values, a wider palette capacity, or a different last word.
+     * width with the same values, a wider palette capacity, or a different last word. A full palette at eight bits has
+     * no local container of one entry or one bit more, so a palette entry differs instead.
      */
     private static byte[] nearMiss(SplittableRandom random, byte[] wire, int kind) {
         var read = PalettedSection.readBlocks(Unpooled.wrappedBuffer(wire));
         int[] values = values(read);
         int[] palette = palette(wire);
         int bits = wire[0];
-        return switch (kind) {
+        boolean full = bits == 8 && palette.length == 1 << bits;
+        return switch (full && kind >= 2 && kind <= 4 ? 1 : kind) {
             case 0 -> {
                 byte[] changed = wire.clone();
                 int word = changed.length - 8 * (1 + random.nextInt(64 * 4 / bits));

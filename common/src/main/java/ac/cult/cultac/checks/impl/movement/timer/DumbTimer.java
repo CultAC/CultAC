@@ -138,6 +138,7 @@ public class DumbTimer extends CultProcessor implements PositionListener {
                 && player.shouldEnforceMovementSetbacks()
                 && player.getSetbackTeleportUtil().shouldBlockMovement()) {
             event.setCancelled(true);
+            event.setTimerRejected(true);
         }
     }
 }

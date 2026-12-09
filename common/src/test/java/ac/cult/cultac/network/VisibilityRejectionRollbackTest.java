@@ -10,6 +10,7 @@ import ac.cult.cultac.checks.impl.visibility.PlaceVisibility;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketPingListener;
 import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
+import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.packet.WorldPackets.BlockUpdate;
@@ -122,9 +123,7 @@ class VisibilityRejectionRollbackTest {
                     new InventoryPackets.Slot(0, 9, 36, ItemUtil.modelItems().stack("minecraft:stone", 2)));
             setup.fixture.user.write(new ClientboundBlockChangedAck(1));
             var backend = setup.output();
-            assertEquals(1, ack(backend));
-            setup.confirm(backend);
-            var correction = setup.output();
+            var correction = behind(backend, 1);
             assertEquals(2, ack(correction));
             var slot = correction.stream()
                     .filter(InventoryPackets.Slot.class::isInstance)
@@ -133,7 +132,7 @@ class VisibilityRejectionRollbackTest {
                     .orElseThrow();
             assertEquals(2, slot.item().count());
             assertEquals(9, slot.stateId());
-            setup.confirm(correction);
+            setup.confirm(backend);
             assertEquals(state("stone"), setup.player.compensatedWorld.getBlockStateIdAt(support.above()));
             assertEquals(state("air"), setup.player.compensatedWorld.getBlockStateIdAt(TARGET.north()));
             assertTrue(setup.player.compensatedWorld.pendingPredictionSnapshot().isEmpty());
@@ -193,10 +192,9 @@ class VisibilityRejectionRollbackTest {
             setup.output();
             setup.fixture.user.write(new BlockUpdate(first.above(), state("stone")));
             setup.fixture.user.write(new ClientboundBlockChangedAck(1));
-            setup.confirm(setup.output());
-            var correction = setup.output();
-            assertEquals(2, ack(correction));
-            setup.confirm(correction);
+            var answered = setup.output();
+            assertEquals(2, ack(behind(answered, 1)));
+            setup.confirm(answered);
             var pending = setup.player.compensatedWorld.pendingPredictionSnapshot();
             assertEquals(1, pending.size());
             assertEquals(3, pending.getFirst().sequence());
@@ -238,6 +236,11 @@ class VisibilityRejectionRollbackTest {
                 sequence);
     }
 
+    /** The packets written behind the acknowledgement of {@code sequence}. */
+    private static List<Object> behind(List<Object> packets, int sequence) {
+        return packets.subList(packets.indexOf(new ClientboundBlockChangedAck(sequence)) + 1, packets.size());
+    }
+
     private static int ack(List<Object> packets) {
         return packets.stream()
                 .filter(ClientboundBlockChangedAck.class::isInstance)
@@ -262,7 +265,7 @@ class VisibilityRejectionRollbackTest {
 
     private static final class Setup implements AutoCloseable {
         final RecordConsumerServices services = new RecordConsumerServices();
-        final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.V26_3, false);
+        final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.MODEL, false);
         final ac.cult.cultac.player.CultPlayer player;
 
         Setup() throws Exception {
@@ -285,6 +288,7 @@ class VisibilityRejectionRollbackTest {
             player.packetStateData.clientSidePosition = new Vec3(.5, 64, -1.5);
             player.boundingBox = new SimpleCollisionBox(.2, 64, -1.8, .8, 65.8, -1.2);
             player.registryState = new ClientComponentRegistries();
+            SetbackFixtures.setLoaded(player.getSetbackTeleportUtil(), true);
             var world = player.compensatedWorld;
             var dimension = player.getWorldRegistries().dimension("minecraft:overworld");
             world.setLastClientboundDimension("minecraft:overworld", dimension.dimension());

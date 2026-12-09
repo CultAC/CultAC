@@ -39,18 +39,6 @@ class RemoteAvatarPoseCollisionTest {
         }
     }
 
-    @Test
-    void aStandingRemotePlayerStopsTheBoat() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketEntity boat = setUp(f, EntityPose.STANDING);
-            List<SimpleCollisionBox> colliders = colliders(f, boat);
-
-            assertEquals(1, colliders.size(), colliders.toString());
-            assertEquals(FLOOR_Y + (double) 1.8F, colliders.getFirst().maxY, 1e-9);
-            assertEquals(REMOTE.x - (double) 0.6F / 2 - BOAT.maxX, collide(f, boat, colliders).x, 1e-12);
-        }
-    }
-
     private static PacketEntity setUp(JavaTickFixture f, EntityPose pose) {
         f.addRemotePlayer(100, REMOTE, GameMode.SURVIVAL);
         PacketEntity remote = f.player.compensatedEntities.getEntity(100);

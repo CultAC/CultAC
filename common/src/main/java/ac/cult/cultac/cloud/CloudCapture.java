@@ -15,6 +15,7 @@ import ac.cult.cultac.cloud.capture.CaptureStream;
 import ac.cult.cultac.cloud.capture.ChunkIds;
 import ac.cult.cultac.cloud.capture.EngineVerdicts;
 import ac.cult.cultac.cloud.capture.PlayerText;
+import ac.cult.cultac.cloud.capture.ProfileUploads;
 import ac.cult.cultac.cloud.capture.SectionBytes;
 import ac.cult.cultac.cloud.capture.Sections;
 import ac.cult.cultac.cloud.capture.TickFlags;
@@ -27,6 +28,7 @@ import ac.cult.cultac.manager.player.setback.SetbackReason;
 import ac.cult.cultac.network.codec.ClientPacketCodecs;
 import ac.cult.cultac.platform.api.ServerFacts;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
+import ac.cult.cultac.player.ClientProfile;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -97,7 +99,7 @@ import org.jetbrains.annotations.Nullable;
  * disconnect. The {@link SegmentBinder} names the backend a segment belongs to, and the segment uploads on that
  * backend's socket; frames wait until it is bound and the service has answered its JOIN. A segment of a backend in
  * {@code cloud.uncaptured-servers} never joins: the taps pass its packets by unread. Java clients are streamed;
- * Bedrock players are only announced, with a JOIN saying why and a LEAVE.
+ * Bedrock players are only announced, with a JOIN saying why, their client profile and a LEAVE.
  */
 public final class CloudCapture implements PlayerObserver {
     static final String INBOUND = "cult-cloud-in";
@@ -120,7 +122,7 @@ public final class CloudCapture implements PlayerObserver {
     private static final double PICK_RANGE = 6;
     private static final int MAX_EYES = 8;
     /** The last protocol whose packet ids and player text codecs a capture knows. */
-    static final int LAST_PROTOCOL = 777;
+    static final int LAST_PROTOCOL = ProtocolVersion.MODEL.protocol();
     /** Segments discarded because no backend was named for them in time. */
     static final AtomicLong unbound = new AtomicLong();
     /** Diagnostics cuts dropped because their player's loop already had {@link #MAX_WAITING_CUTS} to take. */
@@ -129,12 +131,59 @@ public final class CloudCapture implements PlayerObserver {
     static final int MAX_WAITING_CUTS = 16;
 
     private static final Map<Integer, StreamIds> STREAM_IDS = new ConcurrentHashMap<>();
-    private static final List<String> REGISTRIES = List.of("minecraft:damage_type", "minecraft:enchantment");
+    /** The registries a JOIN names, most needed first: wire ids of damage, enchantments and item contents index them. */
+    private static final List<String> REGISTRIES = List.of(
+            "minecraft:damage_type",
+            "minecraft:enchantment",
+            "minecraft:trim_material",
+            "minecraft:trim_pattern",
+            "minecraft:banner_pattern",
+            "minecraft:painting_variant",
+            "minecraft:instrument",
+            "minecraft:jukebox_song");
+    /** Bytes of registry names one JOIN carries at most, well inside the 64 KiB the cloud accepts for a whole JOIN. */
+    static final int REGISTRY_NAME_BYTES = 32 * 1024;
     private static final LogThrottle THROTTLE = new LogThrottle();
     private static final List<Class<? extends ReachCheck>> REACH_CHECKS =
             List.of(PlayerReach.class, EntityReach.class, BedrockPlayerReach.class, BedrockEntityReach.class);
     /** The checks whose flags carry their verbose; none of their verbose holds text a player wrote. */
-    static final Set<String> VERBOSE_CHECKS = Set.of("BadPacketsH", "PacketOrderO", "Timer");
+    static final Set<String> VERBOSE_CHECKS = Set.of(
+            "Timer",
+            "ExploitC",
+            "ExploitF",
+            "CrashC",
+            "CrashD",
+            "CrashE",
+            "CrashF",
+            "CrashH",
+            "CrashI",
+            "BadPacketsA",
+            "BadPacketsD",
+            "BadPacketsE",
+            "BadPacketsF",
+            "BadPacketsG",
+            "BadPacketsH",
+            "BadPacketsL",
+            "BadPacketsN",
+            "BadPacketsO",
+            "BadPacketsP",
+            "BadPacketsQ",
+            "BadPacketsR",
+            "BadPacketsT",
+            "BadPacketsV",
+            "BadPacketsVehicle",
+            "BadPacketsW",
+            "BadPacketsWindow",
+            "BadPacketsY",
+            "PacketOrderB",
+            "PacketOrderC",
+            "PacketOrderD",
+            "PacketOrderE",
+            "PacketOrderF",
+            "PacketOrderG",
+            "PacketOrderI",
+            "PacketOrderK",
+            "PacketOrderL");
 
     private static volatile SegmentBinder binder = SegmentBinder.NONE;
     private static volatile Uplinks uplinks = Uplinks.NONE;
@@ -248,6 +297,11 @@ public final class CloudCapture implements PlayerObserver {
             return true;
         }
 
+        /** Whether the connect of the socket of {@code generation} took client profiles; false once it is gone. */
+        default boolean profiles(long generation) {
+            return false;
+        }
+
         int maxFrameBytes();
 
         /** The socket's queue is backed up. */
@@ -331,7 +385,7 @@ public final class CloudCapture implements PlayerObserver {
         if (channel == null || idle || check instanceof Cloud || check instanceof CloudFlagCheck) return;
         try {
             String name = checkName(check);
-            String text = verbose != null && VERBOSE_CHECKS.contains(name) && streaming() && tickFlags.verboseRoom()
+            String text = verbose != null && sendsVerbose(check, name) && keepsVerbose() && tickFlags.verboseRoom()
                     ? render(verbose)
                     : null;
             tickFlags.add(name, violations, text);
@@ -350,11 +404,16 @@ public final class CloudCapture implements PlayerObserver {
         }
     }
 
+    /** Whether a flag of {@code check}, named {@code name}, carries its verbose: a check on trial sends every one. */
+    private static boolean sendsVerbose(Check check, String name) {
+        return check.isCloudVerboseOnly() || VERBOSE_CHECKS.contains(name);
+    }
+
     @Override
     public boolean recordsVerbose(Check check) {
-        if (!streaming() || check instanceof Cloud || check instanceof CloudFlagCheck) return false;
+        if (!keepsVerbose() || idle || check instanceof Cloud || check instanceof CloudFlagCheck) return false;
         try {
-            return VERBOSE_CHECKS.contains(checkName(check));
+            return sendsVerbose(check, checkName(check));
         } catch (Throwable failure) {
             failed("verbose", failure);
             return false;
@@ -499,6 +558,16 @@ public final class CloudCapture implements PlayerObserver {
     /** Whether the tick's attack geometry and target sight go out; read on the player's packet thread. */
     boolean streaming() {
         return channel != null && !unstreamed && capturing;
+    }
+
+    /**
+     * Whether a flag's verbose is kept: while a segment captures, and out of play, where a flag between segments rides
+     * the next verdict.
+     */
+    boolean keepsVerbose() {
+        return channel != null
+                && !unstreamed
+                && (capturing || player.user.getEncoderState() != ConnectionPhase.PLAY);
     }
 
     /** Mirrors the stream's state for the packet thread; on the event loop after the stream changes. */
@@ -864,8 +933,9 @@ public final class CloudCapture implements PlayerObserver {
         PredictionDiagnostics.INSTANCE.ended(player);
     }
 
-    /** The segment's socket is let go after its LEAVE. */
+    /** The segment's socket is let go after its LEAVE, and its profile checks with it. */
     private void leaveUplink(Segment owner) {
+        stopProfiles(owner);
         mirror();
         owner.uplink.diagnostics().left(player.getUniqueId());
         owner.uplink.unregister(player.getUniqueId(), owner.registration);
@@ -979,6 +1049,39 @@ public final class CloudCapture implements PlayerObserver {
                         ClientPacketCodecs.MODEL_VERSION.protocol());
         stream.join(sink(uplink, generation), join, base, sent);
         if (!unstreamed) mirror();
+        profiles(owner, uplink, generation);
+    }
+
+    /** The client profile goes out when the socket takes it, then is checked every {@link ProfileUploads#CHECK_NANOS}. */
+    private void profiles(Segment owner, Uplink uplink, long generation) {
+        stopProfiles(owner);
+        owner.profiles.reset();
+        Channel tapped = channel;
+        if (tapped == null || !uplink.profiles(generation)) return;
+        sendProfile(owner, generation);
+        owner.profileChecks = tapped.eventLoop()
+                .scheduleAtFixedRate(
+                        guarded("profile", () -> sendProfile(owner, generation)),
+                        ProfileUploads.CHECK_NANOS,
+                        ProfileUploads.CHECK_NANOS,
+                        TimeUnit.NANOSECONDS);
+    }
+
+    private static void stopProfiles(Segment owner) {
+        if (owner.profileChecks != null) owner.profileChecks.cancel(false);
+        owner.profileChecks = null;
+    }
+
+    private void sendProfile(Segment owner, long generation) {
+        Uplink uplink = owner.uplink;
+        if (segment != owner || uplink == null || owner.refused || generation != owner.generation || !stream.joined())
+            return;
+        ClientProfile current = ClientProfile.of(player);
+        long now = System.nanoTime();
+        if (owner.profiles.due(current, now)
+                && uplink.send(generation, IntakeWire.profile(player.getUniqueId(), current), 0)) {
+            owner.profiles.sent(current, now);
+        }
     }
 
     private void reply(Segment owner, long generation, IntakeWire.Reply reply) {
@@ -1118,8 +1221,10 @@ public final class CloudCapture implements PlayerObserver {
     }
 
     /**
-     * The damage types and enchantments in the order the client was sent them, each left out when unknown. Names
-     * observed on another protocol than the client's passed a translator that may renumber them, so none are sent.
+     * The names of each of {@link #REGISTRIES} the client was sent, in the order it was sent them: the wire's registry
+     * ids index them. A registry goes whole or not at all, and one that would take the names past
+     * {@link #REGISTRY_NAME_BYTES} is left out. Names observed on another protocol than the client's passed a translator
+     * that may renumber them, so none are sent.
      */
     private Map<String, List<String>> registries() {
         Map<String, List<String>> registries = new LinkedHashMap<>();
@@ -1128,12 +1233,19 @@ public final class CloudCapture implements PlayerObserver {
         ProtocolVersion observed = state.receivedRegistryVersion();
         if (observed == null || observed.protocol() != player.getClientVersion().getProtocolVersion())
             return registries;
+        int budget = REGISTRY_NAME_BYTES;
         for (String registry : REGISTRIES) {
             List<WireValueDecoder.RegistryEntry> received =
                     state.receivedRegistries().get(registry);
             if (received == null) continue;
             List<String> entries = new ArrayList<>(received.size());
-            for (WireValueDecoder.RegistryEntry entry : received) entries.add(entry.name());
+            int bytes = 0;
+            for (WireValueDecoder.RegistryEntry entry : received) {
+                entries.add(entry.name());
+                bytes += entry.name().length() + 2;
+            }
+            if (bytes > budget) continue;
+            budget -= bytes;
             registries.put(registry, entries);
         }
         return registries;
@@ -1290,7 +1402,7 @@ public final class CloudCapture implements PlayerObserver {
      */
     private IntakeWire.Geometry geometry(ReachCheck.MeasuredAttack attack) {
         SimpleCollisionBox box = attack.box();
-        List<Double> heights = player.getPossibleEyeHeights();
+        List<Double> heights = attack.eyeHeights();
         int count = Math.min(attack.origins().size() * heights.size(), MAX_EYES);
         double[] eyes = new double[count * 3];
         int at = 0;
@@ -1692,6 +1804,11 @@ public final class CloudCapture implements PlayerObserver {
 
         @Nullable
         Future<?> timeout;
+
+        @Nullable
+        Future<?> profileChecks;
+
+        final ProfileUploads profiles = new ProfileUploads();
 
         CaptureStream.Session initialSession;
         boolean initiallyLoggedIn;

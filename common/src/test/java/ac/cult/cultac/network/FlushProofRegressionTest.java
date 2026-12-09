@@ -34,7 +34,7 @@ class FlushProofRegressionTest {
             f.place(new Vec3(.5, 64, .5), Vec3.ZERO);
             open(f.fixture);
             send(f.fixture, new ClientboundEntityMotion(f.player.entityID, new Vec3d(.5, 0, 0)));
-            send(f.fixture, new ClientboundExplode(Vec3d.ZERO, new Vec3d(.2, 0, 0)));
+            send(f.fixture, new ClientboundAddEntityMotion(f.player.entityID, new Vec3d(.2, 0, 0)));
             var kb = f.player.checkManager.getKnockbackHandler().getLastSent();
             var explosion = f.player.checkManager.getExplosionHandler().getLastSent();
             assertEquals(kb.getTransaction(), explosion.getTransaction());
@@ -54,14 +54,16 @@ class FlushProofRegressionTest {
             prepare(f.fixture);
             f.place(new Vec3(.5, 64, .5), Vec3.ZERO);
             open(f.fixture);
-            send(f.fixture, new ClientboundExplode(Vec3d.ZERO, new Vec3d(.3, 0, 0)));
+            send(f.fixture, new ClientboundAddEntityMotion(f.player.entityID, new Vec3d(.3, 0, 0)));
             send(f.fixture, new ClientboundEntityMotion(f.player.entityID, new Vec3d(.5, 0, 0)));
-            send(f.fixture, new ClientboundExplode(Vec3d.ZERO, new Vec3d(.2, 0, 0)));
+            send(f.fixture, new ClientboundAddEntityMotion(f.player.entityID, new Vec3d(.2, 0, 0)));
             f.pongThrough(f.player.lastTransactionSent.get());
             assertEquals(
-                    .2, f.player.checkManager.getExplosionHandler().secondBread.getVel().x, 1e-12);
+                    sentMotion(.2),
+                    f.player.checkManager.getExplosionHandler().secondBread.getVel().x,
+                    1e-12);
             // The motion sets a vertical speed of 0, so Entity#move finds no floor under the travel.
-            var result = f.tick(new Vec3(.5 + sentMotion(.5) + .2, 64, .5), false);
+            var result = f.tick(new Vec3(.5 + sentMotion(.5) + sentMotion(.2), 64, .5), false);
             assertTrue(JavaTickFixture.exact(result), JavaTickFixture.describe(result));
             assertEquals(0, f.player.checkManager.getExplosionHandler().violations);
             assertEquals(0, f.player.checkManager.getKnockbackHandler().violations);
@@ -74,7 +76,7 @@ class FlushProofRegressionTest {
             prepare(f.fixture);
             f.place(new Vec3(.5, 64, .5), Vec3.ZERO);
             open(f.fixture);
-            send(f.fixture, new ClientboundExplode(Vec3d.ZERO, new Vec3d(.3, 0, 0)));
+            send(f.fixture, new ClientboundAddEntityMotion(f.player.entityID, new Vec3d(.3, 0, 0)));
             send(f.fixture, new ClientboundEntityMotion(f.player.entityID, new Vec3d(.5, 0, 0)));
             f.pongThrough(f.player.lastTransactionSent.get());
             // The motion replaces the explosion's push and sets a vertical speed of 0: the travel finds no floor.
@@ -84,17 +86,20 @@ class FlushProofRegressionTest {
         }
     }
 
-    /** The speed the client reads for {@code sent}: ClientboundSetEntityMotionPacket carries it as an LpVec3. */
+    /**
+     * The speed the client reads for {@code sent}: ClientboundSetEntityMotionPacket and
+     * ClientboundAddEntityMotionPacket carry it as an LpVec3.
+     */
     private static double sentMotion(double sent) {
         return PacketCodecUtil.quantizeLpVec3(new Vec3(sent, 0, 0)).x;
     }
 
     @Test
     void aSetbackCarriesAnExplosionSentAfterAMotionInTheSameFlush() throws Exception {
-        // ClientPacketListener#handleExplosion pushes onto the motion before it, though one ping proves both. The
-        // push is sent as doubles and the motion as an LpVec3, so the sum is the motion the client read plus the push.
+        // ClientPacketListener#handleAddEntityMotion pushes onto the motion before it, though one ping proves both.
+        // Each is sent as an LpVec3, so the sum is the motion the client read plus the push it read.
         assertEquals(
-                setbackVelocityAfter(new Vec3d(.5, 0, 0), null).add(.2, 0, 0),
+                setbackVelocityAfter(new Vec3d(.5, 0, 0), null).add(sentMotion(.2), 0, 0),
                 setbackVelocityAfter(new Vec3d(.5, 0, 0), new Vec3d(.2, 0, 0)));
     }
 
@@ -107,10 +112,18 @@ class FlushProofRegressionTest {
             open(f.fixture);
             send(f.fixture, new ClientboundEntityMotion(f.player.entityID, motion));
             if (explosion != null) {
-                send(f.fixture, new ClientboundExplode(Vec3d.ZERO, explosion));
+                send(f.fixture, new ClientboundAddEntityMotion(f.player.entityID, explosion));
                 assertEquals(
-                        f.player.checkManager.getKnockbackHandler().getLastSent().getTransaction(),
-                        f.player.checkManager.getExplosionHandler().getLastSent().getTransaction());
+                        f.player
+                                .checkManager
+                                .getKnockbackHandler()
+                                .getLastSent()
+                                .getTransaction(),
+                        f.player
+                                .checkManager
+                                .getExplosionHandler()
+                                .getLastSent()
+                                .getTransaction());
             }
             // The client has the chunk it stands in once it answers a ping sent after it.
             f.pongThrough(f.player.sendTrailingTransaction());
@@ -123,7 +136,7 @@ class FlushProofRegressionTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V1_21_3", "V1_21_11", "V26_2", "V26_3"})
+            names = {"V1_21_3", "V1_21_11", "V26_2", "V26_3", "V26_4"})
     void projectileMotionWaitsForReceiptAndSharesTheFlushPing(ProtocolVersion version) {
         try (var f = RecordReceiveFixture.olderHost(version)) {
             prepare(f);
@@ -148,7 +161,7 @@ class FlushProofRegressionTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V1_21_3", "V1_21_11", "V26_2", "V26_3"})
+            names = {"V1_21_3", "V1_21_11", "V26_2", "V26_3", "V26_4"})
     void windowProofsAreAcknowledgedInMonotonicWireOrder(ProtocolVersion version) {
         try (var f = RecordReceiveFixture.olderHost(version)) {
             prepare(f);
@@ -250,6 +263,61 @@ class FlushProofRegressionTest {
         }
     }
 
+    /**
+     * ClientPacketListener#handleAnimate wakes a sleeper in the task that handles the packet, and the client may tick
+     * before it handles a packet outside that task, so the ping that proves a wake-up shares its bundle.
+     */
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void aWakeUpIsProvenInsideItsBundle(boolean remote) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            prepare(f.fixture);
+            f.place(new Vec3(.5, 64, .5), Vec3.ZERO);
+            f.addRemotePlayer(100, new Vec3(8.5, 64, 8.5), ac.cult.cultac.protocol.value.GameMode.SURVIVAL);
+            var tracked = new ac.cult.cultac.utils.data.TrackerData(
+                    8.5, 64, 8.5, 0, 0, EntityTypeIds.PLAYER, f.player.lastTransactionSent.get());
+            tracked.setSleepingPos(new ac.cult.cultac.protocol.value.BlockPos(4, 64, 4));
+            f.player.compensatedEntities.serverPositionsMap.put(100, tracked);
+            f.player.isInBed = true;
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.fixture.channel.releaseOutbound();
+            // The server's own animate: its codec only reads, so the frame goes out as the server wrote it.
+            ByteBuf wakeUp = f.fixture.id(ClientboundPackets.ANIMATE, "animate");
+            Wire.writeVarInt(wakeUp, remote ? 100 : f.player.entityID);
+            wakeUp.writeByte(0);
+            var result = f.fixture.channel.write(wakeUp);
+            assertFalse(result.isDone() && !result.isSuccess(), () -> String.valueOf(result.cause()));
+            f.fixture.channel.flush();
+            f.fixture.channel.runPendingTasks();
+
+            var packets = f.fixture.data.packets(
+                    ac.cult.cultac.protocol.ConnectionPhase.PLAY, ac.cult.cultac.protocol.PacketDirection.CLIENTBOUND);
+            var written = new ArrayList<String>();
+            boolean bundled = false, handled = false, proven = false;
+            ByteBuf frame;
+            while ((frame = f.fixture.channel.readOutbound()) != null) {
+                try {
+                    String packet = packets.name(Wire.readVarInt(frame));
+                    written.add(packet);
+                    if (packet.equals("minecraft:bundle_delimiter")) {
+                        if (handled) break;
+                        bundled = !bundled;
+                    } else if (packet.equals("minecraft:animate")) {
+                        assertTrue(bundled, "the wake-up is outside a bundle: " + written);
+                        handled = true;
+                    } else if (handled && packet.equals("minecraft:ping")) {
+                        assertTrue(f.player.addTransactionResponse(frame.readInt()));
+                        proven = true;
+                    }
+                } finally {
+                    frame.release();
+                }
+            }
+            assertTrue(proven, "no ping follows the wake-up in its bundle: " + written);
+            if (!remote) assertFalse(f.player.isInBed);
+        }
+    }
+
     /** Answers, in wire order, each ping written before the first {@code name} packet. */
     private static void answerPingsBefore(RecordReceiveFixture f, String name) {
         f.channel.flush();
@@ -287,17 +355,17 @@ class FlushProofRegressionTest {
                 if (packet.entityId() == -100) player.appendFlushProofTransaction(event);
                 else player.packetEntityReplication.onSetEntityMotion(event, player, packet);
             });
+            // An explosion's knockback, as the model wire sends it.
             routes.send(
-                    ClientboundPackets.EXPLODE,
+                    ClientboundPackets.ADD_ENTITY_MOTION,
                     PacketListenerPriority.LOW,
                     (event, player, packet) ->
-                            player.checkManager.getExplosionHandler().onExplode(event, player, packet));
+                            player.checkManager.getExplosionHandler().onAddEntityMotion(event, player, packet));
             routes.send(
                     ClientboundPackets.MOVE_VEHICLE,
                     PacketListenerPriority.LOW,
-                    (event, player, packet) ->
-                            new ac.cult.cultac.events.packets.listeners.PacketServerTeleport()
-                                    .onMoveVehicle(event, player, packet));
+                    (event, player, packet) -> new ac.cult.cultac.events.packets.listeners.PacketServerTeleport()
+                            .onMoveVehicle(event, player, packet));
             routes.send(
                     ClientboundPackets.SET_PASSENGERS,
                     PacketListenerPriority.LOW,
@@ -306,6 +374,11 @@ class FlushProofRegressionTest {
                     ClientboundPackets.TELEPORT_ENTITY,
                     PacketListenerPriority.LOW,
                     (event, player, packet) -> player.packetEntityReplication.onTeleportEntity(event, player, packet));
+            var sleep = new ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener();
+            routes.send(
+                    ClientboundPackets.ANIMATE,
+                    PacketListenerPriority.LOW,
+                    (event, player, packet) -> sleep.onAnimate(event, player, packet));
             routes.send(ClientboundPackets.OPEN_SCREEN, PacketListenerPriority.LOW, (event, player, packet) -> {
                 new PacketPlayerWindow().onOpenScreen(event, player, packet);
                 player.getInventory().onOpenScreen(event, player, packet);

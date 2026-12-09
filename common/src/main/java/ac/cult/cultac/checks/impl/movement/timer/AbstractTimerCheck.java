@@ -3,11 +3,13 @@ package ac.cult.cultac.checks.impl.movement.timer;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 
+@RunsUnheld
 public abstract class AbstractTimerCheck extends Check implements CheckListener {
     protected static final long ONE_CLIENT_TICK = 50_000_000L;
     private final boolean serverSupportsClientTickEnd;
@@ -101,6 +103,7 @@ public abstract class AbstractTimerCheck extends Check implements CheckListener 
             if (player.shouldEnforceMovementSetbacks()
                     && player.getSetbackTeleportUtil().shouldBlockMovement()) {
                 event.setCancelled(true);
+                if (firstMovement) event.setTimerRejected(true);
             }
         }
         if (firstMovement) clientTickMovementRejected = rejected && event.isCancelled();
@@ -164,6 +167,7 @@ public abstract class AbstractTimerCheck extends Check implements CheckListener 
                 if (shouldModifyPackets()) {
                     if (event != null) {
                         event.setCancelled(true);
+                        event.setTimerRejected(true);
                     }
                     player.onPacketCancel();
                     rejected = true;

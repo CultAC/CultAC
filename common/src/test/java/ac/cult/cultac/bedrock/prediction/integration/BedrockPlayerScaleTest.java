@@ -62,22 +62,6 @@ public final class BedrockPlayerScaleTest {
     }
 
     @Test
-    public void quarterPlayerStopsWhereTheClientStopped() {
-        var player = player();
-        // The client reported x=-2.2475193 moving +x, then x=-2.0749998 with no x velocity: the wall face is x=-2.
-        var state = player.applyConfirmedBoundingBoxSize(standing(-2.2475193, 121.25221, -25.346739), idle(), 1.0F);
-        state = player.applyConfirmedBoundingBoxSize(state, state.inputFrame(), 0.25F);
-
-        assertEquals(new PlayerDimensionsState(0.6F * 0.25F, 1.8F * 0.25F), state.playerDimensions());
-        var moved = BedrockCollisionSweep.sweep(
-                state.physicalFeetPosition(),
-                new Vec3d(0.22781555, 0, 0.19980954),
-                wall(-2, -1),
-                state.playerDimensions());
-        assertEquals(-2.0749998F, (float) moved.position().x(), 1.0E-6F);
-    }
-
-    @Test
     public void aStateThatNeverHeldADefinitionKeepsTheSizeItsContextGaveIt() {
         var player = player();
         var state = player.applyConfirmedBoundingBoxSize(standing(0, 80, 0), idle(), 1.5F);

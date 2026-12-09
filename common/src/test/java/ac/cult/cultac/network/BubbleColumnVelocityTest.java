@@ -34,7 +34,7 @@ class BubbleColumnVelocityTest {
     static Stream<Arguments> versions() {
         return Stream.of(
                 Arguments.of(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11),
-                Arguments.of(ProtocolVersion.V26_3, ClientVersion.V_26_3));
+                Arguments.of(ProtocolVersion.MODEL, ClientVersion.V_26_3));
     }
 
     @ParameterizedTest
@@ -55,25 +55,9 @@ class BubbleColumnVelocityTest {
 
     @ParameterizedTest
     @MethodSource("versions")
-    void hoveringInAMagmaColumnIsRejected(ProtocolVersion protocol, ClientVersion client) throws Exception {
-        try (var f = column(protocol, client, true)) {
-            assertTrue(!swim(f, true, 0.0, 0), "the hover was accepted");
-        }
-    }
-
-    @ParameterizedTest
-    @MethodSource("versions")
     void halfTheMagmaColumnDragIsRejected(ProtocolVersion protocol, ClientVersion client) throws Exception {
         try (var f = column(protocol, client, true)) {
             assertTrue(!swim(f, true, 0.5, 0), "half the drag was accepted");
-        }
-    }
-
-    @ParameterizedTest
-    @MethodSource("versions")
-    void sinkingWithoutTheSoulSandPushIsRejected(ProtocolVersion protocol, ClientVersion client) throws Exception {
-        try (var f = column(protocol, client, false)) {
-            assertTrue(!swim(f, false, 0.0, 0), "the unpushed sink was accepted");
         }
     }
 

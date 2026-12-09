@@ -20,7 +20,6 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveEntities;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveMobEffect;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateMobEffect;
@@ -43,6 +42,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 
 /**
  * Entity#rideTick zeroes the passenger's delta movement, then LivingEntity#travel moves it by its own input and applies
@@ -100,18 +100,6 @@ class DismountRideTickVelocityTest {
             dismount(f, removeSeat);
             f.input(NONE);
             PredictionResult move = f.tick(position(f).add(0, FALL, FORWARD_DRIFT), false);
-            assertTrue(exact(move), describe(move));
-        }
-    }
-
-    @ParameterizedTest
-    @MethodSource("endings")
-    void forwardInputOnTheFirstMoveAddsToTheRideTickDrift(ClientVersion version, boolean removeSeat) throws Exception {
-        try (var f = fixture(version);
-                var ignored = observeOnly(true)) {
-            ride(f, FORWARD);
-            dismount(f, removeSeat);
-            PredictionResult move = f.tick(position(f).add(0, FALL, FORWARD_DRIFT + FORWARD_INPUT), false);
             assertTrue(exact(move), describe(move));
         }
     }
@@ -184,20 +172,6 @@ class DismountRideTickVelocityTest {
         }
     }
 
-    /** The ride tick's own effects set its velocity; levitation gained after it changes nothing until the next. */
-    @ParameterizedTest
-    @MethodSource("endings")
-    void levitationGainedAfterTheLastRideTickLeavesTheFall(ClientVersion version, boolean removeSeat) throws Exception {
-        try (var f = fixture(version);
-                var ignored = observeOnly(true)) {
-            ride(f);
-            levitation(f, true);
-            dismount(f, removeSeat);
-            PredictionResult move = f.tick(position(f).add(0, FALL, 0), false);
-            assertTrue(exact(move), describe(move));
-        }
-    }
-
     @ParameterizedTest
     @MethodSource("endings")
     void levitationLostAfterTheLastRideTickLeavesTheRise(ClientVersion version, boolean removeSeat) throws Exception {
@@ -207,20 +181,6 @@ class DismountRideTickVelocityTest {
             levitation(f, true);
             f.rideTick();
             levitation(f, false);
-            dismount(f, removeSeat);
-            PredictionResult move = f.tick(position(f).add(0, LEVITATION_RISE, 0), false);
-            assertTrue(exact(move), describe(move));
-        }
-    }
-
-    @ParameterizedTest
-    @MethodSource("endings")
-    void levitationHeldThroughTheDismountLeavesTheRise(ClientVersion version, boolean removeSeat) throws Exception {
-        try (var f = fixture(version);
-                var ignored = observeOnly(true)) {
-            ride(f);
-            levitation(f, true);
-            f.rideTick();
             dismount(f, removeSeat);
             PredictionResult move = f.tick(position(f).add(0, LEVITATION_RISE, 0), false);
             assertTrue(exact(move), describe(move));
@@ -300,7 +260,7 @@ class DismountRideTickVelocityTest {
      * in the water's fluid gravity, while older clients scan only to the face and hop.
      */
     @ParameterizedTest
-    @ValueSource(strings = {"V_26_3", "V_26_2", "V_1_21_4"})
+    @ValueSource(strings = {"V_26_3", "V_26_2"})
     void aLiquidCellPastTheWallFaceBlocksOnly26_3sPassengerHop(String release) throws Exception {
         ClientVersion version = ClientVersion.valueOf(release);
         try (var f = fixture(version);

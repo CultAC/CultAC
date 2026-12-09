@@ -3,6 +3,7 @@ package ac.cult.cultac.bedrock.bridge;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.logging.BedrockPacketLogOutboundHandler;
 import ac.cult.cultac.bedrock.logging.BedrockPacketLogger;
+import ac.cult.cultac.bedrock.player.BedrockClientBlockStates;
 import ac.cult.cultac.bedrock.player.BedrockClientChunks;
 import ac.cult.cultac.bedrock.player.BedrockLoadingScreenState;
 import ac.cult.cultac.bedrock.prediction.BedrockPredictionDebug;
@@ -49,10 +50,12 @@ import ac.cult.reload.integrations.GeyserQueue;
 import com.viaversion.viaversion.api.Via;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelDuplexHandler;
+import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPipeline;
 import io.netty.channel.ChannelPromise;
 import io.netty.util.ReferenceCountUtil;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -61,6 +64,7 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
@@ -133,7 +137,10 @@ import org.geysermc.geyser.entity.type.living.animal.horse.SkeletonHorseEntity;
 import org.geysermc.geyser.entity.type.living.animal.horse.ZombieHorseEntity;
 import org.geysermc.geyser.entity.vehicle.ClientVehicle;
 import org.geysermc.geyser.session.GeyserSession;
+import org.geysermc.geyser.session.cache.BlockBreakHandler;
 import org.geysermc.geyser.util.BlockUtils;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerActionPacket;
 
 public final class GeyserBedrockBridgeRuntime {
     private static final Map<GeyserConnection, GeyserFloatingPointsAdapter> GFP_ADAPTERS = new ConcurrentHashMap<>();
@@ -148,6 +155,9 @@ public final class GeyserBedrockBridgeRuntime {
     private static GeyserBlockAckTranslator blockAckTranslator;
     private static volatile BedrockPacketLogger packetLogger;
     private static final Map<Object, CompletableFuture<Void>> DISCONNECTS = new ConcurrentHashMap<>();
+    private static final Map<GeyserConnection, CompletableFuture<Void>> ENDINGS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<GeyserConnection, ChannelFutureListener> CLOSE_HOOKS = new ConcurrentHashMap<>();
 
     private GeyserBedrockBridgeRuntime() {}
 
@@ -177,10 +187,7 @@ public final class GeyserBedrockBridgeRuntime {
     }
 
     private static String geyserVersion() {
-        var manager = CultAPI.INSTANCE.getPluginManager();
-        var plugin = manager.getPlugin("Geyser-Spigot");
-        if (plugin == null) plugin = manager.getPlugin("Geyser-Velocity");
-        return plugin == null ? "unknown" : plugin.getVersion();
+        return ac.cult.cultac.utils.floodgate.GeyserPresence.version();
     }
 
     private static void initializeBridge() {
@@ -192,6 +199,7 @@ public final class GeyserBedrockBridgeRuntime {
 
         GeyserUtil.forceForwardPlayerPing();
         refreshCollisionMappings();
+        BedrockClientBlockStates.install(GeyserClientBlockStates::of);
         if (ViaVersionUtil.isAvailable() && !Via.getManager().isInitialized()) {
             Via.getManager().addPostEnableListener(RuntimeEnvironment.guard(() -> {
                 if (started) {
@@ -221,7 +229,7 @@ public final class GeyserBedrockBridgeRuntime {
             // The listener can accept a session before the post-initialize event is fired.
             // Packet registries are already populated before Geyser binds its listener.
             installSprintTranslator();
-            installPacketTap(event.connection());
+            tapSession(event.connection());
             BedrockPacketLogger logger = packetLogger;
             if (logger != null && event.connection() instanceof GeyserSession session) {
                 logger.onInitialize(session, session.bedrockUsername(), session.protocolVersion());
@@ -232,12 +240,12 @@ public final class GeyserBedrockBridgeRuntime {
                 // GFP installs its upstream wrapper at NORMAL priority. Geyser creates and
                 // connects the downstream only after this event returns. Attach here, rather
                 // than racing that listener with a task on another event loop.
-                installPacketTap(session);
+                tapSession(session);
                 installFloatingPoints(session, false);
             }
         });
         subscriptions.subscribe(SessionJoinEvent.class, event -> {
-            installPacketTap(event.connection());
+            tapSession(event.connection());
             if (event.connection() instanceof GeyserSession session) installFloatingPoints(session, true);
             BedrockPacketLogger logger = packetLogger;
             if (logger != null)
@@ -289,6 +297,7 @@ public final class GeyserBedrockBridgeRuntime {
 
     public static synchronized void stop() {
         started = false;
+        BedrockClientBlockStates.uninstall();
         if (sprintTranslator != null) {
             sprintTranslator.close();
             sprintTranslator = null;
@@ -320,14 +329,9 @@ public final class GeyserBedrockBridgeRuntime {
             tap.connection.disconnect("CultAC movement bridge stopped. Please reconnect.");
             var cleanup = tap.detach();
             RuntimeEnvironment.release(tap.connection, cleanup);
-            cleanup.whenComplete((ignored, failure) -> {
-                var pending = DISCONNECTS.remove(tap.connection);
-                if (pending != null) {
-                    if (failure == null) pending.complete(null);
-                    else pending.completeExceptionally(failure);
-                }
-            });
+            cleanup.whenComplete((ignored, failure) -> settleDisconnect(tap.connection, failure));
         }
+        for (GeyserConnection connection : Set.copyOf(CLOSE_HOOKS.keySet())) unwatchUpstream(connection);
         // Resolve optional Geyser classes only when there is an attached session.
         for (GeyserFloatingPointsAdapter adapter : GFP_ADAPTERS.values()) {
             adapter.close();
@@ -353,12 +357,31 @@ public final class GeyserBedrockBridgeRuntime {
         if (!(nativeSession instanceof GeyserSession session))
             return CompletableFuture.failedFuture(new IllegalArgumentException("Unknown session"));
         var complete = DISCONNECTS.computeIfAbsent(session, ignored -> new CompletableFuture<>());
-        session.ensureInEventLoop(() -> session.disconnect("CultAC is shutting down."));
+        var ending = ENDINGS.get(session);
+        // A closed session fires no disconnect event, so its cleanup runs here.
+        if (ending == null && (session.isClosed() || session.getUpstream().isClosed())) ending = end(session);
+        if (ending != null) ending.whenComplete((ignored, failure) -> settleDisconnect(session, failure));
+        else session.ensureInEventLoop(() -> session.disconnect("CultAC is shutting down."));
         return complete;
     }
 
+    private static void settleDisconnect(Object connection, Throwable failure) {
+        var pending = DISCONNECTS.remove(connection);
+        if (pending == null) return;
+        if (failure == null) pending.complete(null);
+        else pending.completeExceptionally(failure);
+    }
+
     private static void onSessionDisconnect(SessionDisconnectEvent event) {
-        GeyserConnection connection = event.connection();
+        end(event.connection());
+    }
+
+    /** The session's disconnect event or its upstream close, whichever comes first, runs this once. */
+    private static CompletableFuture<Void> end(GeyserConnection connection) {
+        var ending = new CompletableFuture<Void>();
+        var previous = ENDINGS.putIfAbsent(connection, ending);
+        if (previous != null) return previous;
+        unwatchUpstream(connection);
         CompletionStage<Void> cleanup;
         try {
             BedrockPacketLogger logger = packetLogger;
@@ -371,13 +394,32 @@ public final class GeyserBedrockBridgeRuntime {
             cleanup = CompletableFuture.failedFuture(failure);
         }
         cleanup.whenComplete((ignored, failure) -> {
-            var pending = DISCONNECTS.remove(connection);
-            if (pending != null) {
-                if (failure == null) pending.complete(null);
-                else pending.completeExceptionally(failure);
-            }
+            settleDisconnect(connection, failure);
+            if (failure == null) ending.complete(null);
+            else ending.completeExceptionally(failure);
         });
         RuntimeEnvironment.release(connection, cleanup);
+        return ending;
+    }
+
+    private static void watchUpstream(GeyserSession session) {
+        if (CLOSE_HOOKS.containsKey(session)) return;
+        Runnable ended = RuntimeEnvironment.guard(() -> end(session));
+        ChannelFutureListener hook = closed -> ended.run();
+        if (CLOSE_HOOKS.putIfAbsent(session, hook) != null) return;
+        session.getUpstream().getSession().getPeer().getChannel().closeFuture().addListener(hook);
+        if (ENDINGS.containsKey(session)) unwatchUpstream(session);
+    }
+
+    private static void unwatchUpstream(GeyserConnection connection) {
+        var hook = CLOSE_HOOKS.remove(connection);
+        if (hook != null && connection instanceof GeyserSession session)
+            session.getUpstream()
+                    .getSession()
+                    .getPeer()
+                    .getChannel()
+                    .closeFuture()
+                    .removeListener(hook);
     }
 
     public static void configurePacketLog(String username, UUID uuid, boolean onJoin, Consumer<String> feedback) {
@@ -403,6 +445,12 @@ public final class GeyserBedrockBridgeRuntime {
             return;
         }
         logger.toggle(session, session.bedrockUsername(), session.protocolVersion(), uuid, feedback);
+    }
+
+    private static void tapSession(GeyserConnection connection) {
+        if (!(connection instanceof GeyserSession session) || ENDINGS.containsKey(session)) return;
+        installPacketTap(session);
+        watchUpstream(session);
     }
 
     private static void installPacketTap(GeyserConnection connection) {
@@ -546,6 +594,7 @@ public final class GeyserBedrockBridgeRuntime {
             if (lease != null) lease.close();
             throw failure;
         }
+        unwatchUpstream(session);
         return Map.copyOf(state);
     }
 
@@ -558,7 +607,7 @@ public final class GeyserBedrockBridgeRuntime {
                 || !Integer.valueOf(BedrockMovementCorrections.CLIENT_HISTORY_SIZE)
                         .equals(state.get("rewind-size")))
             throw new IllegalStateException("Incompatible continued Bedrock movement settings");
-        installPacketTap(session);
+        tapSession(session);
         var tap = PACKET_TAPS.get(session);
         if (tap == null) throw new IllegalStateException("Bedrock tap adoption failed");
         tap.actorCreationRuntimeId = (Long) state.get("runtime-id");
@@ -825,8 +874,10 @@ public final class GeyserBedrockBridgeRuntime {
             CultPlayer player = currentPlayer();
             if (player == null) return;
             // GeyserSession.sendDownstreamGamePacket drops gameplay while Java is configuring.
-            // There is no backend movement to predict until the new login's dimension reset.
-            if (player.user.getCultConnection().phase(PacketDirection.SERVERBOUND) != ConnectionPhase.PLAY) {
+            // There is no backend movement to predict until the new login's dimension reset: the client falls
+            // through the chunks Geyser blanked until the placement that follows the login reaches it.
+            if (player.user.getCultConnection().phase(PacketDirection.SERVERBOUND) != ConnectionPhase.PLAY
+                    || player.getSetbackTeleportUtil().bedrockTeleports().awaitsLevel()) {
                 delegate.handlePacket(packet);
                 return;
             }
@@ -837,6 +888,9 @@ public final class GeyserBedrockBridgeRuntime {
                 if (packet instanceof PlayerAuthInputPacket authInput) {
                     long consumedInputs = player.bedrockState.authoritativeInputTick();
                     if (!processAuthInput(player, authInput)) {
+                        // ServerPlayerGameMode measures a dig the server holds open by its own ticks, these included.
+                        if (ticksWithheldDig(player, authInput))
+                            connection.getBlockBreakHandler().handlePlayerAuthInputPacket(authInput);
                         // The engine simulated this frame's actor actions; only its movement was rejected.
                         if (player.bedrockState.authoritativeInputTick() != consumedInputs) {
                             poses.observeRejected(connection, authInput);
@@ -1284,8 +1338,37 @@ public final class GeyserBedrockBridgeRuntime {
             connection.sendUpstreamPacket(packet);
         }
 
+        // BlockBreakHandler#handleAbortBreaking: the server ends the dig Geyser started for the client at this block.
+        private void abortTranslatedDig(Vector3i block) {
+            BlockBreakHandler breaking = connection.getBlockBreakHandler();
+            if (!block.equals(breaking.getCurrentBlockPos())) return;
+            connection.sendDownstreamGamePacket(
+                    new ServerboundPlayerActionPacket(GeyserPlayerActions.ABORT_DIG, block, Direction.DOWN, 0));
+            breaking.reset();
+        }
+
+        /** Whether the client's block actions in this input end or replace its dig; a drop alone does neither. */
+        private boolean actsOnBlocks(PlayerAuthInputPacket packet) {
+            if (!packet.getInputData().contains(PlayerAuthInputData.PERFORM_BLOCK_ACTIONS)) return false;
+            for (var action : packet.getPlayerActions()) {
+                if (action.getAction() != PlayerActionType.DROP_ITEM) return true;
+            }
+            return false;
+        }
+
+        /** BlockBreakHandler#handlePlayerAuthInputPacket ticks the open dig on an input without block actions. */
+        private boolean ticksWithheldDig(CultPlayer player, PlayerAuthInputPacket packet) {
+            BlockBreakHandler breaking = connection.getBlockBreakHandler();
+            return breaking.getCurrentBlockPos() != null
+                    && !player.isObserveOnly()
+                    && player.getSetbackTeleportUtil().withholdsClientActions()
+                    && !packet.getInputData().contains(PlayerAuthInputData.PERFORM_BLOCK_ACTIONS)
+                    && GeyserBlockBreaking.tickSendsNothing(connection, breaking);
+        }
+
         private boolean processAuthInput(CultPlayer player, PlayerAuthInputPacket packet) {
             if (!hasFiniteMovement(packet)) return false;
+            boolean actsOnBlocks = actsOnBlocks(packet);
             if (!installFloatingPoints(connection, true)) return false;
             initializeActor(player);
             var beforeSprint = sprintBoundary();
@@ -1304,6 +1387,7 @@ public final class GeyserBedrockBridgeRuntime {
                                     resolved.getPosition(),
                                     packet.getPlayerActions(),
                                     local -> {
+                                        abortTranslatedDig(local);
                                         BlockUtils.sendBedrockStopBlockBreak(connection, local.toFloat());
                                         BlockUtils.restoreCorrectBlock(
                                                 connection,
@@ -1312,6 +1396,16 @@ public final class GeyserBedrockBridgeRuntime {
                                     });
                         }
                     });
+            // BlockBreakHandler#tick continues the dig Geyser holds open on each input it handles.
+            Vector3i open = connection.getBlockBreakHandler().getCurrentBlockPos();
+            if (open != null
+                    && !player.isObserveOnly()
+                    && player.getSetbackTeleportUtil().withholdsClientActions()
+                    && (actsOnBlocks
+                            || !GeyserBlockBreaking.tickSendsNothing(connection, connection.getBlockBreakHandler()))) {
+                abortTranslatedDig(open);
+                BlockUtils.sendBedrockStopBlockBreak(connection, open.toFloat());
+            }
             // Recovery must run even when the pending teleport rejects movement before Geyser's translator.
             var recoveryAdapter = GFP_ADAPTERS.get(connection);
             teleportRecovery.input(
@@ -2704,6 +2798,10 @@ public final class GeyserBedrockBridgeRuntime {
     }
 
     static boolean sameJavaConnection(Channel geyserDownstreamChannel, Object userChannel) {
+        // A Geyser extension sees the connection through a server-side view whose parent is the downstream channel.
+        if (geyserDownstreamChannel != null
+                && userChannel instanceof Channel view
+                && view.parent() == geyserDownstreamChannel) return true;
         return geyserDownstreamChannel != null
                 && userChannel instanceof Channel javaServerChannel
                 && geyserDownstreamChannel.localAddress() != null

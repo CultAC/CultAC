@@ -40,9 +40,10 @@ public final class JavaRiddenBoatPass {
                         prior.movementPatch(),
                         new JavaPredictionCarry.PistonStart(
                                 end.position(), end.onGround(), end.support(), end.pistonDeltas()),
-                        end.powderContact(),
-                        0,
-                        prior.fluidTagOrder());
+                                end.powderContact(),
+                                0,
+                                prior.fluidTagOrder())
+                        .withSweptWater(end.sweptWater());
                 if (!states.contains(state)) states.add(state);
                 if (first == null) {
                     first = end;
@@ -71,8 +72,9 @@ public final class JavaRiddenBoatPass {
                         ? boat.blockEntityState == null ? ClientPistonDeltas.NONE : boat.blockEntityState.pistonDeltas()
                         : anchor.pistonDeltas(),
                 state.powderContact(),
-                boat.blockEntityState != null && boat.blockEntityState.inWater(),
-                boat.blockEntityState != null && boat.blockEntityState.inLava());
+                        boat.blockEntityState != null && boat.blockEntityState.inWater(),
+                        boat.blockEntityState != null && boat.blockEntityState.inLava())
+                .withSweptWater(state.sweptWater());
     }
 
     static void commit(CultPlayer player, PacketEntity boat, List<JavaPredictionCarry.State> states) {

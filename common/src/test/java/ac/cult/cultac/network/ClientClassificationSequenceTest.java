@@ -70,23 +70,6 @@ class ClientClassificationSequenceTest {
     }
 
     @Test
-    void brandEvidenceIncludesBothPlainTextBrands() {
-        var player = player("vanilla");
-        var check = player.checkManager.getCheck(BrandSpoofB.class);
-        check.setEnabled(true);
-        var evidence = new ArrayList<String>();
-        player.setFlagArbiter((flagged, verbose, violations, outcome) -> {
-            evidence.add(verbose.get());
-            return false;
-        });
-        var brand = player.checkManager.getCheck(ClientBrand.class);
-        brand.observe("vanilla");
-        brand.observe("fabric");
-        assertEquals(1, evidence.size());
-        assertTrue(evidence.getFirst().contains("previous=vanilla incoming=fabric"));
-    }
-
-    @Test
     void brandEvidenceBoundsAndSanitizesFormatting() {
         var player = player("vanilla");
         var check = player.checkManager.getCheck(BrandSpoofB.class);

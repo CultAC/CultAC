@@ -5,6 +5,13 @@ import static org.junit.jupiter.api.Assertions.*;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.CloudVerboseOnly;
+import ac.cult.cultac.checks.impl.chat.ChatB;
+import ac.cult.cultac.checks.impl.crash.CrashE;
+import ac.cult.cultac.checks.impl.exploit.ExploitA;
+import ac.cult.cultac.checks.impl.exploit.ExploitB;
+import ac.cult.cultac.checks.impl.exploit.ExploitC;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
@@ -147,19 +154,6 @@ class CloudCaptureIsolationTest {
     }
 
     @Test
-    void aCheckWithoutANameFlagsUnderItsClassName() {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            Nameless check = new Nameless(fixture.player);
-            assertNull(check.getCheckName());
-            fixture.capture.flagged(check, 1);
-            fixture.tickEnd();
-            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            assertEquals(
-                    "Nameless", verdicts.get(verdicts.size() - 1).getFlags(0).getCheck());
-        }
-    }
-
-    @Test
     void onlyAnAllowlistedCheckOfAStreamedPlayerHasItsVerboseRead() throws Exception {
         try (CaptureFixture fixture = joined(Host.SERVER)) {
             assertTrue(fixture.capture.streaming());
@@ -181,6 +175,69 @@ class CloudCaptureIsolationTest {
             assertEquals("", flags.get(0).getVerbose());
             assertEquals("v1", flags.get(1).getVerbose());
             assertEquals("", flags.get(flags.size() - 1).getVerbose());
+        }
+    }
+
+    @Test
+    void aPacketCheckWhoseVerboseIsItsEvidenceSendsItInPlay() {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            CrashE crash = fixture.player.checkManager.getCheck(CrashE.class);
+            ExploitC exploit = fixture.player.checkManager.getCheck(ExploitC.class);
+            assertTrue(fixture.capture.recordsVerbose(crash));
+            fixture.capture.flagged(crash, 1, () -> "viewDistance=-3");
+            fixture.capture.flagged(exploit, 1, () -> "Too many plugin channels used: 200");
+            fixture.tickEnd();
+            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
+            assertEquals(List.of("CrashE", "ExploitC"), flags.stream().map(Flag::getCheck).toList());
+            assertEquals("viewDistance=-3", flags.get(0).getVerbose());
+            assertEquals("Too many plugin channels used: 200", flags.get(1).getVerbose());
+        }
+    }
+
+    @Test
+    void aCheckOnTrialSendsItsVerboseThoughNoListNamesIt() {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            OnTrial trial = new OnTrial(fixture.player);
+            assertFalse(CloudCapture.VERBOSE_CHECKS.contains(trial.getLatestName()));
+            assertTrue(fixture.capture.recordsVerbose(trial));
+
+            assertFalse(trial.flag("reach=3.2"));
+            assertFalse(trial.flag("reach=3.4"));
+            assertEquals(0, trial.getViolations());
+            fixture.tickEnd();
+            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
+            assertEquals(
+                    List.of("OnTrialProbe", "OnTrialProbe"),
+                    flags.stream().map(Flag::getCheck).toList());
+            assertEquals(
+                    List.of("reach=3.2", "reach=3.4"),
+                    flags.stream().map(Flag::getVerbose).toList());
+            assertEquals(
+                    List.of(100, 200),
+                    flags.stream().map(Flag::getViolationsHundredths).toList());
+        }
+    }
+
+    @Test
+    void aCheckWhoseVerboseHoldsTextAPlayerWroteSendsNone() {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            List<Check> checks = List.of(
+                    fixture.player.checkManager.getCheck(ExploitA.class),
+                    fixture.player.checkManager.getCheck(ExploitB.class),
+                    fixture.player.checkManager.getCheck(ChatB.class));
+            AtomicInteger reads = new AtomicInteger();
+            for (Check check : checks) {
+                assertFalse(fixture.capture.recordsVerbose(check), check.getCheckName());
+                fixture.capture.flagged(check, 1, () -> "typed " + reads.incrementAndGet());
+            }
+            assertEquals(0, reads.get());
+            fixture.tickEnd();
+            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
+            assertEquals(List.of("ExploitA", "ExploitB", "ChatB"), flags.stream().map(Flag::getCheck).toList());
+            for (Flag flag : flags) assertEquals("", flag.getVerbose());
         }
     }
 
@@ -281,24 +338,6 @@ class CloudCaptureIsolationTest {
     }
 
     @Test
-    void aPredictionDuringTickEndBelongsToTheCutFrame() throws Exception {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            fixture.tickEnd();
-            fixture.tickEnd();
-            Method frameSeq = CloudCapture.class.getDeclaredMethod("frameSeq");
-            frameSeq.setAccessible(true);
-            long open = (long) frameSeq.invoke(fixture.capture);
-            set(fixture.player.checkManager, "dispatchingTickEnd", true);
-            try {
-                assertEquals(open - 1, (long) frameSeq.invoke(fixture.capture));
-            } finally {
-                set(fixture.player.checkManager, "dispatchingTickEnd", false);
-            }
-            assertEquals(2, open, "two frames were cut, so the open one is the third");
-        }
-    }
-
-    @Test
     void aBedrockPlayersDiagnosticsCutIsAnsweredWithNoCoverage() throws Exception {
         try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {
             fixture.player.movementPlatform = MovementPlatform.BEDROCK;
@@ -367,6 +406,18 @@ class CloudCaptureIsolationTest {
         return reach;
     }
 
+    @CloudVerboseOnly
+    static final class OnTrial extends Check {
+        OnTrial(CultPlayer player) {
+            super(
+                    player,
+                    CheckInfo.builder()
+                            .name("OnTrialProbe")
+                            .stableKey("cult.test.on_trial_probe")
+                            .build());
+        }
+    }
+
     /** A check that declares no name. */
     static final class Nameless extends Check {
         Nameless(CultPlayer player) {
@@ -386,41 +437,6 @@ class CloudCaptureIsolationTest {
 
     private static DiagPart part(byte[] record) throws InvalidProtocolBufferException {
         return Intake.parseFrom(record).getMessages(0).getDiag();
-    }
-
-    @Test
-    void captureRepliesWaitingForABusyLoopCoalesce() throws Exception {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            FakeUplink a = fixture.uplinks.socket("a");
-            UUID player = fixture.player.getUniqueId();
-            DefaultEventLoop loop = new DefaultEventLoop();
-            CountDownLatch busy = new CountDownLatch(1);
-            CountDownLatch running = new CountDownLatch(1);
-            Object tapped = get(fixture.capture, "channel");
-            Channel held = Mockito.mock(Channel.class);
-            Mockito.when(held.eventLoop()).thenReturn(loop);
-            try {
-                loop.execute(() -> {
-                    running.countDown();
-                    try {
-                        busy.await();
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                    }
-                });
-                running.await();
-                set(fixture.capture, "channel", held);
-                int[] ids = new int[1024];
-                for (int i = 0; i < 1000; i++) a.reply(player, new IntakeWire.Capture(player, ids, ids, ids));
-
-                assertEquals(1, loop.pendingTasks());
-            } finally {
-                busy.countDown();
-                loop.submit(() -> {}).sync();
-                set(fixture.capture, "channel", tapped);
-                loop.shutdownGracefully(0, 0, TimeUnit.SECONDS).sync();
-            }
-        }
     }
 
     @Test

@@ -14,7 +14,7 @@ alerts:
         send: false
         # Чи показувати на цьому сервері сповіщення, отримані з інших серверів?
         receive: false
-    # Область сповіщень для персоналу, який не обрав її через /cult alerts scope: server або global.
+    # Область сповіщень для персоналу, який не обрав її через /cult alerts server|global: server або global.
     # global діє лише з увімкненими мережевими сповіщеннями; інакше використовується server.
     default-scope: server
 
@@ -51,6 +51,25 @@ launch-safety:
 # Це може покращити сумісність з іншими античитами, але спричинити проблеми з обмежувачами пакетів.
 # Не вмикайте, якщо не впевнені, що робите.
 disable-pong-cancelling: false
+
+# На проксі Velocity пропонує клієнтам лінійну інтерполяцію сутностей у стилі 26.2, яку використовують AntiStutter
+# та Interpolation Fix, через канал antistutter:linear_3.
+# Cult — єдиний компонент, що її пропонує: реєстрації цього каналу іншими плагінами не передаються.
+# Зміна діє з наступного входу гравця або переходу на інший сервер.
+linear-interpolation-opt-in: false
+
+# The plugin channels offered with linear-interpolation-opt-in, at most 8. A client that registers one of them back
+# uses vanilla's linear interpolation for living entities; registrations of these channels by other plugins are not
+# passed on. No usable entry means antistutter:linear_3. A change applies from a player's next join or server switch.
+# docs/linear-interpolation.md in CultAC's source describes the handshake a client implements.
+linear-interpolation-channels:
+  - antistutter:linear_3
+
+# Не запускати перевірки, яких не називає жодна група в punishments.yml: вони не фіксують порушень, не відкатують
+# гравців і не скасовують пакети. Деякі перевірки працюють далі, бо на них покладається інша логіка, і далі відкатують
+# гравців за власні порушення. Плагіни, що слухають події порушень, не бачать порушень перевірок, яких не називає жодна
+# група. Зміна застосовується після перезавантаження.
+skip-unheld-checks: false
 
 # Скільки кліків в інвентарі дозволено за один серверний тік?
 # Усі кліки після досягнення цього порогу скасовуються.
@@ -180,6 +199,16 @@ experimental-checks: false
 # варто просто кікнути гравця? Це потрібно, бо деякі обмежувачі пакетів не враховують пакети, скасовані cult.
 packet-spam-threshold: 100
 
+# Paper обробляє дев'ять пакетів використання (use_item, use_item_on) за стільки мілісекунд, а решту ігнорує; на них
+# Cult відповідає сам. Вкажіть тут значення spam-limiter.incoming-packet-threshold з paper-global.yml серверів або
+# -1, якщо там його вимкнено. Зміна застосовується після перезавантаження.
+incoming-packet-threshold: 300
+
+# Вкажіть true, коли paper-global.yml кожного сервера має spam-limiter.incoming-packet-threshold: disabled. Тоді Cult
+# застосовує incoming-packet-threshold замість серверів, тож залиште там число. Залишайте false, доки хоч один
+# сервер застосовує власне обмеження. Зміна застосовується після перезавантаження.
+enforce-incoming-packet-threshold: false
+
 # Cult може вимагати, щоб у гравця, виведеного зі стану польоту, пінг не перевищував X мілісекунд
 # Це тому, що зараз Cult не перевіряє гравців, які літають
 # Щоб вимкнути, встановіть -1
@@ -194,10 +223,13 @@ max-ping-out-of-flying: 1000
 # Встановіть -1, щоб вимкнути опитування. Встановіть додатне значення, щоб оновлювати кожні X тіків.
 update-permission-ticks: -1
 
-# Лише для Velocity: спільний секрет для зв'язку з компаньйоном CultAC на бекенд-серверах.
-# Залиште порожнім, щоб використовувати секрет modern-forwarding з Velocity; компаньйон має використовувати те саме значення.
+# Спільний секрет для зв'язку CultAC: на Velocity та в розширенні Geyser — з компаньйоном CultAC на бекенд-серверах;
+# на сервері чи моді — з розширенням CultAC для Geyser перед ним, яке тоді отримує дії сервера компаньйона для
+# гравців Bedrock, яких воно перевіряє (для цього обидва також потребують однакового network.secret).
+# На Velocity залиште порожнім, щоб використовувати секрет modern-forwarding з Velocity; деінде його треба задати.
+# Інша сторона має використовувати те саме значення.
 # Використовуйте довге випадкове значення (щонайменше 32 символи): коротке можна підібрати офлайн.
-# Встановіть enabled у false, щоб не відкривати зв'язок і нічого не надсилати бекенд-серверам на його каналі; зміна потребує перезапуску проксі.
+# Встановіть enabled у false, щоб не відкривати зв'язок і нічого не надсилати бекенд-серверам на його каналі; зміна потребує перезапуску.
 bridge:
   enabled: true
   secret: ""
@@ -436,8 +468,9 @@ cult:
 #   3: MultiActionsC, D and H are InventoryA, B and C. MultiActionsI, J, K, L and S are one
 #      check, InventoryD, whose verbose names the action. MultiActionsM, N, O, P, Q, R and T
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
+#   4: Freecam is FreecamA.
 # A file without this line is read as version 1.
-check-name-version: 3
+check-name-version: 4
 
 # Маркери схеми — змінюйте, лише якщо знаєте, що робите.
 #   config-flavor:  V2 = збірка Cult 2.x, V3 = Cult 3.x. Плагін відмовляється
@@ -448,4 +481,4 @@ check-name-version: 3
 #                   конфігурації автоматично мігрують вбудованим оновлювачем
 #                   під час наступного запуску.
 config-flavor: V2
-config-version: 20
+config-version: 23

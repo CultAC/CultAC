@@ -40,6 +40,15 @@ public class Phase extends Check implements PostPredictionListener {
         super(cultPlayer, INFO);
     }
 
+    // The moves in between went by unchecked: the next one starts from the position the server last accepted.
+    @Override
+    protected void onResume() {
+        boolean bedrock = player.isBedrockMovement();
+        oldBox = bedrock ? null : boxAt(new Vec3(player.x, player.y, player.z), 1.8f, false);
+        travelScale = Float.NaN;
+        if (!bedrock) seatTaken = player.compensatedEntities.lastRideTickSeat();
+    }
+
     SimpleCollisionBox oldBox = null;
     /** The scale of the box the last Java prediction travelled with; NaN once its move is checked. */
     float travelScale = Float.NaN;

@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
 public final class ClientContainerFields {
     private static final Pattern REFERENCE = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]*");
     private static final IdTable ITEMS =
-            ModelRegistryData.load(ProtocolVersion.V26_3).registry("minecraft:item");
+            ModelRegistryData.load(ProtocolVersion.MODEL).registry("minecraft:item");
     private static final NbtValue.Compound EMPTY = new NbtValue.Compound(Map.of());
 
     private ClientContainerFields() {}

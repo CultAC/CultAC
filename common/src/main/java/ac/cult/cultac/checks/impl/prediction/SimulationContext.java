@@ -136,6 +136,14 @@ public class SimulationContext implements Cloneable, DebugText.Recordable {
     @Setter
     boolean loaderWithoutCurrent;
 
+    /** Whether the claimed mod loader's other build flagged the movement this candidate explains. */
+    @Setter
+    boolean loaderBuildShown;
+
+    /** Whether this candidate's collisions read a border gather the client's border leaves open. */
+    @Setter
+    boolean openBorderGather;
+
     @Setter
     JavaPredictionCarry.PistonStart pistonStartState;
 
@@ -186,6 +194,10 @@ public class SimulationContext implements Cloneable, DebugText.Recordable {
 
     @Setter
     KnownInput boatInputs = KnownInput.DEFAULT;
+
+    /** The keys of the last PLAYER_INPUT the client sent before this tick's movement. */
+    @Setter
+    KnownInput keys = KnownInput.DEFAULT;
 
     MainSupportingBlockData lastTickMainSupportingBlockData;
     Pose pose;
@@ -433,8 +445,7 @@ public class SimulationContext implements Cloneable, DebugText.Recordable {
     public boolean stopsFallFlyingAfterTravel() {
         // LivingEntity#travel prioritizes fluids. In dry travelFallFlying,
         // stopFallFlying runs AFTER travelInAir, even if the move leaves the climbable.
-        return vehicle == null
-                && gliding
+        return gliding
                 && version.isNewerThanOrEquals(ClientVersion.V_1_21_5)
                 && worldData.getClimbingAtStart().determinePessimistically()
                 && !worldData.mayBeInLiquid();
@@ -575,9 +586,9 @@ public class SimulationContext implements Cloneable, DebugText.Recordable {
     public double getHorizontalInputRadius(CultPlayer player, PredVector candidate) {
         // A candidate that already holds its exact moveRelative input has no input left to allow.
         if (candidate != null && candidate.hasTravelInput()) return 0.0D;
-        if (getVehicle() != null) return getMaxSpeed(player);
         // LivingEntity#travelFallFlying moves without moveRelative, so a dry glide takes no input.
         if (usesFallFlyingMovement() && !worldData.isInLiquid()) return 0.0D;
+        if (getVehicle() != null) return getMaxSpeed(player);
         return getHorizontalInputAllowance(player, getSprintOutcome(player, candidate));
     }
 
@@ -992,6 +1003,8 @@ public class SimulationContext implements Cloneable, DebugText.Recordable {
         sb.append(", movementPatch=").append(movementPatch);
         sb.append(", fluidTagOrder=").append(fluidTagOrder);
         sb.append(", loaderWithoutCurrent=").append(loaderWithoutCurrent);
+        sb.append(", loaderBuildShown=").append(loaderBuildShown);
+        sb.append(", openBorderGather=").append(openBorderGather);
         sb.append(", pistonStartState=").append(pistonStartState);
         sb.append(", riptideLevel=").append(riptideLevel);
         sb.append(", riptideReleaseCertain=").append(riptideReleaseCertain);
@@ -1007,6 +1020,7 @@ public class SimulationContext implements Cloneable, DebugText.Recordable {
         sb.append(", lastStuckSpeed=").append(lastStuckSpeed);
         sb.append(", horseInputs=").append(horseInputs);
         sb.append(", boatInputs=").append(boatInputs);
+        sb.append(", keys=").append(keys);
         sb.append(", lastTickMainSupportingBlockData=").append(lastTickMainSupportingBlockData);
         sb.append(", pose=").append(pose);
         sb.append(", scale=").append(scale);

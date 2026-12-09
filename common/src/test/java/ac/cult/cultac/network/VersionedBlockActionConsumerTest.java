@@ -227,6 +227,7 @@ class VersionedBlockActionConsumerTest {
                 setup.held("water_bucket", 1);
                 var player = setup.fixture.player;
                 player.isSneaking = true;
+                player.forwardedShift = true;
                 player.x = 3.5;
                 player.y = 64;
                 player.z = 1.5;
@@ -289,7 +290,7 @@ class VersionedBlockActionConsumerTest {
 
     private static final class Setup implements AutoCloseable {
         final RecordConsumerServices services = new RecordConsumerServices();
-        final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.MODEL);
         final int protocol;
 
         Setup(int protocol) throws Exception {
@@ -344,7 +345,7 @@ class VersionedBlockActionConsumerTest {
         }
 
         Vec3 collide(SimpleCollisionBox box, double dx, double dy, double dz) {
-            return Collisions.collide(fixture.player, box, dx, dy, dz, AXES, false);
+            return Collisions.collide(fixture.player, box, dx, dy, dz, AXES, false, false);
         }
 
         public void close() throws Exception {

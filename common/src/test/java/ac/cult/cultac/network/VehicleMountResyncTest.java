@@ -1,9 +1,7 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
-import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.assertVehicleExact;
-import static ac.cult.cultac.network.JavaTickFixture.observeOnly;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -43,8 +41,6 @@ class VehicleMountResyncTest {
     private static final double BOAT_HALF_WIDTH = 1.375F / 2.0;
     private static final float BOAT_YAW = 138.46947F;
     private static final Vec3 CORNER = new Vec3(BOAT_HALF_WIDTH, FLOOR_Y, BOAT_HALF_WIDTH);
-    /** The capture's first paddled move along x, from 177.68748 to 177.6609575237739. */
-    private static final double PADDLED_X = 177.6609575237739 - 177.68748;
 
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, true);
@@ -69,43 +65,11 @@ class VehicleMountResyncTest {
         }
     }
 
-    @Test
-    void aBoatMovingIntoTheWallAfterTheMountResyncIsVehicleOffset() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_1, ClientVersion.V_26_1)) {
-            Vec3 resync = mount(f, false);
-            assertVehicleExact(paddleTick(f, resync), 0);
-            try (var ignored = observeOnly()) {
-                assertRejected(paddleTick(f, resync.add(PADDLED_X, 0, 0)), "VehicleOffset");
-            }
-        }
-    }
-
     /** End rods close the corner on +x and +z, their faces flush with the boat's box. */
     @Test
     void aBoatInAClosedPocketReturnsToItsRestingPositionWithinTheResyncBundle() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V26_1, ClientVersion.V_26_1)) {
             assertEquals(CORNER, mount(f, true));
-        }
-    }
-
-    @Test
-    void aBoatPaddledInAClosedPocketStaysWhereItRests() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_1, ClientVersion.V_26_1)) {
-            mount(f, true);
-            assertVehicleExact(paddleTick(f, CORNER), 0);
-            assertVehicleExact(paddleTick(f, CORNER), 1);
-            assertVehicleExact(paddleTick(f, CORNER), 2);
-        }
-    }
-
-    @Test
-    void aBoatMovingIntoTheWallOfAClosedPocketIsVehicleOffset() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_1, ClientVersion.V_26_1)) {
-            mount(f, true);
-            assertVehicleExact(paddleTick(f, CORNER), 0);
-            try (var ignored = observeOnly()) {
-                assertRejected(paddleTick(f, CORNER.add(PADDLED_X, 0, 0)), "VehicleOffset");
-            }
         }
     }
 

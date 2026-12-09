@@ -97,7 +97,7 @@ public final class LookPlaceRecheck {
         });
         // Observe-only forwarded the action, so the server answers it.
         if (place.withheld != null && !player.isObserveOnly())
-            player.blockActionReconciler.rejectPlace(place.withheld, again);
+            player.blockActionReconciler.rejectPlace(place.withheld, again, place.predictionSequence);
     }
 
     /** LocalPlayer#sendPosition or Minecraft#tick ended the client tick's actions. */

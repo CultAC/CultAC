@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
-import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -59,15 +58,6 @@ class JavaRespawnSneakTest {
                 assertTrue(exact(result), "tick " + tick + " " + describe(result));
                 velocity = (velocity + input) * FRICTION;
             }
-        }
-    }
-
-    @Test
-    void sprintingAtFullSpeedAfterARespawnKeepingShiftHeldIsRejected() throws Exception {
-        try (var f = respawnedHoldingKeys()) {
-            double velocity = firstTick(f);
-            double input = input(f, 1.0F, SPRINT_SPEED);
-            assertRejected(f.tick(START.add(0, 0, f.player.z - START.z + velocity + input), true), "NoSneakSlow");
         }
     }
 

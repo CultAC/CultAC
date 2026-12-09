@@ -44,13 +44,10 @@ public class Collisions {
     private static final Vec3 SWEET_BERRY_BUSH_STUCK_SPEED = new Vec3(0.800000011920929, 0.75, 0.800000011920929);
     private static final Vec3 POWDER_SNOW_STUCK_SPEED = new Vec3(0.8999999761581421, 1.5, 0.8999999761581421);
 
-    public static Vec3 collide(CultPlayer player, double desiredX, double desiredY, double desiredZ) {
-        return collide(player, player.boundingBox, desiredX, desiredY, desiredZ);
-    }
-
+    /** {@link #collide(CultPlayer, SimpleCollisionBox, double, double, double, boolean)} from the player's box. */
     public static Vec3 collide(
-            CultPlayer player, SimpleCollisionBox box, double desiredX, double desiredY, double desiredZ) {
-        return collide(player, box, desiredX, desiredY, desiredZ, getAxisStepOrder(desiredX, desiredZ), true);
+            CultPlayer player, double desiredX, double desiredY, double desiredZ, boolean onGroundForStep) {
+        return collide(player, player.boundingBox, desiredX, desiredY, desiredZ, onGroundForStep);
     }
 
     /** {@code onGroundForStep} is Entity#onGround at the move's start, which lets Entity#collide step upwards. */
@@ -102,25 +99,6 @@ public class Collisions {
             double desiredX,
             double desiredY,
             double desiredZ,
-            List<SimpleCollisionBox> additionalCollisionBoxes) {
-        return collide(
-                player,
-                box,
-                desiredX,
-                desiredY,
-                desiredZ,
-                getAxisStepOrder(desiredX, desiredZ),
-                true,
-                box.minY,
-                additionalCollisionBoxes);
-    }
-
-    public static Vec3 collideWithAdditionalCollisionBoxes(
-            CultPlayer player,
-            SimpleCollisionBox box,
-            double desiredX,
-            double desiredY,
-            double desiredZ,
             List<Axis> order,
             boolean allowStepping,
             List<SimpleCollisionBox> additionalCollisionBoxes,
@@ -145,43 +123,10 @@ public class Collisions {
             double desiredY,
             double desiredZ,
             List<Axis> order,
-            boolean allowStepping) {
-        return collide(player, box, desiredX, desiredY, desiredZ, order, allowStepping, box.minY);
-    }
-
-    private static Vec3 collide(
-            CultPlayer player,
-            SimpleCollisionBox box,
-            double desiredX,
-            double desiredY,
-            double desiredZ,
-            List<Axis> order,
             boolean allowStepping,
-            double entityBottom) {
-        return collide(player, box, desiredX, desiredY, desiredZ, order, allowStepping, entityBottom, null);
-    }
-
-    private static Vec3 collide(
-            CultPlayer player,
-            SimpleCollisionBox box,
-            double desiredX,
-            double desiredY,
-            double desiredZ,
-            List<Axis> order,
-            boolean allowStepping,
-            double entityBottom,
-            List<SimpleCollisionBox> additionalCollisionBoxes) {
+            boolean onGroundForStep) {
         return collide(
-                player,
-                box,
-                desiredX,
-                desiredY,
-                desiredZ,
-                order,
-                allowStepping,
-                entityBottom,
-                additionalCollisionBoxes,
-                player.lastOnGround);
+                player, box, desiredX, desiredY, desiredZ, order, allowStepping, box.minY, null, onGroundForStep);
     }
 
     private static Vec3 collide(
@@ -488,6 +433,24 @@ public class Collisions {
         return addWorldBorder(player, wantedBB, listOfBlocks, onlyCheckCollide, player.lastX, player.lastZ);
     }
 
+    /**
+     * Whether {@link #addWorldBorder} adds the border's planes for Bedrock movement and a border the client may still
+     * lerp on its clock, to a query from {@code entityX}, {@code entityZ} against a border of {@code diameter}: the
+     * entity is strictly inside the planes and within 16 blocks of one.
+     */
+    public static boolean gathersBorderWithinSixteen(
+            PacketWorldBorder border, double diameter, double entityX, double entityZ) {
+        double size = diameter / 2;
+        double absoluteMaxSize = border.getAbsoluteMaxSize();
+        double minX = Math.floor(CultMath.clamp(border.getCenterX() - size, -absoluteMaxSize, absoluteMaxSize));
+        double minZ = Math.floor(CultMath.clamp(border.getCenterZ() - size, -absoluteMaxSize, absoluteMaxSize));
+        double maxX = Math.ceil(CultMath.clamp(border.getCenterX() + size, -absoluteMaxSize, absoluteMaxSize));
+        double maxZ = Math.ceil(CultMath.clamp(border.getCenterZ() + size, -absoluteMaxSize, absoluteMaxSize));
+        double distanceToBorder =
+                Math.min(Math.min(entityX - minX, maxX - entityX), Math.min(entityZ - minZ, maxZ - entityZ));
+        return entityX > minX && entityX < maxX && entityZ > minZ && entityZ < maxZ && distanceToBorder < 16;
+    }
+
     /** The same border shape queried by an autonomously moving entity at its own feet. */
     public static boolean addWorldBorder(
             CultPlayer player,
@@ -504,7 +467,8 @@ public class Collisions {
         double centerZ = border.getCenterZ();
 
         // For some reason, the game limits the border to 29999984 blocks wide
-        double size = border.getCurrentDiameter() / 2;
+        double diameter = border.getCurrentDiameter();
+        double size = diameter / 2;
         double absoluteMaxSize = border.getAbsoluteMaxSize();
 
         double minX = Math.floor(CultMath.clamp(centerX - size, -absoluteMaxSize, absoluteMaxSize));
@@ -512,19 +476,20 @@ public class Collisions {
         double maxX = Math.ceil(CultMath.clamp(centerX + size, -absoluteMaxSize, absoluteMaxSize));
         double maxZ = Math.ceil(CultMath.clamp(centerZ + size, -absoluteMaxSize, absoluteMaxSize));
 
-        // If the player is fully within the worldborder
-        double toMinX = entityX - minX;
-        double toMaxX = maxX - entityX;
-        double minimumInXDirection = Math.min(toMinX, toMaxX);
-
-        double toMinZ = entityZ - minZ;
-        double toMaxZ = maxZ - entityZ;
-        double minimumInZDirection = Math.min(toMinZ, toMaxZ);
-
-        double distanceToBorder = Math.min(minimumInXDirection, minimumInZDirection);
-
-        // If the player's is within 16 blocks of the worldborder, add the worldborder to the collisions (optimization)
-        if (distanceToBorder < 16 && entityX > minX && entityX < maxX && entityZ > minZ && entityZ < maxZ) {
+        boolean inside = entityX > minX && entityX < maxX && entityZ > minZ && entityZ < maxZ;
+        // Entity#collectCollidersIgnoringWorldBorder gathers the border by the queried box; Bedrock, and a border the
+        // client may still lerp on its clock, reach 16 blocks. WorldBorder#isInsideCloseToBorder admits an entity up
+        // to bbMax outside the edge, which collides with the shape outside the border box; a collision check still
+        // reads the planes only from inside.
+        if (player.isBedrockMovement() || border.holdsClockLerp()
+                ? gathersBorderWithinSixteen(border, diameter, entityX, entityZ)
+                : (inside
+                                || !onlyCheckCollide
+                                        && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11))
+                        && border.gathers(
+                                entityX,
+                                entityZ,
+                                Math.max(wantedBB.maxX - wantedBB.minX, wantedBB.maxZ - wantedBB.minZ))) {
             if (listOfBlocks == null) {
                 return onlyCheckCollide
                         && (isIntersected(
@@ -561,18 +526,15 @@ public class Collisions {
                                         wantedBB));
             }
 
+            // From beyond a line, the cell past it is filled only outside the border's range on the other axis.
             // South border
-            listOfBlocks.add(new SimpleCollisionBox(
-                    minX - 10, Double.NEGATIVE_INFINITY, maxZ, maxX + 10, Double.POSITIVE_INFINITY, maxZ, false));
+            addBorderLine(listOfBlocks, false, maxZ, minX, maxX, entityZ > maxZ);
             // North border
-            listOfBlocks.add(new SimpleCollisionBox(
-                    minX - 10, Double.NEGATIVE_INFINITY, minZ, maxX + 10, Double.POSITIVE_INFINITY, minZ, false));
+            addBorderLine(listOfBlocks, false, minZ, minX, maxX, entityZ < minZ);
             // East border
-            listOfBlocks.add(new SimpleCollisionBox(
-                    maxX, Double.NEGATIVE_INFINITY, minZ - 10, maxX, Double.POSITIVE_INFINITY, maxZ + 10, false));
+            addBorderLine(listOfBlocks, true, maxX, minZ, maxZ, entityX > maxX);
             // West border
-            listOfBlocks.add(new SimpleCollisionBox(
-                    minX, Double.NEGATIVE_INFINITY, minZ - 10, minX, Double.POSITIVE_INFINITY, maxZ + 10, false));
+            addBorderLine(listOfBlocks, true, minX, minZ, maxZ, entityX < minX);
 
             if (onlyCheckCollide) {
                 for (SimpleCollisionBox box : listOfBlocks) {
@@ -581,6 +543,31 @@ public class Collisions {
             }
         }
         return false;
+    }
+
+    /**
+     * A plane of the border at {@code at} on the X axis ({@code xLine}) or the Z axis, spanning {@code from} to
+     * {@code to} on the other axis and 10 past each end; {@code beyond} leaves out the span from {@code from} to
+     * {@code to}.
+     */
+    private static void addBorderLine(
+            List<SimpleCollisionBox> listOfBlocks, boolean xLine, double at, double from, double to, boolean beyond) {
+        if (beyond) {
+            addBorderLineSpan(listOfBlocks, xLine, at, from - 10, from);
+            addBorderLineSpan(listOfBlocks, xLine, at, to, to + 10);
+        } else {
+            addBorderLineSpan(listOfBlocks, xLine, at, from - 10, to + 10);
+        }
+    }
+
+    private static void addBorderLineSpan(
+            List<SimpleCollisionBox> listOfBlocks, boolean xLine, double at, double from, double to) {
+        listOfBlocks.add(
+                xLine
+                        ? new SimpleCollisionBox(
+                                at, Double.NEGATIVE_INFINITY, from, at, Double.POSITIVE_INFINITY, to, false)
+                        : new SimpleCollisionBox(
+                                from, Double.NEGATIVE_INFINITY, at, to, Double.POSITIVE_INFINITY, at, false));
     }
 
     /** {@link SimpleCollisionBox#isIntersected} for a box with these bounds against {@code other}. */
@@ -638,6 +625,29 @@ public class Collisions {
             double entityBottom,
             JavaCollisionState actor,
             CollisionBoxPool pool) {
+        return getCollisionBoxes(
+                player,
+                wantedBB,
+                listOfBlocks,
+                onlyCheckCollide,
+                entityBottom,
+                actor,
+                pool,
+                player.lastX,
+                player.lastZ);
+    }
+
+    /** The same colliders queried by an autonomously moving entity at {@code entityX}, {@code entityZ}. */
+    public static boolean getCollisionBoxes(
+            CultPlayer player,
+            SimpleCollisionBox wantedBB,
+            List<SimpleCollisionBox> listOfBlocks,
+            boolean onlyCheckCollide,
+            double entityBottom,
+            JavaCollisionState actor,
+            CollisionBoxPool pool,
+            double entityX,
+            double entityZ) {
         boolean modernJava = !player.isBedrockMovement();
         if (modernJava)
             Box.validateBounds(
@@ -646,7 +656,7 @@ public class Collisions {
         boolean direct = false;
         var registry = DataTables.defaults().registry();
 
-        boolean collided = addWorldBorder(player, wantedBB, listOfBlocks, onlyCheckCollide);
+        boolean collided = addWorldBorder(player, wantedBB, listOfBlocks, onlyCheckCollide, entityX, entityZ);
         if (onlyCheckCollide && collided) return true;
 
         int minBlockX = (int) Math.floor(wantedBB.minX - COLLISION_EPSILON) - 1;

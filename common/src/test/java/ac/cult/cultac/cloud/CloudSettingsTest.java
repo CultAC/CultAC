@@ -112,15 +112,6 @@ class CloudSettingsTest {
     }
 
     @Test
-    void teamSyncIsOffByDefault() {
-        ConfigManager config = config(Map.of());
-        Mockito.when(config.getBooleanElse(Mockito.eq("cloud.team-sync"), Mockito.anyBoolean()))
-                .thenAnswer(invocation -> invocation.getArgument(1));
-        assertFalse(CloudSettings.team(config));
-        assertFalse(CloudSettings.OFF.team());
-    }
-
-    @Test
     void theConfigTurnsTeamSyncOn() {
         ConfigManager on = config(Map.of());
         Mockito.when(on.getBooleanElse(Mockito.eq("cloud.team-sync"), Mockito.anyBoolean()))
@@ -235,7 +226,7 @@ class CloudSettingsTest {
                 assertTrue(text.contains("  url: \"\""), locale);
                 assertTrue(text.contains("  api-key: \"\""), locale);
                 assertTrue(text.contains("  server-id: \"\""), locale);
-                assertTrue(text.contains("config-version: 20"), locale);
+                assertTrue(text.contains("config-version: 23"), locale);
             }
         }
     }

@@ -140,6 +140,23 @@ public final class ClientBlockActions {
     }
 
     /**
+     * A use the server does not receive: the client keeps the cooldown and use it started, and is sent the server's
+     * blocks and stacks in place of its own. {@code null} for a trident, as in {@link #use}.
+     */
+    public static @Nullable Prediction useWithheld(CultPlayer player, Hand hand) {
+        if (player.getInventory().getHandItem(hand).is("minecraft:trident")) return null;
+        boolean wasUsingItem = player.isClientUsingItem();
+        var prediction = predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot);
+        var result = prediction.result();
+        if (result.decline() != null) return prediction;
+        applyPlayerState(player, prediction);
+        if (!wasUsingItem && result.interaction().swing() == SimInteraction.Swing.PREDICTED) {
+            player.checkManager.getCheck(MultiActionsE.class).onPredictedUseSwing(hand);
+        }
+        return prediction;
+    }
+
+    /**
      * Mirror the client completion callback on its proven packet boundary, before metadata clears use.
      * Effects every client reality shares are applied; the rest stay possible until the server's state.
      */
@@ -253,6 +270,19 @@ public final class ClientBlockActions {
                 source, client, player.compensatedWorld.clientFeatures(), DataTables.defaults());
     }
 
+    /**
+     * The client whose block and item rules the simulator applies. A Bedrock session keeps the rules of the 26.3
+     * model: its client is no Java client, and a Java release does not change what it does. A Java client older
+     * than the rules reach takes the oldest of them.
+     */
+    public static BlockSimClientVersion rules(CultPlayer player) {
+        if (player.isBedrockMovement()) return BlockSimClientVersion.V26_3;
+        int protocol = player.getClientVersion().getProtocolVersion();
+        return protocol < BlockSimClientVersion.V1_21_2.protocol()
+                ? BlockSimClientVersion.V1_21_2
+                : BlockSimClientVersion.of(protocol);
+    }
+
     /** Read-only action preparation, also usable by the off-git shadow comparison. */
     public static Prediction predict(CultPlayer player, SimAction action, float yaw, float pitch) {
         return predict(player, action, yaw, pitch, null);
@@ -275,7 +305,7 @@ public final class ClientBlockActions {
                 new Vec3(player.x, player.y, player.z),
                 yaw,
                 pitch,
-                player.isSneaking,
+                player.isServerShiftKeyDown(),
                 player.canInstabuild,
                 mode != SimPlayer.GameMode.ADVENTURE && mode != SimPlayer.GameMode.SPECTATOR,
                 player.canUseGameMasterBlocks(),
@@ -304,7 +334,7 @@ public final class ClientBlockActions {
                         player.compensatedEntities.getSelf().getBlockInteractionRange()),
                 new EntityCollisionContext(
                         player.boundingBox.minY,
-                        player.isSneaking,
+                        player.isServerShiftKeyDown(),
                         collision == null ? 0.0 : collision.fallDistance(),
                         player.getInventory().getBoots().getItem() == ItemTypes.LEATHER_BOOTS,
                         false),
@@ -319,7 +349,7 @@ public final class ClientBlockActions {
                 ClientMiningState.of(player),
                 BreakSession.State.initial(items.empty()),
                 binding.tags(),
-                BlockSimClientVersion.of(binding.client().protocol()));
+                rules(player));
         return simulate(binding, action, input);
     }
 
@@ -356,6 +386,11 @@ public final class ClientBlockActions {
         prediction
                 .inventory()
                 .forEach((slot, stack) -> storage.setItem(BlockSimulatorInventory.storageSlot(slot), stack));
+        applyPlayerState(player, prediction);
+    }
+
+    private static void applyPlayerState(CultPlayer player, Prediction prediction) {
+        var result = prediction.result();
         player.checkManager
                 .getCompensatedCooldown()
                 .applyBlockSimulatorChanges(prediction.input().cooldowns(), result.cooldowns());

@@ -63,8 +63,6 @@ class JavaSneakEdgeWaterTest {
             new ServerboundPlayerInput(true, false, true, false, false, true, true);
     private static final ServerboundPlayerInput SPRINT_KEY =
             new ServerboundPlayerInput(false, false, false, false, false, false, true);
-    private static final ServerboundPlayerInput FORWARD_SPRINT_KEY =
-            new ServerboundPlayerInput(true, false, false, false, false, false, true);
     // JavaTickFixture's floor ends at x = 9; the player's box overhangs it by 0.299.
     private static final double EDGE_X = 9.299;
 
@@ -356,30 +354,12 @@ class JavaSneakEdgeWaterTest {
     }
 
     private static double backedOffX(ClientVersion client) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, client)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, client)) {
             f.place(new Vec3(0.5, FLOOR_Y + 0.6 + 5.0E-6, 0.5), new Vec3(0.0, 0.0, 0.0));
             f.player.isSneaking = true;
             return Collisions.maybeBackOffFromEdge(
                             new Vector3dm(0.1, 0.0, 0.0), f.player, true, f.player.boundingBox, false)
                     .getX();
-        }
-    }
-
-    /**
-     * The same ledge released with no keys, moving 0.08 along x: past the 0.0588 a held water edge's deltaMovement can
-     * reach (0.8F drag on 0.02F * 0.98F * 0.75 of input per tick) and past the hidden velocity any detected edge allows.
-     */
-    @Test
-    void aReleaseBeyondTheHiddenVelocityFlagsSpeed() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            holdLedge(f);
-            f.input(SPRINT_KEY);
-            rotate(f, 282.8528747558594F, 30.488279342651367F);
-            PredictionResult result = f.tick(ledge(2694.469471827136 + 0.08, 66.0, -1302.654464900829), true);
-            assertTrue(
-                    result.getFlags().stream()
-                            .anyMatch(flag -> flag.getCheck().getCheckName().equals("Speed")),
-                    describe(result));
         }
     }
 

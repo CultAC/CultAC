@@ -15,7 +15,7 @@ import org.junit.Test;
 public final class CheckManagerListenerReceiveCatalogTest {
     @Test
     public void decodedPlayCatalogIncludesEveryModelServerboundWireId() {
-        var version = ProtocolVersion.V26_3;
+        var version = ProtocolVersion.MODEL;
         var runtime = TestProtocolRuntime.create(ProtocolData.load(version));
         var scanner = new PacketHandlerScanner(runtime);
         var families = CheckManagerListener.receiveDispatchPacketTypes(scanner);

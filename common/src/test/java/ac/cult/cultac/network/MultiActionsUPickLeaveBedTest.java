@@ -27,6 +27,7 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundContainerClose;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundGameEvent;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundLogin;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenBook;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerCombatKill;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
@@ -34,8 +35,11 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundShowDialog;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.value.GameEventType;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
+import ac.cult.cultac.utils.inventory.ItemUtil;
+import com.google.gson.JsonParser;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
@@ -170,7 +174,7 @@ class MultiActionsUPickLeaveBedTest {
     /** Minecraft#startUseItem sent the book's use, and the inventory key and a click followed before open_book. */
     @ParameterizedTest(name = "{0}")
     @MethodSource(RELEASES)
-    void anInventoryClickBetweenTheBooksPingsDoesNotProveTheInventoryStayed(String release, ClientVersion version)
+    void anInventoryClickBeforeTheBooksPingDoesNotProveTheInventoryStayed(String release, ClientVersion version)
             throws Exception {
         try (var f = fixture(version)) {
             int book = openBook(f);
@@ -691,9 +695,13 @@ class MultiActionsUPickLeaveBedTest {
         return f.player.lastTransactionSent.get();
     }
 
-    /** The transaction of the ping after open_book; the ping before it is the one before. */
+    /** The transaction of the ping after an open_book for the written book this puts in the main hand. */
     private int openBook(JavaTickFixture f) {
-        var packet = ClientboundPackets.OPEN_BOOK.opaqueValue();
+        var book = ItemUtil.modelItems().stack("minecraft:written_book", 1);
+        var content = JsonParser.parseString("{\"title\":\"a\",\"author\":\"a\",\"pages\":[\"a\"]}");
+        book.components(book.components().with("minecraft:written_book_content", content));
+        f.player.getInventory().inventory.setHeldItem(book);
+        var packet = new ClientboundOpenBook(Hand.MAIN_HAND);
         var event = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.OPEN_BOOK, packet, false);
         window.onOpenBook(event, f.player, packet);

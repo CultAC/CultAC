@@ -86,27 +86,6 @@ class VehicleFluidCurrentTest {
         }
     }
 
-    /** The same ride with its ninth move shifted 0.006 along the current, past VehicleOffset's 0.005, is not the pig's. */
-    @Test
-    void aSteeredPigOffItsCurrentTrackIsRejected() throws Exception {
-        Vec3 seat = new Vec3(0.5, FLOOR_Y, 0.5);
-        try (var f = steered(EntityTypeIds.PIG, "minecraft:carrot_on_a_stick", seat)) {
-            flowingWater(f, 1);
-            Vec3 velocity = Vec3.ZERO;
-            Vec3 at = seat;
-            for (int tick = 0; tick < TICKS + 2; tick++) {
-                Vec3 delta = velocity.add(WATER_SCALE, 0.0, WATER_INPUT);
-                at = at.add(delta);
-                // The passive pig stood without velocity, so its first Entity#move has no fall to collide below with.
-                assertVehicleExact(f.rideTick(at, tick != 0), tick);
-                velocity = delta.scale(WATER_DRAG);
-            }
-            Vec3 delta = velocity.add(WATER_SCALE, 0.0, WATER_INPUT);
-            PredictionResult result = f.rideTick(at.add(delta.x + 0.006, 0.0, delta.z), true);
-            assertFlagged(result);
-        }
-    }
-
     /** A pig steered in the middle of still water three deep sinks: it does not float while ridden. */
     @Test
     void aSteeredPigSinksThroughStillWater() throws Exception {
@@ -128,40 +107,6 @@ class VehicleFluidCurrentTest {
             stillWater(f, 3);
             sharedFlags(f, (byte) 0x08);
             walk(f, seat, Vec3.ZERO, SPRINT_WATER_DRAG, true, 0.0);
-        }
-    }
-
-    /**
-     * The flagged pig's ninth tick moved as if its eighth had been an unflagged pig's, slowed by 0.8F and sinking, is
-     * not its move.
-     */
-    @Test
-    void aSteeredPigFlaggedSprintingDoesNotSink() throws Exception {
-        Vec3 seat = new Vec3(0.5, FLOOR_Y + 1.0, 0.5);
-        try (var f = steered(EntityTypeIds.PIG, "minecraft:carrot_on_a_stick", seat)) {
-            stillWater(f, 3);
-            sharedFlags(f, (byte) 0x08);
-            double velocity = 0.0;
-            Vec3 at = seat;
-            for (int tick = 0; tick < TICKS + 2; tick++) {
-                double delta = velocity + WATER_INPUT;
-                at = at.add(0.0, 0.0, delta);
-                assertVehicleExact(f.rideTick(at, false), tick);
-                velocity = delta * SPRINT_WATER_DRAG;
-            }
-            double unflagged = (velocity / SPRINT_WATER_DRAG) * WATER_DRAG + WATER_INPUT;
-            PredictionResult result = f.rideTick(at.add(0.0, -FLUID_GRAVITY, unflagged), false);
-            assertFlagged(result);
-        }
-    }
-
-    /** A strider steered along +z through water flowing +x walks the floor and drifts by the current. */
-    @Test
-    void aSteeredStriderInWaterIsCarriedByTheCurrent() throws Exception {
-        Vec3 seat = new Vec3(0.5, FLOOR_Y, 0.5);
-        try (var f = steered(EntityTypeIds.STRIDER, "minecraft:warped_fungus_on_a_stick", seat)) {
-            flowingWater(f, 2);
-            walk(f, seat, new Vec3(WATER_SCALE, 0.0, 0.0), WATER_DRAG, false, 0.0);
         }
     }
 

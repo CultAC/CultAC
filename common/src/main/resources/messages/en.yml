@@ -48,7 +48,7 @@ alerts-format-proxy: "%prefix% &f[&cproxy&f] &f<click:run_command:'/%command% sp
 alerts-format-suspected: "%prefix% &f<click:run_command:'/%command% spectate %player%'><hover:show_text:\"&7Click to spectate %player%\n&b%check_name%%experimental%\n&8%description%\">%player%</hover></click> &cis suspected of cheating!"
 experimental-symbol: "*"
 
-profile-client-classification: "&7%client_classification%"
+profile-client-classification: "&bClient Type: &f%client_classification%"
 profile:
     - "&7======================"
     - "&bProfile for &f%player%"
@@ -71,6 +71,8 @@ profile-stored:
     - "&bLast seen: &f%timeago% ago"
     - "&7======================"
 profile-unknown-player: "%prefix% &c%player% is not online on this instance and has no stored session."
+# /cult profile typed with the name a server lists the player under: %player% is the account, %shown% the typed name.
+profile-shown-as: "%prefix% &f%player% &7is shown as &f%shown%"
 # /cult debug channels <player> — %player%, %count%, %channel%
 debug-channels-header: "%prefix% &b%player% has &f%count% &bplugin channels open"
 debug-channels-entry: "&8- &f%channel%"
@@ -87,7 +89,7 @@ debug-client-brand: "%prefix% &bClient brand: &f%brand%"
 help:
     - "&7======================"
     - "/%command% alerts &f- &7Toggle alerts"
-    - "/%command% alerts scope [server|global] &f- &7Show or set whose alerts you see"
+    - "/%command% alerts server|global &f- &7Set whose alerts you see"
     - "/%command% brands &f- &7Toggle brands"
     - "/%command% findplayer [brand=...] &f- &7List client brands online, or who uses one"
     - "/%command% profile <player> &f- &7View player info"
@@ -130,6 +132,13 @@ info-check:
     - "%buttons%"
     - "&7======================"
 info-experimental: " &7(experimental)"
+# Below the line naming the check: its names in other check name versions (check-name-version in config.yml).
+# %names% lists them as info-name-versions, older names on the first line and newer ones on the second.
+info-former-names: "&7Formerly %names%"
+info-later-names: "&7Renamed %names%"
+info-name-versions: "&f%names% &8(check names %versions%)"
+# A name that names other checks in other check name versions; %checks% are their names here.
+info-name-elsewhere: "&f%name% &8(check names %versions%)&7 is %checks% here"
 # %punishments% lists the alert and each command from punishments.yml, lowest flag count first, each once.
 # A command containing "ban" or "kick" shows as info-punishment-ban or -kick; any other shows as /command.
 info-punishment: "%action% at %count% flags"
@@ -226,7 +235,7 @@ cult-history-check-count: "&f%check_name%&7 x&c%count%"
 
 # A staff member asks for network-wide alerts while network.type in config.yml is unset.
 network-disabled-alerts: "%prefix% &cNetwork-wide alerts are not enabled on this server. Ask a server administrator to set network.type in the CultAC configuration."
-# /cult alerts scope [server|global]: %scope% is server or global, %source% one of the alerts-scope-* texts below.
+# /cult alerts [server|global]: %scope% is server or global, %source% one of the alerts-scope-* texts below.
 alerts-scope: "%prefix% &fAlert scope: &b%scope% &7(%source%)"
 alerts-scope-set: "%prefix% &fAlert scope set to &b%scope%"
 alerts-scope-chosen: "chosen"
@@ -235,6 +244,10 @@ alerts-scope-local: "network-wide alerts are not enabled on this server"
 # A command routed to another instance or engine generation. %instance% is the instance id, %player% the player,
 # %location% the instance with its backend server, %reason% why it failed, %lines% and %kb% the output caps.
 network-command-same-server: "&c%player% is on %location%; this command only works on the same server."
+# A typed name is both a stored account and the name a server lists another online player under.
+player-name-ambiguous: "%prefix% &c%shown% is an account (%uuid%) and also what %player% is listed as. Type %player% or the UUID instead."
+# A typed name a server lists a player under, for a command that takes only their account name.
+player-listed-as-type-account: "%prefix% &f%shown% &7is &f%player%&7. Type &f%player% &7to run this on them."
 network-spectate-unreachable: "&c%player% is on %location%; spectating across servers needs CultAC on the proxy."
 network-command-stopped: "&cThe command could not be forwarded to %instance%: network routing stopped."
 network-command-not-forwarded: "&cThe command could not be forwarded to %instance%."

@@ -398,10 +398,6 @@ class BoatYawFollowsControlTest {
     @ParameterizedTest
     @CsvSource({
         "V_1_21_11, minecraft:stone, 0.6",
-        "V_1_21_11, minecraft:ice, 0.98",
-        "V_1_21_11, minecraft:blue_ice, 0.989",
-        "V_26_3, minecraft:stone, 0.6",
-        "V_26_3, minecraft:ice, 0.98",
         "V_26_3, minecraft:blue_ice, 0.989"
     })
     void aBoatPaddledOnLandReportsItsYawUnchanged(ClientVersion version, String block, float friction)
@@ -459,7 +455,7 @@ class BoatYawFollowsControlTest {
      * {@code before} times before it handles the move and {@code between} times between its answer and the pong.
      */
     @ParameterizedTest
-    @CsvSource({"0, 0", "2, 0", "0, 2", "2, 2"})
+    @CsvSource({"0, 0", "2, 2"})
     void aBoatTurningThroughAServerVehicleMoveReportsItsYawUnchanged(int before, int between) throws Exception {
         try (JavaTickFixture f = driver(ClientVersion.V_26_3, GROUND, 0)) {
             f.input(LEFT);

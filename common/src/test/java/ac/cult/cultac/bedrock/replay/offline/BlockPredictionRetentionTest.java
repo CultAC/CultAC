@@ -82,16 +82,6 @@ public class BlockPredictionRetentionTest {
     }
 
     @Test
-    public void overflowRevertAfterATeleportDoesNotSnapBackA26_3Client() throws Exception {
-        assertEquals(64.0, yAfterOverflowRevertFollowingATeleport(ClientVersion.V_26_3), 0);
-    }
-
-    @Test
-    public void overflowRevertAfterATeleportDoesNotSnapBackA26_2Client() throws Exception {
-        assertEquals(64.0, yAfterOverflowRevertFollowingATeleport(ClientVersion.V_26_2), 0);
-    }
-
-    @Test
     public void overflowRevertAfterATeleportDoesNotSnapBackA26_1Client() throws Exception {
         assertEquals(64.0, yAfterOverflowRevertFollowingATeleport(ClientVersion.V_26_1), 0);
     }

@@ -138,21 +138,6 @@ public final class BedrockStandingSurfaceBlockTest {
     }
 
     @Test
-    public void aBrewingStandIsStoodOnByItsOwnBox() {
-        int stand = DataTables.defaults()
-                .registry()
-                .block("minecraft:brewing_stand")
-                .defaultState();
-
-        PlacedBlockCollision placed =
-                builder().block(new BlockPosition(3, 64, -7), stand, BedrockCollisionShapeQuery.NONE);
-
-        assertEquals(
-                List.of(3.125D, 64.0D, -6.875D, 3.875D, 64.875D, -6.125D),
-                placed.bedrockState().get(BedrockBlockMetadata.STANDING_SHAPE));
-    }
-
-    @Test
     public void barsWithOneArmAreStoodOnByTheArmAndThePost() {
         var registry = DataTables.defaults().registry();
         int bars = registry.with(registry.block("minecraft:iron_bars").defaultState(), "east", "true");

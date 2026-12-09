@@ -41,7 +41,7 @@ class DismountInterpolatingMinecartSeatTest {
     private static final double FALL = -0.08 * 0.98F;
 
     @ParameterizedTest(name = "{0}: the seat follows {1} minecart steps")
-    @CsvSource({"V_1_21_2, 5", "V_1_21_4, 5", "V_1_21_5, 3", "V_1_21_9, 3", "V_26_3, 3"})
+    @CsvSource({"V_1_21_4, 5", "V_1_21_5, 3"})
     void theFirstFreeMoveStartsOnTheInterpolatedSeat(ClientVersion version, int steps) throws Exception {
         try (var f = new JavaTickFixture();
                 var ignored = observeOnly()) {

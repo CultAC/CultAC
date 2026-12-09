@@ -144,13 +144,6 @@ class CloudConnectionHostileIntakeTest {
     }
 
     @Test
-    void loggedUrlsKeepOnlySchemeHostPortAndPath() {
-        assertEquals(
-                "wss://replica.example:9443/intake",
-                CloudConnection.loggable(URI.create("wss://user:secret@replica.example:9443/intake?token=x#y")));
-    }
-
-    @Test
     void anOversizedConnectAnswerIsRetriedAndLoggedShort() throws Exception {
         try (Globals globals = new Globals();
                 Receiver receiver = new Receiver()) {

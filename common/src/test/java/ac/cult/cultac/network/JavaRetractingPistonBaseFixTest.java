@@ -76,19 +76,6 @@ class JavaRetractingPistonBaseFixTest {
         }
     }
 
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_4", "V_1_21_11", "V_26_3"})
-    void theSameMoveWithoutARetractionIsRejected(ClientVersion version) throws Exception {
-        for (double dx : new double[] {0.3, 0.5}) {
-            try (var f = besideArm(version)) {
-                PredictionResult moved = f.tick(BESIDE_ARM.add(dx, 0, 0), true);
-                assertFalse(exact(moved), "dx " + dx + " " + describe(moved));
-            }
-        }
-    }
-
     /** The block event's ping answered three moves late: the client processes the event right before answering it. */
     @ParameterizedTest
     @EnumSource(

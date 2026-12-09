@@ -14,7 +14,7 @@ class SentRidingGraphTest {
      */
     @Test
     void proofsOwedByAStalledClientCostNoRescan() {
-        SentRidingGraph graph = new SentRidingGraph();
+        SentRidingGraph graph = new SentRidingGraph(true);
         int removals = 100_000;
         assertTimeoutPreemptively(Duration.ofSeconds(3), () -> {
             for (int entity = 0; entity < removals; entity++) {
@@ -37,7 +37,7 @@ class SentRidingGraphTest {
     /** A change sent again after its first proof is owed until its own proof, however far the first one is answered. */
     @Test
     void aChangeSentAgainIsOwedUntilItsOwnProof() {
-        SentRidingGraph graph = new SentRidingGraph();
+        SentRidingGraph graph = new SentRidingGraph(true);
         graph.setPassengers(1, new int[] {2});
         graph.provenAt(10, 0);
         graph.setPassengers(1, new int[] {});

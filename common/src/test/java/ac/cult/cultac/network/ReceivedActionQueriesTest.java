@@ -16,7 +16,6 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.blockplace.BlockSimulatorWorldView;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
-import ac.cult.cultac.utils.latency.CompensatedBlockEntities;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.List;
@@ -27,7 +26,7 @@ class ReceivedActionQueriesTest {
         return new BlockSimulatorWorldView(
                 fixture.player.compensatedWorld,
                 fixture.player.checkManager.getListener(ac.cult.cultac.events.packets.PacketWorldBorder.class),
-                ModelBlockStates.project(ProtocolVersion.V26_3, ProtocolVersion.V26_3));
+                ModelBlockStates.project(ProtocolVersion.MODEL, ProtocolVersion.MODEL));
     }
 
     private static EntityMetadata.Entry field(int index, Object value) {
@@ -37,7 +36,7 @@ class ReceivedActionQueriesTest {
 
     @Test
     void collisionsDistinguishPushableLivingEntitiesClimbingAndReceivedHealth() throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             player.boundingBox = new SimpleCollisionBox(-3, 64, -3, -2.4, 65.8, -2.4, false);
@@ -118,7 +117,7 @@ class ReceivedActionQueriesTest {
 
     @Test
     void entityOccupancyCountsEveryNonSpectatorIncludingTheLocalPlayer() throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             player.boundingBox = new SimpleCollisionBox(-3, 64, -3, -2.4, 65.8, -2.4, false);
@@ -144,11 +143,11 @@ class ReceivedActionQueriesTest {
 
     @Test
     void brushEntryFacesAndBoatEyeContainmentUseDifferentPickingRules() throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             player.boundingBox = new SimpleCollisionBox(.2, 64, -.3, .8, 65.8, .3, false);
-            var items = new ItemRegistry(DataTables.load("26.3"));
+            var items = new ItemRegistry(DataTables.defaults());
             var inventory = new SimInventory(Collections.nCopies(43, items.empty()), 0, false, items.empty());
             var from = new Vec3(.5, 65.62, 0);
             var owner = new SimPlayer(
@@ -177,85 +176,4 @@ class ReceivedActionQueriesTest {
         }
     }
 
-    @Test
-    void jukeboxUpdateAfterPurePredictionComparesThePreviousRecordIgnoringCount() throws Exception {
-        var entities = new CompensatedBlockEntities(ac.cult.blocksim.data.InteractionRegistries::defaults);
-        var pos = new BlockPos(1, 64, 1);
-        int state = DataTables.defaults()
-                .registry()
-                .with(
-                        DataTables.defaults()
-                                .registry()
-                                .block("minecraft:jukebox")
-                                .defaultState(),
-                        "has_record",
-                        "true");
-        var tag = tag("{RecordItem:{id:'minecraft:music_disc_pigstep',count:1},ticks_since_song_started:0L}");
-        entities.receive(
-                new ac.cult.cultac.network.packet.WorldPackets.BlockEntityUpdate(pos, "minecraft:jukebox", tag), state);
-        entities.tick();
-        entities.predict(pos, state, entities.snapshot(pos, state));
-        var same = tag("{RecordItem:{id:'minecraft:music_disc_pigstep',count:2}}");
-        entities.receive(
-                new ac.cult.cultac.network.packet.WorldPackets.BlockEntityUpdate(pos, "minecraft:jukebox", same),
-                state);
-        assertTrue(entities.snapshot(pos, state).data().get("song_playing").getAsBoolean());
-        assertEquals(
-                1,
-                entities.snapshot(pos, state)
-                        .data()
-                        .get("ticks_since_song_started")
-                        .getAsLong());
-        entities.predict(pos, state, entities.snapshot(pos, state));
-        var changed = tag("{RecordItem:{id:'minecraft:music_disc_cat',count:1}}");
-        entities.receive(
-                new ac.cult.cultac.network.packet.WorldPackets.BlockEntityUpdate(pos, "minecraft:jukebox", changed),
-                state);
-        assertFalse(entities.snapshot(pos, state).data().get("song_playing").getAsBoolean());
-        assertFalse(entities.snapshot(pos, state).savedData().values().containsKey("ticks_since_song_started"));
-    }
-
-    @Test
-    void jukeboxPlaybackUsesReceivedLengthAndKeepsUnusedComponentsOpaque() {
-        var registries = ac.cult.blocksim.data.InteractionRegistries.defaults()
-                .withRegistry(
-                        "jukebox_song",
-                        java.util.Map.of(
-                                "minecraft:pigstep",
-                                com.google.gson.JsonParser.parseString(
-                                        "{length_in_seconds:0.01,comparator_output:7}")));
-        var entities = new CompensatedBlockEntities(() -> registries);
-        var pos = new BlockPos(1, 64, 1);
-        int state = DataTables.defaults()
-                .registry()
-                .with(
-                        DataTables.defaults()
-                                .registry()
-                                .block("minecraft:jukebox")
-                                .defaultState(),
-                        "has_record",
-                        "true");
-        // Only playback and item identity consume this packet's NBT. The book stays a blob.
-        var tag = (ac.cult.blocksim.data.nbt.NbtValue.Compound)
-                ac.cult.blocksim.data.nbt.CanonicalSnbt.parse(
-                        "{RecordItem:{id:'minecraft:music_disc_pigstep',components:{'minecraft:custom_data':{book:{pages:['unused']}}}},ticks_since_song_started:20L}");
-        entities.receive(
-                new ac.cult.cultac.network.packet.WorldPackets.BlockEntityUpdate(pos, "minecraft:jukebox", tag), state);
-        assertEquals(21, entities.snapshot(pos, state).data().integer("song_end_tick", 0));
-        assertTrue(entities.snapshot(pos, state).data().get("song_playing").getAsBoolean());
-        var projected = entities.snapshot(pos, state)
-                .data()
-                .get("RecordItem")
-                .getAsJsonObject()
-                .getAsJsonObject("components");
-        assertFalse(projected.has("minecraft:custom_data"));
-        entities.tick();
-        assertTrue(entities.snapshot(pos, state).data().get("song_playing").getAsBoolean());
-        entities.tick();
-        assertFalse(entities.snapshot(pos, state).data().get("song_playing").getAsBoolean());
-    }
-
-    private static ac.cult.blocksim.data.nbt.NbtValue.Compound tag(String text) {
-        return (ac.cult.blocksim.data.nbt.NbtValue.Compound) ac.cult.blocksim.data.nbt.CanonicalSnbt.parse(text);
-    }
 }

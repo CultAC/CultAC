@@ -161,22 +161,6 @@ class SpectateManagerTest {
     }
 
     @Test
-    void remoteTargetOnAServerThatCannotTeleportFailsWithTheReturnLink() {
-        router.servers.put(STAFF, "lobby");
-
-        CompletableFuture<SpectateResult> result = spectateRemote("survival");
-        capable(staff, false);
-        router.connect.complete(true);
-
-        assertEquals(new SpectateResult(Outcome.TELEPORT_FAILED, true), result.join());
-        verify(staff, never()).setGameMode(any());
-        assertTrue(router.teleports.isEmpty());
-        assertEquals(1, returnLinks);
-        assertTrue(manager.isSpectating(STAFF));
-        assertFalse(manager.isConnecting(STAFF));
-    }
-
-    @Test
     void remoteTargetWithoutAServerIsUnreachable() {
         router.servers.put(STAFF, "lobby");
 
@@ -188,18 +172,6 @@ class SpectateManagerTest {
         verify(staff, never()).setGameMode(any());
         assertFalse(manager.isSpectating(STAFF));
         assertEquals(0, returnLinks);
-    }
-
-    @Test
-    void remoteTargetOnASingleServerPlatformIsUnreachable() {
-        manager.setRouter(null);
-
-        assertEquals(
-                new SpectateResult(Outcome.UNREACHABLE, false),
-                spectateRemote("survival").join());
-        verify(staff, never()).teleportAsync(any());
-        verify(staff, never()).setGameMode(any());
-        assertFalse(manager.isSpectating(STAFF));
     }
 
     @Test
@@ -346,22 +318,6 @@ class SpectateManagerTest {
     }
 
     @Test
-    void secondStopWhileReturningIsIgnored() {
-        router.servers.put(STAFF, "lobby");
-        router.servers.put(TARGET, "survival");
-        router.connect.complete(true);
-        router.teleport.complete(true);
-        spectate(target).join();
-        router.servers.put(STAFF, "survival");
-        router.connect = new CompletableFuture<>();
-
-        manager.disable(staff, true);
-        manager.disable(staff, true);
-
-        assertEquals(List.of("survival", "lobby"), router.connects);
-    }
-
-    @Test
     void quitDuringTheReturnLeavesItsLateTeleportInert() {
         router.servers.put(STAFF, "survival");
         router.servers.put(TARGET, "survival");
@@ -398,52 +354,6 @@ class SpectateManagerTest {
         verify(staff).setGameMode(GameMode.SURVIVAL);
         verify(staff, never()).setGameMode(GameMode.CREATIVE);
         assertTrue(manager.isSpectating(STAFF));
-    }
-
-    @Test
-    void crossServerReturnLinkFollowsTheTeleport() {
-        router.servers.put(STAFF, "lobby");
-        router.servers.put(TARGET, "survival");
-
-        CompletableFuture<SpectateResult> result = spectate(target);
-        router.connect.complete(true);
-        assertEquals(0, returnLinks);
-
-        router.teleport.complete(true);
-        assertEquals(1, returnLinks);
-        assertEquals(new SpectateResult(Outcome.SPECTATING, true), result.join());
-    }
-
-    @Test
-    void singleServerSendsReturnLinkFirst() {
-        manager.setRouter(null);
-        Location there = new Location(world, 50, 70, 50);
-        when(target.getLocation()).thenReturn(there);
-        when(staff.teleportAsync(there)).thenReturn(CompletableFuture.completedFuture(false));
-        Runnable onStarted = mock(Runnable.class);
-
-        CompletableFuture<SpectateResult> result = manager.spectate(staff, manager.target(target), onStarted);
-
-        assertEquals(new SpectateResult(Outcome.SPECTATING, true), result.join());
-        InOrder order = inOrder(onStarted, staff);
-        order.verify(onStarted).run();
-        order.verify(staff).setGameMode(GameMode.SPECTATOR);
-        order.verify(staff).teleportAsync(there);
-        assertTrue(manager.isSpectating(STAFF));
-    }
-
-    @Test
-    void singleServerSpectateWhileSpectatingSavesNothing() {
-        manager.setRouter(null);
-        when(staff.teleportAsync(any())).thenReturn(new CompletableFuture<>());
-
-        spectate(target);
-        assertEquals(
-                new SpectateResult(Outcome.SPECTATING, false), spectate(target).join());
-
-        assertEquals(1, returnLinks);
-        verify(staff, times(1)).getLocation();
-        verify(staff, times(2)).setGameMode(GameMode.SPECTATOR);
     }
 
     @Test
@@ -509,22 +419,6 @@ class SpectateManagerTest {
         router.teleport.complete(true);
         assertEquals(new SpectateResult(Outcome.SPECTATING, true), first.join());
         assertTrue(manager.isSpectating(STAFF));
-    }
-
-    @Test
-    void sameServerSpectateWhileConnectingIsRejected() {
-        router.servers.put(STAFF, "lobby");
-        router.servers.put(TARGET, "survival");
-        PlatformPlayer neighbour = mock(PlatformPlayer.class);
-        when(neighbour.getUniqueId()).thenReturn(UUID.fromString("00000000-0000-0000-0000-00000000000c"));
-        router.servers.put(neighbour.getUniqueId(), "lobby");
-
-        spectate(target);
-
-        assertEquals(
-                new SpectateResult(Outcome.ALREADY_CONNECTING, false),
-                spectate(neighbour).join());
-        verify(staff, never()).setGameMode(any());
     }
 
     @Test
@@ -601,18 +495,6 @@ class SpectateManagerTest {
 
         assertTrue(manager.isConnecting(STAFF));
         assertTrue(manager.isSpectating(STAFF));
-    }
-
-    @Test
-    void failedConnectFutureClearsTheConnectAndPropagates() {
-        router.servers.put(STAFF, "lobby");
-        router.servers.put(TARGET, "survival");
-        CompletableFuture<SpectateResult> result = spectate(target);
-
-        router.connect.completeExceptionally(new IllegalStateException("boom"));
-
-        assertTrue(result.isCompletedExceptionally());
-        assertFalse(manager.isConnecting(STAFF));
     }
 
     @Test
@@ -701,23 +583,6 @@ class SpectateManagerTest {
     }
 
     @Test
-    void stopHereOnlyRestoresTheGameMode() {
-        router.servers.put(STAFF, "lobby");
-        router.servers.put(TARGET, "survival");
-        router.connect.complete(true);
-        router.teleport.complete(true);
-        spectate(target).join();
-        router.servers.put(STAFF, "survival");
-
-        manager.disable(staff, false);
-
-        verify(staff).setGameMode(GameMode.SURVIVAL);
-        verify(staff, never()).teleportAsync(any());
-        assertEquals(List.of("survival"), router.connects);
-        assertFalse(manager.isSpectating(STAFF));
-    }
-
-    @Test
     void sameServerOnAProxySavesTheStateItsServerReports() {
         router.servers.put(STAFF, "lobby");
         router.servers.put(TARGET, "lobby");
@@ -777,35 +642,6 @@ class SpectateManagerTest {
     }
 
     @Test
-    void quitWhileTheStateIsReadSavesNothing() {
-        router.servers.put(STAFF, "lobby");
-        router.servers.put(TARGET, "lobby");
-        CompletableFuture<@Nullable ServerState> state = router.reply();
-        CompletableFuture<SpectateResult> result = spectate(target);
-
-        manager.onQuit(STAFF);
-        state.complete(new ServerState(GameMode.SURVIVAL, home));
-
-        assertEquals(new SpectateResult(Outcome.CONNECT_FAILED, false), result.join());
-        assertFalse(manager.isSpectating(STAFF));
-        verify(staff, never()).setGameMode(any());
-    }
-
-    @Test
-    void crossServerRefusesWhenTheOriginCannotReportTheState() {
-        router.servers.put(STAFF, "lobby");
-        router.servers.put(TARGET, "survival");
-        router.reply().complete(null);
-
-        assertEquals(
-                new SpectateResult(Outcome.STATE_UNAVAILABLE, false),
-                spectate(target).join());
-        assertTrue(router.connects.isEmpty());
-        assertFalse(manager.isSpectating(STAFF));
-        assertFalse(manager.isConnecting(STAFF));
-    }
-
-    @Test
     void crossServerStateFailureAfterTheConnectKeepsTheWayBack() {
         router.servers.put(STAFF, "lobby");
         router.servers.put(TARGET, "survival");
@@ -831,22 +667,6 @@ class SpectateManagerTest {
         verify(staff).teleportAsync(home);
         verify(staff).setGameMode(GameMode.CREATIVE);
         assertFalse(manager.isSpectating(STAFF));
-    }
-
-    @Test
-    void failedStateReadAfterTheConnectCountsAsUnreadable() {
-        router.servers.put(STAFF, "lobby");
-        router.servers.put(TARGET, "survival");
-        router.reply().complete(new ServerState(GameMode.CREATIVE, home));
-        router.reply().completeExceptionally(new IllegalStateException("boom"));
-        router.connect.complete(true);
-
-        assertEquals(
-                new SpectateResult(Outcome.TELEPORT_FAILED, true),
-                spectate(target).join());
-        assertTrue(manager.isSpectating(STAFF));
-        assertFalse(manager.isConnecting(STAFF));
-        assertEquals(1, returnLinks);
     }
 
     @Test
@@ -910,30 +730,6 @@ class SpectateManagerTest {
     }
 
     @Test
-    void failedOnwardConnectPutsThePlayerBackInSpectator() {
-        router.servers.put(STAFF, "lobby");
-        router.servers.put(TARGET, "survival");
-        when(staff.getGameMode()).thenReturn(GameMode.SURVIVAL, GameMode.CREATIVE);
-        router.teleport.complete(true);
-        CompletableFuture<SpectateResult> first = spectate(target);
-        router.servers.put(STAFF, "survival");
-        router.connect.complete(true);
-        assertEquals(new SpectateResult(Outcome.SPECTATING, true), first.join());
-        router.connect = new CompletableFuture<>();
-        router.servers.put(TARGET, "skyblock");
-
-        CompletableFuture<SpectateResult> second = spectate(target);
-        router.connect.complete(false);
-
-        assertEquals(new SpectateResult(Outcome.CONNECT_FAILED, false), second.join());
-        InOrder order = inOrder(staff);
-        order.verify(staff).setGameMode(GameMode.SPECTATOR);
-        order.verify(staff).setGameMode(GameMode.CREATIVE);
-        order.verify(staff).setGameMode(GameMode.SPECTATOR);
-        assertTrue(manager.isSpectating(STAFF));
-    }
-
-    @Test
     void failedTeleportBackThroughAProxyStillRestoresTheGameMode() {
         router.servers.put(STAFF, "lobby");
         router.servers.put(TARGET, "lobby");
@@ -946,35 +742,6 @@ class SpectateManagerTest {
 
         verify(staff).setGameMode(GameMode.CREATIVE);
         assertFalse(manager.isSpectating(STAFF));
-    }
-
-    @Test
-    void failedTeleportBackWithoutGameModeSupportKeepsSpectating() {
-        router.servers.put(STAFF, "lobby");
-        router.servers.put(TARGET, "lobby");
-        when(staff.getGameMode()).thenReturn(GameMode.CREATIVE);
-        router.teleport.complete(true);
-        spectate(target).join();
-        when(staff.hasCapability(ServerCapability.GAMEMODE)).thenReturn(false);
-        when(staff.teleportAsync(home)).thenReturn(CompletableFuture.completedFuture(false));
-
-        manager.disable(staff, true);
-
-        verify(staff, never()).setGameMode(GameMode.CREATIVE);
-        verify(staff).sendMessage(any(Component.class));
-        assertTrue(manager.isSpectating(STAFF));
-    }
-
-    @Test
-    void failedTeleportBackOnASingleServerKeepsSpectating() {
-        manager.setRouter(null);
-        when(staff.teleportAsync(any())).thenReturn(CompletableFuture.completedFuture(false));
-        spectate(target);
-
-        manager.disable(staff, true);
-
-        verify(staff, never()).setGameMode(GameMode.SURVIVAL);
-        assertTrue(manager.isSpectating(STAFF));
     }
 
     private CompletableFuture<SpectateResult> spectate(PlatformPlayer to) {

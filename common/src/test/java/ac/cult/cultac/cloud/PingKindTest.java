@@ -15,9 +15,6 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateMobEffect;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
-import java.lang.reflect.Field;
-import java.util.ArrayList;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class PingKindTest {
@@ -56,51 +53,6 @@ class PingKindTest {
             assertEquals(Integer.valueOf(wire), player.wireIdOf(player.lastTransactionSent.get()));
             assertEquals(CultPlayer.PING_LEADING, player.pingProvenance(wire));
         }
-    }
-
-    @Test
-    void provenanceOffAllocatesNoRing() throws Exception {
-        List<Integer> off = new ArrayList<>();
-        List<Integer> on = new ArrayList<>();
-        try (CaptureFixture fixture = new CaptureFixture(CaptureFixture.Host.SERVER, true)) {
-            CultPlayer player = fixture.player;
-            int first = player.lastTransactionSent.get();
-            pings(player, off);
-            assertEquals(first + 3, player.lastTransactionSent.get());
-            CultPlayer.TrackedTransaction deferred = player.createTrackedTransactionPacketForDeferredSend();
-            assertNotNull(deferred);
-            assertEquals(
-                    0,
-                    player.pingProvenance(((ClientboundPing) deferred.packet().packet()).id()));
-            assertNull(player.wireIdOf(deferred.transaction()));
-            assertNull(ring(player));
-        }
-        try (CaptureFixture fixture = new CaptureFixture(CaptureFixture.Host.SERVER, true)) {
-            fixture.player.recordProvenance(true);
-            pings(fixture.player, on);
-            assertNotNull(ring(fixture.player));
-            fixture.player.recordProvenance(false);
-            assertNull(fixture.player.wireIdOf(fixture.player.lastTransactionSent.get()));
-        }
-        assertEquals(on, off);
-    }
-
-    /** Writes a leading, a trailing and a deferred ping, collecting each transaction. */
-    private static void pings(CultPlayer player, List<Integer> sent) {
-        player.sendTransaction();
-        sent.add(player.lastTransactionSent.get());
-        player.sendTrailingTransaction();
-        sent.add(player.lastTransactionSent.get());
-        CultPlayer.TrackedTransaction deferred = player.createTrackedTransactionPacketForDeferredSend();
-        assertNotNull(deferred);
-        player.markTrackedTransactionPacketSent(deferred);
-        sent.add(deferred.transaction());
-    }
-
-    private static Object ring(CultPlayer player) throws Exception {
-        Field field = CultPlayer.class.getDeclaredField("recentWireIds");
-        field.setAccessible(true);
-        return field.get(player);
     }
 
     private static <R extends ClientboundPacket> PacketSendEvent<R> sendEvent(

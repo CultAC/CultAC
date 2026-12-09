@@ -1,10 +1,12 @@
 package ac.cult.cultac.events.packets.listeners;
 
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl;
 import ac.cult.cultac.manager.player.setback.JavaTeleportTracker;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
@@ -18,12 +20,15 @@ import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.data.VehicleTeleportData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 
 public class PacketServerTeleport {
     private static final double MOVE_VEHICLE_SNAP_EPSILON = 1.0E-5F;
+    // Mth#RAD_TO_DEG: Entity#lookAt multiplies the double arctangent by this float.
+    private static final float RAD_TO_DEG = 180.0F / (float) Math.PI;
 
     // LOW
 
@@ -107,16 +112,31 @@ public class PacketServerTeleport {
                 targetX = player.x;
                 targetY = player.y + (packet.toEyes() ? player.getEyeHeight() : 0.0);
                 targetZ = player.z;
-            } else if (player.compensatedEntities.getEntity(packet.entityId()) != null) {
-                return;
+            } else {
+                PacketEntity entity = player.compensatedEntities.getEntity(packet.entityId());
+                if (entity != null) {
+                    // EntityAnchorArgument.Anchor#apply takes the copy's Entity#position().
+                    Vec3 feet = entity.clientPhysicalPosition;
+                    // A rider's Entity#lookAt measures from its seat, not the vehicle position player.x/y/z holds.
+                    if (player.compensatedEntities.getSelf().getRiding() != null
+                            || player.getClientVersion().isOlderThan(ClientVersion.V_26_3)
+                            || packet.toEyes()
+                            || !placedOnlyByServer(entity)
+                            || entity.getRiding() != null
+                            || feet == null
+                            || !entity.clientPhysicalPositionExact) return;
+                    targetX = feet.x;
+                    targetY = feet.y;
+                    targetZ = feet.z;
+                }
             }
         }
         double xd = targetX - player.x;
         double yd = targetY - (player.y + (packet.fromEyes() ? player.getEyeHeight() : 0.0));
         double zd = targetZ - player.z;
         double sd = Math.sqrt(xd * xd + zd * zd);
-        float pitch = CultMath.wrapDegrees((float) (-(VanillaMath.atan2(yd, sd) * 180.0F / (float) Math.PI)));
-        float yaw = CultMath.wrapDegrees((float) (VanillaMath.atan2(zd, xd) * 180.0F / (float) Math.PI) - 90.0F);
+        float pitch = CultMath.wrapDegrees((float) (-(VanillaMath.atan2(yd, sd) * RAD_TO_DEG)));
+        float yaw = CultMath.wrapDegrees((float) (VanillaMath.atan2(zd, xd) * RAD_TO_DEG) - 90.0F);
         // Entity#setYRot and Entity#setXRot discard a rotation that is not finite.
         if (Float.isFinite(yaw)) {
             player.xRot = yaw;
@@ -130,6 +150,16 @@ public class PacketServerTeleport {
             player.yRot = clamp(pitch % 360.0F, -90.0F, 90.0F);
             player.lastTickYRot = player.yRot;
         }
+    }
+
+    /** Kinds whose client copy moves only on the server's packets. */
+    private static boolean placedOnlyByServer(PacketEntity entity) {
+        if (entity instanceof PacketEntityPlayer remote && !remote.actionPresent) return false;
+        return entity.isLivingEntity()
+                || entity.isBoat()
+                || entity.isDisplay()
+                || entity.type == EntityTypeIds.INTERACTION
+                || entity.type == EntityTypeIds.END_CRYSTAL;
     }
 
     @CultPacketHandler
@@ -214,6 +244,7 @@ public class PacketServerTeleport {
         }
         int lastTransactionSent = proof == null ? player.lastTransactionSent.get() : proof.transaction();
         event.getTasksAfterSend().add(player::sendTrailingTransaction);
+        player.checkManager.getFairReach().handleSelfTeleport(pos.x, pos.y, pos.z, flags);
 
         player.getSetbackTeleportUtil()
                 .javaTeleports()

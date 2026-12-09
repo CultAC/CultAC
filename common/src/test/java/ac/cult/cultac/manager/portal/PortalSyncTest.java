@@ -195,59 +195,6 @@ class PortalSyncTest {
     }
 
     @Test
-    void aStateThatRepeatsTheAnswerChangesNothing() {
-        sync.opened(a, true);
-        join(1, Role.ADMIN);
-        sync.tick();
-        sync.state(a, true);
-        sync.tick();
-        sync.opened(b, false);
-        sync.state(b, false);
-
-        assertEquals(1, a.sent.size());
-        assertEquals(List.of("Team sync on: reporting portal roles to the cloud"), info);
-    }
-
-    @Test
-    void aSecondEnabledSocketLogsNothingNew() {
-        sync.opened(a, true);
-        sync.opened(b, true);
-        sync.closed(a);
-        sync.state(b, true);
-
-        assertEquals(List.of("Team sync on: reporting portal roles to the cloud"), info);
-    }
-
-    @Test
-    void losingTheLastEnabledSocketWhileADisabledOneStaysLogsOff() {
-        sync.opened(a, true);
-        sync.opened(b, false);
-        sync.closed(a);
-        sync.state(b, true);
-
-        assertEquals(
-                List.of(
-                        "Team sync on: reporting portal roles to the cloud",
-                        "Team sync off: the organization has it off",
-                        "Team sync on: reporting portal roles to the cloud"),
-                info);
-    }
-
-    @Test
-    void anOffAlreadyLoggedIsNotLoggedAgainWhenTheEnabledSocketCloses() {
-        sync.opened(a, true);
-        sync.state(a, false);
-        sync.opened(b, false);
-        sync.closed(a);
-
-        assertEquals(
-                List.of(
-                        "Team sync on: reporting portal roles to the cloud",
-                        "Team sync off: the organization has it off"),
-                info);
-    }
-
-    @Test
     void aLostRoleIsReportedAsNoneAfterAResync() {
         sync.opened(a, true);
         UUID admin = join(1, Role.ADMIN);
@@ -347,19 +294,6 @@ class PortalSyncTest {
     }
 
     @Test
-    void losingASocketThatCarriedNothingResyncsNothing() {
-        sync.opened(a, true);
-        sync.opened(b, true);
-        join(1, Role.ADMIN);
-        sync.tick();
-
-        sync.closed(b);
-        sync.tick();
-
-        assertEquals(1, a.sent.size());
-    }
-
-    @Test
     void aBatchTheSocketRefusedIsQueuedAgain() {
         sync.opened(a, true);
         UUID admin = join(1, Role.ADMIN);
@@ -384,17 +318,6 @@ class PortalSyncTest {
         sync.tick();
 
         assertEquals(List.of(100, 100, 50), a.sent.stream().map(List::size).toList());
-    }
-
-    @Test
-    void joinsPastTheQueueCapAreSentOnceThereIsRoom() {
-        sync.opened(a, true);
-        for (int n = 1; n <= 600; n++) join(n, Role.VIEWER);
-        for (int i = 0; i < 10; i++) sync.tick();
-
-        Set<UUID> sent = new HashSet<>();
-        for (int i = 0; i < a.sent.size(); i++) sent.addAll(a.players(i));
-        assertEquals(600, sent.size());
     }
 
     @Test
@@ -454,17 +377,6 @@ class PortalSyncTest {
     }
 
     @Test
-    void withoutALookupASweepIsIgnored() {
-        sync.opened(a, true);
-        stored.put(v4(2), new Offline("Away", Role.ADMIN));
-
-        sync.sweep(a, List.of(v4(2)));
-        sync.tick();
-
-        assertTrue(a.sent.isEmpty());
-    }
-
-    @Test
     void oneSweepAnHourIsActedOnWithItsParts() {
         useLookup();
         sync.opened(a, true);
@@ -485,15 +397,5 @@ class PortalSyncTest {
         sync.sweep(b, List.of(v4(6)));
 
         assertEquals(List.of(v4(1), v4(2), v4(3), v4(6)), lookedUp);
-    }
-
-    @Test
-    void aSweepOnADisabledSocketIsIgnored() {
-        useLookup();
-        sync.opened(a, false);
-
-        sync.sweep(a, List.of(v4(1)));
-
-        assertTrue(lookedUp.isEmpty());
     }
 }

@@ -52,7 +52,7 @@ class OutboundStreamTranscriptTest {
         try (var services = new RecordConsumerServices();
                 var f = translated
                         ? RecordReceiveFixture.olderHost(ProtocolVersion.V1_21_11)
-                        : new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                        : new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             services.useNetwork(f.manager);
             f.user.bind(mock(PlatformPlayer.class));
             f.player.nettyScheduler.removeScheduler();

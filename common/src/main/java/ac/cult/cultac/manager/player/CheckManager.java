@@ -117,7 +117,6 @@ import ac.cult.cultac.utils.latency.CompensatedInventory;
 import ac.cult.cultac.utils.latency.KeepAliveProcessor;
 import ac.cult.cultac.utils.lists.EvictingQueue;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.ClientBlockProperties;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 import com.google.common.collect.ClassToInstanceMap;
@@ -198,6 +197,8 @@ public class CheckManager {
     public final Map<Class<? extends Check>, Check> allChecks = new HashMap<>();
     private final PacketHandlerScanner recordScanner;
     private final List<TickEndHandlerRegistration> tickEndHandlers = new ArrayList<>();
+    // config.yml's skip-unheld-checks as the last punishments reload applied it.
+    private boolean skipsUnheld;
     /** Set on the packet thread while a received tick end's handlers run; synthetic recovery cuts no capture frame. */
     private boolean dispatchingTickEnd;
 
@@ -295,6 +296,7 @@ public class CheckManager {
             }
         }
 
+        registerLoopListeners();
         var registrations = new PacketRegistrations(recordScanner);
         registerPacketDispatch(registrations);
         validatePacketDispatchCoverage(registrations);
@@ -393,6 +395,7 @@ public class CheckManager {
                 new BadPacketsT(player),
                 new BadPacketsU(player),
                 new BadPacketsV(player),
+                new FreecamA(player),
                 new BadPacketsW(player),
                 new BadPacketsY(player),
                 new BadPacketsWindow(player),
@@ -409,7 +412,6 @@ public class CheckManager {
                 new PacketOrderK(player),
                 new PacketOrderL(player),
                 new PacketOrderM(player),
-                new PacketOrderO(player),
                 new SelfInteract(player),
                 new MultiActionsA(player),
                 new MultiActionsB(player),
@@ -518,6 +520,7 @@ public class CheckManager {
                 new SprintG(player),
                 new SprintH(player),
                 new SprintI(player),
+                new SprintJ(player),
                 new JavaAutoJump(player),
                 new ElytraA(player),
                 new ElytraB(player),
@@ -611,7 +614,7 @@ public class CheckManager {
             registerEarlyReceive(registrations, packetChecks.get(type));
         }
         registerEarlyReceive(registrations, postPredictionCheck.get(SprintH.class));
-        registerEarlyReceive(registrations, postPredictionCheck.get(SprintI.class));
+        registerEarlyReceive(registrations, postPredictionCheck.get(SprintJ.class));
         registerEarlyReceive(registrations, packetChecks.get(BadPacketsA.class));
         registerEarlyReceive(registrations, packetChecks.get(BadPacketsC.class));
         registerEarlyReceive(registrations, packetChecks.get(BadPacketsF.class));
@@ -633,14 +636,6 @@ public class CheckManager {
         registerEarlyReceive(registrations, packetChecks.get(FastBreak.class));
         registerEarlyReceive(registrations, packetChecks.get(MultiBreak.class));
         registerEarlyReceive(registrations, packetChecks.get(NoSwingBreak.class));
-
-        var packetOrder = packetChecks.getInstance(PacketOrderO.class);
-        registerNonAsyncReceive(packetOrder, packetOrder::onNonAsyncPacket);
-        registerDecodedReceive(packetChecks.get(MultiActionsS.class));
-        registerCameraDetach(packetChecks.get(BadPacketsJ.class));
-        registerDecodedReceive(packetChecks.get(PacketOrderProcessor.class));
-        registerCameraDetach(postPredictionCheck.get(BadPacketsX.class));
-        registerCameraDetach(postPredictionCheck.get(ElytraC.class));
 
         registerPreReceive(registrations, prePredictionChecks.get(TimerCheck.class));
         registerPreReceive(registrations, prePredictionChecks.get(TickTimer.class));
@@ -688,6 +683,7 @@ public class CheckManager {
         registerReceive(registrations, packetChecks.get(BadPacketsR.class));
         registerReceive(registrations, packetChecks.get(BadPacketsT.class));
         registerReceive(registrations, packetChecks.get(BadPacketsV.class));
+        registerReceive(registrations, packetChecks.get(FreecamA.class));
         registerReceive(registrations, blockPlaceCheck.get(BadPacketsH.class));
         registerReceive(registrations, packetChecks.get(PacketOrderProcessor.class));
         registerReceive(registrations, packetChecks.get(MultiActionsC.class));
@@ -704,31 +700,6 @@ public class CheckManager {
         registerReceive(registrations, prePredictionChecks.get(CrashF.class));
         registerReceive(registrations, blockPlaceCheck.get(CrashG.class));
         registerReceive(registrations, prePredictionChecks.get(CrashH.class));
-
-        registerTickEnd(packetChecks.get(ActionManager.class));
-        registerTickEnd(packetChecks.get(PlayerReach.class));
-        registerTickEnd(packetChecks.get(EntityReach.class));
-        registerTickEnd(packetChecks.get(BedrockPlayerReach.class));
-        registerTickEnd(packetChecks.get(BedrockEntityReach.class));
-        registerTickEnd(packetChecks.get(ClientVisibilityProcessor.class));
-        registerTickEnd(vehicleCheck.get(VehiclePredictionRunner.class));
-        // MCP-Reborn Minecraft#tick computes the attack hit result before
-        // ClientLevel#tickEntities interpolates remote entities, then sends
-        // ServerboundClientTickEndPacket. The reach checks consume queued attacks first;
-        // entity interpolation advances afterward for the next client tick.
-        registerTickEnd(packetChecks.get(PacketEntityReplication.class));
-        registerTickEnd(packetChecks.get(SimulationProcessor.class));
-        registerTickEnd(postPredictionCheck.get(ItemUseDesync.class));
-        registerTickEnd(postPredictionCheck.get(ItemUseBurst.class));
-        registerTickEnd(packetChecks.get(AutoclickerLimit.class));
-        registerTickEnd(packetChecks.get(PacketWorldBorder.class));
-        registerTickEnd(positionCheck.get(CompensatedCooldown.class));
-        registerTickEnd(packetChecks.get(MultiActionsH.class));
-        registerTickEnd(postPredictionCheck.get(SprintH.class));
-        registerTickEnd(postPredictionCheck.get(SprintI.class));
-        registerTickEnd(rotationCheck.get(MultiActionsO.class));
-        registerTickEnd(packetChecks.get(BadPacketsJ.class));
-        registerTickEnd(player.openWindow);
 
         registerReceive(registrations, postPredictionCheck.get(Phase.class));
         registerReceive(registrations, postPredictionCheck.get(PostCheck.class));
@@ -771,6 +742,43 @@ public class CheckManager {
         }
     }
 
+    /** The listener loops, built once: each reads {@link #skipsUnheld()} itself, so rebuilt routes leave them be. */
+    private void registerLoopListeners() {
+        registerDecodedReceive(packetChecks.get(MultiActionsS.class));
+        registerCameraDetach(packetChecks.get(BadPacketsJ.class));
+        registerDecodedReceive(packetChecks.get(PacketOrderProcessor.class));
+        registerCameraDetach(postPredictionCheck.get(BadPacketsX.class));
+        registerCameraDetach(postPredictionCheck.get(ElytraC.class));
+
+        registerTickEnd(packetChecks.get(ActionManager.class));
+        registerTickEnd(packetChecks.get(PlayerReach.class));
+        registerTickEnd(packetChecks.get(EntityReach.class));
+        registerTickEnd(packetChecks.get(BedrockPlayerReach.class));
+        registerTickEnd(packetChecks.get(BedrockEntityReach.class));
+        registerTickEnd(packetChecks.get(ClientVisibilityProcessor.class));
+        registerTickEnd(vehicleCheck.get(VehiclePredictionRunner.class));
+        // MCP-Reborn Minecraft#tick computes the attack hit result before
+        // ClientLevel#tickEntities interpolates remote entities, then sends
+        // ServerboundClientTickEndPacket. The reach checks consume queued attacks first;
+        // entity interpolation advances afterward for the next client tick.
+        registerTickEnd(packetChecks.get(PacketEntityReplication.class));
+        registerTickEnd(packetChecks.get(SimulationProcessor.class));
+        registerTickEnd(postPredictionCheck.get(ItemUseDesync.class));
+        registerTickEnd(postPredictionCheck.get(ItemUseBurst.class));
+        registerTickEnd(packetChecks.get(AutoclickerLimit.class));
+        registerTickEnd(packetChecks.get(PacketWorldBorder.class));
+        registerTickEnd(positionCheck.get(CompensatedCooldown.class));
+        registerTickEnd(packetChecks.get(MultiActionsH.class));
+        registerTickEnd(postPredictionCheck.get(SprintH.class));
+        registerTickEnd(postPredictionCheck.get(SprintJ.class));
+        registerTickEnd(rotationCheck.get(MultiActionsO.class));
+        registerTickEnd(rotationCheck.get(AimModulo360.class));
+        registerTickEnd(packetChecks.get(BadPacketsJ.class));
+        registerTickEnd(blockPlaceCheck.get(RotationPlace.class));
+        registerTickEnd(packetChecks.get(RotationBreak.class));
+        registerTickEnd(player.openWindow);
+    }
+
     private void registerPreReceive(PacketRegistrations registrations, CheckListener listener) {
         registerReceive(registrations.prePredictionReceive, registrations.receiveListeners, listener);
     }
@@ -805,7 +813,7 @@ public class CheckManager {
             return;
         }
         nonAsyncReceiveHandlers.add((event, player, packet) -> {
-            if (shouldDispatch(listener)) {
+            if ((!skipsUnheld || runs(listener)) && shouldDispatch(listener)) {
                 handler.handle(event, player, packet);
             }
         });
@@ -974,15 +982,42 @@ public class CheckManager {
         return shouldRegister(listener);
     }
 
+    /** Whether {@code listener}'s handlers run whatever the player: false only for a check {@link Check#runs} stops. */
+    private static boolean runs(Object listener) {
+        return !(listener instanceof Check check) || check.runs();
+    }
+
+    /** Whether some of the player's checks may have stopped; while false every listener runs. */
+    public boolean skipsUnheld() {
+        return skipsUnheld;
+    }
+
+    /**
+     * Sets {@link #skipsUnheld()}, on the player's packet owner. The route gates ask a check whether it runs only while
+     * it is set, so a change rebuilds the routes.
+     */
+    public void skipUnheld(boolean skip) {
+        if (skip == skipsUnheld) return;
+        skipsUnheld = skip;
+        var registrations = new PacketRegistrations(recordScanner);
+        registerPacketDispatch(registrations);
+        buildPacketRoutes(registrations);
+    }
+
     /** {@link #shouldDispatch} for a player on Bedrock movement; for any other player it is true. */
     private static boolean dispatchesOnBedrock(CheckListener listener) {
         return !(listener instanceof Check check) || check.isBedrockSupported();
     }
 
-    /** {@link #shouldDispatch} of {@code listener} as a route gate; null where it is true whatever the player. */
+    /**
+     * {@link #shouldDispatch} of {@code listener} as a route gate, and while {@link #skipsUnheld()} whether it runs;
+     * null where that is true whatever the player.
+     */
     private BooleanSupplier dispatchGate(CheckListener listener) {
-        if (!(listener instanceof Check check) || ALWAYS_BEDROCK_SUPPORTED.get(check.getClass())) return null;
-        return () -> shouldDispatch(listener);
+        if (!(listener instanceof Check check)) return null;
+        boolean always = ALWAYS_BEDROCK_SUPPORTED.get(check.getClass());
+        if (!skipsUnheld || check.runsUnheld()) return always ? null : () -> shouldDispatch(listener);
+        return always ? check::runs : () -> check.runs() && shouldDispatch(listener);
     }
 
     /** Check's own {@code isBedrockSupported} reads only the class annotation, which a defined class keeps. */
@@ -1046,7 +1081,7 @@ public class CheckManager {
     /** An early handler cancelled {@code packet}, which skips every ordinary handler, the sequence check included. */
     public void onEarlyCancel(Object packet) {
         BadPacketsH sequences = getListener(BadPacketsH.class);
-        if (shouldDispatch(sequences)) sequences.onEarlyCancel(packet);
+        if ((!skipsUnheld || runs(sequences)) && shouldDispatch(sequences)) sequences.onEarlyCancel(packet);
     }
 
     public void dispatchReceiveHandlers(final PacketReceiveEvent packet) {
@@ -1069,8 +1104,9 @@ public class CheckManager {
             player.compensatedWorld.onClientTickEnd();
             dispatchingTickEnd = !packet.isSynthetic();
             try {
+                boolean skips = skipsUnheld;
                 for (TickEndHandlerRegistration handler : tickEndHandlers) {
-                    handler.handle(packet, player);
+                    if (!skips || runs(handler.listener)) handler.handle(packet, player);
                 }
                 PlayerObserver observer = player.observer;
                 if (observer != null && !packet.isSynthetic()) observer.tickEnded();
@@ -1088,16 +1124,17 @@ public class CheckManager {
             return;
         }
         boolean bedrock = player.isBedrockMovement();
+        boolean skips = skipsUnheld;
         for (int i = 0, n = decodedReceiveListeners.size(); i < n; i++) {
             DecodedPacketReceiveListener listener = decodedReceiveListeners.get(i);
-            if (!bedrock || dispatchesOnBedrock(listener)) {
+            if ((!skips || runs(listener)) && (!bedrock || dispatchesOnBedrock(listener))) {
                 listener.onDecodedPacketReceive(event);
             }
         }
         // No decoded observer writes camera state.
         for (int i = 0, n = cameraDetachListeners.size(); i < n; i++) {
             CameraDetachListener listener = cameraDetachListeners.get(i);
-            if (bedrock && !dispatchesOnBedrock(listener)) continue;
+            if (skips && !runs(listener) || bedrock && !dispatchesOnBedrock(listener)) continue;
             if (player.cameraEntity.isSelf()) break;
             listener.onCameraDetached();
         }
@@ -1126,57 +1163,53 @@ public class CheckManager {
     }
 
     public void doChecksWithKnownLook() {
-        if (!placesToCheck.isEmpty()) {
-            for (BlockPlace place : placesToCheck) {
-                for (BlockPlaceCheck check : blockPlaceListeners) {
-                    if (!shouldDispatch(check)) {
-                        continue;
-                    }
-                    check.onPostFlyingBlockPlace(place);
+        if (placesToCheck.isEmpty() && breaksToCheck.isEmpty()) return;
+        // Evaluate places and breaks at the position claimed when they were queued.
+        double lastX = player.x;
+        double lastY = player.y;
+        double lastZ = player.z;
+        boolean skips = skipsUnheld;
+
+        for (BlockPlace place : placesToCheck) {
+            Vec3 claimed = place.clientPosition;
+            player.x = claimed.x;
+            player.y = claimed.y;
+            player.z = claimed.z;
+
+            for (BlockPlaceCheck check : blockPlaceListeners) {
+                if (skips && !runs(check) || !shouldDispatch(check)) {
+                    continue;
                 }
+                check.onPostFlyingBlockPlace(place);
             }
         }
         placesToCheck.clear();
 
-        // Evaluate breaks at the position claimed when they were queued.
-        if (!breaksToCheck.isEmpty()) {
-            double lastX = player.x;
-            double lastY = player.y;
-            double lastZ = player.z;
+        for (BlockBreak blockBreak : breaksToCheck) {
+            Vec3 claimed = blockBreak.clientPosition;
+            player.x = claimed.x;
+            player.y = claimed.y;
+            player.z = claimed.z;
 
-            for (BlockBreak blockBreak : breaksToCheck) {
-                Vec3 claimed = blockBreak.clientPosition;
-                player.x = claimed.x;
-                player.y = claimed.y;
-                player.z = claimed.z;
-
-                if (player.inVehicle()) {
-                    Vec3 posFromVehicle = BoundingBoxSize.getRidingOffsetFromVehicle(
-                            player.compensatedEntities.getSelf().getRiding(), player);
-                    player.x = posFromVehicle.x;
-                    player.y = posFromVehicle.y;
-                    player.z = posFromVehicle.z;
+            for (CheckListener check : postFlyingBlockBreakListeners) {
+                if (skips && !runs(check) || !shouldDispatch(check)) {
+                    continue;
                 }
-
-                for (CheckListener check : postFlyingBlockBreakListeners) {
-                    if (!shouldDispatch(check)) {
-                        continue;
-                    }
-                    ((PostFlyingBlockBreakListener) check).onPostFlyingBlockBreak(blockBreak);
-                }
+                ((PostFlyingBlockBreakListener) check).onPostFlyingBlockBreak(blockBreak);
             }
-            breaksToCheck.clear();
-
-            player.x = lastX;
-            player.y = lastY;
-            player.z = lastZ;
         }
+        breaksToCheck.clear();
+
+        player.x = lastX;
+        player.y = lastY;
+        player.z = lastZ;
     }
 
     public void onPositionUpdate(final PositionUpdate position) {
         boolean bedrock = player.isBedrockMovement();
+        boolean skips = skipsUnheld;
         for (CheckListener check : positionUpdateListeners) {
-            if (bedrock && !dispatchesOnBedrock(check)) {
+            if (skips && !runs(check) || bedrock && !dispatchesOnBedrock(check)) {
                 continue;
             }
             check.onPositionUpdate(position);
@@ -1185,8 +1218,9 @@ public class CheckManager {
 
     public void onRotationUpdate(final RotationUpdate rotation) {
         boolean bedrock = player.isBedrockMovement();
+        boolean skips = skipsUnheld;
         for (RotationListener check : rotationListeners) {
-            if (bedrock && !dispatchesOnBedrock(check)) {
+            if (skips && !runs(check) || bedrock && !dispatchesOnBedrock(check)) {
                 continue;
             }
             check.process(rotation);
@@ -1194,8 +1228,9 @@ public class CheckManager {
     }
 
     public void onVehiclePositionUpdate(final VehiclePositionUpdate update) {
+        boolean skips = skipsUnheld;
         for (VehicleListener check : vehicleListeners) {
-            if (!shouldDispatch(check)) {
+            if (skips && !runs(check) || !shouldDispatch(check)) {
                 continue;
             }
             check.process(update);
@@ -1208,14 +1243,15 @@ public class CheckManager {
         setbacks.movementReceived();
         try {
             boolean bedrock = player.isBedrockMovement();
+            boolean skips = skipsUnheld;
             for (PostPredictionListener check : predictionListeners) {
-                if (bedrock && !dispatchesOnBedrock(check)) {
+                if (skips && !runs(check) || bedrock && !dispatchesOnBedrock(check)) {
                     continue;
                 }
                 check.onPredictionComplete(complete);
             }
             for (PostPredictionListener check : pseudoListeners) {
-                if (bedrock && !dispatchesOnBedrock(check)) {
+                if (skips && !runs(check) || bedrock && !dispatchesOnBedrock(check)) {
                     continue;
                 }
                 if (!MovementProfiles.forPlayer(player).shouldRunPseudoCheck(check.getClass())) {
@@ -1232,9 +1268,10 @@ public class CheckManager {
 
     public void onBlockPlace(final BlockPlace place) {
         // Minecraft#pick precedes handleKeybinds and all of this tick's local predictions.
+        boolean skips = skipsUnheld;
         player.compensatedWorld.withSelectionSnapshot(() -> {
             for (BlockPlaceCheck check : blockPlaceListeners) {
-                if (!shouldDispatch(check)) {
+                if (skips && !runs(check) || !shouldDispatch(check)) {
                     continue;
                 }
                 check.onBlockPlace(place);
@@ -1248,8 +1285,9 @@ public class CheckManager {
     }
 
     public void onBlockBreak(final BlockBreak blockBreak) {
+        boolean skips = skipsUnheld;
         for (CheckListener check : blockBreakListeners) {
-            if (!shouldDispatch(check)) {
+            if (skips && !runs(check) || !shouldDispatch(check)) {
                 continue;
             }
             ((BlockBreakListener) check).onBlockBreak(blockBreak);
@@ -1396,7 +1434,7 @@ public class CheckManager {
 
     /** A tick-end handler. One that throws is logged, once per player, and the handlers after it still run. */
     private static final class TickEndHandlerRegistration {
-        private final ClientTickEndListener listener;
+        final ClientTickEndListener listener;
         private boolean failed;
 
         TickEndHandlerRegistration(ClientTickEndListener listener) {

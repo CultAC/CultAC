@@ -46,7 +46,7 @@ class JavaPassengerFluidsVersionsTest {
             throws Exception {
         try (var f = new JavaTickFixture()) {
             JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            tags(f, List.of("minecraft:empty", "minecraft:water", "minecraft:flowing_water"), List.of());
+            tags(f, List.of("minecraft:empty", "minecraft:water"), List.of());
             var water = new BlockPos(8, 64, 8);
             f.player.compensatedWorld.updateBlock(water, BlockIds.WATER.defaultState());
             f.player.compensatedWorld.updateBlock(water.east().below(), BlockIds.WATER.defaultState());

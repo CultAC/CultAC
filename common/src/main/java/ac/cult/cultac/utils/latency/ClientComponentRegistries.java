@@ -103,7 +103,7 @@ public final class ClientComponentRegistries {
                 && previous.features().equals(features)) return previous;
         var states = previous != null && previous.source() == source && previous.client() == client
                 ? previous.states()
-                : ModelBlockStates.project(source, client, ProtocolVersion.V26_3);
+                : ModelBlockStates.project(source, client, ProtocolVersion.MODEL);
         var simulator = BlockSimulator.create(
                 defaults.withEnabledFeatures(features),
                 registries.items(),
@@ -131,7 +131,7 @@ public final class ClientComponentRegistries {
     private InteractionRegistries receivedInteractions(InteractionRegistries bindings) {
         // The existing older-model registry producer retains model defaults for these
         // families. Received older NBT stays opaque until its schema is projected.
-        if (receivedRegistryVersion != ProtocolVersion.V26_3) return bindings;
+        if (receivedRegistryVersion != ProtocolVersion.MODEL) return bindings;
         var result = bindings;
         for (String registry :
                 List.of("enchantment", "instrument", "jukebox_song", "block_transformer", "block_state_provider")) {
@@ -391,11 +391,14 @@ public final class ClientComponentRegistries {
     }
 
     private HolderSets.Overlay simulatorTags(ProtocolVersion source, ProtocolVersion client, DataTables defaults) {
-        var path = new ActionPath(source, client, ProtocolVersion.V26_3);
+        var path = new ActionPath(source, client, ProtocolVersion.MODEL);
         return simulatorTags.computeIfAbsent(path, ignored -> {
-            var projected = actionTags(source, client, ProtocolVersion.V26_3);
+            var projected = actionTags(source, client, ProtocolVersion.MODEL);
             var received = new HashMap<String, Set<String>>();
             projected.blocks().forEach((key, members) -> received.put("block:" + key, Set.copyOf(members)));
+            if (!client.atLeast(ProtocolVersion.V26_1) && tags.containsKey("minecraft:block"))
+                received.putAll(
+                        LegacySupportTags.of(actionTags(source, client, client).blocks(), client));
             projected.items().forEach((key, members) -> received.put("item:" + key, Set.copyOf(members)));
             projected.fluids().forEach((key, members) -> received.put("fluid:" + key, Set.copyOf(members)));
             projected.entities().forEach((key, members) -> received.put("entity_type:" + key, Set.copyOf(members)));

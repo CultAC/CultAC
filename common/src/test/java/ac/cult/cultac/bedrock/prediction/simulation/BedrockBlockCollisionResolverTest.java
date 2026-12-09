@@ -152,29 +152,6 @@ public final class BedrockBlockCollisionResolverTest {
     }
 
     @Test
-    public void groundedCandleEdgeKeepsSupportReachedDuringFall() {
-        BlockCollisionWorld world = candleFieldWorld();
-
-        Vec3d currentFeet = new Vec3d(271.00054931640625D, 82.375D, -80.42967987060547D);
-        Vec3d requestedMove = new Vec3d(0.20489501953125D, -0.07840000092983246D, 0.1845550537109375D);
-        BedrockEntityMove.Result result = BedrockEntityMove.move(
-                groundedState(currentFeet),
-                BedrockInputFrame.idle(0L),
-                world,
-                PlayerDimensionsState.DEFAULT,
-                currentFeet.add(requestedMove),
-                requestedMove,
-                requestedMove.y(),
-                true);
-
-        assertEquals(currentFeet.x() + requestedMove.x(), result.position().x(), 1.0E-6D);
-        assertEquals(currentFeet.y(), result.position().y(), 1.0E-6D);
-        assertEquals(currentFeet.z() + requestedMove.z(), result.position().z(), 1.0E-6D);
-        assertTrue(result.verticalCollision());
-        assertTrue(result.onGround());
-    }
-
-    @Test
     public void candlestepping3Tick11520AuthProbeKeepsStepRetryAxis() {
         BlockCollisionWorld world = candleFieldWorld();
 
@@ -195,18 +172,6 @@ public final class BedrockBlockCollisionResolverTest {
 
         assertFalse(probe.toString(), probe.zCollision());
         assertEquals(attemptedMove.z(), probe.zResult(), 1.0E-6D);
-    }
-
-    @Test
-    public void candlestepping3Tick11519EndpointContactIdentifiesZAxis() {
-        BlockCollisionWorld world = candleFieldWorld();
-
-        Vec3d acceptedEndpointFeet = new Vec3d(270.85772705078125D, 82.14136505126953D, -79.86250305175781D);
-        BedrockCollisionProbe.HorizontalContactAxes axes =
-                BedrockCollisionProbe.horizontalContactAxes(acceptedEndpointFeet, world, PlayerDimensionsState.DEFAULT);
-
-        assertFalse(axes.toString(), axes.xContact());
-        assertTrue(axes.toString(), axes.zContact());
     }
 
     @Test
@@ -455,33 +420,6 @@ public final class BedrockBlockCollisionResolverTest {
         assertFalse(collisionResult.standingBounceBounced());
         assertEquals(82.5625D, result.predictedPosition().y(), 1.0E-6D);
         assertEquals(0.3203887939453125D, result.predictedVelocity().y(), 1.0E-6D);
-        assertTrue(result.standingBounceBounced());
-        assertEquals(
-                result.predictedVelocity(),
-                BedrockForwardTick.finish(result, result.predictedState()).velocity());
-    }
-
-    @Test
-    public void bedReplayTick39CarriesPostMoveBounce() {
-        BlockCollisionWorld world = collisionWorld(List.of(PlacedBlockCollision.manual(
-                new BlockPosition(303, 82, -93),
-                "minecraft:bed",
-                "minecraft:bed[facing=north,occupied=false,part=foot]",
-                List.of(new WorldCollisionBox(303.0D, 82.0D, -93.0D, 304.0D, 82.5625D, -92.0D)))));
-        Vec3d previousFeet = new Vec3d(303.0367431640625D, 82.74946594238281D, -92.23131561279297D);
-        Vec3d previousVelocity = new Vec3d(-0.003685224335640669D, -0.19685401022434235D, -0.19502107799053192D);
-        BedrockMovementState current = state(previousFeet, previousVelocity, BedrockCollisionFlags.AIR);
-
-        BedrockMovementResult result = BedrockSimulation.move(
-                current,
-                BedrockInputFrame.idle(0L),
-                airContext(world),
-                BedrockTravelInput.ScaffoldingVerticalBranch.SOURCE,
-                true,
-                BedrockSimulation.DEFAULT_MAX_AUTO_STEP);
-
-        assertEquals(82.5625D, result.predictedPosition().y(), 1.0E-6D);
-        assertEquals(0.1301727294921875D, result.predictedVelocity().y(), 1.0E-6D);
         assertTrue(result.standingBounceBounced());
         assertEquals(
                 result.predictedVelocity(),

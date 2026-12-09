@@ -96,6 +96,8 @@ public class PacketEntity {
 
     public final int type;
     private final boolean living;
+    // AntiStutter and Interpolation Fix give a living entity LinearInterpolationHandler when it is created.
+    private boolean linearInterpolationHandler;
     private final boolean boat;
     private final boolean minecart;
     private final boolean happyGhast;
@@ -119,6 +121,9 @@ public class PacketEntity {
     public @Nullable ClientTamableOwner tamable;
     public boolean isBaby = false;
     public boolean hasGravity = true;
+    // Entity#fallDistance as the last tick the local player controlled this living entity left it. Unridden, the
+    // client runs neither its travel nor its Entity#applyEffectsFromBlocks, so it is still there on the next ride.
+    public double keptFallDistance;
     public double gravity = 0.08D;
     public double bounciness = 0.0D;
     public double frictionModifier = 1.0D;
@@ -133,6 +138,8 @@ public class PacketEntity {
     public boolean actionAlive = true;
     // The EquipmentSlot.SADDLE item, which a mount's inventory menu shows in its saddle slot.
     public SimItemStack saddleItem = SimItemStack.EMPTY;
+    // A living entity's EquipmentSlot.FEET item, which PowderSnowBlock#canEntityWalkOnPowderSnow reads.
+    public SimItemStack feetItem = SimItemStack.EMPTY;
     public byte actionSharedFlags;
     public boolean actionArrowInGround;
     public float scale = 1.0f;
@@ -191,6 +198,7 @@ public class PacketEntity {
                 copy ? newPacketLocation.copy() : newPacketLocation,
                 blockEntityState,
                 blockEntityPhysicalBox == null ? null : copy ? blockEntityPhysicalBox.copy() : blockEntityPhysicalBox,
+                passengerPhysicalBox == null ? null : copy ? passengerPhysicalBox.copy() : passengerPhysicalBox,
                 clientPhysicalPosition,
                 desyncClientPos,
                 deltaMovement,
@@ -206,6 +214,7 @@ public class PacketEntity {
         newPacketLocation = state.location();
         blockEntityState = state.pass();
         blockEntityPhysicalBox = state.physicalBox();
+        passengerPhysicalBox = state.seatBox();
         clientPhysicalPosition = state.physicalPosition();
         desyncClientPos = state.codecPosition();
         deltaMovement = state.velocity();
@@ -216,9 +225,22 @@ public class PacketEntity {
         clientPhysicalYawCurrent = state.yawCurrent();
     }
 
+    /** Adopts a detached replay as tracked state, keeping the tracked seat ordinary position readers inherit. */
+    void resumeTrackedPhysics(ClientPhysicsSnapshot state) {
+        SimpleCollisionBox seat = passengerPhysicalBox;
+        restorePhysics(state);
+        passengerPhysicalBox = seat;
+    }
+
     public void setPacketDeltaMovement(Vec3 movement) {
         if (runPhysicsPaths(() -> setPacketDeltaMovement(movement))) return;
         deltaMovement = movement;
+    }
+
+    /** ClientPacketListener#handleAddEntityMotion: the delta movement gains the impulse. */
+    public void addPacketDeltaMovement(Vec3 impulse) {
+        if (runPhysicsPaths(() -> addPacketDeltaMovement(impulse))) return;
+        deltaMovement = deltaMovement.add(impulse);
     }
 
     public void setPacketOnGround(boolean ground) {
@@ -252,6 +274,7 @@ public class PacketEntity {
     private boolean settledFlag;
     private @Nullable Vec3 settledPhysicalPosition;
     private @Nullable ReachInterpolationData spareInterpolation;
+    private @Nullable ReachInterpolationData spareFinishedInterpolation;
     private @Nullable SimpleCollisionBox interpolationStart;
     // Interpolation bounds of the snapshots holding the New/Old stamps (0 for none); either snapshot invalidates
     // them on change or owner change.
@@ -296,6 +319,11 @@ public class PacketEntity {
         Vec3 spawnPosition = new Vec3(x, y, z);
         this.desyncClientPos = spawnPosition;
         this.clientPhysicalPosition = spawnPosition;
+        this.linearInterpolationHandler = living
+                && type != EntityTypeIds.SHULKER
+                && !cultPlayer.isBedrockMovement()
+                && cultPlayer.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
+                && cultPlayer.interpolationOptIn.linearForNewEntities();
         SimpleCollisionBox spawnBox = GetBoundingBox.getPacketEntityBoundingBox(cultPlayer, x, y, z, this);
         this.newPacketLocation = ReachInterpolationData.takingStart(
                 cultPlayer,
@@ -319,6 +347,62 @@ public class PacketEntity {
 
     public boolean isLivingEntity() {
         return living;
+    }
+
+    /** Whether this living entity interpolates with LinearInterpolationHandler instead of the stepped handler. */
+    public boolean usesLinearInterpolationHandler() {
+        return linearInterpolationHandler;
+    }
+
+    /**
+     * Gives this living entity LinearInterpolationHandler: its physical transform is kept, and the end of its queued
+     * stepped path, if any, becomes a fresh linear target.
+     */
+    public void useLinearInterpolationHandler(CultPlayer player) {
+        if (linearInterpolationHandler
+                || !living
+                || type == EntityTypeIds.SHULKER
+                || player.isBedrockMovement()
+                || player.getClientVersion().isOlderThan(ClientVersion.V_26_3)) return;
+        linearInterpolationHandler = true;
+        if (runPhysicsPaths(() -> restartLinearInterpolation(player))) return;
+        restartLinearInterpolation(player);
+    }
+
+    private void restartLinearInterpolation(CultPlayer player) {
+        ReachInterpolationData stepped = newPacketLocation;
+        ReachInterpolationData.Transform target = stepped != null
+                        && stepped.usesSteppedInterpolation()
+                        && stepped.hasActiveInterpolationTarget()
+                ? stepped.steppedTarget()
+                : null;
+        Vec3 at = clientPhysicalPosition;
+        oldPacketLocation = null;
+        newPacketLocation = ReachInterpolationData.takingStart(
+                player,
+                GetBoundingBox.getPacketEntityBoundingBox(player, at.x, at.y, at.z, this),
+                at.x,
+                at.y,
+                at.z,
+                clientPhysicalYaw,
+                clientPhysicalPitch,
+                clientPhysicalYaw,
+                clientPhysicalPitch,
+                this);
+        newPacketLocation.finishInitialPlacement();
+        if (target != null) {
+            newPacketLocation = nextInterpolation(
+                    player,
+                    interpolationStartingLocation(player, interpolationStart()),
+                    target.position().x,
+                    target.position().y,
+                    target.position().z,
+                    clientPhysicalYaw,
+                    clientPhysicalPitch,
+                    target.yaw(),
+                    target.pitch());
+        }
+        keepPositionCertainty();
     }
 
     /** The movement_speed this vehicle's LivingEntity#getRiddenSpeed reads; null if its ridden travel reads none. */
@@ -689,7 +773,9 @@ public class PacketEntity {
                     interpolationTargetPitch(hasPitch, pitch));
             return;
         }
-        if (living && (newPacketLocation == null || !newPacketLocation.usesSteppedInterpolation())) {
+        if (living
+                && !linearInterpolationHandler
+                && (newPacketLocation == null || !newPacketLocation.usesSteppedInterpolation())) {
             SimpleCollisionBox start = interpolationStartingLocation(player);
             Vec3 current = positionFromCollisionBox(start);
             newPacketLocation = ReachInterpolationData.takingStart(
@@ -736,21 +822,29 @@ public class PacketEntity {
     }
 
     /**
-     * Where a packet without a position interpolates this entity. The codec base stands in for an ordinary entity,
-     * which the running target or a completed interpolation leaves on it. A replayed rider's codec base never
-     * follows the seat Entity#positionRider gives it, so ClientPacketListener#handleMoveEntity's own target applies:
+     * Where a packet without a position interpolates this entity: ClientPacketListener#handleMoveEntity's own target,
      * LivingEntity#lerpTargetX through 1.21.4 and InterpolationHandler#position from 1.21.9 (the running target, else
-     * the entity's position), and Entity#position from 1.21.5 through 1.21.8.
+     * the entity's position), and Entity#position from 1.21.5 through 1.21.8. On 1.21.11 and 26.2 every entity
+     * takes it: a far sync's Entity#snapTo moves the codec base without ending the interpolation, which can then
+     * finish elsewhere. Other clients take it for a replayed rider, whose codec base never follows the seat
+     * Entity#positionRider gives it, and the codec base for an ordinary entity, which the running target or a
+     * completed interpolation leaves on it.
      */
     private Vec3 rotationOnlyTarget(CultPlayer player) {
-        if (riderInterpolation == null || !riderInterpolation.running() || player.isBedrockMovement())
-            return desyncClientPos;
+        if (player.isBedrockMovement()) return desyncClientPos;
         ClientVersion version = player.getClientVersion();
+        boolean everyEntity = version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_2;
+        if (!everyEntity && (riderInterpolation == null || !riderInterpolation.running())) return desyncClientPos;
         boolean keepsRunningTarget =
                 version.isOlderThan(ClientVersion.V_1_21_5) || version.isNewerThanOrEquals(ClientVersion.V_1_21_9);
-        return keepsRunningTarget && newPacketLocation != null && newPacketLocation.hasActiveInterpolationTarget()
-                ? newPacketLocation.targetPosition()
-                : clientPhysicalPosition;
+        if (!keepsRunningTarget || newPacketLocation == null || !newPacketLocation.hasActiveInterpolationTarget()) {
+            return clientPhysicalPosition;
+        }
+        ReachInterpolationData target = newPacketLocation;
+        return target.targetCenterX() == desyncClientPos.x && target.targetMinY() == desyncClientPos.y
+                        && target.targetCenterZ() == desyncClientPos.z
+                ? desyncClientPos
+                : target.targetPosition();
     }
 
     private void applyEntityPositionUpdate(boolean relative, boolean hasPos, double relX, double relY, double relZ) {
@@ -1001,6 +1095,8 @@ public class PacketEntity {
 
     void setRiderReplayPosition(SimpleCollisionBox box) {
         blockEntityPhysicalBox = null;
+        // The tracked seat stays with the tracked state: the replay's own seat is this position.
+        passengerPhysicalBox = null;
         clientPhysicalPosition = positionFromCollisionBox(box);
         clientPhysicalPositionExact = true;
     }
@@ -1008,6 +1104,7 @@ public class PacketEntity {
     /** ClientLevel#tickPassenger calls commonTick before rideTick's push and subsequent positionRider. */
     void replayRiderCommonTick(CultPlayer player) {
         blockEntityPhysicalBox = null;
+        passengerPhysicalBox = null;
         if (!hasActiveLocalRootInterpolation()) return;
         stepInterpolation(player);
         if (oldPacketLocation != null) {
@@ -1113,7 +1210,10 @@ public class PacketEntity {
         recycleInterpolation(dropped);
     }
 
-    /** Keeps a snapshot that no field references any more for {@link #nextInterpolation} to restart. */
+    /**
+     * Keeps a snapshot that no field references any more for {@link #nextInterpolation} or, when finished,
+     * {@link #nextFinishedInterpolation} to restart.
+     */
     private void recycleInterpolation(@Nullable ReachInterpolationData dropped) {
         // A rider's detached interpolation retains snapshots outside the ordinary interpolation fields.
         if (riderInterpolation != null) return;
@@ -1123,7 +1223,22 @@ public class PacketEntity {
             settledInterpolation = null;
             settledFlag = false;
         }
-        spareInterpolation = dropped;
+        if (dropped.isFinished()) spareFinishedInterpolation = dropped;
+        else spareInterpolation = dropped;
+    }
+
+    /** {@code new ReachInterpolationData(box)}, resetting the spare finished snapshot when there is one. */
+    private ReachInterpolationData nextFinishedInterpolation(SimpleCollisionBox box) {
+        ReachInterpolationData spare = spareFinishedInterpolation;
+        spareFinishedInterpolation = null;
+        // The constructor stores no Bedrock feet, and resetFinished keeps them.
+        if (spare != null
+                && riderInterpolation == null
+                && spare.bedrockStoredFeet() == null
+                && spare.resetFinished(box)) {
+            return spare;
+        }
+        return new ReachInterpolationData(box);
     }
 
     /**
@@ -1142,6 +1257,7 @@ public class PacketEntity {
             float targetPitch) {
         ReachInterpolationData spare = spareInterpolation;
         spareInterpolation = null;
+        spareFinishedInterpolation = null;
         if (spare != null
                 && riderInterpolation == null
                 && spare.restart(
@@ -1921,7 +2037,9 @@ public class PacketEntity {
                 || riderInterpolation != null
                 || newPacketLocation == oldPacketLocation
                 || !newPacketLocation.resetFinished(box)) {
-            this.newPacketLocation = new ReachInterpolationData(box);
+            ReachInterpolationData replaced = newPacketLocation;
+            this.newPacketLocation = nextFinishedInterpolation(box);
+            recycleInterpolation(replaced);
         }
         keepPositionCertainty();
         clientPositionChanged();
@@ -2100,6 +2218,30 @@ public class PacketEntity {
         if (!player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)) {
             desyncClientPos = codecBase;
         }
+    }
+
+    /**
+     * Leaves a rider of the local player's riding trees on the seat it holds now, the one its last Entity#rideTick or
+     * the handler's Entity#positionRider gave it. Entity#stopRiding keeps its InterpolationHandler: a path it still
+     * follows stays, and its next tick shifts that path by the seat minus where its last step left it before stepping
+     * (AbstractInterpolationHandler#adjustInterpolationTargetFromDeltas); an idle rider settles on the seat through
+     * {@link #settleAtSeat}. A rider without that seat keeps its position.
+     */
+    public void settleAtCommittedSeat(CultPlayer player) {
+        if (riding == null || passengerPhysicalBox == null) return;
+        if (riderInterpolation == null
+                && newPacketLocation != null
+                && newPacketLocation.hasActiveInterpolationTarget()
+                && newPacketLocation.getExactMovementLocation() != null) {
+            blockEntityPhysicalBox = passengerPhysicalBox;
+            passengerPhysicalBox = null;
+            riderPushBoxes = null;
+            clientPhysicalPosition = positionFromCollisionBox(blockEntityPhysicalBox, clientPhysicalPosition);
+            clientPhysicalPositionExact = true;
+            clientPositionChanged();
+            return;
+        }
+        settleAtSeat(player, passengerPhysicalBox.copy());
     }
 
     public void setPositionRaw(SimpleCollisionBox box, float yaw, float pitch) {

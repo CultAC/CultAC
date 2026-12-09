@@ -140,6 +140,8 @@ public final class ClientItemUseState {
     private List<Use> candidates = List.of();
     private boolean inactive = true;
     private Use obligation;
+    private boolean serverReplacedMain;
+    private boolean serverReplacedOff;
     private long session;
     private int lastPreparedTick = Integer.MIN_VALUE;
     private Snapshot prepared = Snapshot.NONE;
@@ -213,6 +215,15 @@ public final class ClientItemUseState {
         if (obligation != null && obligation.hand() == Hand.MAIN_HAND) obligation = null;
         if (!restarts.isEmpty())
             restarts.removeIf(restart -> restart.hand() == Hand.MAIN_HAND && !restart.cappedByItsDuration());
+    }
+
+    /**
+     * The server's inventory contents changed the item in {@code hand}. If the hand holds another item at the next
+     * LivingEntity#updatingUsingItem, the server's use has ended there, with no living flags if it had not set them.
+     */
+    public void serverReplacedHand(Hand hand) {
+        if (hand == Hand.MAIN_HAND) serverReplacedMain = true;
+        else serverReplacedOff = true;
     }
 
     /**
@@ -305,9 +316,13 @@ public final class ClientItemUseState {
         if (candidates.isEmpty()) inactive = true;
         if (obligation != null) {
             SimItemStack held = obligation.hand() == Hand.MAIN_HAND ? main : off;
+            boolean serverReplaced = obligation.hand() == Hand.MAIN_HAND ? serverReplacedMain : serverReplacedOff;
             if (sameItem(obligation.stack(), held))
                 obligation = new Use(obligation.hand(), held.copy(), nextRemaining(obligation.remaining()), held);
+            else if (serverReplaced) obligation = null;
         }
+        serverReplacedMain = false;
+        serverReplacedOff = false;
         float legal = inactive ? 1 : 0;
         // LocalPlayer#modifyInput slows by any use the client may hold, including one it may have refused.
         float slowest = 1;
@@ -492,6 +507,8 @@ public final class ClientItemUseState {
     public void reset() {
         release();
         restarts.clear();
+        serverReplacedMain = false;
+        serverReplacedOff = false;
         lastPreparedTick = Integer.MIN_VALUE;
         prepared = Snapshot.NONE;
     }

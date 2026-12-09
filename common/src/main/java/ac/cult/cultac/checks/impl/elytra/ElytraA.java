@@ -18,6 +18,11 @@ public class ElytraA extends Check implements PostPredictionListener {
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        setback = false;
+    }
+
     public void onStartGliding(PacketReceiveEvent event) {
         if (player.isGliding && flag()) {
             setback = true;

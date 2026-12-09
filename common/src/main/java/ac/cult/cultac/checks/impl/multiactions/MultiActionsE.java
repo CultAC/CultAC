@@ -29,6 +29,13 @@ public class MultiActionsE extends Check implements CheckListener {
         super(player);
     }
 
+    // A drop may have gone by unseen in this client tick.
+    @Override
+    protected void onResume() {
+        dropping = true;
+        useSwingHand = null;
+    }
+
     @CultPacketHandler
     public void onSwing(PacketReceiveEvent<ServerboundSwing> event, CultPlayer player, ServerboundSwing packet) {
         // A swing sent while handling a self animate leaves the drop's and use's own swings pending.

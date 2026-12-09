@@ -87,6 +87,22 @@ public final class CultAPI {
     private static Platform detectPlatform() {
         Platform override = CommonCultArguments.PLATFORM_OVERRIDE;
         if (override != null) return override;
+        // A hosted generation knows its host; probing classes would mistake a Geyser extension for Geyser's own host.
+        var host = RuntimeEnvironment.host();
+        if (host != null) {
+            switch (host.platform()) {
+                case "velocity":
+                    return Platform.VELOCITY;
+                case "fabric":
+                    return Platform.FABRIC;
+                case "sponge":
+                    return Platform.SPONGE;
+                case "geyser":
+                    return Platform.GEYSER;
+                default:
+                    break;
+            }
+        }
         if (ReflectionUtils.hasClass("com.velocitypowered.api.proxy.ProxyServer")) return Platform.VELOCITY;
         if (ReflectionUtils.hasClass("io.papermc.paper.threadedregions.RegionizedServer")) return Platform.FOLIA;
         if (ReflectionUtils.hasClass("org.bukkit.Bukkit")) return Platform.BUKKIT;

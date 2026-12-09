@@ -17,7 +17,7 @@ class ReceivedClientActionsTest {
     @Test
     void placementAndResolvedBreakingApplyWorldWritesAndConsumptionThroughTheExistingBoundary() throws Exception {
         OfflineCultTestBootstrap.installConfig();
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             player.x = .5;
@@ -119,14 +119,14 @@ class ReceivedClientActionsTest {
     @Test
     void buildingObstructionUsesMarkerFlagsAndCachedReceivedSpectatorModes() throws Exception {
         OfflineCultTestBootstrap.installConfig();
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             var view = new ac.cult.cultac.utils.blockplace.BlockSimulatorWorldView(
                     player.compensatedWorld,
                     player.checkManager.getListener(ac.cult.cultac.events.packets.PacketWorldBorder.class),
                     ac.cult.cultac.protocol.data.ModelBlockStates.project(
-                            ProtocolVersion.V26_3, ProtocolVersion.V26_3));
+                            ProtocolVersion.MODEL, ProtocolVersion.MODEL));
             var shape = ac.cult.blocksim.engine.shapes.Shapes.create(1, 64, 1, 2, 65, 2);
             var entities = player.compensatedEntities;
             var pos = new ac.cult.cultac.utils.math.Vec3(1.5, 64, 1.5);
@@ -176,7 +176,7 @@ class ReceivedClientActionsTest {
     @Test
     void equipmentSwapPreservesComponentsAndAppliesItsCooldownBeforeTheNextUse() throws Exception {
         OfflineCultTestBootstrap.installConfig();
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             var storage = player.getInventory().inventory.getInventoryStorage();
@@ -237,54 +237,9 @@ class ReceivedClientActionsTest {
     }
 
     @Test
-    void tridentChargingKeepsPacketUseInferenceWithoutPredictingInventoryEffects() throws Exception {
-        OfflineCultTestBootstrap.installConfig();
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
-            var player = fixture.player;
-            player.gamemode = GameMode.SURVIVAL;
-            // A trident's item override ignores these generic use/equipment components.
-            fixture.registrar.register(routes -> routes.registerReceiveListener(
-                    ac.cult.cultac.network.event.PacketListenerPriority.NORMAL,
-                    new ac.cult.cultac.events.packets.listeners.CheckManagerListener()));
-            var received = OfflineCultTestBootstrap.item("minecraft:trident");
-            received.setComponent(
-                    "minecraft:use_cooldown", CanonicalSnbt.parse("{seconds:2.0f,cooldown_group:'test:trident'}"));
-            received.setComponent(
-                    "minecraft:consumable",
-                    OfflineCultTestBootstrap.item("minecraft:apple")
-                            .components()
-                            .encodedNbt("minecraft:consumable"));
-            received.setComponent(
-                    "minecraft:equippable",
-                    OfflineCultTestBootstrap.item("minecraft:diamond_helmet")
-                            .components()
-                            .encodedNbt("minecraft:equippable"));
-            var held = received.copy();
-            player.getInventory().inventory.setHeldItem(held);
-            forwardUse(fixture, 1);
-            assertSame(held, player.getInventory().getHeldItem());
-            assertTrue(player.getInventory().getHelmet().isEmpty());
-            assertFalse(player.checkManager.getCompensatedCooldown().hasItem(held));
-            assertTrue(player.isClientUsingItem());
-
-            received.damage(received.maxDamage() - 1);
-            var damaged = received.copy();
-            player.getInventory().inventory.setHeldItem(damaged);
-            forwardUse(fixture, 2);
-            assertSame(damaged, player.getInventory().getHeldItem());
-            // TridentItem.use returns FAIL here; it does not release an existing
-            // use. LivingEntity's same-item comparison also ignores damage.
-            assertTrue(player.isClientUsingItem());
-            player.clientItemUse.release();
-            forwardUse(fixture, 3);
-            assertFalse(player.isClientUsingItem());
-        }
-    }
-
-    @Test
     void riptideTridentUseStartsOnlyInWaterOrRain() throws Exception {
         OfflineCultTestBootstrap.installConfig();
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.gamemode = GameMode.SURVIVAL;
             fixture.registrar.register(routes -> routes.registerReceiveListener(

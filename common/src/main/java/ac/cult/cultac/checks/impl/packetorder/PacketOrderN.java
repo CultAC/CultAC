@@ -23,6 +23,13 @@ public class PacketOrderN extends BlockPlaceCheck {
 
     private boolean usingWithoutPlacing, placing;
 
+    // The use_item_on before the next use_item may have gone by unseen.
+    @Override
+    protected void onResume() {
+        usingWithoutPlacing = false;
+        placing = true;
+    }
+
     @Override
     public void onBlockPlace(BlockPlace place) {
         if (usingWithoutPlacing) {

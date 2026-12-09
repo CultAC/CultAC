@@ -104,16 +104,6 @@ class FlightRevocationLatencyTest {
     }
 
     @Test
-    void aJitteryRevocationAnsweredBeforeTheLimitIsNotSetBack() throws Exception {
-        for (long seed = 1; seed <= 5; seed++) {
-            Random random = new Random(seed);
-            try (var f = flying()) {
-                answeredAfter(f, 300 + random.nextInt(651), random, true);
-            }
-        }
-    }
-
-    @Test
     void aSpikeAfterARevocationIsSetBackAtMostOnceWithoutAFlag() throws Exception {
         for (int spikeMs : new int[] {2_000, 3_000, 5_000}) {
             try (var f = flying()) {

@@ -31,7 +31,7 @@ import org.jetbrains.annotations.ApiStatus;
 public final class PalettedSection {
     private static final int BLOCK_STATES = DataTables.defaults().registry().stateCount();
     private static final AtomicReferenceArray<PalettedSection> BLOCK_SINGLES = new AtomicReferenceArray<>(BLOCK_STATES);
-    private static final int BIOME_IDS = 1024, BIOME_WAYS = 4;
+    private static final int BIOME_IDS = 1024, BIOME_WAYS = 8;
     private static final AtomicReferenceArray<PalettedSection> BIOME_SINGLES =
             new AtomicReferenceArray<>(BIOME_IDS * BIOME_WAYS);
     private static final int[] VALUES_PER_WORD = new int[33];
@@ -102,17 +102,30 @@ public final class PalettedSection {
         return read(input, 4096, 4, 8, BLOCK_STATES, false);
     }
 
+    /**
+     * The biome cells of a section on {@code version}'s wire. LevelChunkSection holds a cell per block from 26.4
+     * (Strategy#createForBiomes, four bits an axis), and the 4x4x4 noise cells before it.
+     */
+    public static int biomeCells(ProtocolVersion version) {
+        return version.atLeast(ProtocolVersion.V26_4) ? 4096 : 64;
+    }
+
+    /**
+     * The widest local palette of {@code version}'s biome container: linear to 4 bits and hashed to 8 from 26.4, each
+     * at its own width, and linear to 3 bits before it; wider entries are global.
+     */
+    private static int biomeLocalBits(ProtocolVersion version) {
+        return version.atLeast(ProtocolVersion.V26_4) ? 8 : 3;
+    }
+
+    /** A model wire biome container's value at every cell, {@link #biomeCells} of them. */
     public static int[] readBiomes(ByteBuf input, int registrySize) {
-        var section = readCanonical(input, 64, 1, 3, registrySize, false, false, null, registrySize);
-        int[] result = new int[64];
-        for (int i = 0; i < result.length; i++) result[i] = section.get(i);
-        return result;
+        return readCanonicalBiomes(input, registrySize).values();
     }
 
     /** {@link #readBiomes(ByteBuf, int)}'s values in {@link #sharedValues}' array, which no caller may write. */
     public static int[] readBiomeValues(ByteBuf input, int registrySize) {
-        return readCanonical(input, 64, 1, 3, registrySize, false, false, null, registrySize)
-                .sharedValues();
+        return readCanonicalBiomes(input, registrySize).sharedValues();
     }
 
     /** A block container in {@code version}'s framing; global entries use that version's registry size. */
@@ -120,8 +133,15 @@ public final class PalettedSection {
         return read(input, 4096, 4, 8, registrySize, !version.atLeast(ProtocolVersion.V1_21_5));
     }
 
+    /** A biome container in {@code version}'s framing and cell count. */
     public static PalettedSection readBiomes(ByteBuf input, ProtocolVersion version, int registrySize) {
-        return read(input, 64, 1, 3, registrySize, !version.atLeast(ProtocolVersion.V1_21_5));
+        return read(
+                input,
+                biomeCells(version),
+                1,
+                biomeLocalBits(version),
+                registrySize,
+                !version.atLeast(ProtocolVersion.V1_21_5));
     }
 
     /** {@link #readBlocks(ByteBuf, ProtocolVersion, int)} then {@link #remap}, remapping the read storage in place. */
@@ -146,12 +166,15 @@ public final class PalettedSection {
                 .states();
     }
 
-    /** A block container read; {@code pooledFluidCount} is that of the pooled section it shares storage with, or -1. */
+    /**
+     * A block container read; {@code pooledFluidCount} is the fluid count of the contents of the pooled section it shares
+     * storage with, on a wire before 26.1, or -1.
+     */
     public record PooledRead(PalettedSection states, int pooledFluidCount) {}
 
     /**
      * As {@link #readBlocks(ByteBuf, ProtocolVersion, int, IntUnaryOperator, int, SectionPool)}, also giving a matched
-     * pooled section's fluid count, which wires before 26.1 do not carry.
+     * pooled section's fluid count by its contents, which wires before 26.1 do not carry.
      */
     private static PooledRead readBlocksPooled(
             ByteBuf input,
@@ -187,7 +210,13 @@ public final class PalettedSection {
             boolean canonical) {
         boolean lengthPrefixed = !version.atLeast(ProtocolVersion.V1_21_5);
         if (pool != null) {
-            var shared = pool.sharedBlocks(input, lengthPrefixed, registrySize, mapper, targetRegistrySize);
+            var shared = pool.sharedBlocks(
+                    input,
+                    lengthPrefixed,
+                    registrySize,
+                    mapper,
+                    targetRegistrySize,
+                    !version.atLeast(ProtocolVersion.V26_1));
             if (shared != null) return shared;
         }
         long fingerprint = SectionStore.fingerprint(input, lengthPrefixed);
@@ -239,7 +268,16 @@ public final class PalettedSection {
 
     /** {@link #readBiomes(ByteBuf, int)}'s section; a single-entry container gives a canonical section. */
     public static PalettedSection readCanonicalBiomes(ByteBuf input, int registrySize) {
-        return readCanonical(input, 64, 1, 3, registrySize, false, false, null, registrySize);
+        return readCanonical(
+                input,
+                biomeCells(ProtocolVersion.MODEL),
+                1,
+                biomeLocalBits(ProtocolVersion.MODEL),
+                registrySize,
+                false,
+                false,
+                null,
+                registrySize);
     }
 
     private static PalettedSection countedFullRead(PalettedSection read) {
@@ -261,9 +299,9 @@ public final class PalettedSection {
             ByteBuf input, ProtocolVersion version, int registrySize, IntUnaryOperator mapper, int targetRegistrySize) {
         return readCanonical(
                 input,
-                64,
+                biomeCells(version),
                 1,
-                3,
+                biomeLocalBits(version),
                 registrySize,
                 !version.atLeast(ProtocolVersion.V1_21_5),
                 true,
@@ -303,9 +341,12 @@ public final class PalettedSection {
     /** The canonical section holding {@code value} at every index; published whole, so any thread may read it. */
     private static PalettedSection single(
             int size, int minimumBits, int maximumLocalBits, int registrySize, int value) {
-        boolean blocks = size == 4096;
+        // Only block containers start at four bits; a biome container of either cell count has its own slots.
+        boolean blocks = minimumBits == 4;
         var singles = blocks ? BLOCK_SINGLES : BIOME_SINGLES;
-        int slot = blocks ? value : value < BIOME_IDS ? value * BIOME_WAYS + (registrySize & BIOME_WAYS - 1) : -1;
+        int slot = blocks
+                ? value
+                : value < BIOME_IDS ? value * BIOME_WAYS + (registrySize & 3) + (size == 64 ? 0 : 4) : -1;
         boolean cached = slot >= 0 && slot < singles.length();
         var held = cached ? singles.get(slot) : null;
         if (held != null
@@ -366,8 +407,8 @@ public final class PalettedSection {
     }
 
     /**
-     * This thread's copy of the {@code length} bytes at {@code index}, null when they exceed the scratch; only the
-     * calling method reads it.
+     * This thread's copy of the {@code length} bytes, a whole number of longs, at {@code index}, null when they exceed
+     * the scratch; only the calling method reads it.
      */
     private static byte[] copiedBytes(ByteBuf input, int index, int length) {
         if (length > SCRATCH_BYTES) return null;
@@ -376,7 +417,9 @@ public final class PalettedSection {
             bytes = new byte[SCRATCH_BYTES];
             WORD_BYTES.set(new WeakReference<>(bytes));
         }
-        input.getBytes(index, bytes, 0, length);
+        // Without a memory address, a direct buffer's getBytes into an array allocates an NIO view per call.
+        if (!input.isDirect() || input.hasMemoryAddress()) input.getBytes(index, bytes, 0, length);
+        else for (int i = 0; i < length; i += Long.BYTES) BIG_ENDIAN_LONGS.set(bytes, i, input.getLong(index + i));
         return bytes;
     }
 
@@ -681,7 +724,8 @@ public final class PalettedSection {
         return paletteSize == 1 ? palette[0] : -1;
     }
 
-    int size() {
+    /** The number of cells. */
+    public int size() {
         return size;
     }
 
@@ -752,16 +796,16 @@ public final class PalettedSection {
     }
 
     /**
-     * The value at every index of this 64-cell section in an array shared between threads, which no caller may write:
-     * {@link CachedChunk#uniformBiomes}'s for a single-entry palette, else the {@link SectionStore}'s array of exactly
-     * these values. Fails as reading every index in order fails.
+     * The value at every index of this biome section in an array no caller may write: {@link CachedChunk#uniformBiomes}'s
+     * for a single-entry palette, else for 64 cells the {@link SectionStore}'s array of exactly these values, both shared
+     * between threads, and for a cell per block an array of its own. Fails as reading every index in order fails.
      */
     @ApiStatus.Internal
     public int[] sharedValues() {
-        if (size != 64) throw new IllegalStateException("Only a 64-cell section shares its values");
+        if (minimumBits != 1) throw new IllegalStateException("Only a biome section shares its values");
         int single = singleValue();
-        if (single >= 0) return CachedChunk.uniformBiomes(single);
-        return SectionStore.values(this, valuesFingerprint());
+        if (single >= 0) return CachedChunk.uniformBiomes(single, size);
+        return size == 64 ? SectionStore.values(this, valuesFingerprint()) : values();
     }
 
     /** A hash of the storage; sections holding the same values may still differ in it. */

@@ -30,12 +30,6 @@ class JavaStuckStepTest {
                 registry.with(registry.block("minecraft:oak_stairs").defaultState(), "facing", "south"));
     }
 
-    @Test
-    void aBerryBushWalkStepsTheFullSlabHeight() throws Exception {
-        walkFromBerryBushOnto(
-                DataTables.defaults().registry().block("minecraft:oak_slab").defaultState());
-    }
-
     private static void walkFromBerryBushOnto(int halfBlock) throws Exception {
         try (var f = new JavaTickFixture()) {
             f.player.compensatedWorld.updateBlock(

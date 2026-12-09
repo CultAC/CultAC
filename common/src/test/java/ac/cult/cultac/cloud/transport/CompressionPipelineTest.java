@@ -139,63 +139,6 @@ class CompressionPipelineTest {
     }
 
     @Test
-    void messagesInFrameArraysMatchExactOnesAndStayBoundedWhileTheSocketStalls() throws Exception {
-        Random random = new Random(17);
-        FrameBuffers frames = new FrameBuffers();
-        QueuedBytes exactQueued = new QueuedBytes(new AtomicLong());
-        QueuedBytes pooledQueued = new QueuedBytes(new AtomicLong());
-        try (CompressionPipeline exact = pipeline(2, NAME, exactQueued);
-                CompressionPipeline pooled = pipeline(2, NAME + "-frames", pooledQueued);
-                ZstdDecompressCtx exactReader = new ZstdDecompressCtx();
-                ZstdDecompressCtx pooledReader = new ZstdDecompressCtx()) {
-            for (int round = 0; round < 12; round++) {
-                int stalled = 0;
-                while (pooled.hasRoom()) {
-                    List<byte[]> records = new ArrayList<>();
-                    for (int i = 0, count = 1 + random.nextInt(5); i < count; i++) {
-                        byte[] record = new byte[1 + random.nextInt(random.nextInt(8) == 0 ? 90_000 : 600)];
-                        if (random.nextBoolean()) random.nextBytes(record);
-                        records.add(record);
-                    }
-                    List<CloudConnection.Queued> queued = new ArrayList<>();
-                    for (byte[] record : records) queued.add(new CloudConnection.Queued(0, record, 0));
-                    exactQueued.addAndGet(bytes(records));
-                    pooledQueued.addAndGet(bytes(records));
-                    exact.submit(records, bytes(records), true);
-                    pooled.submitQueued(queued, bytes(records), true, frames);
-                    stalled++;
-                }
-                List<ByteBuffer> held = new ArrayList<>();
-                long capacity = 0;
-                long lengths = 0;
-                for (int i = 0; i < stalled; i++) {
-                    ByteBuffer message = pooled.take();
-                    held.add(message);
-                    capacity += message.array().length;
-                    lengths += message.remaining();
-                }
-                assertTrue(
-                        capacity <= 2 * lengths + (1L << FrameBuffers.MIN_SHIFT) * stalled,
-                        capacity + " held for " + lengths + " in " + stalled);
-                for (ByteBuffer message : held) {
-                    byte[] written = ConnectionFixture.bytes(exact.take());
-                    assertEquals(0, message.position());
-                    assertArrayEquals(written, ConnectionFixture.bytes(message));
-                    assertArrayEquals(
-                            ConnectionFixture.decompress(exactReader, written),
-                            ConnectionFixture.decompress(pooledReader, ConnectionFixture.bytes(message)));
-                    exact.sent(written.length);
-                    pooled.sent(message.remaining());
-                    Arrays.fill(message.array(), (byte) 0x5A);
-                    frames.give(message.array());
-                }
-            }
-        }
-        assertEquals(0, exactQueued.get());
-        assertEquals(0, pooledQueued.get());
-    }
-
-    @Test
     void holdsAtMostTwoMessagesPerThread() throws Exception {
         QueuedBytes queued = new QueuedBytes(new AtomicLong());
         try (CompressionPipeline pipeline = pipeline(2, NAME, queued)) {

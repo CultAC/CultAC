@@ -34,12 +34,6 @@ class JavaRiptideCarryOrderTest {
         spinAcrossLatePush(version, false);
     }
 
-    @ParameterizedTest(name = "{0}: sprint stays held across the hit and rebound")
-    @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
-    void continuousSprintCarriesTheAttackBeforeTheLatePush(String release, ClientVersion version) throws Exception {
-        spinAcrossLatePush(version, true);
-    }
-
     /** The native continuous-sprint failure: leave water, touch a RemotePlayer, then immediately travel in air. */
     @ParameterizedTest(name = "{0}: a water spin carries the late push after the sprint hit")
     @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")

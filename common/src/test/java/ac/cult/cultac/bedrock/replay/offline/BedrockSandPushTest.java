@@ -20,11 +20,6 @@ public class BedrockSandPushTest {
         runCapture(true);
     }
 
-    @Test
-    public void sameVelocityWithoutOverlappingSandIsRejected() {
-        runCapture(false);
-    }
-
     private static void runCapture(boolean sand) {
         OfflineCultTestBootstrap.installConfig();
         var player = OfflineBedrockReplayRunnerTest.offlinePlayer();

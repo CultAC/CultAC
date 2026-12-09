@@ -1,6 +1,5 @@
 package ac.cult.cultac.utils.nmsutil;
 
-import ac.cult.blocksim.engine.VanillaMath;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.bedrock.prediction.state.BedrockBoatProperties;
@@ -22,6 +21,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.CultMath;
+import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 
 public class BoundingBoxSize {
@@ -134,6 +134,9 @@ public class BoundingBoxSize {
         double x = (box.maxX + box.minX) / 2.0;
         double y = box.minY;
         double z = (box.maxZ + box.minZ) / 2.0;
+        // Vec3#yRot reads Mth, whose table rounds its index for a Java client from 26.4.
+        boolean roundedMth =
+                !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4);
         if (entity instanceof PacketEntityTrackXRot rot && EntityTypeUtil.isBoat(entity.type)) {
             float offset = getSingleBoatPassengerOffset(entity);
             if (passengerCount > 1) {
@@ -146,7 +149,8 @@ public class BoundingBoxSize {
                     0.0,
                     height,
                     offset,
-                    player.isBedrockMovement() ? rot.interpYaw : getAttachmentYaw(entity, player));
+                    player.isBedrockMovement() ? rot.interpYaw : getAttachmentYaw(entity, player),
+                    roundedMth);
         } else if (entity instanceof PacketEntityCamel camel) {
             boolean driver = Math.max(passengerIndex, 0) == 0;
             float scale = camel.scale * (camel.isBaby ? getBabyScale(camel, player.getClientVersion()) : 1.0F);
@@ -157,7 +161,7 @@ public class BoundingBoxSize {
             }
             long poseTime = camel.poseTime(player.compensatedWorld.clientGameTime() - 1);
             float height = (float) getCamelBodyAnchorYOffset(camel, player.getClientVersion(), driver, scale, poseTime);
-            rotatePoint(out, 0.0, height, offset * scale, getAttachmentYaw(camel, player));
+            rotatePoint(out, 0.0, height, offset * scale, getAttachmentYaw(camel, player), roundedMth);
         } else {
             EntityTypes.Type type = baseDimensions(entity);
             var points = type.passengers();
@@ -202,7 +206,7 @@ public class BoundingBoxSize {
                 pz *= entity.scale;
             }
             // EntityAttachments uses (float) (PI / 180), unlike the dynamic seat overrides.
-            rotateAttachment(out, px, py, pz, getAttachmentYaw(entity, player));
+            rotateAttachment(out, px, py, pz, getAttachmentYaw(entity, player), roundedMth);
             if (entity.isAvatar() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
                 out.minY = entity == player.compensatedEntities.getSelf()
                         ? (player.pose == Pose.SLEEPING || player.pose == Pose.DYING
@@ -219,7 +223,8 @@ public class BoundingBoxSize {
                         0.0,
                         0.15D * stand * entity.scale,
                         -0.7D * stand * entity.scale,
-                        getAttachmentYaw(entity, player));
+                        getAttachmentYaw(entity, player),
+                        roundedMth);
                 out.minX += sx;
                 out.minY += sy;
                 out.minZ += sz;
@@ -240,7 +245,7 @@ public class BoundingBoxSize {
             ay *= passenger.scale;
             az *= passenger.scale;
         }
-        rotateAttachment(out, ax, ay, az, getAttachmentYaw(passenger, player));
+        rotateAttachment(out, ax, ay, az, getAttachmentYaw(passenger, player), roundedMth);
         out.minX = x - out.minX;
         out.minY = y - out.minY;
         out.minZ = z - out.minZ;
@@ -257,17 +262,20 @@ public class BoundingBoxSize {
         return !type.fixed() && passenger.scale != 1.0F ? y * passenger.scale : y;
     }
 
-    private static void rotateAttachment(SimpleCollisionBox out, double x, double y, double z, float yaw) {
-        rotateRadians(out, x, y, z, -yaw * (float) (Math.PI / 180.0));
+    private static void rotateAttachment(
+            SimpleCollisionBox out, double x, double y, double z, float yaw, boolean roundedMth) {
+        rotateRadians(out, x, y, z, -yaw * (float) (Math.PI / 180.0), roundedMth);
     }
 
-    private static void rotatePoint(SimpleCollisionBox out, double x, double y, double z, float yaw) {
-        rotateRadians(out, x, y, z, -yaw * ((float) Math.PI / 180F));
+    private static void rotatePoint(
+            SimpleCollisionBox out, double x, double y, double z, float yaw, boolean roundedMth) {
+        rotateRadians(out, x, y, z, -yaw * ((float) Math.PI / 180F), roundedMth);
     }
 
-    private static void rotateRadians(SimpleCollisionBox out, double x, double y, double z, float radians) {
-        float cos = VanillaMath.cos(radians);
-        float sin = VanillaMath.sin(radians);
+    private static void rotateRadians(
+            SimpleCollisionBox out, double x, double y, double z, float radians, boolean roundedMth) {
+        float cos = roundedMth ? VanillaMath.roundedCos(radians) : CultMath.cos(radians);
+        float sin = roundedMth ? VanillaMath.roundedSin(radians) : CultMath.sin(radians);
         out.minX = x * cos + z * sin;
         out.minY = y;
         out.minZ = z * cos - x * sin;
@@ -525,6 +533,7 @@ public class BoundingBoxSize {
             case "chicken" -> 0.3F;
             case "rabbit" -> 0.24F;
             case "zombie",
+                    "frostbite",
                     "drowned",
                     "husk",
                     "zombie_villager",
@@ -552,6 +561,7 @@ public class BoundingBoxSize {
                 case "camel", "camel_husk":
                     return 1.4F;
                 case "zombie",
+                        "frostbite",
                         "drowned",
                         "husk",
                         "zombie_villager",
@@ -567,6 +577,7 @@ public class BoundingBoxSize {
             case "chicken", "rabbit" -> 0.4F;
             case "squid", "glow_squid" -> 0.63F;
             case "zombie",
+                    "frostbite",
                     "drowned",
                     "husk",
                     "zombie_villager",

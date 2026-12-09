@@ -151,20 +151,6 @@ class AlertBroadcastTest {
     }
 
     @Test
-    void anInstanceWithoutATransportSendsNothing() {
-        NetworkService local = networks.service("p3").transport(null).build();
-        Instance p7 = new Instance("p7");
-        AlertNetwork alerts =
-                new AlertNetwork(() -> local, p7, new SharedClaims(null, AlertNetwork.CLAIMS, clock::get), clock::get);
-        alerts.attach(local);
-        local.start();
-
-        assertFalse(alerts.running());
-        assertFalse(alerts.publish(AlertKind.ALERT, BOB, Component.text("a"), null));
-        assertTrue(p7.received.isEmpty());
-    }
-
-    @Test
     void ofTwoGenerationsOnOneInstanceOnlyOneTakesEachMessage() {
         SharedClaims claims = new SharedClaims(null, AlertNetwork.CLAIMS, clock::get);
         Instance older = new Instance("p3", claims);

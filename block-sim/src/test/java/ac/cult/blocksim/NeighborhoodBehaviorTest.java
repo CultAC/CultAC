@@ -16,7 +16,7 @@ class NeighborhoodBehaviorTest {
     private static final DataTables DATA;
     private static final BlockPos POS = new BlockPos(0, 64, 0);
     static {
-        try { DATA = DataTables.load("26.3"); }
+        try { DATA = DataTables.load(DataTables.VERSION); }
         catch (Exception e) { throw new ExceptionInInitializerError(e); }
     }
     private static int state(String key) { return DATA.registry().block("minecraft:" + key).defaultState(); }

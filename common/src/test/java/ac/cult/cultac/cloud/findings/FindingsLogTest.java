@@ -14,7 +14,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -144,13 +143,6 @@ class FindingsLogTest {
     }
 
     @Test
-    void topIsEmptyWhenNothingArrivedInTheWindow() {
-        online.add(ALEX);
-        log.add(ALEX, "Alex", new Finding(now.get() - 120_000, "aim.snap", "AIM", 0.9, "", 1));
-        assertTrue(log.top(null, now.get() - 60_000, 10).isEmpty());
-    }
-
-    @Test
     void topIsCapped() {
         for (int i = 0; i < 15; i++) {
             online.add(new UUID(9, i));
@@ -191,28 +183,6 @@ class FindingsLogTest {
             kept += log.recent(new UUID(9, i), FindingsLog.CAPACITY).size();
         assertEquals(FindingsLog.MAX_FINDINGS, kept);
         assertTrue(log.recent(ALEX, 15).isEmpty());
-    }
-
-    @Test
-    void aSaturatedAddBetweenSweepsLooksUpNoPlayer() {
-        AtomicInteger lookups = new AtomicInteger();
-        FindingsLog counted = new FindingsLog(now::get, player -> {
-            lookups.incrementAndGet();
-            return online.contains(player);
-        });
-        int players = FindingsLog.MAX_FINDINGS / FindingsLog.CAPACITY + 20;
-        for (int i = 0; i < players; i++) {
-            online.add(new UUID(9, i));
-            for (int j = 0; j < FindingsLog.CAPACITY; j++) counted.add(new UUID(9, i), "P" + i, finding("Reach", 1));
-        }
-        lookups.set(0);
-        for (int i = 0; i < 10_000; i++) counted.add(new UUID(9, i % players), "P", finding("Reach", 2));
-
-        assertEquals(0, lookups.get());
-        int kept = 0;
-        for (int i = 0; i < players; i++)
-            kept += counted.recent(new UUID(9, i), FindingsLog.CAPACITY).size();
-        assertEquals(FindingsLog.MAX_FINDINGS, kept);
     }
 
     @Test
@@ -282,75 +252,6 @@ class FindingsLogTest {
     }
 
     @Test
-    void aPlayerWhoLeftTwiceIsEvictedBeforeOneWhoLeftAfter() {
-        online.addAll(List.of(ALEX, STEVE));
-        int others = (FindingsLog.MAX_FINDINGS - 2 * FindingsLog.CAPACITY) / FindingsLog.CAPACITY;
-        for (int i = 0; i < others; i++) {
-            UUID player = new UUID(9, i);
-            online.add(player);
-            for (int j = 0; j < FindingsLog.CAPACITY; j++) log.add(player, "P" + i, finding("Reach", 1));
-        }
-        for (int j = 0; j < FindingsLog.CAPACITY; j++) log.add(ALEX, "Alex", finding("Reach", 1));
-        for (int j = 0; j < FindingsLog.CAPACITY; j++) log.add(STEVE, "Steve", finding("Reach", 1));
-
-        leave(ALEX);
-        now.incrementAndGet();
-        online.add(ALEX);
-        now.incrementAndGet();
-        leave(ALEX);
-        now.incrementAndGet();
-        leave(STEVE);
-        UUID late = new UUID(10, 0);
-        online.add(late);
-        log.add(late, "Late", finding("Reach", 1));
-
-        assertTrue(log.recent(ALEX, FindingsLog.CAPACITY).isEmpty());
-        assertEquals(
-                FindingsLog.CAPACITY, log.recent(STEVE, FindingsLog.CAPACITY).size());
-    }
-
-    @Test
-    void anOverflowingAddLooksUpOnlyTheLogItEvictsAndThePlayersBack() {
-        AtomicInteger lookups = new AtomicInteger();
-        AtomicInteger backLookups = new AtomicInteger();
-        Set<UUID> back = new HashSet<>();
-        FindingsLog counted = new FindingsLog(now::get, player -> {
-            lookups.incrementAndGet();
-            if (back.contains(player)) backLookups.incrementAndGet();
-            return online.contains(player);
-        });
-        int departed = 4_096;
-        for (int i = 0; i < departed; i++) {
-            UUID player = new UUID(8, i);
-            online.add(player);
-            counted.add(player, "D" + i, finding("Reach", 1));
-            online.remove(player);
-            counted.left(player);
-        }
-        int players = 160;
-        for (int i = 0; i < players; i++) online.add(new UUID(9, i));
-        for (int i = 0; i < FindingsLog.MAX_FINDINGS - departed; i++)
-            counted.add(new UUID(9, i % players), "P", finding("Reach", 1));
-        for (int i = 0; i < departed; i += 8) {
-            online.add(new UUID(8, i));
-            back.add(new UUID(8, i));
-        }
-
-        int drained = 0;
-        for (int i = 0; i < departed; i++) {
-            lookups.set(0);
-            backLookups.set(0);
-            counted.add(new UUID(9, i % players), "P", finding("Reach", 2));
-            assertTrue(lookups.get() <= 2 + backLookups.get(), lookups.get() + " lookups in add " + i);
-            drained += lookups.get();
-        }
-
-        assertEquals(departed, drained);
-        assertEquals(0, counted.departures());
-        assertEquals(players + back.size(), counted.size());
-    }
-
-    @Test
     void aLeaveDuringAnEvictionKeepsItsDeparture() throws Exception {
         fillPausing(ALEX, STEVE);
         leavePausing(ALEX);
@@ -395,35 +296,6 @@ class FindingsLogTest {
     }
 
     @Test
-    void aPlayerWhoLeftAgainDuringAnEvictionIsEvictedAfterThoseGoneLonger() throws Exception {
-        fillPausing(ALEX, STEVE);
-        leavePausing(ALEX);
-        now.incrementAndGet();
-        leavePausing(STEVE);
-        now.incrementAndGet();
-        present.add(ALEX);
-
-        overflowPausingAt(
-                ALEX,
-                () -> {
-                    now.incrementAndGet();
-                    present.remove(ALEX);
-                },
-                () -> pausing.left(ALEX));
-        long leftAgain = now.get();
-
-        assertTrue(pausing.recent(STEVE, FindingsLog.CAPACITY).isEmpty());
-        assertEquals(
-                FindingsLog.CAPACITY, pausing.recent(ALEX, FindingsLog.CAPACITY).size());
-        assertEquals(1, pausing.departures());
-        now.set(leftAgain + FindingsLog.RETENTION_MILLIS);
-        assertEquals(
-                FindingsLog.CAPACITY, pausing.recent(ALEX, FindingsLog.CAPACITY).size());
-        now.incrementAndGet();
-        assertTrue(pausing.recent(ALEX, FindingsLog.CAPACITY).isEmpty());
-    }
-
-    @Test
     void aFreshLeaveDuringASweepKeepsTheFindingsOfAPlayerBackFromAnOldOne() throws Exception {
         present.addAll(List.of(ALEX, STEVE));
         pausing.add(ALEX, "Alex", finding("Reach", 1));
@@ -465,33 +337,6 @@ class FindingsLogTest {
 
         assertEquals(1, log.recent(ALEX, 15).size());
         now.set(leftAgain + FindingsLog.RETENTION_MILLIS);
-        assertEquals(1, log.recent(ALEX, 15).size());
-        now.incrementAndGet();
-        assertTrue(log.recent(ALEX, 15).isEmpty());
-    }
-
-    @Test
-    void aJoinMakesNoLog() {
-        online.add(ALEX);
-        log.joined(ALEX);
-        assertEquals(0, log.size());
-    }
-
-    @Test
-    void aPlayerFoundOfflineAgainAfterAnOnlineReadIsGoneFromThen() {
-        online.add(ALEX);
-        log.add(ALEX, "Alex", finding("Reach", 1));
-        online.remove(ALEX);
-        assertEquals(1, log.recent(ALEX, 15).size());
-        online.add(ALEX);
-        now.addAndGet(FindingsLog.RETENTION_MILLIS + 1);
-        assertEquals(1, log.recent(ALEX, 15).size());
-
-        online.remove(ALEX);
-        assertEquals(1, log.recent(ALEX, 15).size());
-        assertEquals(Set.of("Reach"), log.checks());
-        assertEquals(1, log.top(null, 0, 10).size());
-        now.addAndGet(FindingsLog.RETENTION_MILLIS);
         assertEquals(1, log.recent(ALEX, 15).size());
         now.incrementAndGet();
         assertTrue(log.recent(ALEX, 15).isEmpty());

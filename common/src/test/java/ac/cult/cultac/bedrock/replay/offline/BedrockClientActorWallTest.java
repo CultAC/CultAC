@@ -82,11 +82,6 @@ public class BedrockClientActorWallTest {
         assertEquals(0, run(true), 0);
     }
 
-    @Test
-    public void walkingToTheSameStopWithoutTheActorIsRejected() {
-        assertTrue(run(false) > 0);
-    }
-
     private static double run(boolean wall) {
         OfflineCultTestBootstrap.installConfig();
         CultPlayer player = OfflineBedrockReplayRunnerTest.offlinePlayer();

@@ -14,7 +14,7 @@ alerts:
         send: false
         # Czy alerty otrzymywane z innych serwerów powinny być przekazywane temu serwerowi?
         receive: false
-    # Zakres alertów dla administracji, która nie wybrała go przez /cult alerts scope: server lub global.
+    # Zakres alertów dla administracji, która nie wybrała go przez /cult alerts server|global: server lub global.
     # global działa tylko przy włączonych alertach sieciowych; w przeciwnym razie używany jest server.
     default-scope: server
 
@@ -51,6 +51,25 @@ launch-safety:
 # Może to poprawić kompatybilność z innymi programami antycheatowymi. Może to powodować problemy z limiterami pakietów.
 # Nie włączaj tej opcji, jeśli nie masz pewności, co robisz.
 disable-pong-cancelling: false
+
+# Na proxy Velocity oferuje klientom liniową interpolację bytów w stylu 26.2, której używają AntiStutter
+# i Interpolation Fix, przez kanał antistutter:linear_3.
+# Cult jest jedynym komponentem, który ją oferuje: rejestracje tego kanału przez inne pluginy nie są przekazywane.
+# Zmiana obowiązuje od następnego wejścia gracza lub zmiany serwera.
+linear-interpolation-opt-in: false
+
+# The plugin channels offered with linear-interpolation-opt-in, at most 8. A client that registers one of them back
+# uses vanilla's linear interpolation for living entities; registrations of these channels by other plugins are not
+# passed on. No usable entry means antistutter:linear_3. A change applies from a player's next join or server switch.
+# docs/linear-interpolation.md in CultAC's source describes the handshake a client implements.
+linear-interpolation-channels:
+  - antistutter:linear_3
+
+# Nie uruchamiaj kontroli, których nie wymienia żadna grupa w punishments.yml: nie zapisują flag, nie cofają graczy
+# i nie anulują pakietów. Niektóre kontrole działają dalej, bo polega na nich inna logika, i nadal cofają graczy za
+# własne flagi. Pluginy nasłuchujące zdarzeń flag nie widzą flag kontroli, których nie wymienia żadna grupa.
+# Zmiana obowiązuje po przeładowaniu.
+skip-unheld-checks: false
 
 # How many inventory clicks should we allow per server tick?
 # Any clicks after this threshold is reached will be cancelled.
@@ -180,6 +199,16 @@ experimental-checks: false
 # po prostu wyrzucić gracza? Jest to wymagane, ponieważ niektóre limitery pakietów nie liczą pakietów anulowanych przez Culta.
 packet-spam-threshold: 100
 
+# Paper obsługuje dziewięć pakietów użycia (use_item, use_item_on) na tyle milisekund i ignoruje pozostałe; na te
+# Cult odpowiada sam. Ustaw tu wartość spam-limiter.incoming-packet-threshold z paper-global.yml serwerów albo -1,
+# jeśli jest tam wyłączona. Zmiana obowiązuje po przeładowaniu.
+incoming-packet-threshold: 300
+
+# Ustaw true, gdy paper-global.yml każdego serwera ma spam-limiter.incoming-packet-threshold: disabled. Cult stosuje
+# wtedy incoming-packet-threshold zamiast serwerów, więc zostaw tam liczbę. Zostaw false, dopóki którykolwiek serwer
+# stosuje własny limit. Zmiana obowiązuje po przeładowaniu.
+enforce-incoming-packet-threshold: false
+
 # Cult jest w stanie egzekwować, że gracz, który nie jest w stanie lotu, nie może mieć więcej niż X milisekund pingu.
 # Wynika to z faktu, że Cult obecnie nie sprawdza latających graczy.
 # Aby wyłączyć, użyj -1.
@@ -205,10 +234,13 @@ max-ping-out-of-flying: 1000
 # Ustaw -1, aby wyłączyć odpytywanie. Ustaw wartość dodatnią, aby odświeżać co X ticków.
 update-permission-ticks: -1
 
-# Velocity only: shared secret for the bridge to the CultAC companion on backend servers.
-# Leave empty to use Velocity's modern-forwarding secret; the companion must use the same value.
+# Shared secret for the CultAC bridge: on Velocity and in the Geyser extension, to the CultAC companion on backend
+# servers; on a server or mod, to a CultAC Geyser extension in front of it, which then gets the companion's server
+# actions for the Bedrock players it inspects (needs the same network.secret on both too).
+# On Velocity, leave empty to use Velocity's modern-forwarding secret; everywhere else it must be set.
+# The other end must use the same value.
 # Use a long random value (at least 32 characters): a short one can be guessed offline.
-# Set enabled to false to open no bridge and send backend servers nothing on its channel; a change needs a proxy restart.
+# Set enabled to false to open no bridge and send backend servers nothing on its channel; a change needs a restart.
 bridge:
   enabled: true
   secret: ""
@@ -443,8 +475,9 @@ cult:
 #   3: MultiActionsC, D and H are InventoryA, B and C. MultiActionsI, J, K, L and S are one
 #      check, InventoryD, whose verbose names the action. MultiActionsM, N, O, P, Q, R and T
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
+#   4: Freecam is FreecamA.
 # A file without this line is read as version 1.
-check-name-version: 3
+check-name-version: 4
 
 config-flavor: V2
-config-version: 20
+config-version: 23

@@ -1,6 +1,7 @@
 # %check_name% - nome da verificação
 # %description% - descrição da verificação
 # %vl% - violações
+# %group_flags% - as violações do grupo na janela por check, ex.: SprintD x15, Timer x2
 # %verbose% - informação extra
 # %player% - nome do jogador
 # [alert] - comando especial para alertar
@@ -143,7 +144,8 @@ Punishments:
 #      check, InventoryD, whose verbose names the action. MultiActionsM, N, O, P, Q, R and T
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
 #      "MultiActions" selects MultiActionsA to E, and "Inventory" selects the Inventory checks.
+#   4: Freecam is FreecamA.
 # A file without this line is read as version 1.
-punishment-check-name-version: 3
+punishment-check-name-version: 4
 
 cult-config-version: 6

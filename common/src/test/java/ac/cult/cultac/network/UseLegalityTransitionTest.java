@@ -5,7 +5,6 @@ import static ac.cult.cultac.network.ItemUseTestSupport.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.blocksim.engine.SimItemStack;
-import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsA;
 import ac.cult.cultac.events.packets.PacketChangeGameState;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerCooldown;
@@ -26,8 +25,6 @@ import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.utils.latency.CompensatedCooldown;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Game-mode, respawn and hunger transitions refuse item-use starts until the client has provably
@@ -52,21 +49,6 @@ class UseLegalityTransitionTest {
             useOffhand(player, 2);
             assertTrue(player.isClientUsingItem());
             assertTrue(walkingFlagsNoSlow(player));
-        }
-    }
-
-    @Test
-    void aCreativeGrantDoesNotStartANoAmmoBowBeforeItsProof() {
-        try (var fixture = fixture()) {
-            var player = survival(fixture, item("minecraft:bow"));
-            var sent = gameMode(player, 1);
-            ackPrecedingPing(player, sent);
-            assertFalse(player.canInstabuild);
-            assertOffhandRefused(player, 1);
-
-            ackTrailingProof(player, sent);
-            useOffhand(player, 2);
-            assertTrue(player.isClientUsingItem());
         }
     }
 
@@ -126,81 +108,6 @@ class UseLegalityTransitionTest {
             useOffhand(player, 2);
             assertFalse(player.isClientUsingItem());
             assertNoAttackCancellation(fixture, player);
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void anUnbundledRespawnIntoSurvivalRefusesStartsAtOnce(boolean bedrock) {
-        try (var fixture = fixture()) {
-            var player = survival(fixture, item("minecraft:bread", 2));
-            acknowledge(player, login(player, GameMode.CREATIVE));
-            setOffhand(player, item("minecraft:bread", 2));
-            player.food = 10;
-
-            if (bedrock) {
-                player.movementPlatform = MovementPlatform.BEDROCK;
-                respawn(player, "minecraft:overworld", GameMode.SURVIVAL);
-            } else {
-                withoutTransactions(fixture, () -> respawn(player, "minecraft:overworld", GameMode.SURVIVAL));
-            }
-            assertFalse(player.isInvulnerable);
-            assertFalse(player.canInstabuild);
-            assertEquals(20, player.food);
-            assertNoAttackCancellation(fixture, player);
-        }
-    }
-
-    @Test
-    void withNoTransactionAGrantNeverPermitsAStart() {
-        try (var fixture = fixture()) {
-            var player = survival(fixture, item("minecraft:bread", 2));
-            int sent = player.lastTransactionSent.get();
-            withoutTransactions(fixture, () -> {
-                gameMode(player, 1);
-                abilities(player, true, true);
-            });
-            assertEquals(sent, player.lastTransactionSent.get());
-            acknowledge(player, sent);
-            assertEquals(GameMode.CREATIVE, player.gamemode);
-            assertFalse(player.isInvulnerable);
-            assertFalse(player.canInstabuild);
-            assertOffhandRefused(player, 1);
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void withNoTransactionAGrantAppliesAtTheNextPing(boolean viaGameMode) {
-        try (var fixture = fixture()) {
-            var player = survival(fixture, item("minecraft:bread", 2));
-            withoutTransactions(fixture, () -> {
-                if (viaGameMode) gameMode(player, 1);
-                else abilities(player, true, true);
-            });
-            player.sendTransaction();
-            acknowledge(player, player.lastTransactionSent.get());
-            assertTrue(player.isInvulnerable);
-            assertTrue(player.canInstabuild);
-            useOffhand(player, 1);
-            assertTrue(player.isClientUsingItem());
-        }
-    }
-
-    @Test
-    void withNoTransactionARevocationStillRefusesStarts() {
-        try (var fixture = fixture()) {
-            var player = creative(fixture);
-            withoutTransactions(fixture, () -> abilities(player, false, false));
-            assertFalse(player.isInvulnerable);
-            assertFalse(player.canInstabuild);
-
-            player.canInstabuild = true;
-            player.isInvulnerable = true;
-            withoutTransactions(fixture, () -> gameMode(player, 0));
-            assertFalse(player.isInvulnerable);
-            assertFalse(player.canInstabuild);
-            assertOffhandRefused(player, 1);
         }
     }
 

@@ -13,6 +13,7 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerInfoUpdate.Ac
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerInfoUpdate.Entry;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPlayerTeam;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.utils.latency.ClientPlayerModes;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -33,6 +34,11 @@ public class PlayerInfoListener {
             PacketSendEvent<ClientboundPlayerInfoUpdate> event,
             CultPlayer receiver,
             ClientboundPlayerInfoUpdate packet) {
+        if (packet.actions().contains(Action.ADD_PLAYER)) {
+            for (Entry entry : packet.entries()) {
+                if (receiver.playerUUID.equals(entry.profileId())) receiver.listed(ClientPlayerModes.name(entry));
+            }
+        }
         if (!packet.actions().contains(Action.UPDATE_GAME_MODE)) {
             track(event, receiver, packet, List.of());
             return;
@@ -103,6 +109,7 @@ public class PlayerInfoListener {
             PacketSendEvent<ClientboundPlayerInfoRemove> event,
             CultPlayer receiver,
             ClientboundPlayerInfoRemove packet) {
+        if (packet.profiles().contains(receiver.playerUUID)) receiver.listed(null);
         if (receiver.isBedrockMovement()) return;
         if (packet.profiles().isEmpty()) return;
         prove(event, receiver, () -> receiver.compensatedEntities.clientPlayerModes.remove(packet.profiles()));

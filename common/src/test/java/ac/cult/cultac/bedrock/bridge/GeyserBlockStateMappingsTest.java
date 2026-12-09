@@ -8,7 +8,10 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.cultac.bedrock.replay.offline.OfflineBlockStateParser;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.data.ModelBlockStates;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import java.util.BitSet;
 import org.geysermc.geyser.GeyserImpl;
 import org.geysermc.geyser.api.block.custom.CustomBlockData;
 import org.geysermc.geyser.level.block.Blocks;
@@ -59,6 +62,48 @@ public class GeyserBlockStateMappingsTest {
             for (var state : BlockRegistries.BLOCK_STATES.get()) {
                 int serverState = OfflineBlockStateParser.parse(state.toString());
                 javaIds[serverState] = state.javaId();
+            }
+            // A session keys Geyser's states by Geyser's own protocol, so they must be that protocol's states in its
+            // order, whichever Java version this Geyser speaks.
+            var geyserVersion = ProtocolVersion.of(GeyserBlockMappingsAccess.javaProtocolVersion());
+            if (geyserVersion != ProtocolVersion.MODEL) {
+                var geyserStates = ModelBlockStates.load(geyserVersion, ProtocolVersion.MODEL);
+                assertEquals(BlockRegistries.BLOCK_STATES.get().size(), geyserStates.sourceCount());
+                for (var state : BlockRegistries.BLOCK_STATES.get()) {
+                    assertEquals(
+                            state.toString(),
+                            OfflineBlockStateParser.parse(state.toString()),
+                            geyserStates.toModel(state.javaId()));
+                }
+            } else {
+                assertEquals(BlockRegistries.BLOCK_STATES.get().size(), registry.stateCount());
+            }
+            // A server state Geyser's Java version lacks reaches Geyser as another block's state. That block's own
+            // states keep its Bedrock block in the palette, though the newer block's states come first.
+            int crystal = registry.with(registry.block("minecraft:ice_crystal").defaultState(), "facing", "west");
+            int cluster = registry.with(registry.block("minecraft:amethyst_cluster").defaultState(), "facing", "west");
+            assertTrue(crystal < cluster);
+            int[] handedOn = javaIds.clone();
+            handedOn[crystal] = javaIds[cluster];
+            var lacking = new BitSet();
+            lacking.set(crystal);
+            for (var mappings : BlockRegistries.BLOCKS.get().values()) {
+                var tables = GeyserBlockStateMappings.tables(mappings, handedOn, lacking);
+                int clusterBlock = mappings.getBedrockBlock(javaIds[cluster]).getRuntimeId();
+                assertEquals(clusterBlock, tables.sentDefinitions()[crystal]);
+                assertEquals(cluster, (int) tables.palette().get(clusterBlock));
+                assertEquals(cluster, tables.sentStates()[crystal]);
+                assertEquals(cluster, tables.sentStates()[cluster]);
+                if (geyserVersion != ProtocolVersion.MODEL) {
+                    // The session's own tables find the states this Geyser lacks and hand them on the same way.
+                    var session = GeyserBlockStateMappings.tables(mappings);
+                    assertTrue(session.foreignStates().get(crystal));
+                    assertFalse(session.foreignStates().get(cluster));
+                    assertEquals(cluster, session.sentStates()[crystal]);
+                    for (int state : session.palette().values()) {
+                        assertFalse(registry.serialize(state), session.foreignStates().get(state));
+                    }
+                }
             }
             for (var mappings : BlockRegistries.BLOCKS.get().values()) {
                 var palette = GeyserBlockStateMappings.invert(mappings, javaIds);

@@ -14,7 +14,7 @@ alerts:
         send: false
         # 此服务器是否接收来自其他子服的作弊消息？
         receive: false
-    # 未通过 /cult alerts scope 选择范围的管理员的默认警报范围：server 或 global。
+    # 未通过 /cult alerts server|global 选择范围的管理员的默认警报范围：server 或 global。
     # global 仅在启用全网警报时生效，否则按 server 处理。
     default-scope: server
 
@@ -53,6 +53,23 @@ launch-safety:
 # 可能会优化和其他反作弊的兼容性，但可能会与数据包限制器冲突
 # 在你不知道你在干什么的情况下，不要启用。
 disable-pong-cancelling: false
+
+# 在 Velocity 代理上，通过 antistutter:linear_3 频道向客户端提供 AntiStutter 和 Interpolation Fix 使用的 26.2 风格实体线性插值。
+# Cult 是唯一提供该频道的组件：其他插件对该频道的注册不会转发给客户端。
+# 更改从玩家下次进入或切换服务器时生效。
+linear-interpolation-opt-in: false
+
+# The plugin channels offered with linear-interpolation-opt-in, at most 8. A client that registers one of them back
+# uses vanilla's linear interpolation for living entities; registrations of these channels by other plugins are not
+# passed on. No usable entry means antistutter:linear_3. A change applies from a player's next join or server switch.
+# docs/linear-interpolation.md in CultAC's source describes the handshake a client implements.
+linear-interpolation-channels:
+  - antistutter:linear_3
+
+# 停止运行 punishments.yml 中没有任何组列出的检查：它们不记录标记，不再回弹玩家，也不再取消数据包。
+# 部分检查因其他逻辑依赖它们而继续运行，并仍会因自身的标记回弹玩家。监听标记事件的插件看不到这些检查的标记。
+# 重载后更改生效。
+skip-unheld-checks: false
 
 # How many inventory clicks should we allow per server tick?
 # Any clicks after this threshold is reached will be cancelled.
@@ -199,6 +216,16 @@ experimental-checks: false
 # 我们认为你应该启用此项，因为有些数据包限制器并不记录被Cult取消的数据包。
 packet-spam-threshold: 100
 
+# Paper 在这么多毫秒内处理九个使用数据包（use_item、use_item_on），其余的会被忽略；这些由 Cult 自行应答。
+# 请设为服务器 paper-global.yml 中 spam-limiter.incoming-packet-threshold 的值；若该项已禁用，则设为 -1。
+# 重载后更改生效。
+incoming-packet-threshold: 300
+
+# 当每台服务器的 paper-global.yml 都已设为 spam-limiter.incoming-packet-threshold: disabled 后，再设为 true。
+# 此后由 Cult 代替服务器应用 incoming-packet-threshold，因此请保留上面的数值。只要还有服务器自行应用该限制，就保持 false。
+# 重载后更改生效。
+enforce-incoming-packet-threshold: false
+
 # 在玩家处于非飞行状态，且ping（延迟）大于多少毫秒后，Cult会踢出这个玩家？
 # 填写-1则关闭
 max-ping-out-of-flying: 1000
@@ -217,10 +244,13 @@ max-ping-out-of-flying: 1000
 # 设为 -1 可禁用轮询。设为正数则每 X tick 刷新一次。
 update-permission-ticks: -1
 
-# Velocity only: shared secret for the bridge to the CultAC companion on backend servers.
-# Leave empty to use Velocity's modern-forwarding secret; the companion must use the same value.
+# Shared secret for the CultAC bridge: on Velocity and in the Geyser extension, to the CultAC companion on backend
+# servers; on a server or mod, to a CultAC Geyser extension in front of it, which then gets the companion's server
+# actions for the Bedrock players it inspects (needs the same network.secret on both too).
+# On Velocity, leave empty to use Velocity's modern-forwarding secret; everywhere else it must be set.
+# The other end must use the same value.
 # Use a long random value (at least 32 characters): a short one can be guessed offline.
-# Set enabled to false to open no bridge and send backend servers nothing on its channel; a change needs a proxy restart.
+# Set enabled to false to open no bridge and send backend servers nothing on its channel; a change needs a restart.
 bridge:
   enabled: true
   secret: ""
@@ -450,8 +480,9 @@ cult:
 #   3: MultiActionsC, D and H are InventoryA, B and C. MultiActionsI, J, K, L and S are one
 #      check, InventoryD, whose verbose names the action. MultiActionsM, N, O, P, Q, R and T
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
+#   4: Freecam is FreecamA.
 # A file without this line is read as version 1.
-check-name-version: 3
+check-name-version: 4
 
 config-flavor: V2
-config-version: 20
+config-version: 23

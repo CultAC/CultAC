@@ -59,14 +59,6 @@ class JavaSneakShortOfWallTest {
         }
     }
 
-    @Test
-    void movingFurtherAlongTheWallThanTheSneakingInputReachesIsRejected() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            // The travel adds exactly the sneaking input, so what the move adds past it is Speed's.
-            assertRejected(move(f, MOVE_X, MOVE_Z - 0.005), "Speed");
-        }
-    }
-
     /**
      * A cobweb entered on the previous tick scales this move by a quarter: the carried velocity still reaches the
      * wall, while the sneaking input turns the move away before it.

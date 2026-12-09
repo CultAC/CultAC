@@ -29,16 +29,21 @@ public class VegetationBehavior extends BlockBehavior {
             case LILY_PAD, FROGSPAWN -> surfaceSupport(level, pos, block, kind == Kind.LILY_PAD ? "supports_lily_pad" : "supports_frogspawn");
             case LEAF_LITTER -> level.isFaceSturdy(state, pos, Direction.UP);
             case SEA_PICKLE -> !level.behavior(state).collisionShape(level, state, pos).face(Direction.UP).isEmpty() || level.isFaceSturdy(state, pos, Direction.UP);
-            // Client light is unknown, so MushroomBlock.canSurvive's light limit is treated as met.
-            case MUSHROOM -> tagged("block", "overrides_mushroom_light_requirement", block)
-                || level.registry().facts(state).has(StateFacts.SOLID_RENDER);
+            // MushroomBlock.canSurvive from 26.4: only Block.canSupportCenter(below, UP).
+            // Before, client light is unknown, so its light limit is treated as met.
+            case MUSHROOM -> level.clientVersion().atLeast(BlockSimClientVersion.V26_4)
+                ? level.isFaceSturdy(state, pos, Direction.UP, SupportType.CENTER)
+                : tagged("block", "overrides_mushroom_light_requirement", block)
+                    || level.registry().facts(state).has(StateFacts.SOLID_RENDER);
             case SMALL_DRIPLEAF -> tagged("block", "supports_small_dripleaf", block)
                 || level.fluidAt(pos.relative(Direction.UP)).isSourceOfType("minecraft:water") && supportTag.contains(block);
         };
     }
     private boolean tagged(String type, String tag, String key) { return data.tags().get(type + ":minecraft:" + tag).contains(key); }
+    /** The fluid tags name source water: a flowing liquid was a second type before 26.4, and 26.4 tests isSourceOfType. */
     private boolean surfaceSupport(SimLevel level, BlockPos pos, String block, String tag) {
-        return (tagged("fluid", tag, level.fluidAt(pos).type()) || tagged("block", tag, block))
+        var fluid = level.fluidAt(pos);
+        return (fluid.isSource() && tagged("fluid", tag, fluid.type()) || tagged("block", tag, block))
             && level.fluidAt(pos.relative(Direction.UP)).is("minecraft:empty");
     }
     private String segmentProperty() {
@@ -59,7 +64,7 @@ public class VegetationBehavior extends BlockBehavior {
             int old = level.stateAt(context.clickedPos());
             return level.registry().block(old) == block
                 ? level.registry().with(old, "pickles", Integer.toString(Math.min(4, number(level, old, "pickles") + 1)))
-                : level.registry().with(block.defaultState(), "waterlogged", Boolean.toString(fluid.is("minecraft:water")));
+                : level.registry().with(block.defaultState(), "waterlogged", Boolean.toString(fluid.isSourceOfType("minecraft:water")));
         }
         return block.defaultState();
     }

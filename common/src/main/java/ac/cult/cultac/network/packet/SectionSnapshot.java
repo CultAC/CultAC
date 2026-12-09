@@ -21,7 +21,7 @@ public final class SectionSnapshot {
     private static final int COPIES = -1;
 
     private final short nonEmpty, fluids;
-    /** The fluid count when the wire (26.1+) or a pooled section with these contents supplied it; -1 otherwise. */
+    /** The wire's fluid count (26.1+), else the fluid count of a pooled section's equal contents; -1 when neither. */
     private final int knownFluids;
 
     private final PalettedSection blocks, biomes;
@@ -86,7 +86,7 @@ public final class SectionSnapshot {
     }
 
     /**
-     * For the chunk codec only: a pinned 26.3 section as the model world reads it, block states as
+     * For the chunk codec only: a pinned model wire section as the model world reads it, block states as
      * {@link PalettedSection#readCanonicalBlocks} with {@code pool}, both counts from the wire, biomes in their wire
      * registry of {@code biomeRegistrySize}; {@code counts} holds its pool counts until {@link #takeBlocks}.
      */
@@ -125,7 +125,7 @@ public final class SectionSnapshot {
         return nonEmpty;
     }
 
-    /** The wire's fluid count (26.1+), else a pooled section's with the same contents; -1 when neither is known. */
+    /** The wire's fluid count (26.1+), else the fluid count of a pooled section's equal contents; -1 when neither. */
     public int knownFluidCount() {
         return knownFluids;
     }
@@ -142,7 +142,7 @@ public final class SectionSnapshot {
     }
 
     public int[] copyBiomes() {
-        int[] values = new int[64];
+        int[] values = new int[biomes.size()];
         for (int i = 0; i < values.length; i++) values[i] = biomes.get(i);
         return values;
     }

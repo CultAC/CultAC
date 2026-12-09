@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.prediction.runner;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.EngineCheck;
 import ac.cult.cultac.checks.impl.prediction.profile.MovementProfiles;
@@ -25,6 +26,7 @@ import lombok.Setter;
 import lombok.ToString;
 
 @ToString
+@RunsUnheld
 public class PacketModHandler extends Check implements EngineCheck, PostPredictionListener {
     /** A later velocity replaces the client's delta movement, so only the newest overridden ones stay candidates. */
     static final int MAX_OVERRIDDEN_VELS = 16;
@@ -166,8 +168,12 @@ public class PacketModHandler extends Check implements EngineCheck, PostPredicti
         boolean usedSecondBread =
                 predictionComplete.getPredictionResult().getInitialStartingVel().hasPacketModifier(this.secondBread);
 
+        // A pending correction replaces the state an exempt move starts from.
+        boolean beforePendingCorrection =
+                predictionComplete.isExempt() && player.getSetbackTeleportUtil().isPendingSetback();
         if (this.secondBread != null
                 && this.secondBread.getOffset() > offsetToFlag
+                && !beforePendingCorrection
                 && !player.compensatedEntities.getSelf().isDead
                 && player.gamemode != GameMode.SPECTATOR) {
             // TODO: Perhaps if the velocity overrode other velocities, we flag multiple times?

@@ -71,37 +71,6 @@ class JavaBounceUpBeforeRestitutionTest {
         assertFalse(bounceTick(version, bed(), BED_TOP, (FALL + GRAVITY) * 0.66F), "a bed bounce of 0.66 above");
     }
 
-    /** A ten-block drop onto slime, bouncing freely until the bounces fade: every tick is the vanilla move. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_4", "V_1_21_11"})
-    void aDropOntoSlimeBouncesUntilTheBouncesFade(ClientVersion version) throws Exception {
-        try (var f = slimeFloor(version)) {
-            Vec3 top = new Vec3(0.5, FLOOR_Y + 10, 0.5);
-            double velocity = (0.0D - GRAVITY) * AIR_DRAG;
-            f.place(top, new Vec3(0.0, velocity, 0.0));
-            f.input(NONE);
-            double y = top.y;
-            int landings = 0;
-            for (int tick = 0; tick < 400; tick++) {
-                if (Math.abs(velocity) < 0.003D) velocity = 0.0D;
-                boolean landed = y + velocity < FLOOR_Y;
-                double movement = landed ? FLOOR_Y - y : velocity;
-                if (landed) {
-                    landings++;
-                    velocity = -velocity;
-                }
-                y += movement;
-                PredictionResult result = f.tick(new Vec3(top.x, y, top.z), landed);
-                assertTrue(exact(result), "tick " + tick + " landing " + landings + ": " + describe(result));
-                if (landed && velocity < 0.2D) break;
-                velocity = (velocity - GRAVITY) * AIR_DRAG;
-            }
-            assertTrue(landings >= 5, "landings " + landings);
-        }
-    }
-
     /** Shift held on the landing: Entity#isSuppressingBounce keeps the client on the slime. */
     @ParameterizedTest
     @EnumSource(

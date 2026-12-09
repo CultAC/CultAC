@@ -1,11 +1,13 @@
 package ac.cult.cultac.utils.latency;
 
+import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.inventory.inventory.MenuType;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -32,6 +34,9 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
     // An acknowledged open_sign_editor whose editor has not yet sent its sign_update.
     private boolean signEditorOpen;
     private int signEditorTransaction;
+    // The newest LocalPlayer's LevelLoadingScreen, and the transaction at which the newest respawn sent replaces it.
+    private boolean levelLoadingScreen;
+    private int respawnTransaction = Integer.MIN_VALUE;
 
     @Getter
     private int ticksOpen;
@@ -160,26 +165,48 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
     }
 
     /**
-     * LocalPlayer#handlePortalTransitionEffect sets no screen in place of a LecternScreen, which is no
-     * AbstractContainerScreen: the client sends no container_close for it. A lectern window the client has handled
-     * closes; one whose open_screen it may not have handled yet stays possible. A dialog that is no pause screen is
-     * not allowed in a portal either, so a container screen it covers is gone with no container_close.
+     * ClientPacketListener#handleOpenBook sets a BookViewScreen in place of the screen on top when
+     * BookViewScreen.BookAccess#fromItem finds book content on the item in that hand. AbstractContainerScreen#removed
+     * sends no container_close, and closing the book leaves no screen.
+     */
+    public void onServerBook(PacketSendEvent<?> event, Hand hand) {
+        CultPlayer.TrackedTransaction proof = player.appendTrailingProofTransaction(event);
+        if (proof == null) return;
+        player.latencyUtils.addRealTimeTask(proof.transaction(), () -> {
+            if (!hasBookContent(player.getInventory().getHandItem(hand))) return;
+            if (signEditorTransaction < proof.transaction()) signEditorOpen = false;
+            possibleOpenWindows.add(null);
+            closeBefore(proof.transaction(), false);
+            closeDialogBefore(proof.transaction());
+        });
+    }
+
+    private static boolean hasBookContent(SimItemStack item) {
+        return item.components().has("minecraft:written_book_content")
+                || item.components().has("minecraft:writable_book_content");
+    }
+
+    /**
+     * LocalPlayer#handlePortalTransitionEffect sets no screen in place of a screen that is not Screen#isAllowedInPortal
+     * and runs closeContainer only for an AbstractContainerScreen. A LecternScreen is a BookViewScreen: a lectern window
+     * the client has handled closes; one whose open_screen it may not have handled yet stays possible. A handled
+     * show_dialog may be on top of the container screen it keeps as its previous screen; DialogScreen#isPauseScreen and
+     * the screens its actions open decide whether that container screen goes without a container_close.
      */
     public void onPortalClosedScreen() {
         int transaction = player.lastTransactionReceived.get();
         boolean closed = possibleOpenWindows.removeIf(
                 window -> window != null && window.type() == MenuType.LECTERN && window.transaction() < transaction);
-        if (dialogMayCover && dialogTransaction < transaction) closed = possibleOpenWindows.add(null) || closed;
-        if (!closed) return;
+        if (!closed && !(dialogMayCover && dialogTransaction < transaction)) return;
         possibleOpenWindows.add(null);
         onClose();
         closeTransaction = transaction;
     }
 
     /**
-     * ClientPacketListener#handleOpenBook sets a BookViewScreen, and the WIN_GAME game event a WinScreen, in place of
-     * any container screen, whose AbstractContainerScreen#removed sends no container_close. Leaving the book sends
-     * nothing, and the credits leave no screen until the respawn they ask for arrives. The client handles the packet
+     * The WIN_GAME game event sets a WinScreen, and the DEMO_EVENT with value 0 a DemoIntroScreen, in place of any
+     * container screen, whose AbstractContainerScreen#removed sends no container_close. The credits leave no screen
+     * until the respawn they ask for arrives, and leaving the demo intro sends nothing. The client handles the packet
      * between the two pings, so a container click it sends between them does not prove the container stayed.
      */
     public void onServerScreenOverContainer(PacketSendEvent<?> event) {
@@ -242,6 +269,30 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
         possibleOpenWindows.add(null);
         signEditorOpen = false;
         onClose();
+    }
+
+    /** ClientPacketListener#startWaitingForNewLevel shows a LevelLoadingScreen in place of any screen. */
+    public void onLocalPlayerCreated() {
+        levelLoadingScreen = true;
+    }
+
+    /** The model replaces the client's LocalPlayer at {@code transaction} with the one a respawn sent now creates. */
+    public void onRespawnSent(int transaction) {
+        respawnTransaction = transaction;
+    }
+
+    /**
+     * A packet whose handler sets a screen in place of the one on top, or none: open_screen, mount_screen_open,
+     * container_close, open_book, open_sign_editor, show_dialog, and the win and demo game events.
+     */
+    public void onServerScreen() {
+        int transaction = Math.max(player.lastTransactionSent.get(), respawnTransaction);
+        player.latencyUtils.addRealTimeTask(transaction, () -> levelLoadingScreen = false);
+    }
+
+    /** Whether the newest LocalPlayer's LevelLoadingScreen is on top: the client handled no packet that replaces it. */
+    public boolean levelLoadingScreenShown() {
+        return levelLoadingScreen;
     }
 
     // A closed screen lets the client change its selected slot again before its next tick.

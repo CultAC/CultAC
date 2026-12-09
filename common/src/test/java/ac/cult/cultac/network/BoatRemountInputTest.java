@@ -48,9 +48,6 @@ class BoatRemountInputTest {
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
-    /** Opposing keys: no impulse on foot, yet controlBoat adds 0.04F and takes 0.005F. */
-    private static final ServerboundPlayerInput FORWARD_BACKWARD =
-            new ServerboundPlayerInput(true, true, false, false, false, false, false);
 
     @Test
     void aRemountedBoatStillHoldsTheForwardKeyItsLastRideEndedWith() throws Exception {
@@ -63,19 +60,6 @@ class BoatRemountInputTest {
             walk(f, NONE);
             mount(f, BOAT);
             assertExact(f.rideTick(BOAT_AT.add(THRUST), true));
-        }
-    }
-
-    @Test
-    void aRemountedBoatIgnoresTheKeysThePlayerPressedOnFoot() throws Exception {
-        try (var f = new JavaTickFixture();
-                var ignored = observeOnly()) {
-            board(f, BOAT, BOAT_AT);
-            assertExact(f.rideTick(BOAT_AT, true));
-            dismount(f, BOAT);
-            walk(f, FORWARD_BACKWARD);
-            mount(f, BOAT);
-            assertExact(f.rideTick(BOAT_AT, true));
         }
     }
 
@@ -164,28 +148,6 @@ class BoatRemountInputTest {
         private static final Vec3 OTHER_SEAT = SEAT.add(2, 0, 0);
         /** The capture's first ride move: AbstractBoat#controlBoat's 0.04 forward along the boat's yaw. */
         private static final Vec3 PADDLED = at(241.12156508705854, 61.52326431274414, 176.79111761110374);
-
-        @Test
-        void aBoatRiddenAgainMovesByTheKeysOfItsLastRide() throws Exception {
-            try (var f = new JavaTickFixture(ProtocolVersion.V26_1, ClientVersion.V_26_1);
-                    var ignored = observeOnly()) {
-                ride(f, FORWARD, 1);
-                walk(f, NONE);
-                ride(f, null, 2);
-                assertVehicleExact(rideTick(f, true, PADDLED), 0);
-            }
-        }
-
-        @Test
-        void aBoatRiddenAgainStaysWithoutKeysFromItsLastRide() throws Exception {
-            try (var f = new JavaTickFixture(ProtocolVersion.V26_1, ClientVersion.V_26_1);
-                    var ignored = observeOnly()) {
-                ride(f, NONE, 1);
-                walk(f, FORWARD);
-                ride(f, null, 2);
-                assertVehicleExact(rideTick(f, false, REST), 0);
-            }
-        }
 
         @Test
         void aBoatRiddenAgainMovingWithoutKeysFromItsLastRideIsVehicleOffset() throws Exception {

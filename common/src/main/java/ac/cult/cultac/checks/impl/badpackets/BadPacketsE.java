@@ -23,6 +23,11 @@ public class BadPacketsE extends Check implements CheckListener {
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        noReminderTicks = 0;
+    }
+
     @CultPacketHandler
     public void onMovePlayer(
             PacketReceiveEvent<ServerboundMovePlayer> event, CultPlayer player, ServerboundMovePlayer packet) {

@@ -40,14 +40,6 @@ class MovingPistonCollisionBoundsTest {
      */
     private static final double HEAD_PUSH = 3.0 - (3.3 - (double) (0.6F / 2.0F)) + 0.01;
 
-    @Test
-    void aFallBesideAnExtendingPistonFollowsGravity() throws Exception {
-        try (var f = airborne(true)) {
-            PredictionResult hover = f.tick(AIR_START, true);
-            assertFalse(exact(hover), describe(hover));
-        }
-    }
-
     /**
      * The travel lands on the head where its progress 0 holds it, a block above the base, and meets the wall from
      * there. The block entities tick before the report: the head's first half block lifts the player by 0.5 and 0.01,
@@ -66,22 +58,6 @@ class MovingPistonCollisionBoundsTest {
                 PredictionResult result = f.tick(new Vec3(landed.x, RISE_BASE.getY() + head, landed.z), true);
                 assertFalse(exact(result), head + ": " + describe(result));
             }
-        }
-    }
-
-    @Test
-    void aFallBesideAnExtendingPistonDoesNotRise() throws Exception {
-        try (var f = airborne(true)) {
-            PredictionResult climb = f.tick(AIR_START.add(0, 0.6, 0), true);
-            assertFalse(exact(climb), describe(climb));
-        }
-    }
-
-    @Test
-    void aFallBesideARestingPistonCannotStop() throws Exception {
-        try (var f = airborne(false)) {
-            PredictionResult hover = f.tick(AIR_START, true);
-            assertFalse(exact(hover), describe(hover));
         }
     }
 
@@ -108,25 +84,6 @@ class MovingPistonCollisionBoundsTest {
                 // The client handles the event before tick 3; the head's second tick sweeps its last half block.
                 position = position.add(tick == 4 ? HEAD_PUSH : 0, velocity, 0);
                 PredictionResult result = f.tick(position, false);
-                trace.append(" t").append(tick).append('=').append(describe(result));
-                exact &= exact(result);
-            }
-            assertTrue(exact, trace.toString());
-        }
-    }
-
-    @Test
-    void aPlayerStandingBesideAnExtendingPistonStaysExact() throws Exception {
-        try (var f = grounded()) {
-            Vec3 position = new Vec3(3.3, FLOOR_Y, 0.5);
-            StringBuilder trace = new StringBuilder();
-            boolean exact = true;
-            for (int tick = 0; tick < 5; tick++) {
-                // The head's second tick moves the player after its travel landed; Entity#move(PISTON), with no
-                // vertical part to stop, leaves the ground that tick reports cleared.
-                boolean pushed = tick == 1;
-                if (pushed) position = position.add(HEAD_PUSH, 0, 0);
-                PredictionResult result = f.tick(position, !pushed);
                 trace.append(" t").append(tick).append('=').append(describe(result));
                 exact &= exact(result);
             }

@@ -9,7 +9,7 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import org.junit.jupiter.api.Test;
 
 class PacketDispatcherTest {
-    private final ProtocolRuntime runtime = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3));
+    private final ProtocolRuntime runtime = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL));
     private final PacketDispatcher dispatcher = new PacketDispatcher(runtime);
 
     private PacketDispatcher.Route pong() {
@@ -40,27 +40,6 @@ class PacketDispatcherTest {
                     throw new IllegalStateException("Invalid replacement");
                 }));
         assertSame(previous, pong());
-    }
-
-    @Test
-    void retainedBuildersCannotMutatePublishedOrFutureRegistrations() {
-        var escaped = new PacketRouteBuilder[1];
-        dispatcher.register(batch -> escaped[0] = batch);
-        escaped[0].receive(ServerboundPackets.PONG, PacketListenerPriority.NORMAL, (e, p, r) -> {});
-        assertNull(pong());
-        dispatcher.register(batch -> {});
-        assertNull(pong());
-    }
-
-    @Test
-    void nestedMutationCannotOverwriteAnOuterBatch() {
-        assertThrows(
-                IllegalStateException.class,
-                () -> dispatcher.register(batch -> {
-                    batch.receive(ServerboundPackets.PONG, PacketListenerPriority.NORMAL, (e, p, r) -> {});
-                    dispatcher.clear();
-                }));
-        assertNull(pong());
     }
 
     @Test

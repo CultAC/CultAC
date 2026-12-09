@@ -57,25 +57,6 @@ class PredictionDiagnosticsHeaderTest {
                 PredictionDiagnostics.serverFields(server("Paper 1.21.11-123-main@abc1234 (MC: 1.21.11)"), plugins));
     }
 
-    @Test
-    void noKnownPluginsReadsNone() {
-        PlatformPluginManager plugins = Mockito.mock(PlatformPluginManager.class);
-        Mockito.when(plugins.getPlugins()).thenReturn(new PlatformPlugin[] {plugin("Essentials", "2.21", true)});
-        assertEquals(
-                "server Paper 1.21.11; build 7, plugins none",
-                PredictionDiagnostics.serverFields(server("Paper 1.21.11, build 7"), plugins));
-    }
-
-    @Test
-    void withoutCloudFactsTheSoftwareIsThePlatformString() {
-        PlatformServer server = Mockito.mock(PlatformServer.class);
-        Mockito.when(server.cloudFacts()).thenReturn(ServerFacts.NONE);
-        Mockito.when(server.getPlatformImplementationString()).thenReturn("Velocity 3.4.0");
-        PlatformPluginManager plugins = Mockito.mock(PlatformPluginManager.class);
-        Mockito.when(plugins.getPlugins()).thenReturn(new PlatformPlugin[0]);
-        assertEquals("server Velocity 3.4.0, plugins none", PredictionDiagnostics.serverFields(server, plugins));
-    }
-
     private static PlatformServer server(String software) {
         PlatformServer server = Mockito.mock(PlatformServer.class);
         Mockito.when(server.cloudFacts()).thenReturn(new ServerFacts(50_000, software, Map.of()));

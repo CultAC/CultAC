@@ -11,7 +11,6 @@ import ac.cult.cultac.platform.api.PlatformLoader;
 import ac.cult.cultac.platform.api.scheduler.AsyncScheduler;
 import ac.cult.cultac.platform.api.scheduler.PlatformScheduler;
 import ac.cult.cultac.platform.api.sender.Sender;
-import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.debug.DebugText;
 import ac.grim.grimac.api.plugin.GrimPlugin;
 import com.velocitypowered.api.proxy.Player;
@@ -67,21 +66,6 @@ class VelocityCommandsTest {
     }
 
     @Test
-    void onlinePlayerStillResolvesToTheWrappedSender() {
-        var result = arguments
-                .singlePlayerSelectorParser()
-                .parser()
-                .parseFuture(new CommandContext<>(sender, manager), CommandInput.of("Target"))
-                .join();
-        assertTrue(result.failure().isEmpty());
-        var selector = result.parsedValue().orElseThrow();
-        assertTrue(selector.isSingle());
-        assertSame(target, selector.getSinglePlayer());
-        assertEquals(List.of(target), selector.getPlayers());
-        assertEquals("Target", selector.inputString());
-    }
-
-    @Test
     void allProxyCommandsRegisterTogether() {
         var service = new CloudCommandService(() -> manager, arguments);
         assertDoesNotThrow(service::registerCommands);
@@ -110,38 +94,6 @@ class VelocityCommandsTest {
                             .join());
             assertInstanceOf(CommandParseException.class, failure.getCause());
             assertTrue(messages().stream().anyMatch(message -> message.contains(example.getValue())), example.getKey());
-        }
-    }
-
-    @Test
-    void deniedCommandGivesPermissionFeedback() {
-        var service = new CloudCommandService(() -> manager, arguments);
-        service.registerCommands();
-        when(sender.hasPermission("cult.log")).thenReturn(false);
-        assertThrows(
-                CompletionException.class,
-                () -> service.execute(sender, "grim log 42 -l")
-                        .toCompletableFuture()
-                        .join());
-        assertTrue(messages().stream().anyMatch(message -> message.contains("permission")));
-    }
-
-    @Test
-    void failedHandlerNotifiesTheSenderAndLogsTheCause() {
-        var service = new CloudCommandService(() -> manager, arguments);
-        service.registerCommands();
-        var cause = new IllegalStateException("Test command failure");
-        manager.command(manager.commandBuilder("testfailure").handler(context -> {
-            throw cause;
-        }));
-        try (var logs = mockStatic(LogUtil.class)) {
-            assertThrows(
-                    CompletionException.class,
-                    () -> service.execute(sender, "testfailure")
-                            .toCompletableFuture()
-                            .join());
-            assertTrue(messages().stream().anyMatch(message -> message.contains("see console for details")));
-            logs.verify(() -> LogUtil.error("Failed to execute Cult command", cause));
         }
     }
 

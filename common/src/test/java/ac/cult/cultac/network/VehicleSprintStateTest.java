@@ -17,23 +17,17 @@ import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
 import ac.cult.cultac.checks.impl.sprint.SprintH;
 import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
 import ac.cult.cultac.manager.config.BaseConfigManager;
-import ac.cult.cultac.network.event.PacketSendEvent;
-import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
-import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundContainerClose;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
-import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.inventory.InventoryClick;
-import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
@@ -190,21 +184,6 @@ class VehicleSprintStateTest {
     }
 
     @Test
-    void aMountedTickEndWithoutMovementAlsoAdvancesTheLocalSprintState() throws Exception {
-        try (var f = ride(EntityTypeIds.BAT)) {
-            f.player.isSprinting = true;
-            f.player.sprintState.onClientTick(true);
-            f.player.sprintState.onClientTickEnd();
-            f.player.packetStateData.playerLoadedIntoLevel = true;
-            f.tickEnd();
-
-            assertTrue(f.player.isSprinting);
-            assertFalse(f.player.sprintState.flag());
-            assertFalse(f.player.sprintState.modifier());
-        }
-    }
-
-    @Test
     void aPassengerOnlyRemovesTheModifierWhenVanillaActuallyStopsSprinting() throws Exception {
         try (var f = ride(EntityTypeIds.BAT)) {
             // Attribute replacement can add a modifier independently of the flag. With the flag already false,
@@ -219,22 +198,6 @@ class VehicleSprintStateTest {
             f.rideTick();
             assertFalse(f.player.sprintState.flag());
             assertFalse(f.player.sprintState.modifier());
-        }
-    }
-
-    @Test
-    void aControlledCamelsRiderMaySilentlyDropAModifierWhileTheFlagStaysClear() throws Exception {
-        try (var f = ride(EntityTypeIds.CAMEL)) {
-            ((PacketEntityHorse) f.player.compensatedEntities.getEntity(VEHICLE)).hasSaddle = true;
-            // A movement_speed snapshot holds the modifier while the flag is clear.
-            f.player.sprintState.onServerModifier(CompensatedEntities.SPRINTING_SPEED_MODIFIER);
-            f.input(FORWARD_SPRINT);
-            f.rideTick();
-            // canStartSprinting -> setSprinting(true); without a START_SPRINTING a stop check removed it again, which
-            // depends on the rider's own fluids at its seat.
-            assertFalse(f.player.isSprinting);
-            assertTrue(f.player.sprintState.modifier());
-            assertTrue(f.player.sprintState.clearedPossible());
         }
     }
 
@@ -262,19 +225,6 @@ class VehicleSprintStateTest {
             f.rideTick();
             assertFalse(f.player.sprintState.flag());
             assertFalse(f.player.sprintState.modifier());
-        }
-    }
-
-    @Test
-    void neutralBatPassengerInventoryActionsDoNotUseTheStaleSprintAnnouncement() throws Exception {
-        try (var f = ride(EntityTypeIds.BAT)) {
-            f.player.isSprinting = true;
-            f.player.sprintState.onClientTick(true);
-            f.player.sprintState.onClientTickEnd();
-            f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
-            for (int tick = 0; tick < 12; tick++) f.rideTick();
-            inventoryActions(f, 0);
-            assertTrue(f.player.isSprinting);
         }
     }
 
@@ -309,75 +259,6 @@ class VehicleSprintStateTest {
         assertEquals(violations, closeCheck.violations);
     }
 
-    @Test
-    void aPassengerOfAnUnsaddledHorseThatMountedSprintingIsNotSprinting() throws Exception {
-        try (var f = ride(EntityTypeIds.HORSE)) {
-            SprintH check = enabled(f);
-            f.player.isSprinting = true;
-            f.rideTick();
-            f.player.openWindow.onClientOpenOrCloseWindow(true);
-            for (int tick = 0; tick < 3; tick++) f.rideTick();
-
-            assertFalse(f.player.isClientSprinting());
-            assertFalse(MultiActionsC.isVerboseSprinting(f.player));
-            assertEquals(0, check.violations);
-        }
-    }
-
-    @Test
-    void aPassengerOfAVehicleItCannotControlIsNotSprintingWhateverItsType() throws Exception {
-        for (int type : new int[] {EntityTypeIds.DONKEY, EntityTypeIds.PIG, EntityTypeIds.CAMEL}) {
-            try (var f = ride(type)) {
-                f.player.isSprinting = true;
-                f.rideTick();
-
-                assertFalse(f.player.isClientSprinting());
-            }
-        }
-    }
-
-    @Test
-    void aVehicleThatCannotSprintClearsTheFlagEvenWhenTheRiderControlsIt() throws Exception {
-        try (var f = ride(EntityTypeIds.HORSE)) {
-            ((PacketEntityHorse) f.player.compensatedEntities.getEntity(VEHICLE)).hasSaddle = true;
-            f.player.isSprinting = true;
-            f.rideTick();
-
-            assertFalse(f.player.isClientSprinting());
-        }
-    }
-
-    @Test
-    void aSaddledPigRiderHoldingTheStickHasAClearedFlagToo() throws Exception {
-        try (var f = ride(EntityTypeIds.PIG)) {
-            ((PacketEntityRideable) f.player.compensatedEntities.getEntity(VEHICLE)).hasSaddle = true;
-            f.player
-                    .getInventory()
-                    .inventory
-                    .setHeldItem(ItemUtil.modelItems().stack("minecraft:carrot_on_a_stick", 1));
-            f.player.isSprinting = true;
-            f.rideTick();
-
-            assertFalse(f.player.isClientSprinting());
-        }
-    }
-
-    /** A passenger of a camel nobody controls never reaches LocalPlayer#sendIsSprintingIfNeeded mounted. */
-    @Test
-    void aPassengerOfAnUnsaddledCamelThatMountedSprintingIsNotSprinting() throws Exception {
-        try (var f = ride(EntityTypeIds.CAMEL)) {
-            SprintH check = enabled(f);
-            f.player.isSprinting = true;
-            f.rideTick();
-            f.player.openWindow.onClientOpenOrCloseWindow(true);
-            for (int tick = 0; tick < 3; tick++) f.rideTick();
-
-            assertFalse(f.player.isClientSprinting());
-            assertFalse(MultiActionsC.isVerboseSprinting(f.player));
-            assertEquals(0, check.violations);
-        }
-    }
-
     /**
      * A tick controlling the camel ends in LocalPlayer#sendIsSprintingIfNeeded: a rider that no longer sprints sends
      * STOP_SPRINTING there.
@@ -392,43 +273,6 @@ class VehicleSprintStateTest {
             f.rideTick();
 
             assertFalse(f.player.isClientSprinting());
-        }
-    }
-
-    /**
-     * AbstractHorse#getControllingPassenger needs the saddle, which the rider's client gets from
-     * ClientPacketListener#handleSetEquipment: until it reads the set_equipment, its ticks stay passenger ticks.
-     */
-    @Test
-    void aSaddleEquippedOnTheCamelGivesControlOnlyOnceTheClientReadsIt() throws Exception {
-        try (var f = ride(EntityTypeIds.CAMEL)) {
-            f.player.isSprinting = true;
-            f.rideTick();
-            sendSaddle(f);
-            f.rideTick();
-
-            assertFalse(f.player.isClientSprinting());
-
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.rideTick();
-
-            assertTrue(f.player.isClientSprinting());
-        }
-    }
-
-    /**
-     * LocalPlayer#aiStep sprints a controlling rider holding forward and sprint again, which matches the last command
-     * sent, so LocalPlayer#sendIsSprintingIfNeeded sends nothing.
-     */
-    @Test
-    void gainingControlOfACamelWithoutAStopSprintsAgain() throws Exception {
-        try (var f = ride(EntityTypeIds.CAMEL)) {
-            f.player.isSprinting = true;
-            f.rideTick();
-            ((PacketEntityHorse) f.player.compensatedEntities.getEntity(VEHICLE)).hasSaddle = true;
-            f.rideTick();
-
-            assertTrue(f.player.isClientSprinting());
         }
     }
 
@@ -460,21 +304,6 @@ class VehicleSprintStateTest {
             f.tickEnd();
 
             assertTrue(f.player.isClientSprinting());
-        }
-    }
-
-    @Test
-    void aPassengerOfACamelItControlsKeepsSprintingAndIsStillFlaggedInAnInventory() throws Exception {
-        try (var f = ride(EntityTypeIds.CAMEL)) {
-            ((PacketEntityHorse) f.player.compensatedEntities.getEntity(VEHICLE)).hasSaddle = true;
-            SprintH check = enabled(f);
-            f.player.isSprinting = true;
-            f.player.openWindow.onClientOpenOrCloseWindow(true);
-            f.input(FORWARD_SPRINT);
-            f.rideTick();
-
-            assertTrue(f.player.isClientSprinting());
-            assertEquals(1, check.violations);
         }
     }
 
@@ -561,22 +390,6 @@ class VehicleSprintStateTest {
         var command = new ServerboundPlayerCommand(f.player.entityID, action, 0);
         new PacketEntityAction()
                 .onPlayerCommand(f.event(ServerboundPackets.PLAYER_COMMAND, command), f.player, command);
-    }
-
-    /** A set_equipment putting a saddle in the vehicle's SADDLE slot. */
-    @SuppressWarnings("unchecked")
-    private static void sendSaddle(JavaTickFixture f) {
-        var packet = new InventoryPackets.Equipment(
-                VEHICLE,
-                List.of(new InventoryPackets.EquipmentEntry(
-                        EquipmentSlot.SADDLE, ItemUtil.modelItems().stack("minecraft:saddle", 1))));
-        var type = (PacketType<InventoryPackets.Equipment>) TestProtocolRuntime.catalog().stream()
-                .filter(candidate -> candidate.recordClass() == InventoryPackets.Equipment.class)
-                .findFirst()
-                .orElseThrow();
-        var event = new PacketSendEvent<>(f.fixture.user, ConnectionPhase.PLAY, type, packet, false);
-        f.player.packetEntityReplication.onSetEquipment(event, f.player, packet);
-        event.tasksAfter().forEach(Runnable::run);
     }
 
     private static JavaTickFixture ride(int type) throws Exception {

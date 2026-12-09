@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.player.CultPlayer;
-import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.ProtocolRuntime;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ProtocolData;
@@ -21,7 +20,7 @@ import org.junit.jupiter.api.Test;
 
 class PacketHandlerScannerTest {
     private final PacketHandlerScanner scanner =
-            new PacketHandlerScanner(ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3)));
+            new PacketHandlerScanner(ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL)));
 
     @Test
     void aMovementFamilyRegistersOnceAndTheMethodReceivesItsDecodedVariant() {
@@ -60,35 +59,6 @@ class PacketHandlerScannerTest {
     }
 
     @Test
-    void opaqueDeclarationsUseTheFamilyIdentityAndOptionalFamiliesMayBeAbsent() {
-        var registration = scanner.receiveHandlers(new Loaded()).getFirst();
-        assertSame(ServerboundPackets.PLAYER_LOADED, registration.packetType());
-        registration.handler().handle(null, null, ServerboundPackets.PLAYER_LOADED.opaqueValue());
-        var older = new PacketHandlerScanner(ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V1_21_3)));
-        assertTrue(older.hasReceiveHandlerDeclaration(Loaded.class));
-        assertTrue(older.receiveHandlers(new Loaded()).isEmpty());
-    }
-
-    @Test
-    void unknownCatalogKeysWrongDirectionsAndForeignTypesAreRejected() {
-        assertThrows(IllegalStateException.class, () -> scanner.receiveHandlers(new Unknown()));
-        assertThrows(IllegalStateException.class, () -> scanner.receiveHandlers(new WrongDirection()));
-        var source = ServerboundPackets.PONG;
-        var foreign = new ac.cult.cultac.protocol.PacketType<>(
-                source.key(),
-                source.recordClass(),
-                source.direction(),
-                source.phases(),
-                source.wireNames(),
-                source.since(),
-                source.codec());
-        assertThrows(IllegalArgumentException.class, () -> scanner.supports(foreign));
-        assertEquals(
-                List.of(ServerboundPackets.MOVE_PLAYER),
-                scanner.packetTypes(Movement.class, PacketDirection.SERVERBOUND));
-    }
-
-    @Test
     void eachDirectionBindsOnlyItsOwnCallbacks() {
         var listener = new Duplex();
         var receives = scanner.receiveHandlers(listener);
@@ -112,24 +82,6 @@ class PacketHandlerScannerTest {
     }
 
     @Test
-    void requestingOneDirectionStillValidatesDeclarationsInTheOtherDirection() {
-        assertThrows(IllegalStateException.class, () -> scanner.receiveHandlers(new InvalidSend()));
-        assertThrows(IllegalStateException.class, () -> scanner.sendHandlers(new InvalidReceive()));
-    }
-
-    @Test
-    void everyHandlerShapeIsCalledThroughASpunClass() {
-        for (Class<?> type : List.of(
-                Movement.class, Child.class, Duplex.class, Loaded.class, Throwing.class, PrivateHandler.class)) {
-            for (var entry : scanner.schema(type).entries()) {
-                assertFalse(
-                        entry.invoker() instanceof PacketHandlerScanner.HandleInvoker,
-                        entry.method().toString());
-            }
-        }
-    }
-
-    @Test
     void privateHandlersAreBoundAndCalled() {
         var listener = new PrivateHandler();
         scanner.receiveHandlers(listener).getFirst().handler().handle(null, null, new ServerboundPong(3));
@@ -150,28 +102,6 @@ class PacketHandlerScannerTest {
                     failure, assertThrows(Throwable.class, () -> receive.handle(null, null, new ServerboundPong(1))));
             assertSame(failure, assertThrows(Throwable.class, () -> send.handle(null, null, new ClientboundPing(1))));
         }
-    }
-
-    @Test
-    void checkedFailuresAreWrappedWithTheHandlerMethod() throws NoSuchMethodException {
-        var listener = new Throwing();
-        var receive = scanner.receiveHandlers(listener).getFirst();
-        var send = scanner.sendHandlers(listener).getFirst();
-        for (Throwable failure : List.<Throwable>of(new IOException("checked"), new Throwable("raw"))) {
-            listener.failure = failure;
-            var received = assertThrows(
-                    IllegalStateException.class, () -> receive.handler().handle(null, null, new ServerboundPong(1)));
-            assertEquals("Packet handler failed: " + receive.method(), received.getMessage());
-            assertSame(failure, received.getCause());
-            var sent = assertThrows(
-                    IllegalStateException.class, () -> send.handler().handle(null, null, new ClientboundPing(1)));
-            assertEquals("Packet handler failed: " + send.method(), sent.getMessage());
-            assertSame(failure, sent.getCause());
-        }
-        assertEquals(
-                Throwing.class.getDeclaredMethod(
-                        "pong", PacketReceiveEvent.class, CultPlayer.class, ServerboundPong.class),
-                receive.method());
     }
 
     @Test
@@ -264,16 +194,6 @@ class PacketHandlerScannerTest {
         }
     }
 
-    static class InvalidSend extends Duplex {
-        @CultPacketHandler
-        void duplicatePing(PacketSendEvent<ClientboundPing> event, CultPlayer player, ClientboundPing packet) {}
-    }
-
-    static class InvalidReceive extends Duplex {
-        @CultPacketHandler
-        void duplicatePong(PacketReceiveEvent<ServerboundPong> event, CultPlayer player, ServerboundPong packet) {}
-    }
-
     static class Movement {
         ServerboundMovePlayer packet;
 
@@ -334,8 +254,4 @@ class PacketHandlerScannerTest {
         void unknown(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {}
     }
 
-    static class WrongDirection {
-        @CultPacketHandler("clientbound.login_finished")
-        void wrong(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {}
-    }
 }

@@ -78,7 +78,7 @@ public final class PassengerRideTick {
                         anchor == null ? onGround.determinePessimistically() : anchor.onGround(),
                         anchor == null ? support : anchor.support(), state.stuckSpeed(), state.fallDistance(),
                         anchor == null ? ClientPistonDeltas.NONE : anchor.pistonDeltas(), state.powderContact(),
-                        false, false, state.playerEyeFluidContact()), onFootJumpDelay,
+                        false, false, state.playerEyeFluidContact(), false), onFootJumpDelay,
                         state.movementPatch(), state.fluidTagOrder(), player.pose, recorded, hard, false));
             }
         }
@@ -295,6 +295,13 @@ public final class PassengerRideTick {
     /** The movements the last ride tick recorded after its travel, which the next travel replays. */
     public List<JavaInsideBlockEffects.RecordedMove> recordedMoves() {
         return states.isEmpty() ? List.of() : states.getFirst().recorded();
+    }
+
+    /** The poses the kept states' Player#updatePlayerPose left. */
+    public List<Pose> poses() {
+        List<Pose> poses = new ArrayList<>(1);
+        for (State state : states) if (!poses.contains(state.pose())) poses.add(state.pose());
+        return poses;
     }
 
     public boolean inFluid() {

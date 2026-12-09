@@ -60,8 +60,7 @@ public interface HostContext {
     /**
      * Installs signed build {@code number} as {@code /cult update <number>} does (state file, log, webhook), naming
      * {@code requestedBy} in the log and webhook lines; a non-null {@code branch} requires the manifest to be signed for
-     * it. Completes with the result line. Loaders built before this method existed lack it, so engines look it up
-     * before calling it.
+     * it. Completes with the result line.
      */
     default CompletionStage<String> installBuild(long number, String branch, String requestedBy) {
         return CompletableFuture.completedFuture("update refused: this server does not install builds");

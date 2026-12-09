@@ -31,7 +31,8 @@ public final class WatchableIndexUtil {
 
     /**
      * The index of the type's DATA_BABY_ID, or -1 without one. AgeableMob defines it for its subclasses; Zombie,
-     * Zoglin and Piglin each define their own, Piglin after AbstractPiglin's DATA_IMMUNE_TO_ZOMBIFICATION.
+     * Zoglin and Piglin each define their own, Piglin after AbstractPiglin's DATA_IMMUNE_TO_ZOMBIFICATION. 26.4's
+     * Frostbite is a Zombie.
      */
     public static int babyIndex(int type) {
         if (EntityTypeUtil.isAgeable(type)) return AGEABLE_BABY;
@@ -39,13 +40,18 @@ public final class WatchableIndexUtil {
                 || type == EntityTypeIds.HUSK
                 || type == EntityTypeIds.DROWNED
                 || type == EntityTypeIds.ZOMBIE_VILLAGER
-                || type == EntityTypeIds.ZOMBIFIED_PIGLIN) return ZOMBIE_BABY;
+                || type == EntityTypeIds.ZOMBIFIED_PIGLIN
+                || EntityTypeUtil.isType(type, "frostbite")) return ZOMBIE_BABY;
         if (type == EntityTypeIds.ZOGLIN) return ZOGLIN_BABY;
         if (type == EntityTypeIds.PIGLIN) return PIGLIN_BABY;
         return -1;
     }
 
-    /** Fields whose native inheritance or representation changed within protocols 768–777. */
+    /**
+     * Fields whose native inheritance or representation changed within the supported protocols. 26.4 moves none of
+     * them: its one new synced field, Zombie's DATA_FROSTBITE_CONVERSION_ID at 19, follows every Zombie field read here
+     * and shifts only ZombieVillager's three fields, to 20..22.
+     */
     public record Layout(
             int pigBoostTime,
             int striderBoostTime,
@@ -76,7 +82,7 @@ public final class WatchableIndexUtil {
             case V1_21_6, V1_21_7, V1_21_9 -> HAPPY_GHAST;
             case V1_21_11 -> NAUTILUS;
             case V26_1 -> AGE_LOCKED;
-            case V26_2, V26_3 -> CUBE_MOB;
+            case V26_2, V26_3, V26_4 -> CUBE_MOB;
         };
     }
     /** AgeableMob adds AGE_LOCKED in 26.1 before TamableAnimal's flags. */

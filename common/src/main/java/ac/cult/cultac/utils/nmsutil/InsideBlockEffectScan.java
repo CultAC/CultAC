@@ -1,6 +1,7 @@
 package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.data.BlockFamilies;
+import ac.cult.blocksim.data.BlockTags;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
@@ -11,6 +12,8 @@ public final class InsideBlockEffectScan {
     public static final int POWDER = 1, WEB = 2, BERRY = 4, HONEY = 8, BUBBLE = 16;
     private static final int STUCK = POWDER | WEB | BERRY;
     private static final int ALL = STUCK | HONEY | BUBBLE;
+    // A fluid or a FALL_DAMAGE_RESETTING block, which only a 26.4 fall-distance pass reads.
+    private static final int FALL = 32;
     private static final int MAX_CELLS = 128;
     private static final double PADDING = 2.0D * 1.0E-5F;
 
@@ -27,6 +30,14 @@ public final class InsideBlockEffectScan {
     public static boolean mayHaveEffects(
             CultPlayer player, SimpleCollisionBox from, SimpleCollisionBox to, boolean stuckOnly) {
         return mayHaveEffects(from, to, stuckOnly ? STUCK : ALL, player.compensatedWorld, null);
+    }
+
+    /**
+     * Whether the sweep from {@code from} to {@code to} may meet a fluid or a FALL_DAMAGE_RESETTING block, which
+     * Entity#applyEffectsFromBlocks reads for the fall distance from 26.4.
+     */
+    public static boolean mayAffectFall(CultPlayer player, SimpleCollisionBox from, SimpleCollisionBox to) {
+        return mayHaveEffects(from, to, FALL, player.compensatedWorld, null);
     }
 
     /** Whether a bubble column may lie in the sweep from {@code from} to {@code to}. */
@@ -91,6 +102,9 @@ public final class InsideBlockEffectScan {
                 for (int z = z0; z <= z1; z++) {
                     int state = lookup == null ? world.getBlockStateIdAt(x, y, z) : lookup.get(x, y, z);
                     if ((effects(state) & wanted) != 0) return true;
+                    if (wanted == FALL
+                            && (BlockTags.FALL_DAMAGE_RESETTING.test(state)
+                                    || !ClientFluidQueries.modelFluid(state).isEmpty())) return true;
                 }
         return false;
     }

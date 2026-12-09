@@ -369,8 +369,14 @@ public final class ClientFluidQueries {
                 || x >= Math.ceil(box.maxX)
                 || z < Math.floor(box.minZ)
                 || z >= Math.ceil(box.maxZ)) return 0;
+        // 26.1+ reads the eye inside EntityFluidInteraction#update, behind the gate on the whole body's cells.
         if (!player.compensatedWorld.mayHaveFluid(
-                x, (int) Math.floor(box.minY), z, x, (int) Math.ceil(box.maxY) - 1, z)) return 0;
+                (int) Math.floor(box.minX),
+                (int) Math.floor(box.minY),
+                (int) Math.floor(box.minZ),
+                (int) Math.ceil(box.maxX) - 1,
+                (int) Math.ceil(box.maxY) - 1,
+                (int) Math.ceil(box.maxZ) - 1)) return 0;
         int holders = 0;
         for (int y = (int) Math.floor(box.minY); y < Math.ceil(box.maxY); y++) {
             BlockPos pos = new BlockPos(x, y, z);

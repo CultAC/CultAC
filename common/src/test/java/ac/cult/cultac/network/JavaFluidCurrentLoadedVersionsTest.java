@@ -144,7 +144,7 @@ class JavaFluidCurrentLoadedVersionsTest {
     }
 
     private static RecordReceiveFixture fixture(ClientVersion version) throws Exception {
-        var f = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        var f = new RecordReceiveFixture(ProtocolVersion.MODEL);
         JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
         f.player.compensatedWorld.ensureValidationChunkLoaded(0, 0);
         assertFalse(f.player.compensatedWorld.isChunkLoaded(1, 0));

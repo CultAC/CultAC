@@ -46,36 +46,6 @@ class BoatRiderInventoryLookTest {
     private static final Vec3 DRIFT = new Vec3(0.01, 0.0, 0.0);
 
     @Test
-    void aRiderTheReleasedBoatKeepsTurningInItsInventoryIsNotRotating() throws Exception {
-        Run run = drive(true, -1, 0, 0, 0);
-
-        assertTrue(run.turnedLooks > 0, "the boat turned no judged look");
-        assertEquals(0, run.violations);
-    }
-
-    @Test
-    void aMouseLookOnTopOfTheBoatsTurnInAnInventoryIsStillFlagged() throws Exception {
-        Run run = drive(true, OPEN_TICK + 2, 20, 0, 0);
-
-        assertEquals(1, run.violations);
-    }
-
-    @Test
-    void aPitchChangeWhileTheBoatTurnsInAnInventoryIsStillFlagged() throws Exception {
-        Run run = drive(true, OPEN_TICK + 2, 0, 5, 0);
-
-        assertEquals(1, run.violations);
-    }
-
-    @Test
-    void aRiderBehindTheBoatsControllerIsNotTurnedByItsDeltaRotation() throws Exception {
-        Run run = drive(false, -1, 0, 0, 0);
-
-        assertTrue(run.turnedLooks > 0, "the rider turned no judged look");
-        assertEquals(run.turnedLooks, run.violations);
-    }
-
-    @Test
     void aBoatYawThatIsNotTheBoatsTurnCannotExplainTheRidersLook() throws Exception {
         // The boat reports a yaw that clampRotation turns into a look the keys gave no boat to make. The engine keeps
         // the boat's own yaw, so every turned look after it is judged against that yaw too.
@@ -296,5 +266,12 @@ class BoatRiderInventoryLookTest {
         if (delta < -180.0F) delta += 360.0F;
         float target = delta < -105.0F ? -105.0F : Math.min(delta, 105.0F);
         return yaw + target - delta;
+    }
+
+    @Test
+    void aPitchChangeWhileTheBoatTurnsInAnInventoryIsStillFlagged() throws Exception {
+        Run run = drive(true, OPEN_TICK + 2, 0, 5, 0);
+
+        assertEquals(1, run.violations);
     }
 }

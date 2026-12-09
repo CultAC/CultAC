@@ -18,7 +18,7 @@ class ReceivedMotionHeightmapsTest {
     void rainCoverFollowsReceivedHeightsBlockChangesAndTagGenerations() throws Exception {
         ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.installConfig();
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var world = player.compensatedWorld;
             var dimension = player.getWorldRegistries().dimension("minecraft:overworld");

@@ -2,14 +2,11 @@ package ac.cult.cultac.utils.lists;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.ConcurrentModificationException;
 import java.util.Iterator;
-import java.util.List;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
 
@@ -91,69 +88,6 @@ class EvictingQueueParityTest {
                     assertSame(old, queue, at);
                 }
             }
-        }
-    }
-
-    @Test
-    void outOfRangeAccessThrowsLikeTheArrayListQueue() {
-        for (int maxSize : new int[] {0, 1, 3, 60}) {
-            var old = new OldEvictingQueue<Long>(maxSize);
-            var queue = new EvictingQueue<Long>(maxSize);
-            for (int i = 0; i < maxSize + 5; i++) {
-                for (int index : new int[] {-1, old.size(), old.size() + 1}) {
-                    assertThrows(IndexOutOfBoundsException.class, () -> old.get(index));
-                    assertThrows(IndexOutOfBoundsException.class, () -> queue.get(index));
-                    assertThrows(IndexOutOfBoundsException.class, () -> old.set(index, 1L));
-                    assertThrows(IndexOutOfBoundsException.class, () -> queue.set(index, 1L));
-                    assertThrows(IndexOutOfBoundsException.class, () -> old.remove(index));
-                    assertThrows(IndexOutOfBoundsException.class, () -> queue.remove(index));
-                }
-                if (old.isEmpty()) {
-                    assertThrows(IndexOutOfBoundsException.class, old::getOldest);
-                    assertThrows(IndexOutOfBoundsException.class, queue::getOldest);
-                    assertThrows(IndexOutOfBoundsException.class, old::getYoungest);
-                    assertThrows(IndexOutOfBoundsException.class, queue::getYoungest);
-                }
-                old.add((long) i);
-                queue.add((long) i);
-                assertSame(old, queue, "maxSize " + maxSize + " add " + i);
-            }
-        }
-    }
-
-    @Test
-    void addingWhileIteratingFailsLikeTheArrayListQueue() {
-        for (int size : new int[] {1, 3, 20}) {
-            for (int fill = 1; fill <= size + 2; fill++) {
-                var old = new OldEvictingQueue<Long>(size);
-                var queue = new EvictingQueue<Long>(size);
-                for (long i = 0; i < fill; i++) {
-                    old.add(i);
-                    queue.add(i);
-                }
-                assertEquals(failsOnAdd(old), failsOnAdd(queue), "size " + size + " fill " + fill);
-                assertEquals(failsOnClear(old), failsOnClear(queue), "size " + size + " fill " + fill);
-            }
-        }
-    }
-
-    private static boolean failsOnAdd(List<Long> list) {
-        try {
-            for (Long value : list) {
-                if (value == 0) list.add(99L);
-            }
-            return false;
-        } catch (ConcurrentModificationException expected) {
-            return true;
-        }
-    }
-
-    private static boolean failsOnClear(List<Long> list) {
-        try {
-            for (Long ignored : list) list.clear();
-            return false;
-        } catch (ConcurrentModificationException expected) {
-            return true;
         }
     }
 

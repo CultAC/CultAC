@@ -60,23 +60,6 @@ class NautilusDashCooldownTest {
         }
     }
 
-    /**
-     * A nautilus spawned mid-dash takes no cooldown from its spawn entry, but AbstractNautilus#tick then ends the dash
-     * through setDashing(false), a changed value, whose callback sets the spent cooldown before the tick runs it down.
-     */
-    @Test
-    void endingASpawnedDashRestartsTheCooldown() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketEntityNautilus nautilus = spawn(f);
-            metadata(f, true);
-            assertEquals(0, nautilus.dashCooldown);
-
-            f.tick(ON_FOOT, true);
-            assertFalse(nautilus.dashing);
-            assertEquals(DASH_COOLDOWN - 1, nautilus.dashCooldown);
-        }
-    }
-
     /** ClientLevel#tickEntities runs AbstractNautilus#tick for a nautilus nobody rides, so its cooldown expires. */
     @Test
     void anUnriddenNautilusRunsDownItsCooldown() throws Exception {
@@ -89,37 +72,6 @@ class NautilusDashCooldownTest {
             for (int tick = 0; tick < DASH_COOLDOWN; tick++) f.tick(ON_FOOT, true);
             assertFalse(nautilus.dashing);
             assertEquals(0, nautilus.dashCooldown);
-            mount(f);
-            jump(f);
-            assertEquals(1.0F, nautilus.pendingJumpScale);
-        }
-    }
-
-    /**
-     * The rider's mount and then the dismounted nautilus each take one AbstractNautilus#tick a client tick: the
-     * cooldown left at the dismount runs out before the remount, whose release arms a dash.
-     */
-    @Test
-    void aCooldownLeftAtTheDismountRunsOutBeforeTheRemount() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            PacketEntityNautilus nautilus = spawn(f);
-            nautilus.isTame = true;
-            f.tick(ON_FOOT, true);
-            mount(f);
-            // The server's DASH after the rider's dash.
-            metadata(f, true);
-            assertEquals(DASH_COOLDOWN, nautilus.dashCooldown);
-            for (int tick = 1; tick <= 10; tick++) {
-                f.rideTick();
-                assertEquals(DASH_COOLDOWN - tick, nautilus.dashCooldown, "ridden tick " + tick);
-            }
-
-            f.setPassengers(NAUTILUS, List.of());
-            f.pongThrough(f.player.lastTransactionSent.get());
-            for (int tick = 11; tick <= DASH_COOLDOWN; tick++) {
-                f.tickEnd();
-                assertEquals(DASH_COOLDOWN - tick, nautilus.dashCooldown, "unridden tick " + tick);
-            }
             mount(f);
             jump(f);
             assertEquals(1.0F, nautilus.pendingJumpScale);

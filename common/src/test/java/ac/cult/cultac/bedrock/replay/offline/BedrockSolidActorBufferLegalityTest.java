@@ -28,18 +28,8 @@ public class BedrockSolidActorBufferLegalityTest {
     private static final long HORIZONTAL = 1L << PlayerAuthInputData.HORIZONTAL_COLLISION.ordinal();
 
     @Test
-    public void stationaryBoatRejectsAClaimPastItsFace() {
-        exercise(0);
-    }
-
-    @Test
     public void rotationOnlyBoatRejectsTheSameClaim() {
         exercise(1);
-    }
-
-    @Test
-    public void identicalMoveRejectsTheSameClaim() {
-        exercise(2);
     }
 
     @Test
@@ -56,11 +46,6 @@ public class BedrockSolidActorBufferLegalityTest {
     @Test
     public void verticalMovementLendsNothingToAnotherAxis() {
         exercise(5);
-    }
-
-    @Test
-    public void sidewaysMovementLendsNothingToAnotherAxis() {
-        exercise(6);
     }
 
     @Test

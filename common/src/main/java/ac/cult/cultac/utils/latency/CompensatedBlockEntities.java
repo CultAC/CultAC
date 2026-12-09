@@ -36,7 +36,7 @@ public final class CompensatedBlockEntities {
     private static final class Rules {
         static final DataTables DATA = DataTables.defaults();
         static final BehaviorRegistry BEHAVIORS;
-        static final ModelBlockStates STATES = ModelBlockStates.project(ProtocolVersion.V26_3, ProtocolVersion.V26_3);
+        static final ModelBlockStates STATES = ModelBlockStates.project(ProtocolVersion.MODEL, ProtocolVersion.MODEL);
 
         static {
             BEHAVIORS = new BehaviorRegistry(DATA);

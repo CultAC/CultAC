@@ -337,9 +337,7 @@ public class PlayerDataManager {
     public boolean isKnownBedrockPlayer(UUID uuid) {
         return FloodgateUtil.isFloodgatePlayer(uuid)
                 || isGeyserFormattedUuid(uuid)
-                || ((CultAPI.INSTANCE.getPluginManager().isPluginEnabled("Geyser-Spigot")
-                                || CultAPI.INSTANCE.getPluginManager().isPluginEnabled("Geyser-Velocity"))
-                        && GeyserUtil.isGeyserPlayer(uuid));
+                || (ac.cult.cultac.utils.floodgate.GeyserPresence.enabled() && GeyserUtil.isGeyserPlayer(uuid));
     }
 
     private boolean isGeyserFormattedUuid(UUID uuid) {

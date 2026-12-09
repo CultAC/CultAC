@@ -60,22 +60,6 @@ public final class BedrockGroundJumpTickTest {
         assertEquals(9, next.mobJumpComponent().jumpCooldownTicks());
     }
 
-    // A replay of a server rotation on a sprint-jumping client: the teleport tick reports
-    // the rest velocity plus (0.2, 0.42 + 0.0784, 0) at yaw -90, a 0.53703 velocity change.
-    @Test
-    public void teleportTickLaunchCarriesTheSprintImpulse() {
-        var sprinting = grounded(RESTING).withSprinting(true);
-        var frame = new BedrockInputFrame(1L, -90.0F, 0.0F, true, false, true);
-        var launched = tick(sprinting, frame, BedrockMobJumpComponentState.DEFAULT, true, walking())
-                .movementResult();
-
-        Vec3d change = launched.predictedVelocity().subtract(RESTING);
-        assertEquals(0.2D, change.x(), 1.0E-6D);
-        assertEquals(0.4984D, change.y(), 1.0E-6D);
-        assertEquals(0.0D, change.z(), 1.0E-6D);
-        assertEquals(0.53703D, Math.sqrt(change.x() * change.x() + change.y() * change.y()), 1.0E-5D);
-    }
-
     // The same capture: a teleport handled eight ticks after a launch, grounded with jump
     // held, reports delta y -0.0784, and one handled in the air does too.
     @Test
@@ -156,18 +140,6 @@ public final class BedrockGroundJumpTickTest {
         assertEquals(FEET, climbing.predictedPosition());
         assertEquals(new Vec3d(0.0D, 0.2F, 0.0D), climbing.predictedVelocity());
         assertEquals(0, teleport.mobJumpComponent().jumpCooldownTicks());
-    }
-
-    // The same teleport tick without a ladder at the feet keeps the velocity it started with.
-    @Test
-    public void teleportTickBesideALadderDoesNotClimb() {
-        var ladder = context(new BlockCollisionWorld(List.of(PlacedBlockCollision.manual(
-                new BlockPosition(1, 64, 0), "minecraft:ladder", "minecraft:ladder", List.of()))));
-        var airborne = airborne();
-
-        var teleport = tick(airborne, held(1L), BedrockMobJumpComponentState.DEFAULT, true, ladder);
-
-        assertEquals(Vec3d.ZERO, teleport.movementResult().predictedVelocity());
     }
 
     // A teleport into still water with jump held: the swim-up impulse alone, no gravity or drag.

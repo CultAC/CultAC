@@ -16,6 +16,10 @@ While the upload is on, each player's session is streamed from the moment they r
 - **Session facts**, once per session and again after a server switch: the player's UUID, name and client brand, the
   client's protocol version, the server software and version, the target tick length, a few combat-related server
   settings and the player's attack speed, and the names in the damage-type and enchantment registries.
+- **Client profile**, when the intake service takes it: what `/cult profile` shows of the player's client (its
+  edition, protocol version and release, brand, the client type its brand, plugin channels and mods suggest, mouse
+  sensitivity and whether it uses fast math). Sent once known after the session facts, again when it changes, and
+  every few minutes while the player stays.
 - **Terrain.** The blocks around the player, as CultAC's own world model holds them, so the service can replay
   movement against the same world.
 - **Verdicts.** Every tick's check flags, the simulation engine's state and combat geometry (reach targets and
@@ -36,14 +40,17 @@ While the upload is on, each player's session is streamed from the moment they r
 - **Staff portal roles, only with `cloud.team-sync`.** Off by default. When on, the UUID, name and portal role of
   players holding a `cult.portal.*` permission, and of synced players who lost it, are sent to the intake service so
   its portal lists them in your organization. See [Team sync](#team-sync).
+- **Staff alert settings.** When staff change their alerts, verbose or brand toggle or their alert scope, the new
+  value is sent under their UUID and read back when they join, so the choice follows them to every server of your
+  organization. See [Staff settings](#staff-settings).
 
 Each connection also announces the plugin's name, version and build commit, whether it runs observe-only or
 enforcing, and a SHA-256 hash of the parsed config files with `bridge.secret` and `cloud.api-key` left out. The hash
 tells the service that the configuration changed; it does not carry the files' contents or reveal the secrets, and
 comments and formatting do not change it.
 
-Java clients are streamed. Bedrock players are announced with their session facts and the reason they are not
-streamed, and nothing more.
+Java clients are streamed. Bedrock players are announced with their session facts, their client profile and the
+reason they are not streamed, and nothing more.
 
 ## What is never uploaded
 
@@ -73,7 +80,7 @@ below):
   parrot's saved data, and a mannequin's profile but for its skin.
 - **Screens and messages:** window titles, death messages, inline dialogs, and a resource pack's prompt and address.
 - **The tab list and teams:** display names, chat session keys and their Mojang signatures, profile properties other
-  than one unsigned skin, and team display names, prefixes and suffixes. A team's name is replaced by an opaque name,
+  than one unsigned skin, and team display names. A team's name is replaced by an opaque name,
   and of its members only these are kept: names in player-name syntax (1 to 16 letters, digits and `_`), such a name
   of up to 15 behind the crossplay prefix `.`, UUIDs, and names the stream's tab list already carries, such as an NPC.
 - **Block entities** in chunks and block entity updates: their data.
@@ -195,6 +202,15 @@ implicitly, but a LuckPerms `*` grants admin.
 On Velocity the online check asks the proxy's permission provider (LuckPerms-Velocity answers it), and the LuckPerms
 change listener and offline sweep run when LuckPerms is installed on the proxy. On Paper they use Paper's permissions
 and LuckPerms the same way.
+
+### Staff settings
+
+While the upload is configured (`url` and `api-key`), each staff member's alert toggles (`alerts`, `verbose`,
+`brands`) and alert scope (`alert-scope`: `server` or `global`) are kept by the cloud for your organization as well as
+in this server's datastore. A change is sent when staff make it. At join, staff holding `cult.alerts`, `cult.verbose`
+or `cult.brand` first get this server's values, then the cloud's once they arrive; a toggle applies only with its
+permission. Staff who never chose a scope keep `alerts.default-scope`, which is never stored. When the cloud cannot
+be reached, this server's values stay. Without the upload only the datastore keeps them.
 
 ### Staff bans
 

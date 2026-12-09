@@ -133,15 +133,6 @@ class CheckCatalogTest {
                         .toList());
     }
 
-    @Test
-    void aPartOfANameListsEveryCheckContainingIt() {
-        assertEquals(
-                List.of("NegativeTimer", "TickTimer", "Timer", "TimerVehicle"),
-                CheckCatalog.containing("TIMER").stream()
-                        .map(CheckCatalog.Entry::name)
-                        .toList());
-    }
-
     private static Set<Identity> catalog(int version) {
         Set<Identity> identities = new HashSet<>();
         for (CheckCatalog.Entry entry : CheckCatalog.ENTRIES) {

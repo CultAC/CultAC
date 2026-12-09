@@ -24,8 +24,9 @@ public final class BedrockServerStateMappings {
             return translate(serverStateCount, catalogStateCount, List.of());
         }
         // TODO: Does this exist just for geyser?
-        if (!ViaVersionUtil.isAvailable()) {
-            // A proxy has no server ViaVersion; use the pinned ViaBackwards table this build ships.
+        if (!hostTranslates(nativeModelProtocol, catalogProtocol)) {
+            // A proxy has no server ViaVersion, and a server's need not know the model's protocol; use the pinned
+            // ViaBackwards table this build ships.
             var mappings = ModelIdMappings.project(
                     ProtocolVersion.of(nativeModelProtocol), ProtocolVersion.of(catalogProtocol));
             if (mappings.blockStateCount() != serverStateCount) {
@@ -35,6 +36,14 @@ public final class BedrockServerStateMappings {
             return translate(serverStateCount, catalogStateCount, List.of(mappings::blockState));
         }
         return ViaMappings.create(nativeModelProtocol, serverStateCount, catalogProtocol, catalogStateCount);
+    }
+
+    /**
+     * Whether the host's ViaVersion translates block states of {@code nativeModelProtocol} to {@code catalogProtocol}.
+     * The model can be newer than every protocol the installed ViaVersion knows.
+     */
+    public static boolean hostTranslates(int nativeModelProtocol, int catalogProtocol) {
+        return ViaVersionUtil.isAvailable() && ViaMappings.hasPath(nativeModelProtocol, catalogProtocol);
     }
 
     static int[] translate(int serverStateCount, int catalogStateCount, List<IntUnaryOperator> clientboundSteps) {
@@ -61,6 +70,10 @@ public final class BedrockServerStateMappings {
 
     // Isolate ViaVersion linkage so the identity path works without the plugin.
     private static final class ViaMappings {
+        static boolean hasPath(int nativeModelProtocol, int catalogProtocol) {
+            return Via.getManager().getProtocolManager().getProtocolPath(catalogProtocol, nativeModelProtocol) != null;
+        }
+
         static int[] create(int nativeModelProtocol, int serverStateCount, int catalogProtocol, int catalogStateCount) {
             var manager = Via.getManager().getProtocolManager();
             List<ProtocolPathEntry> path = manager.getProtocolPath(catalogProtocol, nativeModelProtocol);

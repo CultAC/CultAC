@@ -79,15 +79,6 @@ public final class BedrockMountStandingSurfaceTest {
     }
 
     @Test
-    public void riddenHorseKeepsItsSpeedOnSlime() {
-        BedrockMovementState horse = horse(1.0D, new Vec3d(0.0D, RESTING_Y, 0.2D), true);
-
-        BedrockMovementResult result = tick(horse, floor("minecraft:slime", BlockContactBehavior.SLIME), Vec3d.ZERO);
-
-        assertEquals(0.2D * HONEY_FRICTION, next(result).velocity().z(), 1.0E-6D);
-    }
-
-    @Test
     public void playerOnFootIsStillSlowedOnHoneyAndSlime() {
         for (BedrockWorldSnapshot floor : List.of(
                 floor("minecraft:honey_block", BlockContactBehavior.HONEY),

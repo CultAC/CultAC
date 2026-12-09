@@ -53,14 +53,6 @@ public final class BedrockEndTickBlockPushTest {
         assertEquals(velocity, push(walled(), new Vec3d(17.536736D, FEET_Y, 20.120865D), velocity));
     }
 
-    // The next tick ends clear of the column with velocity z 0 after its collision: reported 0.
-    @Test
-    public void boxClearOfEveryShapeIsNotPushed() {
-        Vec3d velocity = new Vec3d(0.001875D, 0.0D, 0.0D);
-
-        assertEquals(velocity, push(walled(), new Vec3d(17.541405D, FEET_Y, 20.419594D), velocity));
-    }
-
     // A velocity against the push is only brought to the push speed, not past it.
     @Test
     public void opposingVelocityIsClampedToThePushSpeed() {

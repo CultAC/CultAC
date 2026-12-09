@@ -83,7 +83,22 @@ public final class JavaPassengerFluids {
                 }
             }
         }
-        if (pushed) {
+        if (pushed && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)) {
+            // EntityFluidInteraction#applyCurrentsTo sums the fluids' impulses under one minimum push.
+            FluidCurrent current = new FluidCurrent();
+            Vec3 impulse = null;
+            if (current.computePassengerImpulse(player, body, query, FluidTags.WATER, .014D))
+                impulse = new Vec3(current.x, current.y, current.z);
+            if (lavaCurrent && current.computePassengerImpulse(player, body, query, FluidTags.LAVA,
+                    player.compensatedWorld.hasFastLava() ? .007D : .0023333333333333335D))
+                impulse = impulse == null
+                        ? new Vec3(current.x, current.y, current.z)
+                        : impulse.add(current.x, current.y, current.z);
+            if (impulse != null) {
+                impulse = FluidCurrent.pushedImpulse(velocity.x, velocity.z, impulse);
+                velocity = velocity.add(impulse.x, impulse.y, impulse.z);
+            }
+        } else if (pushed) {
             FluidCurrent current = new FluidCurrent();
             if (waterAllowed && current.computePassenger(player, body, query, velocity.x, velocity.z, FluidTags.WATER, .014D))
                 velocity = velocity.add(current.x, current.y, current.z);

@@ -248,6 +248,59 @@ public final class PacketPlayerRespawnLifecycleTest {
         }
     }
 
+    /**
+     * ClientPacketListener#handleRespawn always creates a LocalPlayer, whose autoSpinAttackDmg starts at 0; only
+     * KEEP_ENTITY_DATA copies the old living flags, the spin bit among them.
+     */
+    @Test
+    public void respawnStartsANewLocalPlayerWithoutSpinAttackDamage() throws Exception {
+        OfflineCultTestBootstrap.installConfig();
+        for (byte kept : new byte[] {0, ClientboundRespawn.KEEP_ENTITY_DATA}) {
+            CultPlayer player = offlineJavaPlayer();
+            try {
+                player.isRiptidePose = true;
+                player.riptideSpinDamage = true;
+                ClientboundRespawn respawn = respawnPacket(kept);
+                new PacketPlayerRespawn()
+                        .onRespawn(sendEvent(player, ClientboundPackets.RESPAWN, respawn), player, respawn);
+                assertTrue("before the proof", player.riptideSpinDamage);
+                player.lastTransactionReceived.set(1);
+                player.latencyUtils.handleNettySyncTransaction(1);
+
+                assertFalse("kept " + kept, player.riptideSpinDamage);
+                assertEquals("kept " + kept, kept != 0, player.isRiptidePose);
+            } finally {
+                OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
+            }
+        }
+    }
+
+    /** ClientPacketListener#handleLogin creates a LocalPlayer only where none exists, and keeps one that does. */
+    @Test
+    public void loginResetsTheSpinAttackDamageOnlyOfANewLocalPlayer() throws Exception {
+        OfflineCultTestBootstrap.installConfig();
+        for (boolean present : new boolean[] {false, true}) {
+            CultPlayer player = offlineJavaPlayer();
+            try {
+                player.packetStateData.javaLocalPlayerPresent = present;
+                player.riptideSpinDamage = true;
+                ClientboundLogin login = loginPacket(true);
+                var event = sendEvent(player, ClientboundPackets.LOGIN, login);
+                new PacketPlayerRespawn().onLogin(event, player, login);
+                event.tasksAfter().forEach(Runnable::run);
+                player.lastTransactionReceived.set(1);
+                player.latencyUtils.handleNettySyncTransaction(1);
+
+                assertEquals(
+                        "present " + present,
+                        present,
+                        player.riptideSpinDamage);
+            } finally {
+                OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
+            }
+        }
+    }
+
     @Test
     public void respawnKeepsTheSentKeysOnlyWithKeptEntityData() throws Exception {
         OfflineCultTestBootstrap.installConfig();

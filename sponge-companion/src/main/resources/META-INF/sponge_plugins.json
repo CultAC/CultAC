@@ -1,0 +1,20 @@
+{
+  "loader": {"name": "java_plain", "version": "1.0"},
+  "license": "GPL-3.0-only",
+  "global": {
+    "version": "${version}",
+    "links": {"homepage": "https://github.com/CultAC/CultAC", "source": "https://github.com/CultAC/CultAC"},
+    "contributors": [{"name": "GrimCult", "description": "Lead developer"}],
+    "dependencies": [
+      {"id": "spongeapi", "version": "${spongeApi}", "load-order": "after", "optional": false}
+    ]
+  },
+  "plugins": [
+    {
+      "id": "cultac_companion",
+      "name": "CultAC Companion",
+      "entrypoint": "ac.cult.cultac.companion.sponge.SpongeCompanion",
+      "description": "Backend companion for the CultAC Velocity plugin and Geyser extension; runs no checks"
+    }
+  ]
+}

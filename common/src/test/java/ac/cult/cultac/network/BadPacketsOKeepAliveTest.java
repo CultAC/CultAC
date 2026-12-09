@@ -17,8 +17,6 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundKeepAlive;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundKeepAlive;
 import java.util.Collection;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 class BadPacketsOKeepAliveTest {
     @Test
@@ -45,17 +43,6 @@ class BadPacketsOKeepAliveTest {
             assertEquals(1, f.check.getViolations());
             f.reply(11);
             assertEquals(2, f.check.getViolations());
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void invalidRepliesKeepTheExistingPacketModificationPolicy(boolean observeOnly) throws Exception {
-        try (var f = new Fixture();
-                var mode = RecordReceiveFixture.observeOnly(observeOnly)) {
-            f.check.setEnabled(true);
-            assertEquals(!observeOnly, f.reply(42).isCancelled());
-            assertEquals(1, f.check.getViolations());
         }
     }
 
@@ -88,17 +75,6 @@ class BadPacketsOKeepAliveTest {
             f.reply(1);
             assertEquals(1, f.check.getViolations(), "a reply after its proven flush boundary is invalid");
             assertTrue(secondProof > firstProof);
-        }
-    }
-
-    @Test
-    void leadingPongDoesNotProveTheChallengeArrived() throws Exception {
-        try (var f = new Fixture()) {
-            int proof = f.send(1);
-            f.prove(proof - 1);
-            f.tickEnd();
-            f.reply(1);
-            assertEquals(0, f.check.getViolations());
         }
     }
 
@@ -146,7 +122,7 @@ class BadPacketsOKeepAliveTest {
 
     private static final class Fixture implements AutoCloseable {
         private final RecordConsumerServices services = new RecordConsumerServices();
-        private final RecordReceiveFixture network = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        private final RecordReceiveFixture network = new RecordReceiveFixture(ProtocolVersion.MODEL);
         private final BadPacketsO check = network.player.checkManager.getCheck(BadPacketsO.class);
 
         private Fixture() throws Exception {

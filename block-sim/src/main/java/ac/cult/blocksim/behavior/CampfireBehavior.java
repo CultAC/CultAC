@@ -31,7 +31,7 @@ public final class CampfireBehavior extends BlockBehavior {
 
     @Override
     public int placementState(BlockDefinition block, PlacementContext context) {
-        SimLevel level = context.level(); BlockPos pos = context.clickedPos(); boolean water = level.fluidAt(pos).is("minecraft:water");
+        SimLevel level = context.level(); BlockPos pos = context.clickedPos(); boolean water = level.fluidAt(pos).isSourceOfType("minecraft:water");
         int state = level.registry().with(block.defaultState(), "waterlogged", Boolean.toString(water));
         state = level.registry().with(state, "signal_fire", Boolean.toString(isSmokeSource(level, level.stateAt(pos.relative(Direction.DOWN)))));
         state = level.registry().with(state, "lit", Boolean.toString(!water));
@@ -47,7 +47,7 @@ public final class CampfireBehavior extends BlockBehavior {
 
     @Override
     public boolean placeLiquid(SimLevel level, int state, BlockPos pos, SimFluidState fluid) {
-        if (bool(level, state, "waterlogged") || !fluid.is("minecraft:water")) return false;
+        if (bool(level, state, "waterlogged") || !fluid.isSourceOfType("minecraft:water")) return false;
         // douse only emits particles/game events; scheduled fluid ticks are client no-ops.
         int placed = level.registry().with(level.registry().with(state, "waterlogged", "true"), "lit", "false");
         level.setBlock(pos, placed, 3);

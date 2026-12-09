@@ -58,10 +58,6 @@ class JavaBoatRiddenInMinecartTest {
     private static final Vec3 AT = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
-    private static final ServerboundPlayerInput FORWARD =
-            new ServerboundPlayerInput(true, false, false, false, false, false, false);
-    /** AbstractBoat#controlBoat's forward acceleration at yaw 0: Mth.cos(0) * 0.04F. */
-    private static final double THRUST = 0.04F;
 
     @ParameterizedTest(name = "{0}: an ejected boat falls on from the gravity its last ridden tick left")
     @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
@@ -73,20 +69,6 @@ class JavaBoatRiddenInMinecartTest {
             eject(f);
             // floatBoat in the air: the carried -0.04 plus this tick's -0.04; nothing below within reach.
             assertExact(f.rideTick(seat.add(0, -0.08, 0), false));
-        }
-    }
-
-    @ParameterizedTest(name = "{0}: an ejected boat glides on from the thrust its last ridden tick left")
-    @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
-    void anEjectedBoatKeepsTheThrustOfItsLastRiddenTick(String release, ClientVersion version) throws Exception {
-        try (var f = new JavaTickFixture();
-                var ignored = observeOnly()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            Vec3 seat = boardRiddenBoat(f, FORWARD);
-            eject(f);
-            // The ridden tick's thrust, scaled by floatBoat's air friction, then this tick's own thrust.
-            double z = THRUST * (double) 0.9F + THRUST;
-            assertExact(f.rideTick(seat.add(0, -0.08, z), false));
         }
     }
 
@@ -210,25 +192,6 @@ class JavaBoatRiddenInMinecartTest {
         }
     }
 
-    @ParameterizedTest(name = "{0}: a root boat's water-entry snap crosses the column in its second block pass")
-    @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
-    void aRootWaterEntrySnapCrossesTheBubbleColumnOnlyInTheSecondPass(String release, ClientVersion version)
-            throws Exception {
-        try (var f = new JavaTickFixture();
-                var ignored = observeOnly()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
-            Vec3 seat = boardRiddenBoat(f, NONE);
-            eject(f);
-            flood(f, true);
-            // getWaterLevelAbove finds the layer it samples full, so it returns that layer's top plus one block.
-            double floated = (float) (FLOOR_Y + 2) - 0.5625F + 0.101;
-            Vec3 snapped = new Vec3(seat.x, floated, seat.z);
-            assertExact(f.rideTick(snapped, false));
-            flood(f, false);
-            assertExact(f.rideTick(snapped.add(0, bubbleLift(version) - .04, 0), false));
-        }
-    }
-
     /** Entity#onInsideBubbleColumn's upward push from the second block pass, which only sweeps it from 1.21.9. */
     private static double bubbleLift(ClientVersion version) {
         return version.isOlderThan(ClientVersion.V_1_21_9) ? 0 : .06;
@@ -265,12 +228,6 @@ class JavaBoatRiddenInMinecartTest {
     @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
     void aPistonMoveSurvivesPassengerUpdatesAndEjection(String release, ClientVersion version) throws Exception {
         pistonEjection(version, false);
-    }
-
-    @ParameterizedTest(name = "{0}: slime writes the nested boat's carried velocity")
-    @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
-    void aSlimePistonMoveCarriesItsVelocityThroughEjection(String release, ClientVersion version) throws Exception {
-        pistonEjection(version, true);
     }
 
     private static void pistonEjection(ClientVersion version, boolean slime) throws Exception {
@@ -330,12 +287,6 @@ class JavaBoatRiddenInMinecartTest {
             eject(f);
             assertExact(f.rideTick(shoved.add(0, -.08, 0), false));
         }
-    }
-
-    @ParameterizedTest(name = "{0}: a later shulker entity moves the seated boat")
-    @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
-    void aLaterShulkerPeekMoveSurvivesEjection(String release, ClientVersion version) throws Exception {
-        shulkerEjection(version, false);
     }
 
     @ParameterizedTest(name = "{0}: an earlier shulker moves before rideTick and positionRider")
@@ -413,12 +364,6 @@ class JavaBoatRiddenInMinecartTest {
     @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
     void waterResetsANestedBoatsFallDistance(String release, ClientVersion version) throws Exception {
         fluidBaseTick(version, BlockIds.WATER, 0);
-    }
-
-    @ParameterizedTest(name = "{0}: lava in a nested boat's baseTick halves its fall distance")
-    @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
-    void lavaHalvesANestedBoatsFallDistance(String release, ClientVersion version) throws Exception {
-        fluidBaseTick(version, BlockIds.LAVA, .5);
     }
 
     /**

@@ -13,6 +13,10 @@ import ac.cult.cultac.protocol.data.ProtocolData;
 import ac.cult.cultac.protocol.data.RegistryNames;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.latency.ClientWorldRegistries;
@@ -52,6 +56,10 @@ public final class CultConnection
     private volatile boolean disconnected;
     /** Preparation reached a final outcome without an inspected user: excluded, refused or failed open. */
     private volatile boolean excluded;
+    /** Left to the CultAC Geyser extension that marked it, which inspects its Bedrock session. */
+    private volatile boolean inspectedUpstream;
+
+    private boolean invalidMarkWarned;
 
     private final PacketDispatcher dispatcher;
     private final ProjectedPackets packets;
@@ -74,6 +82,8 @@ public final class CultConnection
     private boolean midClientTick;
 
     private final List<Runnable> afterClientTick = new ArrayList<>();
+
+    private final ForwardHold forwardHold = new ForwardHold();
 
     private volatile User user;
     private volatile CultPlayer player;
@@ -317,8 +327,15 @@ public final class CultConnection
 
     @Override
     @ApiStatus.Internal
-    public void steppedMove(int entityId, int steps, float yaw, float pitch, boolean onGround, boolean hasRotation) {
-        sunkMove.holdStepped(entityId, steps, yaw, pitch, onGround, hasRotation);
+    public void steppedMove(
+            int entityId,
+            int steps,
+            boolean startImmediately,
+            float yaw,
+            float pitch,
+            boolean onGround,
+            boolean hasRotation) {
+        sunkMove.holdStepped(entityId, steps, startImmediately, yaw, pitch, onGround, hasRotation);
     }
 
     /**
@@ -337,8 +354,17 @@ public final class CultConnection
 
     @Override
     @ApiStatus.Internal
-    public void positionSync(int entityId, double x, double y, double z, float yaw, float pitch, boolean onGround) {
-        sunkPositionSync.hold(entityId, x, y, z, yaw, pitch, onGround);
+    public void positionSync(
+            int entityId,
+            double x,
+            double y,
+            double z,
+            float yaw,
+            float pitch,
+            float headYaw,
+            boolean hasHeadYaw,
+            boolean onGround) {
+        sunkPositionSync.hold(entityId, x, y, z, yaw, pitch, headYaw, hasHeadYaw, onGround);
     }
 
     /**
@@ -389,6 +415,23 @@ public final class CultConnection
 
     void exclude() {
         excluded = true;
+    }
+
+    /** Whether a CultAC Geyser extension in front of this server inspects this connection's Bedrock session. */
+    public boolean inspectedUpstream() {
+        return inspectedUpstream;
+    }
+
+    void excludeInspectedUpstream() {
+        inspectedUpstream = true;
+        excluded = true;
+    }
+
+    /** True the first time this connection presents an invalid upstream inspection mark. */
+    boolean warnInvalidMark() {
+        if (invalidMarkWarned) return false;
+        invalidMarkWarned = true;
+        return true;
     }
 
     synchronized boolean markDisconnected() {
@@ -623,17 +666,45 @@ public final class CultConnection
             var values = platform.modelValues();
             if (values != null) values.beginConfiguration();
         }
+        if (packet instanceof ServerboundPlayerInput input && player != null) player.forwardedShift = input.shift();
+        // ServerPlayerGameMode handles the digs in the order they leave here; a dropped one never reaches it.
+        if (packet instanceof ServerboundPlayerAction dig && player != null) {
+            player.blockActionReconciler.digReachedServer(dig);
+        }
+        // ServerGamePacketListenerImpl#checkLimit counts the uses in the order and at the times they leave here.
+        if ((packet instanceof ServerboundUseItem || packet instanceof ServerboundUseItemOn) && player != null) {
+            player.blockActionReconciler.useReachedServer();
+        }
         if (type == ServerboundPackets.CLIENT_TICK_END || serverbound != ConnectionPhase.PLAY) clientTickEnded();
         else if (type == ServerboundPackets.MOVE_PLAYER
                 && packets.observed().supports(ServerboundPackets.CLIENT_TICK_END)) midClientTick = true;
     }
 
     /**
-     * Whether the server has been forwarded this client's movement and not yet the tick end that follows it: a packet
-     * forwarded now lands inside the client's tick. Never for a client without tick ends. On the channel loop.
+     * Whether the server has been forwarded this client's movement and not yet the tick end that follows it, or packets
+     * of the client's tick are held: a packet written to the server now lands inside the client's tick or ahead of
+     * packets the client sent before it. Never for a client without tick ends. On the channel loop.
      */
     public boolean midClientTick() {
-        return midClientTick && owner == channel.eventLoop();
+        return owner == channel.eventLoop() && (midClientTick || forwardHold.holds());
+    }
+
+    /** The serverbound packets processed and not yet forwarded. On the owner. */
+    public ForwardHold forwardHold() {
+        return forwardHold;
+    }
+
+    /**
+     * Names {@code packet} to go to the server in place of the held packet being received if that one is dropped.
+     * False when the packet being received is not held. On the owner.
+     */
+    public <R> boolean forwardIfHeldPacketDropped(PacketType<R> type, R packet) {
+        var encoded = packets.encode(ConnectionPhase.PLAY, type, packet, channel.alloc(), this);
+        if (encoded.frames().size() != 1) {
+            encoded.frames().forEach(ByteBuf::release);
+            throw new IllegalStateException("Inbound replacement must encode one physical frame");
+        }
+        return forwardHold.forwardIfDropped(encoded.frames().getFirst(), type, packet);
     }
 
     /** Runs {@code task} once, right after the next tick end is forwarded or the client leaves play. On the owner. */

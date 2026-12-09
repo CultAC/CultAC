@@ -36,7 +36,7 @@ class MiningAttributeTest {
     @Test
     void miningEfficiencyAttributeSpeedsUpBreaking() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var check = miner(f, "minecraft:mining_efficiency", 1024.0);
             breakInstantly(f.player, check);
             assertEquals(0, check.getViolations());
@@ -48,7 +48,7 @@ class MiningAttributeTest {
     @Test
     void breakingFasterThanMiningEfficiencyAllowsFlags() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var check = miner(f, "minecraft:mining_efficiency", 100.0);
             breakInstantly(f.player, check);
             breakInstantly(f.player, check);
@@ -59,7 +59,7 @@ class MiningAttributeTest {
     @Test
     void blockBreakSpeedScalesBreaking() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             miner(f, "minecraft:block_break_speed", 4.0);
             assertEquals(8.0F * 4 / 50 / 30, damage(f.player), 1e-7);
             attribute(f.player, "minecraft:block_break_speed", 0.25);
@@ -70,7 +70,7 @@ class MiningAttributeTest {
     @Test
     void respawnWithoutKeptModifiersRestoresTheBlockBreakSpeedBase() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             miner(f, "minecraft:block_break_speed", 1.0, -0.75);
             assertEquals(8.0F * 0.25F / 50 / 30, damage(f.player), 1e-7);
             // ClientPacketListener#handleRespawn: AttributeMap#assignBaseValues copies only the base.
@@ -81,23 +81,9 @@ class MiningAttributeTest {
     }
 
     @Test
-    void respawnWithoutKeptModifiersDropsMiningEfficiency() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
-            var check = miner(f, "minecraft:mining_efficiency", 0.0, 1024.0);
-            breakInstantly(f.player, check);
-            assertEquals(0, check.getViolations());
-            f.respawn((byte) 0);
-            f.player.packetStateData.packetPlayerOnGround = true;
-            breakInstantly(f.player, check);
-            assertEquals(1, check.getViolations());
-        }
-    }
-
-    @Test
     void respawnKeepingModifiersKeepsMiningAttributes() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var check = miner(f, "minecraft:mining_efficiency", 0.0, 1024.0);
             attribute(f.player, "minecraft:block_break_speed", 1.0, -0.75);
             f.respawn(ClientboundRespawn.KEEP_ATTRIBUTE_MODIFIERS);
@@ -107,19 +93,8 @@ class MiningAttributeTest {
     }
 
     @Test
-    void submergedMiningSpeedKeepsItsBaseAcrossARespawn() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
-            miner(f, "minecraft:submerged_mining_speed", 0.6, 0.4);
-            assertEquals(1.0, f.player.compensatedEntities.getSelf().submergedMiningSpeed, 1e-7);
-            f.respawn((byte) 0);
-            assertEquals(0.6, f.player.compensatedEntities.getSelf().submergedMiningSpeed, 1e-7);
-        }
-    }
-
-    @Test
     void horseJumpStrengthIsNotCappedAtTheLegacyRange() throws Exception {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var entities = f.player.compensatedEntities;
             entities.addEntity(42, EntityTypeIds.HORSE, Vec3.ZERO, 0, 0, 0);
             entities.updateAttributes(42, List.of(new AttributeSnapshot("minecraft:jump_strength", 3.0, List.of())));

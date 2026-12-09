@@ -9,6 +9,7 @@ import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundContainerClose;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundGameEvent;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMountScreenOpen;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenBook;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerCombatKill;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
@@ -48,7 +49,9 @@ public class PacketPlayerWindow {
     @CultPacketHandler
     public void onShowDialog(
             PacketSendEvent<ClientboundShowDialog> event, CultPlayer player, ClientboundShowDialog packet) {
-        if (!player.isBedrockMovement()) player.openWindow.onServerDialog();
+        if (player.isBedrockMovement()) return;
+        player.openWindow.onServerScreen();
+        player.openWindow.onServerDialog();
     }
 
     @CultPacketHandler("clientbound.clear_dialog")
@@ -63,14 +66,18 @@ public class PacketPlayerWindow {
         else player.openWindow.onClientOpenOrCloseWindow(false);
     }
 
-    @CultPacketHandler("clientbound.open_sign_editor")
-    public void onOpenSignEditor(PacketSendEvent<Opaque> event, CultPlayer player, Opaque packet) {
-        if (!player.isBedrockMovement()) player.openWindow.onServerSignEditor(event);
+    @CultPacketHandler
+    public void onOpenBook(PacketSendEvent<ClientboundOpenBook> event, CultPlayer player, ClientboundOpenBook packet) {
+        if (player.isBedrockMovement()) return;
+        player.openWindow.onServerScreen();
+        player.openWindow.onServerBook(event, packet.hand());
     }
 
-    @CultPacketHandler("clientbound.open_book")
-    public void onOpenBook(PacketSendEvent<Opaque> event, CultPlayer player, Opaque packet) {
-        if (!player.isBedrockMovement()) player.openWindow.onServerScreenOverContainer(event);
+    @CultPacketHandler("clientbound.open_sign_editor")
+    public void onOpenSignEditor(PacketSendEvent<Opaque> event, CultPlayer player, Opaque packet) {
+        if (player.isBedrockMovement()) return;
+        player.openWindow.onServerScreen();
+        player.openWindow.onServerSignEditor(event);
     }
 
     @CultPacketHandler
@@ -119,6 +126,7 @@ public class PacketPlayerWindow {
     public void onOpenScreen(
             PacketSendEvent<ClientboundOpenScreen> event, CultPlayer player, ClientboundOpenScreen packet) {
         if (!player.isBedrockMovement()) {
+            player.openWindow.onServerScreen();
             MenuType type = MenuType.fromRegistryKey(packet.menuType());
             if (type != MenuType.UNKNOWN) player.openWindow.onServerWindow(event, packet.containerId(), type);
             else player.openWindow.onUntrackedServerWindow(packet.containerId());
@@ -137,6 +145,7 @@ public class PacketPlayerWindow {
     public void onMountScreenOpen(
             PacketSendEvent<ClientboundMountScreenOpen> event, CultPlayer player, ClientboundMountScreenOpen packet) {
         if (!player.isBedrockMovement()) {
+            player.openWindow.onServerScreen();
             var entity = player.compensatedEntities.serverPositionsMap.get(packet.entityId());
             if (entity != null
                     && (EntityTypeUtil.isHorseFamily(entity.getEntityType())
@@ -159,6 +168,7 @@ public class PacketPlayerWindow {
     public void onClientboundContainerClose(
             PacketSendEvent<ClientboundContainerClose> event, CultPlayer player, ClientboundContainerClose packet) {
         if (!player.isBedrockMovement()) {
+            player.openWindow.onServerScreen();
             player.openWindow.onServerWindow(event, 0, null);
             return;
         }

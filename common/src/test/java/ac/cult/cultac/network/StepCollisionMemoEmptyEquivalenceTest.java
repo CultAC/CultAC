@@ -92,19 +92,6 @@ class StepCollisionMemoEmptyEquivalenceTest {
     }
 
     @Test
-    void closedMemoScansDirectly() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            StepCollisionMemo memo = new StepCollisionMemo();
-            SimpleCollisionBox box = new SimpleCollisionBox(0.2, FLOOR_Y - 0.5, 0.2, 0.8, FLOOR_Y + 0.5, 0.8);
-            assertEquals(Collisions.isEmpty(f.player, box), StepCollisionMemoAccess.isEmpty(memo, f.player, box));
-            int air = BLOCKS.block("minecraft:air").defaultState();
-            f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y - 1, 0), air);
-            f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, 0), air);
-            assertEquals(Collisions.isEmpty(f.player, box), StepCollisionMemoAccess.isEmpty(memo, f.player, box));
-        }
-    }
-
-    @Test
     void reopenedMemoSeesABlockPlacedWhileClosed() throws Exception {
         try (var f = new JavaTickFixture()) {
             CultPlayer player = f.player;

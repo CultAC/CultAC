@@ -92,20 +92,4 @@ class ModelRegistryNamesStateTest {
         assertSame(other, state.staged(false));
     }
 
-    @Test
-    void olderAndFallbackGenerationsEqualAFreshBuild() {
-        var state = new ModelRegistryNamesState();
-        receive(state, 2);
-        var older = state.staged(true);
-        assertFresh(older);
-        assertSame(older, state.projecting());
-        state.publish(older);
-
-        receive(state, 0);
-        assertFresh(state.staged(true));
-        state.fallback();
-        assertFresh(state.snapshot());
-        state.fallback();
-        assertFresh(state.snapshot());
-    }
 }

@@ -1,17 +1,25 @@
 package ac.cult.cultac.checks.impl.prediction.pipeline.java;
 
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.MovementEffect;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.enums.Pose;
+import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.ClientKeyInput;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * LocalPlayer#aiStep's LivingEntity#setSprinting(false) on a tick that starts and ends with the sprint flag clear. It
@@ -181,6 +189,140 @@ public final class JavaAiStepSprint {
         return DesyncStatus.UNKNOWN;
     }
 
+    /** The canStartSprinting or shouldStopRunSprinting condition that leaves LocalPlayer#aiStep's sprint flag clear. */
+    public enum SprintBlock {
+        NO_FORWARD_INPUT,
+        CROUCHING,
+        MOVING_SLOWLY
+    }
+
+    /**
+     * Why a START_SPRINTING arriving now cannot follow a LocalPlayer#aiStep, or null when it can. Its flag ends set only
+     * through canStartSprinting, which needs ClientInput#hasForwardImpulse in every release, or as a flag the server set
+     * before aiStep that a swimming player's stop check keeps; PLAYER_INPUT precedes the command within the client tick.
+     * From 1.21.5 canStartSprinting also fails a player crouching out of water ({@link #crouchedAtStart}).
+     */
+    public static @Nullable SprintBlock startBlock(CultPlayer player) {
+        if (!JavaTravelInputs.reportsKeys(player)) return null;
+        boolean serverFlag = player.sprintState.serverFlagApplied();
+        if (player.packetStateData.knownInput.forwardImpulse() <= 0)
+            return !serverFlag || !maySwim(player) ? SprintBlock.NO_FORWARD_INPUT : null;
+        return !serverFlag
+                        && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_5)
+                        && !player.sprintState.announced()
+                        && crouchedAtStart(player)
+                ? SprintBlock.CROUCHING
+                : null;
+    }
+
+    /**
+     * Whether Entity#updateSwimming may leave the player swimming before this tick's aiStep: a swimmer keeps the swim in
+     * water, and a set flag starts one with the eye in water. From 26.4 that eye is sampled where the tick starts, which
+     * a shove before the travel leaves open.
+     */
+    private static boolean maySwim(CultPlayer player) {
+        SimulationProcessor simulation = player.checkManager.getSimulationProcessor();
+        return player.swimState.swimming() && simulation.mayBeLastInWater()
+                || eyeInWaterBeforeAiStep(player)
+                || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
+                        && !simulation.nextAiStepStartsAtPlayer();
+    }
+
+    /**
+     * The eye Entity#updateSwimming and canStartSprinting read in the tick whose position has not arrived yet:
+     * LocalPlayer#isUnderWater, the eye the previous tick's Entity#baseTick read, through 26.3; from 26.4
+     * isEyeInFluid, which this tick's Entity#baseTick samples where the previous tick left the player.
+     */
+    private static boolean eyeInWaterBeforeAiStep(CultPlayer player) {
+        if (player.getClientVersion().isOlderThan(ClientVersion.V_26_4))
+            return player.checkManager.getSimulationProcessor().isLastWorldEyeInWater();
+        float scale = player.dimensionScale;
+        SimpleCollisionBox body = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                new SimpleCollisionBox(),
+                player.x,
+                player.y,
+                player.z,
+                player.pose.width * scale,
+                player.pose.height * scale);
+        return ClientFluidQueries.eyesInWater(
+                player, body, new Vec3(player.x, player.y, player.z), player.y + player.pose.eyeHeight * scale);
+    }
+
+    /**
+     * LocalPlayer#crouching as this tick's aiStep set it before canStartSprinting, from the previous tick's shift and the
+     * place that tick left the player: the crouching box fits, and shift is held or the standing box does not fit. With
+     * the flag clear before aiStep, Entity#baseTick's updateSwimming left it not swimming; LocalPlayer#isUnderWater is
+     * the eye the previous tick's baseTick read. A shove before the travel leaves the place open.
+     */
+    private static boolean crouchedAtStart(CultPlayer player) {
+        SimulationProcessor simulation = player.checkManager.getSimulationProcessor();
+        return !eyeInWaterBeforeAiStep(player)
+                && !FlightToggle.flyingBeforeAiStep(player)
+                && !player.inVehicle()
+                && simulation.nextAiStepStartsAtPlayer()
+                && crouchesAt(player, player.x, player.y, player.z);
+    }
+
+    /** {@link #crouchedAtStart}'s pose test with the previous tick having left the player at {@code x, y, z}. */
+    private static boolean crouchesAt(CultPlayer player, double x, double y, double z) {
+        return player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, x, y, z)
+                && (player.checkManager.getSimulationProcessor().isLastSneaking()
+                        || !player.isInBed && !player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.STANDING, x, y, z));
+    }
+
+    /**
+     * Whether the crouch {@link #crouchedAtStart} found holds wherever the previous tick can have left the player: at
+     * its sent position, or at the end of every candidate it accepted where LocalPlayer#sendPosition withheld the
+     * position, which then lies anywhere within the movement threshold of the last one sent.
+     */
+    public static boolean crouchCertain(CultPlayer player) {
+        PredictionResult last = player.checkManager.getSimulationProcessor().getLastPrediction();
+        if (last == null
+                || last.getSimulationContext() == null
+                || !last.getSimulationContext().isWithheldPosition()) return true;
+        if (last.getRealities() == null) return false;
+        boolean accepted = false;
+        for (PredictionResult reality : last.getRealities()) {
+            SimulationContext context = reality.getSimulationContext();
+            if (reality.getFlagSeverity() != 0.0 || context == null) continue;
+            Vec3 end = context.getStart().add(reality.getAcceptedClosestToTarget());
+            if (!crouchesAt(player, end.x, end.y, end.z)) return false;
+            accepted = true;
+        }
+        return accepted;
+    }
+
+    /**
+     * Why the sprint the client announced at the end of {@code context}'s tick is one its aiStep cannot have left set,
+     * or null when it can be, as the tick's sendIsSprintingIfNeeded makes the announcement equal the flag after aiStep's
+     * stop checks.
+     *
+     * <ul>
+     *   <li>shouldStopRunSprinting ends a sprint without forward impulse; only a swimming player keeps it.
+     *   <li>From 1.21.5 a sprint aiStep started itself passed canStartSprinting, which a player moving slowly out of
+     *       water fails.
+     * </ul>
+     *
+     * A Java player on foot with reported keys.
+     */
+    public static @Nullable SprintBlock announcementBlock(CultPlayer player, SimulationContext context) {
+        if (!player.sprintState.announced()
+                || context.getVehicle() != null
+                || player.inVehicle()
+                || !JavaTravelInputs.reportsKeys(player)) return null;
+        WorldData world = context.getWorldData();
+        if (player.packetStateData.knownInput.forwardImpulse() <= 0)
+            return world.isSwimming() ? null : SprintBlock.NO_FORWARD_INPUT;
+        return context.getVersion().isNewerThanOrEquals(ClientVersion.V_1_21_5)
+                        && player.sprintState.aiStepStartedSprint()
+                        && !world.isInWater()
+                        && !world.isUnderwater()
+                        && !world.isEyeInWater()
+                        && ClientKeyInput.movingSlowly(player, context) == DesyncStatus.TRUE
+                ? SprintBlock.MOVING_SLOWLY
+                : null;
+    }
+
     /** canStartSprinting and a start path, with {@code possible} the food and blindness gates. */
     private static DesyncStatus start(
             CultPlayer player,
@@ -197,7 +339,10 @@ public final class JavaAiStepSprint {
         WorldData world = context.getWorldData();
         boolean inWater = world.isInWater();
         boolean underwater = world.isUnderwater();
-        DesyncStatus notSlowly = underwater ? DesyncStatus.TRUE : not(slowly);
+        // From 26.4 canStartSprinting reads isEyeInFluid, the eye this tick's Entity#baseTick sampled, for the gliding
+        // and slow-moving terms; isInShallowWater keeps LocalPlayer#isUnderWater.
+        boolean eye = version.isNewerThanOrEquals(ClientVersion.V_26_4) ? world.isEyeInWater() : underwater;
+        DesyncStatus notSlowly = eye ? DesyncStatus.TRUE : not(slowly);
         DesyncStatus canStart;
         boolean keyStart;
         if (version.isNewerThanOrEquals(ClientVersion.V_1_21_5)) {
@@ -211,7 +356,7 @@ public final class JavaAiStepSprint {
             boolean water = !inWater
                     || underwater
                     || version.isNewerThanOrEquals(ClientVersion.V_1_21_9) && FlightToggle.flyingBeforeAiStep(player);
-            canStart = and(DesyncStatus.fromBoolean(water && (!gliding || underwater)), and(not(item), notSlowly));
+            canStart = and(DesyncStatus.fromBoolean(water && (!gliding || eye)), and(not(item), notSlowly));
             keyStart = keys.sprint();
         } else {
             // hasEnoughImpulseToStartSprinting reads forwardImpulse after isMovingSlowly's sneaking-speed slowdown.

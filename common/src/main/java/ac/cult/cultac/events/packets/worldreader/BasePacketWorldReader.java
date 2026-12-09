@@ -120,18 +120,19 @@ public class BasePacketWorldReader {
         player.getGhostBlockMitigator().onServerAckSent(packet.sequence());
         player.itemUseBurst.serverAck(packet.sequence());
         CultPlayer.TrackedTransaction transaction = player.appendTrailingProofTransaction(event);
+        boolean refusedUnderClient;
         if (transaction != null) {
-            player.compensatedWorld.handlePredictionConfirmation(packet.sequence(), transaction);
-            player.latencyUtils.addRealTimeTask(transaction.transaction(), () -> {
-                player.blockActionReconciler.confirmServerAck(packet.sequence());
-                player.clientItemUse.serverAnswered(packet.sequence());
-            });
+            refusedUnderClient = player.compensatedWorld.handlePredictionConfirmation(packet.sequence(), transaction);
+            player.latencyUtils.addRealTimeTask(
+                    transaction.transaction(), () -> player.clientItemUse.serverAnswered(packet.sequence()));
         } else {
-            player.compensatedWorld.handlePredictionConfirmation(packet.sequence());
-            player.latencyUtils.addRealTimeTask(player.lastTransactionSent.get(), () -> {
-                player.blockActionReconciler.confirmServerAck(packet.sequence());
-                player.clientItemUse.serverAnswered(packet.sequence());
-            });
+            refusedUnderClient = player.compensatedWorld.handlePredictionConfirmation(packet.sequence());
+            player.latencyUtils.addRealTimeTask(
+                    player.lastTransactionSent.get(), () -> player.clientItemUse.serverAnswered(packet.sequence()));
+        }
+        event.getTasksAfterSend().add(() -> player.blockActionReconciler.serverAckSent(packet.sequence()));
+        if (refusedUnderClient) {
+            event.getTasksAfterSend().add(() -> player.getSetbackTeleportUtil().executeForceResync("refused place"));
         }
     }
 

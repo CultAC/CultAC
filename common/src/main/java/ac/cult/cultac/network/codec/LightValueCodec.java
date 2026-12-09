@@ -4,8 +4,8 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.ByteBuf;
 
-/** PacketEvents LightData framing through 26.2; 26.3 BIT_SET uses a byte array.
- * The 26.3 layout is verified against ClientboundLightUpdatePacketData.STREAM_CODEC. */
+/** PacketEvents LightData framing through 26.2; from 26.3 BIT_SET uses a byte array.
+ * The layout from 26.3 on is ClientboundLightUpdatePacketData.STREAM_CODEC's, which 26.4 keeps. */
 final class LightValueCodec {
     private LightValueCodec() {}
 

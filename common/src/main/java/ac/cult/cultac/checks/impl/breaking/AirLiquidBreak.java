@@ -55,6 +55,15 @@ public class AirLiquidBreak extends Check implements BlockBreakListener {
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        resetPending();
+        clientTickBoundary = true;
+        didLastFlag = false;
+        lastBreakLoc = BlockPos.ZERO;
+        lastStartBrokeInstantly = false;
+    }
+
     public void onBlockBreak(BlockBreak blockBreak) {
         if (blockBreak.action != PlayerAction.START_DESTROY_BLOCK
                 && blockBreak.action != PlayerAction.STOP_DESTROY_BLOCK) return;
@@ -201,8 +210,6 @@ public class AirLiquidBreak extends Check implements BlockBreakListener {
     }
 
     private boolean flagBreak(int block, PlayerAction action) {
-        return flag(V.write(verbose())
-                .sint(DataTables.defaults().registry().blockIndex(block))
-                .uint(VerboseCodecs.digging(action)));
+        return flag(V.write(verbose()).sint(VerboseCodecs.block(block)).uint(VerboseCodecs.digging(action)));
     }
 }

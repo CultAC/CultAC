@@ -26,6 +26,12 @@ public class DuplicateRotPlace extends BlockPlaceCheck implements RotationListen
     }
 
     @Override
+    protected void onResume() {
+        rotated = false;
+        turns.reset();
+    }
+
+    @Override
     public void process(final RotationUpdate rotationUpdate) {
         deltaX = rotationUpdate.getDeltaXRotABS();
         deltaY = rotationUpdate.getDeltaYRotABS();
@@ -35,7 +41,7 @@ public class DuplicateRotPlace extends BlockPlaceCheck implements RotationListen
 
     @Override
     public void onPostFlyingBlockPlace(BlockPlace place) {
-        if (rotated && !player.inVehicle()) {
+        if (rotated && !player.vehicleTurnsRider()) {
             if (turns.place(deltaX, player.totalFlyingPacketsSent)) {
                 flag(V.write(verbose())
                         .f64(deltaX)
@@ -76,6 +82,11 @@ public class DuplicateRotPlace extends BlockPlaceCheck implements RotationListen
 
         int repeats() {
             return repeats;
+        }
+
+        /** Ends the run: the places in between went by uncounted. */
+        void reset() {
+            repeats = 0;
         }
     }
 }

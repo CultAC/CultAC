@@ -501,7 +501,7 @@ class RidingInteractTest {
 
         private Setup(ProtocolVersion version, ClientVersion client) throws Exception {
             this.version = version;
-            fixture = version == ProtocolVersion.V26_3
+            fixture = version == ProtocolVersion.MODEL
                     ? new RecordReceiveFixture(version, false)
                     : RecordReceiveFixture.olderHost(version, false);
             services.useNetwork(fixture.manager);

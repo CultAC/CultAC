@@ -5,6 +5,7 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.ItemRegistry;
 import ac.cult.blocksim.engine.BlockEntityComponentWriter;
 import ac.cult.blocksim.engine.BlockRaycast;
+import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.Direction;
 import ac.cult.blocksim.interaction.BlockHit;
 import ac.cult.blocksim.interaction.PlacementContext;
@@ -58,7 +59,10 @@ public final class BlockItemBehavior implements ItemBehavior {
     }
     @Override public SimInteraction use(UseContext context) {
         if (kind != Kind.WATER_SURFACE) return generalItem.use(context);
-        var hit = BlockRaycast.playerPick(context.level(), context.player(), BlockRaycast.Fluid.SOURCE_ONLY).hit();
+        var pick = BlockRaycast.playerPick(context.level(), context.player(), BlockRaycast.Fluid.SOURCE_ONLY);
+        // PlaceOnFluidBlockItem#use leaves a missed ray to Item#use; PlaceOnWaterBlockItem placed above the ray's end.
+        if (pick.miss() && context.level().clientVersion().atLeast(BlockSimClientVersion.V26_4)) return generalItem.use(context);
+        var hit = pick.hit();
         var above = new BlockHit(hit.pos().relative(Direction.UP), hit.face(), hit.location(), hit.inside());
         return useOnBlock(new UseContext(context.level(), context.player(), context.hand(), context.player().hand(context.hand()), above, context.usedItem()));
     }

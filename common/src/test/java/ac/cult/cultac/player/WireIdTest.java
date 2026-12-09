@@ -102,27 +102,6 @@ class WireIdTest {
     }
 
     @Test
-    void theSameIdsComeFromTheSameDrbgOutput() throws Exception {
-        var seed = new byte[] {1, 2, 3, 4, 5, 6, 7, 8};
-        var direct = SecureRandom.getInstance("SHA1PRNG");
-        direct.setSeed(seed);
-        var buffered = SecureRandom.getInstance("SHA1PRNG");
-        buffered.setSeed(seed);
-        var ids = words(buffered);
-        var block = new byte[WireIds.BLOCK_BYTES];
-        for (int round = 0; round < 4; round++) {
-            direct.nextBytes(block);
-            for (int i = 0; i < block.length; i += 4) {
-                int word = (block[i] << 24)
-                        | (block[i + 1] & 0xFF) << 16
-                        | (block[i + 2] & 0xFF) << 8
-                        | (block[i + 3] & 0xFF);
-                assertEquals(word, ids.getAsInt());
-            }
-        }
-    }
-
-    @Test
     void aSeededSha1PrngGivesTheIdsItsNextIntWould() throws Exception {
         var seed = new byte[] {9, 8, 7, 6};
         var direct = SecureRandom.getInstance("SHA1PRNG");

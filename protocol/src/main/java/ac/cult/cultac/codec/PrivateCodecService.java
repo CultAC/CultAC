@@ -183,6 +183,7 @@ public final class PrivateCodecService implements WireValueDecoder {
             case V26_1 -> VersionedTypes.V26_1;
             case V26_2 -> VersionedTypes.V26_2;
             case V26_3 -> VersionedTypes.V26_3;
+            case V26_4 -> Protocol26_3To26_4.TYPES;
         };
     }
 
@@ -235,7 +236,7 @@ public final class PrivateCodecService implements WireValueDecoder {
         R reused = reuse.reuse(input);
         if (reused != null) return reused;
         var type = types(version);
-        var scan = input.duplicate();
+        var scan = ArrayReadView.of(input);
         var scanned = ScannedComponents.of(type.item(), type.structuredData());
         if (scanned == null) ItemStructureGuard.scanItemStack(type, version, scan, false);
         else ItemStructureGuard.scanItemStack(type, version, scan, scanned);
@@ -249,7 +250,7 @@ public final class PrivateCodecService implements WireValueDecoder {
         var type = types(version);
         boolean lengthPrefixed = creative && version.atLeast(ProtocolVersion.V1_21_5);
         // The structure budget runs on a view: an oversized item must never reach the readers below.
-        ItemStructureGuard.scanItemStack(type, version, input.duplicate(), lengthPrefixed);
+        ItemStructureGuard.scanItemStack(type, version, ArrayReadView.of(input), lengthPrefixed);
         // 1.21.5 introduced the length-prefixed creative component codec.
         return readScanned(lengthPrefixed ? type.lengthPrefixedItem() : type.item(), input, creative);
     }
@@ -278,7 +279,7 @@ public final class PrivateCodecService implements WireValueDecoder {
 
     private ItemValue item(Item item, Registries registries, ProtocolVersion version, byte[] wirePatch) {
         if (item == null || item.isEmpty()) return new ItemValue(0, 0, null);
-        var context = new ValueContext(registries, version, mappings(version, ProtocolVersion.V26_3));
+        var context = new ValueContext(registries, version, mappings(version, ProtocolVersion.MODEL));
         var values = ComponentValues.components(item, context);
         ByteBuf output = Unpooled.buffer();
         try {
@@ -309,7 +310,7 @@ public final class PrivateCodecService implements WireValueDecoder {
     private <T> DecodedItem<T> item(
             Item item, Registries registries, ProtocolVersion version, byte[] wirePatch, NbtFactory<T> factory) {
         if (item == null || item.isEmpty()) return new DecodedItem<>(0, 0, null, null, Map.of(), null);
-        var context = new ValueContext(registries, version, mappings(version, ProtocolVersion.V26_3));
+        var context = new ValueContext(registries, version, mappings(version, ProtocolVersion.MODEL));
         var values = ComponentValues.components(item, context);
         var encodings = values.encodings(scratchCapacity(wirePatch));
         return new DecodedItem<>(
@@ -338,7 +339,7 @@ public final class PrivateCodecService implements WireValueDecoder {
     public ItemValue itemCost(ProtocolVersion version, ByteBuf input, boolean optional, Registries registries) {
         checkOpen();
         var types = types(version);
-        ItemStructureGuard.scanItemCost(types, version, input.duplicate(), optional);
+        ItemStructureGuard.scanItemCost(types, version, ArrayReadView.of(input), optional);
         return item((optional ? types.optionalItemCost() : types.itemCost()).read(input), registries, version);
     }
 
@@ -347,7 +348,7 @@ public final class PrivateCodecService implements WireValueDecoder {
             ProtocolVersion version, ByteBuf input, boolean optional, Registries registries, NbtFactory<T> factory) {
         checkOpen();
         var types = types(version);
-        ItemStructureGuard.scanItemCost(types, version, input.duplicate(), optional);
+        ItemStructureGuard.scanItemCost(types, version, ArrayReadView.of(input), optional);
         return item(
                 (optional ? types.optionalItemCost() : types.itemCost()).read(input),
                 registries,
@@ -524,7 +525,8 @@ public final class PrivateCodecService implements WireValueDecoder {
                     skipUnusedMetadata(input, Types.TRUSTED_OPTIONAL_TAG); // Author.
                 }
             } else {
-                if (kind.equals("item")) ItemStructureGuard.scanItemStack(types, version, input.duplicate(), false);
+                if (kind.equals("item"))
+                    ItemStructureGuard.scanItemStack(types, version, ArrayReadView.of(input), false);
                 value = values[id].type().read(input);
                 if (kind.equals("item"))
                     value = factory == null

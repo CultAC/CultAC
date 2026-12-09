@@ -25,7 +25,7 @@ import java.util.function.IntSupplier;
 final class AnalogSignalsFixtures {
     static final DataTables DATA;
     static {
-        try { DATA = DataTables.load("26.3"); }
+        try { DATA = DataTables.load(DataTables.VERSION); }
         catch (Exception e) { throw new ExceptionInInitializerError(e); }
     }
     static final ItemRegistry ITEMS = new ItemRegistry(DATA);

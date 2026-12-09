@@ -33,6 +33,11 @@ public class MultiPlace extends BlockPlaceCheck {
     }
 
     @Override
+    protected void onResume() {
+        hasPlaced = false;
+    }
+
+    @Override
     public void onBlockPlace(final BlockPlace place) {
         final Direction face = place.getDirection();
         final Vec3 cursor = place.getCursor();

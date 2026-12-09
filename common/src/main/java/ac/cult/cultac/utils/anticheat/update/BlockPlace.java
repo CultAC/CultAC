@@ -21,6 +21,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.nmsutil.ClientBlockProperties;
 import ac.cult.cultac.utils.nmsutil.ReachUtils;
+import java.util.List;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -62,6 +63,10 @@ public class BlockPlace {
     private final boolean block;
 
     public final int sequence;
+    /** The position the client claimed before this use; Minecraft#pick casts the use's ray from its eye. */
+    public final Vec3 clientPosition;
+    /** The eye heights Minecraft#pick may have cast this use from, read when the client sent it. */
+    public final List<Double> eyeHeights;
 
     public BlockPlace(
             CultPlayer player,
@@ -87,6 +92,8 @@ public class BlockPlace {
         this.itemStack = itemStack;
         this.blockPosition = blockPosition == null ? null : blockPosition.immutable();
         this.sequence = sequence;
+        this.clientPosition = player.packetStateData.clientSidePosition;
+        this.eyeHeights = player.getPossibleEyeHeights();
 
         BlockDefinition placedType = resolvePlacedType(itemStack.getItem());
         this.material = placedType == null ? BlockIds.FIRE : placedType;
@@ -200,7 +207,7 @@ public class BlockPlace {
 
     // I believe this is correct, although I'm using a method here just in case it's a tick off... I don't trust Mojang
     public boolean isSecondaryUse() {
-        return player.isSneaking;
+        return player.isServerShiftKeyDown();
     }
 
     public Direction getDirection() {

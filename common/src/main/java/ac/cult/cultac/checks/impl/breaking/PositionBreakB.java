@@ -24,6 +24,11 @@ public class PositionBreakB extends Check implements BlockBreakListener {
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        lastFace = null;
+    }
+
     public void onBlockBreak(BlockBreak blockBreak) {
         if (blockBreak.action == PlayerAction.START_DESTROY_BLOCK) {
             if (blockBreak.face == lastFace) {

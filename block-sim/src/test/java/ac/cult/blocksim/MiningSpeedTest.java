@@ -15,7 +15,7 @@ class MiningSpeedTest {
     private static final MiningSpeed MINING;
     static {
         try {
-            DATA = DataTables.load("26.3"); ITEMS = new ItemRegistry(DATA); MINING = new MiningSpeed(DATA);
+            DATA = DataTables.load(DataTables.VERSION); ITEMS = new ItemRegistry(DATA); MINING = new MiningSpeed(DATA);
         } catch (Exception e) { throw new ExceptionInInitializerError(e); }
     }
     private static final int STONE = BlockIds.STONE.defaultState();

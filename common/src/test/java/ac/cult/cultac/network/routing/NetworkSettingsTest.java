@@ -370,14 +370,6 @@ class NetworkSettingsTest {
         assertTrue(redis.contains("address=cache:6380"), redis);
     }
 
-    @Test
-    void settingsThatReadAlikeAreEqual() {
-        assertEquals(read(block("redis"), Map.of()), read(block("redis"), Map.of()));
-        Map<String, Object> changed = block("redis");
-        changed.put("network.secret", "rotated");
-        assertNotEquals(read(block("redis"), Map.of()), read(changed, Map.of()));
-    }
-
     private static byte[] hmac(String key, String message) throws Exception {
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));

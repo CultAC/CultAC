@@ -3,7 +3,9 @@ package ac.cult.cultac.events.packets.listeners;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
@@ -47,8 +49,11 @@ public class PacketPlayerDigging {
             PacketReceiveEvent<ServerboundPlayerAction> event, CultPlayer player, ServerboundPlayerAction packet) {
         if (packet.action() == PlayerAction.RELEASE_USE_ITEM) {
             // Runs before ActionManager ends the use, so ClientItemUseState still holds the stacks it bound.
-            if (player.usesModernJavaItemUse()) releaseJavaUse(player);
+            if (player.usesModernJavaItemUse()) releaseJavaUse(player, releaseMayBeCancel(player));
             else releaseTrackedHand(player);
+            RiptideUtil.clearTrackedUse(player);
+        } else if (packet.action() == PlayerAction.CANCEL_USE_ITEM) {
+            // Player#cancelUsingItem stops the use without ItemStack#releaseUsing, so a charged trident does not spin.
             RiptideUtil.clearTrackedUse(player);
         }
 
@@ -100,17 +105,19 @@ public class PacketPlayerDigging {
     /**
      * TridentItem#releaseUsing on each stack LivingEntity#releaseUsingItem may release. It spins only after ten ticks
      * of use, in water or rain, with a riptide trident whose next damage leaves it intact. The release is invalid only
-     * when every stack it may release is a riptide trident that cannot spin for its charge or surroundings.
+     * when every stack it may release is a riptide trident that cannot spin for its charge or surroundings. A release
+     * that {@code mayBeCancel} may also have run no ItemStack#releaseUsing at all, which spins nothing and is never
+     * invalid.
      */
-    private static void releaseJavaUse(CultPlayer player) {
+    private static void releaseJavaUse(CultPlayer player, boolean mayBeCancel) {
         var inventory = player.getInventory();
         List<ClientItemUseState.Release> releases = player.clientItemUse.releases(
                 player.getClientVersion(),
                 orEmpty(inventory.getHandItem(Hand.MAIN_HAND)),
                 orEmpty(inventory.getHandItem(Hand.OFF_HAND)));
         List<Integer> levels = new ArrayList<>(1);
-        boolean mayNotSpin = false;
-        boolean certainlyInvalid = !releases.isEmpty();
+        boolean mayNotSpin = mayBeCancel;
+        boolean certainlyInvalid = !releases.isEmpty() && !mayBeCancel;
         for (var release : releases) {
             int level = RiptideUtil.getRiptideLevel(release.stack());
             boolean valid = RiptideUtil.isValidRiptideRelease(player, release.hand());
@@ -125,6 +132,18 @@ public class PacketPlayerDigging {
         else if (certainlyInvalid) rejectRelease(player);
     }
 
+    /**
+     * From 26.4 Minecraft#pauseGame ends a use with LocalPlayer#cancelUsingItem, which sends CANCEL_USE_ITEM and runs
+     * no ItemStack#releaseUsing. A wire before 26.4 has no such action and carries it as RELEASE_USE_ITEM, so there a
+     * 26.4 client's release is either one.
+     */
+    private static boolean releaseMayBeCancel(CultPlayer player) {
+        ProtocolVersion wire = player.user.getCultConnection().getObservedProtocol();
+        return wire != null
+                && !wire.atLeast(ProtocolVersion.V26_4)
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4);
+    }
+
     /** The release the Bedrock bridge models: the riptide trident the tracked hand holds now. */
     private static void releaseTrackedHand(CultPlayer player) {
         Hand hand = player.packetStateData.riptideUseHand;
@@ -136,6 +155,8 @@ public class PacketPlayerDigging {
 
     /** A release that spins at one of {@code levels}, or may also not spin. */
     private static void spin(CultPlayer player, List<Integer> levels, boolean mayNotSpin) {
+        // TridentItem#releaseUsing -> Player#startAutoSpinAttack(20, 8.0F, stack).
+        player.riptideSpinDamage = true;
         if (player.compensatedEntities.getSelf().inVehicle()) {
             // Entity#rideTick zeroes a passenger's delta before its tick and Entity#positionRider replaces the lift,
             // so a passenger's release only starts the spin.

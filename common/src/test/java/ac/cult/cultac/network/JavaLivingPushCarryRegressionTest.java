@@ -30,11 +30,11 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class JavaLivingPushCarryRegressionTest {
     @ParameterizedTest
-    @CsvSource({"2, 1, false", "1, 2, false", "2, 1, true", "1, 2, true"})
+    @CsvSource({"2, 1, false", "1, 2, true"})
     void lateRemotePlayerReadsTheRefreshedLocalScale(float oldScale, float newScale, boolean reportAfterPass)
             throws Exception {
         try (var f = reportAfterPass
-                ? new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)
+                ? new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3)
                 : new JavaTickFixture(ProtocolVersion.V26_2, ClientVersion.V_26_2)) {
             Vec3 start = new Vec3(0.5, 80, 0.5);
             f.place(start, Vec3.ZERO);

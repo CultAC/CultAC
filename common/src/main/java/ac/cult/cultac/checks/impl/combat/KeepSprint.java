@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.combat;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.EngineCheck;
 import ac.cult.cultac.checks.type.PostPredictionListener;
@@ -15,6 +16,7 @@ import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
  * candidates without that damping, like it accepts ignored velocity; this check owns the offset of the best candidate
  * carrying every damping PacketPlayerAttack proved the client applied.
  */
+@RunsUnheld
 public class KeepSprint extends Check implements EngineCheck, PostPredictionListener {
     private double offsetToFlag;
     private double bestRequiredOffset = Double.MAX_VALUE;

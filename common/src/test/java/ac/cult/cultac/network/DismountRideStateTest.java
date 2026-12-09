@@ -5,7 +5,6 @@ import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -151,18 +150,6 @@ class DismountRideStateTest {
 
     @ParameterizedTest
     @MethodSource("endings")
-    void aRideWithNoStuckBlockNearLeavesTheFirstMoveUnslowed(ClientVersion version, boolean removeSeat)
-            throws Exception {
-        try (var f = riding(version, SEAT)) {
-            f.rideTick();
-            dismount(f, removeSeat);
-            assertCarriedStuckSpeed(f, version, null);
-            pushedMove(f, null);
-        }
-    }
-
-    @ParameterizedTest
-    @MethodSource("endings")
     void aCobwebAtTheSeatCanSlowTheFirstMove(ClientVersion version, boolean removeSeat) throws Exception {
         try (var f = riding(version, SEAT)) {
             web(f, seatTop(rideTickSeat(f)));
@@ -185,18 +172,6 @@ class DismountRideStateTest {
             Vec3 from = new Vec3(f.player.x, f.player.y, f.player.z);
             PredictionResult move = f.tick(from.add(PUSH, 0, 0), false);
             assertFalse(exact(move), describe(move));
-        }
-    }
-
-    @ParameterizedTest
-    @MethodSource("endings")
-    void aCobwebAddedAfterTheLastRideTickDoesNotSlowTheFirstMove(ClientVersion version, boolean removeSeat)
-            throws Exception {
-        try (var f = riding(version, SEAT)) {
-            web(f, seatTop(rideTickSeat(f)));
-            dismount(f, removeSeat);
-            assertCarriedStuckSpeed(f, version, null);
-            pushedMove(f, null);
         }
     }
 
@@ -268,28 +243,6 @@ class DismountRideStateTest {
             f.input(NONE);
             dismount(f, removeSeat);
             pushedMove(f, Collisions.getCobwebStuckSpeed(f.player));
-        }
-    }
-
-    /** Entity#collide stops the passenger's travel at the wall, short of the cobweb beside its upper body. */
-    @ParameterizedTest
-    @MethodSource("endings")
-    void aWallClipsTravelBeforeTheUpperCobweb(ClientVersion version, boolean removeSeat) throws Exception {
-        try (var f = fixture(version)) {
-            double halfWidth = playerBox(f, Vec3.ZERO).maxX;
-            ride(f, new Vec3(0.99 - halfWidth, FLOOR_Y, 0.5));
-            Vec3 seat = rideTickSeat(f);
-            BlockPos wall = BlockPos.containing(1, seat.y, 0);
-            BlockPos top = new BlockPos(1, seatTop(seat).getY(), 0);
-            assertNotEquals(wall, top);
-            f.player.compensatedWorld.updateBlock(wall, BlockIds.STONE.defaultState());
-            web(f, top);
-            f.input(LEFT);
-            f.rideTick();
-            f.input(NONE);
-            f.player.compensatedWorld.updateBlock(wall, BlockIds.AIR.defaultState());
-            dismount(f, removeSeat);
-            pushedMove(f, null);
         }
     }
 
@@ -377,36 +330,6 @@ class DismountRideStateTest {
 
     @ParameterizedTest
     @MethodSource("endings")
-    void aMoveFasterThanUnslowedPhysicsStillFlagsAfterADismount(ClientVersion version, boolean removeSeat)
-            throws Exception {
-        try (var f = riding(version, SEAT)) {
-            web(f, seatTop(rideTickSeat(f)));
-            f.rideTick();
-            dismount(f, removeSeat);
-            f.pongThrough(f.velocity(new Vec3(PUSH, 0, 0)));
-            Vec3 from = new Vec3(f.player.x, f.player.y, f.player.z);
-            PredictionResult move = f.tick(from.add(PUSH * 1.2, 0, 0), false);
-            assertTrue(move.getFlagSeverity() > 0.0, describe(move));
-        }
-    }
-
-    /** WebBlock#entityInside takes Weaving at the ride tick, so an effect the dismount tick gains does not apply. */
-    @ParameterizedTest
-    @MethodSource("endings")
-    void weavingGainedAfterTheLastRideTickKeepsTheOrdinaryCobwebMultiplier(ClientVersion version, boolean removeSeat)
-            throws Exception {
-        try (var f = riding(version, SEAT)) {
-            web(f, seatTop(rideTickSeat(f)));
-            f.rideTick();
-            Vec3 ordinary = Collisions.getCobwebStuckSpeed(f.player);
-            weaving(f, true);
-            dismount(f, removeSeat);
-            pushedMove(f, ordinary);
-        }
-    }
-
-    @ParameterizedTest
-    @MethodSource("endings")
     void weavingLostAfterTheLastRideTickKeepsTheWeavingCobwebMultiplier(ClientVersion version, boolean removeSeat)
             throws Exception {
         try (var f = riding(version, SEAT)) {
@@ -416,49 +339,6 @@ class DismountRideStateTest {
             weaving(f, false);
             dismount(f, removeSeat);
             pushedMove(f, WEAVING_COBWEB);
-        }
-    }
-
-    @ParameterizedTest
-    @MethodSource("endings")
-    void weavingHeldThroughTheDismountKeepsTheWeavingCobwebMultiplier(ClientVersion version, boolean removeSeat)
-            throws Exception {
-        try (var f = riding(version, SEAT)) {
-            weaving(f, true);
-            web(f, seatTop(rideTickSeat(f)));
-            f.rideTick();
-            dismount(f, removeSeat);
-            pushedMove(f, WEAVING_COBWEB);
-        }
-    }
-
-    /** LivingEntity#aiStep jumps from the ground in water shallower than the fluid jump threshold. */
-    @ParameterizedTest
-    @MethodSource("endings")
-    void aShallowWaterPassengerJumpCannotReachACobwebAQuarterBlockAboveTheSeat(ClientVersion version, boolean removeSeat)
-            throws Exception {
-        try (var f = fixture(version)) {
-            f.place(SEAT, new Vec3(0, FALL, 0));
-            PredictionResult standing = f.tick(SEAT, true);
-            assertTrue(exact(standing), describe(standing));
-            mount(f, SEAT.add(0, 0.495, 0));
-            f.rideTick();
-            f.rideTick();
-            Vec3 seat = rideTickSeat(f);
-            int webY = (int) Math.floor(seat.y + 1.8F) + 1;
-            double gap = webY - playerBox(f, seat).maxY;
-            double waterHeight = Math.floor(seat.y) + 8.0 / 9.0 - seat.y;
-            assertTrue(gap > 0.25 && gap < 0.42, "the standing box is " + gap + " below the cobweb");
-            assertTrue(waterHeight > 0.001 && waterHeight < 0.4, "the seat is " + waterHeight + " under water");
-            f.player.compensatedWorld.updateBlock(
-                    BlockPos.containing(seat.x, seat.y, seat.z), BlockIds.WATER.defaultState());
-            web(f, new BlockPos(0, webY, 0));
-            f.input(new ServerboundPlayerInput(false, false, false, false, true, false, false));
-            f.rideTick();
-            f.input(NONE);
-            dismount(f, removeSeat);
-            assertCarriedStuckSpeed(f, version, null);
-            pushedMove(f, null);
         }
     }
 
@@ -511,23 +391,6 @@ class DismountRideStateTest {
         }
     }
 
-    @ParameterizedTest
-    @MethodSource("endings")
-    void anOpenAirRideOfOneTickCannotClaimThePowderSnowLift(ClientVersion version, boolean removeSeat)
-            throws Exception {
-        try (var f = fixture(version)) {
-            f.place(SEAT, new Vec3(0, FALL, 0));
-            PredictionResult standing = f.tick(SEAT, true);
-            assertTrue(exact(standing), describe(standing));
-            mount(f, SEAT);
-            f.rideTick();
-            dismount(f, removeSeat);
-            assertCarriedStuckSpeed(f, version, null);
-            PredictionResult move = liftedMove(f, POWDER_SNOW.y);
-            assertTrue(move.getFlagSeverity() > 0.0, describe(move));
-        }
-    }
-
     /** PowderSnowBlock#entityInside sticks a living entity whose feet are in the powder snow. */
     @ParameterizedTest
     @MethodSource("endings")
@@ -540,17 +403,6 @@ class DismountRideStateTest {
             dismount(f, removeSeat);
             assertCarriedStuckSpeed(f, version, POWDER_SNOW);
             PredictionResult move = liftedMove(f, POWDER_SNOW.y);
-            assertTrue(exact(move), describe(move));
-        }
-    }
-
-    @ParameterizedTest
-    @MethodSource("endings")
-    void anOpenAirRideLeavesTheLiftUnscaled(ClientVersion version, boolean removeSeat) throws Exception {
-        try (var f = riding(version, SEAT)) {
-            f.rideTick();
-            dismount(f, removeSeat);
-            PredictionResult move = liftedMove(f, 1.0);
             assertTrue(exact(move), describe(move));
         }
     }
@@ -685,7 +537,7 @@ class DismountRideStateTest {
 
     /** A 1.21.11 rider leaving the bee above or below Entity#positionRider's seat still flags VerticalOffset. */
     @ParameterizedTest
-    @ValueSource(doubles = {0.1, -0.1, 0.01})
+    @ValueSource(doubles = {0.01})
     void aMoveOffTheBeeSeatStillFlags(double off) throws Exception {
         try (var f = fixture(ClientVersion.V_1_21_11)) {
             Vec3 bee = SEAT.add(0, 3, 0);

@@ -27,6 +27,11 @@ public class SprintH extends Check implements PostPredictionListener, ClientTick
 
     private boolean movementKeySent;
 
+    @Override
+    protected void onResume() {
+        movementKeySent = false;
+    }
+
     @CultPacketHandler
     public void onPlayerInput(
             PacketReceiveEvent<ServerboundPlayerInput> event, CultPlayer player, ServerboundPlayerInput packet) {

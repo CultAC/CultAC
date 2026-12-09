@@ -211,6 +211,14 @@ public final class CultNetworkManager {
         }
     }
 
+    /**
+     * A frame from a client that starts with none of its phase's packet IDs. The host disconnects that client itself,
+     * so this is not a CultAC failure and does not share one's throttle.
+     */
+    public static void reportUnknownPacket(String described) {
+        failures.warn("unknown inbound packet", described, null);
+    }
+
     static void failureThrottle(LogThrottle throttle) {
         failures = throttle;
     }

@@ -65,12 +65,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -98,6 +103,7 @@ public final class SharedDataStoreLifecycle implements AutoCloseable {
 
     private static final String CHECKS_STORE = "grim_checks";
     private static final StoreId OWNERSHIP_STORE = StoreId.grim("server_ownership");
+    private static final Set<String> SQLITE_SYNCHRONOUS_LEVELS = Set.of("OFF", "NORMAL", "FULL", "EXTRA");
 
     private final Path dataFolder;
     private ConfigManager sourceConfig;
@@ -239,6 +245,9 @@ public final class SharedDataStoreLifecycle implements AutoCloseable {
                 }
                 continue;
             }
+            if (v2 instanceof SqliteBackendV2 && backendConfig instanceof SqliteBackendConfig sqlite) {
+                applySqliteSynchronous(v2, sqlite.synchronousMode(), logger);
+            }
             this.v2Backends.add(v2);
             v2ById.put(backendId, v2);
         }
@@ -335,6 +344,23 @@ public final class SharedDataStoreLifecycle implements AutoCloseable {
             return false;
         }
         return true;
+    }
+
+    /** Applies {@code databases/sqlite.yml} {@code synchronous-mode}, which the v2 backend does not read itself. */
+    static void applySqliteSynchronous(@NotNull BackendV2 backend, @NotNull String mode, @NotNull Logger logger) {
+        String level = mode.trim().toUpperCase(Locale.ROOT);
+        if (!SQLITE_SYNCHRONOUS_LEVELS.contains(level)) {
+            logger.warning("[cult-datastore] ignoring unknown sqlite synchronous-mode '" + mode + "'");
+            return;
+        }
+        DataSource dataSource = backend.unwrap(DataSource.class).orElse(null);
+        if (dataSource == null) return;
+        try (Connection c = dataSource.getConnection();
+                Statement s = c.createStatement()) {
+            s.execute("PRAGMA synchronous=" + level);
+        } catch (SQLException e) {
+            logger.log(Level.WARNING, "[cult-datastore] failed to set sqlite synchronous=" + level, e);
+        }
     }
 
     static void hostReaderThreads(DataStoreImpl store) {

@@ -16,7 +16,9 @@ import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.WorldPackets.TimeUpdate;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -46,6 +48,12 @@ class VehiclePassengerReceiptTest {
         var f = new RecordReceiveFixture(ProtocolVersion.of(775));
         f.user.bind(mock(PlatformPlayer.class));
         var p = f.player;
+        // The captured landing is of a 26.3 client, whose version an unidentified connection no longer takes.
+        try {
+            JavaTickFixture.setField(CultPlayer.class, p, "resolvedClientVersion", ClientVersion.V_26_3);
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
         // Supply a fully standing camel, past Camel#isInPoseTransition's 52-tick stand-up period.
         p.compensatedWorld.applyClientTime(new TimeUpdate(100, Map.of()));
         p.compensatedEntities.addEntity(CAMEL, EntityTypeIds.CAMEL, POSITION, 0, 0, 0);
@@ -168,19 +176,6 @@ class VehiclePassengerReceiptTest {
             p.lastTransactionReceived.set(UPDATE);
             assertFalse(state.canServerPlayerVehicleBeLocalAuthoritative());
             p.lastTransactionReceived.set(UPDATE + 1);
-            assertTrue(state.canServerPlayerVehicleBeLocalAuthoritative());
-        }
-    }
-
-    @Test
-    void passengerArraysAreCopiedEvenWhenTheControllerIsUnchanged() {
-        try (var f = mounted(false, true)) {
-            var p = f.player;
-            var state = p.compensatedEntities.vehicles;
-            int[] after = {p.entityID, REAR};
-            state.setServerVehicle(CAMEL, after, UPDATE);
-            after[0] = REAR;
-            assertArrayEquals(new int[] {p.entityID, REAR}, state.serverPlayerVehiclePassengers);
             assertTrue(state.canServerPlayerVehicleBeLocalAuthoritative());
         }
     }

@@ -32,6 +32,12 @@ public class PacketOrderB extends Check implements CheckListener {
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        sentAnimationSinceLastAttack = true;
+        sentAttack = false;
+    }
+
     @CultPacketHandler
     public void onSwing(PacketReceiveEvent<ServerboundSwing> event, CultPlayer player, ServerboundSwing packet) {
         // ClientPacketListener#handleAnimate's swing is not Minecraft#startAttack's.

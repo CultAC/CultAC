@@ -56,7 +56,7 @@ final class CaptureFixture implements AutoCloseable {
         SERVER
     }
 
-    static final ProtocolData DATA = ProtocolData.load(ProtocolVersion.V26_3);
+    static final ProtocolData DATA = ProtocolData.load(ProtocolVersion.MODEL);
 
     final EmbeddedChannel channel = new EmbeddedChannel();
     final CultNetworkManager manager = new CultNetworkManager();
@@ -177,7 +177,10 @@ final class CaptureFixture implements AutoCloseable {
     static final class FakeUplinks implements CloudCapture.Uplinks {
         final Map<String, FakeUplink> sockets = new LinkedHashMap<>();
         boolean enabled = true;
+        /** Whether a socket opens while the upload is on. */
+        boolean opens = true;
         boolean connect = true;
+        boolean profiles;
         CloudConnection.Terms terms = CloudConnection.Terms.sections(0, 0);
         int opened;
         int released;
@@ -189,7 +192,7 @@ final class CaptureFixture implements AutoCloseable {
 
         @Override
         public FakeUplink open(String serverName) {
-            if (!enabled) return null;
+            if (!enabled || !opens) return null;
             opened++;
             return sockets.computeIfAbsent(serverName, name -> new FakeUplink(name, this));
         }
@@ -257,6 +260,11 @@ final class CaptureFixture implements AutoCloseable {
         @Override
         public CloudConnection.Terms terms(long generation) {
             return owner.terms;
+        }
+
+        @Override
+        public boolean profiles(long generation) {
+            return owner.profiles && generation == this.generation;
         }
 
         @Override

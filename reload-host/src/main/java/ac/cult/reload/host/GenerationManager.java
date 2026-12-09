@@ -1,6 +1,7 @@
 package ac.cult.reload.host;
 
 import ac.cult.reload.api.*;
+import ac.cult.reload.integrations.GeyserConnections;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -8,6 +9,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** Admissions and publication share one lock; engine callbacks never execute under that lock. */
@@ -27,6 +29,7 @@ public final class GenerationManager implements AutoCloseable {
     private final String loaderVersion;
     private final Object plugin, server, logger;
     private final ClassLoader parent;
+    private java.util.function.UnaryOperator<byte[]> classTransformer;
     private final Consumer<String> report;
     private final ExecutorService management;
     private final Map<String, Generation> generations = new LinkedHashMap<>();
@@ -35,6 +38,7 @@ public final class GenerationManager implements AutoCloseable {
     private final Map<UUID, List<UserBinding>> usersByUuid = new HashMap<>();
     private final IdentityHashMap<Object, UserBinding> nativeUsers = new IdentityHashMap<>();
     private java.util.function.Function<Object, Object> upstream = ignored -> null;
+    private Function<Object, CompletionStage<?>> closures = GeyserConnections::closed;
     private volatile Runnable activated = () -> {};
     private volatile BuildInstaller installer;
     private long generationOrder, bindingOrder;
@@ -368,7 +372,11 @@ public final class GenerationManager implements AutoCloseable {
             deleteHome(home);
             throw failure;
         }
-        var loader = new RuntimeClassLoader(artifactPath.toUri().toURL(), parent);
+        java.util.function.UnaryOperator<byte[]> transformer;
+        synchronized (this) {
+            transformer = classTransformer;
+        }
+        var loader = new RuntimeClassLoader(artifactPath.toUri().toURL(), parent, transformer);
         var generation = new Generation(id, home, descriptor, loader, ++generationOrder);
         synchronized (this) {
             generations.put(id, generation);
@@ -414,9 +422,18 @@ public final class GenerationManager implements AutoCloseable {
         this.installer = Objects.requireNonNull(installer);
     }
 
+    /** Rewrites the classes of every runtime loaded after this call, for hosts that relocate libraries it links. */
+    public synchronized void classTransformer(java.util.function.UnaryOperator<byte[]> transformer) {
+        classTransformer = Objects.requireNonNull(transformer);
+    }
+
     /** Native integrations resolve the physical upstream once, before downstream admission. */
     public synchronized void connectionResolver(java.util.function.Function<Object, Object> resolver) {
         upstream = Objects.requireNonNull(resolver);
+    }
+
+    synchronized void sessionClosures(Function<Object, CompletionStage<?>> resolver) {
+        closures = Objects.requireNonNull(resolver);
     }
 
     public void attach(Object connection, Object nativePlayer) throws Exception {
@@ -530,6 +547,12 @@ public final class GenerationManager implements AutoCloseable {
     }
 
     private void release(Object connection, Generation owner, CompletionStage<Void> cleanup) {
+        synchronized (this) {
+            // A hand-off leaves a session alone once its release has begun.
+            var session = sessions.get(connection);
+            if (session != null && session.owner == owner && session.disconnect == null)
+                session.disconnect = new CompletableFuture<>();
+        }
         cleanup.whenComplete((ignored, failure) -> {
             Session session;
             boolean failedWhileClosing;
@@ -1152,14 +1175,21 @@ public final class GenerationManager implements AutoCloseable {
         }
 
         public boolean pin(Object session) {
+            Function<Object, CompletionStage<?>> closure;
             synchronized (GenerationManager.this) {
                 var owner = sessions.get(session);
                 if (owner != null) return owner.owner == generation;
                 if (closing || current != generation || generation.state != State.CURRENT) return false;
                 sessions.put(session, new Session(generation));
                 generation.leases++;
-                return true;
+                closure = closures;
             }
+            // Geyser can close a session without a disconnect event reaching its owner.
+            var closed = closure.apply(session);
+            // The listener outlives a hand-off, so it must not capture this context or its generation.
+            GenerationManager manager = GenerationManager.this;
+            if (closed != null) closed.thenRun(() -> manager.disconnect(session));
+            return true;
         }
 
         public void release(Object session, CompletionStage<Void> cleanup) {

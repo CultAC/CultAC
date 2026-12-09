@@ -24,6 +24,11 @@ public class BadPacketsF extends Check implements CheckListener {
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        exemptNext = true;
+    }
+
     @CultPacketHandler
     public void onPlayerCommand(
             PacketReceiveEvent<ServerboundPlayerCommand> event, CultPlayer player, ServerboundPlayerCommand packet) {

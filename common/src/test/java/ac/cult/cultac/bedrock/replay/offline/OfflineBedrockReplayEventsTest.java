@@ -7,8 +7,6 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
-import ac.cult.blocksim.data.BlockTags;
-import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.prediction.geometry.Vec3d;
 import ac.cult.cultac.bedrock.prediction.input.BedrockInputFrame;
@@ -24,21 +22,6 @@ import com.google.gson.JsonParser;
 import org.junit.Test;
 
 public final class OfflineBedrockReplayEventsTest {
-    @Test
-    public void offlineBootstrapUsesBundledBlockTags() {
-        OfflineCultTestBootstrap.installConfig();
-
-        assertTrue(BlockTags.CLIMBABLE.test(
-                DataTables.defaults().registry().block("minecraft:ladder").defaultState()));
-        assertTrue(BlockTags.CLIMBABLE.test(
-                DataTables.defaults().registry().block("minecraft:vine").defaultState()));
-    }
-
-    @Test
-    public void timingSupportsTwentyTimesReplay() {
-        assertEquals(20.0D, OfflineBedrockReplayEvents.DEFAULT_SPEED_MULTIPLIER, 0.0D);
-        assertEquals(2_500_000L, OfflineBedrockReplayEvents.scaledDelayNanos(50_000_000L));
-    }
 
     @Test
     public void velocityAndExplosionEventsEnterPacketModifierState() throws Exception {

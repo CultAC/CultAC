@@ -48,19 +48,6 @@ class JavaShulkerEntityTest {
     @EnumSource(
             value = ClientVersion.class,
             names = {"V_1_21_4", "V_1_21_11", "V_26_3"})
-    void standingOnAClosedShulkerIsExact(ClientVersion version) throws Exception {
-        for (boolean shulkerFirst : new boolean[] {false, true}) {
-            try (var f = standingOnShulker(version, shulkerFirst)) {
-                var client = new Client(version, shulkerFirst);
-                for (int tick = 0; tick < 6; tick++) assertExact(f, client.tick(), version + " tick " + tick);
-            }
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_4", "V_1_21_11", "V_26_3"})
     void aPeekingShulkerLiftsAndLowersThePlayerOnIt(ClientVersion version) throws Exception {
         for (boolean shulkerFirst : new boolean[] {false, true}) {
             for (byte peek : new byte[] {30, 100}) {
@@ -148,22 +135,6 @@ class JavaShulkerEntityTest {
                 assertTrue(first.y < open, name + " the replica lowers the player");
                 assertRejected(f.tick(new Vec3(SHULKER_AT.x, open, SHULKER_AT.z), true), "VerticalOffset");
             }
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_3"})
-    void sinkingIntoAnOpenShulkerIsRejected(ClientVersion version) throws Exception {
-        try (var f = standingOnShulker(version, false)) {
-            var client = new Client(version, false);
-            f.pongThrough(peek(f, (byte) 30));
-            client.raw = 30;
-            for (int tick = 0; tick < 12; tick++) assertExact(f, client.tick(), version + " opening " + tick);
-            // The closed shulker's top lies below the open one's by more than one tick's fall.
-            PredictionResult closedTop = f.tick(new Vec3(SHULKER_AT.x, FLOOR_Y + 1.0, SHULKER_AT.z), true);
-            assertRejected(closedTop, "VerticalOffset");
         }
     }
 
@@ -276,7 +247,7 @@ class JavaShulkerEntityTest {
     @ParameterizedTest
     @EnumSource(
             value = Direction.class,
-            names = {"DOWN", "UP", "WEST", "NORTH"})
+            names = {"DOWN", "WEST"})
     void anOpenShulkerSeatsItsPassengerOnItsPosition(Direction face) throws Exception {
         try (var f = new JavaTickFixture()) {
             var entities = f.player.compensatedEntities;

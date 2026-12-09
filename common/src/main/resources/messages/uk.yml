@@ -82,7 +82,7 @@ debug-client-brand: "%prefix% &bБренд клієнта: &f%brand%"
 help:
     - "&7======================"
     - "/%command% alerts &f- &7Увімкнути/вимкнути сповіщення"
-    - "/%command% alerts scope [server|global] &f- &7Показати або задати, чиї сповіщення ви бачите"
+    - "/%command% alerts server|global &f- &7Задати, чиї сповіщення ви бачите"
     - "/%command% brands &f- &7Увімкнути/вимкнути показ брендів"
     - "/%command% findplayer [brand=...] &f- &7Список брендів клієнтів онлайн або хто використовує певний"
     - "/%command% profile <гравець> &f- &7Переглянути інформацію про гравця"
@@ -125,6 +125,13 @@ info-check:
     - "%buttons%"
     - "&7======================"
 info-experimental: " &7(експериментальна)"
+# Під рядком з назвою перевірки: її назви в інших версіях назв перевірок (check-name-version у config.yml).
+# %names% перелічує їх як info-name-versions, старіші назви в першому рядку, новіші — в другому.
+info-former-names: "&7Раніше %names%"
+info-later-names: "&7Перейменована на %names%"
+info-name-versions: "&f%names% &8(назви перевірок %versions%)"
+# Назва, що в інших версіях назв перевірок означає інші перевірки; %checks% — їхні назви тут.
+info-name-elsewhere: "&f%name% &8(назви перевірок %versions%)&7 тут — це %checks%"
 # %punishments% перелічує сповіщення та кожну команду з punishments.yml, від найменшої кількості спрацювань, кожну один раз.
 # Команда, що містить "ban" або "kick", показується як info-punishment-ban або -kick; будь-яка інша — як /команда.
 info-punishment: "%action% на %count%-му спрацюванні"
@@ -221,7 +228,7 @@ cult-history-check-count: "&f%check_name%&7 x&c%count%"
 
 # Модератор запитує мережеві сповіщення, а network.type у config.yml не задано.
 network-disabled-alerts: "%prefix% &cМережеві сповіщення на цьому сервері не ввімкнені. Попросіть адміністратора сервера задати network.type у конфігурації CultAC."
-# /cult alerts scope [server|global]: %scope% — server або global, %source% — один із текстів alerts-scope-* нижче.
+# /cult alerts [server|global]: %scope% — server або global, %source% — один із текстів alerts-scope-* нижче.
 alerts-scope: "%prefix% &fОбласть сповіщень: &b%scope% &7(%source%)"
 alerts-scope-set: "%prefix% &fОбласть сповіщень змінено на &b%scope%"
 alerts-scope-chosen: "вибрано вами"

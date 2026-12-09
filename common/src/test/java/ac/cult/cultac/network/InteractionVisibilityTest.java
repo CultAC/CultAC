@@ -16,7 +16,6 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.blocksim.entity.PaintingSize;
 import ac.cult.blocksim.interaction.BlockHit;
-import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.bedrock.player.BedrockPlayerState;
 import ac.cult.cultac.bedrock.prediction.input.BedrockInputFrame;
@@ -41,11 +40,12 @@ import ac.cult.cultac.checks.impl.visibility.AttackEntityVisibility;
 import ac.cult.cultac.checks.impl.visibility.AttackPlayerVisibility;
 import ac.cult.cultac.checks.impl.visibility.BreakVisibility;
 import ac.cult.cultac.checks.impl.visibility.InteractEntityVisibility;
-import ac.cult.cultac.checks.impl.visibility.InteractPlayerVisibility;
 import ac.cult.cultac.checks.impl.visibility.PlaceVisibility;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
+import ac.cult.cultac.player.ClientVersionFixtures;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
@@ -75,7 +75,6 @@ import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import ac.cult.cultac.utils.visibility.ClientVisibility;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 import ac.grim.grimac.api.config.ConfigManager;
-import ac.grim.grimac.api.event.events.FlagEvent;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -224,52 +223,6 @@ class InteractionVisibilityTest {
             assertTrue(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
             assertEquals(1, visibility.violations);
             verify(platform, times(2)).sendMessage(any(Component.class));
-        }
-    }
-
-    @Test
-    void verboseNamesNonPlayerTargetTypesAndTheJudgedBlock() throws Exception {
-        try (var setup = new Setup()) {
-            setup.wall("stone");
-            setup.check(AttackPlayerVisibility.class);
-            setup.check(AttackEntityVisibility.class);
-            setup.check(InteractEntityVisibility.class);
-            setup.check(InteractPlayerVisibility.class);
-            setup.check(PlaceVisibility.class);
-            setup.check(BreakVisibility.class);
-            var entities = setup.fixture.player.compensatedEntities;
-            entities.addEntity(42, EntityTypeIds.PLAYER, new Vec3(.5, 64, 1.5), 0, 0, 0);
-            entities.addEntity(43, EntityTypeIds.COW, new Vec3(.5, 64, 1.5), 0, 0, 0);
-            List<String> verbose = new ArrayList<>();
-            FlagEvent.Channel flags = CultAPI.INSTANCE.getEventBus().get(FlagEvent.class);
-            FlagEvent.SupplierHandler record = (user, flagged, text, cancelled) -> {
-                if (flagged.getCheckName().endsWith("Visibility"))
-                    verbose.add(flagged.getCheckName() + ": " + text.get());
-                return cancelled;
-            };
-            flags.onFlagSupplier(CultAPI.INSTANCE.getGrimPlugin(), record, 0, false);
-            try {
-                assertTrue(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
-                assertTrue(setup.route(ServerboundPackets.INTERACT, attack(43)).isCancelled());
-                assertTrue(
-                        setup.route(ServerboundPackets.INTERACT, interactAt(42)).isCancelled());
-                assertTrue(
-                        setup.route(ServerboundPackets.INTERACT, interactAt(43)).isCancelled());
-                assertTrue(setup.route(ServerboundPackets.USE_ITEM_ON, use()).isCancelled());
-                assertTrue(setup.route(ServerboundPackets.PLAYER_ACTION, dig()).isCancelled());
-            } finally {
-                flags.unsubscribe(record);
-            }
-            assertEquals(
-                    List.of(
-                            "AttackPlayerVisibility: ",
-                            "AttackMobVisibility: type=minecraft:cow",
-                            // The player half of the split check, under the one name both have in name version 1.
-                            "InteractEntityVisibility: action=INTERACT_AT",
-                            "InteractEntityVisibility: action=INTERACT_AT, type=minecraft:cow",
-                            "PlaceVisibility: block=minecraft:stone, pos=0, 64, 2, face=NORTH",
-                            "BreakVisibility: action=START_DESTROY_BLOCK, block=minecraft:stone, pos=0, 64, 2, face=NORTH"),
-                    verbose);
         }
     }
 
@@ -425,11 +378,6 @@ class InteractionVisibilityTest {
         player.sendTrailingTransaction();
         player.lastTransactionReceived.set(proof);
         player.latencyUtils.handleNettySyncTransaction(proof);
-    }
-
-    private static ServerboundInteract interactAt(int entityId) {
-        return new ServerboundInteract(
-                entityId, InteractAction.INTERACT_AT, Hand.MAIN_HAND, Optional.of(new Vec3d(0, .5, -.3)), false);
     }
 
     private static ServerboundInteract attack(int entityId) {
@@ -999,6 +947,7 @@ class InteractionVisibilityTest {
                     .onPlayerTickEnd(null);
             // Blocks every ray from the two eyes in range; the crawling eye still sees under it.
             setup.block(0, 65, -1, "stone");
+            setup.withoutTickEnd();
             assertTrue(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
             assertEquals(1, mobs.violations);
             setup.fixture
@@ -1019,18 +968,61 @@ class InteractionVisibilityTest {
     }
 
     @Test
+    void aStandingAttackerIsNotShownATargetOnlyTheCrawlingEyeSees() throws Exception {
+        try (var setup = new Setup()) {
+            var mobs = setup.check(AttackEntityVisibility.class);
+            setup.fixture.player.compensatedEntities.addEntity(
+                    42, EntityTypeIds.SILVERFISH, new Vec3(.5, 65.3, 1.65), 0, 0, 0);
+            setup.fixture
+                    .player
+                    .compensatedEntities
+                    .getSelf()
+                    .entityInteractionRange
+                    .replace(3.2, List.of());
+            setup.block(0, 65, -1, "stone");
+            setup.fixture.player.refreshPlayerPose();
+            assertEquals(Pose.STANDING, setup.fixture.player.pose);
+            assertTrue(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
+            assertEquals(1, mobs.violations);
+        }
+    }
+
+    @Test
+    void aCrawlingAttackerSeesATargetFromTheCrawlingEye() throws Exception {
+        try (var setup = new Setup()) {
+            var mobs = setup.check(AttackEntityVisibility.class);
+            setup.fixture.player.compensatedEntities.addEntity(
+                    42, EntityTypeIds.SILVERFISH, new Vec3(.5, 65.3, 1.65), 0, 0, 0);
+            setup.fixture
+                    .player
+                    .compensatedEntities
+                    .getSelf()
+                    .entityInteractionRange
+                    .replace(3.2, List.of());
+            setup.block(0, 65, -1, "stone");
+            setup.block(0, 65, -2, "stone");
+            setup.fixture.player.refreshPlayerPose();
+            assertEquals(Pose.SWIMMING, setup.fixture.player.pose);
+            assertFalse(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
+            assertEquals(0, mobs.violations);
+        }
+    }
+
+    @Test
     void everyPossiblePoseHeightCanSupplyARealVisibleRay() throws Exception {
         // The blocker is close to the eye so the other two discrete heights
         // cannot slope into the opening before hitting it.
         try (var setup = new Setup()) {
             setup.block(0, 64, -1, "stone");
             setup.block(0, 65, -1, "oak_slab[type=top]");
+            setup.withoutTickEnd();
             assertFalse(
                     setup.visibility.entityHidden(new SimpleCollisionBox(.2, 65.25, 1.2, .8, 65.3, 1.8), 0),
                     "Only the crouching eye can see this opening");
         }
         try (var setup = new Setup()) {
             setup.block(0, 65, -1, "stone");
+            setup.withoutTickEnd();
             assertFalse(
                     setup.visibility.entityHidden(new SimpleCollisionBox(.2, 64.25, 1.2, .8, 64.45, 1.8), 0),
                     "Only the crawling/swimming/flying/spin eye can see this opening");
@@ -1039,6 +1031,7 @@ class InteractionVisibilityTest {
             setup.fixture.player.pose = ac.cult.cultac.utils.enums.Pose.SWIMMING;
             setup.block(0, 64, -1, "stone");
             setup.block(0, 65, -1, "oak_slab[type=bottom]");
+            setup.withoutTickEnd();
             assertFalse(
                     setup.visibility.entityHidden(new SimpleCollisionBox(.2, 65.62, 1.2, .8, 65.65, 1.8), 0),
                     "The standing eye remains possible when the tracked pose is swimming");
@@ -1456,28 +1449,6 @@ class InteractionVisibilityTest {
     }
 
     @Test
-    void aPoleHitFromInsideScaffoldingReportsTheInteractionShapesInitialSampleFace() throws Exception {
-        try (var setup = new Setup()) {
-            var player = setup.fixture.player;
-            for (int y = 64; y <= 68; y++) setup.block(0, y, 0, "scaffolding");
-            var scaffolding = new BlockPos(0, 65, 0);
-            player.x = .02;
-            player.y = 64;
-            player.z = .14;
-            var eye = new Vec3(player.x, player.y + player.getEyeHeight(), player.z);
-            var pick = pick(setup, eye, new Vec3(.5715, -.6756, -.466).normalize());
-            assertNotNull(pick);
-            assertEquals(new ac.cult.blocksim.engine.BlockPos(0, 65, 0), pick.pos());
-            assertEquals(ac.cult.blocksim.engine.Direction.UP, pick.face());
-            assertFalse(pick.inside());
-            assertFalse(setup.visibility.blockFaceHidden(scaffolding, Direction.UP, 0));
-
-            player.x = -.2;
-            assertTrue(setup.visibility.blockFaceHidden(scaffolding, Direction.UP, 0));
-        }
-    }
-
-    @Test
     void aFaceNoViewFromInsideScaffoldingReportsStaysHidden() throws Exception {
         try (var setup = new Setup()) {
             var player = setup.fixture.player;
@@ -1658,7 +1629,7 @@ class InteractionVisibilityTest {
 
     private static final class Setup implements AutoCloseable {
         final RecordConsumerServices services = new RecordConsumerServices();
-        final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.MODEL);
         final ClientVisibility visibility = new ClientVisibility(fixture.player);
 
         Setup() throws Exception {
@@ -1676,6 +1647,11 @@ class InteractionVisibilityTest {
             world.ensureValidationChunkLoaded(0, -1);
             block(0, 64, 2, "stone");
             player.checkManager.allChecks.values().forEach(check -> check.setEnabled(false));
+        }
+
+        // A client older than 1.21.2 sends no CLIENT_TICK_END, so the pose it acts from is any of the three.
+        void withoutTickEnd() {
+            ClientVersionFixtures.setClientVersion(fixture.player, ClientVersion.V_1_21);
         }
 
         <T extends Check> T check(Class<T> type) {

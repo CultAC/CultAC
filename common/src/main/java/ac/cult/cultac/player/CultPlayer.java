@@ -71,6 +71,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.BlockActionReconciler;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
+import ac.cult.cultac.utils.latency.ClientInterpolationOptIn;
 import ac.cult.cultac.utils.latency.ClientWorldRegistries;
 import ac.cult.cultac.utils.latency.ClientWorldView;
 import ac.cult.cultac.utils.latency.CompensatedCameraEntity;
@@ -110,7 +111,6 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -152,7 +152,7 @@ public class CultPlayer implements GrimUser {
     @lombok.Getter
     @lombok.RequiredArgsConstructor
     @lombok.experimental.Accessors(fluent = true)
-    private static class SentTransaction {
+    private static class SentTransaction extends PendingTransactions.Link {
         private final int transaction;
         private final int id;
         private final long sentAt;
@@ -171,6 +171,16 @@ public class CultPlayer implements GrimUser {
     public final @NotNull User user;
     public final @NotNull UUID playerUUID;
     public final long timeJoined;
+    /**
+     * The name this player is shown under in place of their account: the one their backend gives them, else the one
+     * the server listed them under on their own client; null while there is none.
+     */
+    public volatile @Nullable String shownName;
+    /** The profile name the server listed this player under on their own client; null while it lists none. */
+    public volatile @Nullable String listedProfile;
+    /** The profile name this player's backend gives them, when it is not their account; null while there is none. */
+    public volatile @Nullable String backendName;
+    private final Object naming = new Object();
     public @NotNull MovementPlatform movementPlatform = MovementPlatform.JAVA;
     public @Nullable BedrockPlayerState bedrockState;
 
@@ -180,7 +190,7 @@ public class CultPlayer implements GrimUser {
     // Determining player ping
     // The difference between keepalive and transactions is that keepalive is async while transactions are sync
     /** Written pings once a native boundary exists; until then {@link #writtenPings} holds them, and this is null. */
-    private LinkedList<SentTransaction> transactionsSent;
+    private PendingTransactions<SentTransaction> transactionsSent;
 
     private final WrittenPings writtenPings = new WrittenPings();
     /** The entries of {@link #transactionsSent} by id; it never holds one id twice. */
@@ -232,6 +242,11 @@ public class CultPlayer implements GrimUser {
     public int riptideSpinAttackTicks;
     /** Whether the client is certainly in a riptide spin attack. */
     public boolean riptideSpinCertain;
+    /**
+     * Whether this LocalPlayer's autoSpinAttackDmg is positive: only Player#startAutoSpinAttack sets it, to 8, and
+     * nothing clears it client-side.
+     */
+    public boolean riptideSpinDamage;
 
     private @MonotonicNonNull PacketTracker packetTracker;
     public final @NotNull PacketOrderProcessor packetOrderProcessor = new PacketOrderProcessor(this);
@@ -290,6 +305,8 @@ public class CultPlayer implements GrimUser {
     public boolean onGround;
     public boolean lastOnGround;
     public boolean isSneaking;
+    // The shift key of the last player_input the server received, from a server player that starts with it up
+    public boolean forwardedShift;
     // The client's last START/STOP_SPRINTING (LocalPlayer#wasSprinting)
     public boolean isSprinting;
     // LocalPlayer#aiStep cleared the sprint flag of a passenger without a STOP_SPRINTING; the next tick that reaches
@@ -298,6 +315,7 @@ public class CultPlayer implements GrimUser {
     // A passenger's aiStep may have cleared the flag: whether its on-foot stop fired is unknown.
     public boolean sprintMaybeClearedAsPassenger;
     public final ClientSprintState sprintState = new ClientSprintState();
+    public final ClientInterpolationOptIn interpolationOptIn = new ClientInterpolationOptIn();
     public final ClientSwimState swimState = new ClientSwimState();
     public final ClientAttackStrength attackStrength = new ClientAttackStrength();
     public final ClientCombatAttributes combatAttributes = new ClientCombatAttributes();
@@ -411,6 +429,11 @@ public class CultPlayer implements GrimUser {
         return movementPlatform == MovementPlatform.BEDROCK;
     }
 
+    /** Entity#isShiftKeyDown of the server's player, which ServerPlayerGameMode#useItemOn reads as secondary use. */
+    public boolean isServerShiftKeyDown() {
+        return isBedrockMovement() ? isSneaking : forwardedShift;
+    }
+
     /**
      * LocalPlayer#tick runs only once ClientPacketListener#hasClientLoaded, which 1.21.4 introduced, and not after
      * LocalPlayer#tickDeath removed the player.
@@ -448,6 +471,7 @@ public class CultPlayer implements GrimUser {
     /** A login or respawn replaced the LocalPlayer, which has not ticked yet. */
     public void onLocalPlayerCreated(int portalCooldown) {
         localPortalProcess.onLocalPlayerCreated(portalCooldown);
+        openWindow.onLocalPlayerCreated();
         packetStateData.localPlayerTickedSinceSpawn = false;
         packetStateData.localPlayerNoPhysics = false;
         packetStateData.lastSentTickYaw = 0;
@@ -534,6 +558,44 @@ public class CultPlayer implements GrimUser {
         PacketEntity boat = compensatedEntities.getSelf().getRiding();
         if (boat == null || !boat.isBoat()) return before;
         return clampToBoat(before + boatTurn(boat), boat.clientPhysicalYaw);
+    }
+
+    /**
+     * Whether this client tick's rotation carries a turn made after Minecraft#pick: from 26.3 LocalPlayer#sendChanges
+     * sends a boat rider's Rot after ClientLevel#tickEntities ran AbstractBoat#positionRider.
+     */
+    public boolean rotationTurnedAfterPick() {
+        return vehicleTurnsRider() && !getClientVersion().isOlderThan(ClientVersion.V_26_3);
+    }
+
+    /**
+     * Whether the vehicle this player rides turns it in positionRider: AbstractBoat does, and Minecart does under
+     * minecart_improvements when the client's Rotate with Minecarts option, which the client does not send, is on.
+     */
+    public boolean vehicleTurnsRider() {
+        PacketEntity riding = compensatedEntities.getSelf().getRiding();
+        return riding != null && (riding.isBoat() || ridesTurningMinecart(riding));
+    }
+
+    private boolean ridesTurningMinecart(PacketEntity riding) {
+        return riding.type == EntityTypeIds.MINECART
+                &&!getClientVersion().isOlderThan(ClientVersion.V_1_21_2)
+                && compensatedWorld.clientHasFeature("minecraft:minecart_improvements");
+    }
+
+    /**
+     * The yaw Minecraft#pick saw before positionRider turned this 26.3 rider to the {@code sent} one; NaN when that is
+     * not one yaw. Valid where {@link #yawWithoutLook} is.
+     */
+    public float yawBeforeRideTurn(float sent) {
+        PacketEntity boat = compensatedEntities.getSelf().getRiding();
+        if (boat == null) return sent;
+        if (ridesTurningMinecart(boat)) return Float.NaN;
+        if (!boat.isBoat()) return sent;
+        if (drivesBoat(boat) ? !boatYawFollowsTurn() : !boat.clientPhysicalYawCurrent) return Float.NaN;
+        double rounding = 2.0 * Math.ulp(Math.abs(sent) + 512.0F);
+        if (Math.abs(CultMath.wrapDegrees(sent - boat.clientPhysicalYaw)) >= 105.0 - rounding) return Float.NaN;
+        return sent - boatTurn(boat);
     }
 
     /**
@@ -679,6 +741,7 @@ public class CultPlayer implements GrimUser {
     }
 
     public void onRemove() {
+        punishmentManager.release();
         Runnable cleanup = () -> user.getCultConnection().runInModel(() -> {
             nettyScheduler.removeScheduler();
             compensatedWorld.clearChunks();
@@ -1207,9 +1270,9 @@ public class CultPlayer implements GrimUser {
         }
     }
 
-    private LinkedList<SentTransaction> bedrockTransactions() {
+    private PendingTransactions<SentTransaction> bedrockTransactions() {
         if (transactionsSent == null) {
-            LinkedList<SentTransaction> sent = new LinkedList<>();
+            PendingTransactions<SentTransaction> sent = new PendingTransactions<>();
             while (!writtenPings.isEmpty()) {
                 var written = new SentTransaction(
                         writtenPings.headTransaction(), writtenPings.headId(), writtenPings.headSentAt());
@@ -1236,9 +1299,8 @@ public class CultPlayer implements GrimUser {
         if (previous == null || previous.acknowledged) {
             pending.addFirst(transaction);
         } else {
-            int index = pending.indexOf(previous);
-            if (index < 0) throw new IllegalStateException("Last written transaction is missing");
-            pending.add(index + 1, transaction);
+            if (!pending.contains(previous)) throw new IllegalStateException("Last written transaction is missing");
+            pending.addAfter(previous, transaction);
         }
         transactionsSentById.put(transaction.id(), transaction);
         return transaction;
@@ -1365,7 +1427,19 @@ public class CultPlayer implements GrimUser {
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         fitBox, x, y, z, newPose.width * getScale(), newPose.height * getScale())
                 .expand(-1.0E-7D);
-        return Collisions.isEmpty(this, box, y) && hasNoEntityCollision(box, new Vec3(x, y, z));
+        return Collisions.isEmpty(this, box, y)
+                && hasNoEntityCollision(box, new Vec3(x, y, z))
+                && !outsideBorderCollides(box, x, z);
+    }
+
+    /**
+     * The border's shape outside its box for a fit query from just past the edge, which Collisions#isEmpty reads only
+     * from inside. CollisionGetter#noCollision tests it for Java clients from 1.21.11.
+     */
+    private boolean outsideBorderCollides(SimpleCollisionBox box, double x, double z) {
+        return !isBedrockMovement()
+                && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && checkManager.getWorldBorder().collides(x, z, box);
     }
 
     /**
@@ -1633,6 +1707,9 @@ public class CultPlayer implements GrimUser {
     public void onReload() {
         ConfigManager config = CultAPI.INSTANCE.getConfigManager().getConfig();
         spamThreshold = config.getIntElse("packet-spam-threshold", 100);
+        blockActionReconciler.serverUseThreshold(
+                config.getIntElse("incoming-packet-threshold", 300),
+                config.getBooleanElse("enforce-incoming-packet-threshold", false));
         spoofHealth = config.getBooleanElse("cult.networking.spoof-health", false);
     }
 
@@ -1738,9 +1815,38 @@ public class CultPlayer implements GrimUser {
         return checkManager.getInventory();
     }
 
-    public List<Double> getPossibleEyeHeights() { // We don't return sleeping eye height
+    /** The standing, crouching and swimming eye heights at the current dimensions. */
+    public List<Double> getPoseEyeHeights() {
         double scale = dimensionScale;
         return Arrays.asList(0.4 * scale, 1.27 * scale, 1.62 * scale);
+    }
+
+    /** Whether every client tick ends with CLIENT_TICK_END, so the engine sees each pose the client acts from. */
+    public boolean knowsActingPose() {
+        return !isBedrockMovement() && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
+    }
+
+    /**
+     * The eye heights Entity#getEyePosition gives a pick, use or dig sent now. Minecraft#tick picks and runs
+     * handleKeybinds before Player#tick's updatePlayerPose, so a Java client whose ticks end with CLIENT_TICK_END acts
+     * from the pose its last tick left: the engine's pose, that of a client out of the swim it keeps, or that of any
+     * ride state it keeps.
+     */
+    public List<Double> getPossibleEyeHeights() {
+        if (!knowsActingPose()) return getPoseEyeHeights();
+        double eyeHeight = getEyeHeight();
+        if (!inVehicle()) {
+            Pose exit = swimState.exitPose();
+            double exitHeight = exit == null ? eyeHeight : exit.eyeHeight * dimensionScale;
+            return exitHeight == eyeHeight ? List.of(eyeHeight) : List.of(eyeHeight, exitHeight);
+        }
+        List<Double> heights = new ArrayList<>(2);
+        heights.add(eyeHeight);
+        for (Pose ridden : checkManager.getSimulationProcessor().ridePoses()) {
+            double height = ridden.eyeHeight * dimensionScale;
+            if (!heights.contains(height)) heights.add(height);
+        }
+        return heights;
     }
 
     @Override
@@ -1871,6 +1977,36 @@ public class CultPlayer implements GrimUser {
         return user.getName();
     }
 
+    /** Sets {@link #shownName}, telling the network roster when it changes. */
+    public void shownName(@Nullable String name) {
+        String previous = shownName;
+        shownName = name;
+        if (!Objects.equals(previous, name)) NetworkModule.shownNameChanged(playerUUID);
+    }
+
+    /** Sets {@link #listedProfile}, and {@link #shownName} from it while the backend gives no name. */
+    public void listed(@Nullable String profile) {
+        synchronized (naming) {
+            listedProfile = profile;
+            show();
+        }
+    }
+
+    /** Sets {@link #backendName} from the profile name the backend gives this player, null for none. */
+    public void backendName(@Nullable String name) {
+        synchronized (naming) {
+            backendName = name == null || name.equalsIgnoreCase(getName()) ? null : name;
+            show();
+        }
+    }
+
+    private void show() {
+        String backend = backendName;
+        String profile = listedProfile;
+        if (backend != null) shownName(backend);
+        else shownName(profile != null && !profile.equalsIgnoreCase(getName()) ? profile : null);
+    }
+
     @Override
     public UUID getUniqueId() {
         return user.getProfile().getUUID();
@@ -1899,7 +2035,8 @@ public class CultPlayer implements GrimUser {
                         ? ClientClassification.brandType(getBrand())
                         : ClientClassification.Type.UNKNOWN,
                 pluginChannelManager.getChannelType(),
-                mods != null && mods.lunar() ? ClientClassification.Type.LUNAR : ClientClassification.Type.UNSET);
+                mods != null && mods.lunar() ? ClientClassification.Type.LUNAR : ClientClassification.Type.UNSET,
+                pluginChannelManager.getChannelTypes());
     }
 
     @Override
@@ -1936,7 +2073,7 @@ public class CultPlayer implements GrimUser {
         }
         // Offline fixtures and pre-authentication callers may have no identity.
         // Never cache this fallback or resolve a different session by account UUID.
-        return ClientVersion.fromProtocolVersion(ProtocolVersion.V26_3.protocol());
+        return ClientVersion.fromProtocolVersion(ProtocolVersion.MODEL.protocol());
     }
 
     @Override
@@ -2139,12 +2276,14 @@ public class CultPlayer implements GrimUser {
     public void onEndOfTickEvent() {
         tick++;
         packetEntityReplication.onEndOfTickEvent();
+        blockActionReconciler.tickEnded();
     }
 
     /** Paper's end of server tick {@code serverTick}. Owner thread only. */
     public void onEndOfTickEvent(int serverTick) {
         tick++;
         packetEntityReplication.onEndOfTickEvent(serverTick);
+        blockActionReconciler.tickEnded();
     }
 
     @Getter

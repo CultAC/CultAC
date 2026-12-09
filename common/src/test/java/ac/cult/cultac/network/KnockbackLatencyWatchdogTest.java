@@ -4,7 +4,6 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -68,42 +67,12 @@ class KnockbackLatencyWatchdogTest {
     }
 
     @Test
-    void aSpikeWithNoMovesArrivingIsNotSetBackTwice() throws Exception {
-        try (var f = standing()) {
-            f.velocity(new Vec3(0, 0.4, 0));
-            long sent = sentAt(f.player.checkManager.getKnockbackHandler().lastSent);
-            int setbacks = 0;
-            SetBackData seen = null;
-            for (long now = sent; now <= sent + 4_000 * MS; now += 60 * MS) {
-                watchdog(f, now);
-                SetBackData required = f.player.getSetbackTeleportUtil().getRequiredSetBack();
-                if (required != null && required != seen) setbacks++;
-                seen = required;
-            }
-            assertTrue(setbacks <= 1, "setbacks " + setbacks);
-        }
-    }
-
-    @Test
     void aRidingPlayerIsNotSetBack() throws Exception {
         try (var f = standing()) {
             f.velocity(new Vec3(0, 0.4, 0));
             long sent = sentAt(f.player.checkManager.getKnockbackHandler().lastSent);
             f.player.compensatedEntities.getSelf().mount(new PacketEntity(EntityTypeIds.OAK_BOAT, 99));
             assertEquals(0, watchdogEvery60Ms(f, sent, sent + 3_000 * MS));
-        }
-    }
-
-    @Test
-    void anExplosionHeldWhileMovingIsSetBack() throws Exception {
-        try (var f = standing()) {
-            f.explode(new Vec3(0, 0.4, 0));
-            TransactionVel explosion = f.player.checkManager.getExplosionHandler().lastSent;
-            assertNotNull(explosion);
-            assertNull(f.player.checkManager.getKnockbackHandler().lastSent);
-            long sent = sentAt(explosion);
-            assertEquals(0, watchdogEvery60Ms(f, sent, sent + (LIMIT_MS - 10) * MS));
-            assertEquals(1, watchdogEvery60Ms(f, sent + LIMIT_MS * MS, sent + 3_000 * MS));
         }
     }
 

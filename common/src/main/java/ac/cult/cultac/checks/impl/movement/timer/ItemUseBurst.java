@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.movement.timer;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.impl.prediction.ItemUseBurstResult;
 import ac.cult.cultac.checks.impl.prediction.checks.ItemUseInput;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
@@ -40,6 +41,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
  * most 10 due ticks per frame and drops the rest, so one late frame at the end of a use is within
  * the default limit, while a client frozen during a use accrues real debt.
  */
+@RunsUnheld
 public final class ItemUseBurst extends Check implements PostPredictionListener, ClientTickEndListener {
     public static final CheckInfo INFO = CheckInfo.builder()
             .name("ItemUseBurst")
@@ -86,14 +88,14 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
 
     @CultPacketHandler
     public void onUseItem(PacketReceiveEvent<ServerboundUseItem> event, CultPlayer player, ServerboundUseItem packet) {
-        use(packet.hand(), packet.sequence());
+        use(packet.hand(), packet.sequence(), true);
     }
 
     @CultPacketHandler
     public void onUseItemOn(
             PacketReceiveEvent<ServerboundUseItemOn> event, CultPlayer player, ServerboundUseItemOn packet) {
         // BrushItem#useOn starts using from a block interaction.
-        use(packet.hand(), packet.sequence());
+        use(packet.hand(), packet.sequence(), false);
     }
 
     @CultPacketHandler
@@ -101,7 +103,8 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
             PacketReceiveEvent<ServerboundPlayerAction> event, CultPlayer player, ServerboundPlayerAction packet) {
         if (!player.usesModernJavaItemUse()) return;
         PlayerAction action = packet.action();
-        if (action == PlayerAction.RELEASE_USE_ITEM) {
+        // Player#cancelUsingItem stops the server's use as LivingEntity#releaseUsingItem does.
+        if (action.endsItemUse()) {
             view.release(now.getAsLong());
         } else if (action == PlayerAction.SWAP_ITEM_WITH_OFFHAND && player.gamemode != GameMode.SPECTATOR) {
             // ServerGamePacketListenerImpl#handlePlayerAction ignores spectator swaps.
@@ -238,10 +241,15 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
         return String.format(Locale.ROOT, "balance=%.3f flagAbove=%.3f", balance.balance(), balance.maxDebt());
     }
 
-    private void use(Hand hand, int sequence) {
+    private void use(Hand hand, int sequence, boolean useItem) {
         if (!player.usesModernJavaItemUse()) return;
         view.period(period());
-        view.use(hand == Hand.OFF_HAND, sequence, now.getAsLong(), List.of(serverHandStack(hand)));
+        view.use(
+                hand == Hand.OFF_HAND,
+                sequence,
+                now.getAsLong(),
+                List.of(serverHandStack(hand)),
+                ServerItemUseView.clientCanStart(player.getInventory().getHandItem(hand), useItem));
     }
 
     private ServerItemUseView.Profile resolve(boolean offhand, List<SimItemStack> captured) {

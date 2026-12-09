@@ -4,7 +4,6 @@ import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.engine.SimItemStack;
@@ -59,13 +58,13 @@ class ClickOutsideMenuSlotsTest {
     }
 
     @Test
-    void aClickPastTheLastMenuSlotForwardedInObservationDoesNotBecomeServerState() throws Exception {
+    void aClickBelowTheNoSlotValueKeepsTheWornChestplate() throws Exception {
         try (var f = wearingChestplateWithElytra()) {
-            var event = click(f, INVENTORY_MENU_SLOTS, swap());
-            f.player.getInventory().onClickForwarded(event.getPacket());
+            var event = click(f, -2, swap());
+            assertTrue(event.isCancelled());
+            f.player.getInventory().resyncCancelledClick(event.getPacket());
 
             assertEquals("minecraft:iron_chestplate", f.player.getInventory().getChestplate().itemKey());
-            assertNull(f.player.getInventory().serverViewSlot(chestStorageSlot(f)));
             assertTrue(startGlide(f).isCancelled());
         }
     }
@@ -137,10 +136,6 @@ class ClickOutsideMenuSlotsTest {
 
     private static Map<Integer, SimItemStack> swap() {
         return Map.of(CHEST_MENU_SLOT, item("minecraft:elytra"), ELYTRA_MENU_SLOT, item("minecraft:iron_chestplate"));
-    }
-
-    private static int chestStorageSlot(JavaTickFixture f) {
-        return f.player.getInventory().menu.getSlot(CHEST_MENU_SLOT).getContainerSlot();
     }
 
     private static JavaTickFixture wearingChestplateWithElytra() throws Exception {

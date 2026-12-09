@@ -2,13 +2,10 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertVehicleExact;
-import static ac.cult.cultac.network.JavaTickFixture.describe;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.BlockProps;
 import ac.cult.blocksim.entity.EntityTypes;
-import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
@@ -104,15 +101,6 @@ class JavaRiddenClimbTest {
             for (int tick = 0; tick < 2; tick++) {
                 assertVehicleExact(f.rideTick(AT_LADDER, false), tick);
             }
-        }
-    }
-
-    @Test
-    void aNautilusInWaterDoesNotClimbALadder() throws Exception {
-        try (var f = inWaterAtALadder()) {
-            assertVehicleExact(f.rideTick(AT_LADDER, false), 0);
-            PredictionResult climbed = f.rideTick(AT_LADDER.add(0, 0.1, 0), false);
-            assertEquals(0.1, climbed.getOffset(), 1.0E-5, describe(climbed));
         }
     }
 

@@ -9,6 +9,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.checks.impl.badpackets.FreecamA;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsC;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsE;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsI;
@@ -245,6 +246,50 @@ class CheckNamesTest {
             assertEquals(List.of(true, true, true, true, true), enabled(merged));
             player.punishmentManager.reload(punishments(3, "MultiActionsJ"));
             assertEquals(List.of(false, false, false, false, false), enabled(merged));
+        } finally {
+            player.onRemove();
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    @Test
+    void version4NamesFreecamFreecamA() {
+        OfflineCultTestBootstrap.installConfig();
+        UUID uuid = UUID.randomUUID();
+        EmbeddedChannel channel = new EmbeddedChannel();
+        User user = TestUsers.create(new User.Profile(uuid, ".Check_Cam"), channel);
+        CultPlayer player = new CultPlayer(user);
+        try {
+            PlatformPlayer platform = mock(PlatformPlayer.class);
+            when(platform.hasPermission("cult.exempt.freecam")).thenReturn(true);
+            player.platformPlayer = platform;
+            Check freecam = player.checkManager.getCheck(FreecamA.class);
+
+            for (int version = CheckNames.FIRST; version <= 3; version++) {
+                freecam.reload(StampedConfig.of(Map.of(CheckNames.CONFIG_KEY, version)));
+                freecam.updatePermissions();
+                assertEquals("Freecam", freecam.getCheckName());
+                assertEquals("Freecam", freecam.getConfigName());
+                assertTrue(freecam.isExemptPermission());
+            }
+
+            freecam.reload(StampedConfig.of(Map.of(CheckNames.CONFIG_KEY, 4)));
+            freecam.updatePermissions();
+            assertEquals("FreecamA", freecam.getCheckName());
+            assertEquals("FreecamA", freecam.getConfigName());
+            assertEquals("FreecamA", freecam.getLatestName());
+            assertFalse(freecam.isExemptPermission());
+            when(platform.hasPermission("cult.exempt.freecama")).thenReturn(true);
+            freecam.updatePermissions();
+            assertTrue(freecam.isExemptPermission());
+            assertEquals("cult.badpackets.repeated_position", freecam.getStableKey());
+
+            player.punishmentManager.reload(punishments(3, "Freecam"));
+            assertTrue(freecam.isEnabled());
+            player.punishmentManager.reload(punishments(4, "FreecamA"));
+            assertTrue(freecam.isEnabled());
+            player.punishmentManager.reload(punishments(3, "FreecamA"));
+            assertFalse(freecam.isEnabled());
         } finally {
             player.onRemove();
             channel.finishAndReleaseAll();

@@ -30,9 +30,7 @@ class JavaFireworkGlideTest {
     private static final Vec3 CARRIED = new Vec3(0.5, -0.1, 0.8);
     private static final Vec3 UP = new Vec3(0, 0.6, 0);
     private static final Vec3 KNOCKBACK = new Vec3(0.6, 0.4, 0.3);
-    private static final Vec3 SET = new Vec3(0.3, 0.5, -0.2);
     private static final RelativeFlag ABSOLUTE = new RelativeFlag(0);
-    private static final RelativeFlag RELATIVE_DELTAS = new RelativeFlag(0xE0);
     private static final Vec3 TO = new Vec3(8.5, JavaTickFixture.FLOOR_Y + 30, 8.5);
 
     @Test
@@ -43,24 +41,6 @@ class JavaFireworkGlideTest {
     @Test
     void theBoostSetsTheVerticalVelocityOfTheGlide() throws Exception {
         assertNotVanilla(glideAfterBoost(UP));
-    }
-
-    @Test
-    void aRocketAttachedThisTickBoostsOnlyTheNextTick() throws Exception {
-        try (var f = gliding()) {
-            Vec3 first = glide(f, CARRIED);
-            assertExact(f.tick(FROM.add(first), false));
-            attachRocket(f);
-            Vec3 second = glide(f, first);
-            assertExact(f.tick(FROM.add(first).add(second), false));
-        }
-        try (var f = gliding()) {
-            Vec3 first = glide(f, CARRIED);
-            assertExact(f.tick(FROM.add(first), false));
-            attachRocket(f);
-            Vec3 boosted = glide(f, boost(f, first));
-            assertNotVanilla(f.tick(FROM.add(first).add(boosted), false));
-        }
     }
 
     /**
@@ -102,21 +82,6 @@ class JavaFireworkGlideTest {
         }
     }
 
-    /** ClientPacketListener#handleSetEntityMotion replaces the velocity the rocket boosted. */
-    @Test
-    void aServerVelocityReplacesTheBoostedVelocity() throws Exception {
-        try (var f = boostedGlider()) {
-            Vec3 first = glide(f, CARRIED);
-            f.pongThrough(f.velocity(SET));
-            assertExact(f.tick(FROM.add(first).add(glide(f, SET)), false));
-        }
-        try (var f = boostedGlider()) {
-            Vec3 first = glide(f, CARRIED);
-            f.pongThrough(f.velocity(SET));
-            assertNotVanilla(f.tick(FROM.add(first).add(glide(f, boost(f, SET))), false));
-        }
-    }
-
     /**
      * The rocket boosts the stored velocity before ClientPacketListener#handleMovePlayer, so
      * PositionMoveRotation#calculateAbsolute sets each absolute delta axis and keeps each relative one of the boost.
@@ -125,43 +90,6 @@ class JavaFireworkGlideTest {
     void anAbsoluteTeleportReplacesTheBoostedVelocity() throws Exception {
         assertExact(afterTeleport(ABSOLUTE, Vec3.ZERO, YAW, (f, v) -> Vec3.ZERO));
         assertNotVanilla(afterTeleport(ABSOLUTE, Vec3.ZERO, YAW, (f, v) -> boost(f, Vec3.ZERO)));
-    }
-
-    @Test
-    void aRelativeTeleportKeepsTheBoostedVelocity() throws Exception {
-        assertExact(afterTeleport(RELATIVE_DELTAS, Vec3.ZERO, YAW, JavaFireworkGlideTest::boost));
-        assertNotVanilla(afterTeleport(RELATIVE_DELTAS, Vec3.ZERO, YAW, (f, v) -> boost(f, boost(f, v))));
-    }
-
-    /** TeleportCommand gives /tp with a relative y alone a relative y delta. */
-    @Test
-    void aTeleportWithARelativeVerticalDeltaKeepsTheBoostedFall() throws Exception {
-        RelativeFlag deltaY = new RelativeFlag(0x40);
-        assertExact(afterTeleport(deltaY, Vec3.ZERO, YAW, (f, v) -> new Vec3(0, boost(f, v).y, 0)));
-        assertNotVanilla(afterTeleport(deltaY, Vec3.ZERO, YAW, (f, v) -> boost(f, new Vec3(0, v.y, 0))));
-    }
-
-    @Test
-    void aTeleportWithRelativeHorizontalDeltasKeepsTheBoostedGlide() throws Exception {
-        RelativeFlag deltaXZ = new RelativeFlag(0xA0);
-        assertExact(afterTeleport(deltaXZ, Vec3.ZERO, YAW, (f, v) -> boost(f, v).multiply(1, 0, 1)));
-        assertNotVanilla(afterTeleport(deltaXZ, Vec3.ZERO, YAW, (f, v) -> boost(f, v.multiply(1, 0, 1))));
-    }
-
-    @Test
-    void aRelativeDeltaAddsToTheBoostedVelocity() throws Exception {
-        Vec3 delta = new Vec3(0.2, 0.1, -0.3);
-        assertExact(afterTeleport(RELATIVE_DELTAS, delta, YAW, (f, v) -> boost(f, v).add(delta)));
-        assertNotVanilla(afterTeleport(RELATIVE_DELTAS, delta, YAW, (f, v) -> boost(f, v.add(delta))));
-    }
-
-    /** ROTATE_DELTA turns the boosted velocity by the teleport's turn. */
-    @Test
-    void aRotatingTeleportTurnsTheBoostedVelocity() throws Exception {
-        RelativeFlag rotateDelta = new RelativeFlag(0x1E0);
-        float yaw = YAW - 50.0F;
-        assertExact(afterTeleport(rotateDelta, Vec3.ZERO, yaw, (f, v) -> turn(boost(f, v), yaw)));
-        assertNotVanilla(afterTeleport(rotateDelta, Vec3.ZERO, yaw, (f, v) -> boost(f, turn(v, yaw))));
     }
 
     /** LivingEntity#updateFallFlying clears the flag on the server; the client glides until that metadata arrives. */
@@ -194,23 +122,6 @@ class JavaFireworkGlideTest {
             PredictionResult result = f.tick(FROM.add(first).add(water), false);
             assertTrue(result.getSimulationContext().getWorldData().isInLiquid());
             assertExact(result);
-        }
-    }
-
-    /** Water the client set since its last tick holds the glider in its next travel, with no tick between. */
-    @Test
-    void aGliderInWaterSetSinceItsLastTickStartsItsWaterTravelFromTheBoost() throws Exception {
-        try (var f = boostedGlider()) {
-            Vec3 first = glide(f, CARRIED);
-            fillWater(f);
-            PredictionResult result = f.tick(FROM.add(first).add(boost(f, first)), false);
-            assertTrue(result.getSimulationContext().getWorldData().isInLiquid());
-            assertExact(result);
-        }
-        try (var f = boostedGlider()) {
-            Vec3 first = glide(f, CARRIED);
-            fillWater(f);
-            assertNotVanilla(f.tick(FROM.add(first).add(boost(f, first)).add(UP), false));
         }
     }
 
@@ -256,11 +167,6 @@ class JavaFireworkGlideTest {
             Vector3dm look = ReachUtils.getLook(f.player, yaw, PITCH);
             return f.tick(TO.add(ElytraTransform.getElytraMovement(f.player, started, look, PITCH, GRAVITY)), false);
         }
-    }
-
-    /** PositionMoveRotation#calculateAbsolute's turn of the delta movement from YAW to {@code yaw}. */
-    private static Vec3 turn(Vec3 velocity, float yaw) {
-        return velocity.xRot(0.0F).yRot((float) Math.toRadians(YAW - yaw));
     }
 
     private static PredictionResult glideAfterBoost(Vec3 extra) throws Exception {

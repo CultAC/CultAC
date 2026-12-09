@@ -35,7 +35,7 @@ final class ClientRiderInterpolation {
     }
 
     void resumeTracked(PacketEntity entity) {
-        entity.restorePhysics(state);
+        entity.resumeTrackedPhysics(state);
     }
 
     /** Existing packet handlers and proof handling operate on the detached state, preserving their ordering. */

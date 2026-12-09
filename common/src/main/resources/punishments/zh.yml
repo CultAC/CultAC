@@ -1,6 +1,7 @@
 # %check_name% - 检查名称
 # %description% - 检查的介绍
 # %vl% - 违规
+# %group_flags% - 组窗口内各检查的违规次数，例如 SprintD x15, Timer x2
 # %verbose% - 额外信息
 # %player% - 玩家名字
 # [alert] - 警告的特殊命令
@@ -143,7 +144,8 @@ Punishments:
 #      check, InventoryD, whose verbose names the action. MultiActionsM, N, O, P, Q, R and T
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
 #      "MultiActions" selects MultiActionsA to E, and "Inventory" selects the Inventory checks.
+#   4: Freecam is FreecamA.
 # A file without this line is read as version 1.
-punishment-check-name-version: 3
+punishment-check-name-version: 4
 
 cult-config-version: 6

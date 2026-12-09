@@ -449,7 +449,7 @@ public final class ClientVisibility {
             return;
         }
         List<Vec3> eyes = new ArrayList<>();
-        addSelfEyes(eyes, null, crouchingPossible(), lowPosePossible());
+        addSelfEyes(eyes, null, false, crouchingPossible(), lowPosePossible());
         tickEndSeatEyes = eyes;
     }
 
@@ -457,10 +457,11 @@ public final class ClientVisibility {
     // one should a teleport or the model's own lag have moved it since.
     private List<Vec3> tickStartEyes() {
         List<Vec3> eyes = new ArrayList<>();
-        addSelfEyes(eyes, null, crouchingPossible(), lowPosePossible());
+        addSelfEyes(eyes, null, false, crouchingPossible(), lowPosePossible());
         if (tickEndSelf != player.compensatedEntities.getSelf()) return eyes;
         // Entity#startRiding sets the standing pose at once; any earlier pose may still hold on foot.
-        if (tickEndSeatEyes.isEmpty()) addPoseEyes(eyes, null, new Vec3(tickEndX, tickEndY, tickEndZ), 0, true, true);
+        if (tickEndSeatEyes.isEmpty())
+            addPoseEyes(eyes, null, new Vec3(tickEndX, tickEndY, tickEndZ), 0, false, true, true);
         else eyes.addAll(tickEndSeatEyes);
         return eyes;
     }
@@ -641,36 +642,52 @@ public final class ClientVisibility {
         return true;
     }
 
+    /** The eyes of the tracked pose and of every pose the client may act from. */
     private void addSelfEyes(List<Vec3> eyes, List<Vec3> trackedEyes) {
-        addSelfEyes(eyes, trackedEyes, true, true);
+        addSelfEyes(eyes, trackedEyes, player.knowsActingPose(), true, true);
     }
 
     /**
-     * Entity#getEyePosition of the local player in the tracked pose, standing, crouching when {@code crouching} and in
-     * the 0.4 poses when {@code low}. Entity#positionRider subtracts the pose's EntityAttachment.VEHICLE from the
-     * seat; Avatar.POSES gives one to standing and crouching only, so the other poses sit at the seat.
+     * Entity#getEyePosition of the local player in the tracked pose and, when {@code acting}, at each of
+     * CultPlayer#getPossibleEyeHeights; otherwise standing, crouching when {@code crouching} and in the 0.4 poses when
+     * {@code low}. Entity#positionRider subtracts the pose's EntityAttachment.VEHICLE from the seat; Avatar.POSES gives
+     * one to standing and crouching only, so the other poses sit at the seat.
      */
-    private void addSelfEyes(List<Vec3> eyes, List<Vec3> trackedEyes, boolean crouching, boolean low) {
+    private void addSelfEyes(List<Vec3> eyes, List<Vec3> trackedEyes, boolean acting, boolean crouching, boolean low) {
         var self = player.compensatedEntities.getSelf();
         var riding = self.getRiding();
         if (riding == null) {
-            addPoseEyes(eyes, trackedEyes, new Vec3(player.x, player.y, player.z), 0, crouching, low);
+            addPoseEyes(eyes, trackedEyes, new Vec3(player.x, player.y, player.z), 0, acting, crouching, low);
             return;
         }
         double attachment = BoundingBoxSize.vehicleAttachmentY(self);
         for (SimpleCollisionBox box : riding.getPositionCollisionBoxCandidates()) {
             Vec3 feet = BoundingBoxSize.getRidingOffsetFromVehicle(riding, self, player, box);
-            addPoseEyes(eyes, trackedEyes, feet, attachment, crouching, low);
+            addPoseEyes(eyes, trackedEyes, feet, attachment, acting, crouching, low);
         }
     }
 
     /** {@code feet} is where the standing pose's attachment puts the feet; {@code attachment} is that attachment. */
     private void addPoseEyes(
-            List<Vec3> eyes, List<Vec3> trackedEyes, Vec3 feet, double attachment, boolean crouching, boolean low) {
+            List<Vec3> eyes,
+            List<Vec3> trackedEyes,
+            Vec3 feet,
+            double attachment,
+            boolean acting,
+            boolean crouching,
+            boolean low) {
         boolean attached = player.pose == Pose.STANDING || player.pose == Pose.CROUCHING;
         Vec3 tracked = feet.add(0, (attached ? 0 : attachment) + player.getEyeHeight(), 0);
         eyes.add(tracked);
         if (trackedEyes != null) trackedEyes.add(tracked);
+        if (acting) {
+            double trackedHeight = player.getEyeHeight();
+            for (double height : player.getPossibleEyeHeights()) {
+                boolean seated = height == trackedHeight ? attached : seatedEyeHeight(height);
+                addEye(eyes, feet.add(0, (seated ? 0 : attachment) + height, 0));
+            }
+            return;
+        }
         // Entity#getEyePosition uses the pose's discrete EntityDimensions eye
         // height. Avatar.POSES (26.3) has 1.62F, 1.27F and .4F; scale is a float
         // product. Include the tracked height separately for sleeping/forced poses.
@@ -678,6 +695,12 @@ public final class ClientVisibility {
         addEye(eyes, feet.add(0, Pose.STANDING.eyeHeight * scale, 0));
         if (crouching) addEye(eyes, feet.add(0, Pose.CROUCHING.eyeHeight * scale, 0));
         if (low) addEye(eyes, feet.add(0, attachment + Pose.SWIMMING.eyeHeight * scale, 0));
+    }
+
+    /** Whether {@code height} is the eye height of the standing or the crouching pose, the two a seat lowers. */
+    private boolean seatedEyeHeight(double height) {
+        return height == Pose.STANDING.eyeHeight * player.dimensionScale
+                || height == Pose.CROUCHING.eyeHeight * player.dimensionScale;
     }
 
     private static void addEye(List<Vec3> eyes, Vec3 eye) {

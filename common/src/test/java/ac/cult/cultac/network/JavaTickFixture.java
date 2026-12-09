@@ -89,7 +89,7 @@ final class JavaTickFixture implements AutoCloseable {
     private int useSequence;
 
     JavaTickFixture() throws Exception {
-        this(ProtocolVersion.V26_3, ClientVersion.V_26_3);
+        this(ProtocolVersion.MODEL, ClientVersion.V_26_3);
     }
 
     JavaTickFixture(ProtocolVersion protocol, ClientVersion client) throws Exception {
@@ -103,7 +103,7 @@ final class JavaTickFixture implements AutoCloseable {
 
     private JavaTickFixture(ProtocolVersion protocol, ClientVersion client, boolean olderHost) throws Exception {
         Class.forName(VerboseCodecs.class.getName());
-        services = new RecordConsumerServices(olderHost ? ProtocolVersion.V26_3 : protocol);
+        services = new RecordConsumerServices(olderHost ? ProtocolVersion.MODEL : protocol);
         fixture = olderHost ? RecordReceiveFixture.olderHost(protocol) : new RecordReceiveFixture(protocol);
         player = fixture.player;
         fixture.user.bind(Mockito.mock(PlatformPlayer.class));

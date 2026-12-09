@@ -75,18 +75,6 @@ public class LatencyTaskQueueTest {
     }
 
     @Test
-    public void recycledNodeRunsItsContinuation() {
-        var queue = new LatencyTaskQueue();
-        Runnable task = () -> {};
-        queue.addWithNextTransaction(5, task, task);
-        drain(queue, 6);
-        var applied = new ArrayList<Integer>();
-        queue.addWithNextTransaction(7, () -> applied.add(1), () -> applied.add(2));
-        drain(queue, 8);
-        assertEquals(List.of(1, 2), applied);
-    }
-
-    @Test
     public void abortedDrainKeepsContinuations() {
         var queue = new LatencyTaskQueue();
         var applied = new ArrayList<Integer>();

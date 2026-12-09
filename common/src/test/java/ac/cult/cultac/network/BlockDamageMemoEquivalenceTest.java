@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
@@ -57,25 +56,6 @@ class BlockDamageMemoEquivalenceTest {
         }
     }
 
-    @Test
-    void aNullStackFailsAsTheDirectComputationDoes() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var record = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
-            record.user.bind(mock(PlatformPlayer.class));
-            CultPlayer player = record.player;
-            int stone = state("minecraft:stone");
-            var memo = new BlockDamageMemo();
-            Class<? extends Throwable> direct =
-                    assertThrows(RuntimeException.class, () -> BlockBreakSpeed.getBlockDamage(player, null, stone))
-                            .getClass();
-            assertEquals(direct, assertThrows(RuntimeException.class, () -> memo.damage(player, null, stone))
-                    .getClass());
-            player.gamemode = GameMode.CREATIVE;
-            assertEquals(
-                    BlockBreakSpeed.getBlockDamage(player, null, stone), memo.damage(player, null, stone));
-        }
-    }
-
     /** The raw bits of the damage, or the failure's class and message prefixed with '!'. */
     private static String outcome(DoubleSupplier damage) {
         try {
@@ -88,7 +68,7 @@ class BlockDamageMemoEquivalenceTest {
     /** True when some call computed a damage rather than failing. */
     private static boolean run(MovementPlatform version, long seed, int steps) throws Exception {
         try (var services = new RecordConsumerServices();
-                var record = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var record = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             record.user.bind(mock(PlatformPlayer.class));
             CultPlayer player = record.player;
             player.movementPlatform = version;

@@ -11,6 +11,10 @@ public final class ClientHeadRotation {
     private float yHeadRotO;
     private double lerpYHeadRot;
     private int lerpHeadSteps;
+    // The lerp's target is a rotate_head angle, a multiple of 360/256, which float holds with whole turns added.
+    private boolean lerpToAngle;
+    // The head yaw the server last sent on a wire before 26.4: the spawn's, then each rotate_head's.
+    private float sentHeadYaw;
     private boolean headKnown;
     private boolean headOKnown;
     // The head is a rotate_head angle plus whole turns, to which float adds whole turns exactly.
@@ -30,6 +34,7 @@ public final class ClientHeadRotation {
         yHeadRot = headYaw;
         yHeadRotO = headYaw;
         lerpHeadSteps = 0;
+        sentHeadYaw = headYaw;
         headKnown = true;
         headOKnown = true;
         headTurns = false;
@@ -45,6 +50,28 @@ public final class ClientHeadRotation {
     public void lerpTo(float headYaw) {
         lerpYHeadRot = headYaw;
         lerpHeadSteps = 3;
+        lerpToAngle = true;
+        sentHeadYaw = headYaw;
+    }
+
+    /**
+     * LivingEntity#lerpHeadTo from a 26.4 ClientPacketListener#handleEntityPositionSync, whose yHeadRot is the
+     * server's LivingEntity#getYHeadRot: any float.
+     */
+    public void syncTo(float headYaw) {
+        lerpYHeadRot = headYaw;
+        lerpHeadSteps = 3;
+        lerpToAngle = false;
+    }
+
+    /**
+     * {@link #syncTo} for a position sync from a wire before 26.4, which carries no head yaw: ViaVersion writes a 26.4
+     * client the head yaw the server last sent for the entity, its spawn's or its last rotate_head's.
+     */
+    public void syncToSent() {
+        lerpYHeadRot = sentHeadYaw;
+        lerpHeadSteps = 3;
+        lerpToAngle = true;
     }
 
     void rotationPlaced() {
@@ -72,8 +99,9 @@ public final class ClientHeadRotation {
             if (headKnown) {
                 yHeadRot = (float) CultMath.rotLerp(1.0 / lerpHeadSteps, (double) yHeadRot, lerpYHeadRot);
             } else {
-                // The last step, the head plus Mth#wrapDegrees(angle - head) in double, is the angle plus whole turns.
-                headTurns = lerpHeadSteps == 1;
+                // The last step, the head plus Mth#wrapDegrees(angle - head) in double, is the angle plus whole turns
+                // once rounded to float only for a rotate_head angle.
+                headTurns = lerpHeadSteps == 1 && lerpToAngle;
                 yHeadRot = (float) lerpYHeadRot;
             }
             lerpHeadSteps--;

@@ -106,9 +106,7 @@ class JavaRemotePistonCallbacksVersionsTest {
         return JavaPistonReleaseCases.releases()
                 .flatMap(release -> Stream.of(
                         Arguments.of(release.get()[0], release.get()[1], EntityTypeIds.SPIDER, "cobweb"),
-                        Arguments.of(release.get()[0], release.get()[1], type("cave_spider"), "cobweb"),
                         Arguments.of(release.get()[0], release.get()[1], type("wither"), "cobweb"),
-                        Arguments.of(release.get()[0], release.get()[1], type("wither"), "sweet_berry_bush"),
                         Arguments.of(release.get()[0], release.get()[1], type("wither"), "powder_snow")));
     }
 

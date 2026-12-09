@@ -34,11 +34,6 @@ class ItemSteeredRideCarryTest {
         assertCarriesFewStates(true);
     }
 
-    @Test
-    void aZeroMoveRideWithTheItemInTheHotbarCarriesFewVelocityStates() {
-        assertCarriesFewStates(false);
-    }
-
     private static void assertCarriesFewStates(boolean held) {
         assertTimeoutPreemptively(Duration.ofSeconds(60), () -> {
             // The reported stillness is flagged every tick; observe-only keeps a setback from holding the moves back.

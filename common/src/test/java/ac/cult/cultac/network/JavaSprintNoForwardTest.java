@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
-import ac.cult.cultac.checks.impl.sprint.SprintI;
+import ac.cult.cultac.checks.impl.sprint.SprintJ;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
@@ -68,7 +68,7 @@ class JavaSprintNoForwardTest {
     @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
     void aSprintStartedStandingStillIsFlaggedEveryTickItLasts(String release, ClientVersion version) throws Exception {
         try (var f = standing(version)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             command(f, PlayerCommandAction.START_SPRINTING);
             f.tickEnd();
             assertEquals(1, check.violations, release);
@@ -86,7 +86,7 @@ class JavaSprintNoForwardTest {
     @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
     void aSprintKeptAfterReleasingForwardIsFlagged(String release, ClientVersion version) throws Exception {
         try (var f = standing(version)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.input(FORWARD_SPRINT);
             command(f, PlayerCommandAction.START_SPRINTING);
             for (int tick = 0; tick < 3; tick++) f.tickEnd();
@@ -102,7 +102,7 @@ class JavaSprintNoForwardTest {
     @Test
     void releasingForwardStopsTheSprintInTheSameTick() throws Exception {
         try (var f = standing(ClientVersion.V_26_3)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.input(FORWARD_SPRINT);
             command(f, PlayerCommandAction.START_SPRINTING);
             f.tickEnd();
@@ -128,7 +128,7 @@ class JavaSprintNoForwardTest {
     void onlyForwardWithoutBackwardCarriesASprint(
             boolean forward, boolean backward, boolean left, boolean right, boolean flagged) throws Exception {
         try (var f = standing(ClientVersion.V_26_3)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.input(new ServerboundPlayerInput(forward, backward, left, right, false, false, true));
             command(f, PlayerCommandAction.START_SPRINTING);
             f.tickEnd();
@@ -140,7 +140,7 @@ class JavaSprintNoForwardTest {
     @Test
     void aStartWithoutForwardIsFlaggedEvenWhenTheTickStopsItAgain() throws Exception {
         try (var f = standing(ClientVersion.V_26_3)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             command(f, PlayerCommandAction.START_SPRINTING);
             command(f, PlayerCommandAction.STOP_SPRINTING);
             f.tickEnd();
@@ -158,7 +158,7 @@ class JavaSprintNoForwardTest {
     @MethodSource(RELEASES)
     void theServersSprintFlagOnAStandingClientAnnouncesNothing(String release, ClientVersion version) throws Exception {
         try (var f = standing(version)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             sharedFlags(f, SPRINTING);
             assertTrue(f.player.sprintState.flag());
             for (int tick = 0; tick < 3; tick++) f.tickEnd();
@@ -178,7 +178,7 @@ class JavaSprintNoForwardTest {
             throws Exception {
         try (var f = standing(version)) {
             pool(f, FLOOR_Y + 2);
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.tick(STAND, true);
             sharedFlags(f, (byte) (SPRINTING | SWIMMING));
             command(f, PlayerCommandAction.START_SPRINTING);
@@ -192,7 +192,7 @@ class JavaSprintNoForwardTest {
     @MethodSource(RELEASES)
     void theServersSwimFlagOnDryGroundCarriesNoSprint(String release, ClientVersion version) throws Exception {
         try (var f = standing(version)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.tick(STAND, true);
             sharedFlags(f, (byte) (SPRINTING | SWIMMING));
             command(f, PlayerCommandAction.START_SPRINTING);
@@ -207,7 +207,7 @@ class JavaSprintNoForwardTest {
     void aSwimmerOffTheFloorKeepsItsSprintOnlyHoldingShift(boolean shift) throws Exception {
         try (var f = standing(ClientVersion.V_26_3)) {
             pool(f, FLOOR_Y + 3);
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             Vec3 afloat = new Vec3(0.5, FLOOR_Y + 1.2, 0.5);
             f.place(afloat, Vec3.ZERO);
             f.move(afloat, false);
@@ -228,7 +228,7 @@ class JavaSprintNoForwardTest {
     @Test
     void aPassivePassengerKeepsItsAnnouncementWithoutForward() throws Exception {
         try (var f = standing(ClientVersion.V_26_3)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.input(FORWARD_SPRINT);
             command(f, PlayerCommandAction.START_SPRINTING);
             f.tickEnd();
@@ -251,7 +251,7 @@ class JavaSprintNoForwardTest {
     @Test
     void aClientThatHasNotLoadedIsNotJudged() throws Exception {
         try (var f = standing(ClientVersion.V_26_3)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.player.isSprinting = true;
             f.player.packetStateData.playerLoadedIntoLevel = false;
             for (int tick = 0; tick < 3; tick++) f.tickEnd();
@@ -268,7 +268,7 @@ class JavaSprintNoForwardTest {
     @Test
     void aClientThatReportsNoKeysIsNotJudged() throws Exception {
         try (var f = standing(ClientVersion.V_1_21)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             command(f, PlayerCommandAction.START_SPRINTING);
             for (int tick = 0; tick < 3; tick++) f.tickEnd();
             assertEquals(0, check.violations);
@@ -281,7 +281,7 @@ class JavaSprintNoForwardTest {
     void theServersSprintFlagAloneOnAWaderAnnouncesNothing(String release, ClientVersion version) throws Exception {
         try (var f = standing(version)) {
             pool(f, FLOOR_Y);
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.tick(STAND, true);
             sharedFlags(f, SPRINTING);
             for (int tick = 0; tick < 3; tick++) f.tickEnd();
@@ -299,7 +299,7 @@ class JavaSprintNoForwardTest {
             throws Exception {
         try (var f = standing(version)) {
             pool(f, FLOOR_Y + 2);
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.tick(STAND, true);
             sharedFlags(f, SPRINTING);
             command(f, PlayerCommandAction.START_SPRINTING);
@@ -319,7 +319,7 @@ class JavaSprintNoForwardTest {
             throws Exception {
         try (var f = standing(version)) {
             pool(f, FLOOR_Y + 4);
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.input(FORWARD_SPRINT);
             command(f, PlayerCommandAction.START_SPRINTING);
             f.tickEnd();
@@ -350,7 +350,7 @@ class JavaSprintNoForwardTest {
     @MethodSource("releasesAndKeptData")
     void aForwardSprintThroughARespawnDoesNotFlag(String release, ClientVersion version, byte keep) throws Exception {
         try (var f = standing(version)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.input(FORWARD_SPRINT);
             command(f, PlayerCommandAction.START_SPRINTING);
             f.tick(STAND, true);
@@ -370,7 +370,7 @@ class JavaSprintNoForwardTest {
     void aFloorSwimmerThroughARespawnDoesNotFlag(String release, ClientVersion version, byte keep) throws Exception {
         try (var f = standing(version)) {
             pool(f, FLOOR_Y + 2);
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.tick(STAND, true);
             sharedFlags(f, (byte) (SPRINTING | SWIMMING));
             command(f, PlayerCommandAction.START_SPRINTING);
@@ -393,7 +393,7 @@ class JavaSprintNoForwardTest {
     @MethodSource("releasesAndKeptData")
     void aPassiveRiderThroughARespawnDoesNotFlag(String release, ClientVersion version, byte keep) throws Exception {
         try (var f = standing(version)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.input(FORWARD_SPRINT);
             command(f, PlayerCommandAction.START_SPRINTING);
             f.tickEnd();
@@ -416,7 +416,7 @@ class JavaSprintNoForwardTest {
     @MethodSource(RELEASES)
     void aTickEndBeforeTheRespawnIsAnsweredDoesNotFlag(String release, ClientVersion version) throws Exception {
         try (var f = standing(version)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.input(FORWARD_SPRINT);
             command(f, PlayerCommandAction.START_SPRINTING);
             f.tick(STAND, true);
@@ -449,7 +449,7 @@ class JavaSprintNoForwardTest {
     @MethodSource(RELEASES)
     void anEjectedPassiveRiderStopsItsStaleSprint(String release, ClientVersion version) throws Exception {
         try (var f = standing(version)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.input(FORWARD_SPRINT);
             command(f, PlayerCommandAction.START_SPRINTING);
             f.tickEnd();
@@ -478,7 +478,7 @@ class JavaSprintNoForwardTest {
     void aSprinterBoardingAControlledVehicleWithForwardDoesNotFlag(String release, ClientVersion version, String type)
             throws Exception {
         try (var f = standing(version)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.input(FORWARD_SPRINT);
             command(f, PlayerCommandAction.START_SPRINTING);
             f.tick(STAND, true);
@@ -506,7 +506,7 @@ class JavaSprintNoForwardTest {
     void aSprintStartedFlyingOrGlidingWithoutForwardIsFlagged(String release, ClientVersion version, boolean flying)
             throws Exception {
         try (var f = standing(version)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             if (flying) {
                 f.player.canFly = true;
                 f.player.isFlying = true;
@@ -524,7 +524,7 @@ class JavaSprintNoForwardTest {
     @MethodSource(RELEASES)
     void aControlledCamelsRiderStartingWithoutForwardIsFlagged(String release, ClientVersion version) throws Exception {
         try (var f = standing(version)) {
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.player.compensatedEntities.addEntity(VEHICLE, EntityTypeIds.CAMEL, STAND, 0, 0, 0);
             ((PacketEntityHorse) f.player.compensatedEntities.getEntity(VEHICLE)).hasSaddle = true;
             f.setPassengers(VEHICLE, List.of(f.player.entityID));
@@ -548,7 +548,7 @@ class JavaSprintNoForwardTest {
         try (var f = standing(version)) {
             f.player.nettyScheduler.removeScheduler();
             Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.tick(STAND, true);
             var health = new ClientboundSetHealth(0.0F, 20, 5.0F);
             var healthEvent = new PacketSendEvent<>(
@@ -582,7 +582,7 @@ class JavaSprintNoForwardTest {
             throws Exception {
         try (var f = standing(version)) {
             pool(f, FLOOR_Y + 3);
-            SprintI check = enabled(f);
+            SprintJ check = enabled(f);
             f.tick(STAND, true);
             sharedFlags(f, (byte) (SPRINTING | SWIMMING));
             f.move(STAND, true);
@@ -644,9 +644,9 @@ class JavaSprintNoForwardTest {
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
     }
 
-    private static SprintI enabled(JavaTickFixture f) {
+    private static SprintJ enabled(JavaTickFixture f) {
         f.player.setExperimentalChecks(true);
-        SprintI check = f.player.checkManager.getCheck(SprintI.class);
+        SprintJ check = f.player.checkManager.getCheck(SprintJ.class);
         check.setEnabled(true);
         check.reload();
         check.violations = 0;

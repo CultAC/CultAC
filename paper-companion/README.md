@@ -1,6 +1,7 @@
-# CultAC Companion (Paper)
+# CultAC Companion
 
-A small Paper plugin for backend servers behind the CultAC Velocity proxy plugin. It runs no checks. It gives the
+A small plugin for backend servers behind the CultAC Velocity proxy plugin or the CultAC Geyser extension: Paper here,
+and Fabric and Sponge (see [Fabric and Sponge](#fabric-and-sponge)). It runs no checks. It gives the
 proxy the server state and server actions it cannot get from packets, serves the Grim API to plugins on the
 backend, and forwards the `/cult` commands to the proxy.
 
@@ -35,12 +36,50 @@ it is installed on.
 
 `debug: true` in the companion config logs the bridge handshake and the bridge messages the backend receives.
 
+## Behind the CultAC Geyser extension
+
+The companion also serves the CultAC Geyser extension, for the Bedrock players that extension inspects. The extension
+sits in Geyser (Geyser-Standalone in front of the server, or Geyser-Spigot, Geyser-Fabric or Geyser-Velocity) and
+opens one bridge session per Bedrock player each time the server puts that player into a world.
+
+- Set `bridge.secret` in the extension's CultAC config (`extensions/cultac/` in Geyser's folder) and `secret` in the
+  companion's config to the same long random value. The extension has no forwarding secret to fall back on.
+- A Velocity proxy between the extension and this server passes the bridge through. If that proxy runs the CultAC
+  plugin, set the extension's `network.secret` in the proxy's CultAC config as well (see the
+  [root README](../README.md)): the proxy then leaves the Bedrock sessions the extension marks to the extension and
+  passes their bridge to this server, and keeps its own bridge for the players it inspects. The extension, the proxy
+  and this companion then share one bridge secret. Without that `network.secret`, the proxy inspects those players
+  itself and drops the extension's bridge.
+- A server that runs the CultAC plugin or mod itself needs no companion: with the same `network.secret` and
+  `bridge.secret` as the extension, it serves the bridge for the sessions the extension marks as inspected (see the
+  [root README](../README.md)), with the server actions listed here but without the Grim API events for those players.
+- The Grim API and its flag and command events cover the Bedrock players the extension inspects. `/cult` on the
+  backend, Lunar Client mods and the cloud upload's server facts are served to the Velocity plugin only.
+
+## Fabric and Sponge
+
+`fabric-companion/build/libs/CultAC-companion-fabric.jar` (Fabric 26.2, 26.3 or 26.4 with Fabric API, in `mods/`) and
+`sponge-companion/build/libs/CultAC-companion-sponge.jar` (Sponge API 20, in `mods/`) are the companion for those
+servers. They refuse to start next to the CultAC mod or plugin.
+
+- Their config is `config/cultac-companion/config.properties`, written on first start: set `secret` to the proxy's
+  `bridge.secret` or the extension's. They do not read a forwarding mod's secret, so the proxy needs `bridge.secret`
+  set too.
+- They serve teleports, spectating, game modes, closing inventories, validation blocks, ending item use, console
+  commands, world names, TPS, markers and player names. They have no `/cult` command and no Grim API, so the
+  features in the table below marked as the backend console's `/cult`, the Grim API and backend plugins cancelling
+  events are Paper-only.
+- Vanilla worlds have no UUID; each world is named to the proxy by a UUID derived from its dimension.
+
 ## Security
 
 - Only the handshake is authenticated; the frames after it are not signed. Their integrity rests on the proxy, which
   drops `cultac:bridge` payloads sent by clients in a network handler right after Velocity decodes them; CultAC's
   packet pipeline strips them too, as a second layer. Every route to a backend running the companion must therefore
   pass through a proxy running CultAC.
+- The one exception is a connection that a CultAC Geyser extension marked under the proxy's `network.secret`: its
+  `cultac:bridge` payloads come from that extension, not from a client, and the proxy passes them both ways. Whoever
+  holds `network.secret` can open such a connection, so keep it as private as the forwarding secret.
 - With the forwarding secret, every backend that shares it can bridge. Any plugin on a bridged backend can then run
   CultAC commands as the proxy console (including `/cult reload` and `/cult sendalert`) or as any player connected to
   that backend with that player's proxy permissions, cancel flags and punishments for players on that backend, and
@@ -66,6 +105,7 @@ it is installed on.
 | Grim API for plugins on the backend | no | yes (see below) |
 | `/cult` from the backend console, RCON and plugins dispatching as the console | no | yes |
 | Backend plugins cancelling `FlagEvent` / `CommandExecuteEvent` | no | yes |
+| Staff commands find a player by the name the backend gives them | no | yes |
 
 Block, inventory and item-use resyncs and NoSlow run on the proxy from the client's and backend's packets alone, with
 or without the companion. With it, a definite NoSlow flag also ends the item use on the backend.

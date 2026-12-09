@@ -131,7 +131,7 @@ checks:
     details: "Their game sent false ground or movement information to cancel fall damage. That's what NoFall cheats do."
   GhostFriction:
     summary: "Kept speed from a block that was never placed"
-    details: "The player moved with the slipperiness of a block the server never placed, such as ice, and kept the speed it gave them."
+    details: "The player moved with the slipperiness of a block the server never placed, such as ice. This check takes that speed away and never flags."
   NoSlow:
     summary: "Moved too fast while using an item"
     details: "Eating, drinking, blocking with a shield, drawing a bow and using other items slow you down. NoSlow cheats remove that, so the player can, for example, run at full speed while eating a golden apple."
@@ -178,6 +178,9 @@ checks:
     summary: "Sprinted with an inventory open"
     details: "You can't start or keep sprinting with an inventory or chest open. InvMove cheats let the player keep running around while a menu is open."
   SprintI:
+    summary: "Started sprinting without being able to"
+    details: "You can only start sprinting while moving forward, and in newer versions not while crouching or crawling. Letting go of forward ends the sprint unless you're swimming. Their game said it was sprinting when it couldn't have been."
+  SprintJ:
     summary: "Sprinted without holding the forward key"
     details: "Minecraft stops your sprint as soon as you let go of forward. Sprint cheats keep the player sprinting while standing still or moving sideways and backwards, for extra knockback and speed."
   Strafe:
@@ -288,6 +291,9 @@ checks:
   FastBreak:
     summary: "Broke blocks faster than Minecraft allows"
     details: "How long a block takes to mine depends on the block and the tool in your hand. FastBreak cheats finish it sooner."
+  FreecamA:
+    summary: "Sent repeated position updates without moving"
+    details: "Your game sent movement updates that Minecraft never sends. This usually comes from a Freecam cheat."
   InvalidPlaceA:
     summary: "Reported an impossible click spot while placing a block"
     details: "When you place a block, your game reports where on the block you clicked. A spot that isn't a real position at all comes from a modified client."
@@ -520,9 +526,6 @@ checks:
   PacketOrderN:
     summary: "Mixed block placing with item use in an impossible way"
     details: "A cheat client placing blocks or using items for the player does this."
-  PacketOrderO:
-    summary: "Sent actions in a way Minecraft can't"
-    details: "This is a sign of a cheat client acting on its own."
   PingA:
     summary: "Held back answers to the server's connection checks"
     details: "The server keeps checking the connection, and the player's game answers each check. PingSpoof and fake-lag cheats hold the answers back on purpose to make their connection look worse than it is."

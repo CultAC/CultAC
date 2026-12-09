@@ -45,6 +45,7 @@ import ac.cult.cultac.checks.impl.badpackets.BadPacketsWindow;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsX;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsY;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsZ;
+import ac.cult.cultac.checks.impl.badpackets.FreecamA;
 import ac.cult.cultac.checks.impl.bedrock.BedrockMovement;
 import ac.cult.cultac.checks.impl.breaking.AirLiquidBreak;
 import ac.cult.cultac.checks.impl.breaking.FarBreak;
@@ -152,7 +153,6 @@ import ac.cult.cultac.checks.impl.packetorder.PacketOrderK;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderL;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderM;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderN;
-import ac.cult.cultac.checks.impl.packetorder.PacketOrderO;
 import ac.cult.cultac.checks.impl.ping.PingA;
 import ac.cult.cultac.checks.impl.ping.TransactionOrder;
 import ac.cult.cultac.checks.impl.post.PostCheck;
@@ -190,6 +190,7 @@ import ac.cult.cultac.checks.impl.sprint.SprintF;
 import ac.cult.cultac.checks.impl.sprint.SprintG;
 import ac.cult.cultac.checks.impl.sprint.SprintH;
 import ac.cult.cultac.checks.impl.sprint.SprintI;
+import ac.cult.cultac.checks.impl.sprint.SprintJ;
 import ac.cult.cultac.checks.impl.vehicle.VehicleC;
 import ac.cult.cultac.checks.impl.vehicle.VehicleD;
 import ac.cult.cultac.checks.impl.vehicle.VehicleE;
@@ -310,6 +311,7 @@ public final class CheckCatalog {
             check(SprintG.class, MOVEMENT),
             check(SprintH.class, MOVEMENT),
             check(SprintI.class, MOVEMENT),
+            check(SprintJ.class, MOVEMENT),
             check(Strafe.INFO, MOVEMENT),
             check(TickTimer.class, MOVEMENT),
             check(TimerCheck.INFO, MOVEMENT),
@@ -399,6 +401,7 @@ public final class CheckCatalog {
             check(BadPacketsT.class, PACKETS),
             check(BadPacketsU.class, PACKETS),
             check(BadPacketsV.class, PACKETS),
+            check(FreecamA.class, PACKETS),
             check(BadPacketsVehicle.class, PACKETS),
             check(BadPacketsW.class, PACKETS),
             check(BadPacketsWindow.class, PACKETS),
@@ -420,7 +423,6 @@ public final class CheckCatalog {
             check(PacketOrderL.class, PACKETS),
             check(PacketOrderM.class, PACKETS),
             check(PacketOrderN.class, PACKETS),
-            check(PacketOrderO.class, PACKETS),
             check(PingA.class, PACKETS),
             check(PostCheck.INFO, PACKETS),
             check(SkinBlinker.class, PACKETS),
@@ -573,7 +575,7 @@ public final class CheckCatalog {
     }
 
     /** The checks whose name, config name or alternative name in {@code nameVersion} is {@code query}, in order. */
-    private static List<Entry> withName(String query, int nameVersion) {
+    public static List<Entry> withName(String query, int nameVersion) {
         List<Entry> named = new ArrayList<>();
         for (Entry entry : ENTRIES) {
             if (hasName(entry, query, nameVersion)) named.add(entry);

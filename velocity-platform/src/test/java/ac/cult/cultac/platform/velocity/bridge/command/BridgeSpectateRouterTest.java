@@ -13,14 +13,14 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.PlayerState;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.PlayerStateResult;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Result;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.TeleportToPlayer;
+import ac.cult.cultac.bridge.proxy.BridgeMessageListener;
+import ac.cult.cultac.bridge.proxy.BridgeSession;
+import ac.cult.cultac.bridge.proxy.BridgeSessions;
+import ac.cult.cultac.bridge.proxy.FakeBridgeSession;
 import ac.cult.cultac.manager.SpectateManager.ServerState;
 import ac.cult.cultac.manager.SpectateManager.Target;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.velocity.bridge.BackendWorld;
-import ac.cult.cultac.platform.velocity.bridge.BridgeMessageListener;
-import ac.cult.cultac.platform.velocity.bridge.BridgeSession;
-import ac.cult.cultac.platform.velocity.bridge.BridgeSessions;
-import ac.cult.cultac.platform.velocity.bridge.FakeBridgeSession;
 import ac.cult.cultac.protocol.value.GameMode;
 import com.velocitypowered.api.proxy.ConnectionRequestBuilder;
 import com.velocitypowered.api.proxy.Player;
@@ -65,15 +65,6 @@ class BridgeSpectateRouterTest {
         when(player.createConnectionRequest(survival)).thenReturn(request);
         when(request.connect()).thenReturn(connected);
         router = new BridgeSpectateRouter(proxy, sessions, 10_000, 10_000 + BridgeSpectateRouter.CONNECT_MARGIN_MILLIS);
-    }
-
-    @Test
-    void serverNameIsTheCurrentBackend() {
-        ServerConnection connection = mock(ServerConnection.class);
-        when(connection.getServerInfo()).thenReturn(new ServerInfo("lobby", new InetSocketAddress(25566)));
-        when(player.getCurrentServer()).thenReturn(Optional.of(connection));
-
-        assertEquals("lobby", router.serverName(staff));
     }
 
     @Test

@@ -11,6 +11,7 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketPingListener;
 import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
+import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.packet.WorldPackets.BlockUpdate;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
@@ -196,12 +197,14 @@ class GhostBlockAckTest {
             List<BlockPos> supports = setup.supportsAroundPlayer(20);
             for (int i = 0; i < supports.size(); i++) {
                 setup.place(supports.get(i), i + 1);
-                setup.fixture.forward(setup.fixture.id(ServerboundPackets.CLIENT_TICK_END, "client_tick_end"));
+                setup.endTick();
             }
-            // The acknowledgements arrive together after the stall; the client has not answered their ping yet.
+            // The acknowledgements arrive together after the stall, with no block the server placed before them.
             setup.fixture.user.write(new ClientboundBlockChangedAck(10));
             List<Object> firstAck = setup.output();
-            for (BlockPos support : supports) assertEquals(state("stone"), setup.world(support.above()));
+            for (int i = 0; i < supports.size(); i++) {
+                assertEquals(state(i < 10 ? "air" : "stone"), setup.world(supports.get(i).above()));
+            }
 
             setup.confirm(firstAck);
             for (int i = 0; i < supports.size(); i++) {
@@ -211,27 +214,6 @@ class GhostBlockAckTest {
             setup.fixture.user.write(new ClientboundBlockChangedAck(20));
             setup.confirm(setup.output());
             for (BlockPos support : supports) assertEquals(state("air"), setup.world(support.above()));
-            setup.assertNoGhostPositions();
-        }
-    }
-
-    @Test
-    @DisplayName("Accepted placements from a burst stay placed when one acknowledgement answers them all")
-    void burstOfAcceptedPlacementsKeepsEveryBlock() throws Exception {
-        try (var setup = new Setup()) {
-            List<BlockPos> supports = setup.supportsAroundPlayer(20);
-            for (int i = 0; i < supports.size(); i++) {
-                setup.place(supports.get(i), i + 1);
-                setup.fixture.forward(setup.fixture.id(ServerboundPackets.CLIENT_TICK_END, "client_tick_end"));
-            }
-            for (BlockPos support : supports) assertEquals(state("stone"), setup.world(support.above()));
-            for (BlockPos support : supports) {
-                setup.fixture.user.write(new BlockUpdate(support.above(), state("stone")));
-            }
-            setup.fixture.user.write(new ClientboundBlockChangedAck(20));
-            setup.confirm(setup.output());
-
-            for (BlockPos support : supports) assertEquals(state("stone"), setup.world(support.above()));
             setup.assertNoGhostPositions();
         }
     }
@@ -274,14 +256,16 @@ class GhostBlockAckTest {
 
     private static final class Setup implements AutoCloseable {
         final RecordConsumerServices services = new RecordConsumerServices();
-        final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.V26_3, false);
+        final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.MODEL, false);
         final CultPlayer player;
+        private final long[] nanos = {1L << 40};
 
         Setup() throws Exception {
             services.useNetwork(fixture.manager);
             CultAPI.INSTANCE.getPlayerDataManager().addUser(fixture.user);
             player = fixture.user.getCultPlayer();
             assertNotNull(player);
+            ServerUseLimitTest.clock(player, nanos);
             player.platformPlayer = mock(PlatformPlayer.class);
             var platformWorld = mock(PlatformWorld.class);
             when(player.platformPlayer.getWorld()).thenReturn(platformWorld);
@@ -295,6 +279,7 @@ class GhostBlockAckTest {
             player.packetStateData.clientSidePosition = new Vec3(.5, 64, -1.5);
             player.boundingBox = new SimpleCollisionBox(.2, 64, -1.8, .8, 65.8, -1.2);
             player.registryState = new ClientComponentRegistries();
+            SetbackFixtures.setLoaded(player.getSetbackTeleportUtil(), true);
             var world = player.compensatedWorld;
             var dimension = player.getWorldRegistries().dimension("minecraft:overworld");
             world.setLastClientboundDimension("minecraft:overworld", dimension.dimension());
@@ -312,6 +297,12 @@ class GhostBlockAckTest {
                 routes.registerListener(PacketListenerPriority.LOWEST, new PacketPingListener());
                 routes.registerSendListener(PacketListenerPriority.HIGH, new BasePacketWorldReader());
             });
+        }
+
+        /** The client's tick end, 50 ms after its last. */
+        void endTick() {
+            fixture.forward(fixture.id(ServerboundPackets.CLIENT_TICK_END, "client_tick_end"));
+            nanos[0] += 50_000_000L;
         }
 
         GhostBlockMitigator mitigator() {

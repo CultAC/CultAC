@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ClientItemActionsTest {
     @Test void provenCompletionConsumesOnceAndAppliesRemainderAndCooldown() throws Exception {
-        var simulator = BlockSimulator.create(DATA, ITEMS, InteractionRegistries.load("26.3"),
+        var simulator = BlockSimulator.create(DATA, ITEMS, InteractionRegistries.load(DataTables.VERSION),
                 (context, state, shape) -> true, new ConsumableBehavior(context -> {}));
         for (boolean creative : new boolean[]{false, true}) {
             var owner = player("golden_apple", 1, creative);
@@ -34,7 +34,7 @@ class ClientItemActionsTest {
     }
 
     @Test void completionDoesNotConsumeAReplacedStackOrSpyglassWithAConsumableComponent() throws Exception {
-        var simulator = BlockSimulator.create(DATA, ITEMS, InteractionRegistries.load("26.3"),
+        var simulator = BlockSimulator.create(DATA, ITEMS, InteractionRegistries.load(DataTables.VERSION),
                 (context, state, shape) -> true, new ConsumableBehavior(context -> {}));
         for (boolean replace : new boolean[]{false, true}) {
             var owner = player(replace ? "golden_apple" : "spyglass", 1, false);
@@ -56,8 +56,8 @@ class ClientItemActionsTest {
     private static final MiningSpeed.State MINING = new MiningSpeed.State(true, false, 0, 1, .2, -1, -1, -1);
     static {
         try {
-            DATA = DataTables.load("26.3"); ITEMS = new ItemRegistry(DATA);
-            SIM = BlockSimulator.create(DATA, ITEMS, InteractionRegistries.load("26.3"), (context, state, shape) -> true,
+            DATA = DataTables.load(DataTables.VERSION); ITEMS = new ItemRegistry(DATA);
+            SIM = BlockSimulator.create(DATA, ITEMS, InteractionRegistries.load(DataTables.VERSION), (context, state, shape) -> true,
                 new ConsumableBehavior(context -> { throw new AssertionError("No consumable is being used"); }));
         } catch (Exception e) { throw new ExceptionInInitializerError(e); }
     }
@@ -182,7 +182,8 @@ class ClientItemActionsTest {
             world.states.put(POS.relative(Direction.DOWN), state("dirt"));
             var result = simulator.simulate(new SimAction.UseOn(Hand.MAIN_HAND,
                     new BlockHit(POS, Direction.UP, new Vec3(.5, 64.5, .5), false)), new SimInput(world, owner,
-                    new SimCooldowns(0, Map.of()), MINING, BreakSession.State.initial(ITEMS.empty())));
+                    new SimCooldowns(0, Map.of()), MINING, BreakSession.State.initial(ITEMS.empty()),
+                    HolderSets.Overlay.EMPTY, BlockSimClientVersion.V26_3));
             assertEquals(InteractionKind.SUCCESS, result.interaction().kind());
             assertTrue(result.writes().stream().anyMatch(write -> write.pos().equals(POS)
                     && write.newState() == state(key.endsWith("forest") ? "allium" : "dandelion")));
@@ -264,6 +265,10 @@ class ClientItemActionsTest {
             new SimInput(world, player, new SimCooldowns(0, Map.of()), MINING, BreakSession.State.initial(ITEMS.empty()), tags));
     }
     private static SimResult use(World world, SimPlayer player) { return use(world, player, Direction.UP, HolderSets.Overlay.EMPTY); }
+    private static SimResult useAs(BlockSimClientVersion client, World world, SimPlayer player) {
+        return SIM.simulate(new SimAction.UseOn(Hand.MAIN_HAND, new BlockHit(POS, Direction.UP, new Vec3(.5, 65, .5), false)),
+            new SimInput(world, player, new SimCooldowns(0, Map.of()), MINING, BreakSession.State.initial(ITEMS.empty()), HolderSets.Overlay.EMPTY, client));
+    }
     @Test void mushroomPlacesOnSolidOrOverridingSupport() {
         for (String item : new String[]{"brown_mushroom", "red_mushroom"}) {
             var owner = player(item, 2, false);
@@ -551,6 +556,25 @@ class ClientItemActionsTest {
         assertEquals(InteractionKind.PASS, use(new World(grown), player("bone_meal", 1, false)).interaction().kind());
         int torchflower = DATA.registry().with(state("torchflower_crop"), "age", "1");
         assertEquals(InteractionKind.SUCCESS, use(new World(torchflower), player("bone_meal", 1, false)).interaction().kind());
+    }
+
+    @Test void boneMealNeedsBothHalvesOfASmallDripleafFrom26_4() {
+        var registry = DATA.registry();
+        int lower = registry.with(state("small_dripleaf"), "half", "lower"), upper = registry.with(lower, "half", "upper");
+        var owner = player("bone_meal", 2, false);
+        var plant = new World(lower);
+        assertEquals(InteractionKind.PASS, use(plant, owner).interaction().kind());
+        assertEquals(InteractionKind.SUCCESS, useAs(BlockSimClientVersion.V26_3, plant, owner).interaction().kind());
+        plant.states.put(POS.relative(Direction.UP), lower);
+        assertEquals(InteractionKind.PASS, use(plant, owner).interaction().kind());
+        plant.states.put(POS.relative(Direction.UP), upper);
+        assertEquals(InteractionKind.SUCCESS, use(plant, owner).interaction().kind());
+
+        var top = new World(upper);
+        assertEquals(InteractionKind.PASS, use(top, owner).interaction().kind());
+        assertEquals(InteractionKind.SUCCESS, useAs(BlockSimClientVersion.V26_3, top, owner).interaction().kind());
+        top.states.put(POS.relative(Direction.DOWN), lower);
+        assertEquals(InteractionKind.SUCCESS, use(top, owner).interaction().kind());
     }
 
     @Test void boneMealRespectsConnectedHeadsAndWaterSource() {

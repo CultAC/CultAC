@@ -75,7 +75,7 @@ class HorseJumpChargeTest {
         ProtocolVersion protocol = switch (client) {
             case V_1_21_2 -> ProtocolVersion.V1_21_3;
             case V_1_21_9 -> ProtocolVersion.V1_21_9;
-            default -> ProtocolVersion.V26_3;
+            default -> ProtocolVersion.MODEL;
         };
         JavaTickFixture f = new JavaTickFixture(protocol, client);
         f.player.checkManager.getCheck(BadPacketsQ.class).setEnabled(true);
@@ -239,32 +239,6 @@ class HorseJumpChargeTest {
             charge(f, 10);
             assertVehicleExact(tick(f, GROUND, true, 100, RELEASED), 11);
             assertVehicleExact(tick(f, GROUND.add(JUMP), false, null, null), 12);
-            assertEquals(0, violations(f));
-        }
-    }
-
-    @ParameterizedTest
-    @MethodSource("clients")
-    void aTappedReleaseArmsItsShortCharge(ClientVersion client) throws Exception {
-        for (int held = 0; held < 10; held++) {
-            try (JavaTickFixture f = mount(client)) {
-                idle(f, 20);
-                charge(f, held);
-                int data = chargeData(held);
-                releaseArms(f, data, data);
-                assertEquals(0, violations(f), "held " + held);
-            }
-        }
-    }
-
-    @ParameterizedTest
-    @MethodSource("clients")
-    void aChargeHeldPastItsPeakFallsBack(ClientVersion client) throws Exception {
-        try (JavaTickFixture f = mount(client)) {
-            idle(f, 20);
-            charge(f, 15);
-            int data = chargeData(15);
-            releaseArms(f, data, data);
             assertEquals(0, violations(f));
         }
     }

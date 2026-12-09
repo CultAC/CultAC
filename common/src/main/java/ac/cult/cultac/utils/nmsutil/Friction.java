@@ -64,7 +64,10 @@ public final class Friction {
             List<Vec3> out,
             boolean keepBranches) {
         if (context.getVehicle() instanceof PacketEntityHappyGhast) {
-            if (inWater) {
+            // LivingEntity#travelFlying tests water first; from 26.4 it takes the least drag of the fluids touched.
+            boolean leastDrag =
+                    !player.isBedrockMovement() && context.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4);
+            if (inWater && !(leastDrag && inLava)) {
                 out.add(playerVelocity.scale(0.8F));
                 return;
             }

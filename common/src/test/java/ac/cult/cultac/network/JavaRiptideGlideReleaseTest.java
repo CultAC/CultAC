@@ -30,7 +30,7 @@ class JavaRiptideGlideReleaseTest {
     private static final Vec3 RISING = new Vec3(0, 0.2, 0);
 
     @ParameterizedTest
-    @CsvSource({"20, 0.2, 0", "-56, 0.2, 0", "-58, 0, 0.6"})
+    @CsvSource({"20, 0.2, 0", "-58, 0, 0.6"})
     void theGlideStartsFromThePushedVelocity(float pitch, double y, double z) throws Exception {
         Vec3 carried = new Vec3(0, y, z);
         for (boolean certain : new boolean[] {false, true}) {

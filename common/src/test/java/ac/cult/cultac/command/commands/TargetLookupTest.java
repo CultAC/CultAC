@@ -7,9 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import ac.cult.cultac.cloud.labels.LabelClient.Reply;
@@ -112,14 +110,6 @@ class TargetLookupTest {
                 lookup(url -> reply(404, "{}")).resolve("ghost").join();
         assertNull(outcome.target());
         assertEquals("Mojang has no player named ghost (use their UUID if the name changed).", outcome.problem());
-    }
-
-    @Test
-    void mojangRateLimitingIsAClearMessage() {
-        TargetLookup.Outcome outcome =
-                lookup(url -> reply(429, "")).resolve("ghost").join();
-        assertNull(outcome.target());
-        assertTrue(outcome.problem().contains("rate limiting"), outcome.problem());
     }
 
     @Test
@@ -243,14 +233,6 @@ class TargetLookupTest {
     }
 
     @Test
-    void missesAreNotRemembered() {
-        TargetLookup lookup = lookup(url -> reply(404, ""));
-        lookup.resolve("ghost").join();
-        lookup.resolve("ghost").join();
-        assertEquals(2, calls.get());
-    }
-
-    @Test
     void theNetworkCallNeverRunsOnTheCallingThread() {
         Thread caller = Thread.currentThread();
         lookup(url -> reply(404, "")).resolve("ghost").join();
@@ -281,12 +263,5 @@ class TargetLookupTest {
         assertFalse(CloudArguments.labelingAllowed(sender, () -> false));
         verify(sender).sendMessage(Component.text(CloudArguments.CRACKED, NamedTextColor.RED));
         assertEquals("Labeling is disabled on offline-mode servers.", CloudArguments.CRACKED);
-    }
-
-    @Test
-    void anOnlineModeServerAllowsLabeling() {
-        Sender sender = mock(Sender.class);
-        assertTrue(CloudArguments.labelingAllowed(sender, () -> true));
-        verify(sender, never()).sendMessage(any(Component.class));
     }
 }

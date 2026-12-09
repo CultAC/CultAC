@@ -22,6 +22,7 @@ import ac.cult.cultac.events.packets.RegistryGenerationAlerts;
 import ac.cult.cultac.manager.player.ActionManager;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.CultPacketHandler;
+import ac.cult.cultac.network.CultWrite;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -38,6 +39,7 @@ import ac.cult.cultac.utils.data.SprintingState;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
 import ac.cult.cultac.utils.enums.Pose;
+import ac.cult.cultac.utils.latency.ClientInterpolationOptIn;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
 import org.jetbrains.annotations.Nullable;
@@ -113,6 +115,11 @@ public class PacketPlayerRespawn {
 
         player.packetStateData.showsDeathScreen = packet.showDeathScreen();
         if (!player.isBedrockMovement()) player.openWindow.onLoginSent();
+        final boolean interpolationOffered = ClientInterpolationOptIn.offeredAtLogin(player);
+        player.interpolationOptIn.loginSent(interpolationOffered);
+        if (interpolationOffered) {
+            event.getWritesBeforeSend().add(new CultWrite(player.interpolationOptIn.offer(), true));
+        }
         final boolean newJavaLocalPlayer =
                 !player.isBedrockMovement() && !player.packetStateData.javaLocalPlayerPresent;
         event.getTasksAfterSend().add(() -> {
@@ -187,16 +194,23 @@ public class PacketPlayerRespawn {
             player.checkManager
                     .getListener(BadPacketsU.class)
                     .localPlayerMayBeReplaced(player.lastTransactionSent.get() + 1);
+            // Minecraft#clearClientLevel leaves a reconfigured client without a MultiPlayerGameMode until
+            // ClientPacketListener#handleLogin creates one, so every set_carried_item from here on comes from the new
+            // one. Its echo of the server's set_held_slot can arrive ahead of the answer to the ping after LOGIN.
+            if (newJavaLocalPlayer) player.checkManager.getListener(BadPacketsA.class).resetCarriedIndex();
             player.latencyUtils.addRealTimeTaskNext(() -> {
                 player.compensatedWorld.clearChunks();
                 player.compensatedWorld.initializeClientChunkCache(packet.chunkRadius());
                 player.compensatedWorld.clearPistonLikeState();
                 player.compensatedEntities.clearClientLevel();
+                player.interpolationOptIn.loginHandled(interpolationOffered);
                 // ClientPacketListener#handleLogin's LocalPlayer#resetPos zeroes the new player's velocity.
                 player.compensatedWorld.isRaining = false;
-                player.checkManager.getListener(BadPacketsA.class).resetCarriedIndex();
+                // A LOGIN without a reconfiguration replaces a game mode whose slots can still be on their way.
+                if (!newJavaLocalPlayer) player.checkManager.getListener(BadPacketsA.class).resetCarriedIndex();
                 player.checkManager.getListener(AirLiquidBreak.class).resetPending();
                 player.checkManager.getListener(FastBreak.class).resetDestroyDelay();
+                player.checkManager.getListener(BadPacketsM.class).onLogin();
                 // ClientPacketListener#handleLogin runs MultiPlayerGameMode#setLocalMode on the local player.
                 PacketChangeGameState.applyGameModeAbilities(player, loginMode, newJavaLocalPlayer);
                 // ClientPacketListener#handleLogin gives the local player a new KeyboardInput, even one it keeps.
@@ -219,6 +233,7 @@ public class PacketPlayerRespawn {
                     player.isRiptidePose = false;
                     player.riptideSpinAttackTicks = 0;
                     player.riptideSpinCertain = false;
+                    player.riptideSpinDamage = false;
                     // Its synched data starts at the defaults: DATA_TICKS_FROZEN is 0 until the server sends more.
                     player.powderSnowFrozenTicks = 0;
                     player.packetStateData.packetPlayerOnGround = false;
@@ -230,6 +245,7 @@ public class PacketPlayerRespawn {
         }
         player.serverSentSelfSharedFlags = null;
         player.serverSentSelfLivingFlags = null;
+        player.forwardedShift = false;
         player.compensatedWorld.onClientLogin();
         var dimensionType = dimensionType(player, spawnInfo.dimensionTypeId());
         if (dimensionType != null) {
@@ -295,6 +311,7 @@ public class PacketPlayerRespawn {
         // The server's new player entity starts from default shared and living flags.
         player.serverSentSelfSharedFlags = null;
         player.serverSentSelfLivingFlags = null;
+        player.forwardedShift = false;
 
         // Force the player to accept a teleport before respawning
         // (We won't process movements until they accept a teleport, we won't let movements though either)
@@ -372,6 +389,7 @@ public class PacketPlayerRespawn {
                 }
                 player.riptideSpinAttackTicks = 0;
                 player.riptideSpinCertain = false;
+                player.riptideSpinDamage = false;
             } else {
                 player.isInBed = false;
             }
@@ -496,6 +514,7 @@ public class PacketPlayerRespawn {
         player.checkManager
                 .getListener(BadPacketsU.class)
                 .localPlayerMayBeReplaced(player.lastTransactionSent.get() + 1);
+        player.openWindow.onRespawnSent(player.lastTransactionSent.get() + 1);
         player.latencyUtils.addRealTimeTaskNext(applyRespawnState);
     }
 }

@@ -48,7 +48,7 @@ class BoatBubbleColumnEventTest {
     }
 
     private static JavaTickFixture mount(ClientVersion client) throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V26_3, client);
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, client);
         f.place(SEAT, Vec3.ZERO);
         f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, SEAT, 0, 0, 0);
         f.setPassengers(BOAT, List.of(f.player.entityID));

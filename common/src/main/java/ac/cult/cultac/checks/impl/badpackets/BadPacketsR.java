@@ -36,6 +36,14 @@ public class BadPacketsR extends Check implements CheckListener {
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        positions = 0;
+        clock = 0;
+        lastTransTime = 0;
+        positionTickKnown = false;
+    }
+
     // isTransaction: the legacy container-ack packet does not exist on 26.2
     @CultPacketHandler
     public void onPong(final PacketReceiveEvent<ServerboundPong> event, CultPlayer player, ServerboundPong packet) {

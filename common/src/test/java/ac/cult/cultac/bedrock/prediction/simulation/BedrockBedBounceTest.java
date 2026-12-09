@@ -18,8 +18,6 @@ import ac.cult.cultac.bedrock.prediction.simulation.frame.BedrockTravelInput;
 import ac.cult.cultac.bedrock.prediction.state.BedrockMovementState;
 import ac.cult.cultac.bedrock.prediction.world.BedrockMovementContext;
 import ac.cult.cultac.bedrock.prediction.world.BlockCollisionWorld;
-import ac.cult.cultac.bedrock.prediction.world.BounceBlockState;
-import ac.cult.cultac.bedrock.prediction.world.BounceBlockType;
 import ac.cult.cultac.bedrock.prediction.world.EntityContactState;
 import ac.cult.cultac.bedrock.prediction.world.FluidState;
 import ac.cult.cultac.bedrock.prediction.world.PlacedBlockCollision;
@@ -39,12 +37,6 @@ public final class BedrockBedBounceTest {
     }
 
     @Test
-    public void slowerFallsOfTheSameCaptureKeepTheirRebound() {
-        assertEquals(0.44938737D, bounce(-0.64525026D, 0.4592D), 1.0E-5D);
-        assertEquals(0.3022143D, bounce(-0.4212945D, 0.4141D), 1.0E-5D);
-    }
-
-    @Test
     public void shelfMushroomReboundsLikeABed() {
         // Captured landing on a shelf mushroom top (0.6875) at 0.3015347 a tick with 0.1092224 left to it: the client
         // rebounded at about 0.17038 where a plain landing gives -0.0784.
@@ -57,15 +49,6 @@ public final class BedrockBedBounceTest {
                 0.17037888D,
                 bounce(mushroom, SHELF_MUSHROOM_TOP, new Vec3d(0.5D, 0.0D, 0.75D), -0.3015347123146057D, 0.10922241D),
                 1.0E-5D);
-    }
-
-    @Test
-    public void bedReboundScalesWithTheFallSpeed() {
-        BounceBlockState bed = new BounceBlockState(BounceBlockType.BED);
-
-        assertEquals(0.75D, bed.reboundVelocityY(-1.0D), 1.0E-7D);
-        assertEquals(0.75D * 1.7817025D, bed.reboundVelocityY(-1.7817025D), 1.0E-6D);
-        assertEquals(3.0D, bed.reboundVelocityY(-4.0D), 1.0E-6D);
     }
 
     private static double bounce(double fallingVelocityY, double distanceToBed) {

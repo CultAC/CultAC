@@ -3,9 +3,13 @@ package ac.cult.cultac.protocol.netty;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.CultNetworkManager;
+import ac.cult.cultac.network.ForwardHold;
 import ac.cult.cultac.network.PacketDispatcher;
+import ac.cult.cultac.network.UpstreamInspection;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.DroppedPacketException;
+import ac.cult.cultac.protocol.MalformedPacketException;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -13,6 +17,8 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundCustomPayload;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
+import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.anticheat.LogThrottle;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
@@ -74,6 +80,49 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
     }
 
     @Override
+    public void handlerRemoved(ChannelHandlerContext ctx) {
+        ForwardHold hold = connection.forwardHold();
+        if (!hold.keepsAny()) return;
+        if (!ctx.channel().isActive()) {
+            hold.discard();
+            return;
+        }
+        ModelRead read = new ModelRead();
+        read.ctx = ctx;
+        try {
+            connection.runInModel(() -> hold.forwardAll(read));
+        } catch (Throwable failure) {
+            CultNetworkManager.reportFailure("held packet release", failure);
+            try {
+                hold.forwardAll(read);
+            } catch (Throwable again) {
+                CultNetworkManager.reportFailure("held packet release", again);
+            } finally {
+                hold.discard();
+            }
+        }
+    }
+
+    /** Passes a frame cultac writes as the client's on to the server, behind every packet still held. */
+    public void forwardInjected(ChannelHandlerContext ctx, ByteBuf frame) {
+        if (connection.owner().inEventLoop()) forwardUnprocessed(ctx, frame);
+        else ctx.fireChannelRead(frame);
+    }
+
+    /** Passes a frame cultac could not process on to the server, behind every packet still held. */
+    private void forwardUnprocessed(ChannelHandlerContext ctx, ByteBuf frame) {
+        ForwardHold hold = connection.forwardHold();
+        if (!hold.holds()) {
+            ctx.fireChannelRead(frame);
+            return;
+        }
+        ModelRead read = new ModelRead();
+        read.ctx = ctx;
+        hold.add(frame, null, null);
+        hold.drain(read);
+    }
+
+    @Override
     public void channelRead(ChannelHandlerContext ctx, Object message) {
         // An empty frame is a packet a handler ahead of cultac cancelled (PacketEvents leaves one); vanilla skips it.
         if (!(message instanceof ByteBuf frame) || !frame.isReadable()) {
@@ -88,8 +137,15 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             }
         } catch (Throwable failure) {
             CultNetworkManager.reportFailure("inbound packet owner", failure);
-            ctx.fireChannelRead(frame);
+            forwardUnprocessed(ctx, frame);
             return;
+        }
+        if (connection.phase(PacketDirection.SERVERBOUND) == ConnectionPhase.HANDSHAKE) {
+            try {
+                frame = UpstreamInspection.handshake(connection, frame);
+            } catch (Throwable failure) {
+                CultNetworkManager.reportFailure("handshake inspection mark", failure);
+            }
         }
         ModelRead read = idleRead;
         if (read == null) read = new ModelRead();
@@ -101,7 +157,7 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             connection.runInModel(read);
         } catch (Throwable failure) {
             CultNetworkManager.reportFailure("inbound model context", failure);
-            if (!read.consumed) ctx.fireChannelRead(frame);
+            if (!read.consumed) forwardUnprocessed(ctx, frame);
             return;
         }
         read.ctx = null;
@@ -110,10 +166,12 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
     }
 
     /** The model-context work of one {@link #channelRead}, held by at most one read at a time. */
-    private final class ModelRead implements Runnable {
+    private final class ModelRead implements Runnable, ForwardHold.Sink {
         ChannelHandlerContext ctx;
         ByteBuf frame;
         boolean consumed;
+        // Set by process when it reads a routed packet.
+        PacketType<?> readType;
         // Set by process when it returns true.
         ByteBuf forwardFrame;
         PacketType<?> forwardType;
@@ -122,13 +180,40 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
         @Override
         public void run() {
             consumed = true;
-            if (!process(frame, this)) return;
+            readType = null;
+            boolean forwards = process(frame, this);
+            ForwardHold hold = connection.forwardHold();
+            boolean tickInput = hold.takeTickInputMark();
+            if (!forwards) {
+                hold.notForwarded();
+                // A use whose rejected tick end no check judged does not reach the server
+                if (endsHold(readType)) hold.settle(readType != ServerboundPackets.CLIENT_TICK_END);
+                if (releasesTickInput(readType)) hold.releaseTickInput(this);
+                hold.drain(this);
+                return;
+            }
             ByteBuf output = forwardFrame;
             PacketType<?> type = forwardType;
             Object packet = forwardPacket;
             forwardFrame = null;
             forwardType = null;
             forwardPacket = null;
+            if (tickInput) {
+                hold.keepTickInput(output, type, packet);
+                return;
+            }
+            if (releasesTickInput(readType)) hold.releaseTickInput(this);
+            if (!hold.holds()) {
+                send(output, type, packet);
+                return;
+            }
+            hold.add(output, type, packet);
+            if (endsHold(readType)) hold.settle(true);
+            hold.drain(this);
+        }
+
+        @Override
+        public void send(ByteBuf output, PacketType<?> type, Object packet) {
             // beginLogin can install its codec and resume LocalChannel reads before
             // the handshake listener returns. Its next frame already belongs to LOGIN.
             boolean handshake = type == ServerboundPackets.INTENTION;
@@ -137,6 +222,16 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             if (reconfiguration && !connection.handoffAtReconfiguration()) {
                 output.release();
                 return;
+            }
+            if (type == ServerboundPackets.FINISH_CONFIGURATION) {
+                // The server this configuration phase belongs to reads the mark before it enters play.
+                ByteBuf mark = null;
+                try {
+                    mark = UpstreamInspection.configurationMark(connection, ctx.alloc());
+                } catch (Throwable failure) {
+                    CultNetworkManager.reportFailure("configuration inspection mark", failure);
+                }
+                if (mark != null) ctx.fireChannelRead(mark);
             }
             ctx.fireChannelRead(output);
             if (!handshake && type != null) forwarded(type, packet);
@@ -148,6 +243,25 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             forwardPacket = packet;
             return true;
         }
+    }
+
+    /** No packet stays held past the client tick it was sent in, or across a phase change. */
+    private boolean endsHold(PacketType<?> type) {
+        return type == ServerboundPackets.CLIENT_TICK_END
+                || type == ServerboundPackets.CONFIGURATION_ACKNOWLEDGED
+                || connection.phase(PacketDirection.SERVERBOUND) != ConnectionPhase.PLAY;
+    }
+
+    /**
+     * LocalPlayer sends the tick's movement, or else Minecraft#tick its tick end, right after the tick's input.
+     * Observe-only forwards in the client's order, so an input kept before it started goes ahead of the next packet.
+     */
+    private boolean releasesTickInput(PacketType<?> type) {
+        var observed = connection.player();
+        return endsHold(type)
+                || type == ServerboundPackets.MOVE_PLAYER
+                || type == ServerboundPackets.MOVE_VEHICLE
+                || observed != null && observed.isObserveOnly();
     }
 
     /** Consumes the input on every path; false means it was cancelled or discarded, else {@code output} holds it. */
@@ -166,7 +280,9 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             connection.observePacket(PacketDirection.SERVERBOUND, phase, frame);
             PacketType<?> forwardedType = null;
             ServerboundPacket forwardedPacket = null;
-            var value = connection.packets().readOne(phase, PacketDirection.SERVERBOUND, frame, connection, routed);
+            var value = unknownPacket(phase, frame)
+                    ? null
+                    : connection.packets().readOne(phase, PacketDirection.SERVERBOUND, frame, connection, routed);
             if (value != null) {
                 var route = probed;
                 var valueType = probedType;
@@ -174,6 +290,7 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                 var original = (ServerboundPacket) value;
                 originalType = type;
                 originalPacket = original;
+                output.readType = valueType;
                 var pausing = connection.player();
                 // A debug interaction pause discards before Cult or the server sees the packet.
                 if (pausing != null && pausing.discardsPausedInteraction(original)) return false;
@@ -269,6 +386,31 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             if (frame != null && frame != originalFrame) frame.release();
             if (releaseOriginal) originalFrame.release();
         }
+    }
+
+    /**
+     * Whether {@code frame} starts with none of the IDs the host's protocol gives serverbound packets in {@code phase}.
+     * The host disconnects a client that sends one, so the frame is the client's fault and is forwarded unread. Anyone
+     * can send one before a login completes, so only a later one is reported.
+     */
+    private boolean unknownPacket(ConnectionPhase phase, ByteBuf frame) {
+        String id;
+        try {
+            int read = Wire.peekVarInt(frame);
+            var packets = connection.packets().observed().data().packets(phase, PacketDirection.SERVERBOUND);
+            if (read >= 0 && read < packets.size()) return false;
+            id = "unknown ID " + read;
+        } catch (MalformedPacketException unreadable) {
+            id = "unreadable ID";
+        }
+        if (phase == ConnectionPhase.CONFIGURATION || phase == ConnectionPhase.PLAY) {
+            var user = connection.user();
+            String sender = user == null
+                    ? String.valueOf(connection.channel().remoteAddress())
+                    : LogThrottle.clip(user.getName());
+            CultNetworkManager.reportUnknownPacket("Not reading a " + phase + " packet from " + sender + ": " + id);
+        }
+        return true;
     }
 
     /** CultAC's own listeners hold no receive event past its dispatch. */

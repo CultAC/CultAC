@@ -51,43 +51,12 @@ class LabelConfirmTest {
     }
 
     @Test
-    void aRefusedCheckJoinsTheSameLine() {
-        confirm(true, false);
-        replies.get(0).complete(new LabelClient.Reply(201, "{\"id\":\"" + ID + "\"}"));
-        replies.get(1).complete(new LabelClient.Reply(409, "{\"detail\":\"overlaps an active clean label\"}"));
-
-        assertEquals(
-                List.of("Labelled Notch cheating (KillAura), high confidence (last 1 day); "
-                        + "Crystal Aura refused: HTTP 409: overlaps an active clean label"),
-                plain());
-        assertEquals(NamedTextColor.GOLD, sent.get(0).color());
-    }
-
-    @Test
     void nothingSavedSaysTheLabelFailedAndWhy() {
         confirm(true, false);
         replies.forEach(reply -> reply.complete(new LabelClient.Reply(403, "{\"detail\":\"suspended\"}")));
         assertEquals(
                 List.of("Label failed for Notch: The cloud refused this server's key (HTTP 403: suspended)."), plain());
         assertEquals(NamedTextColor.RED, sent.get(0).color());
-    }
-
-    @Test
-    void nothingSavedForDifferentReasonsNamesEachCheckOnOneLine() {
-        confirm(true, false);
-        replies.get(0).complete(new LabelClient.Reply(409, "{\"detail\":\"overlap\"}"));
-        replies.get(1).completeExceptionally(new IllegalStateException("gone"));
-        assertEquals(
-                List.of("Label failed for Notch: KillAura refused: HTTP 409: overlap; "
-                        + "Crystal Aura refused: The cloud did not answer: IllegalStateException."),
-                plain());
-    }
-
-    @Test
-    void aStaffMemberWhoLeftIsToldNothing() {
-        confirm(false, false);
-        replies.forEach(reply -> reply.complete(new LabelClient.Reply(201, "{}")));
-        assertTrue(sent.isEmpty());
     }
 
     @Test

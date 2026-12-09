@@ -13,7 +13,7 @@ public final class StairBehavior extends BlockBehavior {
         SimLevel level = context.level(); BlockPos pos = context.clickedPos(); Direction face = context.clickedFace();
         int state = level.registry().with(block.defaultState(), "facing", context.horizontalDirection().name().toLowerCase(Locale.ROOT));
         state = level.registry().with(state, "half", face != Direction.DOWN && (face == Direction.UP || !(context.clickLocation().y() - pos.y() > 0.5)) ? "bottom" : "top");
-        state = level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(pos).is("minecraft:water")));
+        state = level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(pos).isSourceOfType("minecraft:water")));
         return level.registry().with(state, "shape", stairsShape(level, state, pos));
     }
 

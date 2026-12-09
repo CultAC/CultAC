@@ -42,6 +42,11 @@ public class OffsetHandler extends Check implements PostPredictionListener {
     }
 
     @Override
+    protected void onResume() {
+        advantageGained = 0;
+    }
+
+    @Override
     public void onPredictionComplete(final PredictionComplete predictionComplete) {
         PredictionResult predictionResult = predictionComplete.getPredictionResult();
         if (!MovementProfiles.forPlayer(player).usesSharedOffsetSetbacks(player)) return;
@@ -65,7 +70,7 @@ public class OffsetHandler extends Check implements PostPredictionListener {
         if ((offset >= threshold || offset >= immediateSetbackThreshold)
                 && flag(
                         V.write(verbose()).f64(offset),
-                        () -> formatOffset(offset) + " " + "\u00a78" + predictionResult.shownIdentifier())) {
+                        () -> formatOffset(offset) + " " + predictionResult.shownIdentifier())) {
             advantageGained += offset;
 
             boolean isSetback = advantageGained >= maxAdvantage

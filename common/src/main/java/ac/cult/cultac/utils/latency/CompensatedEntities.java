@@ -403,6 +403,11 @@ public class CompensatedEntities {
         if (serverRoot != null && serverRoot != selfRoot) positionTree(serverRoot, keptSeats);
     }
 
+    /** Updates the riders below {@code vehicle} only; {@code vehicle} and every rider outside it keep their seats. */
+    public void updatePassengerPositionsBelow(PacketEntity vehicle, List<PacketEntity> keptSeats) {
+        positionTree(vehicle, keptSeats);
+    }
+
     private void positionTree(PacketEntity root, List<PacketEntity> keptSeats) {
         for (PacketEntity passenger : root.passengers) {
             tickPassenger(root, passenger, keptSeats);
@@ -483,6 +488,15 @@ public class CompensatedEntities {
         }
         if (seat != null) rider.settleAtSeat(player, seat);
         else rider.markPositionInexact();
+    }
+
+    /**
+     * Before a rider leaves its vehicle by a passenger list that omits it: anchors it where Entity#stopRiding leaves it
+     * on the client, the seat it holds now. Call it before any rider of the same change leaves.
+     */
+    public void settleDroppedRider(PacketEntity rider) {
+        if (isUntrackedRider(rider)) settleIfUntrackedRider(rider);
+        else if (!player.isBedrockMovement() && rider != playerEntity) rider.settleAtCommittedSeat(player);
     }
 
     /**
@@ -1312,6 +1326,15 @@ public class CompensatedEntities {
         return rideTickSeat != null ? rideTickSeat : new Vec3(player.x, player.y, player.z);
     }
 
+    /**
+     * Where Minecraft#pick sees the local player at the start of a client tick, before ClientLevel#tickEntities: on
+     * the seats the last Entity#rideTick ended on, or, when the last client tick ended off a vehicle, at its position.
+     */
+    public List<Vec3> pickPositions() {
+        if (rideTickSeat == null) return List.of(new Vec3(player.x, player.y, player.z));
+        return player.isBedrockMovement() ? List.of(rideTickSeat) : rideTickSeats;
+    }
+
     /** Whether the local player was a passenger at the end of the last client tick. */
     public boolean rodeLastClientTick() {
         return rideTickSeat != null;
@@ -1461,6 +1484,7 @@ public class CompensatedEntities {
         if (PacketEntityHurtingProjectile.isHurtingProjectile(entityType)) {
             return new PacketEntityHurtingProjectile(player, entityID, entityType, position, data);
         }
+        if (entityType == EntityTypeIds.SHULKER_BULLET) return new PacketEntityShulkerBullet(player, entityID, position);
         if (entityType == EntityTypeIds.RAVAGER) return new PacketEntityRavager(player, entityID, entityType, position);
         if (entityType == EntityTypeIds.FALLING_BLOCK) {
             return new PacketEntityFallingBlock(player, entityID, position);
@@ -1542,6 +1566,8 @@ public class CompensatedEntities {
                 ClientSaddle.update(player, entity);
             } else if (slot == EquipmentSlot.BODY && entity instanceof PacketEntityHappyGhast happyGhast) {
                 happyGhast.bodyItem = slots.get(index).item();
+            } else if (slot == EquipmentSlot.FEET && entity.isLivingEntity()) {
+                entity.feetItem = slots.get(index).item();
             }
         }
         vehicles.markSaddleControlSwitch(entity, controlled);
@@ -1773,16 +1799,19 @@ public class CompensatedEntities {
         if (saddleData != null) {
             ((PacketEntityRideable) entity).hasSaddle = (boolean) saddleData.value();
         }
+        // From 26.4 ItemBasedSteering#onSynced stops the boost on a synced zero.
+        boolean zeroStops =
+                !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4);
         if (entity.type == EntityTypeIds.PIG) {
             if (WatchableIndexUtil.value(watchableObjects, layout.pigBoostTime()) instanceof Integer boost) {
-                ((PacketEntityRideable) entity).boost.onSynced(boost);
+                ((PacketEntityRideable) entity).boost.onSynced(boost, zeroStops);
             }
             return;
         }
 
         if (entity instanceof PacketEntityStrider strider) {
             if (WatchableIndexUtil.value(watchableObjects, layout.striderBoostTime()) instanceof Integer boost) {
-                ((PacketEntityRideable) entity).boost.onSynced(boost);
+                ((PacketEntityRideable) entity).boost.onSynced(boost, zeroStops);
             }
             // Strider defines DATA_SUFFOCATING immediately after DATA_BOOST_TIME in every supported layout.
             EntityMetadata.Entry coldData =
@@ -2073,6 +2102,14 @@ public class CompensatedEntities {
         if (moves == null) return List.of();
         moves.sort(Comparator.comparingLong(ClientBlockEntityPass.ShulkerPeek::tickOrder));
         return moves;
+    }
+
+    /** Gives every tracked living entity LinearInterpolationHandler. */
+    public void useLinearInterpolationHandlers() {
+        PacketEntity self = getSelf();
+        for (PacketEntity entity : entityMap.values()) {
+            if (entity != self) entity.useLinearInterpolationHandler(player);
+        }
     }
 
     /** Runs legacy client entity state ticks in entity-map order; Java remote riders retain lazy position storage. */

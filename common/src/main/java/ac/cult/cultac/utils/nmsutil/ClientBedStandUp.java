@@ -39,7 +39,8 @@ final class ClientBedStandUp {
         Direction side = isFacingAngle(player, right, yaw) ? right.getOpposite() : right;
         int[][] surround = surroundOffsets(forward, side);
         int[][] above = {{0, 0}, {-forward.getStepX(), -forward.getStepZ()}};
-        if (!BlockFamilies.BED.test(player.compensatedWorld.getBlockStateIdAt(bed.relative(Direction.DOWN)))) {
+        if (!ClientSleepingPosition.bedFamily(player)
+                .test(player.compensatedWorld.getBlockStateIdAt(bed.relative(Direction.DOWN)))) {
             int[][] offsets = new int[surround.length + above.length][];
             System.arraycopy(surround, 0, offsets, 0, surround.length);
             System.arraycopy(above, 0, offsets, surround.length, above.length);

@@ -21,6 +21,11 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        swing = false;
+    }
+
     private boolean flagAction() {
         return InventoryActions.reportedTogether(this)
                 ? flag(InventoryActions.V.write(verbose(), InventoryActions.ACTION_SWING))

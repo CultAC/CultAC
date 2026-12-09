@@ -21,6 +21,11 @@ public class BadPacketsZ extends Check implements CheckListener {
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        sent = false;
+    }
+
     @CultPacketHandler("serverbound.client_tick_end")
     public void onClientTickEnd(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {
         sent = false;

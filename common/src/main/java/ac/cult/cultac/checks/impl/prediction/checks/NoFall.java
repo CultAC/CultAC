@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 
 import ac.cult.cultac.bedrock.prediction.BedrockPredictionResult;
 import ac.cult.cultac.bedrock.prediction.BedrockVerticalCollisionVerdict;
+import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
@@ -95,13 +96,17 @@ public class NoFall implements EngineCheck {
         double validY = result.getAcceptedClosestToTarget().y;
         double targetY = result.getTarget().y;
         // > 0 resets fall damage, we must protect against this
-        if (validY <= 0 && targetY > 0 && !result.getSimulationContext().isOnGround()) {
+        boolean sent = player.checkManager.getSimulationProcessor().isPredictingReportedMove();
+        if (validY <= 0
+                && targetY > 0
+                && (sent || !result.getSimulationContext().isOnGround())) {
             result.addFlag(
                     noFallPseudo,
                     () -> NumFormatter.formatNumberStandard(targetY) + " > "
                             + NumFormatter.formatNumberStandard(validY),
                     0.1);
             flaggedNoFall = true;
+            result.setUnmovedRise(sent);
         }
 
         if (flaggedNoFall) {
@@ -118,7 +123,7 @@ public class NoFall implements EngineCheck {
         Boolean moved = JavaRootGround.after(player, result);
         if (moved == null) return;
         boolean reported = player.packetStateData.vehicleMovementReportedOnGround;
-        if (reported == moved) return;
+        if (reported == moved || VehiclePredictionRunner.groundFollowsClockLerpedBorder(player, result)) return;
         result.addFlag(player.checkManager.getListener(NoFallPseudo.class), () -> String.valueOf(reported), 0.1);
         result.setDesiredOnGround(moved);
     }

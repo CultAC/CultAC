@@ -91,12 +91,14 @@ public final class JavaLivingMoveFluids {
 
     /**
      * Whether the callback refreshes the fluid interaction for {@code actor}, which the cached isInWater and isInLava
-     * describe. Through 1.21.11 it refreshes water only; from 26.1 every fluid.
+     * describe. Through 1.21.11 it refreshes water only; from 26.1 every fluid. From 26.4 it refreshes nothing:
+     * Entity#baseTick's update stands until the next tick.
      */
     static boolean refreshes(ClientVersion version, PacketEntity actor, boolean inWater, boolean inLava) {
         // HappyGhast's override is empty; Strider in lava resets without calling LivingEntity.
         // The 1.21.4 local/player-controlled Entity#move never reaches the virtual callback.
         return version != ClientVersion.V_1_21_4
+                && version.isOlderThan(ClientVersion.V_26_4)
                 && actor.isLivingEntity()
                 && !(actor instanceof PacketEntityHappyGhast)
                 && !(actor.isStrider() && inLava)

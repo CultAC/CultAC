@@ -6,12 +6,14 @@ import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import io.netty.buffer.Unpooled;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
+import org.jetbrains.annotations.Nullable;
 
 /** Received PlayerInfo identities and immutable modes, including references cached by remote players. */
 public final class ClientPlayerModes {
@@ -21,6 +23,15 @@ public final class ClientPlayerModes {
 
     public Entry get(UUID id) {
         return profiles.get(id);
+    }
+
+    /** The profiles listed under {@code name}, ignoring case. */
+    public List<UUID> named(String name) {
+        List<UUID> named = new ArrayList<>(1);
+        for (Map.Entry<UUID, Entry> profile : profiles.entrySet()) {
+            if (name.equalsIgnoreCase(profile.getValue().name())) named.add(profile.getKey());
+        }
+        return named;
     }
 
     public void remove(List<UUID> ids) {
@@ -57,7 +68,8 @@ public final class ClientPlayerModes {
         }
     }
 
-    private static String name(ClientboundPlayerInfoUpdate.Entry entry) {
+    /** The profile name an {@code ADD_PLAYER} entry lists; null for an entry without that action. */
+    public static @Nullable String name(ClientboundPlayerInfoUpdate.Entry entry) {
         var encoded = entry.encodedActions().get(ClientboundPlayerInfoUpdate.Action.ADD_PLAYER);
         if (encoded == null) return null;
         var buffer = Unpooled.wrappedBuffer(encoded.bytes());

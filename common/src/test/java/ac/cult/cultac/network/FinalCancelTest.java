@@ -27,7 +27,7 @@ class FinalCancelTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void failingLaterHandlersCannotForwardAFinallyCancelledFrame(boolean withPlayer) {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3, withPlayer)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL, withPlayer)) {
             fixture.registrar.register(routes -> {
                 routes.earlyReceive(
                         ServerboundPackets.CUSTOM_PAYLOAD, PacketListenerPriority.LOWEST, (event, player, packet) -> {
@@ -60,7 +60,7 @@ class FinalCancelTest {
     @ValueSource(booleans = {false, true})
     void undecodableFramesOnADroppedChannelAreNotForwarded(boolean dropped) {
         String channel = dropped ? ClientboundPackets.BRIDGE_CHANNEL : "cultac:forwarded-test";
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3, false)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL, false)) {
             fixture.registrar.register(routes -> routes.receiveConnection(
                     ServerboundPackets.CUSTOM_PAYLOAD, PacketListenerPriority.LOWEST, (event, packet) -> {}));
 
@@ -78,7 +78,7 @@ class FinalCancelTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void observeOnlyForwardsWhatTheClientSent(boolean observeOnly) throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL);
                 var ignored = RecordReceiveFixture.observeOnly(observeOnly)) {
             fixture.registrar.register(routes -> {
                 routes.receive(
@@ -110,7 +110,7 @@ class FinalCancelTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void observeOnlyWithholdsAClientPayloadOnTheBridgeChannel(boolean observeOnly) throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL);
                 var ignored = RecordReceiveFixture.observeOnly(observeOnly)) {
             fixture.registrar.register(routes -> routes.receiveConnection(
                     ServerboundPackets.CUSTOM_PAYLOAD, PacketListenerPriority.LOWEST, (event, packet) -> {
@@ -130,7 +130,7 @@ class FinalCancelTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void observeOnlyWithholdsOnlyThePongThatAnswersCultsPing(boolean observeOnly) throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL);
                 var ignored = RecordReceiveFixture.observeOnly(observeOnly)) {
             fixture.registrar.register(
                     routes -> routes.registerReceiveListener(PacketListenerPriority.LOWEST, new PacketPingListener()));

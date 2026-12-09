@@ -82,7 +82,7 @@ public final class CompensatedVehicleState implements Debuggable {
     /** Counts the sent mounts and dismounts of the local player; see {@link #serverVehicleSends()}. */
     private int serverVehicleSends;
 
-    private final SentRidingGraph sentRiding = new SentRidingGraph();
+    private final SentRidingGraph sentRiding = new SentRidingGraph(true);
     /**
      * The proof of the mount a pending server dismount ends, or null. Until the client answers it,
      * ClientPacketListener#handleSetEntityPassengersPacket has not mounted it, so the dismount is not yet its state.
@@ -257,6 +257,18 @@ public final class CompensatedVehicleState implements Debuggable {
             player.checkManager.getSimulationProcessor().seedStartingVelocities(startingVelocities);
         }
         return true;
+    }
+
+    /**
+     * ClientPacketListener#handleAddEntityMotion on the vehicle the player moves: each delta movement it can hold gains
+     * the impulse.
+     */
+    public boolean addClientboundVehicleVelocity(@Nullable PacketEntity vehicle, Vec3 impulse) {
+        if (vehicle == null || vehicle != getVelocityMovementVehicle()) return false;
+        var startingVelocities = player.checkManager.getSimulationProcessor().getValidPlayerStartingVels().stream()
+                .map(candidate -> candidate.add(impulse))
+                .toList();
+        return applyClientboundVehicleVelocity(vehicle, vehicle.deltaMovement.add(impulse), startingVelocities);
     }
 
     /** Apply at the acknowledged event boundary, after earlier passenger updates. */
@@ -566,7 +578,12 @@ public final class CompensatedVehicleState implements Debuggable {
 
     public float controlledTravelPitch(@Nullable PacketEntity vehicle, float reportedPitch) {
         if (!reportsInterpolationRotation(vehicle)) return reportedPitch;
-        return vehicle.isBoat() || refusesRiddenRotation(vehicle) ? vehicle.clientPhysicalPitch : player.yRot * 0.5F;
+        return vehicle.isBoat() ? vehicle.clientPhysicalPitch : riddenPitch(vehicle);
+    }
+
+    /** The pitch a living root's tickRidden turns it to before travel: getRiddenRotation's half of the rider's. */
+    public float riddenPitch(PacketEntity vehicle) {
+        return refusesRiddenRotation(vehicle) ? vehicle.clientPhysicalPitch : player.yRot * 0.5F;
     }
 
     private boolean refusesRiddenRotation(PacketEntity vehicle) {
@@ -896,6 +913,27 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     /**
+     * The passengers {@code vehicleId} carries, in seat order, once the client has handled every packet sent so far;
+     * null while it carries none.
+     */
+    public int[] passengersAsSent(int vehicleId) {
+        return sentRiding.passengersOf(vehicleId);
+    }
+
+    /**
+     * The vehicle {@code entityId} rides once the client has handled every packet sent so far; only meaningful while
+     * {@link #ridesAnotherEntityAsSent} holds.
+     */
+    public int vehicleAsSent(int entityId) {
+        return sentRiding.vehicleOf(entityId);
+    }
+
+    /** Entity#getRootVehicle of {@code entityId} once the client has handled every packet sent so far. */
+    public int rootAsSent(int entityId) {
+        return sentRiding.rootOf(entityId);
+    }
+
+    /**
      * Whether the local player is a passenger of {@code vehicleId} itself once the client has handled every packet
      * sent so far, which is when it handles the next one.
      */
@@ -975,6 +1013,11 @@ public final class CompensatedVehicleState implements Debuggable {
                 && serverPlayerVehiclePassengers != null
                 && serverPlayerVehiclePassengers.length > 0
                 && serverPlayerVehiclePassengers[0] == player.entityID;
+    }
+
+    /** Whether {@code passengers} is the list the server last seated the player in on {@code vehicleId}. */
+    public boolean isServerPassengerListOf(int vehicleId, int[] passengers) {
+        return isServerPlayerPassengerOf(vehicleId) && Arrays.equals(serverPlayerVehiclePassengers, passengers);
     }
 
     public boolean isServerPlayerPassengerOf(int vehicleId) {
@@ -1070,9 +1113,15 @@ public final class CompensatedVehicleState implements Debuggable {
         PacketEntity previousRoot = entities.playerEntity.getRiding();
         PacketEntity vehicle = entities.getEntity(vehicleId);
         if (vehicle == null) return false;
+        // ClientPacketListener#handleSetEntityPassengersPacket moves no entity: a vehicle seated in a committed riding
+        // tree keeps its seat, and so does every rider outside it, until their next Entity#rideTick.
+        boolean vehicleSeated = !player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && vehicle.getRiding() != null
+                && !entities.isUntrackedRider(vehicle);
         List<PacketEntity> keptSeats = new ArrayList<>(0);
         for (PacketEntity passenger : vehicle.passengers) {
-            if (!containsId(passengerIds, passenger.getEntityId())) entities.settleIfUntrackedRider(passenger);
+            if (!containsId(passengerIds, passenger.getEntityId())) entities.settleDroppedRider(passenger);
             else if (!player.isBedrockMovement() && passenger != entities.playerEntity) {
                 // A lazy rider can become part of the local tree in this update. Its ordinary position readers
                 // must then inherit the committed seat, rather than the spawn position its storage still holds.
@@ -1110,7 +1159,11 @@ public final class CompensatedVehicleState implements Debuggable {
                 return Integer.MAX_VALUE;
             }));
         }
-        entities.updatePassengerPositions(keptSeats);
+        if (vehicleSeated) {
+            entities.updatePassengerPositionsBelow(vehicle, keptSeats);
+        } else {
+            entities.updatePassengerPositions(keptSeats);
+        }
         seedStartingVelocityIfRootChanged(previousRoot);
         if (player.isBedrockMovement() && previousRoot == null && !containsLocalPlayer(passengerIds)) {
             player.getSetbackTeleportUtil().vehicleTeleports().transferBedrockVehicleSetback(vehicleId);

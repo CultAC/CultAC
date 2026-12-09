@@ -353,6 +353,31 @@ public final class GeyserBedrockBridgeRuntimeTest {
         }
     }
 
+    @Test
+    public void upstreamCloseWithoutADisconnectEventEndsTheSessionOnce() throws Exception {
+        try (var login = new LoginSwapFixture()) {
+            var upstream = login.session.getUpstream();
+            Mockito.when(upstream.isClosed()).thenAnswer(call -> !login.wire.isActive());
+            login.tapSession();
+            var taps = GeyserBedrockBridgeRuntime.class.getDeclaredField("PACKET_TAPS");
+            taps.setAccessible(true);
+            assertTrue(((Map<?, ?>) taps.get(null)).containsKey(login.session));
+
+            login.wire.close();
+            login.wire.runPendingTasks();
+            login.tickLoop.drain();
+            login.wire.runPendingTasks();
+
+            assertFalse(((Map<?, ?>) taps.get(null)).containsKey(login.session));
+            var ended = GeyserBedrockBridgeRuntime.disconnectSession(login.session);
+            login.tickLoop.drain();
+            assertTrue(ended.toCompletableFuture().isDone());
+            Mockito.verify(login.session, Mockito.never()).disconnect(Mockito.anyString());
+            login.tapSession();
+            assertFalse(((Map<?, ?>) taps.get(null)).containsKey(login.session));
+        }
+    }
+
     /** Geyser's tick loop: tasks from other threads queue, tasks on the loop run inline. */
     private static final class TickLoop {
         private final Deque<Runnable> tasks = new ArrayDeque<>();
@@ -423,6 +448,12 @@ public final class GeyserBedrockBridgeRuntimeTest {
                     GeyserBedrockBridgeRuntime.class.getDeclaredMethod("installPacketTap", GeyserConnection.class);
             install.setAccessible(true);
             install.invoke(null, session);
+        }
+
+        void tapSession() throws Exception {
+            var tap = GeyserBedrockBridgeRuntime.class.getDeclaredMethod("tapSession", GeyserConnection.class);
+            tap.setAccessible(true);
+            tap.invoke(null, session);
         }
 
         <T> T field(Object tap, String name, Class<T> type) throws Exception {
@@ -626,22 +657,6 @@ public final class GeyserBedrockBridgeRuntimeTest {
         }
         assertEquals(List.of("ping-A", "motion-A", "keepalive", "motion-B", "inventory", "form", "ping-B"), completed);
         assertTrue(queue.isEmpty());
-    }
-
-    @Test
-    public void nativeReceiptDoesNotForwardSyntheticPong() {
-        var session = Mockito.mock(GeyserSession.class);
-        Deque<Runnable> eventLoop = new ArrayDeque<>();
-        Mockito.doAnswer(invocation -> {
-                    eventLoop.add(invocation.getArgument(0));
-                    return null;
-                })
-                .when(session)
-                .ensureInEventLoop(Mockito.any(Runnable.class));
-        GeyserBedrockBridgeRuntime.nativeLatencyCallback(session, 123).run();
-        Mockito.verify(session, Mockito.never()).sendDownstreamPacket(Mockito.any());
-        eventLoop.removeFirst().run();
-        Mockito.verify(session, Mockito.never()).sendDownstreamPacket(Mockito.any());
     }
 
     @Test

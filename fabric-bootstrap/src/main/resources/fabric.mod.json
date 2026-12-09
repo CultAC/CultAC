@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "cultac",
+  "version": "${version}",
+  "name": "CultAC",
+  "description": "Libre simulation anticheat",
+  "authors": ["GrimCult"],
+  "contact": {"sources": "https://github.com/CultAC/CultAC"},
+  "license": "GPL-3.0-only",
+  "environment": "server",
+  "entrypoints": {
+    "server": ["ac.cult.loader.fabric.CultFabricBootstrap"]
+  },
+  "depends": {
+    "fabricloader": ">=0.17.0",
+    "minecraft": ">=26.2 <26.5-",
+    "fabric-lifecycle-events-v1": "*",
+    "fabric-command-api-v2": "*",
+    "fabric-networking-api-v1": "*"
+  },
+  "suggests": {
+    "geyser-fabric": "*",
+    "fabric-permissions-api-v0": "*"
+  }
+}

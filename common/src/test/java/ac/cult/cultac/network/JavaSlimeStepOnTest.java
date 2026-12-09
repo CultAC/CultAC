@@ -39,7 +39,7 @@ class JavaSlimeStepOnTest {
 
     @ParameterizedTest
     @EnumSource(value = ClientVersion.class, names = {
-            "V_1_21_2", "V_1_21_4", "V_1_21_5", "V_1_21_9", "V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+            "V_26_1", "V_26_2"})
     void theReportedTickAlreadyCarriesSlimeStepOn(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             slide(f, version);

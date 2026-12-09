@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test;
 
 class UnmodelledRegistryValuesTest {
     private static final ProtocolVersion BACKEND = ProtocolVersion.V1_21_11;
-    private static final ProtocolRuntime RUNTIME = TestProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3));
+    private static final ProtocolRuntime RUNTIME = TestProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL));
 
     @Test
     void cosmeticEntriesAbsentFromTheModelDecodeByReceivedNameWithoutLogging() {

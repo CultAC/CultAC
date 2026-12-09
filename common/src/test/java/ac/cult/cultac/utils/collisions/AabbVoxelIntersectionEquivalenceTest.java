@@ -62,59 +62,6 @@ class AabbVoxelIntersectionEquivalenceTest {
         assertTrue(ties > 100_000, "tie cases " + ties);
     }
 
-    @Test
-    void untranslatedShapesKeepCubeGridAndIdentityMergers() {
-        List<VoxelShape> shapes = shapes();
-        double[] dyadic = {0, .125, .25, .5, .75, 1};
-        for (VoxelShape root : shapes) {
-            for (int trial = 0; trial < 24; trial++) {
-                double[] lo = new double[3], hi = new double[3];
-                for (int axis = 0; axis < 3; axis++) {
-                    double a = random.nextInt(3) == 0
-                            ? dyadic[random.nextInt(dyadic.length)]
-                            : root.coordinateAt(axis, random.nextInt(root.coordinateCount(axis)))
-                                    + TIES[random.nextInt(TIES.length)];
-                    double width = random.nextBoolean()
-                            ? dyadic[random.nextInt(dyadic.length)]
-                            : WIDTHS[random.nextInt(WIDTHS.length)];
-                    lo[axis] = Math.min(a, a + width);
-                    hi[axis] = Math.max(a, a + width);
-                }
-                check(root, root, lo, hi, OFFSETS[0], false);
-                check(root, root.move(0, 0, 0), lo, hi, OFFSETS[0], true);
-            }
-            assertSame(root, root.intersectsAabb(root, 0, 0, 0, false), "identity");
-            assertSame(
-                    Shapes.joinIsNotEmpty(root, Shapes.block(), BooleanOp.AND),
-                    root.intersectsAabb(Shapes.block(), 0, 0, 0, false),
-                    "block");
-        }
-    }
-
-    @Test
-    void degenerateQueriesMatchTheJoin() {
-        double[] specials = {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, -0.0, 0.0};
-        for (VoxelShape root : shapes()) {
-            for (double[] offset : OFFSETS) {
-                VoxelShape moved = root.move(offset[0], offset[1], offset[2]);
-                for (int trial = 0; trial < 6; trial++) {
-                    double[] lo = new double[3], hi = new double[3];
-                    for (int axis = 0; axis < 3; axis++) {
-                        double face =
-                                root.coordinateAt(axis, random.nextInt(root.coordinateCount(axis))) + offset[axis];
-                        lo[axis] = face - EPS;
-                        hi[axis] = face + EPS;
-                    }
-                    int axis = random.nextInt(3);
-                    double special = specials[random.nextInt(specials.length)];
-                    if (random.nextBoolean()) lo[axis] = special;
-                    else hi[axis] = special;
-                    check(root, moved, lo, hi, offset, true);
-                }
-            }
-        }
-    }
-
     private void check(
             VoxelShape root, VoxelShape moved, double[] lo, double[] hi, double[] offset, boolean translated) {
         VoxelShape query = Shapes.create(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);

@@ -6,10 +6,16 @@ public final class VanillaMath {
     private static final double SIN_SCALE = 10430.378350470453;
     private static final float[] SIN = new float[65536];
     private static final float[] LEGACY_SIN = new float[65536];
+    private static final float[] ROUNDED_SIN = new float[65536];
     private static final double FRAC_BIAS = Double.longBitsToDouble(4805340802404319232L);
     private static final double[] ASIN = new double[257], COS = new double[257];
     static { for (int i = 0; i < SIN.length; i++) SIN[i] = (float) Math.sin(i / SIN_SCALE); }
     static { for (int i = 0; i < LEGACY_SIN.length; i++) LEGACY_SIN[i] = (float) Math.sin(i * Math.PI * 2.0 / 65536.0); }
+    // 26.4 pins the four quadrant entries; the rest of the table is unchanged.
+    static {
+        System.arraycopy(SIN, 0, ROUNDED_SIN, 0, SIN.length);
+        ROUNDED_SIN[0] = 0.0F; ROUNDED_SIN[16384] = 1.0F; ROUNDED_SIN[32768] = 0.0F; ROUNDED_SIN[49152] = -1.0F;
+    }
     static {
         for (int i = 0; i < ASIN.length; i++) {
             ASIN[i] = Math.asin(i / 256.0); COS[i] = Math.cos(ASIN[i]);
@@ -17,14 +23,25 @@ public final class VanillaMath {
     }
     private VanillaMath() { }
 
+    /** Mth.sin of 1.21.11 to 26.3: the index truncates toward zero. */
     public static float sin(double angle) { return SIN[(int) ((long) (angle * SIN_SCALE) & 65535L)]; }
+    /** Mth.cos of 1.21.11 to 26.3. */
     public static float cos(double angle) { return SIN[(int) ((long) (angle * SIN_SCALE + 16384.0) & 65535L)]; }
     // 1.21.11 changed both the table construction and float/int indexing to double/long.
+    // 26.4 rounds the index and mirrors negative angles, so sin is odd and cos is even.
     public static float sin(BlockSimClientVersion version, float angle) {
-        return version.before(BlockSimClientVersion.V1_21_11) ? LEGACY_SIN[(int) (angle * 10430.378F) & 65535] : sin(angle);
+        if (version.before(BlockSimClientVersion.V1_21_11)) return LEGACY_SIN[(int) (angle * 10430.378F) & 65535];
+        if (version.before(BlockSimClientVersion.V26_4)) return sin(angle);
+        double value = angle;
+        return value >= 0.0 ? ROUNDED_SIN[(int) ((long) (value * SIN_SCALE + 0.5) & 65535L)]
+            : -ROUNDED_SIN[(int) ((long) (-value * SIN_SCALE + 0.5) & 65535L)];
     }
     public static float cos(BlockSimClientVersion version, float angle) {
-        return version.before(BlockSimClientVersion.V1_21_11) ? LEGACY_SIN[(int) (angle * 10430.378F + 16384.0F) & 65535] : cos(angle);
+        if (version.before(BlockSimClientVersion.V1_21_11)) return LEGACY_SIN[(int) (angle * 10430.378F + 16384.0F) & 65535];
+        if (version.before(BlockSimClientVersion.V26_4)) return cos(angle);
+        double value = angle;
+        return value >= 0.0 ? ROUNDED_SIN[(int) ((long) (value * SIN_SCALE + 16384.0 + 0.5) & 65535L)]
+            : ROUNDED_SIN[(int) ((long) (-value * SIN_SCALE + 16384.0 + 0.5) & 65535L)];
     }
 
     /** Mth.atan2, used by the client's sign-front selection. */

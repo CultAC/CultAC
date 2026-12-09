@@ -179,6 +179,11 @@ public class SetbackTeleportUtil extends CultProcessor
         policy.executeForceResync(cause);
     }
 
+    /** Whether {@link #executeForceResync} leaves a setback pending: it sends one unless one already is. */
+    public boolean resyncsClient() {
+        return policy.resyncs();
+    }
+
     public void executeNonSimulatingSetback() {
         policy.executeNonSimulatingSetback();
     }
@@ -232,6 +237,7 @@ public class SetbackTeleportUtil extends CultProcessor
     public void levelLeft() {
         safePositions.clear();
         gate.levelLeft();
+        bedrock.levelLeft();
         corrections.drop();
         player.checkManager.getSimulationProcessor().getLastMovementTime().clear();
     }
@@ -315,6 +321,15 @@ public class SetbackTeleportUtil extends CultProcessor
     @Override
     public boolean isPendingSetback() {
         return corrections.isPending();
+    }
+
+    /** Whether the server holds none of the positions the client sent since its movement was first withheld. */
+    public boolean withholdsClientActions() {
+        boolean enforced = !player.isDisabled() && player.shouldEnforceMovementSetbacks();
+        if (player.isBedrockMovement()) {
+            return blocksBedrockTranslatedMovement() || enforced && shouldBlockMovement(true);
+        }
+        return isPendingSetback() || enforced && shouldBlockMovement();
     }
 
     /** Whether the player is in an unloaded chunk far enough from the correction that it cannot be the reason. */

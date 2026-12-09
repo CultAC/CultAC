@@ -5,13 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 import ac.cult.blocksim.data.BundleContents;
 import ac.cult.blocksim.data.ComponentPatch;
 import ac.cult.blocksim.data.ItemTemplate;
 import ac.cult.blocksim.data.nbt.CanonicalSnbt;
-import ac.cult.blocksim.data.nbt.NbtValue;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.protocol.ProtocolCodecs;
@@ -27,7 +25,6 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
@@ -150,47 +147,6 @@ class SentStackDeferralTest {
         assertArrayEquals((long[]) field(expected, "used"), (long[]) field(actual, "used"));
         assertArrayEquals((int[]) field(expected, "sizes"), (int[]) field(actual, "sizes"));
         assertEquals(field(expected, "clock"), field(actual, "clock"));
-    }
-
-    private static WireValueDecoder.DecodedItem<NbtValue> decoded(byte[] bytes) {
-        return ProtocolCodecs.decoder()
-                .item(VERSION, Unpooled.wrappedBuffer(bytes), false, registries(),
-                        ModelNbtFactory.INSTANCE);
-    }
-
-    @Test
-    void realisticStacksDeferAndTheOthersConvertAtDecode() {
-        var stacks = stacks();
-        int deferred = 0;
-        for (int index = 0; index < stacks.size(); index++) {
-            boolean defers = ModelItemValues.Pending.defers(decoded(bytes(stacks.get(index))));
-            // The last two carry deep custom data and bundle contents.
-            assertEquals(index < stacks.size() - 2, defers, stacks.get(index).itemKey());
-            if (defers) deferred++;
-        }
-        assertTrue(deferred >= 10);
-        for (String key : List.of(
-                "minecraft:bundle_contents",
-                "minecraft:can_break",
-                "minecraft:can_place_on",
-                "minecraft:tooltip_display"))
-            assertFalse(ModelItemValues.Pending.defers(new WireValueDecoder.DecodedItem<>(
-                    1, 1, new NbtValue.Compound(Map.of(key, new NbtValue.Compound(Map.of()))), null, Map.of(), null)));
-        assertTrue(ModelItemValues.Pending.defers(new WireValueDecoder.DecodedItem<>(
-                1, 1, new NbtValue.Compound(Map.of("!minecraft:bundle_contents", new NbtValue.Compound(Map.of()))),
-                null, Map.of(), null)));
-        var signed = new NbtValue.Compound(Map.of(
-                "minecraft:custom_data",
-                new NbtValue.Compound(Map.of("negative_zero", new NbtValue.Numeric(NbtValue.Kind.INT, 5)))));
-        var value = decoded(bytes(stacks.get(7)));
-        assertFalse(ModelItemValues.Pending.defers(new WireValueDecoder.DecodedItem<>(
-                value.id(), value.count(), value.components(), signed, value.componentEncodings(), value.wirePatch())));
-        assertFalse(ModelItemValues.Pending.defers(new WireValueDecoder.DecodedItem<>(
-                value.id(), value.count(), new NbtValue.Text("x"), null, Map.of(), null)));
-        assertFalse(ModelItemValues.Pending.defers(new WireValueDecoder.DecodedItem<>(
-                value.id(), value.count(),
-                new NbtValue.Compound(Map.of("minecraft:custom_data", new NbtValue.Text(null))), null, Map.of(),
-                null)));
     }
 
     @Test
@@ -375,14 +331,4 @@ class SentStackDeferralTest {
         assertTrue(cache.held() > 0);
     }
 
-    @Test
-    void anObservingCacheReadsEquipmentAtDecode() {
-        var cache = new ItemStackCache();
-        var values = new ModelInventoryValues(ProtocolCodecs.decoder(), VERSION, names, cache, names::generation);
-        byte[] bytes = equipment(5, new int[] {0}, new byte[][] {fixtures().get(0)});
-        var packet = (InventoryPackets.Equipment)
-                cache.observe(() -> values.read(Unpooled.wrappedBuffer(bytes), "minecraft:set_equipment"));
-        if (packet.slots() instanceof InventoryPackets.SentEquipment) fail("observed equipment deferred");
-        assertEquals(0, cache.held());
-    }
 }

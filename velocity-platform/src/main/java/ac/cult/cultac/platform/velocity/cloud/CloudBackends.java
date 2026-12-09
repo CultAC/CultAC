@@ -6,12 +6,12 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.CloudFacts;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Marker;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.PlayerFacts;
 import ac.cult.cultac.bridge.protocol.ServerCapability;
+import ac.cult.cultac.bridge.proxy.BridgeMessageListener;
+import ac.cult.cultac.bridge.proxy.BridgeSession;
+import ac.cult.cultac.bridge.proxy.BridgeSessions;
 import ac.cult.cultac.cloud.CloudCapture;
 import ac.cult.cultac.cloud.SegmentBinder;
 import ac.cult.cultac.platform.api.ServerFacts;
-import ac.cult.cultac.platform.velocity.bridge.BridgeMessageListener;
-import ac.cult.cultac.platform.velocity.bridge.BridgeSession;
-import ac.cult.cultac.platform.velocity.bridge.BridgeSessions;
 import ac.cult.cultac.player.CultPlayer;
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
@@ -212,7 +212,9 @@ public final class CloudBackends implements SegmentBinder, BridgeMessageListener
         if (playing) {
             ServerConnection server =
                     proxy.getPlayer(id).flatMap(Player::getCurrentServer).orElse(null);
-            return server != null && backendInPlay.test(server) ? server.getServerInfo().getName() : null;
+            return server != null && backendInPlay.test(server)
+                    ? server.getServerInfo().getName()
+                    : null;
         }
         String next = connecting.get(id);
         if (next != null) return next;
@@ -336,7 +338,9 @@ public final class CloudBackends implements SegmentBinder, BridgeMessageListener
     @Subscribe
     public void onServerConnected(ServerConnectedEvent event) {
         if (closed || !uncapturing.getAsBoolean()) return;
-        connecting.put(event.getPlayer().getUniqueId(), event.getServer().getServerInfo().getName());
+        connecting.put(
+                event.getPlayer().getUniqueId(),
+                event.getServer().getServerInfo().getName());
     }
 
     @Subscribe
