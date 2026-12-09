@@ -65,6 +65,7 @@ public final class ApiModule {
         for (Player online : Bukkit.getOnlinePlayers()) api.join(online);
         bridge.addCapabilities(ServerCapability.GRIM_API.flag() | ServerCapability.FLAG_VERDICT.flag());
         bridge.addHandler(events);
+        DiagnosticContexts.enable(plugin, bridge);
 
         try {
             GrimAPIProvider.init(api);
@@ -84,6 +85,7 @@ public final class ApiModule {
     public static void disable() {
         if (api == null) return;
         listenerCheck.cancel();
+        DiagnosticContexts.disable();
         events.disable();
         HandlerList.unregisterAll(users);
         Bukkit.getServicesManager().unregister(GrimAbstractAPI.class, api);

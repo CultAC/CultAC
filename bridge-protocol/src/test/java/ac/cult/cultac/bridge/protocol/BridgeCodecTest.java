@@ -61,6 +61,7 @@ class BridgeCodecTest {
                         orderedSettings("update-equipment-on-player-actions", "true", "keepalive-interval-ms", "1000")),
                 new PlayerFacts(orderedSettings("max-no-damage-ticks", "20", "combat-mode", "1.9", "é", "")),
                 new BackendName("Vk4817"),
+                new BackendContext(orderedSettings("mode", "br-solo", "map", "highland")),
                 new Marker(Integer.MIN_VALUE),
                 new ClearActiveItem(ClearActiveItem.OFF_HAND, "minecraft:shield"),
                 new SetGameMode(SetGameMode.SPECTATOR),
@@ -235,6 +236,29 @@ class BridgeCodecTest {
     }
 
     @Test
+    void backendContextSortsItsKeysAndCapsItsEntries() {
+        var context = (BackendContext) BridgeCodec.decode(
+                encode(new BackendContext(orderedSettings("scenario", "flower-power", "map", "highland"))));
+        assertEquals(List.of("map", "scenario"), List.copyOf(context.values().keySet()));
+
+        Map<String, String> full = new LinkedHashMap<>();
+        for (int i = 0; i < BackendContext.MAX_ENTRIES; i++) full.put("k" + i, "v");
+        BridgeCodec.decode(encode(new BackendContext(full)));
+        full.put("over", "v");
+        assertThrows(IllegalArgumentException.class, () -> encode(new BackendContext(full)));
+        malformed(out -> {
+            out.writeByte(BackendContext.TYPE);
+            BridgeCodec.writeVarInt(out, BackendContext.MAX_ENTRIES + 1);
+        });
+
+        assertTrue(BackendContext.valid("scenario", "flower-power"));
+        assertTrue(BackendContext.valid("kit", "NoDebuff_1.8:v2+"));
+        assertFalse(BackendContext.valid("Map", "highland"));
+        assertFalse(BackendContext.valid("map", "high land"));
+        assertFalse(BackendContext.valid("map", "a,b"));
+    }
+
+    @Test
     void truncatedTrailingAndOversizedFramesAreRejected() {
         byte[] hello = bytes(new Hello(1, PLAYER, NONCE));
         malformed(Arrays.copyOf(hello, hello.length - 1));
@@ -285,6 +309,7 @@ class BridgeCodecTest {
         assertEquals(1L << 12, ServerCapability.MARKER.flag());
         assertEquals(1L << 13, ServerCapability.APOLLO_MODS.flag());
         assertEquals(1L << 14, ServerCapability.BACKEND_NAME.flag());
+        assertEquals(1L << 15, ServerCapability.BACKEND_CONTEXT.flag());
         long mask = ServerCapability.mask(EnumSet.of(ServerCapability.TELEPORT, ServerCapability.CLEAR_ACTIVE_ITEM));
         assertTrue(ServerCapability.has(mask, ServerCapability.TELEPORT));
         assertTrue(ServerCapability.has(mask, ServerCapability.CLEAR_ACTIVE_ITEM));

@@ -7,8 +7,11 @@ import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.platform.api.ServerFacts;
 import ac.cult.cultac.platform.api.manager.PlatformPluginManager;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 import org.jetbrains.annotations.Nullable;
@@ -35,6 +38,9 @@ public final class PredictionDiagnostics {
             "NoCheatPlus",
             "Polar",
             "LightAC");
+
+    /** The most bytes of the diag header's context pairs. */
+    static final int MAX_CONTEXT_BYTES = 96;
 
     private static final AtomicBoolean readingServerFields = new AtomicBoolean();
     /** The diag header's server and plugins fields, read a tick after the upload loads; null until then or if unreadable. */
@@ -112,12 +118,44 @@ public final class PredictionDiagnostics {
                 player.getClientVersion().getReleaseName(),
                 player.getBrand(),
                 player.getTransactionPing(),
+                gamemode(player.gamemode, player.serverGamemode),
+                player.diagnosticContext,
                 serverFields);
     }
 
-    static String header(String agent, String client, String brand, int ping, @Nullable String serverFields) {
-        return "agent " + agent + ", client " + client + ", brand " + brand + ", ping " + ping + " ms"
+    static String header(
+            String agent,
+            String client,
+            String brand,
+            int ping,
+            String gamemode,
+            Map<String, String> context,
+            @Nullable String serverFields) {
+        String pairs = contextPairs(context);
+        return "agent " + agent + ", client " + client + ", brand " + brand + ", ping " + ping + " ms, gamemode "
+                + gamemode + (pairs.isEmpty() ? "" : ", context " + pairs)
                 + (serverFields == null ? "" : ", " + serverFields);
+    }
+
+    /** The applied game mode, followed by {@code /<sent>} when the server last sent another. */
+    static String gamemode(@Nullable GameMode applied, @Nullable GameMode sent) {
+        String shown = applied == null ? "unknown" : applied.name();
+        return sent == null || sent == applied ? shown : shown + "/" + sent.name();
+    }
+
+    /**
+     * {@code k=v} pairs over the keys in order, cut after the last whole pair that fits {@link #MAX_CONTEXT_BYTES}; the
+     * backend's context holds only ASCII without commas or spaces.
+     */
+    static String contextPairs(Map<String, String> context) {
+        StringBuilder pairs = new StringBuilder();
+        for (Map.Entry<String, String> entry : new TreeMap<>(context).entrySet()) {
+            int length = entry.getKey().length() + 1 + entry.getValue().length() + (pairs.isEmpty() ? 0 : 1);
+            if (pairs.length() + length > MAX_CONTEXT_BYTES) break;
+            if (!pairs.isEmpty()) pairs.append(' ');
+            pairs.append(entry.getKey()).append('=').append(entry.getValue());
+        }
+        return pairs.toString();
     }
 
     /**

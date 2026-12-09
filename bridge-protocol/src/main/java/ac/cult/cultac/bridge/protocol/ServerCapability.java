@@ -22,7 +22,9 @@ public enum ServerCapability {
     /** Answers MODS_REQUEST with the player's Lunar Client mods from Apollo. */
     APOLLO_MODS(13),
     /** Sends BACKEND_NAME with the player's profile name on the backend, after READY and whenever it changes. */
-    BACKEND_NAME(14);
+    BACKEND_NAME(14),
+    /** Sends BACKEND_CONTEXT with the player's diagnostic context whenever it changes, and after READY unless empty. */
+    BACKEND_CONTEXT(15);
 
     private final int bit;
 
