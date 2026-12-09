@@ -177,7 +177,38 @@ public final class CloudCapture implements PlayerObserver {
             "PacketOrderG",
             "PacketOrderI",
             "PacketOrderK",
-            "PacketOrderL");
+            "PacketOrderL",
+            "Simulation",
+            "Speed",
+            "Strafe",
+            "Angle",
+            "OmniSprint",
+            "NoSneakSlow",
+            "InputKeys",
+            "GroundSpoof",
+            "VerticalOffset",
+            "VehicleOffset",
+            "BoatOffset",
+            "Elytra",
+            "HappyGhastOffset",
+            "RiptideOffset");
+
+    /** The {@link #VERBOSE_CHECKS} that flag through the movement prediction, whose verbose yields to packet checks. */
+    static final Set<String> MOVEMENT_VERBOSE_CHECKS = Set.of(
+            "Simulation",
+            "Speed",
+            "Strafe",
+            "Angle",
+            "OmniSprint",
+            "NoSneakSlow",
+            "InputKeys",
+            "GroundSpoof",
+            "VerticalOffset",
+            "VehicleOffset",
+            "BoatOffset",
+            "Elytra",
+            "HappyGhastOffset",
+            "RiptideOffset");
 
     private static volatile SegmentBinder binder = SegmentBinder.NONE;
     private static volatile Uplinks uplinks = Uplinks.NONE;
@@ -381,10 +412,14 @@ public final class CloudCapture implements PlayerObserver {
         if (channel == null || idle || check instanceof Cloud || check instanceof CloudFlagCheck) return;
         try {
             String name = checkName(check);
-            String text = verbose != null && VERBOSE_CHECKS.contains(name) && keepsVerbose() && tickFlags.verboseRoom()
+            boolean movement = MOVEMENT_VERBOSE_CHECKS.contains(name);
+            String text = verbose != null
+                            && VERBOSE_CHECKS.contains(name)
+                            && keepsVerbose()
+                            && tickFlags.verboseRoom(movement)
                     ? render(verbose)
                     : null;
-            tickFlags.add(name, violations, text);
+            tickFlags.add(name, violations, text, movement);
         } catch (Throwable failure) {
             failed("flag", failure);
         }

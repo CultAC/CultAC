@@ -70,7 +70,8 @@ public class OffsetHandler extends Check implements PostPredictionListener {
         if ((offset >= threshold || offset >= immediateSetbackThreshold)
                 && flag(
                         V.write(verbose()).f64(offset),
-                        () -> formatOffset(offset) + " " + predictionResult.shownIdentifier())) {
+                        () -> formatOffset(offset) + " " + predictionResult.shownIdentifier(),
+                        predictionResult::recordedVerbose)) {
             advantageGained += offset;
 
             boolean isSetback = advantageGained >= maxAdvantage

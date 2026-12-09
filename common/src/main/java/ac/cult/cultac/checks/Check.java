@@ -301,6 +301,17 @@ public class Check extends CultProcessor implements AbstractCheck {
                 memoize(Objects.requireNonNull(alertText, "alertText")));
     }
 
+    /** Flags as {@link #flag(Supplier, Supplier)} does and gives the player's observer {@code recorded} as the verbose. */
+    public boolean flag(
+            @NotNull Supplier<String> verbose,
+            @NotNull Supplier<String> alertText,
+            @NotNull Supplier<String> recorded) {
+        return recordFlag(
+                memoize(Objects.requireNonNull(verbose, "verbose")),
+                memoize(Objects.requireNonNull(alertText, "alertText")),
+                memoize(Objects.requireNonNull(recorded, "recorded")));
+    }
+
     /**
      * Flags exactly as {@link #flag()} does for every flag consumer and alert, and gives the player's observer
      * {@code recorded} as the flag's verbose. Call it only when {@link #observerRecordsVerbose()} is true.
@@ -318,12 +329,19 @@ public class Check extends CultProcessor implements AbstractCheck {
 
     public final boolean flag(@NotNull Verbose.Writer verbose) {
         BinaryVerbose binary = lazyVerbose(verbose);
-        return recordFlag(binary, binary.rendered());
+        return recordFlag(binary, binary.rendered(), null);
     }
 
     public final boolean flag(@NotNull Verbose.Writer verbose, @NotNull Supplier<String> alertText) {
         BinaryVerbose binary = lazyVerbose(verbose);
-        return recordFlag(binary, alertText);
+        return recordFlag(binary, alertText, null);
+    }
+
+    /** Flags as {@link #flag(Verbose.Writer, Supplier)} does and gives the player's observer {@code recorded}. */
+    public final boolean flag(
+            @NotNull Verbose.Writer verbose, @NotNull Supplier<String> alertText, @NotNull Supplier<String> recorded) {
+        BinaryVerbose binary = lazyVerbose(verbose);
+        return recordFlag(binary, alertText, memoize(Objects.requireNonNull(recorded, "recorded")));
     }
 
     /**
@@ -369,7 +387,8 @@ public class Check extends CultProcessor implements AbstractCheck {
         return true;
     }
 
-    private boolean recordFlag(@NotNull BinaryVerbose verbose, @NotNull Supplier<String> alertText) {
+    private boolean recordFlag(
+            @NotNull BinaryVerbose verbose, @NotNull Supplier<String> alertText, @Nullable Supplier<String> recorded) {
         Supplier<String> rendered = verbose.rendered();
         byte[] verboseData = verbose.data();
 
@@ -381,8 +400,8 @@ public class Check extends CultProcessor implements AbstractCheck {
                 RuntimeEnvironment.outwardVerbose(rendered))) return false;
 
         FlagArbiter arbiter = player.getFlagArbiter();
-        if (arbiter == null || !defer(arbiter, rendered, verboseData, alertText, null)) {
-            commitFlag(verboseData, rendered, alertText, null);
+        if (arbiter == null || !defer(arbiter, rendered, verboseData, alertText, recorded)) {
+            commitFlag(verboseData, rendered, alertText, recorded);
         }
         return true;
     }

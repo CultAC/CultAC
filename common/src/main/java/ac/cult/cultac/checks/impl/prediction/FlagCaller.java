@@ -35,7 +35,8 @@ public class FlagCaller extends CultProcessor implements PostPredictionListener 
                 flag.getCheck()
                         .flag(
                                 verbose::getString,
-                                () -> verbose.getString() + " " + result.shownIdentifier());
+                                () -> verbose.getString() + " " + result.shownIdentifier(),
+                                result::recordedVerbose);
             }
         }
     }
