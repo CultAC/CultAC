@@ -26,6 +26,7 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameEventType;
 import ac.cult.cultac.utils.collisions.ClientBlockShapes;
 import ac.cult.cultac.utils.collisions.ViaClientBlockShapeMappings;
+import ac.cult.cultac.utils.collisions.datatypes.CollisionBox;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.*;
 import ac.cult.cultac.utils.math.CultMath;
@@ -116,6 +117,9 @@ public class CompensatedWorld {
     private final Long2IntOpenHashMap serverStateView = new Long2IntOpenHashMap();
     // The block lists of the unanswered or refused predictions a movement has met since the client was last placed.
     private final Set<List<BlockPos>> metUnanswered = Collections.newSetFromMap(new IdentityHashMap<>());
+    // The block lists of the unanswered digs where a movement has entered the block the server holds, since the client
+    // was last placed.
+    private final Set<List<BlockPos>> enteredUnanswered = Collections.newSetFromMap(new IdentityHashMap<>());
     // Per position, the block list of an answered prediction the server left another state in place of, until the
     // client applies the acknowledgement. The ClientLevel holds the prediction until then.
     private final Long2ObjectOpenHashMap<List<BlockPos>> refusedUnapplied = new Long2ObjectOpenHashMap<>();
@@ -740,6 +744,7 @@ public class CompensatedWorld {
     /** ClientPacketListener#handleMovePlayer -> BlockStatePredictionHandler#onTeleport. */
     public void onClientTeleport() {
         metUnanswered.clear();
+        enteredUnanswered.clear();
         if (!tracksTeleportSequence()) return;
         lastTeleportPredictionSequence = clientWireSequence;
     }
@@ -763,6 +768,7 @@ public class CompensatedWorld {
         clientOnly.clear();
         rests = false;
         metUnanswered.clear();
+        enteredUnanswered.clear();
         answeredWith.clear();
         refusedUnapplied.clear();
         refusedUnsupported.clear();
@@ -790,13 +796,17 @@ public class CompensatedWorld {
             PredictionBatch batch = it.next();
             if (batch.wireSequence() <= prediction) {
                 boolean met = metUnanswered.remove(batch.blocks());
-                refusedUnderClient |= serverAnswered(batch, transaction, met) && met;
+                boolean entered = enteredUnanswered.remove(batch.blocks());
+                refusedUnderClient |= serverAnswered(batch, transaction, met, entered);
                 applyBlockChanges(batch.blocks(), transaction, prediction);
                 it.remove();
             }
         }
         endGhostPositionsUpTo(prediction, transaction);
-        if (refusedUnderClient) metUnanswered.clear();
+        if (refusedUnderClient) {
+            metUnanswered.clear();
+            enteredUnanswered.clear();
+        }
         return refusedUnderClient;
     }
 
@@ -810,14 +820,16 @@ public class CompensatedWorld {
      * answered the client holds its prediction, and so does the world. Where that state is not the predicted one, the
      * server's world never held the prediction: the position is in {@link #refusedUnapplied} until that answer. A
      * block placed against one the server holds that a movement has {@code met} is the one of {@link #restOn}. True
-     * when such a position holds a block that stands against no block the server holds, or the client already rests
-     * on another. ClientLevel#syncBlockState moves the client out of a refused dig only if its box is inside the
-     * restored block when it applies the answer, which {@link #meetsRefusalUnderClient} reads from the movement.
+     * when a movement has {@code met} such a position holding a block that stands against no block the server holds,
+     * or the client already rests on another. ClientLevel#syncBlockState moves the client out of a refused dig only if
+     * its box is inside the restored block when it applies the answer, which {@link #meetsRefusalUnderClient} reads
+     * from the movement; true for a refused dig of a batch a movement {@code entered} before the answer, a move the
+     * server rejected.
      */
-    private boolean serverAnswered(PredictionBatch answered, int transaction, boolean met) {
+    private boolean serverAnswered(PredictionBatch answered, int transaction, boolean met, boolean entered) {
         if (player.isBedrockMovement() || !player.getSetbackTeleportUtil().resyncsClient()) return false;
         boolean refused = false;
-        boolean unsupported = false;
+        boolean returned = false;
         for (BlockPos pos : answered.blocks()) {
             long position = pos.asLong();
             BlockPrediction prediction = originalServerBlocks.get(position);
@@ -828,16 +840,19 @@ public class CompensatedWorld {
             if (server == UNKNOWN_SERVER_STATE || server == predicted) continue;
             refused = true;
             refusedUnapplied.put(position, answered.blocks());
-            if (isAir(predicted)) continue;
+            if (isAir(predicted)) {
+                returned |= entered;
+                continue;
+            }
             if (!rests && standsAgainstServerBlock(pos)) {
                 if (met) restOn(position);
                 continue;
             }
             refusedUnsupported.add(position);
-            unsupported = true;
+            returned |= met;
         }
         if (refused) player.latencyUtils.addRealTimeTask(transaction, () -> clientApplied(answered.blocks()));
-        return unsupported;
+        return returned;
     }
 
     /** The client applied the acknowledgement that ended the prediction of {@code blocks}. */
@@ -919,20 +934,42 @@ public class CompensatedWorld {
      * world holds nothing to stand on at: one whose predicted state stands against no block the server holds, or a
      * second one besides the block of {@link #restOn}. The first other one it meets becomes the block of
      * {@link #restOn}. The client returns to the server's position from any of them, and from a refused dig whose
-     * block the server holds when {@code body}, the client's box over the movement, is inside that block's collision
-     * shape: Entity#isColliding, which a box touching a face does not meet.
+     * block the server holds when the client's box, {@code fromBody} at the start and {@code toBody} at the end,
+     * enters that block's collision shape (see {@link #insideServerBlock}). A dig the server has not answered that the
+     * movement enters that way is in {@link #enteredUnanswered}.
      */
-    public boolean meetsRefusalUnderClient(Vec3 from, Vec3 to, Supplier<SimpleCollisionBox> body) {
+    public boolean meetsRefusalUnderClient(
+            Vec3 from, Vec3 to, Supplier<SimpleCollisionBox> fromBody, Supplier<SimpleCollisionBox> toBody) {
+        if (refusedUnapplied.isEmpty() && serverIsCurrentlyProcessingThesePredictions.isEmpty()) return false;
+        SimpleCollisionBox start = null;
+        SimpleCollisionBox end = null;
+        for (PredictionBatch batch : serverIsCurrentlyProcessingThesePredictions.values()) {
+            if (enteredUnanswered.contains(batch.blocks())) continue;
+            for (BlockPos pos : batch.blocks()) {
+                BlockPrediction prediction = originalServerBlocks.get(pos.asLong());
+                if (prediction == null || prediction.getForBlockUpdate() != batch.blocks()) continue;
+                if (!isAir(getBlockStateIdAt(pos))) continue;
+                if (start == null) {
+                    start = fromBody.get();
+                    end = toBody.get();
+                }
+                if (!insideServerBlock(pos, start, end)) continue;
+                enteredUnanswered.add(batch.blocks());
+                break;
+            }
+        }
         if (refusedUnapplied.isEmpty()) return false;
         SimpleCollisionBox movement = movementBox(from, to);
-        SimpleCollisionBox box = null;
         for (var refused : refusedUnapplied.long2ObjectEntrySet()) {
             long position = refused.getLongKey();
             if (!holdsRefused(position, refused.getValue())) continue;
             BlockPos pos = BlockPos.of(position);
             if (isAir(getBlockStateIdAt(pos))) {
-                if (box == null) box = body.get();
-                if (insideServerBlock(pos, box)) return true;
+                if (start == null) {
+                    start = fromBody.get();
+                    end = toBody.get();
+                }
+                if (insideServerBlock(pos, start, end)) return true;
                 continue;
             }
             if (!movement.isIntersected(new SimpleCollisionBox(pos))) continue;
@@ -942,11 +979,18 @@ public class CompensatedWorld {
         return false;
     }
 
-    /** Whether {@code body} overlaps the collision shape of the state the server holds at {@code pos}. */
-    private boolean insideServerBlock(BlockPos pos, SimpleCollisionBox body) {
-        return NativeBlockCollisionHelper.getCollisionBox(
-                        player, serverHolds(pos), pos.getX(), pos.getY(), pos.getZ(), body.minY)
-                .isIntersected(body);
+    /**
+     * Whether the client's box moving from {@code start} to {@code end} enters the collision shape of the state the
+     * server holds at {@code pos}: Entity#isColliding at either end, which a box touching a face does not meet, or
+     * AABB#collidedAlongVector between them.
+     */
+    private boolean insideServerBlock(BlockPos pos, SimpleCollisionBox start, SimpleCollisionBox end) {
+        CollisionBox shape = NativeBlockCollisionHelper.getCollisionBox(
+                player, serverHolds(pos), pos.getX(), pos.getY(), pos.getZ(), Math.min(start.minY, end.minY));
+        if (shape.isIntersected(start) || shape.isIntersected(end)) return true;
+        List<SimpleCollisionBox> parts = new ArrayList<>();
+        shape.downCast(parts);
+        return start.collidedAlongVector(end.getCenter().subtract(start.getCenter()), parts);
     }
 
     /**
@@ -1124,6 +1168,7 @@ public class CompensatedWorld {
         PredictionBatch withheld = serverIsCurrentlyProcessingThesePredictions.remove(batch);
         if (withheld == null) return;
         boolean met = metUnanswered.remove(withheld.blocks());
+        enteredUnanswered.remove(withheld.blocks());
         boolean changed = false;
         for (BlockPos pos : withheld.blocks()) {
             BlockPrediction prediction = originalServerBlocks.get(pos.asLong());
@@ -1346,6 +1391,7 @@ public class CompensatedWorld {
                     serverIsCurrentlyProcessingThesePredictions.values().iterator();
             PredictionBatch batch = oldest.next();
             metUnanswered.remove(batch.blocks());
+            enteredUnanswered.remove(batch.blocks());
             applyBlockChanges(batch.blocks(), player.lastTransactionSent.get() + 1, batch.wireSequence());
             oldest.remove();
         }
