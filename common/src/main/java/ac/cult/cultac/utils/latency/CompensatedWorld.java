@@ -34,6 +34,7 @@ import ac.cult.cultac.utils.nmsutil.ClientBlockGeometry;
 import ac.cult.cultac.utils.nmsutil.ClientBlockProperties;
 import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
 import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
@@ -809,8 +810,9 @@ public class CompensatedWorld {
      * answered the client holds its prediction, and so does the world. Where that state is not the predicted one, the
      * server's world never held the prediction: the position is in {@link #refusedUnapplied} until that answer. A
      * block placed against one the server holds that a movement has {@code met} is the one of {@link #restOn}. True
-     * when such a position holds a state that stands against no block the server holds, or the client already rests
-     * on another.
+     * when such a position holds a block that stands against no block the server holds, or the client already rests
+     * on another. ClientLevel#syncBlockState moves the client out of a refused dig only if its box is inside the
+     * restored block when it applies the answer, which {@link #meetsRefusalUnderClient} reads from the movement.
      */
     private boolean serverAnswered(PredictionBatch answered, int transaction, boolean met) {
         if (player.isBedrockMovement() || !player.getSetbackTeleportUtil().resyncsClient()) return false;
@@ -826,7 +828,8 @@ public class CompensatedWorld {
             if (server == UNKNOWN_SERVER_STATE || server == predicted) continue;
             refused = true;
             refusedUnapplied.put(position, answered.blocks());
-            if (!rests && !isAir(predicted) && standsAgainstServerBlock(pos)) {
+            if (isAir(predicted)) continue;
+            if (!rests && standsAgainstServerBlock(pos)) {
                 if (met) restOn(position);
                 continue;
             }
@@ -915,19 +918,44 @@ public class CompensatedWorld {
      * Whether the movement from {@code from} to {@code to} meets a position of {@link #refusedUnapplied} the server's
      * world holds nothing to stand on at: one whose predicted state stands against no block the server holds, or a
      * second one besides the block of {@link #restOn}. The first other one it meets becomes the block of
-     * {@link #restOn}. The client returns to the server's position from any of them.
+     * {@link #restOn}. The client returns to the server's position from any of them, and from a refused dig whose
+     * block the server holds when {@code body}, the client's box over the movement, is inside that block's collision
+     * shape: Entity#isColliding, which a box touching a face does not meet.
      */
-    public boolean meetsRefusalUnderClient(Vec3 from, Vec3 to) {
+    public boolean meetsRefusalUnderClient(Vec3 from, Vec3 to, Supplier<SimpleCollisionBox> body) {
         if (refusedUnapplied.isEmpty()) return false;
         SimpleCollisionBox movement = movementBox(from, to);
+        SimpleCollisionBox box = null;
         for (var refused : refusedUnapplied.long2ObjectEntrySet()) {
             long position = refused.getLongKey();
             if (!holdsRefused(position, refused.getValue())) continue;
-            if (!movement.isIntersected(new SimpleCollisionBox(BlockPos.of(position)))) continue;
+            BlockPos pos = BlockPos.of(position);
+            if (isAir(getBlockStateIdAt(pos))) {
+                if (box == null) box = body.get();
+                if (insideServerBlock(pos, box)) return true;
+                continue;
+            }
+            if (!movement.isIntersected(new SimpleCollisionBox(pos))) continue;
             if (refusedUnsupported.contains(position) || rests && restsOn != position) return true;
             restOn(position);
         }
         return false;
+    }
+
+    /** Whether {@code body} overlaps the collision shape of the state the server holds at {@code pos}. */
+    private boolean insideServerBlock(BlockPos pos, SimpleCollisionBox body) {
+        return NativeBlockCollisionHelper.getCollisionBox(
+                        player, serverHolds(pos), pos.getX(), pos.getY(), pos.getZ(), body.minY)
+                .isIntersected(body);
+    }
+
+    /**
+     * The server handles a packet after every update it has sent, so its newest sent state is the one it holds; while
+     * that is unknown, the retained state.
+     */
+    private int serverHolds(BlockPos pos) {
+        int sent = getServerSentBlockStateIdAt(pos);
+        return sent != UNKNOWN_SERVER_STATE ? sent : stateIdOrAir(getServerBlockStateIdAt(pos));
     }
 
     private static SimpleCollisionBox movementBox(Vec3 from, Vec3 to) {
@@ -966,16 +994,15 @@ public class CompensatedWorld {
 
     /**
      * Whether the client holds a block at {@code pos} where the server holds none. A position of
-     * {@link #refusedUnapplied} holds the client's prediction in the world; the server handles a use after every
-     * update it has sent, so its newest sent state is the one it holds there.
+     * {@link #refusedUnapplied} holds the client's prediction in the world, and the server the state of
+     * {@link #serverHolds}.
      */
     public boolean holdsBlockServerLacks(BlockPos pos) {
         long position = pos.asLong();
         if (clientOnly.holds(position) && isAir(getBlockStateIdAt(pos))) return true;
         List<BlockPos> refused = refusedUnapplied.get(position);
-        if (refused == null || !holdsRefused(position, refused)) return false;
-        int server = getServerSentBlockStateIdAt(pos);
-        return server != UNKNOWN_SERVER_STATE && isAir(server);
+        if (refused == null || !holdsRefused(position, refused) || isAir(getBlockStateIdAt(pos))) return false;
+        return isAir(serverHolds(pos));
     }
 
     /**
