@@ -109,11 +109,9 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.SortedMap;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -180,8 +178,6 @@ public class CultPlayer implements GrimUser {
     public volatile @Nullable String listedProfile;
     /** The profile name this player's backend gives them, when it is not their account; null while there is none. */
     public volatile @Nullable String backendName;
-    /** The diagnostic context this player's backend gives them, keys sorted; empty while it gives none. */
-    public volatile SortedMap<String, String> diagnosticContext = Collections.emptySortedMap();
     private final Object naming = new Object();
     public @NotNull MovementPlatform movementPlatform = MovementPlatform.JAVA;
     public @Nullable BedrockPlayerState bedrockState;
@@ -1993,11 +1989,6 @@ public class CultPlayer implements GrimUser {
             backendName = name == null || name.equalsIgnoreCase(getName()) ? null : name;
             show();
         }
-    }
-
-    /** Sets {@link #diagnosticContext}; {@code context} is sorted and no longer changed by the caller. */
-    public void diagnosticContext(SortedMap<String, String> context) {
-        diagnosticContext = context;
     }
 
     private void show() {

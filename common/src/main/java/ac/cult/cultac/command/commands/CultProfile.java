@@ -19,7 +19,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.StringJoiner;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -87,7 +86,6 @@ public class CultProfile implements BuildableCommand {
     /** The profile lines of a player tracked by this instance. */
     public static List<Component> render(@NotNull CultPlayer cultPlayer) {
         List<Component> lines = new ArrayList<>();
-        Component context = context(cultPlayer.diagnosticContext);
         for (String message : CultAPI.INSTANCE.getConfigManager().getConfig().getStringList("profile")) {
             final Component component = MessageUtil.miniMessage(message);
             lines.add(MessageUtil.replacePlaceholders(cultPlayer, component));
@@ -100,22 +98,8 @@ public class CultProfile implements BuildableCommand {
                                 .getStringElse(
                                         "profile-client-classification", "&bClient Type: &f%client_classification%"))));
             }
-            if (context != null && message.contains("%brand%")) {
-                lines.add(context);
-                context = null;
-            }
         }
-        if (context != null) lines.add(context);
         return lines;
-    }
-
-    /** The context line for the context the player's backend gives them; null when it gives none. */
-    static @Nullable Component context(Map<String, String> context) {
-        if (context.isEmpty()) return null;
-        StringJoiner pairs = new StringJoiner(" ");
-        context.forEach((key, value) -> pairs.add(key + "=" + value));
-        return MessageUtil.getParsedComponent(
-                null, "profile-context", "&bContext: &f%context%", Map.of("context", pairs.toString()));
     }
 
     /** The last session the datastore holds. */

@@ -106,16 +106,15 @@ servers. They refuse to start next to the CultAC mod or plugin.
 | `/cult` from the backend console, RCON and plugins dispatching as the console | no | yes |
 | Backend plugins cancelling `FlagEvent` / `CommandExecuteEvent` | no | yes |
 | Staff commands find a player by the name the backend gives them | no | yes |
-| Diagnostics and `/cult profile` show the context backend plugins set ([Diagnostic context](#diagnostic-context)) | no | yes |
 
 Block, inventory and item-use resyncs and NoSlow run on the proxy from the client's and backend's packets alone, with
 or without the companion. With it, a definite NoSlow flag also ends the item use on the backend.
 
 ## Cost on the backend
 
-When nothing changes the companion does no per-player work. It sends a message only when a player's world or
-diagnostic context changes, plus one server-stats message per second for the whole server. Bridge messages are read
-on the Netty thread; only Bukkit actions hop to the main thread.
+When nothing changes the companion does no per-player work. It sends a message only when a player's world changes,
+plus one server-stats message per second for the whole server. Bridge messages are read on the Netty thread; only
+Bukkit actions hop to the main thread.
 
 ## Commands
 
@@ -170,25 +169,3 @@ false), `getConfigManager()` returns only the defaults you pass, and storage bac
 `getBackendRegistry()` are ignored. Proxy plugins get the full API.
 
 PlaceholderAPI placeholders (`%cult_*%`) are not available on the companion.
-
-## Diagnostic context
-
-Backend plugins can say what a player is doing on the server, such as the mode, scenario or map they play, through
-`ac.cult.cultac.companion.api.DiagnosticContext`:
-
-```java
-DiagnosticContext.set(player, "mode", "br-solo");     // false when the key or value is rejected
-DiagnosticContext.set(player, "map", null);           // removes the key
-DiagnosticContext.clear(player);                      // removes every key
-```
-
-- Keys match `[a-z][a-z0-9-]{0,15}`, at most 6 per player; setting a seventh key returns false. Values match
-  `[A-Za-z0-9._:+-]{1,32}` once each space is replaced with `-`.
-- Safe from any thread, and safe to call on join before the proxy link for the player is up: the companion keeps
-  the player's whole context and sends it, whole, once the link is ready and again whenever it is re-established.
-  A player's changes within one tick reach the proxy as one message; a player who leaves the server loses their
-  context.
-- The proxy keeps the context while the player stays on this server and starts empty on the next one. It appears in
-  `/cult profile` and, as `context k=v ...` with the keys sorted (at most 96 bytes), in the header of the player's
-  diagnostics bundles (see [Cloud upload](../docs/cloud-upload.md)).
-- A proxy older than the companion ignores the context.

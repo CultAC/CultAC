@@ -38,10 +38,8 @@ While the upload is on, each player's session is streamed from the moment they r
 - **Diagnostics bundles, only on request.** When the intake service asks to watch a player, CultAC keeps a short ring
   of that player's prediction traces (positions, velocities, the nearby block grid, the boxes of nearby entities,
   other players included, the player's name and the world name, under a header with the plugin version, client
-  version, brand and ping, the player's game mode, the diagnostic context the player's backend gives them through the
-  companion's `DiagnosticContext` API (up to 6 short `key=value` pairs such as the mode, scenario or map they play;
-  see the [companion README](../paper-companion/README.md#diagnostic-context)), the server software, and the version
-  of any enabled plugin known to rewrite movement or packets, such as ViaVersion or ProtocolLib) and uploads a window
+  version, brand and ping, the player's game mode, the server software, and the version of any enabled plugin known
+  to rewrite movement or packets, such as ViaVersion or ProtocolLib) and uploads a window
   of it when the service asks for one. Nothing is kept or sent for unwatched players. When the service takes capture
   extension 1, a watched player's block updates and forgotten chunks are captured as received, and each chunk the
   player receives or forgets is summarized: its position and, per section, the non-air and fluid block counts and a
