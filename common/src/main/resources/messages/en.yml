@@ -49,8 +49,6 @@ alerts-format-suspected: "%prefix% &f<click:run_command:'/%command% spectate %pl
 experimental-symbol: "*"
 
 profile-client-classification: "&bClient Type: &f%client_classification%"
-# Shown after the brand line when the player's server gives a context, such as the mode or map: %context%
-profile-context: "&bContext: &f%context%"
 profile:
     - "&7======================"
     - "&bProfile for &f%player%"

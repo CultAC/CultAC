@@ -3,7 +3,6 @@ package ac.cult.cultac.bridge.protocol;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.AlertState;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.AlertToggle;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Auth;
-import ac.cult.cultac.bridge.protocol.BridgeMessage.BackendContext;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.BackendName;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Challenge;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.CheckCatalog;
@@ -143,7 +142,6 @@ public final class BridgeCodec {
             }
             case PlayerFacts m -> writeSettings(out, m.settings());
             case BackendName m -> writeString(out, m.name());
-            case BackendContext m -> writeMap(out, m.values(), BackendContext.MAX_ENTRIES);
             case Marker m -> out.writeInt(m.marker());
             case ClearActiveItem m -> {
                 writeU8(out, m.hand());
@@ -319,7 +317,6 @@ public final class BridgeCodec {
             case CloudFacts.TYPE -> new CloudFacts(readNonNegative(in), readSettings(in));
             case PlayerFacts.TYPE -> new PlayerFacts(readSettings(in));
             case BackendName.TYPE -> new BackendName(readString(in));
-            case BackendContext.TYPE -> new BackendContext(readMap(in, BackendContext.MAX_ENTRIES));
             case Marker.TYPE -> new Marker(in.readInt());
             case ClearActiveItem.TYPE -> new ClearActiveItem(in.readUnsignedByte(), readString(in));
             case SetGameMode.TYPE -> new SetGameMode(in.readUnsignedByte());
@@ -502,11 +499,7 @@ public final class BridgeCodec {
     }
 
     private static void writeSettings(ByteBuf out, Map<String, String> settings) {
-        writeMap(out, settings, MAX_SETTINGS);
-    }
-
-    private static void writeMap(ByteBuf out, Map<String, String> settings, int max) {
-        if (settings.size() > max) {
+        if (settings.size() > MAX_SETTINGS) {
             throw new IllegalArgumentException(settings.size() + " settings exceed the cap");
         }
         writeVarInt(out, settings.size());
@@ -517,12 +510,8 @@ public final class BridgeCodec {
     }
 
     private static Map<String, String> readSettings(ByteBuf in) {
-        return readMap(in, MAX_SETTINGS);
-    }
-
-    private static Map<String, String> readMap(ByteBuf in, int max) {
         int count = readVarInt(in);
-        if (count < 0 || count > max) throw malformed(count + " settings");
+        if (count < 0 || count > MAX_SETTINGS) throw malformed(count + " settings");
         Map<String, String> settings = new LinkedHashMap<>(count * 2);
         for (int i = 0; i < count; i++) {
             String key = readString(in);

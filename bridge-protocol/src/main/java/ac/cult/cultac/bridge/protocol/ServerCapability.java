@@ -22,9 +22,8 @@ public enum ServerCapability {
     /** Answers MODS_REQUEST with the player's Lunar Client mods from Apollo. */
     APOLLO_MODS(13),
     /** Sends BACKEND_NAME with the player's profile name on the backend, after READY and whenever it changes. */
-    BACKEND_NAME(14),
-    /** Sends BACKEND_CONTEXT with the player's diagnostic context whenever it changes, and after READY unless empty. */
-    BACKEND_CONTEXT(15);
+    BACKEND_NAME(14);
+    // Bit 15 and bridge message type 0x29 (41) are taken by builds 450-451; never reuse them.
 
     private final int bit;
 

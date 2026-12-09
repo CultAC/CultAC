@@ -22,7 +22,6 @@ import ac.cult.cultac.platform.api.manager.PlatformPluginManager;
 import ac.cult.cultac.platform.api.player.PlatformPlayerFactory;
 import ac.cult.cultac.platform.api.scheduler.PlatformScheduler;
 import ac.cult.cultac.platform.api.sender.SenderFactory;
-import ac.cult.cultac.platform.velocity.bridge.BackendContexts;
 import ac.cult.cultac.platform.velocity.bridge.BackendNames;
 import ac.cult.cultac.platform.velocity.bridge.BridgeMessageListener;
 import ac.cult.cultac.platform.velocity.bridge.BridgeService;
@@ -211,8 +210,6 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
                 }
             });
             bridge.addListener(new BackendNames(bridge, id -> CultAPI.INSTANCE.getPlayerDataManager().getPlayer(id)));
-            bridge.addListener(new BackendContexts(
-                    bridge, id -> CultAPI.INSTANCE.getPlayerDataManager().getPlayer(id)));
             BridgeApiService.start();
             BridgeCommandService.start(proxy, nativePlugin, plugin.getLogger());
         } else {

@@ -4,9 +4,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 /** One frame on {@link BridgeProtocol#CHANNEL}; {@link #type()} is its wire id. */
 public sealed interface BridgeMessage {
@@ -171,30 +169,6 @@ public sealed interface BridgeMessage {
     /** The player's profile name on the backend; sent after READY and whenever it changes. */
     record BackendName(String name) implements BridgeMessage {
         public static final int TYPE = 0x28;
-
-        @Override
-        public int type() {
-            return TYPE;
-        }
-    }
-
-    /**
-     * The player's diagnostic context on the backend, every entry at once with the keys sorted. The proxy keeps only
-     * entries {@link #valid} accepts, at most {@link #MAX_ENTRIES}.
-     */
-    record BackendContext(Map<String, String> values) implements BridgeMessage {
-        public static final int TYPE = 0x29;
-        public static final int MAX_ENTRIES = 6;
-        public static final Pattern KEY = Pattern.compile("[a-z][a-z0-9-]{0,15}");
-        public static final Pattern VALUE = Pattern.compile("[A-Za-z0-9._:+-]{1,32}");
-
-        public BackendContext {
-            values = Collections.unmodifiableSortedMap(new TreeMap<>(values));
-        }
-
-        public static boolean valid(String key, String value) {
-            return KEY.matcher(key).matches() && VALUE.matcher(value).matches();
-        }
 
         @Override
         public int type() {

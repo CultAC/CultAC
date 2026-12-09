@@ -9,10 +9,7 @@ import ac.cult.cultac.platform.api.manager.PlatformPluginManager;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.anticheat.LogUtil;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 import org.jetbrains.annotations.Nullable;
@@ -39,11 +36,6 @@ public final class PredictionDiagnostics {
             "NoCheatPlus",
             "Polar",
             "LightAC");
-
-    /** The most bytes of the diag header's context pairs. */
-    static final int MAX_CONTEXT_BYTES = 96;
-
-    private static final String CONTEXT_FIELD = ", context ";
 
     private static final AtomicBoolean readingServerFields = new AtomicBoolean();
     /** The diag header's server and plugins fields, read a tick after the upload loads; null until then or if unreadable. */
@@ -122,54 +114,19 @@ public final class PredictionDiagnostics {
                 player.getBrand(),
                 player.getTransactionPing(),
                 gamemode(player.gamemode, player.serverGamemode),
-                player.diagnosticContext,
                 serverFields);
     }
 
     static String header(
-            String agent,
-            String client,
-            String brand,
-            int ping,
-            String gamemode,
-            Map<String, String> context,
-            @Nullable String serverFields) {
-        String fixed = "agent " + agent + ", client " + client + ", brand " + headerText(brand) + ", ping " + ping
-                + " ms, gamemode " + gamemode;
-        String tail = serverFields == null ? "" : ", " + serverFields;
-        int room = DiagCuts.MAX_HEADER_BYTES - utf8Length(fixed) - utf8Length(tail) - CONTEXT_FIELD.length();
-        String pairs = contextPairs(context, Math.min(MAX_CONTEXT_BYTES, room));
-        return fixed + (pairs.isEmpty() ? "" : CONTEXT_FIELD + pairs) + tail;
-    }
-
-    private static int utf8Length(String text) {
-        return text.getBytes(StandardCharsets.UTF_8).length;
+            String agent, String client, String brand, int ping, String gamemode, @Nullable String serverFields) {
+        return "agent " + agent + ", client " + client + ", brand " + headerText(brand) + ", ping " + ping
+                + " ms, gamemode " + gamemode + (serverFields == null ? "" : ", " + serverFields);
     }
 
     /** The applied game mode, followed by {@code /<sent>} when the server last sent another. */
     static String gamemode(@Nullable GameMode applied, @Nullable GameMode sent) {
         String shown = applied == null ? "unknown" : applied.name();
         return sent == null || sent == applied ? shown : shown + "/" + sent.name();
-    }
-
-    /**
-     * {@code k=v} pairs over the keys in order, cut after the last whole pair that fits {@link #MAX_CONTEXT_BYTES}; the
-     * backend's context holds only ASCII without commas or spaces.
-     */
-    static String contextPairs(Map<String, String> context) {
-        return contextPairs(context, MAX_CONTEXT_BYTES);
-    }
-
-    /** {@link #contextPairs(Map)} cut to {@code maxBytes}, nothing when not even one pair fits. */
-    static String contextPairs(Map<String, String> context, int maxBytes) {
-        StringBuilder pairs = new StringBuilder();
-        for (Map.Entry<String, String> entry : new TreeMap<>(context).entrySet()) {
-            int length = entry.getKey().length() + 1 + entry.getValue().length() + (pairs.isEmpty() ? 0 : 1);
-            if (pairs.length() + length > maxBytes) break;
-            if (!pairs.isEmpty()) pairs.append(' ');
-            pairs.append(entry.getKey()).append('=').append(entry.getValue());
-        }
-        return pairs.toString();
     }
 
     /**
