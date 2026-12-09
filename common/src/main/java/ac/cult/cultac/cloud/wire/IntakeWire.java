@@ -33,8 +33,10 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -326,19 +328,40 @@ public final class IntakeWire {
         return entry(IntakeMessage.newBuilder().setProfile(built).build());
     }
 
-    /** {@code names} cut to {@link #MAX_PROFILE_NAME_BYTES} each, sorted and unique: the first {@link #MAX_PROFILE_NAMES}. */
+    /**
+     * {@code names} cut to {@link #MAX_PROFILE_NAME_BYTES} each, sorted and unique. Past {@link #MAX_PROFILE_NAMES}, one
+     * name per namespace in turn fills all but the last place, which says how many were left out as
+     * {@code ~truncated <n>}, so names of one namespace cannot crowd out the rest.
+     */
     static List<String> profileNames(List<String> names) {
         if (names.isEmpty()) return List.of();
         TreeSet<String> kept = new TreeSet<>();
         for (String name : names) {
             if (name != null && !name.isEmpty()) kept.add(truncate(name, MAX_PROFILE_NAME_BYTES));
         }
-        List<String> sorted = new ArrayList<>(Math.min(kept.size(), MAX_PROFILE_NAMES));
-        for (String name : kept) {
-            if (sorted.size() == MAX_PROFILE_NAMES) break;
-            sorted.add(name);
+        if (kept.size() <= MAX_PROFILE_NAMES) return List.copyOf(kept);
+        Map<String, ArrayDeque<String>> byNamespace = new LinkedHashMap<>();
+        for (String name : kept) byNamespace.computeIfAbsent(namespace(name), ignored -> new ArrayDeque<>()).add(name);
+        TreeSet<String> chosen = new TreeSet<>();
+        while (chosen.size() < MAX_PROFILE_NAMES - 1) {
+            for (ArrayDeque<String> namespace : byNamespace.values()) {
+                String next = namespace.poll();
+                if (next != null) chosen.add(next);
+                if (chosen.size() == MAX_PROFILE_NAMES - 1) break;
+            }
         }
-        return sorted;
+        List<String> listed = new ArrayList<>(chosen);
+        listed.add("~truncated " + (kept.size() - chosen.size()));
+        return listed;
+    }
+
+    /** A name's namespace: what precedes its first {@code :}, or its first space, whichever comes first. */
+    private static String namespace(String name) {
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c == ':' || c == ' ') return name.substring(0, i);
+        }
+        return name;
     }
 
     /**
