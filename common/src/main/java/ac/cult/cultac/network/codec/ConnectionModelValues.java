@@ -103,6 +103,7 @@ public final class ConnectionModelValues {
     }
 
     public void beginConfiguration() {
+        names.beginConfiguration();
         if (values != null) values.beginConfiguration();
     }
 }
