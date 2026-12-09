@@ -10,7 +10,9 @@ import ac.cult.cultac.network.ClientOnlyBlockPositionTest.Client;
 import ac.cult.cultac.network.ServerUseLimitTest.Session;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -264,8 +266,12 @@ class RefusedPlacementPositionTest {
             var world = s.f.player.compensatedWorld;
             Vec3 first = new Vec3(9.5, FLOOR_Y, 0.5);
             Vec3 second = new Vec3(10.5, FLOOR_Y, 0.5);
-            assertFalse(world.meetsRefusalUnderClient(first, first), "the client stands on its first placement");
-            assertTrue(world.meetsRefusalUnderClient(second, second), "the second stands against no server block");
+            assertFalse(
+                    world.meetsRefusalUnderClient(first, first, () -> standing(first)),
+                    "the client stands on its first placement");
+            assertTrue(
+                    world.meetsRefusalUnderClient(second, second, () -> standing(second)),
+                    "the second stands against no server block");
         }
     }
 
@@ -351,6 +357,11 @@ class RefusedPlacementPositionTest {
         double height = 0;
         for (double velocity = 0.42F; velocity > 0; velocity = (velocity - 0.08) * (double) 0.98F) height += velocity;
         return height;
+    }
+
+    /** The box of a standing player at {@code at}. */
+    private static SimpleCollisionBox standing(Vec3 at) {
+        return GetBoundingBox.getBoundingBoxFromPosAndSize(at.x, at.y, at.z, 0.6F, 1.8F);
     }
 
     private static int state(String name) {
