@@ -14,6 +14,7 @@ import org.jetbrains.annotations.Nullable;
 public final class FakeBridge implements CompanionBridge {
     public final List<Integer> listenerBits = new ArrayList<>();
     public final List<CompanionMessageHandler> handlers = new ArrayList<>();
+    public long capabilities;
     private final Map<UUID, FakeSession> sessions = new HashMap<>();
     private final List<FakeSession> order = new ArrayList<>();
 
@@ -45,5 +46,7 @@ public final class FakeBridge implements CompanionBridge {
     }
 
     @Override
-    public void addCapabilities(long capabilityMask) {}
+    public void addCapabilities(long capabilityMask) {
+        capabilities |= capabilityMask;
+    }
 }

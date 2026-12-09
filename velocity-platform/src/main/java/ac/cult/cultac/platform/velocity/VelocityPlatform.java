@@ -5,6 +5,7 @@ import ac.cult.cultac.bedrock.bridge.GeyserBedrockBridgeRuntime;
 import ac.cult.cultac.bridge.protocol.BridgeMessage;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.ClientMods;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.World;
+import ac.cult.cultac.bridge.proxy.BackendContexts;
 import ac.cult.cultac.bridge.proxy.BackendNames;
 import ac.cult.cultac.bridge.proxy.BridgeMessageListener;
 import ac.cult.cultac.bridge.proxy.BridgeSession;
@@ -228,6 +229,8 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
                 }
             });
             bridge.addListener(new BackendNames(
+                    bridge, id -> CultAPI.INSTANCE.getPlayerDataManager().getPlayer(id)));
+            bridge.addListener(new BackendContexts(
                     bridge, id -> CultAPI.INSTANCE.getPlayerDataManager().getPlayer(id)));
             BridgeApiService.start();
             BridgeCommandService.start(proxy, nativePlugin, plugin.getLogger());
