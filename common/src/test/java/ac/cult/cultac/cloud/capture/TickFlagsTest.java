@@ -37,6 +37,57 @@ class TickFlagsTest {
     }
 
     @Test
+    void aVerboseTheTickAlreadyCarriesGoesWithoutOneAndTakesNoSlot() {
+        TickFlags flags = new TickFlags();
+        flags.add("Simulation", 1, "0.03 0.03,0,0", true);
+        flags.add("Speed", 1, "0.03 0.03,0,0", true);
+        flags.add("Timer", 1, "a");
+        flags.add("Timer", 2, "a");
+        List<IntakeWire.Flag> drained = flags.drain();
+        assertEquals("0.03 0.03,0,0", drained.get(0).verbose());
+        assertNull(drained.get(1).verbose());
+        assertEquals("a", drained.get(2).verbose());
+        assertNull(drained.get(3).verbose());
+        assertEquals(4, drained.size());
+    }
+
+    @Test
+    void movementVerboseTakesAtMostItsShare() {
+        TickFlags flags = new TickFlags();
+        for (int i = 0; i < TickFlags.MAX_MOVEMENT_VERBOSE; i++) {
+            assertTrue(flags.verboseRoom(true));
+            flags.add("Speed", i, "m" + i, true);
+        }
+        assertFalse(flags.verboseRoom(true));
+        assertTrue(flags.verboseRoom(false));
+        flags.add("Strafe", 5, "m9", true);
+        assertNull(flags.drain().get(TickFlags.MAX_MOVEMENT_VERBOSE).verbose());
+    }
+
+    @Test
+    void packetVerboseTakesTheSlotOfTheLatestMovementVerbose() {
+        TickFlags flags = new TickFlags();
+        flags.add("Speed", 1, "m0", true);
+        flags.add("Strafe", 1, "m1", true);
+        flags.add("Timer", 1, "p0");
+        flags.add("BadPacketsH", 1, "p1");
+        assertFalse(flags.verboseRoom(true));
+        assertTrue(flags.verboseRoom(false));
+        flags.add("CrashC", 1, "p2");
+        flags.add("CrashD", 1, "p3");
+        assertFalse(flags.verboseRoom(false));
+        flags.add("CrashE", 1, "p4");
+        List<IntakeWire.Flag> drained = flags.drain();
+        assertNull(drained.get(0).verbose());
+        assertNull(drained.get(1).verbose());
+        assertEquals("p0", drained.get(2).verbose());
+        assertEquals("p1", drained.get(3).verbose());
+        assertEquals("p2", drained.get(4).verbose());
+        assertEquals("p3", drained.get(5).verbose());
+        assertNull(drained.get(6).verbose());
+    }
+
+    @Test
     void aTickKeepsTheSetbacksItsCallersNamedUpToTheCap() {
         TickFlags flags = new TickFlags();
         flags.add("BadPacketsH", 1);

@@ -17,6 +17,8 @@ import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SuperDebug;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Speed;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Strafe;
 import ac.cult.cultac.cloud.CaptureFixture.FakeUplink;
 import ac.cult.cultac.cloud.CaptureFixture.Host;
 import ac.cult.cultac.cloud.diag.Cut;
@@ -217,6 +219,32 @@ class CloudCaptureIsolationTest {
             assertEquals(
                     List.of(100, 200),
                     flags.stream().map(Flag::getViolationsHundredths).toList());
+        }
+    }
+
+    @Test
+    void movementVerboseGoesOnceATickAndYieldsToPacketChecks() {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            OffsetHandler simulation = fixture.player.checkManager.getListener(OffsetHandler.class);
+            Speed speed = fixture.player.checkManager.getListener(Speed.class);
+            Strafe strafe = fixture.player.checkManager.getListener(Strafe.class);
+            TimerCheck timer = fixture.player.checkManager.getCheck(TimerCheck.class);
+            assertTrue(fixture.capture.recordsVerbose(simulation));
+            assertTrue(fixture.capture.recordsVerbose(speed));
+            fixture.capture.flagged(simulation, 1, () -> "0.0313 0.0313,0,0");
+            fixture.capture.flagged(speed, 1, () -> "0.0313 0.0313,0,0");
+            fixture.capture.flagged(strafe, 1, () -> "0.5 0,0,0.5");
+            fixture.capture.flagged(speed, 2, () -> "0.7 0.7,0,0");
+            for (int i = 0; i < 3; i++) {
+                int index = i;
+                fixture.capture.flagged(timer, i, () -> "t" + index);
+            }
+            fixture.tickEnd();
+            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+            List<String> verbose = verdicts.get(verdicts.size() - 1).getFlagsList().stream()
+                    .map(Flag::getVerbose)
+                    .toList();
+            assertEquals(List.of("0.0313 0.0313,0,0", "", "", "", "t0", "t1", "t2"), verbose);
         }
     }
 

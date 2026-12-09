@@ -237,9 +237,10 @@ class CloudCaptureSegmentTest {
             AtomicInteger reads = new AtomicInteger();
             String longText = "x".repeat(IntakeWire.MAX_VERBOSE_BYTES * 2);
             for (int i = 0; i < IntakeWire.MAX_VERBOSE_FLAGS + 2; i++) {
+                int index = i;
                 fixture.capture.flagged(exploit, 1, () -> {
                     reads.incrementAndGet();
-                    return longText;
+                    return index + longText;
                 });
             }
             assertEquals(IntakeWire.MAX_VERBOSE_FLAGS, reads.get(), "a verbose was read past the verdict's room");
@@ -257,7 +258,7 @@ class CloudCaptureSegmentTest {
             for (int i = 0; i < first.size(); i++) {
                 String verbose = first.get(i).getVerbose();
                 if (i < IntakeWire.MAX_VERBOSE_FLAGS) {
-                    assertEquals("x".repeat(IntakeWire.MAX_VERBOSE_BYTES), verbose);
+                    assertEquals(i + "x".repeat(IntakeWire.MAX_VERBOSE_BYTES - 1), verbose);
                 } else {
                     assertEquals("", verbose);
                 }

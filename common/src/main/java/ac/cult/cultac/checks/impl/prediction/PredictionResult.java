@@ -16,6 +16,8 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.math.Vec3;
+import java.math.BigDecimal;
+import java.math.MathContext;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -26,6 +28,8 @@ import lombok.*;
 @Data
 @RequiredArgsConstructor
 public class PredictionResult {
+    private static final MathContext THREE_DIGITS = new MathContext(3);
+
     final CultPlayer player;
     final PredVector initialStartingVel;
     final SimulationContext simulationContext;
@@ -192,6 +196,36 @@ public class PredictionResult {
             }
         }
         return identifier;
+    }
+
+    /**
+     * A compact verbose of this result for the player's observer: the offset, the per-axis difference (predicted minus
+     * reported), the reality among several, and the Cult Log identifier once one exists. Never builds a log.
+     */
+    public String recordedVerbose() {
+        Vec3 predicted = javaReportedMovement != null ? javaReportedMovement : getLegacyLikePredictionVector();
+        Vec3 diff = predicted.subtract(getTarget());
+        StringBuilder text = new StringBuilder(64)
+                .append(compact(predicted.distanceTo(getTarget())))
+                .append(' ')
+                .append(compact(diff.x))
+                .append(',')
+                .append(compact(diff.y))
+                .append(',')
+                .append(compact(diff.z));
+        int reality = realities == null ? -1 : realities.indexOf(this);
+        if (reality >= 0 && realities.size() > 1)
+            text.append(" r").append(reality).append('/').append(realities.size());
+        if (identifier != 0) text.append(" #").append(identifier);
+        return text.toString();
+    }
+
+    /** {@code value} to three significant digits, in plain notation unless it is tiny. */
+    static String compact(double value) {
+        if (!Double.isFinite(value)) return Double.toString(value);
+        if (value == 0) return "0";
+        BigDecimal rounded = new BigDecimal(value).round(THREE_DIGITS).stripTrailingZeros();
+        return Math.abs(value) >= 1.0E-3 ? rounded.toPlainString() : rounded.toString();
     }
 
     public <T> T getProfileResult(Class<T> type) {
