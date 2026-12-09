@@ -9,6 +9,7 @@ import ac.cult.cultac.platform.api.manager.PlatformPluginManager;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.anticheat.LogUtil;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -41,6 +42,8 @@ public final class PredictionDiagnostics {
 
     /** The most bytes of the diag header's context pairs. */
     static final int MAX_CONTEXT_BYTES = 96;
+
+    private static final String CONTEXT_FIELD = ", context ";
 
     private static final AtomicBoolean readingServerFields = new AtomicBoolean();
     /** The diag header's server and plugins fields, read a tick after the upload loads; null until then or if unreadable. */
@@ -131,10 +134,16 @@ public final class PredictionDiagnostics {
             String gamemode,
             Map<String, String> context,
             @Nullable String serverFields) {
-        String pairs = contextPairs(context);
-        return "agent " + agent + ", client " + client + ", brand " + brand + ", ping " + ping + " ms, gamemode "
-                + gamemode + (pairs.isEmpty() ? "" : ", context " + pairs)
-                + (serverFields == null ? "" : ", " + serverFields);
+        String fixed = "agent " + agent + ", client " + client + ", brand " + headerText(brand) + ", ping " + ping
+                + " ms, gamemode " + gamemode;
+        String tail = serverFields == null ? "" : ", " + serverFields;
+        int room = DiagCuts.MAX_HEADER_BYTES - utf8Length(fixed) - utf8Length(tail) - CONTEXT_FIELD.length();
+        String pairs = contextPairs(context, Math.min(MAX_CONTEXT_BYTES, room));
+        return fixed + (pairs.isEmpty() ? "" : CONTEXT_FIELD + pairs) + tail;
+    }
+
+    private static int utf8Length(String text) {
+        return text.getBytes(StandardCharsets.UTF_8).length;
     }
 
     /** The applied game mode, followed by {@code /<sent>} when the server last sent another. */
@@ -148,10 +157,15 @@ public final class PredictionDiagnostics {
      * backend's context holds only ASCII without commas or spaces.
      */
     static String contextPairs(Map<String, String> context) {
+        return contextPairs(context, MAX_CONTEXT_BYTES);
+    }
+
+    /** {@link #contextPairs(Map)} cut to {@code maxBytes}, nothing when not even one pair fits. */
+    static String contextPairs(Map<String, String> context, int maxBytes) {
         StringBuilder pairs = new StringBuilder();
         for (Map.Entry<String, String> entry : new TreeMap<>(context).entrySet()) {
             int length = entry.getKey().length() + 1 + entry.getValue().length() + (pairs.isEmpty() ? 0 : 1);
-            if (pairs.length() + length > MAX_CONTEXT_BYTES) break;
+            if (pairs.length() + length > maxBytes) break;
             if (!pairs.isEmpty()) pairs.append(' ');
             pairs.append(entry.getKey()).append('=').append(entry.getValue());
         }
