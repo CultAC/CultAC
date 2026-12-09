@@ -379,7 +379,7 @@ Selectors match check names as case-insensitive substrings, so `CloudCombat` alo
 | `/cult label list <player>` | `cult.cloud.label` | The player's labels. |
 | `/cult label revoke <id> [reason]` | `cult.cloud.label` | Revokes a label. |
 | `/cult label <player>` | `cult.cloud.label` | On Paper, for a Java player: the label menu, a dialog for the verdict (Cheating, Suspected, or Clean with `cult.cloud.label.clean`), the checks, the confidence and a 1 to 30 day span (each staff member's last span is remembered), then a review with each check's flags over the span and any clashing label on file. Confirm closes the menu and one chat line says what was labelled. Bedrock players are pointed at the commands above. |
-| `/cult capture <player> [minutes] [reason]` | `cult.capture` | Asks the intake service to capture the player for diagnostics for 1 to 60 minutes (10 unless `minutes` says otherwise), as if it had asked to watch them. The answer says how often the service cuts a bundle besides those on flags, and how many captures your organization has live. |
+| `/cult capture <player> [duration] [reason]` | `cult.capture` | Asks the intake service to capture the player for diagnostics for 1 to 60 minutes (10 unless `duration` says otherwise, as `30`, `30m` or `1h`), as if it had asked to watch them. The answer says how often the service cuts a bundle besides those on flags, and how many captures your organization has live. |
 | `/cult capture list` | `cult.capture` | Your organization's live captures: player, time left, who asked and why. |
 | `/cult capture stop <player>` | `cult.capture` | Ends the player's capture. |
 
@@ -402,8 +402,10 @@ shown on one line.
 
 `/cult capture` sends the service the player's UUID, the minutes, the reason (at most 200 characters) and the name of
 the staff member or console that asked, with the server's API key. The service answers 403 when the key may not
-request captures or diagnostics are off for the organization, and 409, with the live captures listed, when the
-organization already has as many as it may. The answers staff see are the `capture-*` messages in the messages file.
+request captures or diagnostics are off for the organization. It answers 409 when there are too many live captures:
+with the organization's live captures listed when the organization already has as many as it may, or with the error
+`global-limit` when the service as a whole does, in which case a later try can succeed. The answers staff see are the
+`capture-*` messages in the messages file.
 
 ## When the upload turns itself off
 

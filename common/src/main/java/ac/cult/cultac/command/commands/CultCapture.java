@@ -18,6 +18,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.incendo.cloud.Command;
 import org.incendo.cloud.CommandManager;
@@ -28,19 +29,22 @@ import org.jetbrains.annotations.Nullable;
 /**
  * On-demand captures through the intake service, called with the server's key off the calling thread:
  * <ul>
- *   <li>{@code /cult capture <player> [minutes] [reason…]}: captures the player for 1 to 60 minutes, 10 by default
+ *   <li>{@code /cult capture <player> [duration] [reason…]}: captures the player for 1 to 60 minutes, 10 by default
  *   <li>{@code /cult capture list}: the organization's live requests
  *   <li>{@code /cult capture stop <player>}: ends the player's request
  * </ul>
  * Every invocation answers the sender, whatever fails.
  */
 public class CultCapture implements BuildableCommand {
-    private static final Pattern MINUTES = Pattern.compile("\\d{1,9}");
+    private static final Pattern DURATION = Pattern.compile("(\\d{1,9})([mh]?)");
+    /** The service's 409 error when its overall cap, not the organization's, is reached. */
+    static final String GLOBAL_LIMIT = "global-limit";
+
     private static final Pattern EPOCH = Pattern.compile("\\d{1,15}");
     /** Epoch values from here on are millis; below it, seconds (until the year 5138). */
     private static final long EPOCH_MILLIS_FROM = 100_000_000_000L;
 
-    /** The minutes and reason typed after the player; {@code minutes} is outside 1 to 60 when typed so. */
+    /** The minutes and reason typed after the player; {@code minutes} is outside 1 to 60 when typed so or unreadable. */
     record Options(int minutes, @Nullable String reason) {
         boolean valid() {
             return minutes >= CaptureClient.MIN_MINUTES && minutes <= CaptureClient.MAX_MINUTES;
@@ -66,15 +70,22 @@ public class CultCapture implements BuildableCommand {
         return BuildableCommand.root(commandManager).literal("capture").permission(CloudArguments.CAPTURE);
     }
 
-    /** {@code [minutes] [reason…]}: a leading number is the minutes, the rest the reason. */
+    /**
+     * {@code [duration] [reason…]}: a leading {@code 30}, {@code 30m} or {@code 1h} is the duration, the rest the
+     * reason; a leading word that starts with a digit but is no duration is refused as minutes outside 1 to 60.
+     */
     static Options options(@Nullable String typed) {
         if (typed == null || typed.isBlank()) return new Options(CaptureClient.DEFAULT_MINUTES, null);
         String text = typed.strip();
         int space = text.indexOf(' ');
         String first = space < 0 ? text : text.substring(0, space);
-        if (!MINUTES.matcher(first).matches()) return new Options(CaptureClient.DEFAULT_MINUTES, text);
+        if (!Character.isDigit(first.charAt(0))) return new Options(CaptureClient.DEFAULT_MINUTES, text);
         String reason = space < 0 ? null : text.substring(space + 1).strip();
-        return new Options(Integer.parseInt(first), reason == null || reason.isEmpty() ? null : reason);
+        if (reason != null && reason.isEmpty()) reason = null;
+        Matcher duration = DURATION.matcher(first);
+        if (!duration.matches()) return new Options(0, reason);
+        long minutes = Long.parseLong(duration.group(1)) * (duration.group(2).equals("h") ? 60 : 1);
+        return new Options((int) Math.min(minutes, Integer.MAX_VALUE), reason);
     }
 
     private void handleStart(CommandContext<Sender> context) {
@@ -82,7 +93,11 @@ public class CultCapture implements BuildableCommand {
         answering(sender, () -> {
             Options options = options(context.<String>optional("options").orElse(null));
             if (!options.valid()) {
-                tell(sender, "capture-minutes", "%prefix% &cMinutes must be 1 to 60.", Map.of());
+                tell(
+                        sender,
+                        "capture-minutes",
+                        "%prefix% &cThe duration must be 1 to 60 minutes, such as 30, 30m or 1h.",
+                        Map.of());
                 return;
             }
             CaptureClient client = client(sender);
@@ -92,7 +107,6 @@ public class CultCapture implements BuildableCommand {
                     context.get("player"),
                     target -> call(
                             sender,
-                            target.name(),
                             client.start(target.id(), options.minutes(), options.reason(), sender.getName()),
                             reply -> started(sender, target.name(), options.minutes(), reply)));
         });
@@ -132,7 +146,7 @@ public class CultCapture implements BuildableCommand {
         answering(sender, () -> {
             CaptureClient client = client(sender);
             if (client == null) return;
-            call(sender, "", client.list(), reply -> {
+            call(sender, client.list(), reply -> {
                 List<CaptureClient.Live> live = reply.live();
                 if (live.isEmpty()) {
                     tell(sender, "capture-list-none", "%prefix% &7No live captures in this organization.", Map.of());
@@ -173,7 +187,6 @@ public class CultCapture implements BuildableCommand {
                     context.get("player"),
                     target -> call(
                             sender,
-                            target.name(),
                             client.stop(target.id()),
                             reply -> tell(
                                     sender,
@@ -192,10 +205,7 @@ public class CultCapture implements BuildableCommand {
     }
 
     private static void call(
-            Sender sender,
-            String player,
-            CompletableFuture<CaptureClient.Reply> call,
-            Consumer<CaptureClient.Reply> success) {
+            Sender sender, CompletableFuture<CaptureClient.Reply> call, Consumer<CaptureClient.Reply> success) {
         call.whenComplete((reply, error) -> answering(sender, () -> {
             if (error != null) {
                 tell(
@@ -206,7 +216,7 @@ public class CultCapture implements BuildableCommand {
             } else if (reply.ok()) {
                 success.accept(reply);
             } else {
-                failed(sender, player, reply);
+                failed(sender, reply);
             }
         }));
     }
@@ -214,13 +224,13 @@ public class CultCapture implements BuildableCommand {
     /** A message at {@code key}, {@code fallback} when the messages file has none, with its placeholder values. */
     record Message(String key, String fallback, Map<String, String> values) {}
 
-    private static void failed(Sender sender, String player, CaptureClient.Reply reply) {
-        Message message = failure(player, reply, CultCapture::playerName);
+    private static void failed(Sender sender, CaptureClient.Reply reply) {
+        Message message = failure(reply, CultCapture::playerName);
         tell(sender, message.key(), message.fallback(), message.values());
     }
 
-    /** Why the service refused, by status, naming {@code player} where it applies and the live ones by {@code names}. */
-    static Message failure(String player, CaptureClient.Reply reply, UnaryOperator<String> names) {
+    /** Why the service refused, by status and error, naming the live captures by {@code names}. */
+    static Message failure(CaptureClient.Reply reply, UnaryOperator<String> names) {
         String said = reply.said();
         String reason = said.isEmpty() ? "no reason given" : said;
         return switch (reply.status()) {
@@ -238,10 +248,12 @@ public class CultCapture implements BuildableCommand {
                         "%prefix% &cThis server's cloud key may not request captures, or diagnostics are off for its"
                                 + " organization.",
                         Map.of());
-            case 404 ->
-                new Message(
-                        "capture-not-found", "%prefix% &7No live capture for &f%player%&7.", Map.of("player", player));
             case 409 -> {
+                if (GLOBAL_LIMIT.equals(reply.error()))
+                    yield new Message(
+                            "capture-global-limit",
+                            "%prefix% &cThe cloud has too many live captures right now. Try again later.",
+                            Map.of());
                 List<String> active = reply.activePlayers();
                 yield new Message(
                         "capture-limit",
