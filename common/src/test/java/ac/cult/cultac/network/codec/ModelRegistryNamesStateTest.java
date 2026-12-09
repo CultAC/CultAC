@@ -65,6 +65,25 @@ class ModelRegistryNamesStateTest {
     }
 
     @Test
+    void aConfigurationStartsWithoutAnUnpublishedOnesNames() {
+        var state = new ModelRegistryNamesState();
+        receive(state, 0);
+        state.beginConfiguration();
+        var received = receive(state, 1);
+        assertNames(expectedStaged(received), state.staged(false));
+    }
+
+    @Test
+    void aFallbackKeepsTheCurrentDimensionOrderWhenTheReceivedOneRepeatsAType() {
+        var state = new ModelRegistryNamesState();
+        var dimensions = state.snapshot().registries().get(ClientWorldRegistries.DIMENSIONS).names();
+        receive(state, 0);
+        receive(state, 0);
+        state.fallback();
+        assertEquals(dimensions, state.snapshot().registries().get(ClientWorldRegistries.DIMENSIONS).names());
+    }
+
+    @Test
     void everyGenerationAcrossServerSwitchesEqualsAFreshBuild() {
         var state = new ModelRegistryNamesState();
         assertFresh(state.snapshot());
