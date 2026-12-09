@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 
 class CultCaptureTest {
     private static CultCapture.Message failure(int status, String body) {
-        return CultCapture.failure("Steve", new CaptureClient.Reply(status, body), UnaryOperator.identity());
+        return CultCapture.failure(new CaptureClient.Reply(status, body), UnaryOperator.identity());
     }
 
     @Test
@@ -23,6 +23,12 @@ class CultCaptureTest {
         assertTrue(CultCapture.options("60").valid());
         assertFalse(CultCapture.options("61").valid());
         assertFalse(CultCapture.options("0 x").valid());
+        assertEquals(new CultCapture.Options(30, "flying"), CultCapture.options("30m flying"));
+        assertEquals(new CultCapture.Options(60, null), CultCapture.options("1h"));
+        assertFalse(CultCapture.options("2h").valid());
+        assertFalse(CultCapture.options("999999999h").valid());
+        assertEquals(new CultCapture.Options(0, "flying"), CultCapture.options("30s flying"));
+        assertFalse(CultCapture.options("3rd report").valid());
     }
 
     @Test
@@ -35,7 +41,10 @@ class CultCaptureTest {
         assertEquals("capture-key-refused", failure(401, "").key());
         assertEquals(
                 "capture-forbidden", failure(403, "{\"detail\":\"diag off\"}").key());
-        assertEquals(Map.of("player", "Steve"), failure(404, "").values());
+        assertEquals("capture-failed", failure(404, "").key());
+        CultCapture.Message global = failure(409, "{\"error\":\"global-limit\"}");
+        assertEquals("capture-global-limit", global.key());
+        assertEquals(Map.of(), global.values());
         CultCapture.Message limit = failure(409, "{\"error\":\"limit\",\"active\":[\"a\",\"b\",\"c\"]}");
         assertEquals("capture-limit", limit.key());
         assertEquals(Map.of("players", "a, b, c"), limit.values());

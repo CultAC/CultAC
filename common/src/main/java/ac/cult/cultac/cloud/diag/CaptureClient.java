@@ -69,6 +69,12 @@ public final class CaptureClient {
         public List<String> activePlayers() {
             return CaptureClient.activePlayers(body, mask);
         }
+
+        /** The {@code error} code of a JSON object answer, empty when it has none. */
+        public String error() {
+            JsonObject object = object(body);
+            return object == null ? "" : text(object, "error", mask);
+        }
     }
 
     /** A live request: the player's UUID as the service gave it, and the other fields as text, absent ones empty. */
