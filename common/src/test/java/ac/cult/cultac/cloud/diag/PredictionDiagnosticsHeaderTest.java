@@ -80,6 +80,28 @@ class PredictionDiagnosticsHeaderTest {
     }
 
     @Test
+    void aLongBrandWithCommasNeitherForgesFieldsNorPushesOutTheServerFields() {
+        String brand = "x, gamemode CREATIVE, context mode=duels, server fake, plugins none, pad-to-63";
+        brand = brand.substring(0, 63);
+        Map<String, String> context = new LinkedHashMap<>();
+        for (char key = 'a'; key < 'g'; key++) context.put(String.valueOf(key).repeat(16), "v".repeat(32));
+        for (String serverFields : List.of(SERVER_FIELDS, "server Paper, plugins none")) {
+            String header = PredictionDiagnostics.header(
+                    "0.1.0-HEAD-5611f5f", "1.21.11", brand, 114, "SPECTATOR/ADVENTURE", context, serverFields);
+            assertTrue(header.getBytes(StandardCharsets.UTF_8).length <= DiagCuts.MAX_HEADER_BYTES, header);
+            assertEquals(header, DiagCuts.boundHeader(header));
+            assertTrue(header.endsWith(", " + serverFields), header);
+            List<String> fields = Arrays.asList(header.split(", "));
+            assertEquals("brand " + brand.replace(',', ';').strip(), fields.get(2));
+            assertEquals("gamemode SPECTATOR/ADVENTURE", fields.get(4));
+            String afterGameMode = serverFields.equals(SERVER_FIELDS)
+                    ? "server Paper 1.21.11-123-main@abc1234 (MC: 1.21.11)"
+                    : "context " + "a".repeat(16) + "=" + "v".repeat(32);
+            assertEquals(afterGameMode, fields.get(5));
+        }
+    }
+
+    @Test
     void serverFieldsGoAfterTheGameMode() {
         String header = header(SERVER_FIELDS);
         assertEquals(
