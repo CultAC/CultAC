@@ -156,6 +156,27 @@ class CloudCaptureJoinTest {
     }
 
     @Test
+    void theProfileCarriesChannelsOnlyOnCaptureExtension1() {
+        for (int capture : new int[] {0, IntakeWire.CAPTURE_VERSION}) {
+            try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {
+                CloudCapture.segmentBinder((player, bind, playing) -> bind.accept("a"));
+                fixture.uplinks.profiles = true;
+                fixture.uplinks.terms = fixture.uplinks.terms.capture(capture);
+                fixture.player.pluginChannelManager.handleChannelRegistered("example:b");
+                fixture.player.pluginChannelManager.handleChannelRegistered("example:a");
+                fixture.install();
+                Profile profile = fixture.uplinks
+                        .socket("a")
+                        .of(IntakeMessage.KindCase.PROFILE)
+                        .get(0)
+                        .getProfile();
+                assertEquals(capture == 0 ? List.of() : List.of("example:a", "example:b"), profile.getChannelsList());
+                assertEquals(List.of(), profile.getModsList());
+            }
+        }
+    }
+
+    @Test
     void theProfileChecksStopWhenTheSegmentEndsOrLosesItsSocket() throws ReflectiveOperationException {
         for (boolean socketLost : new boolean[] {false, true}) {
             try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {

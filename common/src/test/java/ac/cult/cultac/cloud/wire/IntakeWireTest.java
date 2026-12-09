@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.cloud.intake.v3.Capture;
+import ac.cult.cultac.cloud.intake.v3.ChunkHeader;
 import ac.cult.cultac.cloud.intake.v3.Condition;
 import ac.cult.cultac.cloud.intake.v3.DiagPart;
 import ac.cult.cultac.cloud.intake.v3.Edition;
@@ -28,6 +29,7 @@ import ac.cult.cultac.cloud.intake.v3.Record;
 import ac.cult.cultac.cloud.intake.v3.Refused;
 import ac.cult.cultac.cloud.intake.v3.Replies;
 import ac.cult.cultac.cloud.intake.v3.Reply;
+import ac.cult.cultac.cloud.intake.v3.SectionSummary;
 import ac.cult.cultac.cloud.intake.v3.Setback;
 import ac.cult.cultac.cloud.intake.v3.SetbackKind;
 import ac.cult.cultac.cloud.intake.v3.TeamRole;
@@ -516,6 +518,50 @@ class IntakeWireTest {
         assertFalse(unknown.hasHorizontalSensitivity());
         assertFalse(unknown.hasVerticalSensitivity());
         assertFalse(unknown.hasFastMath());
+    }
+
+    @Test
+    void aClientProfileCarriesItsChannelsAndModsSortedUniqueAndCapped() throws InvalidProtocolBufferException {
+        ClientClassification types = new ClientClassification(
+                ClientClassification.Type.VANILLA, ClientClassification.Type.VANILLA, ClientClassification.Type.UNSET);
+        List<String> channels = new ArrayList<>();
+        for (int i = 0; i < IntakeWire.MAX_PROFILE_NAMES + 10; i++) channels.add(String.format("ns:c%03d", i));
+        Collections.reverse(channels);
+        channels.add("ns:c000");
+        String longName = "m".repeat(IntakeWire.MAX_PROFILE_NAME_BYTES + 40);
+        Profile profile = Intake.parseFrom(IntakeWire.profile(
+                        TEAM_PLAYER,
+                        new ClientProfile(
+                                false, 775, "26.3", "vanilla", types, 100, 100, false, channels, List.of(longName))))
+                .getMessages(0)
+                .getProfile();
+
+        assertEquals(IntakeWire.MAX_PROFILE_NAMES, profile.getChannelsCount());
+        assertEquals("ns:c000", profile.getChannels(0));
+        assertEquals("ns:c001", profile.getChannels(1));
+        assertEquals(String.format("ns:c%03d", IntakeWire.MAX_PROFILE_NAMES - 1), profile.getChannels(255));
+        assertEquals(List.of("m".repeat(IntakeWire.MAX_PROFILE_NAME_BYTES)), profile.getModsList());
+    }
+
+    @Test
+    void aChunkHeaderIsTheSchemasEncoding() throws InvalidProtocolBufferException {
+        byte[] written =
+                IntakeWire.chunkHeader(-3, 7, false, 2, new int[] {4096, 0}, new int[] {12, 0}, new int[] {-1, 0});
+        ChunkHeader expected = ChunkHeader.newBuilder()
+                .setX(-3)
+                .setZ(7)
+                .addSections(
+                        SectionSummary.newBuilder().setNonAir(4096).setFluid(12).setStatesHash(-1))
+                .addSections(SectionSummary.newBuilder().setStatesHash(0))
+                .build();
+
+        assertArrayEquals(expected.toByteArray(), written);
+        assertEquals(expected, ChunkHeader.parseFrom(written));
+        ChunkHeader forget = ChunkHeader.parseFrom(IntakeWire.chunkHeader(5, -9, true, 0, null, null, null));
+        assertTrue(forget.getForget());
+        assertEquals(5, forget.getX());
+        assertEquals(-9, forget.getZ());
+        assertEquals(0, forget.getSectionsCount());
     }
 
     @Test

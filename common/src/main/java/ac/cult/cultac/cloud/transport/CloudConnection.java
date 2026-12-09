@@ -298,11 +298,12 @@ public final class CloudConnection {
 
     /**
      * What the service agreed to at connect: intake protocol 5, and the columns (Chebyshev) and the sections above and
-     * below the player's within which its simulation world's sections stream.
+     * below the player's within which its simulation world's sections stream, and the capture extension it took (0 for
+     * none).
      */
-    public record Terms(int protocol, int chunkRadius, int sectionRadius) {
+    public record Terms(int protocol, int chunkRadius, int sectionRadius, int capture) {
         /** No socket: nothing streams, terrain included. */
-        public static final Terms NONE = new Terms(0, 0, 0);
+        public static final Terms NONE = new Terms(0, 0, 0, 0);
         /** Protocol 5's radii when connect's answer leaves them out. */
         public static final int DEFAULT_CHUNK_RADIUS = 2;
 
@@ -312,7 +313,17 @@ public final class CloudConnection {
 
         /** Protocol 5's terms: sections within {@code chunkRadius} columns and {@code sectionRadius} sections. */
         public static Terms sections(int chunkRadius, int sectionRadius) {
-            return new Terms(IntakeWire.PROTOCOL_5, chunkRadius, sectionRadius);
+            return new Terms(IntakeWire.PROTOCOL_5, chunkRadius, sectionRadius, 0);
+        }
+
+        /** These terms with capture extension {@code capture}. */
+        public Terms capture(int capture) {
+            return new Terms(protocol, chunkRadius, sectionRadius, capture);
+        }
+
+        /** Whether the service took capture extension 1: chunk headers, watched block updates, channels and mods. */
+        public boolean extended() {
+            return capture >= IntakeWire.CAPTURE_VERSION;
         }
 
         /** A socket agreed these terms: terrain goes out as sections of the simulation world. */
@@ -847,6 +858,7 @@ public final class CloudConnection {
             body.addProperty("diag", DiagWire.VERSION);
             if (offerTeam) body.addProperty("team", TeamSocket.VERSION);
             body.addProperty("profile", IntakeWire.PROFILE_VERSION);
+            body.addProperty("capture", IntakeWire.CAPTURE_VERSION);
             JsonObject agent = agent();
             body.add("agent", agent);
             HttpResponse<String> response = http.send(
@@ -1096,6 +1108,8 @@ public final class CloudConnection {
         TeamStateJson team;
         /** Present when the service takes the client profiles offered: the version taken. */
         Integer profile;
+        /** Present when the service takes the capture extension offered: the version taken. */
+        Integer capture;
 
         /** The diagnostics limits answered, clamped; null when the service took none. */
         Limits diagLimits() {
@@ -1124,11 +1138,12 @@ public final class CloudConnection {
                     || sectionRadius != null && sectionRadius > Terms.MAX_RADIUS;
         }
 
-        /** Protocol 5's terms, its radii defaulting when absent. */
+        /** Protocol 5's terms, its radii defaulting when absent, and no capture extension unless one is answered. */
         Terms terms() {
             return Terms.sections(
-                    radius(chunkRadius, Terms.DEFAULT_CHUNK_RADIUS),
-                    radius(sectionRadius, Terms.DEFAULT_SECTION_RADIUS));
+                            radius(chunkRadius, Terms.DEFAULT_CHUNK_RADIUS),
+                            radius(sectionRadius, Terms.DEFAULT_SECTION_RADIUS))
+                    .capture(capture == null ? 0 : Math.clamp(capture, 0, IntakeWire.CAPTURE_VERSION));
         }
     }
 

@@ -44,6 +44,9 @@ message ConnectRequest {
   optional uint32 team = 6;
   // The client profile version the server offers (1); absent when it sends no client profiles.
   optional uint32 profile = 7;
+  // The capture-extension version the plugin speaks: 1 = chunk_header records, block updates while watched,
+  // Profile channels and mods.
+  optional uint32 capture = 8;
 }
 
 message Agent {
@@ -71,6 +74,9 @@ message ConnectResponse {
   TeamState team = 6;
   // Present when the service takes the client profiles the request offered: the version taken.
   optional uint32 profile = 7;
+  // The capture-extension version the service accepts, at most the request's. The plugin sends no extension
+  // record or field unless this is at least 1.
+  optional uint32 capture = 8;
 }
 
 // A message from the server.
@@ -227,8 +233,10 @@ message Record {
     BlockRecord block = 12;
     // Protocol 5: a held section left the player's range; the receiver drops it.
     SectionGone section_gone = 14;
+    // Capture extension 1, while the player is watched: a level_chunk_with_light or forget_level_chunk as sent.
+    ChunkHeader chunk_header = 20;
   }
-  // Bodies use fields 1 to 12 and 14; 20 and above are free for record kinds to come. Every length-delimited field of a
+  // Bodies use fields 1 to 12, 14 and 20; 21 and above are free for record kinds to come. Every length-delimited field of a
   // Record is its body, so a field that is not a body is never length-delimited; ping is the one body that is not.
   //
   // Protocol 4's pending pings: sender and receiver each keep the pings of a player's stream sent as ping markers and
@@ -287,6 +295,23 @@ message SectionGone {
   sint32 x = 1;
   sint32 y = 2;
   sint32 z = 3;
+}
+
+// A summary of one clientbound level_chunk_with_light (or forget_level_chunk) as the server sent it, recorded
+// in the frame where it passed. Sections run bottom to top, one per section the packet carries.
+message ChunkHeader {
+  sint32 x = 1;
+  sint32 z = 2;
+  bool forget = 3;
+  repeated SectionSummary sections = 4;
+}
+
+message SectionSummary {
+  uint32 non_air = 1;
+  // The section's fluid count on protocols that send one (775 and later), else 0.
+  uint32 fluid = 2;
+  // CRC32C of the section's block-state paletted container bytes exactly as sent.
+  fixed32 states_hash = 3;
 }
 
 // Who wrote a clientbound ping, and where it stands to what it proves.
@@ -835,4 +860,8 @@ message Profile {
   optional double vertical_sensitivity = 10;
   // Whether the client uses fast trigonometry (OptiFine's fast math); absent for Bedrock.
   optional bool fast_math = 11;
+  // The client's registered and seen plugin channel names, sorted; at most 256 names of at most 128 bytes.
+  repeated string channels = 12;
+  // Mods the client reports (Lunar's mod list), sorted; at most 256 names of at most 128 bytes.
+  repeated string mods = 13;
 }

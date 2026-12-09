@@ -144,6 +144,42 @@ public final class PalettedSection {
                 !version.atLeast(ProtocolVersion.V1_21_5));
     }
 
+    /** Moves past a block container in {@code version}'s framing, as {@link #readBlocks} reads it, holding nothing. */
+    public static void skipBlocks(ByteBuf input, ProtocolVersion version, int registrySize) {
+        skip(input, 4096, 4, 8, registrySize, !version.atLeast(ProtocolVersion.V1_21_5));
+    }
+
+    /** Moves past a biome container in {@code version}'s framing, as {@link #readBiomes} reads it, holding nothing. */
+    public static void skipBiomes(ByteBuf input, ProtocolVersion version, int registrySize) {
+        skip(
+                input,
+                biomeCells(version),
+                1,
+                biomeLocalBits(version),
+                registrySize,
+                !version.atLeast(ProtocolVersion.V1_21_5));
+    }
+
+    private static void skip(
+            ByteBuf input, int size, int minimumBits, int maximumLocalBits, int registrySize, boolean lengthPrefixed) {
+        int requestedBits = input.readByte();
+        boolean global = requestedBits < 0 || requestedBits > maximumLocalBits;
+        if (global && registrySize <= 0) throw new IllegalArgumentException("Unknown global palette registry size");
+        int bits = requestedBits == 0
+                ? 0
+                : global ? 32 - Integer.numberOfLeadingZeros(registrySize - 1) : Math.max(minimumBits, requestedBits);
+        if (bits == 0 && !global) {
+            Wire.readVarInt(input);
+        } else if (!global) {
+            int paletteSize = Wire.readLength(input, bits <= 4 ? 1 << bits : input.readableBytes());
+            for (int i = 0; i < paletteSize; i++) Wire.readVarInt(input);
+        }
+        int words = bits == 0 ? 0 : (size + 64 / bits - 1) / (64 / bits);
+        if (lengthPrefixed) words = Wire.readLength(input, input.readableBytes() / Long.BYTES);
+        Wire.requireBytes(input, words * Long.BYTES);
+        input.skipBytes(words * Long.BYTES);
+    }
+
     /** {@link #readBlocks(ByteBuf, ProtocolVersion, int)} then {@link #remap}, remapping the read storage in place. */
     public static PalettedSection readBlocks(
             ByteBuf input, ProtocolVersion version, int registrySize, IntUnaryOperator mapper, int targetRegistrySize) {

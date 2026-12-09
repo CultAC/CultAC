@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeSet;
 import java.util.UUID;
 
 /**
@@ -57,6 +58,8 @@ public final class IntakeWire {
     public static final int PROTOCOL_5 = 5;
     /** The client profile version connect offers. */
     public static final int PROFILE_VERSION = 1;
+    /** The capture extension connect offers: chunk headers and block updates while watched, channels and mods. */
+    public static final int CAPTURE_VERSION = 1;
 
     /** The message flag: what follows the flags byte is compressed, as the socket's zstd frame. */
     public static final int COMPRESSED = 0x01;
@@ -92,6 +95,12 @@ public final class IntakeWire {
 
     public static final int BLOCK = 12;
     public static final int SECTION_GONE = 14;
+    /** Capture extension 1: a chunk packet's summary while the player is watched. */
+    public static final int CHUNK_HEADER = 20;
+    /** Profile names one list carries at most, and the most UTF-8 bytes each keeps. */
+    public static final int MAX_PROFILE_NAMES = 256;
+
+    public static final int MAX_PROFILE_NAME_BYTES = 128;
     /** Record's advance_nanos, in microseconds. */
     private static final int ADVANCE_NANOS = 15;
 
@@ -312,7 +321,62 @@ public final class IntakeWire {
             built.setHorizontalSensitivity(profile.horizontalSensitivity());
         if (Double.isFinite(profile.verticalSensitivity())) built.setVerticalSensitivity(profile.verticalSensitivity());
         if (profile.fastMath() != null) built.setFastMath(profile.fastMath());
+        built.addAllChannels(profileNames(profile.channels()));
+        built.addAllMods(profileNames(profile.mods()));
         return entry(IntakeMessage.newBuilder().setProfile(built).build());
+    }
+
+    /** {@code names} cut to {@link #MAX_PROFILE_NAME_BYTES} each, sorted and unique: the first {@link #MAX_PROFILE_NAMES}. */
+    static List<String> profileNames(List<String> names) {
+        if (names.isEmpty()) return List.of();
+        TreeSet<String> kept = new TreeSet<>();
+        for (String name : names) {
+            if (name != null && !name.isEmpty()) kept.add(truncate(name, MAX_PROFILE_NAME_BYTES));
+        }
+        List<String> sorted = new ArrayList<>(Math.min(kept.size(), MAX_PROFILE_NAMES));
+        for (String name : kept) {
+            if (sorted.size() == MAX_PROFILE_NAMES) break;
+            sorted.add(name);
+        }
+        return sorted;
+    }
+
+    /**
+     * A {@code chunk_header} record's body: chunk {@code x}, {@code z}, whether it is a forget, and each section's
+     * non-air count, fluid count and block-state hash, bottom to top, {@code count} of them.
+     */
+    public static byte[] chunkHeader(int x, int z, boolean forget, int count, int[] nonAir, int[] fluid, int[] hash) {
+        int size = (x == 0 ? 0 : CodedOutputStream.computeSInt32Size(1, x))
+                + (z == 0 ? 0 : CodedOutputStream.computeSInt32Size(2, z));
+        if (forget) size += CodedOutputStream.computeBoolSize(3, true);
+        for (int i = 0; i < count; i++) {
+            int section = sectionSummarySize(nonAir[i], fluid[i], hash[i]);
+            size += CodedOutputStream.computeTagSize(4) + CodedOutputStream.computeUInt32SizeNoTag(section) + section;
+        }
+        byte[] body = new byte[size];
+        CodedOutputStream out = CodedOutputStream.newInstance(body);
+        try {
+            if (x != 0) out.writeSInt32(1, x);
+            if (z != 0) out.writeSInt32(2, z);
+            if (forget) out.writeBool(3, true);
+            for (int i = 0; i < count; i++) {
+                out.writeTag(4, WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                out.writeUInt32NoTag(sectionSummarySize(nonAir[i], fluid[i], hash[i]));
+                if (nonAir[i] != 0) out.writeUInt32(1, nonAir[i]);
+                if (fluid[i] != 0) out.writeUInt32(2, fluid[i]);
+                if (hash[i] != 0) out.writeFixed32(3, hash[i]);
+            }
+            out.checkNoSpaceLeft();
+        } catch (IOException impossible) {
+            throw new UncheckedIOException(impossible);
+        }
+        return body;
+    }
+
+    private static int sectionSummarySize(int nonAir, int fluid, int hash) {
+        return (nonAir == 0 ? 0 : CodedOutputStream.computeUInt32Size(1, nonAir))
+                + (fluid == 0 ? 0 : CodedOutputStream.computeUInt32Size(2, fluid))
+                + (hash == 0 ? 0 : CodedOutputStream.computeFixed32Size(3, hash));
     }
 
     private static String clientType(ClientClassification.Type type) {
