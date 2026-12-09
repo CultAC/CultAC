@@ -530,6 +530,7 @@ class IntakeWireTest {
         for (int i = 0; i < IntakeWire.MAX_PROFILE_NAMES + 10; i++) channels.add(String.format("ns:c%03d", i));
         Collections.reverse(channels);
         channels.add("ns:c000");
+        channels.add("zmod:a");
         String longName = "m".repeat(IntakeWire.MAX_PROFILE_NAME_BYTES + 40);
         Profile profile = Intake.parseFrom(IntakeWire.profile(
                         TEAM_PLAYER,
@@ -541,7 +542,10 @@ class IntakeWireTest {
         assertEquals(IntakeWire.MAX_PROFILE_NAMES, profile.getChannelsCount());
         assertEquals("ns:c000", profile.getChannels(0));
         assertEquals("ns:c001", profile.getChannels(1));
-        assertEquals(String.format("ns:c%03d", IntakeWire.MAX_PROFILE_NAMES - 1), profile.getChannels(255));
+        assertEquals("ns:c253", profile.getChannels(253));
+        assertEquals("zmod:a", profile.getChannels(254));
+        assertEquals("~truncated 12", profile.getChannels(255));
+        assertEquals(List.of("a:1", "b:1"), IntakeWire.profileNames(List.of("b:1", "a:1", "a:1")));
         assertEquals(List.of("m".repeat(IntakeWire.MAX_PROFILE_NAME_BYTES)), profile.getModsList());
     }
 
