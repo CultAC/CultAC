@@ -374,7 +374,7 @@ public final class CloudCapture implements PlayerObserver {
         if (channel == null || idle || check instanceof Cloud || check instanceof CloudFlagCheck) return;
         try {
             String name = checkName(check);
-            String text = verbose != null && VERBOSE_CHECKS.contains(name) && keepsVerbose() && tickFlags.verboseRoom()
+            String text = verbose != null && sendsVerbose(check, name) && keepsVerbose() && tickFlags.verboseRoom()
                     ? render(verbose)
                     : null;
             tickFlags.add(name, violations, text);
@@ -393,11 +393,16 @@ public final class CloudCapture implements PlayerObserver {
         }
     }
 
+    /** Whether a flag of {@code check}, named {@code name}, carries its verbose: a check on trial sends every one. */
+    private static boolean sendsVerbose(Check check, String name) {
+        return check.isCloudVerboseOnly() || VERBOSE_CHECKS.contains(name);
+    }
+
     @Override
     public boolean recordsVerbose(Check check) {
         if (!keepsVerbose() || idle || check instanceof Cloud || check instanceof CloudFlagCheck) return false;
         try {
-            return VERBOSE_CHECKS.contains(checkName(check));
+            return sendsVerbose(check, checkName(check));
         } catch (Throwable failure) {
             failed("verbose", failure);
             return false;

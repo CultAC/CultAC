@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.CloudVerboseOnly;
 import ac.cult.cultac.checks.impl.chat.ChatB;
 import ac.cult.cultac.checks.impl.crash.CrashE;
 import ac.cult.cultac.checks.impl.exploit.ExploitA;
@@ -194,6 +196,31 @@ class CloudCaptureIsolationTest {
     }
 
     @Test
+    void aCheckOnTrialSendsItsVerboseThoughNoListNamesIt() {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            OnTrial trial = new OnTrial(fixture.player);
+            assertFalse(CloudCapture.VERBOSE_CHECKS.contains(trial.getLatestName()));
+            assertTrue(fixture.capture.recordsVerbose(trial));
+
+            assertFalse(trial.flag("reach=3.2"));
+            assertFalse(trial.flag("reach=3.4"));
+            assertEquals(0, trial.getViolations());
+            fixture.tickEnd();
+            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
+            assertEquals(
+                    List.of("OnTrialProbe", "OnTrialProbe"),
+                    flags.stream().map(Flag::getCheck).toList());
+            assertEquals(
+                    List.of("reach=3.2", "reach=3.4"),
+                    flags.stream().map(Flag::getVerbose).toList());
+            assertEquals(
+                    List.of(100, 200),
+                    flags.stream().map(Flag::getViolationsHundredths).toList());
+        }
+    }
+
+    @Test
     void aCheckWhoseVerboseHoldsTextAPlayerWroteSendsNone() {
         try (CaptureFixture fixture = joined(Host.SERVER)) {
             List<Check> checks = List.of(
@@ -377,6 +404,18 @@ class CloudCaptureIsolationTest {
                 ServerboundPackets.INTERACT,
                 new ServerboundInteract(100, InteractAction.ATTACK, Hand.MAIN_HAND, Optional.empty(), false)));
         return reach;
+    }
+
+    @CloudVerboseOnly
+    static final class OnTrial extends Check {
+        OnTrial(CultPlayer player) {
+            super(
+                    player,
+                    CheckInfo.builder()
+                            .name("OnTrialProbe")
+                            .stableKey("cult.test.on_trial_probe")
+                            .build());
+        }
     }
 
     /** A check that declares no name. */
