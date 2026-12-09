@@ -60,6 +60,12 @@ public class GhostBlockMitigator extends CultProcessor implements PostPrediction
         // The movement holds only where a predicted block is not in the client's level.
         if (result.isServerStateWorld()) player.getSetbackTeleportUtil().executeForceResync("places");
 
+        // The movement meets a block the client holds where the server refused it and holds nothing to stand on.
+        var moved = result.getSimulationContext();
+        if (moved != null && player.compensatedWorld.meetsRefusalUnderClient(moved.getStart(), moved.getEnd())) {
+            player.getSetbackTeleportUtil().executeForceResync("refused place");
+        }
+
         if (result.getFlagSeverity() > 0
                 && (player.isBedrockMovement() || !player.getSetbackTeleportUtil().resyncsClient())
                 && meetsPendingPlacement(

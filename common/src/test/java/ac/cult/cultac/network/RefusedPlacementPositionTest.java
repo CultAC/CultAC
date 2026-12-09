@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -246,7 +245,7 @@ class RefusedPlacementPositionTest {
             assertEquals(0, s.setbacks);
             assertTrue(s.flags.isEmpty(), s.flags.toString());
             assertEquals(EDGE.x + 1.0, s.furthestEast, 0.05);
-            assertEquals(AIR, s.world(PAST_FLOOR));
+            assertEquals(STONE, s.world(PAST_FLOOR), "the client has not applied the acknowledgement");
             double safe = s.f.player.getSetbackTeleportUtil().safePosition().getPos().x;
             assertTrue(safe < LEFT_FLOOR, "the setback target left the floor: x " + safe);
         }
@@ -265,8 +264,8 @@ class RefusedPlacementPositionTest {
             var world = s.f.player.compensatedWorld;
             Vec3 first = new Vec3(9.5, FLOOR_Y, 0.5);
             Vec3 second = new Vec3(10.5, FLOOR_Y, 0.5);
-            assertArrayEquals(new long[] {PAST_FLOOR.asLong()}, world.placedBlocksMeeting(first, first));
-            assertEquals(0, world.placedBlocksMeeting(second, second).length);
+            assertFalse(world.meetsRefusalUnderClient(first, first), "the client stands on its first placement");
+            assertTrue(world.meetsRefusalUnderClient(second, second), "the second stands against no server block");
         }
     }
 
@@ -314,6 +313,8 @@ class RefusedPlacementPositionTest {
             client.place(new BlockPos(8, FLOOR_Y - 1, 0), Direction.EAST);
             assertEquals(STONE, s.world(PAST_FLOOR), "the server has not answered");
             s.endTick();
+            assertEquals(STONE, s.world(PAST_FLOOR), "the client has not applied the acknowledgement");
+            for (int tick = 0; tick < 12; tick++) s.endTick();
             assertEquals(COBBLESTONE, s.world(PAST_FLOOR));
             assertFalse(s.f.player.compensatedWorld.hasPendingBlockPrediction(PAST_FLOOR));
 

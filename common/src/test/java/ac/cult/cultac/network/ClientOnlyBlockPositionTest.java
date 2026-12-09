@@ -303,7 +303,10 @@ class ClientOnlyBlockPositionTest {
          * floor the server has.
          */
         void drop() {
-            for (int tick = 0; s.f.player.compensatedWorld.holdsClientOnly() && tick < 2000; tick++) s.endTick();
+            var world = s.f.player.compensatedWorld;
+            for (int tick = 0; (world.holdsClientOnly() || world.hasPendingBlockPredictions()) && tick < 2000; tick++) {
+                s.endTick();
+            }
             vy = (0 - 0.08) * (double) 0.98F;
             fall();
         }
