@@ -64,9 +64,7 @@ public class GhostBlockMitigator extends CultProcessor implements PostPrediction
         var moved = result.getSimulationContext();
         if (moved != null
                 && player.compensatedWorld.meetsRefusalUnderClient(
-                        moved.getStart(),
-                        moved.getEnd(),
-                        () -> moved.getFromActualPose().union(moved.getToActualPose()))) {
+                        moved.getStart(), moved.getEnd(), moved::getFromActualPose, moved::getToActualPose)) {
             player.getSetbackTeleportUtil().executeForceResync("refused place");
         }
 

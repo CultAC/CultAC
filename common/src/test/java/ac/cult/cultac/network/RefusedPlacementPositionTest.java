@@ -267,10 +267,10 @@ class RefusedPlacementPositionTest {
             Vec3 first = new Vec3(9.5, FLOOR_Y, 0.5);
             Vec3 second = new Vec3(10.5, FLOOR_Y, 0.5);
             assertFalse(
-                    world.meetsRefusalUnderClient(first, first, () -> standing(first)),
+                    world.meetsRefusalUnderClient(first, first, () -> standing(first), () -> standing(first)),
                     "the client stands on its first placement");
             assertTrue(
-                    world.meetsRefusalUnderClient(second, second, () -> standing(second)),
+                    world.meetsRefusalUnderClient(second, second, () -> standing(second), () -> standing(second)),
                     "the second stands against no server block");
         }
     }
