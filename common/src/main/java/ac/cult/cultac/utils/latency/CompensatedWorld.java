@@ -993,9 +993,18 @@ public class CompensatedWorld {
         return !clientOnly.isEmpty();
     }
 
-    /** Whether the client holds a block at {@code pos} where the server holds none. */
+    /**
+     * Whether the client holds a block at {@code pos} where the server holds none. A position of
+     * {@link #refusedUnapplied} holds the client's prediction in the world; the server handles a use after every
+     * update it has sent, so its newest sent state is the one it holds there.
+     */
     public boolean holdsBlockServerLacks(BlockPos pos) {
-        return clientOnly.holds(pos.asLong()) && isAir(getBlockStateIdAt(pos));
+        long position = pos.asLong();
+        if (clientOnly.holds(position) && isAir(getBlockStateIdAt(pos))) return true;
+        List<BlockPos> refused = refusedUnapplied.get(position);
+        if (refused == null || !holdsRefused(position, refused)) return false;
+        int server = getServerSentBlockStateIdAt(pos);
+        return server != UNKNOWN_SERVER_STATE && isAir(server);
     }
 
     /**
