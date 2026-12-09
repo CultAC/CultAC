@@ -29,6 +29,7 @@ public final class RemoteCommandSource implements Sender {
             "cult.runtimes",
             "cult.cloud",
             "cult.cloud.label",
+            "cult.capture",
             "cult.net",
             "cult.net.status",
             "cult.net.reload",

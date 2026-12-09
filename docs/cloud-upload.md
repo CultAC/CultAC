@@ -38,11 +38,15 @@ While the upload is on, each player's session is streamed from the moment they r
 - **Diagnostics bundles, only on request.** When the intake service asks to watch a player, CultAC keeps a short ring
   of that player's prediction traces (positions, velocities, the nearby block grid, the boxes of nearby entities,
   other players included, the player's name and the world name, under a header with the plugin version, client
-  version, brand and ping, the server software, and the version of any enabled plugin known to rewrite movement or
-  packets, such as ViaVersion or ProtocolLib) and uploads a window of it when the service asks for one. Nothing is kept or sent for
-  unwatched players. When the service takes capture extension 1, a watched player's block updates and forgotten
-  chunks are captured as received, and each chunk the player receives or forgets is summarized: its position and,
-  per section, the non-air and fluid block counts and a hash of the block states.
+  version, brand and ping, the player's game mode, the diagnostic context the player's backend gives them through the
+  companion's `DiagnosticContext` API (up to 6 short `key=value` pairs such as the mode, scenario or map they play;
+  see the [companion README](../paper-companion/README.md#diagnostic-context)), the server software, and the version
+  of any enabled plugin known to rewrite movement or packets, such as ViaVersion or ProtocolLib) and uploads a window
+  of it when the service asks for one. Nothing is kept or sent for unwatched players. When the service takes capture
+  extension 1, a watched player's block updates and forgotten chunks are captured as received, and each chunk the
+  player receives or forgets is summarized: its position and, per section, the non-air and fluid block counts and a
+  hash of the block states. Staff with `cult.capture` can ask the service to watch a named player for a while with
+  `/cult capture` (see [Commands](#commands)).
 - **Staff portal roles, only with `cloud.team-sync`.** Off by default. When on, the UUID, name and portal role of
   players holding a `cult.portal.*` permission, and of synced players who lost it, are sent to the intake service so
   its portal lists them in your organization. See [Team sync](#team-sync).
@@ -375,8 +379,11 @@ Selectors match check names as case-insensitive substrings, so `CloudCombat` alo
 | `/cult label list <player>` | `cult.cloud.label` | The player's labels. |
 | `/cult label revoke <id> [reason]` | `cult.cloud.label` | Revokes a label. |
 | `/cult label <player>` | `cult.cloud.label` | On Paper, for a Java player: the label menu, a dialog for the verdict (Cheating, Suspected, or Clean with `cult.cloud.label.clean`), the checks, the confidence and a 1 to 30 day span (each staff member's last span is remembered), then a review with each check's flags over the span and any clashing label on file. Confirm closes the menu and one chat line says what was labelled. Bedrock players are pointed at the commands above. |
+| `/cult capture <player> [minutes] [reason]` | `cult.capture` | Asks the intake service to capture the player for diagnostics for 1 to 60 minutes (10 unless `minutes` says otherwise), as if it had asked to watch them. The answer says how often the service cuts a bundle besides those on flags, and how many captures your organization has live. |
+| `/cult capture list` | `cult.capture` | Your organization's live captures: player, time left, who asked and why. |
+| `/cult capture stop <player>` | `cult.capture` | Ends the player's capture. |
 
-On Paper the four permissions default to operators. Behind Velocity these commands run only on the proxy, from its
+On Paper these permissions default to operators. Behind Velocity these commands run only on the proxy, from its
 console or from a player in game: the proxy refuses them when a backend forwards them, whoever it names as the sender.
 
 Findings come from the intake service while the upload is configured and are kept in memory: 200 per player and
@@ -392,6 +399,11 @@ is used. Cheats the service no longer offers still show their names on stored la
 8 at once, each name remembered for 10 minutes), so `/cult findings` and `/cult label` refuse on an offline-mode
 server that has no online-mode proxy in front. The service calls run off the calling thread, and the service's text is
 shown on one line.
+
+`/cult capture` sends the service the player's UUID, the minutes, the reason (at most 200 characters) and the name of
+the staff member or console that asked, with the server's API key. The service answers 403 when the key may not
+request captures or diagnostics are off for the organization, and 409, with the live captures listed, when the
+organization already has as many as it may. The answers staff see are the `capture-*` messages in the messages file.
 
 ## When the upload turns itself off
 

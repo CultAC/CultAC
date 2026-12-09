@@ -187,6 +187,11 @@ bukkit {
             default = Permission.Default.OP
         }
 
+        register("cult.capture") {
+            description = "Request on-demand captures of players from the cloud"
+            default = Permission.Default.OP
+        }
+
         register("cult.cloud.label.clean") {
             description = "Offer Clean in the label menu"
             default = Permission.Default.OP
