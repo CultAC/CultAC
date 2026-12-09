@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 /**
  * One player's capture as it goes to the service: packets gathered into frames, a frame cut at each of the client's
@@ -34,6 +35,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>On intake protocol 5 chunk and block-change packets never go out: the terrain is the player's simulation world,
  * its sections in range sent as {@link Sections} decides, into the open frame. Before JOIN they are not kept either.
+ * On a socket that took capture extension 1, while the player is watched, the block updates and forgets the policy asks
+ * for go out as clientbound records, and each chunk or forget packet as a {@code chunk_header} record.
  */
 public final class CaptureStream {
     /** Where records go, and the server's shared budget for every frame retained until it is sent or dropped. */
@@ -326,6 +329,10 @@ public final class CaptureStream {
 
     /** The client protocol's chunk packets; null until set. */
     private ChunkIds chunkIds;
+    /** Reads chunk packets into capture extension 1's headers; null until set. */
+    private ChunkHeaders headers;
+    /** Whether the player is watched now; read only for chunk and block-change packets. */
+    private BooleanSupplier watched = () -> false;
 
     /** The player's simulation world, which protocol 5 sends its terrain from; null until set. */
     private Sections.Terrain terrain;
@@ -405,6 +412,16 @@ public final class CaptureStream {
     /** The client protocol's chunk packets, which protocol 5 leaves out as its terrain goes as sections. */
     public void chunks(ChunkIds ids) {
         chunkIds = ids;
+    }
+
+    /** What reads the client protocol's chunk packets into headers. */
+    public void headers(ChunkHeaders headers) {
+        this.headers = headers;
+    }
+
+    /** Whether the player is watched, read on the event loop for chunk and block-change packets only. */
+    public void watched(BooleanSupplier watched) {
+        this.watched = watched;
     }
 
     /** The player's simulation world, read on the event loop: protocol 5's terrain. */
@@ -489,15 +506,17 @@ public final class CaptureStream {
         }
     }
 
-    /** On protocol 5, the ids asked for less the chunk and block packets, whose terrain goes out as sections. */
+    /**
+     * On protocol 5, the ids asked for less the chunk and block packets, whose terrain goes out as sections; capture
+     * extension 1 keeps the block updates and forgets, which go out only while the player is watched.
+     */
     private int[] withoutTerrain(int[] clientbound) {
         ChunkIds ids = chunkIds;
         if (ids == null) return clientbound;
+        boolean extended = terms.extended();
         return Arrays.stream(clientbound)
                 .filter(id -> id != ids.levelChunk()
-                        && id != ids.forget()
-                        && id != ids.blockUpdate()
-                        && id != ids.sectionUpdate())
+                        && (extended || id != ids.forget() && id != ids.blockUpdate() && id != ids.sectionUpdate()))
                 .toArray();
     }
 
@@ -545,7 +564,7 @@ public final class CaptureStream {
     /** Whether a packet would be kept, so its bytes are copied only then. */
     public boolean wants(int kind, int id) {
         if (!capturing() || overflow || id < 0) return false;
-        if (kind == IntakeWire.CLIENTBOUND && terrainPacket(id)) return false;
+        if (kind == IntakeWire.CLIENTBOUND && terrainPacket(id)) return watchedTerrain(id);
         Policy known = policy;
         // Once the service has answered, what it does not want is not even held.
         if (known == null) return true;
@@ -617,7 +636,7 @@ public final class CaptureStream {
             lastServerbound = -1;
         }
         if (!capturing() || overflow) return;
-        if (kind == IntakeWire.CLIENTBOUND && terrainPacket(id)) return;
+        if (kind == IntakeWire.CLIENTBOUND && terrainPacket(id) && !watchedTerrain(id)) return;
         boolean unstripped = false;
         if (text != null) {
             boolean serverbound = kind == IntakeWire.SERVERBOUND;
@@ -684,6 +703,32 @@ public final class CaptureStream {
                         || id == ids.forget()
                         || id == ids.blockUpdate()
                         || id == ids.sectionUpdate());
+    }
+
+    /**
+     * Whether a block update, section update or forget goes out as it was sent: the policy kept it under capture
+     * extension 1 and the player is watched. A chunk packet never does.
+     */
+    private boolean watchedTerrain(int id) {
+        Policy known = policy;
+        return known != null
+                && id != chunkIds.levelChunk()
+                && Policy.has(known.clientbound(), id)
+                && watched.getAsBoolean();
+    }
+
+    /**
+     * A clientbound packet passed: when it loads or forgets a chunk, the socket took capture extension 1 and the player
+     * is watched, its {@code chunk_header} record goes into the open frame. {@code packet} is read in place and left as
+     * it is.
+     */
+    public void header(int id, ByteBuf packet, long nanos) {
+        ChunkIds ids = chunkIds;
+        if (ids == null || id < 0 || id != ids.levelChunk() && id != ids.forget()) return;
+        if (!joined || overflow || policy == null || headers == null || !terms.extended() || !watched.getAsBoolean())
+            return;
+        byte[] body = headers.read(packet, id == ids.forget());
+        if (body != null) put(IntakeWire.CHUNK_HEADER, -1, body, 0, body.length, nanos, 0, 0, tapped, 0, false);
     }
 
     /** A record of protocol 5's terrain into the open frame; false when the frame dropped it. */
@@ -1072,7 +1117,7 @@ public final class CaptureStream {
             if (ping) pingAt++;
             if (kind == IntakeWire.META) {
                 limit = MAX_META_BYTES;
-            } else if (terrainRecord(kind)) {
+            } else if (terrainRecord(kind) || kind == IntakeWire.CHUNK_HEADER) {
                 limit = MAX_CLIENTBOUND_BYTES;
             } else if (kind == IntakeWire.WORLD) {
                 limit = 16;

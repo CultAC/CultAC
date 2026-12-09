@@ -68,6 +68,19 @@ class CloudConnectionProtocolsTest {
         assertEquals(0, connected("{\"protocol\":5,\"chunkRadius\":-3}").chunkRadius());
     }
 
+    @Test
+    void captureIsOnlyWhatTheServiceAnswered() {
+        assertEquals(0, connected("{\"protocol\":5}").capture());
+        assertFalse(connected("{\"protocol\":5}").extended());
+        CloudConnection.Terms answered = connected("{\"protocol\":5,\"capture\":1}");
+        assertEquals(1, answered.capture());
+        assertTrue(answered.extended());
+        assertEquals(1, connected("{\"protocol\":5,\"capture\":7}").capture());
+        assertFalse(connected("{\"protocol\":5,\"capture\":0}").extended());
+        assertFalse(connected("{\"protocol\":5,\"capture\":-1}").extended());
+        assertFalse(CloudConnection.Terms.NONE.extended());
+    }
+
     private static CloudConnection.Terms connected(String json) {
         return GSON.fromJson(json, CloudConnection.Connected.class).terms();
     }

@@ -12,6 +12,7 @@ import ac.cult.cultac.checks.impl.combat.ReachCheck;
 import ac.cult.cultac.checks.impl.prediction.SuperDebug;
 import ac.cult.cultac.cloud.capture.ActionRef;
 import ac.cult.cultac.cloud.capture.CaptureStream;
+import ac.cult.cultac.cloud.capture.ChunkHeaders;
 import ac.cult.cultac.cloud.capture.ChunkIds;
 import ac.cult.cultac.cloud.capture.EngineVerdicts;
 import ac.cult.cultac.cloud.capture.PlayerText;
@@ -19,6 +20,7 @@ import ac.cult.cultac.cloud.capture.ProfileUploads;
 import ac.cult.cultac.cloud.capture.SectionBytes;
 import ac.cult.cultac.cloud.capture.Sections;
 import ac.cult.cultac.cloud.capture.TickFlags;
+import ac.cult.cultac.cloud.diag.DiagWatch;
 import ac.cult.cultac.cloud.diag.Diagnostics;
 import ac.cult.cultac.cloud.diag.PredictionDiagnostics;
 import ac.cult.cultac.cloud.intake.v3.Outcome;
@@ -37,6 +39,7 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.WireValueDecoder;
 import ac.cult.cultac.protocol.data.IdTable;
 import ac.cult.cultac.protocol.data.ProtocolData;
+import ac.cult.cultac.protocol.data.RegistryNames;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundLogin;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
@@ -50,6 +53,7 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
+import ac.cult.cultac.utils.latency.ClientWorldRegistries;
 import ac.cult.cultac.utils.latency.CompensatedInventory;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.Vec3;
@@ -197,6 +201,8 @@ public final class CloudCapture implements PlayerObserver {
     private CaptureStream stream;
 
     private EngineVerdicts engine;
+    /** The diagnostics watch the service last started on this player; only touched on the event loop. */
+    private DiagWatch watching;
     /** Whether the stream holds or sends frames, as last seen on the event loop. */
     private volatile boolean capturing;
     /** Whether the open segment's backend is one of {@code cloud.uncaptured-servers}; written on the event loop. */
@@ -701,6 +707,8 @@ public final class CloudCapture implements PlayerObserver {
             built.pingPacket(ids.ping());
             built.pongPacket(ids.pong());
             built.chunks(ids.chunks());
+            built.headers(new ChunkHeaders(protocol, this::biomeRegistrySize));
+            built.watched(this::watched);
             built.text(PlayerText.of(protocol));
             built.terrain(new SimulationTerrain());
             stream = built;
@@ -1076,7 +1084,8 @@ public final class CloudCapture implements PlayerObserver {
         Uplink uplink = owner.uplink;
         if (segment != owner || uplink == null || owner.refused || generation != owner.generation || !stream.joined())
             return;
-        ClientProfile current = ClientProfile.of(player);
+        ClientProfile current =
+                ClientProfile.of(player, uplink.terms(generation).extended());
         long now = System.nanoTime();
         if (owner.profiles.due(current, now)
                 && uplink.send(generation, IntakeWire.profile(player.getUniqueId(), current), 0)) {
@@ -1095,6 +1104,8 @@ public final class CloudCapture implements PlayerObserver {
                     return;
                 }
                 PredictionDiagnostics.INSTANCE.watch(player, sink, generation, watch.leaseSeconds(), this::frameSeq);
+                SuperDebug debug = player.checkManager.getListener(SuperDebug.class);
+                watching = debug != null && debug.watch() instanceof DiagWatch started ? started : null;
             }
             case IntakeWire.DiagCutReply cut ->
                 PredictionDiagnostics.INSTANCE.cut(player, uplink.diagnostics(), cut.cut());
@@ -1592,6 +1603,7 @@ public final class CloudCapture implements PlayerObserver {
         int height = dimension.maxHeight() - dimension.minHeight();
         stream.observe(sent, minY, height, now);
         if (!stream.capturing()) return;
+        stream.header(id, buf, now);
         int pingKind = id == pingPacket && id >= 0 ? pingKind(buf, id) : 0;
         if (!stream.wants(IntakeWire.CLIENTBOUND, id)) return;
         stream.tap(IntakeWire.CLIENTBOUND, id, buf, now, minY, height, sent, pingKind);
@@ -1614,6 +1626,17 @@ public final class CloudCapture implements PlayerObserver {
                 tapFailed(failure);
             }
         });
+    }
+
+    /** Whether the player's diagnostics watch holds its lease; on the event loop. */
+    private boolean watched() {
+        DiagWatch current = watching;
+        return current != null && !current.ended();
+    }
+
+    /** The size of the biome registry the client was sent. */
+    private int biomeRegistrySize() {
+        return player.user.getCultConnection().require(RegistryNames.class).size(ClientWorldRegistries.BIOMES);
     }
 
     /** A tapped ping's {@code PingKind}. */
