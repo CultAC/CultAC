@@ -20,6 +20,8 @@ import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * ClientLevel#handleBlockChangedAck restores the server's state at each position of an acknowledged prediction once
@@ -42,6 +44,8 @@ class AnsweredPredictionClientLevelTest {
     private static final BlockPos AT_FEET = new BlockPos(1, FLOOR_Y, 0);
     /** Against the west face of {@link #AT_FEET}. */
     private static final Vec3 FLUSH = new Vec3(0.7, FLOOR_Y, 0.5);
+    /** West of {@link #FLUSH}, the reach of a movement clear of {@link #AT_FEET}. */
+    private static final Vec3 NEAR = new Vec3(0.66, FLOOR_Y, 0.5);
 
     @Test
     void theBlockBehindADigTheServerKeptIsDugInTheClientsLevel() throws Exception {
@@ -86,6 +90,29 @@ class AnsweredPredictionClientLevelTest {
     }
 
     @Test
+    void aUseOnAPlacementTheServerLeftAirDoesNotReachTheServer() throws Exception {
+        try (var s = new Session(LATE)) {
+            var client = client(s);
+
+            s.placement = AIR;
+            client.place(AT_FEET.relative(Direction.DOWN), Direction.UP);
+            s.endTick();
+            assertEquals(1, s.placesHandled);
+
+            s.placement = STONE;
+            client.place(AT_FEET, Direction.UP);
+            s.endTick();
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(1, s.placesHandled, "the server's world holds no face of the client's block");
+            assertEquals(STONE, s.world(AT_FEET), "the client has not applied the acknowledgement");
+
+            for (int tick = 0; tick < LATE + 2; tick++) s.endTick();
+            assertEquals(AIR, s.world(AT_FEET), "the client applied the acknowledgement");
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    @Test
     void aMoveIntoADigTheServerKeptIsMadeInTheClientsLevel() throws Exception {
         try (var s = new Session(LATE, FLUSH, -90F, 0F)) {
             blocks(s, DIRT, AT_FEET);
@@ -100,6 +127,35 @@ class AnsweredPredictionClientLevelTest {
             client.await();
             assertEquals(DIRT, s.world(AT_FEET), "the client applied the acknowledgement");
             assertEquals(1, client.corrected.size(), "the client returns to the server's position");
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {200, 900})
+    void aWalkThroughTwoDigsTheServerKeptReachesTheServerOutsideThem(int late) throws Exception {
+        try (var s = new Session(late, NEAR, -90F, 0F)) {
+            blocks(s, DIRT, AT_FEET, AT_EYES);
+            var digs = new Digs(s);
+            var client = client(s, NEAR);
+
+            digs.dig(AT_FEET, NEAR);
+            digs.dig(AT_EYES, NEAR);
+            client.walkEast(1.0);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(AIR, s.world(AT_FEET), "the client has not applied the acknowledgement");
+            assertEquals(AIR, s.world(AT_EYES), "the client has not applied the acknowledgement");
+            assertTrue(s.f.player.getSetbackTeleportUtil().isPendingSetback(), "the client is resynced");
+            assertTrue(s.furthestEast <= FLUSH.x, "the server received a position inside the block: x " + s.furthestEast);
+            double safe = s.f.player.getSetbackTeleportUtil().safePosition().getPos().x;
+            assertTrue(safe <= FLUSH.x, "the setback target is inside the block: x " + safe);
+
+            client.await();
+            assertEquals(DIRT, s.world(AT_FEET), "the client applied the acknowledgement");
+            assertEquals(DIRT, s.world(AT_EYES), "the client applied the acknowledgement");
+            assertEquals(1, client.corrected.size(), "the client returns to the server's position");
+            assertTrue(client.corrected.get(0).x <= FLUSH.x, "the client returns inside the block: " + client.corrected);
+            assertTrue(s.furthestEast <= FLUSH.x, "the server received a position inside the block: x " + s.furthestEast);
             assertTrue(s.flags.isEmpty(), s.flags.toString());
         }
     }
