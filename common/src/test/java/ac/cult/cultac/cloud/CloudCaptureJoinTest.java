@@ -15,6 +15,8 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundLogin;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -29,6 +31,9 @@ import org.mockito.Mockito;
 class CloudCaptureJoinTest {
     private static final Map<String, List<String>> DAMAGE_TYPES =
             Map.of("minecraft:damage_type", List.of("minecraft:arrow", "minecraft:magic"));
+    private static final Map<String, List<String>> SENT_REGISTRIES = Map.of(
+            "minecraft:damage_type", List.of("minecraft:arrow", "minecraft:magic"),
+            "minecraft:trim_material", List.of("minecraft:diamond", "example:glow"));
 
     @AfterEach
     void restore() {
@@ -97,15 +102,31 @@ class CloudCaptureJoinTest {
     void aClientGetsTheRegistriesAsItsOwnWireSentThem(int protocol) {
         try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {
             Mockito.when(fixture.platform.getClientProtocol()).thenReturn(ProtocolVersion.of(protocol));
-            fixture.receivedRegistries(ProtocolVersion.of(protocol), DAMAGE_TYPES);
+            fixture.receivedRegistries(ProtocolVersion.of(protocol), SENT_REGISTRIES);
             fixture.uplinks.terms = CloudConnection.Terms.sections(2, 2);
             CloudCapture.segmentBinder((player, bind, playing) -> bind.accept("a"));
             fixture.install();
             Join join = joins(fixture.uplinks.socket("a")).get(0);
             assertEquals(protocol, join.getClientProtocol());
-            assertEquals(
-                    DAMAGE_TYPES.get("minecraft:damage_type"),
-                    join.getRegistriesMap().get("minecraft:damage_type").getEntriesList());
+            SENT_REGISTRIES.forEach((registry, names) ->
+                    assertEquals(names, join.getRegistriesMap().get(registry).getEntriesList(), registry));
+        }
+    }
+
+    @Test
+    void aRegistryPastTheNameBudgetIsLeftOutWhole() {
+        List<String> songs = new ArrayList<>();
+        for (int i = 0; songs.size() * 40 <= CloudCapture.REGISTRY_NAME_BYTES; i++)
+            songs.add("example:song_" + "x".repeat(24) + i);
+        Map<String, List<String>> sent = new LinkedHashMap<>(SENT_REGISTRIES);
+        sent.put("minecraft:jukebox_song", songs);
+        try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {
+            Mockito.when(fixture.platform.getClientProtocol()).thenReturn(ProtocolVersion.V26_3);
+            fixture.receivedRegistries(ProtocolVersion.V26_3, sent);
+            CloudCapture.segmentBinder((player, bind, playing) -> bind.accept("a"));
+            fixture.install();
+            Join join = joins(fixture.uplinks.socket("a")).get(0);
+            assertEquals(SENT_REGISTRIES.keySet(), join.getRegistriesMap().keySet());
         }
     }
 

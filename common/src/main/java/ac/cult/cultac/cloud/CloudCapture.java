@@ -131,7 +131,18 @@ public final class CloudCapture implements PlayerObserver {
     static final int MAX_WAITING_CUTS = 16;
 
     private static final Map<Integer, StreamIds> STREAM_IDS = new ConcurrentHashMap<>();
-    private static final List<String> REGISTRIES = List.of("minecraft:damage_type", "minecraft:enchantment");
+    /** The registries a JOIN names, most needed first: wire ids of damage, enchantments and item contents index them. */
+    private static final List<String> REGISTRIES = List.of(
+            "minecraft:damage_type",
+            "minecraft:enchantment",
+            "minecraft:trim_material",
+            "minecraft:trim_pattern",
+            "minecraft:banner_pattern",
+            "minecraft:painting_variant",
+            "minecraft:instrument",
+            "minecraft:jukebox_song");
+    /** Bytes of registry names one JOIN carries at most, well inside the 64 KiB the cloud accepts for a whole JOIN. */
+    static final int REGISTRY_NAME_BYTES = 32 * 1024;
     private static final LogThrottle THROTTLE = new LogThrottle();
     private static final List<Class<? extends ReachCheck>> REACH_CHECKS =
             List.of(PlayerReach.class, EntityReach.class, BedrockPlayerReach.class, BedrockEntityReach.class);
@@ -1210,8 +1221,10 @@ public final class CloudCapture implements PlayerObserver {
     }
 
     /**
-     * The damage types and enchantments in the order the client was sent them, each left out when unknown. Names
-     * observed on another protocol than the client's passed a translator that may renumber them, so none are sent.
+     * The names of each of {@link #REGISTRIES} the client was sent, in the order it was sent them: the wire's registry
+     * ids index them. A registry goes whole or not at all, and one that would take the names past
+     * {@link #REGISTRY_NAME_BYTES} is left out. Names observed on another protocol than the client's passed a translator
+     * that may renumber them, so none are sent.
      */
     private Map<String, List<String>> registries() {
         Map<String, List<String>> registries = new LinkedHashMap<>();
@@ -1220,12 +1233,19 @@ public final class CloudCapture implements PlayerObserver {
         ProtocolVersion observed = state.receivedRegistryVersion();
         if (observed == null || observed.protocol() != player.getClientVersion().getProtocolVersion())
             return registries;
+        int budget = REGISTRY_NAME_BYTES;
         for (String registry : REGISTRIES) {
             List<WireValueDecoder.RegistryEntry> received =
                     state.receivedRegistries().get(registry);
             if (received == null) continue;
             List<String> entries = new ArrayList<>(received.size());
-            for (WireValueDecoder.RegistryEntry entry : received) entries.add(entry.name());
+            int bytes = 0;
+            for (WireValueDecoder.RegistryEntry entry : received) {
+                entries.add(entry.name());
+                bytes += entry.name().length() + 2;
+            }
+            if (bytes > budget) continue;
+            budget -= bytes;
             registries.put(registry, entries);
         }
         return registries;
