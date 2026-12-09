@@ -9,10 +9,12 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.BackendContext;
 import ac.cult.cultac.bridge.protocol.ServerCapability;
 import ac.cult.cultac.companion.FakeBridge;
 import ac.cult.cultac.companion.FakeSession;
+import ac.cult.cultac.companion.Stubs;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
 
 class DiagnosticContextsTest {
@@ -121,6 +123,18 @@ class DiagnosticContextsTest {
         FakeSession reopened = bridge.open(PLAYER);
         bridge.handlers.forEach(handler -> handler.onOpened(reopened));
         assertEquals(List.<BridgeMessage>of(first.sent.getLast()), reopened.sent);
+    }
+
+    @Test
+    void aPlayerNoLongerOnlineGetsNoContext() {
+        UUID gone = UUID.randomUUID();
+        Player player = Stubs.stub(Player.class, (proxy, method, args) -> switch (method.getName()) {
+            case "getUniqueId" -> gone;
+            case "isOnline" -> false;
+            default -> null;
+        });
+        assertFalse(DiagnosticContext.set(player, "mode", "civ"));
+        assertEquals(Map.of(), DiagnosticContexts.INSTANCE.get(gone));
     }
 
     @Test

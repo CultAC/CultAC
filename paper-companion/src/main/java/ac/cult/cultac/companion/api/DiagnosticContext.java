@@ -13,9 +13,12 @@ import org.jetbrains.annotations.Nullable;
 public final class DiagnosticContext {
     private DiagnosticContext() {}
 
-    /** Sets one context value for the player; null removes the key. Returns false when the key or value is rejected. */
+    /**
+     * Sets one context value for the player; null removes the key. Returns false when the key or value is rejected or
+     * the player is no longer online.
+     */
     public static boolean set(Player player, String key, @Nullable String value) {
-        return DiagnosticContexts.INSTANCE.set(player.getUniqueId(), key, value);
+        return player.isOnline() && DiagnosticContexts.INSTANCE.set(player.getUniqueId(), key, value);
     }
 
     /** Removes every context value of the player. */
