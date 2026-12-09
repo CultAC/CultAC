@@ -84,8 +84,8 @@ servers. They refuse to start next to the CultAC mod or plugin.
   CultAC commands as the proxy console (including `/cult reload` and `/cult sendalert`) or as any player connected to
   that backend with that player's proxy permissions, cancel flags and punishments for players on that backend, and
   see the checks and flags of those players. The loader's `/cult update`, `/cult devswap` and `/cult runtimes`, and
-  the cloud upload's `/cult cloud`, `/cult findings`, `/cult top` and `/cult label`, are refused from a backend for
-  every sender. Set a separate `bridge.secret` (step 2) to limit bridging to the
+  the cloud upload's `/cult cloud`, `/cult findings`, `/cult top`, `/cult label` and `/cult capture`, are refused
+  from a backend for every sender. Set a separate `bridge.secret` (step 2) to limit bridging to the
   backends you configure with it. Every backend the proxy connects to receives a handshake it can check guesses
   against offline, so that secret must be long and random; both sides warn when it is shorter than 16 bytes.
 - The proxy limits the rate of command, suggestion and alert-toggle messages from each bridged connection, with

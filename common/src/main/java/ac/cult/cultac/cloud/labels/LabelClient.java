@@ -278,7 +278,7 @@ public final class LabelClient {
      * What the service said in {@code body}, decoded: a JSON object's message, detail or error, a JSON string, or a
      * body that is not JSON; empty for any other JSON.
      */
-    static String said(String body) {
+    public static String said(String body) {
         if (body == null || body.isBlank()) return "";
         try {
             JsonElement parsed = JsonParser.parseString(body);

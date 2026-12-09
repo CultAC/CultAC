@@ -27,6 +27,7 @@ class CloudBoundaryTest {
     private static final Map<String, String> ALLOWED = Map.ofEntries(
             Map.entry("ac/cult/cultac/command/commands/CloudArguments.java", "cloud command: the findings log"),
             Map.entry("ac/cult/cultac/command/commands/CloudHistory.java", "cloud command: the history service"),
+            Map.entry("ac/cult/cultac/command/commands/CultCapture.java", "cloud command: the capture service"),
             Map.entry("ac/cult/cultac/command/commands/CultFindings.java", "cloud command: the findings log"),
             Map.entry("ac/cult/cultac/command/commands/CultHistory.java", "cloud command: the history service"),
             Map.entry("ac/cult/cultac/command/commands/CultTop.java", "cloud command: the findings log"),
