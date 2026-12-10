@@ -160,7 +160,9 @@ public final class SneakEdgeBackoff {
             for (float speed : speeds) {
                 Vec3 delta = delta(player, context, start, water, itemUse, movingSlowlyFactor, speed);
                 if (delta == null) return null;
-                Vec3 backedOff = backOff(player, box, delta, player.getMaxUpStep());
+                // A rising delta moves whole and lifts the client; a move that does not rise keeps the back-off.
+                boolean rising = end.y > 0.0D && risingDeltaY(delta, start) > 0.0D;
+                Vec3 backedOff = rising ? delta : backOff(player, box, delta, player.getMaxUpStep());
                 Vec3 moved = positionChange(
                         backedOff, Collisions.collide(player, box, backedOff.x, backedOff.y, backedOff.z, onGround));
                 double distance = Math.hypot(end.x - moved.x, end.z - moved.z);
@@ -434,7 +436,10 @@ public final class SneakEdgeBackoff {
         if (delta == null) return null;
 
         SimpleCollisionBox box = context.getFromActualPose();
-        Vec3 backedOff = backOff(player, box, delta, player.getMaxUpStep());
+        PredVector initial = result.getInitialStartingVel();
+        Vec3 backedOff = risingDeltaY(delta, initial) > 0.0D
+                ? delta
+                : backOff(player, box, delta, player.getMaxUpStep());
 
         // Entity#collide steps from Entity#onGround at the move's start, and Entity#move skips setPos for a collided
         // move shorter than 1e-7 that the backoff left.
@@ -612,6 +617,15 @@ public final class SneakEdgeBackoff {
                         0.0,
                         0.0,
                         maxDownStep - fallDistance);
+    }
+
+    /**
+     * The y of {@code delta}, built from {@code start}, that Player#maybeBackOffFromEdge reads: above 0 it leaves the
+     * delta whole. In water it holds LocalPlayer#aiStep's goDownInWater and Player#travel's swim pull, and never a
+     * step's rise.
+     */
+    private static double risingDeltaY(Vec3 delta, PredVector start) {
+        return start.isBoundedStep() ? delta.y - start.y + deltaY(start) : delta.y;
     }
 
     /** Player#maybeBackOffFromEdge once its flying, mover, shift and Player#isAboveGround conditions hold. */
