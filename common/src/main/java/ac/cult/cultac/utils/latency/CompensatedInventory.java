@@ -1107,9 +1107,19 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         menu = inventory;
         openWindowID = 0;
         serverContainerType = MenuType.CRAFTING;
-        menu.setCarried(SimItemStack.EMPTY);
+        if (!keepsInventoryCursorOnClose()) menu.setCarried(SimItemStack.EMPTY);
         merchantOffers = List.of();
         selectedMerchantOffer = 0;
+    }
+
+    /**
+     * LocalPlayer#clientSideCloseContainer only points Player#containerMenu back at its InventoryMenu, and
+     * AbstractContainerMenu#removed returns the carried stack only for a ServerPlayer: the client's own inventory keeps
+     * its cursor until the server's ClientboundSetCursorItem.
+     */
+    private boolean keepsInventoryCursorOnClose() {
+        ClientVersion version = player.getClientVersion();
+        return !player.isBedrockMovement() && version != null && version.isNewerThanOrEquals(ClientVersion.V_1_21_11);
     }
 
     private void mirrorImplicitOffhandSwap(
@@ -1339,7 +1349,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
             openWindowID = 0;
             serverContainerType = MenuType.CRAFTING;
             menu = inventory;
-            menu.setCarried(SimItemStack.EMPTY); // Reset carried item
+            if (!keepsInventoryCursorOnClose()) menu.setCarried(SimItemStack.EMPTY);
             merchantOffers = List.of();
             selectedMerchantOffer = 0;
         });
