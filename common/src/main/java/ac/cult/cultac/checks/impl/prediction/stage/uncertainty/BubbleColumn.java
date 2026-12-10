@@ -4,7 +4,9 @@ import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
+import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.data.BubbleColumnData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
@@ -56,7 +58,7 @@ public class BubbleColumn implements UncertaintyHandler {
                 && !player.isBedrockMovement()
                 && JavaMovementEngine.contextUsesExactEffects(context)) return;
         if (beforeElytra(context)) return;
-        xyz[1] = applyY(context, lastResult, xyz[1], endY);
+        xyz[1] = applyY(context, lastResult, xyz[1], liquidJumpY(context, carrier), endY);
     }
 
     static boolean beforeElytra(SimulationContext context) {
@@ -66,12 +68,23 @@ public class BubbleColumn implements UncertaintyHandler {
     }
 
     static PredVector apply(SimulationContext context, PredictionResult lastResult, PredVector start, double targetY) {
-        return start.withXYZOrSelf(start.x, applyY(context, lastResult, start.y, targetY), start.z, "bubble column");
+        return start.withXYZOrSelf(
+                start.x, applyY(context, lastResult, start.y, liquidJumpY(context, start), targetY), start.z,
+                "bubble column");
+    }
+
+    /**
+     * The y LivingEntity#jumpInLiquid added to {@code vector} this tick. LivingEntity#aiStep runs it before travel,
+     * after the column's push that Entity#applyEffectsFromBlocks stored at the end of the last tick.
+     */
+    private static double liquidJumpY(SimulationContext context, PredVector vector) {
+        if (!context.getVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) return 0.0D;
+        return vector.additionOfReason(VelocityTransformer.LIQUID_JUMP_REASON).y;
     }
 
     /** The y {@link #apply} moves a start at {@code startY} to. */
     private static double applyY(
-            SimulationContext context, PredictionResult lastResult, double startY, double targetY) {
+            SimulationContext context, PredictionResult lastResult, double startY, double jumpY, double targetY) {
         if (lastResult == null) return startY;
 
         WorldData lastWorldData = lastResult.getSimulationContext().getWorldData();
@@ -94,20 +107,23 @@ public class BubbleColumn implements UncertaintyHandler {
         }
 
         double bestY = startY;
+        // The column pushed the velocity before this tick's liquid jump, so its bounds hold for the y before it.
+        double pushedY = startY - jumpY;
 
         // Downwards velocity can be applied when in an upwards bubble column above 0.7 blocks/tick
-        if ((increaseUp != 0 || increaseAirUp != 0) && startY > 0.7 * 0.8) {
-            bestY = CultMath.clamp(targetY, bestY, 0.7 * 0.8);
+        if ((increaseUp != 0 || increaseAirUp != 0) && pushedY > 0.7 * 0.8) {
+            bestY = CultMath.clamp(targetY, bestY, 0.7 * 0.8 + jumpY);
         }
         // Upwards velocity can be applied when in a downwards bubble column below -0.3 blocks/tick
-        if ((decreaseDown != 0 || decreaseAirDown != 0) && startY < -0.3 * 0.8) {
-            bestY = CultMath.clamp(targetY, bestY, -0.3 * 0.8);
+        if ((decreaseDown != 0 || decreaseAirDown != 0) && pushedY < -0.3 * 0.8) {
+            bestY = CultMath.clamp(targetY, bestY, -0.3 * 0.8 + jumpY);
         }
         // Upwards velocity is applied when in an upwards bubble column up to a certain limit
-        double totalUp = Math.min(startY + increaseUp + increaseAirUp, increaseAirUp > 0 ? 1.8 : 0.7);
+        double totalUp = Math.min(pushedY + increaseUp + increaseAirUp, increaseAirUp > 0 ? 1.8 : 0.7) + jumpY;
         bestY = CultMath.clamp(targetY, bestY, totalUp);
         // Downwards velocity is applied when in a downwards bubble column up to a certain limit
-        double totalDown = Math.max(startY + decreaseDown + decreaseAirDown, decreaseAirDown < 0 ? -0.9 : -0.3);
+        double totalDown =
+                Math.max(pushedY + decreaseDown + decreaseAirDown, decreaseAirDown < 0 ? -0.9 : -0.3) + jumpY;
         bestY = CultMath.clamp(targetY, bestY, totalDown);
 
         return bestY;
