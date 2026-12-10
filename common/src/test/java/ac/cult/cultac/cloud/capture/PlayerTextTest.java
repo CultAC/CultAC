@@ -2,6 +2,7 @@ package ac.cult.cultac.cloud.capture;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -159,6 +160,13 @@ class PlayerTextTest {
         byte[] titled = {(byte) open, 1, 2, 8, 0, 1, 'B'};
         assertNull(broken.clientbound(open, titled, true, TEAMS));
         assertSame(titled, broken.clientbound(open, titled, false, TEAMS));
+        long withheld = PlayerText.withheld.sum();
+        for (String name : PlayerText.SCOREBOARD) {
+            int id = id(PROTOCOL, true, name);
+            assertNull(broken.clientbound(id, new byte[] {(byte) id, 0}, false, TEAMS), name);
+            assertFalse(broken.unstripped(true, id), name);
+        }
+        assertEquals(withheld + PlayerText.SCOREBOARD.size(), PlayerText.withheld.sum());
     }
 
     @Test
@@ -540,11 +548,13 @@ class PlayerTextTest {
 
     /**
      * A score the stream sent goes out again only once it changes, or once a reset, the objective's removal or a loss
-     * of what the stream sent leaves the service's copy unknown; one not sent is counted apart from unreadable packets.
+     * of what the stream sent leaves the service's copy unknown, and goes out each time until the frame that carried it
+     * has gone out; one not sent is counted apart from unreadable packets.
      */
     @Test
     void aScoreTheStreamSentIsNotSentAgainUnchanged() {
         PlayerText.TeamNames teams = new PlayerText.TeamNames();
+        teams.scoreboard.sent(0);
         int setScore = id(PROTOCOL, true, "set_score");
         int reset = id(PROTOCOL, true, "reset_score");
         int objective = id(PROTOCOL, true, "set_objective");
@@ -569,93 +579,80 @@ class PlayerTextTest {
         assertNull(text.clientbound(setScore, line, true, teams));
         assertNotNull(text.clientbound(objective, objective(objective, "sidebar", 1, -1), true, teams));
         assertNotNull(text.clientbound(setScore, line, true, teams));
-        teams.lost();
+        teams.scoreboard.lost(0);
         assertNotNull(text.clientbound(setScore, line, true, teams));
         assertNotNull(text.clientbound(setScore, line, true, new PlayerText.TeamNames()));
         assertNull(text.clientbound(setScore, line, true, teams));
-        assertEquals(unsent + 4, PlayerText.unsent.sum());
+
+        teams.scoreboard.tapping(1);
+        byte[] next = score(setScore, "§a§r", "sidebar", 5, true, 1);
+        assertNotNull(text.clientbound(setScore, next, true, teams));
+        assertNotNull(text.clientbound(setScore, next, true, teams), "its frame not yet sent");
+        teams.scoreboard.tapping(2);
+        assertNotNull(text.clientbound(setScore, next, true, teams), "its frame not yet sent");
+        teams.scoreboard.sent(1);
+        assertNull(text.clientbound(setScore, next, true, teams));
+        teams.scoreboard.lost(1);
+        assertNotNull(text.clientbound(setScore, next, true, teams), "its frame lost");
+        assertEquals(unsent + 5, PlayerText.unsent.sum());
         assertEquals(unreadable, PlayerText.unreadable.sum());
     }
 
-    /**
-     * An objective shown in the tab list or below names, and in no sidebar, has its scores and resets not sent; a
-     * sidebar slot of any team color sends them, and one not created or forgotten leaves them sent.
-     */
+    /** Scores go out wherever their objective is shown, the tab list and below names included, and a reset with them. */
     @Test
-    void scoresOfAnObjectiveShownOnlyInTheListOrBelowNamesAreNotSent() {
+    void scoresOfAnObjectiveShownInTheListOrBelowNamesAreSent() {
         PlayerText.TeamNames teams = new PlayerText.TeamNames();
+        teams.scoreboard.sent(0);
         int objective = id(PROTOCOL, true, "set_objective");
         int display = id(PROTOCOL, true, "set_display_objective");
         int setScore = id(PROTOCOL, true, "set_score");
         int reset = id(PROTOCOL, true, "reset_score");
-        byte[] health = score(setScore, "Steve", "health", 20, false, -1);
 
         assertNotNull(text.clientbound(objective, objective(objective, "health", 0, -1), true, teams));
-        assertNotNull(text.clientbound(setScore, health, true, teams));
-        assertNotNull(text.clientbound(display, display(display, 2, "health"), true, teams));
-        assertNull(text.clientbound(setScore, score(setScore, "Steve", "health", 19, false, -1), true, teams));
-        assertNull(text.clientbound(reset, reset(reset, "Steve", "health"), true, teams));
-        assertNotNull(text.clientbound(reset, reset(reset, "Steve", null), true, teams));
-        assertNotNull(text.clientbound(display, display(display, 0, "health"), true, teams));
-        assertNull(text.clientbound(setScore, health, true, teams));
-
+        for (int slot : new int[] {2, 0}) {
+            assertNotNull(text.clientbound(display, display(display, slot, "health"), true, teams));
+            byte[] health = score(setScore, "Steve", "health", 20 - slot, false, -1);
+            assertNotNull(text.clientbound(setScore, health, true, teams), "slot " + slot);
+            assertNull(text.clientbound(setScore, health, true, teams), "slot " + slot);
+            assertNotNull(text.clientbound(reset, reset(reset, "Steve", "health"), true, teams), "slot " + slot);
+            assertNotNull(text.clientbound(setScore, health, true, teams), "slot " + slot);
+        }
         assertNotNull(text.clientbound(display, display(display, 1, "health"), true, teams));
-        assertNotNull(text.clientbound(setScore, health, true, teams), "not held while it was not sent");
-        assertNull(text.clientbound(setScore, health, true, teams));
-        assertNotNull(text.clientbound(objective, objective(objective, "kills", 0, -1), true, teams));
-        assertNotNull(text.clientbound(display, display(display, 1, "kills"), true, teams));
-        assertNull(text.clientbound(setScore, score(setScore, "Steve", "health", 18, false, -1), true, teams));
-        assertNotNull(text.clientbound(display, display(display, 13, "health"), true, teams));
-        assertNotNull(text.clientbound(setScore, score(setScore, "Steve", "health", 17, false, -1), true, teams));
-        assertNotNull(text.clientbound(display, display(display, 13, ""), true, teams));
-        assertNull(text.clientbound(setScore, score(setScore, "Steve", "health", 16, false, -1), true, teams));
-
-        assertNotNull(text.clientbound(objective, objective(objective, "health", 1, -1), true, teams));
-        assertNotNull(text.clientbound(setScore, score(setScore, "Steve", "health", 15, false, -1), true, teams));
-        assertNotNull(text.clientbound(objective, objective(objective, "health", 0, -1), true, teams));
-        assertNotNull(text.clientbound(display, display(display, 200, "health"), true, teams));
-        assertNull(text.clientbound(setScore, score(setScore, "Steve", "health", 14, false, -1), true, teams));
-        teams.lost();
-        assertNotNull(text.clientbound(setScore, score(setScore, "Steve", "health", 13, false, -1), true, teams));
-
-        assertNotNull(text.clientbound(display, display(display, 0, "ghost"), true, teams));
-        assertNotNull(text.clientbound(setScore, score(setScore, "Steve", "ghost", 1, false, -1), true, teams));
+        assertNull(text.clientbound(setScore, score(setScore, "Steve", "health", 20, false, -1), true, teams));
     }
 
     /**
-     * A stream holds at most {@link PlayerText.Scoreboard#MAX_HELD} scores, of at most
-     * {@link PlayerText.Scoreboard#MAX_HELD_BYTES}; one past either is sent each time.
+     * The scores a stream holds come to at most {@link PlayerText.Scoreboard#MAX_HELD_BYTES}, each charged
+     * {@link PlayerText.Scoreboard#ENTRY_BYTES} and its names whatever its packet's size; one past it is sent each time.
      */
     @Test
     void theScoresAStreamHoldsAreBounded() {
-        PlayerText.TeamNames teams = new PlayerText.TeamNames();
         int setScore = id(PROTOCOL, true, "set_score");
-        for (int i = 0; i < PlayerText.Scoreboard.MAX_HELD; i++) {
-            byte[] line = score(setScore, "line " + i, "sidebar", 1, false, -1);
-            assertNotNull(text.clientbound(setScore, line, true, teams));
-        }
-        byte[] late = score(setScore, "line late", "sidebar", 1, false, -1);
-        assertNotNull(text.clientbound(setScore, late, true, teams));
-        assertNotNull(text.clientbound(setScore, late, true, teams));
-        assertNull(text.clientbound(setScore, score(setScore, "line 0", "sidebar", 1, false, -1), true, teams));
-
-        PlayerText.TeamNames large = new PlayerText.TeamNames();
-        String wide = "x".repeat(60_000);
-        int fits = PlayerText.Scoreboard.MAX_HELD_BYTES / 60_100;
-        for (int i = 0; i <= fits; i++) {
-            int holder = i;
-            byte[] line = bytes(out -> {
-                varInt(out, setScore);
-                string(out, "wide " + holder);
-                string(out, "sidebar");
-                varInt(out, 1);
-                out.write(1);
-                text(out, wide);
-                out.write(0);
-            });
-            assertNotNull(text.clientbound(setScore, line, true, large), "first " + i);
-            if (i < fits) assertNull(text.clientbound(setScore, line, true, large), "held " + i);
-            else assertNotNull(text.clientbound(setScore, line, true, large), "past the bytes held " + i);
+        String wide = "x".repeat(4_000);
+        for (int holderChars : new int[] {8, 30_000}) {
+            PlayerText.TeamNames teams = new PlayerText.TeamNames();
+            teams.scoreboard.sent(0);
+            int fits = PlayerText.Scoreboard.MAX_HELD_BYTES
+                    / (PlayerText.Scoreboard.ENTRY_BYTES + 2 * (16 + holderChars));
+            byte[] first = null;
+            for (int i = 0; i <= fits; i++) {
+                String holder = "x".repeat(holderChars - String.valueOf(i).length()) + i;
+                byte[] line = bytes(out -> {
+                    varInt(out, setScore);
+                    string(out, holder);
+                    string(out, "sidebar");
+                    varInt(out, 1);
+                    out.write(1);
+                    text(out, wide);
+                    out.write(0);
+                });
+                if (first == null) first = line;
+                String where = holderChars + " " + i;
+                assertNotNull(text.clientbound(setScore, line, true, teams), "first " + where);
+                if (i < fits) assertNull(text.clientbound(setScore, line, true, teams), "held " + where);
+                else assertNotNull(text.clientbound(setScore, line, true, teams), "past the bound " + where);
+            }
+            assertNull(text.clientbound(setScore, first, true, teams), "still held " + holderChars);
         }
     }
 
@@ -669,6 +666,7 @@ class PlayerTextTest {
             String where = " " + protocol;
             PlayerText text = PlayerText.of(protocol);
             PlayerText.TeamNames teams = new PlayerText.TeamNames();
+            teams.scoreboard.sent(0);
             int team = id(protocol, true, "set_player_team");
             String name = teams.of("red");
             byte[] update = updated(protocol, team, "red", "Red Team", "[R] ");
@@ -694,7 +692,8 @@ class PlayerTextTest {
             });
             assertNotNull(text.clientbound(team, removed, true, teams));
             assertNotNull(text.clientbound(team, update, true, teams), "after removal" + where);
-            teams.lost();
+            assertNull(text.clientbound(team, update, true, teams), "held" + where);
+            teams.scoreboard.lost(0);
             assertNotNull(text.clientbound(team, update, true, teams), "after loss" + where);
             assertNotNull(text.clientbound(team, update, true, new PlayerText.TeamNames()), "other stream" + where);
         }

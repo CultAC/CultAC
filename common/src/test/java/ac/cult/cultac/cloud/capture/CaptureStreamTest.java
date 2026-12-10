@@ -20,8 +20,11 @@ import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.ProtocolCodecs;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ProtocolData;
+import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.ByteBuf;
+import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.PooledByteBufAllocator;
+import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -811,6 +814,133 @@ class CaptureStreamTest {
 
         assertTrue(frames(sink).stream().noneMatch(frame -> frame.verdict().hasOutcomes()));
         assertTrue(CaptureStream.outcomesDropped.get() - dropped >= 2);
+    }
+
+    /**
+     * A score the service already holds is not sent again, and one tapped while the frame carrying it waits goes out
+     * too; once that frame is refused, the next goes out again.
+     */
+    @Test
+    void aScoreInAFrameTheServiceNeverGotIsSentAgain() {
+        TestSink sink = new TestSink();
+        CaptureStream stream = scoring(sink);
+        byte[] line = score("Steve", 3);
+        scored(stream, line, 10);
+        scored(stream, line, 20);
+        sink.refuse = 1;
+        verdict(stream, 1, 1, 0);
+        verdict(stream, 2, 2, 0);
+        scored(stream, line, 30);
+        verdict(stream, 3, 3, 0);
+        scored(stream, line, 40);
+        verdict(stream, 4, 4, 0);
+
+        assertEquals(List.of(1, 1, 0), scores(sink));
+    }
+
+    /** A score its frame had no room for goes out again, though the frame went out. */
+    @Test
+    void aScoreItsFrameHadNoRoomForIsSentAgain() {
+        TestSink sink = new TestSink();
+        CaptureStream stream = scoring(sink);
+        byte[] line = score("x".repeat(2000), 3);
+        scored(stream, line, 10);
+        sink.maxFrameBytes = 1024;
+        verdict(stream, 1, 1, 0);
+        sink.maxFrameBytes = 1 << 20;
+        tick(stream, 20);
+        verdict(stream, 2, 2, 0);
+        scored(stream, line, 30);
+        verdict(stream, 3, 3, 0);
+        scored(stream, line, 40);
+        verdict(stream, 4, 4, 0);
+
+        assertEquals(1, frames(sink).getFirst().records(IntakeWire.GAP).size());
+        assertEquals(List.of(0, 0, 1, 0), scores(sink));
+    }
+
+    /** A score in a frame dropped while it was open goes out again, though a later frame went out. */
+    @Test
+    void aScoreInADroppedFrameIsSentAgain() {
+        TestSink sink = new TestSink();
+        CaptureStream stream = scoring(sink);
+        byte[] line = score("Steve", 3);
+        byte[] changed = score("Steve", 4);
+        scored(stream, line, 10);
+        verdict(stream, 1, 1, 0);
+        stream.tap(IntakeWire.CLIENTBOUND, SCORE_ID, line, 15, -64, 384, SESSION);
+        stream.tap(IntakeWire.CLIENTBOUND, SCORE_ID, changed, 16, -64, 384, SESSION);
+        byte[] filling = new byte[(int) CaptureStream.MAX_OPEN_FRAME_BYTES];
+        filling[0] = SERVERBOUND_ID;
+        stream.tap(IntakeWire.SERVERBOUND, SERVERBOUND_ID, filling, 17, 0, 0, null);
+        stream.cut(20);
+        verdict(stream, 2, 2, 0);
+        tick(stream, 30);
+        verdict(stream, 3, 3, 0);
+        scored(stream, changed, 40);
+        verdict(stream, 4, 4, 0);
+        scored(stream, changed, 50);
+        verdict(stream, 5, 5, 0);
+
+        assertEquals(List.of(1, 0, 1, 0), scores(sink));
+    }
+
+    /** A new capture sends every score afresh. */
+    @Test
+    void aScoreIsSentAgainInANewCapture() {
+        TestSink sink = new TestSink();
+        CaptureStream stream = scoring(sink);
+        byte[] line = score("Steve", 3);
+        scored(stream, line, 10);
+        verdict(stream, 1, 1, 0);
+        scored(stream, line, 20);
+        verdict(stream, 2, 2, 0);
+        stream.reset();
+        stream.join(sink, join(), 30, SESSION);
+        answer(stream);
+        scored(stream, line, 40);
+        verdict(stream, 3, 3, 0);
+
+        assertEquals(List.of(1, 0, 1), scores(sink));
+    }
+
+    private static final int SCORE_ID = CLIENTBOUND_ID;
+
+    /** Joined and answered, its {@link PlayerText} knowing {@code set_score} as {@link #SCORE_ID}. */
+    private static CaptureStream scoring(TestSink sink) {
+        CaptureStream stream = joined(sink);
+        stream.text(new PlayerText(
+                777,
+                ProtocolCodecs.decoder().playerText(ProtocolVersion.V26_3),
+                name -> name.equals("set_score") ? SCORE_ID : -1,
+                name -> name.equals("client_tick_end") ? SERVERBOUND_ID : -1));
+        answer(stream);
+        return stream;
+    }
+
+    /** A {@code set_score} of {@code value} for {@code holder} in objective {@code sidebar}. */
+    private static byte[] score(String holder, int value) {
+        ByteBuf out = Unpooled.buffer();
+        Wire.writeVarInt(out, SCORE_ID);
+        Wire.writeString(out, holder, Wire.MAX_STRING_LENGTH);
+        Wire.writeString(out, "sidebar", Wire.MAX_STRING_LENGTH);
+        Wire.writeVarInt(out, value);
+        out.writeBoolean(false);
+        out.writeBoolean(false);
+        return ByteBufUtil.getBytes(out);
+    }
+
+    /** {@code line} tapped into the open frame, which is cut at {@code nanos}. */
+    private static void scored(CaptureStream stream, byte[] line, long nanos) {
+        stream.tap(IntakeWire.CLIENTBOUND, SCORE_ID, line, nanos, -64, 384, SESSION);
+        tick(stream, nanos);
+    }
+
+    /** By frame the service got, the scores it carries. */
+    private static List<Integer> scores(TestSink sink) {
+        return frames(sink).stream()
+                .map(frame -> frame.records(IntakeWire.CLIENTBOUND).size())
+                .toList();
     }
 
     private static Outcome applied(Outcome.Type type) {

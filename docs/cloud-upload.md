@@ -33,7 +33,8 @@ While the upload is on, each player's session is streamed from the moment they r
 - **Other players, as the capture sees them.** The entities around the player, and the tab list's entries for other
   online players: their names, UUIDs, game modes, latency, whether they are listed, and their skin's address on
   Mojang's texture server. Scoreboard teams are kept for their rules and entries, and scoreboard objectives, scores
-  and display slots for the sidebar they draw, each team and objective under an opaque name per stream.
+  and display slots for the sidebar, tab list and name tags they draw, each team and objective under an opaque name
+  per stream.
   They are uploaded as the player received them, less the text stripped below. The login packet's list of the
   server's world names is sent as it is.
 - **Diagnostics bundles, only on request.** When the intake service asks to watch a player, CultAC keeps a short ring
@@ -94,8 +95,9 @@ below):
   and suffix are kept.
 - **Scoreboards:** an objective's name is replaced by an opaque name. Its display name, the scores' holders, values
   and displays, and number formats are kept as they came, as a team's prefix and suffix are: they are what the
-  sidebar shows. A score update the same as the last one sent for that holder, a score of an objective shown only in
-  the tab list or below names, and a team update the same as the last one sent for that team are not sent.
+  sidebar shows. A score update the same as the last one the service received for that holder, and a team update the
+  same as the last one it received for that team, are not sent. On a server whose protocol has no text stripping
+  codec, objectives, scores and display slots are not sent at all.
 - **Block entities** in chunks and block entity updates: their data.
 
 A packet that should be stripped and does not read to its end, or takes more than a fixed amount of work to read, is
