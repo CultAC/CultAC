@@ -871,6 +871,7 @@ public final class CaptureStream {
             return;
         }
         overflow = true;
+        teams.lost();
         lastServerbound = -1;
         for (int i = 0; i < actions.size(); i++) actions.get(i).position = -1;
         if (frameWorld) owedWorld = true;
@@ -1019,6 +1020,7 @@ public final class CaptureStream {
     private void leaveQueue(Tick tick) {
         if (tick.dropped) {
             release(tick);
+            teams.lost();
             lostFrames++;
             lose(tick.actions);
             settle(tick, false);
@@ -1158,6 +1160,7 @@ public final class CaptureStream {
                 // What the service would refuse becomes a gap; one per run of them.
                 if (!gap) record(IntakeWire.GAP, records.nanos(index), IntakeWire.gap(0));
                 gap = true;
+                if (kind == IntakeWire.CLIENTBOUND) teams.lost();
                 if (terrainRecord(records.kind(index)) || records.kind(index) == IntakeWire.WORLD) {
                     omitted(tick).set(id);
                 } else if (kind == IntakeWire.WORLD) {
@@ -1252,6 +1255,7 @@ public final class CaptureStream {
             }
         } else {
             lastEngine = null;
+            teams.lost();
             for (int i = sending.size() - 1; i >= 0; i--) outcomes.addFirst(sending.get(i));
             // The service never sees this frame, so the next one is timed from where this one began.
             lastNanos = before;
@@ -1505,6 +1509,7 @@ public final class CaptureStream {
     /** Ends the capture: nothing cut or held so far goes out. */
     public void reset() {
         generation++;
+        teams.lost();
         builder.clear();
         lose(actions);
         actions = NO_ACTIONS;

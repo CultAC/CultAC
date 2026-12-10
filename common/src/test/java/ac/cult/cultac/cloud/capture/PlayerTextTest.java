@@ -21,7 +21,6 @@ import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
@@ -215,7 +214,7 @@ class PlayerTextTest {
     }
 
     @Test
-    void cookiesTransfersTitlesTradesAndScoresAreNeverSent() {
+    void cookiesTransfersTitlesAndTradesAreNeverSent() {
         for (int protocol = 768; protocol <= 777; protocol++) {
             for (String name : List.of(
                     "store_cookie",
@@ -225,9 +224,7 @@ class PlayerTextTest {
                     "merchant_offers",
                     "set_title_text",
                     "set_subtitle_text",
-                    "set_action_bar_text",
-                    "set_objective",
-                    "set_score")) {
+                    "set_action_bar_text")) {
                 int id = id(protocol, true, name);
                 assertTrue(id >= 0, protocol + " " + name);
                 assertNull(
@@ -358,9 +355,9 @@ class PlayerTextTest {
                     styled(out, "[R] ", "red");
                     text(out, " §l!");
                 }
-                varInt(out, written ? 3 : 2);
+                varInt(out, 3);
                 string(out, "Bob");
-                if (written) string(out, "[Owner] Bob");
+                string(out, "[Owner] Bob");
                 string(out, "Alex");
             });
             assertArrayEquals(
@@ -396,13 +393,13 @@ class PlayerTextTest {
     }
 
     /**
-     * A team goes by a name of the stream's own, and keeps only members that are player names or UUIDs: score holders
-     * such as addresses, emails or sidebar lines go, and the count with them.
+     * A team goes by a name of the stream's own and keeps every entry, whatever it names: a player, an entity's UUID or
+     * a score holder such as a sidebar line.
      */
     @Test
-    void teamsKeepPlayersUnderAnOpaqueName() {
+    void teamsKeepEveryEntryUnderAnOpaqueName() {
         String uuid = "0f14d0ab-9605-4a62-a9e4-5ed26688389b";
-        List<String> written = List.of("Steve", "203.0.113.42", uuid, "private-contact@example.test", "§6Coins: 12");
+        List<String> written = List.of("Steve", ".Alex", uuid, "Some NPC", "§6Coins: 12", "§a§r");
         PlayerText.TeamNames other = new PlayerText.TeamNames();
         for (ProtocolVersion version : ProtocolVersion.values()) {
             int protocol = version.protocol();
@@ -411,20 +408,15 @@ class PlayerTextTest {
             assertEquals(16, name.length());
             assertNotEquals(name, other.of("audit"), "another stream names it apart");
             assertArrayEquals(
-                    created(protocol, team, name, List.of("Steve", uuid)),
+                    created(protocol, team, name, written),
                     PlayerText.of(protocol).clientbound(team, created(protocol, team, "audit", written), true, TEAMS),
                     "create " + protocol);
             for (int mode : new int[] {3, 4}) {
                 assertArrayEquals(
-                        members(team, name, mode, List.of(uuid)),
-                        PlayerText.of(protocol)
-                                .clientbound(team, members(team, "audit", mode, written.subList(1, 4)), true, TEAMS),
+                        members(team, name, mode, written),
+                        PlayerText.of(protocol).clientbound(team, members(team, "audit", mode, written), true, TEAMS),
                         "mode " + mode + " " + protocol);
             }
-            assertArrayEquals(
-                    members(team, name, 3, List.of()),
-                    PlayerText.of(protocol)
-                            .clientbound(team, members(team, "audit", 3, List.of("10.0.0.1")), true, TEAMS));
             byte[] removed = bytes(out -> {
                 varInt(out, team);
                 string(out, "audit");
@@ -446,112 +438,359 @@ class PlayerTextTest {
         }
     }
 
+    /** A sidebar line's holder stays in its team whether the team takes it before or after its score is set. */
+    @Test
+    void aTeamKeepsAScoreHolderBeforeAndAfterItsScore() {
+        for (boolean joinFirst : new boolean[] {true, false}) {
+            PlayerText.TeamNames teams = new PlayerText.TeamNames();
+            int team = id(PROTOCOL, true, "set_player_team");
+            int setScore = id(PROTOCOL, true, "set_score");
+            List<String> holders = List.of("§a§r", "§b§r");
+            byte[] join = members(team, "line1", 3, holders);
+            byte[] score = score(setScore, "§a§r", "sidebar", 15, false, -1);
+            byte[] first = text.clientbound(joinFirst ? team : setScore, joinFirst ? join : score, true, teams);
+            byte[] second = text.clientbound(joinFirst ? setScore : team, joinFirst ? score : join, true, teams);
+            assertNotNull(joinFirst ? second : first, "score, join first " + joinFirst);
+            assertArrayEquals(
+                    members(team, teams.of("line1"), 3, holders),
+                    joinFirst ? first : second,
+                    "join first " + joinFirst);
+            assertArrayEquals(
+                    created(PROTOCOL, team, teams.of("line2"), holders),
+                    text.clientbound(team, created(PROTOCOL, team, "line2", holders), true, teams));
+        }
+    }
+
     /**
-     * A team also keeps members the stream's tab list has listed by name, such as an NPC with a space; until then, and
-     * in another stream, they go like any other score holder.
+     * Each scoreboard packet walks as every protocol frames it: objective names go by the stream's names for them, an
+     * empty one as it came, and display names, render types, number formats, holders and values stay byte for byte.
      */
     @Test
-    void teamsKeepMembersTheTabListNamed() {
-        String uuid = "0f14d0ab-9605-4a62-a9e4-5ed26688389b";
-        List<String> written = List.of(".Alex", "Some NPC", "Steve", uuid, "play.example.net");
-        List<String> kept = List.of(".Alex", "Some NPC", "Steve", uuid);
+    void scoreboardsKeepTheirTextUnderTheStreamsObjectiveNames() {
         for (ProtocolVersion version : ProtocolVersion.values()) {
             int protocol = version.protocol();
+            String where = " " + protocol;
             PlayerText text = PlayerText.of(protocol);
             PlayerText.TeamNames teams = new PlayerText.TeamNames();
-            PlayerText.TeamNames other = new PlayerText.TeamNames();
-            int team = id(protocol, true, "set_player_team");
-            int info = id(protocol, true, "player_info_update");
-            String name = teams.of("npcs");
-            byte[] create = created(protocol, team, "npcs", written);
+            int objective = id(protocol, true, "set_objective");
+            int display = id(protocol, true, "set_display_objective");
+            int setScore = id(protocol, true, "set_score");
+            int reset = id(protocol, true, "reset_score");
+            String name = teams.of("sidebar");
 
-            assertArrayEquals(
-                    created(protocol, team, name, List.of(".Alex", "Steve", uuid)),
-                    text.clientbound(team, create, true, teams),
-                    "unlisted " + protocol);
-            byte[] listed = listed(info, List.of(".Alex", "Some NPC"));
-            assertNull(text.clientbound(info, Arrays.copyOf(listed, listed.length - 1), true, teams));
-            assertArrayEquals(
-                    created(protocol, team, name, List.of(".Alex", "Steve", uuid)),
-                    text.clientbound(team, create, true, teams),
-                    "unreadable listing " + protocol);
-
-            assertNotNull(text.clientbound(info, listed, true, teams));
-            assertArrayEquals(
-                    created(protocol, team, name, kept),
-                    text.clientbound(team, create, true, teams),
-                    "create " + protocol);
-            for (int mode : new int[] {3, 4}) {
+            for (int format = -1; format <= 2; format++) {
+                for (int method : new int[] {0, 2}) {
+                    assertArrayEquals(
+                            objective(objective, name, method, format),
+                            text.clientbound(objective, objective(objective, "sidebar", method, format), true, teams),
+                            "objective " + method + " format " + format + where);
+                }
+            }
+            for (int slot : new int[] {1, 2, 18, 200}) {
                 assertArrayEquals(
-                        members(team, name, mode, kept),
-                        text.clientbound(team, members(team, "npcs", mode, written), true, teams),
-                        "mode " + mode + " " + protocol);
+                        display(display, slot, name),
+                        text.clientbound(display, display(display, slot, "sidebar"), true, teams),
+                        "display " + slot + where);
+            }
+            byte[] cleared = display(display, 1, "");
+            assertSame(cleared, text.clientbound(display, cleared, true, teams), "cleared" + where);
+            for (int format = -1; format <= 2; format++) {
+                for (boolean shown : new boolean[] {false, true}) {
+                    int value = format * 2 + (shown ? 1 : 0);
+                    assertArrayEquals(
+                            score(setScore, "§a§r", name, value, shown, format),
+                            text.clientbound(
+                                    setScore, score(setScore, "§a§r", "sidebar", value, shown, format), true, teams),
+                            "score " + format + " " + shown + where);
+                }
             }
             assertArrayEquals(
-                    members(team, other.of("npcs"), 3, List.of(".Alex", "Steve", uuid)),
-                    text.clientbound(team, members(team, "npcs", 3, written), true, other),
-                    "other stream " + protocol);
+                    reset(reset, "§a§r", name),
+                    text.clientbound(reset, reset(reset, "§a§r", "sidebar"), true, teams),
+                    "reset" + where);
+            byte[] resetAll = reset(reset, "§a§r", null);
+            assertSame(resetAll, text.clientbound(reset, resetAll, true, teams), "reset every objective" + where);
+            for (int method : new int[] {1, 3}) {
+                assertArrayEquals(
+                        objective(objective, name, method, -1),
+                        text.clientbound(objective, objective(objective, "sidebar", method, -1), true, teams),
+                        "objective " + method + where);
+            }
+
+            long unreadable = PlayerText.unreadable.sum();
+            long unsent = PlayerText.unsent.sum();
+            int[] ids = {objective, display, setScore, reset};
+            List<byte[]> packets = List.of(
+                    objective(objective, "sidebar", 0, 2),
+                    display(display, 1, "sidebar"),
+                    score(setScore, "§a§r", "sidebar", 1, true, 2),
+                    reset(reset, "§a§r", "sidebar"));
+            for (int i = 0; i < ids.length; i++) {
+                byte[] packet = packets.get(i);
+                assertNull(text.clientbound(ids[i], Arrays.copyOf(packet, packet.length - 1), true, teams), where);
+                assertNull(text.clientbound(ids[i], Arrays.copyOf(packet, packet.length + 1), true, teams), where);
+            }
+            byte[] unknownFormat = score(setScore, "§a§r", "sidebar", 1, false, 0);
+            unknownFormat[unknownFormat.length - 1] = 3;
+            assertNull(text.clientbound(setScore, unknownFormat, true, teams), "unknown number format" + where);
+            assertEquals(unreadable + 9, PlayerText.unreadable.sum(), where);
+            assertEquals(unsent, PlayerText.unsent.sum(), where);
         }
     }
 
     /**
-     * A team keeps a member with the crossplay prefix, a dot and a player name, before the tab list names it; other
-     * dotted strings go.
+     * A score the stream sent goes out again only once it changes, or once a reset, the objective's removal or a loss
+     * of what the stream sent leaves the service's copy unknown; one not sent is counted apart from unreadable packets.
      */
     @Test
-    void aTeamKeepsAPrefixedPlayerBeforeTheTabListNamesThem() {
-        List<String> written = List.of(
-                ".Alex", ".abcdefghijklmno", "Steve", ".abcdefghijklmnop", ".", "..Alex", "a.b", "play.example.net");
-        List<String> kept = List.of(".Alex", ".abcdefghijklmno", "Steve");
-        for (ProtocolVersion version : ProtocolVersion.values()) {
-            int protocol = version.protocol();
+    void aScoreTheStreamSentIsNotSentAgainUnchanged() {
+        PlayerText.TeamNames teams = new PlayerText.TeamNames();
+        int setScore = id(PROTOCOL, true, "set_score");
+        int reset = id(PROTOCOL, true, "reset_score");
+        int objective = id(PROTOCOL, true, "set_objective");
+        byte[] line = score(setScore, "§a§r", "sidebar", 3, true, 1);
+        long unreadable = PlayerText.unreadable.sum();
+        long unsent = PlayerText.unsent.sum();
+
+        assertNotNull(text.clientbound(setScore, line, true, teams));
+        assertNull(text.clientbound(setScore, line.clone(), true, teams));
+        assertEquals(unsent + 1, PlayerText.unsent.sum());
+        assertEquals(unreadable, PlayerText.unreadable.sum());
+        assertNotNull(text.clientbound(setScore, score(setScore, "§b§r", "sidebar", 3, true, 1), true, teams));
+        assertNotNull(text.clientbound(setScore, score(setScore, "§a§r", "other", 3, true, 1), true, teams));
+        assertNotNull(text.clientbound(setScore, score(setScore, "§a§r", "sidebar", 3, true, 2), true, teams));
+        assertNotNull(text.clientbound(setScore, line, true, teams));
+        assertNull(text.clientbound(setScore, line, true, teams));
+
+        assertNotNull(text.clientbound(reset, reset(reset, "§a§r", "sidebar"), true, teams));
+        assertNotNull(text.clientbound(setScore, line, true, teams));
+        assertNotNull(text.clientbound(reset, reset(reset, "§a§r", null), true, teams));
+        assertNotNull(text.clientbound(setScore, line, true, teams));
+        assertNull(text.clientbound(setScore, line, true, teams));
+        assertNotNull(text.clientbound(objective, objective(objective, "sidebar", 1, -1), true, teams));
+        assertNotNull(text.clientbound(setScore, line, true, teams));
+        teams.lost();
+        assertNotNull(text.clientbound(setScore, line, true, teams));
+        assertNotNull(text.clientbound(setScore, line, true, new PlayerText.TeamNames()));
+        assertNull(text.clientbound(setScore, line, true, teams));
+        assertEquals(unsent + 4, PlayerText.unsent.sum());
+        assertEquals(unreadable, PlayerText.unreadable.sum());
+    }
+
+    /**
+     * An objective shown in the tab list or below names, and in no sidebar, has its scores and resets not sent; a
+     * sidebar slot of any team color sends them, and one not created or forgotten leaves them sent.
+     */
+    @Test
+    void scoresOfAnObjectiveShownOnlyInTheListOrBelowNamesAreNotSent() {
+        PlayerText.TeamNames teams = new PlayerText.TeamNames();
+        int objective = id(PROTOCOL, true, "set_objective");
+        int display = id(PROTOCOL, true, "set_display_objective");
+        int setScore = id(PROTOCOL, true, "set_score");
+        int reset = id(PROTOCOL, true, "reset_score");
+        byte[] health = score(setScore, "Steve", "health", 20, false, -1);
+
+        assertNotNull(text.clientbound(objective, objective(objective, "health", 0, -1), true, teams));
+        assertNotNull(text.clientbound(setScore, health, true, teams));
+        assertNotNull(text.clientbound(display, display(display, 2, "health"), true, teams));
+        assertNull(text.clientbound(setScore, score(setScore, "Steve", "health", 19, false, -1), true, teams));
+        assertNull(text.clientbound(reset, reset(reset, "Steve", "health"), true, teams));
+        assertNotNull(text.clientbound(reset, reset(reset, "Steve", null), true, teams));
+        assertNotNull(text.clientbound(display, display(display, 0, "health"), true, teams));
+        assertNull(text.clientbound(setScore, health, true, teams));
+
+        assertNotNull(text.clientbound(display, display(display, 1, "health"), true, teams));
+        assertNotNull(text.clientbound(setScore, health, true, teams), "not held while it was not sent");
+        assertNull(text.clientbound(setScore, health, true, teams));
+        assertNotNull(text.clientbound(objective, objective(objective, "kills", 0, -1), true, teams));
+        assertNotNull(text.clientbound(display, display(display, 1, "kills"), true, teams));
+        assertNull(text.clientbound(setScore, score(setScore, "Steve", "health", 18, false, -1), true, teams));
+        assertNotNull(text.clientbound(display, display(display, 13, "health"), true, teams));
+        assertNotNull(text.clientbound(setScore, score(setScore, "Steve", "health", 17, false, -1), true, teams));
+        assertNotNull(text.clientbound(display, display(display, 13, ""), true, teams));
+        assertNull(text.clientbound(setScore, score(setScore, "Steve", "health", 16, false, -1), true, teams));
+
+        assertNotNull(text.clientbound(objective, objective(objective, "health", 1, -1), true, teams));
+        assertNotNull(text.clientbound(setScore, score(setScore, "Steve", "health", 15, false, -1), true, teams));
+        assertNotNull(text.clientbound(objective, objective(objective, "health", 0, -1), true, teams));
+        assertNotNull(text.clientbound(display, display(display, 200, "health"), true, teams));
+        assertNull(text.clientbound(setScore, score(setScore, "Steve", "health", 14, false, -1), true, teams));
+        teams.lost();
+        assertNotNull(text.clientbound(setScore, score(setScore, "Steve", "health", 13, false, -1), true, teams));
+
+        assertNotNull(text.clientbound(display, display(display, 0, "ghost"), true, teams));
+        assertNotNull(text.clientbound(setScore, score(setScore, "Steve", "ghost", 1, false, -1), true, teams));
+    }
+
+    /**
+     * A stream holds at most {@link PlayerText.Scoreboard#MAX_HELD} scores, of at most
+     * {@link PlayerText.Scoreboard#MAX_HELD_BYTES}; one past either is sent each time.
+     */
+    @Test
+    void theScoresAStreamHoldsAreBounded() {
+        PlayerText.TeamNames teams = new PlayerText.TeamNames();
+        int setScore = id(PROTOCOL, true, "set_score");
+        for (int i = 0; i < PlayerText.Scoreboard.MAX_HELD; i++) {
+            byte[] line = score(setScore, "line " + i, "sidebar", 1, false, -1);
+            assertNotNull(text.clientbound(setScore, line, true, teams));
+        }
+        byte[] late = score(setScore, "line late", "sidebar", 1, false, -1);
+        assertNotNull(text.clientbound(setScore, late, true, teams));
+        assertNotNull(text.clientbound(setScore, late, true, teams));
+        assertNull(text.clientbound(setScore, score(setScore, "line 0", "sidebar", 1, false, -1), true, teams));
+
+        PlayerText.TeamNames large = new PlayerText.TeamNames();
+        String wide = "x".repeat(60_000);
+        int fits = PlayerText.Scoreboard.MAX_HELD_BYTES / 60_100;
+        for (int i = 0; i <= fits; i++) {
+            int holder = i;
+            byte[] line = bytes(out -> {
+                varInt(out, setScore);
+                string(out, "wide " + holder);
+                string(out, "sidebar");
+                varInt(out, 1);
+                out.write(1);
+                text(out, wide);
+                out.write(0);
+            });
+            assertNotNull(text.clientbound(setScore, line, true, large), "first " + i);
+            if (i < fits) assertNull(text.clientbound(setScore, line, true, large), "held " + i);
+            else assertNotNull(text.clientbound(setScore, line, true, large), "past the bytes held " + i);
+        }
+    }
+
+    /**
+     * A team update byte for byte the last the stream sent for that team, once renamed and its display name sent empty,
+     * is not sent; a create or a removal of the team, or a loss of what the stream sent, sends the next.
+     */
+    @Test
+    void anUnchangedTeamUpdateIsNotSentAgain() {
+        for (int protocol : new int[] {768, 770, 776, 777, 778}) {
+            String where = " " + protocol;
             PlayerText text = PlayerText.of(protocol);
             PlayerText.TeamNames teams = new PlayerText.TeamNames();
             int team = id(protocol, true, "set_player_team");
-            int info = id(protocol, true, "player_info_update");
-            String name = teams.of("crossplay");
+            String name = teams.of("red");
+            byte[] update = updated(protocol, team, "red", "Red Team", "[R] ");
 
             assertArrayEquals(
-                    created(protocol, team, name, kept),
-                    text.clientbound(team, created(protocol, team, "crossplay", written), true, teams),
-                    "create " + protocol);
-            assertNotNull(text.clientbound(info, listed(info, List.of(".Alex")), true, teams), "listing " + protocol);
-        }
-    }
-
-    /** A stream holds at most {@link PlayerText.TeamNames#MAX_LISTED} tab list names; later ones are not kept. */
-    @Test
-    void theTabListNamesAStreamHoldsAreBounded() {
-        PlayerText.TeamNames teams = new PlayerText.TeamNames();
-        int info = id(PROTOCOL, true, "player_info_update");
-        int team = id(PROTOCOL, true, "set_player_team");
-        int batch = 64;
-        for (int start = 0; start < PlayerText.TeamNames.MAX_LISTED; start += batch) {
-            List<String> names = new ArrayList<>();
-            for (int i = start; i < start + batch; i++) names.add("NPC " + i);
-            assertNotNull(text.clientbound(info, listed(info, names), true, teams));
-        }
-        assertNotNull(text.clientbound(info, listed(info, List.of("NPC late")), true, teams));
-        String last = "NPC " + (PlayerText.TeamNames.MAX_LISTED - 1);
-        assertArrayEquals(
-                members(team, teams.of("npcs"), 3, List.of("NPC 0", last)),
-                text.clientbound(team, members(team, "npcs", 3, List.of("NPC 0", last, "NPC late")), true, teams));
-    }
-
-    /** A tab list add naming {@code names}, each listed. */
-    private static byte[] listed(int info, List<String> names) {
-        return bytes(out -> {
-            varInt(out, info);
-            out.write(0x01 | 0x08);
-            varInt(out, names.size());
-            for (int i = 0; i < names.size(); i++) {
-                int64(out, 7);
-                int64(out, i);
-                string(out, names.get(i));
-                varInt(out, 0);
+                    updated(protocol, team, name, "", "[R] "), text.clientbound(team, update, true, teams), where);
+            assertNull(text.clientbound(team, update, true, teams), "same" + where);
+            assertNull(
+                    text.clientbound(team, updated(protocol, team, "red", "Blue Team", "[R] "), true, teams),
+                    "display name alone" + where);
+            assertNotNull(text.clientbound(team, updated(protocol, team, "blue", "Red Team", "[R] "), true, teams));
+            assertNotNull(text.clientbound(team, updated(protocol, team, "red", "Red Team", "[RR] "), true, teams));
+            assertNotNull(text.clientbound(team, update, true, teams), "back" + where);
+            assertNull(text.clientbound(team, update, true, teams));
+            assertNotNull(text.clientbound(team, created(protocol, team, "red", List.of("Steve")), true, teams));
+            assertNotNull(text.clientbound(team, update, true, teams), "after create" + where);
+            assertNotNull(text.clientbound(team, members(team, "red", 3, List.of("Alex")), true, teams));
+            assertNull(text.clientbound(team, update, true, teams), "after join" + where);
+            byte[] removed = bytes(out -> {
+                varInt(out, team);
+                string(out, "red");
                 out.write(1);
+            });
+            assertNotNull(text.clientbound(team, removed, true, teams));
+            assertNotNull(text.clientbound(team, update, true, teams), "after removal" + where);
+            teams.lost();
+            assertNotNull(text.clientbound(team, update, true, teams), "after loss" + where);
+            assertNotNull(text.clientbound(team, update, true, new PlayerText.TeamNames()), "other stream" + where);
+        }
+    }
+
+    /** A team update (mode 2) with {@code display} as its display name and {@code prefix} in red. */
+    private static byte[] updated(int protocol, int team, String name, String display, String prefix) {
+        return bytes(out -> {
+            varInt(out, team);
+            string(out, name);
+            out.write(2);
+            if (protocol >= 776) {
+                text(out, display);
+                styled(out, prefix, "red");
+                text(out, " §l!");
+                varInt(out, 0);
+                varInt(out, 1);
+                out.write(1);
+                varInt(out, 12);
+                out.write(3);
+            } else {
+                text(out, display);
+                out.write(3);
+                if (protocol >= 770) {
+                    varInt(out, 0);
+                    varInt(out, 1);
+                } else {
+                    string(out, "always");
+                    string(out, "never");
+                }
+                varInt(out, 12);
+                styled(out, prefix, "red");
+                text(out, " §l!");
             }
         });
+    }
+
+    /** A {@code set_objective} with a styled display name, integer scores and number format {@code format}. */
+    private static byte[] objective(int id, String name, int method, int format) {
+        return bytes(out -> {
+            varInt(out, id);
+            string(out, name);
+            out.write(method);
+            if (method == 0 || method == 2) {
+                styled(out, "§6§lBob's Server", "gold");
+                varInt(out, 0);
+                numberFormat(out, format);
+            }
+        });
+    }
+
+    private static byte[] display(int id, int slot, String objective) {
+        return bytes(out -> {
+            varInt(out, id);
+            varInt(out, slot);
+            string(out, objective);
+        });
+    }
+
+    /** A {@code set_score}, with a styled display when {@code shown}, and number format {@code format}. */
+    private static byte[] score(int id, String holder, String objective, int value, boolean shown, int format) {
+        return bytes(out -> {
+            varInt(out, id);
+            string(out, holder);
+            string(out, objective);
+            varInt(out, value);
+            out.write(shown ? 1 : 0);
+            if (shown) styled(out, "Bob's coins", "aqua");
+            numberFormat(out, format);
+        });
+    }
+
+    /** A {@code reset_score}, of every objective when {@code objective} is null. */
+    private static byte[] reset(int id, String holder, String objective) {
+        return bytes(out -> {
+            varInt(out, id);
+            string(out, holder);
+            out.write(objective == null ? 0 : 1);
+            if (objective != null) string(out, objective);
+        });
+    }
+
+    /** A number format: blank (0), styled (1) in yellow, fixed (2) as a text; absent for -1. */
+    private static void numberFormat(ByteArrayOutputStream out, int format) {
+        out.write(format < 0 ? 0 : 1);
+        if (format < 0) return;
+        varInt(out, format);
+        if (format == 1) {
+            out.write(10);
+            out.write(8);
+            name(out, "color");
+            name(out, "yellow");
+            out.write(0);
+        } else if (format == 2) {
+            styled(out, "§c✦ Bob's", "gold");
+        }
     }
 
     /** A team created with no options set and {@code members}. */
