@@ -327,8 +327,8 @@ public final class CultConfigSpecs {
                     .migration(3, CultConfigSpecs::addNoSneakSlowPunishment)
                     .migration(4, CultConfigSpecs::addSkinBlinkerAndCloudPunishments)
                     .migration(5, CultConfigSpecs::excludeCloudFromDefaultMisc)
-                    .migration(6, CultConfigSpecs::addPhasePunishment)
-                    .migration(7, CultConfigSpecs::addCrystalPunishment);
+                    .migration(6, CultConfigSpecs::addCrystalPunishment)
+                    .migration(7, CultConfigSpecs::addPhasePunishment);
         }
         return builder.build();
     }

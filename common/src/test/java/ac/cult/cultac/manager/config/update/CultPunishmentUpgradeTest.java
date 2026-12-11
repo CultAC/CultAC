@@ -458,8 +458,8 @@ class CultPunishmentUpgradeTest {
         assertFalse(checks(read(decay), "Misc").contains("!Cloud"));
     }
 
-    private static final String REVISION_6 = """
-            cult-config-version: 6
+    private static final String REVISION_5 = """
+            cult-config-version: 5
             Punishments:
               Misc:
                 checks: [MultiActions, PacketOrder]
@@ -471,10 +471,10 @@ class CultPunishmentUpgradeTest {
 
     @Test
     void addsTheCrystalGroupWithoutABanCommand() throws Exception {
-        Path file = write(REVISION_6);
+        Path file = write(REVISION_5);
         var result = upgrade(file);
         assertTrue(result.migrated);
-        assertEquals(6, result.oldVersion);
+        assertEquals(5, result.oldVersion);
         assertEquals(7, result.newVersion);
         var data = read(file);
         assertEquals(List.of("Crystal"), checks(data, "Crystal"));
@@ -491,13 +491,38 @@ class CultPunishmentUpgradeTest {
 
     @Test
     void keepsAnOperatorsCrystalSelectorAsItIs() throws Exception {
-        Path held = write(REVISION_6 + "  Bans:\n    checks: [Crystal]\n    commands: ['5:0 ban %player%']\n");
+        Path held = write(REVISION_5 + "  Bans:\n    checks: [Crystal]\n    commands: ['5:0 ban %player%']\n");
         upgrade(held);
         assertNull(group(read(held), "Crystal"));
 
-        Path excluded = write(REVISION_6.replace("[MultiActions, PacketOrder]", "[MultiActions, PacketOrder, '!Crystal']"));
+        Path excluded = write(REVISION_5.replace("[MultiActions, PacketOrder]", "[MultiActions, PacketOrder, '!Crystal']"));
         upgrade(excluded);
         assertNull(group(read(excluded), "Crystal"));
+    }
+
+    private static final String REVISION_6 = """
+            cult-config-version: 6
+            Punishments:
+              Simulation:
+                checks: [Simulation, GroundSpoof, Timer, NoFall]
+                commands: ['100:40 [alert]']
+              Crystal:
+                remove-violations-after: 300
+                checks: [Crystal]
+                commands: ['10:5 [alert]']
+            """;
+
+    @Test
+    void addsPhaseToAFileTheCrystalRevisionStamped() throws Exception {
+        Path file = write(REVISION_6);
+        var result = upgrade(file);
+        assertTrue(result.migrated);
+        assertEquals(6, result.oldVersion);
+        assertEquals(7, result.newVersion);
+        var data = read(file);
+        assertEquals(List.of("Simulation", "GroundSpoof", "Timer", "NoFall", "Phase"), checks(data, "Simulation"));
+        assertEquals(List.of("Crystal"), checks(data, "Crystal"));
+        assertEquals(List.of("10:5 [alert]"), group(data, "Crystal").get("commands"));
     }
 
     private Path write(String content) throws Exception {
