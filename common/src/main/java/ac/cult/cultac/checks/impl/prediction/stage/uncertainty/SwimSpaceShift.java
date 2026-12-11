@@ -11,6 +11,7 @@ import ac.cult.cultac.utils.math.Vec3;
 
 public class SwimSpaceShift implements UncertaintyHandler {
     private static final String THRESHOLD_REASON = "Inertia threshold";
+    private static final String LIQUID_JUMP_REASON = "LivingEntity#jumpInLiquid";
 
     @Override
     public boolean skipsContext(CultPlayer player, SimulationContext context, PredictionResult lastResult) {
@@ -34,7 +35,7 @@ public class SwimSpaceShift implements UncertaintyHandler {
             double baseY = applyLivingEntityThresholdBeforeWaterJump(start.y);
             return start.withY(CultMath.clamp(end.y, baseY, baseY + 0.04F), "swim space");
         } else if (context.isSneaking()) {
-            double sinkY = sunk(start.y + carryCutBeforeSink(context, start));
+            double sinkY = sunk(start.y, carryCutBeforeSink(context, start), start);
             return start.withY(CultMath.clamp(end.y, start.y, sinkY), "swim sneak");
         }
 
@@ -62,14 +63,18 @@ public class SwimSpaceShift implements UncertaintyHandler {
             double baseY = applyLivingEntityThresholdBeforeWaterJump(y);
             xyz[1] = CultMath.clamp(endY, baseY, baseY + 0.04F);
         } else if (context.isSneaking()) {
-            xyz[1] = CultMath.clamp(endY, y, sunk(y + carryCutBeforeSink(context, carrier)));
+            xyz[1] = CultMath.clamp(endY, y, sunk(y, carryCutBeforeSink(context, carrier), carrier));
         }
     }
 
-    /** LivingEntity#goDownInWater's sink from {@code y}, then the LivingEntity#aiStep movement threshold after it. */
-    private static double sunk(double y) {
-        double sinkY = y - 0.04F;
-        return Math.abs(sinkY) < 0.003D ? 0.0D : sinkY;
+    /**
+     * LivingEntity#goDownInWater's sink from {@code y} plus {@code carry}, then the LivingEntity#aiStep movement threshold
+     * after it. LivingEntity#aiStep adds jumpInLiquid's impulse in {@code vector}'s lineage after that threshold.
+     */
+    private static double sunk(double y, double carry, PredVector vector) {
+        double jump = vector.additionOfReason(LIQUID_JUMP_REASON).y;
+        double sinkY = y - jump + carry - 0.04F;
+        return (Math.abs(sinkY) < 0.003D ? 0.0D : sinkY) + jump;
     }
 
     /**

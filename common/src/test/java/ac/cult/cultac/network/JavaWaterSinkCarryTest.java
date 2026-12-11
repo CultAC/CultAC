@@ -24,11 +24,13 @@ import org.junit.jupiter.api.Test;
 class JavaWaterSinkCarryTest {
     private static final ServerboundPlayerInput SHIFT =
             new ServerboundPlayerInput(false, false, false, false, false, true, false);
+    private static final ServerboundPlayerInput JUMP_SHIFT =
+            new ServerboundPlayerInput(false, false, false, false, true, true, false);
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final List<ClientVersion> CLIENTS =
             List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3);
-    private static final List<Double> CARRIES = List.of(-0.0029, -0.0012, 0.0012, 0.0029);
+    private static final List<Double> CARRIES = List.of(-0.0029, -0.0014526310976293645, -0.0012, 0.0012, 0.0029);
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y + 2, 0.5);
 
     @Test
@@ -46,6 +48,18 @@ class JavaWaterSinkCarryTest {
         for (ClientVersion client : CLIENTS) {
             for (double carry : CARRIES) {
                 assertRejected(sink(client, SHIFT, carry, carry + (double) -0.04F - 0.004), "VerticalOffset");
+            }
+        }
+    }
+
+    @Test
+    void aJumpAfterTheSinkKeepsTheCarryUnderTheCut() throws Exception {
+        for (ClientVersion client : CLIENTS) {
+            for (double carry : CARRIES) {
+                double dy = carry + (double) -0.04F + (double) 0.04F;
+                PredictionResult result = sink(client, JUMP_SHIFT, carry, dy);
+                assertTrue(exact(result), client + " carry " + carry + ": " + describe(result));
+                assertRejected(sink(client, JUMP_SHIFT, carry, dy - 0.004), "VerticalOffset");
             }
         }
     }
