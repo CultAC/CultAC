@@ -43,13 +43,7 @@ import org.junit.jupiter.api.Test;
  */
 class PlayerTextGoldenTest {
     /** Kinds covered by {@link PlayerTextTest}'s hand-encoded packets alone. */
-    private static final Set<String> WITHOUT_GOLDENS = Set.of(
-            "level_chunk_with_light",
-            "level_particles",
-            "set_objective",
-            "set_score",
-            "reset_score",
-            "set_display_objective");
+    private static final Set<String> WITHOUT_GOLDENS = Set.of("level_chunk_with_light", "level_particles");
 
     private static final int SAME = 0;
     private static final int DROPPED = 1;

@@ -17,8 +17,6 @@ final class TestSink implements CaptureStream.Sink {
     CloudConnection.Terms terms = CloudConnection.Terms.sections(0, 0);
     int refuse;
     int maxFrameBytes = 1 << 20;
-    /** A hold of exactly this many bytes is refused; -1 refuses none. */
-    long refusedHold = -1;
     boolean textStripped = true;
     /** Bytes held from the budget and not yet released. */
     long used;
@@ -48,7 +46,7 @@ final class TestSink implements CaptureStream.Sink {
 
     @Override
     public boolean hold(long bytes) {
-        if (bytes == refusedHold || !budget.take(bytes)) return false;
+        if (!budget.take(bytes)) return false;
         used += bytes;
         return true;
     }
