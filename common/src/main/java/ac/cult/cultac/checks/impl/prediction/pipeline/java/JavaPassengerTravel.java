@@ -1,6 +1,8 @@
 package ac.cult.cultac.checks.impl.prediction.pipeline.java;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.cultac.checks.impl.prediction.ClientHorizontalCollision;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
@@ -29,11 +31,15 @@ import java.util.List;
 public final class JavaPassengerTravel {
     private JavaPassengerTravel() {}
 
-    public record Result(JavaPassState state, int jumpDelay) {}
+    /**
+     * {@code hardCollision} is Entity#move's {@code horizontalCollision && !minorHorizontalCollision} after the travel,
+     * which the next LocalPlayer#aiStep reads; null when the travel ran no move.
+     */
+    public record Result(JavaPassState state, int jumpDelay, DesyncStatus hardCollision) {}
 
     public static Result tick(
             CultPlayer player, SimulationContext context, JavaPassState prior, int jumpDelay,
-            SimpleCollisionBox vehicleBox, Vec3 movementInput, boolean jumping) {
+            SimpleCollisionBox vehicleBox, Vec3 movementInput, boolean jumping, boolean sprinting) {
         var self = player.compensatedEntities.getSelf();
         Vec3 start = context.getStart();
         // Entity#baseTick runs before LocalPlayer#aiStep's flight toggle.
@@ -73,7 +79,7 @@ public final class JavaPassengerTravel {
                                 ? 0 : .1F * (effect(self, MovementEffect.JUMP_BOOST) + 1));
                 if (power > 1.0E-5F) {
                     velocity = new Vec3(velocity.x, Math.max(power, velocity.y), velocity.z);
-                    if (player.sprintState.flag()) {
+                    if (sprinting) {
                         float yaw = context.getXRot() * ((float) Math.PI / 180F);
                         velocity = velocity.add(-player.trigHandler.sin(yaw) * .2F, 0, player.trigHandler.cos(yaw) * .2F);
                     }
@@ -85,7 +91,7 @@ public final class JavaPassengerTravel {
         float friction = ground ? BlockProperties.getFriction(player, prior.support(), start) : 1.0F;
         if (context.getVersion().isNewerThanOrEquals(ClientVersion.V_26_2) && ground)
             friction = Friction.computeModifiedFriction(friction, (float) self.frictionModifier);
-        float speed = inputSpeed(player, self, fluidTravel && water, fluidTravel && !water, ground, friction);
+        float speed = inputSpeed(player, self, fluidTravel && water, fluidTravel && !water, ground, friction, sprinting);
         velocity = velocity.add(ClientKeyInput.inputVector(context, movementInput, speed));
         boolean climbing = !fluidTravel && onClimbable(player, start);
         if (climbing) {
@@ -107,6 +113,9 @@ public final class JavaPassengerTravel {
         Vec3 movement = state.velocity();
         boolean horizontal = Math.abs(moved.delta().x - moved.movement().x) >= 1.0E-5F
                 || Math.abs(moved.delta().z - moved.movement().z) >= 1.0E-5F;
+        // LocalPlayer#isHorizontalCollisionMinor turns xxa/zza by the yaw, as LivingEntity#getInputVector does.
+        DesyncStatus hardCollision = ClientHorizontalCollision.afterMove(
+                ClientKeyInput.inputVector(context, movementInput, 1.0F), moved.delta(), moved.movement());
         boolean endClimbable = onClimbable(player, state.position());
         if ((fluidTravel && water && horizontal && endClimbable)
                 || (!fluidTravel && (horizontal || jump)
@@ -124,14 +133,14 @@ public final class JavaPassengerTravel {
                     <= (context.getPose().eyeHeight * context.getScale() < .4D ? 0 : .4D);
             if (water) {
                 float efficiency = (float) self.waterMovementEfficiency * (ground ? 1 : .5F);
-                float drag = player.sprintState.flag() ? .9F : .8F;
+                float drag = sprinting ? .9F : .8F;
                 if (efficiency > 0) drag += (.54600006F - drag) * efficiency;
                 if (effect(self, MovementEffect.DOLPHINS_GRACE) != null) drag = .96F;
                 movement = movement.multiply(drag, .8F, drag);
-                if (!player.sprintState.flag() && gravity != 0) movement = Friction.applyFluidGravity(gravity, falling, movement);
+                if (!sprinting && gravity != 0) movement = Friction.applyFluidGravity(gravity, falling, movement);
             } else {
                 movement = shallow ? movement.multiply(.5D, .8F, .5D) : movement.scale(.5D);
-                if (shallow && !player.sprintState.flag() && gravity != 0)
+                if (shallow && !sprinting && gravity != 0)
                     movement = Friction.applyFluidGravity(gravity, falling, movement);
                 if (gravity != 0) movement = movement.add(0, -gravity / 4, 0);
             }
@@ -168,7 +177,7 @@ public final class JavaPassengerTravel {
         // LivingEntity#rideTick resets fall distance AFTER effects and positionRider.
         return new Result(new JavaPassState(state.position(), state.velocity(), state.onGround(), state.support(),
                 state.stuckSpeed(), 0, state.pistonDeltas(), state.powderContact(), state.inWater(), state.inLava(),
-                state.playerEyeFluidContact(), state.sweptWater()), jumpDelay);
+                state.playerEyeFluidContact(), state.sweptWater()), jumpDelay, hardCollision);
     }
 
     /**
@@ -272,7 +281,8 @@ public final class JavaPassengerTravel {
     }
 
     private static float inputSpeed(
-            CultPlayer player, PacketEntity self, boolean water, boolean lava, boolean ground, float friction) {
+            CultPlayer player, PacketEntity self, boolean water, boolean lava, boolean ground, float friction,
+            boolean sprinting) {
         float livingSpeed = (float)
                 player.compensatedEntities.getPossiblePlayerMovementSpeeds(false, ClientSprintState.Outcome.PRIOR)[0];
         if (water) {
@@ -282,7 +292,7 @@ public final class JavaPassengerTravel {
         if (lava) return .02F;
         if (ground) return player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_2) && friction <= .6F
                 ? livingSpeed : livingSpeed * (.21600002F / (friction * friction * friction));
-        return player.sprintState.flag() ? .025999999F : .02F;
+        return sprinting ? .025999999F : .02F;
     }
 
     private static boolean free(

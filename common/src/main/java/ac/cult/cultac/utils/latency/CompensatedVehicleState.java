@@ -82,7 +82,7 @@ public final class CompensatedVehicleState implements Debuggable {
     /** Counts the sent mounts and dismounts of the local player; see {@link #serverVehicleSends()}. */
     private int serverVehicleSends;
 
-    private final SentRidingGraph sentRiding = new SentRidingGraph();
+    private final SentRidingGraph sentRiding = new SentRidingGraph(true);
     /**
      * The proof of the mount a pending server dismount ends, or null. Until the client answers it,
      * ClientPacketListener#handleSetEntityPassengersPacket has not mounted it, so the dismount is not yet its state.
@@ -888,6 +888,19 @@ public final class CompensatedVehicleState implements Debuggable {
     /** A login or a level change: ClientLevel holds no entities, so no riding link survives. */
     public void clearSentRiding() {
         sentRiding.clear();
+    }
+
+    /** The client holds every riding change recorded so far once it answers {@code transaction}. */
+    public void sentRidingChangesProvenAt(int transaction) {
+        sentRiding.provenAt(transaction, player.lastTransactionReceived.get());
+    }
+
+    /**
+     * Whether the client may not yet hold the last change sent to what {@code entityId} rides: until it answers that
+     * change's proof it rides either what it rode before the change or what it rides after it.
+     */
+    public boolean ridingChangeUnanswered(int entityId) {
+        return sentRiding.changeUnanswered(entityId, player.lastTransactionReceived.get());
     }
 
     /**

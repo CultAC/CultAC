@@ -31,6 +31,7 @@ import ac.cult.cultac.checks.impl.combat.MultiInteractA;
 import ac.cult.cultac.checks.impl.combat.MultiInteractB;
 import ac.cult.cultac.checks.impl.combat.PlayerHitboxes;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
+import ac.cult.cultac.checks.impl.combat.RidingInteract;
 import ac.cult.cultac.checks.impl.combat.SelfInteract;
 import ac.cult.cultac.checks.impl.crash.*;
 import ac.cult.cultac.checks.impl.elytra.*;
@@ -49,6 +50,7 @@ import ac.cult.cultac.checks.impl.movement.SetbackBlocker;
 import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
 import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
+import ac.cult.cultac.checks.impl.movement.timer.NegativeTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.TickTimer;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
@@ -343,6 +345,7 @@ public class CheckManager {
                 new AttackEntityVisibility(player, visibility),
                 new InteractEntityVisibility(player, visibility),
                 new InteractPlayerVisibility(player, visibility),
+                new RidingInteract(player, visibility),
                 new PlayerHitboxes(player),
                 new EntityHitboxes(player),
                 new BedrockPlayerHitboxes(player),
@@ -390,6 +393,7 @@ public class CheckManager {
                 new BadPacketsQ(player),
                 new BadPacketsR(player),
                 new BadPacketsT(player),
+                new BadPacketsU(player),
                 new BadPacketsV(player),
                 new FreecamA(player),
                 new BadPacketsW(player),
@@ -425,6 +429,8 @@ public class CheckManager {
                 new MultiActionsR(player),
                 new MultiActionsS(player),
                 new MultiActionsT(player),
+                new MultiActionsU(player),
+                new MultiActionsV(player),
                 new MultiInteractA(player),
                 new MultiInteractB(player),
                 player.openWindow,
@@ -493,6 +499,7 @@ public class CheckManager {
                 new Phase(player),
                 new PostCheck(player),
                 new OffsetHandler(player),
+                new NegativeTimerCheck(player),
                 new DebugHandler(player),
                 new SetbackTeleportUtil(player), // setback state depends on current friction
                 player.knockbackHandler,
@@ -513,6 +520,7 @@ public class CheckManager {
                 new SprintG(player),
                 new SprintH(player),
                 new SprintI(player),
+                new SprintJ(player),
                 new JavaAutoJump(player),
                 new ElytraA(player),
                 new ElytraB(player),
@@ -600,10 +608,13 @@ public class CheckManager {
                 MultiActionsP.class,
                 MultiActionsQ.class,
                 MultiActionsR.class,
-                MultiActionsT.class)) {
+                MultiActionsT.class,
+                MultiActionsU.class,
+                MultiActionsV.class)) {
             registerEarlyReceive(registrations, packetChecks.get(type));
         }
         registerEarlyReceive(registrations, postPredictionCheck.get(SprintH.class));
+        registerEarlyReceive(registrations, postPredictionCheck.get(SprintJ.class));
         registerEarlyReceive(registrations, packetChecks.get(BadPacketsA.class));
         registerEarlyReceive(registrations, packetChecks.get(BadPacketsC.class));
         registerEarlyReceive(registrations, packetChecks.get(BadPacketsF.class));
@@ -611,6 +622,7 @@ public class CheckManager {
         registerEarlyReceive(registrations, packetChecks.get(BadPacketsI.class));
         registerEarlyReceive(registrations, packetChecks.get(BadPacketsK.class));
         registerEarlyReceive(registrations, packetChecks.get(BadPacketsM.class));
+        registerEarlyReceive(registrations, packetChecks.get(BadPacketsU.class));
         registerEarlyReceive(registrations, packetChecks.get(BadPacketsW.class));
         registerEarlyReceive(registrations, packetChecks.get(BadPacketsY.class));
         registerEarlyReceive(registrations, packetChecks.get(BadPacketsZ.class));
@@ -641,6 +653,7 @@ public class CheckManager {
         registerEarlyReceive(registrations, packetChecks.get(AttackEntityVisibility.class));
         registerEarlyReceive(registrations, packetChecks.get(InteractEntityVisibility.class));
         registerEarlyReceive(registrations, packetChecks.get(InteractPlayerVisibility.class));
+        registerEarlyReceive(registrations, packetChecks.get(RidingInteract.class));
 
         registerReceive(registrations, packetChecks.get(SimulationProcessor.class));
         registerReceive(registrations, packetChecks.get(ActionManager.class));
@@ -692,6 +705,7 @@ public class CheckManager {
         registerReceive(registrations, postPredictionCheck.get(PostCheck.class));
         // AimDuplicateLook (rotation listener) declares no packet handlers; registering it for
         // receive dispatch would throw in registerReceive at CheckManager construction.
+        registerReceive(registrations, postPredictionCheck.get(NegativeTimerCheck.class));
 
         for (Class<? extends CheckListener> type : List.of(
                 PacketOrderA.class,
@@ -756,6 +770,7 @@ public class CheckManager {
         registerTickEnd(positionCheck.get(CompensatedCooldown.class));
         registerTickEnd(packetChecks.get(MultiActionsH.class));
         registerTickEnd(postPredictionCheck.get(SprintH.class));
+        registerTickEnd(postPredictionCheck.get(SprintJ.class));
         registerTickEnd(rotationCheck.get(MultiActionsO.class));
         registerTickEnd(rotationCheck.get(AimModulo360.class));
         registerTickEnd(packetChecks.get(BadPacketsJ.class));
