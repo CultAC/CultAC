@@ -33,6 +33,10 @@ import ac.cult.cultac.checks.impl.combat.PlayerHitboxes;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
 import ac.cult.cultac.checks.impl.combat.SelfInteract;
 import ac.cult.cultac.checks.impl.crash.*;
+import ac.cult.cultac.checks.impl.crystal.CrystalA;
+import ac.cult.cultac.checks.impl.crystal.CrystalB;
+import ac.cult.cultac.checks.impl.crystal.CrystalC;
+import ac.cult.cultac.checks.impl.crystal.CrystalD;
 import ac.cult.cultac.checks.impl.elytra.*;
 import ac.cult.cultac.checks.impl.exploit.ExploitA;
 import ac.cult.cultac.checks.impl.exploit.ExploitB;
@@ -426,6 +430,9 @@ public class CheckManager {
                 new MultiActionsS(player),
                 new MultiActionsT(player),
                 new MultiInteractA(player),
+                new CrystalB(player),
+                new CrystalC(player),
+                new CrystalD(player),
                 new MultiInteractB(player),
                 player.openWindow,
                 new VehicleGround(player),
@@ -534,6 +541,7 @@ public class CheckManager {
                 new AirLiquidPlace(player),
                 new MultiPlace(player),
                 new MultiActionsF(player),
+                new CrystalA(player),
                 new MultiActionsG(player),
                 new MultiActionsK(player),
                 new CrashG(player),

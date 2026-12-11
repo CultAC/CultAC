@@ -107,6 +107,15 @@ Punishments:
       - "1:1 [log]"
       - "20:10 [webhook]"
       - "20:10 [proxy]"
+  Crystal:
+    remove-violations-after: 300
+    checks:
+      - "Crystal"
+    commands:
+      - "10:5 [alert]"
+      - "1:1 [log]"
+      - "20:10 [webhook]"
+      - "20:10 [proxy]"
   Combat:
     remove-violations-after: 300
     checks:

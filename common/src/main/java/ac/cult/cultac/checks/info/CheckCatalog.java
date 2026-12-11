@@ -91,6 +91,10 @@ import ac.cult.cultac.checks.impl.crash.CrashF;
 import ac.cult.cultac.checks.impl.crash.CrashG;
 import ac.cult.cultac.checks.impl.crash.CrashH;
 import ac.cult.cultac.checks.impl.crash.CrashI;
+import ac.cult.cultac.checks.impl.crystal.CrystalA;
+import ac.cult.cultac.checks.impl.crystal.CrystalB;
+import ac.cult.cultac.checks.impl.crystal.CrystalC;
+import ac.cult.cultac.checks.impl.crystal.CrystalD;
 import ac.cult.cultac.checks.impl.elytra.ElytraA;
 import ac.cult.cultac.checks.impl.elytra.ElytraB;
 import ac.cult.cultac.checks.impl.elytra.ElytraC;
@@ -277,6 +281,10 @@ public final class CheckCatalog {
             check(MultiActionsF.class, COMBAT),
             check(MultiInteractA.class, COMBAT),
             check(MultiInteractB.class, COMBAT),
+            check(CrystalA.class, COMBAT),
+            check(CrystalB.class, COMBAT),
+            check(CrystalC.class, COMBAT),
+            check(CrystalD.class, COMBAT),
             check(PlayerHitboxes.class, COMBAT),
             check(PlayerReach.INFO, COMBAT),
             check(SelfInteract.class, COMBAT),

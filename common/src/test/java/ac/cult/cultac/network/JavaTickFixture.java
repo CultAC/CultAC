@@ -52,6 +52,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
@@ -454,6 +455,21 @@ final class JavaTickFixture implements AutoCloseable {
         var event = event(ServerboundPackets.PLAYER_ACTION, packet);
         digging.onPlayerAction(event, player, packet);
         listener.onPlayerAction(event, player, packet);
+    }
+
+    /** A dig ServerboundPlayerAction on {@code position} through PacketPlayerDigging, then the check listeners. */
+    void dig(PlayerAction action, BlockPos position, Direction face) {
+        var packet = new ServerboundPlayerAction(action, position, face, ++useSequence);
+        var event = event(ServerboundPackets.PLAYER_ACTION, packet);
+        digging.onPlayerAction(event, player, packet);
+        listener.onPlayerAction(event, player, packet);
+    }
+
+    /** ServerboundUseItemOn on {@code position}'s {@code face} through the check listeners. */
+    void useItemOn(BlockPos position, Direction face) {
+        var packet = new ServerboundUseItemOn(
+                Hand.MAIN_HAND, position, face, new Vec3d(0.5, 1.0, 0.5), false, false, ++useSequence);
+        listener.onUseItemOn(event(ServerboundPackets.USE_ITEM_ON, packet), player, packet);
     }
 
     void abilities(boolean flying) {

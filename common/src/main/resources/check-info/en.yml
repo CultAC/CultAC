@@ -95,6 +95,18 @@ checks:
   MultiInteractB:
     summary: "Sent extra right-clicks on a mob or player"
     details: "A modified client that adds right-clicks of its own does this. Minecraft can't send clicks like these."
+  CrystalA:
+    summary: "Hit an end crystal and clicked a block at the same moment"
+    details: "Your crosshair is on a crystal or on a block, never both. Crystal speed-up mods and auto crystal cheats remove the hit crystal at once and click the block behind it."
+  CrystalB:
+    summary: "Hit an end crystal and used an item in an impossible way"
+    details: "Right after a hit, your crosshair is still on that crystal, so a right-click there goes to the crystal first. Crystal speed-up mods and auto crystal cheats skip that and place or use straight away."
+  CrystalC:
+    summary: "Hit an end crystal and right-clicked another one at the same moment"
+    details: "You can only hit or use what's under your crosshair. Crystal speed-up mods and auto crystal cheats remove the hit crystal at once and right-click the next one."
+  CrystalD:
+    summary: "Hit an end crystal, then mined and placed at the same moment"
+    details: "A hit on a crystal and mining a block can't happen at the same moment, and you can't place while mining. Crystal speed-up mods and auto crystal cheats do all three at once."
   PlayerHitboxes:
     summary: "Hit a player without aiming at them"
     details: "Your crosshair has to be on a player to hit them. Hitbox cheats make other players' hitboxes bigger so they're easier to hit, and KillAura can hit without aiming at all."
