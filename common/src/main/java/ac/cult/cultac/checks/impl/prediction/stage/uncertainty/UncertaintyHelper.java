@@ -4,6 +4,8 @@ import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.utils.math.Vec3;
 
 public class UncertaintyHelper {
+    /** The reason of a horizontal move towards the target across a disk of unknown direction. */
+    public static final String CIRCULAR = "circular";
 
     public static PredVector handleVertical(PredVector start, Vec3 end, double radius) {
         double yDiff = end.y - start.y;
@@ -22,8 +24,8 @@ public class UncertaintyHelper {
         double distance = Math.sqrt(dx * dx + dz * dz);
         if (distance == 0) return start;
         double scale = Math.min(radius, distance);
-        if (distance < 1.0E-5F) return offset(start, 0.0D * scale, 0.0D * scale, 0.0D * scale, "circular");
-        return offset(start, dx / distance * scale, 0.0D * scale, dz / distance * scale, "circular");
+        if (distance < 1.0E-5F) return offset(start, 0.0D * scale, 0.0D * scale, 0.0D * scale, CIRCULAR);
+        return offset(start, dx / distance * scale, 0.0D * scale, dz / distance * scale, CIRCULAR);
     }
 
     /**
@@ -36,7 +38,7 @@ public class UncertaintyHelper {
         double distance = Math.sqrt(dx * dx + dz * dz);
         if (distance == 0) return start;
         double scale = Math.min(radius, distance);
-        return offset(start, dx / distance * scale, 0.0D, dz / distance * scale, "circular");
+        return offset(start, dx / distance * scale, 0.0D, dz / distance * scale, CIRCULAR);
     }
 
     private static PredVector offset(PredVector start, double x, double y, double z, String reason) {

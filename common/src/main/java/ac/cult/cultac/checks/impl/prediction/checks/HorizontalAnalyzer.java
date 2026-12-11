@@ -477,19 +477,23 @@ public class HorizontalAnalyzer implements EngineCheck {
                 MAX_INPUT_AXIS);
     }
 
-    /** {@link #minimumClippedInputAxis} for any input cost, from the result's accepted movement and collisions. */
-    static double minimumClippedInput(PredictionResult result, InputCost cost) {
+    /**
+     * {@link #minimumClippedInputAxis} for any input cost, from the result's collisions, of input moving from
+     * {@code baseX}, {@code baseZ}, with the shift that point carries over the accepted movement before Entity#collide.
+     */
+    static double minimumClippedInput(
+            PredictionResult result, double baseX, double baseZ, double shiftX, double shiftZ, InputCost cost) {
         if (result.getCollideAxisData() == null) return Double.MAX_VALUE;
         Vec3 target = result.getTarget();
-        Vec3 closest = result.getAcceptedClosestToTarget();
+        Vec3 preCollision = preCollisionMovement(result);
         return minimumClippedInput(
-                target.x - closest.x,
-                target.z - closest.z,
+                target.x - baseX,
+                target.z - baseZ,
                 result.getSimulationContext().getXRot(),
                 result.getSimulationContext().getVersion(),
                 result.getCollideAxisData(),
                 target,
-                preCollisionMovement(result),
+                preCollision == null ? null : preCollision.add(shiftX, 0, shiftZ),
                 touchedFaces(result.getPlayer(), result, Collisions.Axis.X),
                 touchedFaces(result.getPlayer(), result, Collisions.Axis.Z),
                 cost);
@@ -505,17 +509,19 @@ public class HorizontalAnalyzer implements EngineCheck {
         CollideAxisData collide = result.getCollideAxisData();
         CollideAxisData.CollideResult axisCollide =
                 collide == null ? null : axis == Collisions.Axis.X ? collide.getX() : collide.getZ();
+        if (axisCollide == null || !axisCollide.isLikelyCollide() || axisCollide.getSide() != 0) return 0;
+        return flushFaces(player, result, axis);
+    }
+
+    /**
+     * The faces on {@code axis}, bit {@link #POSITIVE_FACE} and bit {@link #NEGATIVE_FACE}, that the box of the
+     * accepted move ends against and that the move on that axis goes toward or stops at.
+     */
+    static int flushFaces(CultPlayer player, PredictionResult result, Collisions.Axis axis) {
         MovementTrace trace = result.getValidMovements() == null
                 ? null
                 : result.getValidMovements().getClosestTrace();
-        if (player == null
-                || result.getSimulationContext() == null
-                || trace == null
-                || axisCollide == null
-                || !axisCollide.isLikelyCollide()
-                || axisCollide.getSide() != 0) {
-            return 0;
-        }
+        if (player == null || result.getSimulationContext() == null || trace == null) return 0;
         SimpleCollisionBox box =
                 result.getSimulationContext().getFromActualPose().copy().offset(trace.position());
         double moved = axis == Collisions.Axis.X ? trace.position().x : trace.position().z;
@@ -618,8 +624,8 @@ public class HorizontalAnalyzer implements EngineCheck {
         return best;
     }
 
-    private static final int POSITIVE_FACE = 1;
-    private static final int NEGATIVE_FACE = 2;
+    static final int POSITIVE_FACE = 1;
+    static final int NEGATIVE_FACE = 2;
 
     private static int faces(int side) {
         return side > 0 ? POSITIVE_FACE : side < 0 ? NEGATIVE_FACE : 0;

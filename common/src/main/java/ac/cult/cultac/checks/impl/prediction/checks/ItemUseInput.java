@@ -1,9 +1,13 @@
 package ac.cult.cultac.checks.impl.prediction.checks;
 
 import ac.cult.cultac.checks.impl.prediction.ItemUseBurstResult;
+import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.FluidPush;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.UncertaintyHelper;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.Collisions;
 
 /** LivingEntity.moveRelative's unit-circle normalization and LocalPlayer's scaled square input. */
 public final class ItemUseInput {
@@ -13,33 +17,83 @@ public final class ItemUseInput {
     private ItemUseInput() {}
 
     public static ItemUseBurstResult residual(PredictionResult result) {
+        return residual(result, base(result));
+    }
+
+    /**
+     * The point the client's input moves from, and the radius of the disks of unknown direction that widen its input
+     * set. Across {@link FluidPush}'s current, the disks crossed before it are undone into {@code reach}, as each moved
+     * its whole radius towards the target; the resolved current shifts the point by {@code shiftX}, {@code shiftZ}, or
+     * the current's own disk joins {@code reach} where it is not resolved. A resolved current on an entry tick keeps
+     * {@link FluidPush.Current#carriedReach} for last tick's push. The widened set is convex, so its offset is
+     * the point's offset less {@code reach}.
+     */
+    record Base(double x, double z, double shiftX, double shiftZ, double reach) {}
+
+    static Base base(PredictionResult result) {
+        Vec3 closest = result.getAcceptedClosestToTarget();
+        FluidPush.Current current = closest instanceof PredVector vector
+                ? vector.firstInLineage(FluidPush.Current.class)
+                : null;
+        if (current == null || closest.x != current.x || closest.z != current.z) {
+            return new Base(closest.x, closest.z, 0, 0, 0);
+        }
+        PredVector before = current.before();
+        double[] disks = before.horizontalSteps(UncertaintyHelper.CIRCULAR);
+        double x = before.x - disks[0];
+        double z = before.z - disks[1];
+        Vec3 push = FluidPush.resolvedCurrent(result.getPlayer(), result.getSimulationContext(), current);
+        if (push == null) return new Base(x, z, 0, 0, disks[2] + current.radius());
+        double pushX = unclipped(result, Collisions.Axis.X, push.x);
+        double pushZ = unclipped(result, Collisions.Axis.Z, push.z);
+        return new Base(x + pushX, z + pushZ, pushX, pushZ, disks[2] + current.carriedReach());
+    }
+
+    /**
+     * The push on {@code axis}, or zero where it goes into a face the accepted move ends flush against: Entity#collide
+     * clips the push with the rest of the delta movement there, so the target carries none of it.
+     */
+    private static double unclipped(PredictionResult result, Collisions.Axis axis, double push) {
+        if (push == 0) return 0;
+        int face = push > 0 ? HorizontalAnalyzer.POSITIVE_FACE : HorizontalAnalyzer.NEGATIVE_FACE;
+        return (HorizontalAnalyzer.flushFaces(result.getPlayer(), result, axis) & face) != 0 ? 0 : push;
+    }
+
+    static ItemUseBurstResult residual(PredictionResult result, Base base) {
         var context = result.getSimulationContext();
-        Vec3 residual =
-                result.getTarget().subtract(result.getAcceptedClosestToTarget()).multiply(1, 0, 1);
-        Vec3 input = HorizontalAnalyzer.getBestTheoreticalPlayerInput(residual, context.getXRot(), context.getVersion());
+        Vec3 target = result.getTarget();
+        Vec3 input = HorizontalAnalyzer.getBestTheoreticalPlayerInput(
+                target.x - base.x(), target.z - base.z(), context.getXRot(), context.getVersion());
         return new ItemUseBurstResult(
                 input.x,
                 input.z,
                 context.getMaxSprintInputSpeed(result.getPlayer(), result.getInitialStartingVel()),
                 result.getSneakingInputMultiplier(),
-                context.getVersion());
+                context.getVersion(),
+                base.reach());
     }
 
+    /** The input's offset from the slowed input set widened by {@code reach}. */
     public static double offset(ItemUseBurstResult input, float multiplier) {
-        return offset(input.x(), input.z(), input.speed(), multiplier, input.sneak(), input.version());
+        return offset(input.x(), input.z(), input, multiplier);
+    }
+
+    private static double offset(double x, double z, ItemUseBurstResult input, float multiplier) {
+        double offset = offset(x, z, input.speed(), multiplier, input.sneak(), input.version());
+        return input.reach() == 0 ? offset : Math.max(0, offset - input.reach());
     }
 
     /**
      * {@link #offset(ItemUseBurstResult, float)} of the nearest input Entity#collide leaves possible: a wall the move
      * ends flush against clips any further input towards it.
      */
-    static double offset(PredictionResult result, ItemUseBurstResult input, float multiplier) {
+    static double offset(PredictionResult result, Base base, ItemUseBurstResult input, float multiplier) {
         double free = offset(input, multiplier);
         if (free == 0) return 0;
         HorizontalAnalyzer.InputCost cost = new HorizontalAnalyzer.InputCost() {
             @Override
             public double at(double x, double z) {
-                return offset(x, z, input.speed(), multiplier, input.sneak(), input.version());
+                return offset(x, z, input, multiplier);
             }
 
             @Override
@@ -57,7 +111,9 @@ public final class ItemUseInput {
                 return Math.min(at(x, z), at(x + t * dx, z + t * dz));
             }
         };
-        return Math.min(free, HorizontalAnalyzer.minimumClippedInput(result, cost));
+        return Math.min(
+                free,
+                HorizontalAnalyzer.minimumClippedInput(result, base.x(), base.z(), base.shiftX(), base.shiftZ(), cost));
     }
 
     public static double offset(double x, double z, double speed, float multiplier) {
