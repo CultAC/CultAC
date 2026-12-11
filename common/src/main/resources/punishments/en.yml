@@ -164,4 +164,4 @@ Punishments:
 # A file without this line is read as version 1.
 punishment-check-name-version: 4
 
-cult-config-version: 6
+cult-config-version: 7

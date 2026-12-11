@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.multiactions;
 
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.Feeds;
 import ac.cult.cultac.checks.FormerName;
 import ac.cult.cultac.checks.impl.crystal.CrystalA;
 import ac.cult.cultac.checks.impl.crystal.EndCrystals;
@@ -19,6 +20,7 @@ import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.grim.grimac.api.storage.verbose.Verbose;
 
+@Feeds(CrystalA.class)
 @CheckData(
         name = "MultiActionsD",
         formerNames = @FormerName(name = "MultiActionsF", until = 2),

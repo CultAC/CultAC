@@ -318,7 +318,7 @@ public final class CultConfigSpecs {
     public static @NotNull ConfigUpdater.Spec cultConfig(String resourceDirectory) {
         ConfigUpdater.Spec.Builder builder = ConfigUpdater.Spec.builder(
                         resourceDirectory,
-                        resourceDirectory.equals("/punishments/") ? 6 : 0,
+                        resourceDirectory.equals("/punishments/") ? 7 : 0,
                         ConfigUpdater.ConfigFlavor.V2)
                 .cultVersioning();
         if (resourceDirectory.equals("/punishments/")) {
@@ -327,7 +327,8 @@ public final class CultConfigSpecs {
                     .migration(3, CultConfigSpecs::addNoSneakSlowPunishment)
                     .migration(4, CultConfigSpecs::addSkinBlinkerAndCloudPunishments)
                     .migration(5, CultConfigSpecs::excludeCloudFromDefaultMisc)
-                    .migration(6, CultConfigSpecs::addPhasePunishment);
+                    .migration(6, CultConfigSpecs::addPhasePunishment)
+                    .migration(7, CultConfigSpecs::addCrystalPunishment);
         }
         return builder.build();
     }
@@ -375,6 +376,11 @@ public final class CultConfigSpecs {
 
     private static final List<String> DEFAULT_MISC_COMMANDS =
             List.of("10:5 [alert]", "1:1 [log]", "20:10 [webhook]", "20:10 [proxy]");
+
+    /** The Crystal checks alert, log and forward in a group of their own, which runs no ban command. */
+    private static void addCrystalPunishment(MigrationContext ctx) {
+        addPunishmentChecks(ctx, "Crystal", List.of("Crystal"), List.of("Crystal"), DEFAULT_MISC_COMMANDS);
+    }
 
     /** Keeps an unmodified default {@code Misc} group's {@code Exploit} selector off the Cloud checks. */
     private static void excludeCloudFromDefaultMisc(MigrationContext ctx) {

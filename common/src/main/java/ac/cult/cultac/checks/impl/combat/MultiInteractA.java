@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.combat;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.Feeds;
 import ac.cult.cultac.checks.impl.crystal.CrystalC;
 import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.type.CheckListener;
@@ -17,6 +18,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundTeleportToEntity;
 import ac.cult.cultac.protocol.value.InteractAction;
 import ac.grim.grimac.api.storage.verbose.Verbose;
 
+@Feeds(CrystalC.class)
 @CheckData(
         name = "MultiInteractA",
         stableKey = "cult.multiinteract.multiple_targets",
@@ -30,7 +32,7 @@ public class MultiInteractA extends Check implements CheckListener {
     private boolean lastSneaking;
     private boolean sneakingKnown;
     private boolean hasInteracted = false;
-    private boolean lastAttackedCrystal;
+    private boolean onlyAttackedCrystals;
 
     public MultiInteractA(final CultPlayer player) {
         super(player);
@@ -113,7 +115,7 @@ public class MultiInteractA extends Check implements CheckListener {
 
         boolean sneakingChanged = carriesSneaking && sneakingKnown && sneaking != lastSneaking;
         if (hasInteracted && (entity != lastEntity || sneakingChanged)) {
-            if (lastAttackedCrystal && usesCrystal && !sneakingChanged) {
+            if (onlyAttackedCrystals && usesCrystal && !sneakingChanged) {
                 player.checkManager.getCheck(CrystalC.class).onInteractAfterAttack(event, lastEntity, entity);
             } else if (flag(V.write(verbose())
                             .sint(lastEntity)
@@ -127,7 +129,7 @@ public class MultiInteractA extends Check implements CheckListener {
         }
 
         lastEntity = entity;
-        lastAttackedCrystal = attacksCrystal;
+        onlyAttackedCrystals = (!hasInteracted || onlyAttackedCrystals) && attacksCrystal;
         if (carriesSneaking) {
             lastSneaking = sneaking;
             sneakingKnown = true;

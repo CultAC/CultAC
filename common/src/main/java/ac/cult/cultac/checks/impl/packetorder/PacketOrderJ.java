@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.packetorder;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.Feeds;
 import ac.cult.cultac.checks.impl.crystal.CrystalB;
 import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.type.CheckListener;
@@ -12,6 +13,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 
+@Feeds(CrystalB.class)
 @CheckData(
         name = "PacketOrderJ",
         stableKey = "cult.packetorder.attack_interact_use_order",

@@ -3,6 +3,7 @@ package ac.cult.cultac.manager;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckNames;
+import ac.cult.cultac.checks.Feeds;
 import ac.cult.cultac.manager.AlertManagerImpl.Recipients;
 import ac.cult.cultac.manager.PunishmentLedger.GroupState;
 import ac.cult.cultac.manager.config.EnglishDefaults;
@@ -154,12 +155,26 @@ public class PunishmentManager implements ConfigReloadable {
      */
     private void hold(AbstractCheck[] known, boolean[] held, boolean skip) {
         if (skip && !skipsUnheld) player.checkManager.skipUnheld(true);
+        Set<Class<?>> heldTypes = new HashSet<>();
         for (int i = 0; i < known.length; i++) {
-            if (known[i] instanceof Check check) check.hold(held[i], skip);
+            if (held[i]) heldTypes.add(known[i].getClass());
+        }
+        for (int i = 0; i < known.length; i++) {
+            if (known[i] instanceof Check check) check.hold(held[i], skip, feedsHeld(check, heldTypes));
             else known[i].setEnabled(held[i]);
         }
         if (!skip && skipsUnheld) player.checkManager.skipUnheld(false);
         skipsUnheld = skip;
+    }
+
+    /** Whether a group holds a check {@code check} {@link Feeds}. */
+    private static boolean feedsHeld(Check check, Set<Class<?>> heldTypes) {
+        Feeds feeds = check.getClass().getAnnotation(Feeds.class);
+        if (feeds == null) return false;
+        for (Class<? extends Check> fed : feeds.value()) {
+            if (heldTypes.contains(fed)) return true;
+        }
+        return false;
     }
 
     /** What {@code command} alerts with: {@code alerts-format}, or the message an {@code [alert:<key>]} names. */

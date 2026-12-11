@@ -13,9 +13,8 @@ public final class EndCrystals {
         return entity != null && entity.type == EntityTypeIds.END_CRYSTAL;
     }
 
-    /** Whether this client tick's last attack hit an end crystal. */
+    /** Whether this client tick holds an attack and every attack of it hit an end crystal. */
     public static boolean attackedThisTick(CultPlayer player) {
-        return player.packetOrderProcessor.isAttacking()
-                && isEndCrystal(player, player.packetOrderProcessor.getAttackTarget());
+        return player.packetOrderProcessor.isAttacking() && player.packetOrderProcessor.isAttackingOnlyEndCrystals();
     }
 }

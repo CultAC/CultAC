@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.packetorder;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.Feeds;
 import ac.cult.cultac.checks.impl.crystal.CrystalD;
 import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.type.PostPredictionListener;
@@ -24,6 +25,7 @@ import ac.grim.grimac.api.config.ConfigManager;
 import ac.grim.grimac.api.storage.verbose.Verbose;
 import org.jetbrains.annotations.NotNull;
 
+@Feeds(CrystalD.class)
 @CheckData(
         name = "PacketOrderI",
         stableKey = "cult.packetorder.input_tick_order",

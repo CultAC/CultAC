@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.packetorder;
 
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.type.DecodedPacketReceiveListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -49,6 +50,7 @@ public final class PacketOrderProcessor extends Check implements DecodedPacketRe
     private boolean jumpingWithMount;
     private boolean stabbing;
     private int attackTarget;
+    private boolean attackingOnlyEndCrystals;
 
     @Getter(AccessLevel.NONE)
     private boolean acceptedTeleport;
@@ -91,8 +93,7 @@ public final class PacketOrderProcessor extends Check implements DecodedPacketRe
     public void onInteract(
             PacketReceiveEvent<ServerboundInteract> event, CultPlayer player, ServerboundInteract packet) {
         if (packet.action() == InteractAction.ATTACK) {
-            attacking = true;
-            attackTarget = packet.entityId();
+            onAttack(player, packet.entityId());
         } else {
             interacting = true;
         }
@@ -106,10 +107,15 @@ public final class PacketOrderProcessor extends Check implements DecodedPacketRe
             CultPlayer player,
             ServerboundSpectatorAction packet) {
         // Minecraft#startAttack sends an empty target when the spectator's hit result is a block or a miss
-        attacking |= packet.target().isPresent();
-        if (packet.target().isPresent()) attackTarget = packet.target().getAsInt();
+        if (packet.target().isPresent()) onAttack(player, packet.target().getAsInt());
 
         maybeReset(player, false);
+    }
+
+    private void onAttack(CultPlayer player, int target) {
+        attackingOnlyEndCrystals = (!attacking || attackingOnlyEndCrystals) && EndCrystals.isEndCrystal(player, target);
+        attacking = true;
+        attackTarget = target;
     }
 
     @CultPacketHandler
