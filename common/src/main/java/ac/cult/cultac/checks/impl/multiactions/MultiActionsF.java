@@ -1,7 +1,10 @@
 package ac.cult.cultac.checks.impl.multiactions;
 
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.Feeds;
 import ac.cult.cultac.checks.FormerName;
+import ac.cult.cultac.checks.impl.crystal.CrystalA;
+import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.type.BlockBreakListener;
 import ac.cult.cultac.checks.type.BlockPlaceCheck;
 import ac.cult.cultac.network.CultPacketHandler;
@@ -11,11 +14,13 @@ import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSpectatorAction;
+import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.grim.grimac.api.storage.verbose.Verbose;
 
+@Feeds(CrystalA.class)
 @CheckData(
         name = "MultiActionsD",
         formerNames = @FormerName(name = "MultiActionsF", until = 2),
@@ -31,7 +36,7 @@ public class MultiActionsF extends BlockPlaceCheck implements BlockBreakListener
     private static final int ACTION_ENTITY = 1;
     private static final int ACTION_DIG = 2;
 
-    private boolean entity, block;
+    private boolean entity, block, crystal;
 
     public MultiActionsF(CultPlayer player) {
         super(player);
@@ -39,7 +44,7 @@ public class MultiActionsF extends BlockPlaceCheck implements BlockBreakListener
 
     @Override
     protected void onResume() {
-        block = entity = false;
+        block = entity = crystal = false;
     }
 
     private Verbose.Writer writeAction(int action) {
@@ -53,13 +58,21 @@ public class MultiActionsF extends BlockPlaceCheck implements BlockBreakListener
             if (flag(writeAction(ACTION_PLACE)) && shouldModifyPackets() && shouldCancel()) {
                 place.resync();
             }
+        } else if (crystal) {
+            player.checkManager.getCheck(CrystalA.class).onPlaceAfterAttack(place);
         }
     }
 
     @CultPacketHandler
     public void onInteractEntity(
             PacketReceiveEvent<ServerboundInteract> event, CultPlayer player, ServerboundInteract packet) {
-        onEntityAction(event);
+        if (!block
+                && packet.action() == InteractAction.ATTACK
+                && EndCrystals.isEndCrystal(player, packet.entityId())) {
+            crystal = true;
+        } else {
+            onEntityAction(event);
+        }
     }
 
     @CultPacketHandler
@@ -86,7 +99,7 @@ public class MultiActionsF extends BlockPlaceCheck implements BlockBreakListener
     public void onMovePlayer(
             PacketReceiveEvent<ServerboundMovePlayer> event, CultPlayer player, ServerboundMovePlayer packet) {
         if (!event.answersTeleport()) {
-            block = entity = false;
+            block = entity = crystal = false;
         }
     }
 
@@ -94,7 +107,7 @@ public class MultiActionsF extends BlockPlaceCheck implements BlockBreakListener
     @CultPacketHandler("serverbound.client_tick_end")
     public void onClientTickEnd(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {
         if (!player.packetStateData.receivedMovementThisClientTick) {
-            block = entity = false;
+            block = entity = crystal = false;
         }
     }
 
@@ -106,6 +119,8 @@ public class MultiActionsF extends BlockPlaceCheck implements BlockBreakListener
                 if (flag(writeAction(ACTION_DIG)) && shouldModifyPackets()) {
                     blockBreak.cancel();
                 }
+            } else if (crystal) {
+                player.checkManager.getCheck(CrystalA.class).onDigAfterAttack(blockBreak);
             }
         }
     }

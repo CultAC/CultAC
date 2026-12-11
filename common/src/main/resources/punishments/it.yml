@@ -93,6 +93,15 @@ Punishments:
       - "1:1 [log]"
       - "20:10 [webhook]"
       - "20:10 [proxy]"
+  Crystal:
+    remove-violations-after: 300
+    checks:
+      - "Crystal"
+    commands:
+      - "10:5 [alert]"
+      - "1:1 [log]"
+      - "20:10 [webhook]"
+      - "20:10 [proxy]"
   Combat:
     remove-violations-after: 300
     checks:
@@ -133,4 +142,4 @@ Punishments:
 # A file without this line is read as version 1.
 punishment-check-name-version: 4
 
-cult-config-version: 5
+cult-config-version: 6

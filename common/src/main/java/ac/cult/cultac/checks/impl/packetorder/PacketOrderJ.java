@@ -2,6 +2,9 @@ package ac.cult.cultac.checks.impl.packetorder;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.Feeds;
+import ac.cult.cultac.checks.impl.crystal.CrystalB;
+import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -10,6 +13,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 
+@Feeds(CrystalB.class)
 @CheckData(
         name = "PacketOrderJ",
         stableKey = "cult.packetorder.attack_interact_use_order",
@@ -40,7 +44,9 @@ public class PacketOrderJ extends Check implements CheckListener {
     }
 
     private void onMissingInteraction(PacketReceiveEvent event, CultPlayer player) {
-        if (flag() && shouldModifyPackets()) {
+        if (EndCrystals.attackedThisTick(player)) {
+            player.checkManager.getCheck(CrystalB.class).onUseAfterAttack(event);
+        } else if (flag() && shouldModifyPackets()) {
             event.setCancelled(true);
             player.onPacketCancel();
         }

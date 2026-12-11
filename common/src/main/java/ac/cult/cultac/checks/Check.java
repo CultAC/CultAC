@@ -80,6 +80,9 @@ public class Check extends CultProcessor implements AbstractCheck {
     @Getter(AccessLevel.NONE)
     private boolean runs = true;
 
+    @Getter(AccessLevel.NONE)
+    private boolean feedsRunning;
+
     /** A network check switch holds this check off: no flags, setbacks or packet changes, whatever punishments.yml says. */
     @Setter
     private volatile boolean switchedOff;
@@ -173,12 +176,21 @@ public class Check extends CultProcessor implements AbstractCheck {
      * hold.
      */
     public final void hold(boolean held, boolean skipUnheld) {
+        hold(held, skipUnheld, feedsRunning);
+    }
+
+    /**
+     * {@link #hold(boolean, boolean)}, where {@code feedsRunning} says whether a check this one {@link Feeds} runs; while
+     * it does, this check runs too.
+     */
+    public final void hold(boolean held, boolean skipUnheld, boolean feedsRunning) {
         boolean recorded = records();
         this.isEnabled = held;
         this.skipUnheld = skipUnheld;
+        this.feedsRunning = feedsRunning;
         boolean records = records();
         if (runsUnheld && records && !recorded) violations = 0;
-        boolean running = records || runsUnheld;
+        boolean running = records || runsUnheld || feedsRunning;
         if (running == runs) return;
         runs = running;
         RUNS_CHANGES.incrementAndGet();
