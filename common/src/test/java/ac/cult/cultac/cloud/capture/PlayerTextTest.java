@@ -623,7 +623,8 @@ class PlayerTextTest {
 
     /**
      * The scores a stream holds come to at most {@link PlayerText.Scoreboard#MAX_HELD_BYTES}, each charged
-     * {@link PlayerText.Scoreboard#ENTRY_BYTES} and its names whatever its packet's size; one past it is sent each time.
+     * {@link PlayerText.Scoreboard#ENTRY_BYTES} and its names whatever its packet's size, and their objective
+     * {@link PlayerText.Scoreboard#OBJECTIVE_BYTES}; one past it is sent each time.
      */
     @Test
     void theScoresAStreamHoldsAreBounded() {
@@ -632,7 +633,7 @@ class PlayerTextTest {
         for (int holderChars : new int[] {8, 30_000}) {
             PlayerText.TeamNames teams = new PlayerText.TeamNames();
             teams.scoreboard.sent(0);
-            int fits = PlayerText.Scoreboard.MAX_HELD_BYTES
+            int fits = (PlayerText.Scoreboard.MAX_HELD_BYTES - PlayerText.Scoreboard.OBJECTIVE_BYTES)
                     / (PlayerText.Scoreboard.ENTRY_BYTES + 2 * (16 + holderChars));
             byte[] first = null;
             for (int i = 0; i <= fits; i++) {
@@ -654,6 +655,29 @@ class PlayerTextTest {
             }
             assertNull(text.clientbound(setScore, first, true, teams), "still held " + holderChars);
         }
+    }
+
+    /** Each objective with scores held is charged until a reset naming it takes its last score. */
+    @Test
+    void anObjectiveIsChargedWhileItHoldsScores() {
+        int setScore = id(PROTOCOL, true, "set_score");
+        int reset = id(PROTOCOL, true, "reset_score");
+        PlayerText.TeamNames teams = new PlayerText.TeamNames();
+        teams.scoreboard.sent(0);
+        int fits = PlayerText.Scoreboard.MAX_HELD_BYTES
+                / (PlayerText.Scoreboard.OBJECTIVE_BYTES + PlayerText.Scoreboard.ENTRY_BYTES + 2 * (16 + 5));
+        for (int i = 0; i < fits; i++) {
+            byte[] line = score(setScore, "Steve", "o" + i, 1, false, -1);
+            assertNotNull(text.clientbound(setScore, line, true, teams), "first " + i);
+            assertNull(text.clientbound(setScore, line, true, teams), "held " + i);
+        }
+        byte[] past = score(setScore, "Steve", "past", 1, false, -1);
+        assertNotNull(text.clientbound(setScore, past, true, teams));
+        assertNotNull(text.clientbound(setScore, past, true, teams), "past the bound");
+
+        assertNotNull(text.clientbound(reset, reset(reset, "Steve", "o0"), true, teams));
+        assertNotNull(text.clientbound(setScore, past, true, teams));
+        assertNull(text.clientbound(setScore, past, true, teams), "held once o0 is gone");
     }
 
     /**

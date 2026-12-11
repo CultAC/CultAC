@@ -912,7 +912,18 @@ public final class CaptureStream {
 
     /** The client ended a tick: its frame is complete, and waits for CultAC's verdict on it. */
     public void cut(long nanos) {
+        List<ActionRef> cutActions = complete(nanos);
         cuts++;
+        if (cutActions == null) return;
+        awaiting.add(takeOpen(nanos, cuts, cutActions));
+        if (awaiting.size() > MAX_AWAITING) leaveQueue(awaiting.poll());
+    }
+
+    /**
+     * Completes the open frame, still tick end {@code cuts + 1}, with its terrain and its verdict's reservation; its
+     * actions, or null when the frame is not kept and they are lost.
+     */
+    private List<ActionRef> complete(long nanos) {
         copyClock = Math.max(copyClock, nanos);
         if (spareCopies != null && copyClock - spareCopies.lastUse() > CapturePacketCopies.IDLE_NANOS) {
             spareCopies.release();
@@ -924,13 +935,13 @@ public final class CaptureStream {
         lastServerbound = -1;
         if (!capturing()) {
             lose(cutActions);
-            return;
+            return null;
         }
         if (preparing) {
             if (++preJoinFrames > MAX_PRE_JOIN_FRAMES) {
                 lose(cutActions);
                 reset();
-                return;
+                return null;
             }
             if (firstNanos == Long.MIN_VALUE) firstNanos = nanos;
         }
@@ -939,10 +950,9 @@ public final class CaptureStream {
         if (capturing() && !overflow) reserve(VERDICT_BYTES, false);
         if (!capturing()) {
             lose(cutActions);
-            return;
+            return null;
         }
-        awaiting.add(takeOpen(nanos, cuts, cutActions));
-        if (awaiting.size() > MAX_AWAITING) leaveQueue(awaiting.poll());
+        return cutActions;
     }
 
     /** The open frame as the frame of tick end {@code index}, holding {@code cutActions}; a new frame opens. */
@@ -1022,6 +1032,7 @@ public final class CaptureStream {
     private void leaveQueue(Tick tick) {
         if (tick.dropped) {
             release(tick);
+            teams.scoreboard.lost(tick.index);
             lostFrames++;
             lose(tick.actions);
             settle(tick, false);
@@ -1081,6 +1092,7 @@ public final class CaptureStream {
         int verdict = writeVerdict(tick, engine, last, pingOrdinal(velocityPing(engine), framePingCount), seq, carried);
         int headroom = FRAME_HEADROOM + verdict;
         boolean gap = lost > 0;
+        boolean scoresLost = false;
         if (gap) {
             long at = tick.records.isEmpty() ? tick.nanos : tick.records.nanos(0);
             record(IntakeWire.GAP, at, IntakeWire.gap(lost));
@@ -1161,7 +1173,10 @@ public final class CaptureStream {
                 // What the service would refuse becomes a gap; one per run of them.
                 if (!gap) record(IntakeWire.GAP, records.nanos(index), IntakeWire.gap(0));
                 gap = true;
-                if (kind == IntakeWire.CLIENTBOUND) teams.scoreboard.lost(tick.index);
+                if (kind == IntakeWire.CLIENTBOUND && !scoresLost) {
+                    teams.scoreboard.lost(tick.index);
+                    scoresLost = true;
+                }
                 if (terrainRecord(records.kind(index)) || records.kind(index) == IntakeWire.WORLD) {
                     omitted(tick).set(id);
                 } else if (kind == IntakeWire.WORLD) {

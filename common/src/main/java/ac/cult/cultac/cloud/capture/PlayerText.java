@@ -1196,13 +1196,16 @@ public final class PlayerText {
      * hash of its bytes with the frame it was tapped into. A packet byte for byte the one held is not sent once that
      * frame has gone out; a frame that does not go out whole takes every entry from it on with it, and a reset or
      * removal takes the entries it names. Each entry is charged {@link #ENTRY_BYTES} and its names, whatever its
-     * packet's size, and the entries held come to at most {@link #MAX_HELD_BYTES}; past it, a packet is sent each time.
-     * Objectives and teams are known by the stream's names for them.
+     * packet's size, and each objective with scores held {@link #OBJECTIVE_BYTES}; what is held comes to at most
+     * {@link #MAX_HELD_BYTES}, and past it a packet is sent each time. Objectives and teams are known by the stream's
+     * names for them.
      */
     static final class Scoreboard {
         static final int MAX_HELD_BYTES = 256 * 1024;
         /** What an entry costs beyond its names: its map nodes, key and hash. */
         static final int ENTRY_BYTES = 112;
+        /** What an objective with scores held costs: its map node, name and map of holders. */
+        static final int OBJECTIVE_BYTES = 200;
 
         private record Held(long hash, int length, long frame) {}
 
@@ -1235,7 +1238,10 @@ public final class PlayerText {
                 String name = objective.getKey();
                 objective.getValue().entrySet().removeIf(score -> score.getValue().frame >= frame
                         && released(cost(name, score.getKey())));
-                if (objective.getValue().isEmpty()) it.remove();
+                if (objective.getValue().isEmpty()) {
+                    it.remove();
+                    released(OBJECTIVE_BYTES);
+                }
             }
             teams.entrySet().removeIf(team -> team.getValue().frame >= frame && released(cost(team.getKey(), "")));
         }
@@ -1256,21 +1262,32 @@ public final class PlayerText {
             switch (change) {
                 case REMOVED -> {
                     Map<String, Held> removed = scores.remove(board);
-                    if (removed != null) for (String score : removed.keySet()) released(cost(board, score));
+                    if (removed != null) {
+                        for (String score : removed.keySet()) released(cost(board, score));
+                        released(OBJECTIVE_BYTES);
+                    }
                 }
                 case SCORE -> {
-                    Map<String, Held> holders = scores.computeIfAbsent(board, objective -> new HashMap<>());
+                    Map<String, Held> holders = scores.get(board);
+                    if (holders == null) {
+                        holders = new HashMap<>();
+                        scores.put(board, holders);
+                        heldBytes += OBJECTIVE_BYTES;
+                    }
                     boolean held = held(holders, holder, cost(board, holder), packet, offset, length);
-                    if (holders.isEmpty()) scores.remove(board);
+                    if (holders.isEmpty()) {
+                        scores.remove(board);
+                        released(OBJECTIVE_BYTES);
+                    }
                     return !held;
                 }
                 case RESET -> {
-                    for (Iterator<Map.Entry<String, Map<String, Held>>> it = scores.entrySet().iterator();
-                            it.hasNext(); ) {
-                        Map.Entry<String, Map<String, Held>> objective = it.next();
-                        if (board != null && !board.equals(objective.getKey())) continue;
-                        if (objective.getValue().remove(holder) != null) released(cost(objective.getKey(), holder));
-                        if (objective.getValue().isEmpty()) it.remove();
+                    if (board == null) {
+                        scores.entrySet()
+                                .removeIf(objective -> reset(objective.getValue(), objective.getKey(), holder));
+                    } else {
+                        Map<String, Held> holders = scores.get(board);
+                        if (holders != null && reset(holders, board, holder)) scores.remove(board);
                     }
                 }
                 case TEAM_UPDATE -> {
@@ -1298,6 +1315,12 @@ public final class PlayerText {
                 heldBytes += cost;
             }
             return false;
+        }
+
+        /** Removes {@code holder}'s score from {@code objective}'s; whether it emptied them, their cost released. */
+        private boolean reset(Map<String, Held> holders, String objective, String holder) {
+            if (holders.remove(holder) != null) released(cost(objective, holder));
+            return holders.isEmpty() && released(OBJECTIVE_BYTES);
         }
 
         private boolean released(int cost) {

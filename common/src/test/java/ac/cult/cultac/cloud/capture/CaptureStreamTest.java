@@ -25,6 +25,7 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.PooledByteBufAllocator;
 import io.netty.buffer.Unpooled;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -838,17 +839,20 @@ class CaptureStreamTest {
         assertEquals(List.of(1, 1, 0), scores(sink));
     }
 
-    /** A score its frame had no room for goes out again, though the frame went out. */
+    /**
+     * A score tapped again while the frame carrying it waits goes out with the later frame, and once the first frame
+     * has no room for it, the next goes out again though both frames went out.
+     */
     @Test
     void aScoreItsFrameHadNoRoomForIsSentAgain() {
         TestSink sink = new TestSink();
         CaptureStream stream = scoring(sink);
         byte[] line = score("x".repeat(2000), 3);
         scored(stream, line, 10);
+        scored(stream, line, 20);
         sink.maxFrameBytes = 1024;
         verdict(stream, 1, 1, 0);
         sink.maxFrameBytes = 1 << 20;
-        tick(stream, 20);
         verdict(stream, 2, 2, 0);
         scored(stream, line, 30);
         verdict(stream, 3, 3, 0);
@@ -856,7 +860,27 @@ class CaptureStreamTest {
         verdict(stream, 4, 4, 0);
 
         assertEquals(1, frames(sink).getFirst().records(IntakeWire.GAP).size());
-        assertEquals(List.of(0, 0, 1, 0), scores(sink));
+        assertEquals(List.of(0, 1, 1, 0), scores(sink));
+    }
+
+    /** A score in a frame dropped as it is cut goes out again, though a later frame went out. */
+    @Test
+    void aScoreInAFrameDroppedAsItIsCutIsSentAgain() {
+        TestSink sink = new TestSink();
+        CaptureStream stream = scoring(sink);
+        byte[] line = score("Steve", 3);
+        sink.refusedHold = CaptureStream.VERDICT_BYTES;
+        scored(stream, line, 10);
+        sink.refusedHold = -1;
+        tick(stream, 20);
+        verdict(stream, 1, 1, 0);
+        verdict(stream, 2, 2, 0);
+        scored(stream, line, 30);
+        verdict(stream, 3, 3, 0);
+        scored(stream, line, 40);
+        verdict(stream, 4, 4, 0);
+
+        assertEquals(List.of(0, 1, 0), scores(sink));
     }
 
     /** A score in a frame dropped while it was open goes out again, though a later frame went out. */
@@ -885,37 +909,98 @@ class CaptureStreamTest {
         assertEquals(List.of(1, 0, 1, 0), scores(sink));
     }
 
-    /** A new capture sends every score afresh. */
+    /**
+     * A new capture policy sends every score afresh, as a frame held for the service's answer went out without the
+     * scores its policy leaves out; so does a new capture.
+     */
     @Test
-    void aScoreIsSentAgainInANewCapture() {
+    void aScoreIsSentAgainUnderANewCapturePolicyAndInANewCapture() {
         TestSink sink = new TestSink();
-        CaptureStream stream = scoring(sink);
+        CaptureStream stream = texted(sink, "set_score");
         byte[] line = score("Steve", 3);
         scored(stream, line, 10);
         verdict(stream, 1, 1, 0);
+        stream.capture(new int[] {SERVERBOUND_ID}, new int[0], new int[] {DIMENSION_ID});
+        answer(stream);
         scored(stream, line, 20);
         verdict(stream, 2, 2, 0);
-        stream.reset();
-        stream.join(sink, join(), 30, SESSION);
-        answer(stream);
-        scored(stream, line, 40);
+        scored(stream, line, 30);
         verdict(stream, 3, 3, 0);
+        stream.reset();
+        stream.join(sink, join(), 40, SESSION);
+        answer(stream);
+        scored(stream, line, 50);
+        verdict(stream, 4, 4, 0);
 
-        assertEquals(List.of(1, 0, 1), scores(sink));
+        assertEquals(List.of(0, 1, 0, 1), scores(sink));
+    }
+
+    /**
+     * A team update tapped again while the frame carrying it waits goes out too; once that frame is refused, the next
+     * goes out again.
+     */
+    @Test
+    void aTeamUpdateInAFrameTheServiceNeverGotIsSentAgain() {
+        TestSink sink = new TestSink();
+        CaptureStream stream = texted(sink, "set_player_team");
+        answer(stream);
+        byte[] update = teamUpdate("red", "Red Team");
+        scored(stream, update, 10);
+        scored(stream, update, 20);
+        sink.refuse = 1;
+        verdict(stream, 1, 1, 0);
+        verdict(stream, 2, 2, 0);
+        scored(stream, update, 30);
+        verdict(stream, 3, 3, 0);
+        scored(stream, update, 40);
+        verdict(stream, 4, 4, 0);
+
+        assertEquals(List.of(1, 1, 0), scores(sink));
     }
 
     private static final int SCORE_ID = CLIENTBOUND_ID;
 
     /** Joined and answered, its {@link PlayerText} knowing {@code set_score} as {@link #SCORE_ID}. */
     private static CaptureStream scoring(TestSink sink) {
+        CaptureStream stream = texted(sink, "set_score");
+        answer(stream);
+        return stream;
+    }
+
+    /** Joined, its {@link PlayerText} knowing {@code packet} as {@link #SCORE_ID}. */
+    private static CaptureStream texted(TestSink sink, String packet) {
         CaptureStream stream = joined(sink);
         stream.text(new PlayerText(
                 777,
                 ProtocolCodecs.decoder().playerText(ProtocolVersion.V26_3),
-                name -> name.equals("set_score") ? SCORE_ID : -1,
+                name -> name.equals(packet) ? SCORE_ID : -1,
                 name -> name.equals("client_tick_end") ? SERVERBOUND_ID : -1));
-        answer(stream);
         return stream;
+    }
+
+    /** A mode 2 {@code set_player_team} giving {@code team} the display name {@code display}, as {@link #SCORE_ID}. */
+    private static byte[] teamUpdate(String team, String display) {
+        ByteBuf out = Unpooled.buffer();
+        Wire.writeVarInt(out, SCORE_ID);
+        Wire.writeString(out, team, Wire.MAX_STRING_LENGTH);
+        out.writeByte(2);
+        nbtString(out, display);
+        nbtString(out, "[R] ");
+        nbtString(out, "");
+        Wire.writeVarInt(out, 0);
+        Wire.writeVarInt(out, 1);
+        out.writeByte(1);
+        Wire.writeVarInt(out, 12);
+        out.writeByte(3);
+        return ByteBufUtil.getBytes(out);
+    }
+
+    /** A text component as a network NBT string. */
+    private static void nbtString(ByteBuf out, String text) {
+        byte[] utf = text.getBytes(StandardCharsets.UTF_8);
+        out.writeByte(8);
+        out.writeShort(utf.length);
+        out.writeBytes(utf);
     }
 
     /** A {@code set_score} of {@code value} for {@code holder} in objective {@code sidebar}. */
