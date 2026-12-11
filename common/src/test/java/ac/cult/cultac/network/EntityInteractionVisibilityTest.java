@@ -28,6 +28,7 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundProjectilePower;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
@@ -402,6 +403,59 @@ class EntityInteractionVisibilityTest {
 
     @ParameterizedTest
     @MethodSource("clients")
+    void aDeflectedWindChargeAcceleratesByItsProjectilePowerEachClientTick(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            // Another player's wind charge, 990 and 8985 nearer the origin, struck twice on its way up. Each strike
+            // bundles its motion with a projectile power of 0.1: five accelerating client ticks after the second carry
+            // it 2.07 from the eye, inside the 3-block interaction range; at constant speed it would be 3.55 away.
+            setup.place(10.9036712646484, 86.96427917480469, -1.644973754883);
+            setup.spawn(
+                    42,
+                    "minecraft:wind_charge",
+                    new Vec3d(1.18798828125, 81.6201171875, 7.623779296875),
+                    new Vec3d(.05737654886162469, 1.4999694805591162, -.02673503021424639),
+                    7175);
+            setup.sync(42, new Vec3d(1.245361328125, 83.1201171875, 7.59716796875));
+            for (int tick = 0; tick < 8; tick++) setup.clientTick();
+            setup.motion(42, new Vec3d(.7078068729780871, -.40755661356283956, -.7368003418177379));
+            setup.power(42, .1);
+            setup.sync(42, new Vec3d(2.355224609375, 93.21240234375, 6.6728515625));
+            for (int tick = 0; tick < 2; tick++) setup.clientTick();
+            setup.motion(42, new Vec3d(.8365378746261369, -.4816578160288103, -.870719648416041));
+            setup.power(42, .1);
+            setup.sync(42, new Vec3d(3.9638671875, 92.2861328125, 4.998291015625));
+            for (int tick = 0; tick < 4; tick++) setup.clientTick();
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            setup.clientTick();
+            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            var charge = setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition;
+            assertEquals(9.111808969660002, charge.x, 1.0E-9);
+            assertEquals(89.3220752712359, charge.y, 1.0E-9);
+            assertEquals(-.3600008138177153, charge.z, 1.0E-9);
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void aProjectilePowerTheClientHasNotAnsweredLeavesTheChargeAtItsSpeed(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            setup.place(10.9036712646484, 86.96427917480469, -1.644973754883);
+            setup.spawn(
+                    42,
+                    "minecraft:wind_charge",
+                    new Vec3d(3.9638671875, 92.2861328125, 4.998291015625),
+                    new Vec3d(.8365378746261369, -.4816578160288103, -.870719648416041),
+                    7175);
+            setup.sendPower(42, .1).tasksAfter().forEach(Runnable::run);
+            for (int tick = 0; tick < 5; tick++) setup.clientTick();
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            var charge = setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition;
+            assertEquals(8.146556560630684, charge.x, 1.0E-9);
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
     void aShulkerBulletMovesAlongItsDeltaMovementEachClientTick(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             // A shulker's bullet, 70 and -92 nearer the origin. Two client ticks after its last server position, 3.88
@@ -752,6 +806,18 @@ class EntityInteractionVisibilityTest {
                     fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_MOTION, packet, false);
             player.packetEntityReplication.onSetEntityMotion(event, player, packet);
             acknowledge(event);
+        }
+
+        void power(int id, double accelerationPower) {
+            acknowledge(sendPower(id, accelerationPower));
+        }
+
+        PacketSendEvent<ClientboundProjectilePower> sendPower(int id, double accelerationPower) {
+            var packet = new ClientboundProjectilePower(id, accelerationPower);
+            var event = new PacketSendEvent<>(
+                    fixture.user, ConnectionPhase.PLAY, ClientboundPackets.PROJECTILE_POWER, packet, false);
+            player.packetEntityReplication.onProjectilePower(event, player, packet);
+            return event;
         }
 
         void sync(int id, Vec3d position) {

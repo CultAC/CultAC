@@ -21,7 +21,7 @@ import org.jetbrains.annotations.Nullable;
  * tick between server positions.
  */
 public final class PacketEntityHurtingProjectile extends PacketEntity {
-    private final double accelerationPower;
+    private double accelerationPower;
     private final float inertia;
     private final float liquidInertia;
     // Entity#isInWater: wasTouchingWater, which baseTick refreshes after each move.
@@ -45,6 +45,11 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
         liquidInertia = windCharge ? inertia : 0.8F;
         this.ownerId = ownerId;
         ownerResolved = player.compensatedEntities.getEntity(ownerId) != null;
+    }
+
+    /** {@code ClientPacketListener#handleProjectilePowerPacket}. */
+    public void setAccelerationPower(double accelerationPower) {
+        this.accelerationPower = accelerationPower;
     }
 
     public static boolean isHurtingProjectile(int type) {
