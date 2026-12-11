@@ -24,12 +24,13 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
-import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
-import java.util.List;
+import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -52,8 +53,11 @@ import javax.crypto.spec.SecretKeySpec;
  *       and author sent empty, NBT (a shoulder parrot) as an empty compound, and a profile cut to its skin;
  *   <li>from resource pack pushes, the prompt sent empty and the URL as an empty string;
  *   <li>from tab list entries, a display name sent empty, a chat session sent absent, and properties cut to one
- *       unsigned skin; from teams, the display name sent empty, the name as one of the stream's own and of the entries
- *       only player names and UUIDs;
+ *       unsigned skin; from teams, the display name sent empty and the name as one of the stream's own, the entries
+ *       kept;
+ *   <li>from scoreboards, each objective's name as one of the stream's own (an empty one stays empty), its display
+ *       name, render type and number format, and each score's holder, value, display and number format kept as they
+ *       came, as a team's prefix and suffix are;
  *   <li>from {@code open_screen}, the window's title, and from {@code player_combat_kill}, the death message, each
  *       sent as an empty text;
  *   <li>from {@code show_dialog}, a dialog sent inline, sent as an empty compound; one named by its registry id stays;
@@ -67,11 +71,17 @@ import javax.crypto.spec.SecretKeySpec;
  * those not known here are never sent. A packet with nothing to take is sent as the same array; one that can carry
  * text and does not read to its last byte, within {@link PlayerTextWire#MAX_WORK}, is never sent.
  *
+ * <p>Nor is a score or team update the service already holds ({@link Scoreboard}): a {@code set_score} byte for byte
+ * the last the stream sent for its objective and holder, or an update ({@code set_player_team} mode 2) byte for byte
+ * the last the stream sent for its team, once the frame that carried that one has gone out. These are counted apart
+ * from packets that do not read.
+ *
  * <p>Each packet's fields are walked as the client protocol frames them; the values inside (stacks, entity data,
  * particles) by the protocol's {@link PlayerTextCodec}. What goes is cut out of the packet's own bytes, and the rest is
- * sent as it came. Without the protocol's packet ids, no packet is sent. Without that codec, a packet that can carry
- * text and is not withheld goes out as it came, but only on a socket whose connect said {@code textStripped} false, and
- * the intake strips text itself then; on one that said true, it is not sent.
+ * sent as it came. Without the protocol's packet ids, no packet is sent. Without that codec, the scoreboard packets
+ * ({@link #SCOREBOARD}) are withheld, and every other packet that can carry text and is not withheld goes out as it
+ * came, but only on a socket whose connect said {@code textStripped} false, and the intake strips text itself then; on
+ * one that said true, it is not sent.
  */
 public final class PlayerText {
     /** Clientbound packets that can carry what players write, sent without it. */
@@ -88,6 +98,10 @@ public final class PlayerText {
             "resource_pack_push",
             "player_info_update",
             "set_player_team",
+            "set_objective",
+            "set_score",
+            "reset_score",
+            "set_display_objective",
             "explode",
             "level_particles",
             "block_entity_data",
@@ -185,9 +199,9 @@ public final class PlayerText {
             "update_mob_effect");
     /**
      * Clientbound packets never sent: chat and command completions, plugin data and cookies, server text plugins fill
-     * with what players write (titles, action bars, boss bars, the tab list's header, scoreboards, disconnects, server
-     * data and links), stacks and NBT not stripped here (trades, maps, recipes, advancements, tag queries), transfers,
-     * and debug and test data.
+     * with what players write (titles, action bars, boss bars, the tab list's header, disconnects, server data and
+     * links), stacks and NBT not stripped here (trades, maps, recipes, advancements, tag queries), transfers, and debug
+     * and test data.
      */
     static final Set<String> WITHHELD_CLIENTBOUND = Set.of(
             "player_chat",
@@ -207,10 +221,6 @@ public final class PlayerText {
             "set_action_bar_text",
             "boss_event",
             "tab_list",
-            "set_objective",
-            "set_score",
-            "reset_score",
-            "set_display_objective",
             "server_data",
             "server_links",
             "custom_report_details",
@@ -315,6 +325,7 @@ public final class PlayerText {
     static final LongAdder unreadable = new LongAdder();
     static final LongAdder withheld = new LongAdder();
     static final LongAdder unstripped = new LongAdder();
+    static final LongAdder unsent = new LongAdder();
 
     private static final int MAX_JSON_DEPTH = 64;
     private static final int MAX_JSON_NODES = 65536;
@@ -329,14 +340,13 @@ public final class PlayerText {
 
     private static final Pattern SKIN_URL =
             Pattern.compile("https?://textures\\.minecraft\\.net/texture/[0-9a-f]{1,64}");
-    /**
-     * A team entry kept: a player's name, one with the crossplay prefix {@code .}, or an entity's UUID, or a name the
-     * stream's tab list carries; scoreboard holders and other strings go.
-     */
-    private static final Pattern MEMBER = Pattern.compile("[A-Za-z0-9_]{1,16}|\\.[A-Za-z0-9_]{1,15}"
-            + "|\\p{XDigit}{8}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{12}");
 
-    private static final byte[] NOTHING = {};
+    /** What a strip answers for a packet that reads whole and the {@link Scoreboard} does not send. */
+    private static final byte[] UNSENT = {};
+    /** Packets that name objectives, which go out only under the stream's names for them. */
+    static final Set<String> SCOREBOARD =
+            Set.of("set_objective", "set_score", "reset_score", "set_display_objective");
+
     private static final Map<Integer, PlayerText> LOADED = new ConcurrentHashMap<>();
     private static final Map<String, String> SKINS = new ConcurrentHashMap<>();
     /** Protocols with packet ids whose codec did not load; once one is here, connects say {@code textStripped} false. */
@@ -420,6 +430,9 @@ public final class PlayerText {
             }
         }
         this.values = values;
+        for (int id = 0; values == null && clientbound != null && id < clientbound.length; id++) {
+            if (clientbound[id] != null && SCOREBOARD.contains(clientbound[id])) clientboundKinds[id] = WITHHELD;
+        }
         this.version = values == null ? null : supported;
         this.openScreen = openScreen;
         this.combatKill = combatKill;
@@ -590,41 +603,39 @@ public final class PlayerText {
     }
 
     private static byte[] counted(byte[] packet, byte[] kept) {
+        if (kept == UNSENT) {
+            unsent.increment();
+            return null;
+        }
         if (kept == null) unreadable.increment();
         else if (kept != packet) stripped.increment();
         return kept;
-    }
-
-    private static byte[] varInt(int value) {
-        ByteBuf out = Unpooled.buffer(5);
-        try {
-            Wire.writeVarInt(out, value);
-            return ByteBufUtil.getBytes(out);
-        } finally {
-            out.release();
-        }
     }
 
     /** One status line. */
     public static String summary() {
         return String.format(
                 Locale.ROOT,
-                "Player text: %d packets sent without it, %d unreadable not sent, %d withheld, %d sent unstripped",
+                "Player text: %d packets sent without it, %d unreadable not sent, %d withheld, %d sent unstripped,"
+                        + " %d score and team updates the service holds not sent",
                 stripped.sum(),
                 unreadable.sum(),
                 withheld.sum(),
-                unstripped.sum());
+                unstripped.sum(),
+                unsent.sum());
     }
 
     /**
      * {@code packet} without what players write, the same array when it has none, or null when it does not read to its
-     * last byte: such a packet cannot be told clean. Teams are renamed by {@code teams}; read with {@code reader}, null
-     * reads afresh.
+     * last byte, as such a packet cannot be told clean, or the {@link Scoreboard} does not send it. Teams and objectives
+     * are renamed by {@code teams}; read with {@code reader}, null reads afresh.
      */
     byte[] strip(boolean clientbound, String identifier, byte[] packet, TeamNames teams, Reader reader) {
-        return strip(clientbound, identifier, packet, 0, packet.length, teams, reader);
+        byte[] kept = strip(clientbound, identifier, packet, 0, packet.length, teams, reader);
+        return kept == UNSENT ? null : kept;
     }
 
+    /** As {@link #strip(boolean, String, byte[], TeamNames, Reader)}, {@link #UNSENT} for one not sent that reads. */
     private byte[] strip(
             boolean clientbound,
             String identifier,
@@ -648,8 +659,12 @@ public final class PlayerText {
             } catch (RuntimeException | StackOverflowError unreadable) {
                 return null;
             }
-            if (walk.listed != null) teams.listed(walk.listed);
-            return walk.edits == null ? packet : walk.edits.apply(walk.in, 0, length);
+            byte[] kept = walk.edits == null ? packet : walk.edits.apply(walk.in, 0, length);
+            if (walk.change == null) return kept;
+            boolean sends = kept != packet
+                    ? teams.scoreboard.sends(walk.change, walk.board, walk.holder, kept, 0, kept.length)
+                    : teams.scoreboard.sends(walk.change, walk.board, walk.holder, packet, offset, length);
+            return sends ? kept : UNSENT;
         } finally {
             if (reader != null) walk.start(null, null);
         }
@@ -697,8 +712,12 @@ public final class PlayerText {
         ByteBuf in;
         TeamNames teams;
         Edits edits;
-        /** The profile names this packet adds to the tab list; null when it adds none. */
-        List<String> listed;
+        /** What this packet changes in the stream's {@link Scoreboard} once it reads whole; null for nothing. */
+        Change change;
+        /** The objective or team {@link #change} names, as the stream names it; null for every objective. */
+        String board;
+        /** The score holder {@link #change} names. */
+        String holder;
 
         private int spent;
 
@@ -707,7 +726,9 @@ public final class PlayerText {
             this.in = in;
             this.teams = teams;
             edits = null;
-            listed = null;
+            change = null;
+            board = null;
+            holder = null;
             spent = 0;
         }
 
@@ -785,6 +806,33 @@ public final class PlayerText {
                 }
                 case "player_info_update" -> playerInfo();
                 case "set_player_team" -> team();
+                case "set_objective" -> {
+                    board = objective();
+                    int method = in.readByte();
+                    if (method == 0 || method == 2) {
+                        PlayerTextWire.nbt(in); // Display name.
+                        Wire.readVarInt(in); // Render type.
+                        numberFormat();
+                    }
+                    if (method == 1) change = Change.REMOVED;
+                }
+                case "set_score" -> {
+                    holder = Wire.readString(in, Wire.MAX_STRING_LENGTH);
+                    board = objective();
+                    Wire.readVarInt(in); // Value.
+                    if (in.readBoolean()) PlayerTextWire.nbt(in); // Display.
+                    numberFormat();
+                    change = Change.SCORE;
+                }
+                case "reset_score" -> {
+                    holder = Wire.readString(in, Wire.MAX_STRING_LENGTH);
+                    if (in.readBoolean()) board = objective();
+                    change = Change.RESET;
+                }
+                case "set_display_objective" -> {
+                    Wire.readVarInt(in); // Slot.
+                    objective();
+                }
                 case "explode" -> {
                     ClientboundPackets.EXPLODE.codec().read(in, explode);
                     // 26.4 sends the particle and the sound each behind a presence flag.
@@ -879,9 +927,7 @@ public final class PlayerText {
             for (int i = 0; i < entries; i++) {
                 in.skipBytes(16); // Player.
                 if ((actions & 0x01) != 0) {
-                    String name = Wire.readString(in, Wire.MAX_STRING_LENGTH);
-                    if (listed == null) listed = new ArrayList<>();
-                    listed.add(name);
+                    Wire.readString(in, Wire.MAX_STRING_LENGTH); // Name.
                     properties();
                 }
                 if ((actions & 0x02) != 0) {
@@ -938,15 +984,19 @@ public final class PlayerText {
         }
 
         /**
-         * A team: its name sent as the stream's name for it, its mode, options, prefix and suffix kept, its display name
-         * sent empty, and of its entries only player names and UUIDs kept.
+         * A team: its name sent as the stream's name for it, its mode, options, prefix, suffix and entries kept, and its
+         * display name sent empty.
          */
         private void team() {
             int start = in.readerIndex();
             String team = Wire.readString(in, Wire.MAX_STRING_LENGTH);
-            cut(start, in.readerIndex(), teams.encoded(team));
+            TeamNames.Name name = teams.named(team);
+            cut(start, in.readerIndex(), name.encoded());
+            board = name.digits();
             int mode = in.readByte();
             if (mode < 0 || mode > 4) throw new IllegalArgumentException("Unknown team mode " + mode);
+            if (mode == 2) change = Change.TEAM_UPDATE;
+            else if (mode <= 1) change = Change.TEAM_RESET;
             if (mode == 0 || mode == 2) {
                 if (version.atLeast(ProtocolVersion.V26_2)) {
                     text(); // Display name.
@@ -972,19 +1022,27 @@ public final class PlayerText {
                 }
             }
             if (mode == 0 || mode == 3 || mode == 4) {
-                int countStart = in.readerIndex();
                 int entries = count();
-                int countEnd = in.readerIndex();
-                int kept = entries;
-                for (int i = 0; i < entries; i++) {
-                    int entry = in.readerIndex();
-                    String name = Wire.readString(in, Wire.MAX_STRING_LENGTH);
-                    if (MEMBER.matcher(name).matches() || teams.listed(name)) continue;
-                    cut(entry, in.readerIndex(), NOTHING);
-                    kept--;
-                }
-                if (kept != entries) cut(countStart, countEnd, varInt(kept));
+                for (int i = 0; i < entries; i++) Wire.readString(in, Wire.MAX_STRING_LENGTH);
             }
+        }
+
+        /** An objective's name, sent as the stream's name for it, an empty one as it came; that name. */
+        private String objective() {
+            int start = in.readerIndex();
+            String objective = Wire.readString(in, Wire.MAX_STRING_LENGTH);
+            if (objective.isEmpty()) return objective;
+            TeamNames.Name name = teams.named(objective);
+            cut(start, in.readerIndex(), name.encoded());
+            return name.digits();
+        }
+
+        /** A number format that may be absent: blank, styled (a style) or fixed (a text component), kept. */
+        private void numberFormat() {
+            if (!in.readBoolean()) return;
+            int type = Wire.readVarInt(in);
+            if (type == 1 || type == 2) PlayerTextWire.nbt(in);
+            else if (type != 0) throw new IllegalArgumentException("Unknown number format " + type);
         }
 
         /** A chunk: its block entities' data sent absent, the rest as it came. */
@@ -1044,20 +1102,26 @@ public final class PlayerText {
     }
 
     /**
-     * One stream's names for teams: each team's name hashed under a key of the stream's own, so the same team keeps
-     * one name in the stream and no name can be read back or matched across streams. It also holds the profile names
-     * the stream's tab list has carried, which a team keeps as members.
+     * One stream's names for teams and objectives: each name hashed under a key of the stream's own, so the same team
+     * or objective keeps one name in the stream and no name can be read back or matched across streams. It also holds
+     * the stream's {@link Scoreboard}.
      */
     static final class TeamNames {
         private static final SecureRandom KEYS = new SecureRandom();
         private static final byte[] HEX_DIGITS = "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
-        /** The most tab list names held; later ones are not. */
-        static final int MAX_LISTED = 4096;
-        /** The longest profile name a client reads. */
-        private static final int MAX_NAME = 16;
+
+        /** Names of up to this many chars are kept once worked out, at most {@link #MAX_NAMES} of them. */
+        private static final int MAX_NAME_CHARS = 64;
+
+        private static final int MAX_NAMES = 256;
+
+        /** A name in this stream: as the protocol writes it, and its sixteen hex digits. */
+        record Name(byte[] encoded, String digits) {}
+
+        final Scoreboard scoreboard = new Scoreboard();
 
         private final byte[] key;
-        private final Set<String> listed = new HashSet<>();
+        private final Map<String, Name> names = new HashMap<>();
         private Mac mac;
 
         TeamNames() {
@@ -1069,15 +1133,14 @@ public final class PlayerText {
             this.key = key;
         }
 
-        void listed(List<String> names) {
-            for (String name : names) {
-                if (listed.size() >= MAX_LISTED) return;
-                if (name.length() <= MAX_NAME) listed.add(name);
-            }
-        }
-
-        boolean listed(String name) {
-            return listed.contains(name);
+        /** {@code name}'s name in this stream, the team's or objective's. */
+        Name named(String name) {
+            Name known = names.get(name);
+            if (known != null) return known;
+            byte[] encoded = encoded(name);
+            known = new Name(encoded, new String(encoded, 1, encoded.length - 1, StandardCharsets.US_ASCII));
+            if (name.length() <= MAX_NAME_CHARS && names.size() < MAX_NAMES) names.put(name, known);
+            return known;
         }
 
         /** {@code team}'s name in this stream: sixteen hex digits. */
@@ -1113,6 +1176,176 @@ public final class PlayerText {
             } catch (GeneralSecurityException missing) {
                 throw new IllegalStateException(missing);
             }
+        }
+    }
+
+    /** What a scoreboard or team packet changes in its stream's {@link Scoreboard}. */
+    private enum Change {
+        /** An objective removed (method 1). */
+        REMOVED,
+        SCORE,
+        RESET,
+        /** A team updated (mode 2). */
+        TEAM_UPDATE,
+        /** A team created or removed (mode 0 or 1). */
+        TEAM_RESET
+    }
+
+    /**
+     * One stream's last {@code set_score} for each objective and holder and last update for each team, each held as a
+     * hash of its bytes with the frame it was tapped into. A packet byte for byte the one held is not sent once that
+     * frame has gone out; a frame that does not go out whole takes every entry from it on with it, and a reset or
+     * removal takes the entries it names. Each entry is charged {@link #ENTRY_BYTES} and its names, whatever its
+     * packet's size, and each objective with scores held {@link #OBJECTIVE_BYTES}; what is held comes to at most
+     * {@link #MAX_HELD_BYTES}, and past it a packet is sent each time. Objectives and teams are known by the stream's
+     * names for them.
+     */
+    static final class Scoreboard {
+        static final int MAX_HELD_BYTES = 256 * 1024;
+        /** What an entry costs beyond its names: its map nodes, key and hash. */
+        static final int ENTRY_BYTES = 112;
+        /** What an objective with scores held costs: its map node, name and map of holders. */
+        static final int OBJECTIVE_BYTES = 200;
+
+        private record Held(long hash, int length, long frame) {}
+
+        /** By objective, by holder. */
+        private final Map<String, Map<String, Held>> scores = new HashMap<>();
+
+        private final Map<String, Held> teams = new HashMap<>();
+        private long heldBytes;
+        /** The frame packets are tapped into. */
+        private long frame;
+        /** The last frame that went out. */
+        private long sent = Long.MIN_VALUE;
+
+        private MessageDigest digest;
+
+        /** Packets are tapped into frame {@code frame}. */
+        void tapping(long frame) {
+            this.frame = frame;
+        }
+
+        /** Frame {@code frame} went out, with every packet tapped into it. */
+        void sent(long frame) {
+            sent = Math.max(sent, frame);
+        }
+
+        /** Frame {@code frame} did not go out whole: what was tapped into it and later is not known to be sent. */
+        void lost(long frame) {
+            for (Iterator<Map.Entry<String, Map<String, Held>>> it = scores.entrySet().iterator(); it.hasNext(); ) {
+                Map.Entry<String, Map<String, Held>> objective = it.next();
+                String name = objective.getKey();
+                objective.getValue().entrySet().removeIf(score -> score.getValue().frame >= frame
+                        && released(cost(name, score.getKey())));
+                if (objective.getValue().isEmpty()) {
+                    it.remove();
+                    released(OBJECTIVE_BYTES);
+                }
+            }
+            teams.entrySet().removeIf(team -> team.getValue().frame >= frame && released(cost(team.getKey(), "")));
+        }
+
+        /** Nothing the stream sent is known: the next update of each score and team is sent. */
+        void clear() {
+            scores.clear();
+            teams.clear();
+            heldBytes = 0;
+            sent = Long.MIN_VALUE;
+        }
+
+        /**
+         * Whether the {@code length} bytes of {@code packet} from {@code offset}, read whole, are sent; {@code board} is
+         * its objective or team and {@code holder} its score holder, as {@link Walk} reads them.
+         */
+        boolean sends(Change change, String board, String holder, byte[] packet, int offset, int length) {
+            switch (change) {
+                case REMOVED -> {
+                    Map<String, Held> removed = scores.remove(board);
+                    if (removed != null) {
+                        for (String score : removed.keySet()) released(cost(board, score));
+                        released(OBJECTIVE_BYTES);
+                    }
+                }
+                case SCORE -> {
+                    Map<String, Held> holders = scores.get(board);
+                    if (holders == null) {
+                        holders = new HashMap<>();
+                        scores.put(board, holders);
+                        heldBytes += OBJECTIVE_BYTES;
+                    }
+                    boolean held = held(holders, holder, cost(board, holder), packet, offset, length);
+                    if (holders.isEmpty()) {
+                        scores.remove(board);
+                        released(OBJECTIVE_BYTES);
+                    }
+                    return !held;
+                }
+                case RESET -> {
+                    if (board == null) {
+                        scores.entrySet()
+                                .removeIf(objective -> reset(objective.getValue(), objective.getKey(), holder));
+                    } else {
+                        Map<String, Held> holders = scores.get(board);
+                        if (holders != null && reset(holders, board, holder)) scores.remove(board);
+                    }
+                }
+                case TEAM_UPDATE -> {
+                    return !held(teams, board, cost(board, ""), packet, offset, length);
+                }
+                case TEAM_RESET -> {
+                    if (teams.remove(board) != null) released(cost(board, ""));
+                }
+            }
+            return true;
+        }
+
+        /**
+         * Whether a packet byte for byte this one went out for {@code key}; when this one differs from that held, it is
+         * held in its place, within the bound.
+         */
+        private boolean held(Map<String, Held> held, String key, int cost, byte[] packet, int offset, int length) {
+            long hash = hash(packet, offset, length);
+            Held last = held.get(key);
+            if (last != null && last.hash == hash && last.length == length) return last.frame <= sent;
+            if (last != null) {
+                held.put(key, new Held(hash, length, frame));
+            } else if (heldBytes + cost <= MAX_HELD_BYTES) {
+                held.put(key, new Held(hash, length, frame));
+                heldBytes += cost;
+            }
+            return false;
+        }
+
+        /** Removes {@code holder}'s score from {@code objective}'s; whether it emptied them, their cost released. */
+        private boolean reset(Map<String, Held> holders, String objective, String holder) {
+            if (holders.remove(holder) != null) released(cost(objective, holder));
+            return holders.isEmpty() && released(OBJECTIVE_BYTES);
+        }
+
+        private boolean released(int cost) {
+            heldBytes -= cost;
+            return true;
+        }
+
+        private static int cost(String board, String holder) {
+            return ENTRY_BYTES + 2 * (board.length() + holder.length());
+        }
+
+        /** The first 64 bits of the bytes' SHA-256. */
+        private long hash(byte[] packet, int offset, int length) {
+            if (digest == null) {
+                try {
+                    digest = MessageDigest.getInstance("SHA-256");
+                } catch (GeneralSecurityException missing) {
+                    throw new IllegalStateException(missing);
+                }
+            }
+            digest.update(packet, offset, length);
+            byte[] sum = digest.digest();
+            long hash = 0;
+            for (int i = 0; i < 8; i++) hash = hash << 8 | sum[i] & 0xFF;
+            return hash;
         }
     }
 

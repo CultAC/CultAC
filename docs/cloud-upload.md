@@ -32,7 +32,9 @@ While the upload is on, each player's session is streamed from the moment they r
   keys and counts left in the slots, cursor and hands), and the player's totem pops. Items are named by their key.
 - **Other players, as the capture sees them.** The entities around the player, and the tab list's entries for other
   online players: their names, UUIDs, game modes, latency, whether they are listed, and their skin's address on
-  Mojang's texture server. Scoreboard teams are kept for their rules and members, under an opaque name per stream.
+  Mojang's texture server. Scoreboard teams are kept for their rules and entries, and scoreboard objectives, scores
+  and display slots for the sidebar, tab list and name tags they draw, each team and objective under an opaque name
+  per stream.
   They are uploaded as the player received them, less the text stripped below. The login packet's list of the
   server's world names is sent as it is.
 - **Diagnostics bundles, only on request.** When the intake service asks to watch a player, CultAC keeps a short ring
@@ -71,7 +73,7 @@ Whatever the service asks for, these packets are never sent:
   and cookie and resource-pack replies.
 - **What the server sends that carries chat or text plugins write.** Player, system and disguised chat, chat
   deletions, command completions and the command tree; titles, subtitles and action bars; boss bars; the tab list's
-  header and footer; scoreboard objectives, scores and display slots; disconnect messages; server data, links and
+  header and footer; disconnect messages; server data, links and
   report details.
 - **Other server packets with data that is not stripped.** Plugin messages, cookie requests and stored cookies,
   transfers to another server, villager trades, map data, tag query answers, advancements, recipes and the recipe
@@ -89,9 +91,13 @@ below):
   parrot's saved data, and a mannequin's profile but for its skin.
 - **Screens and messages:** window titles, death messages, inline dialogs, and a resource pack's prompt and address.
 - **The tab list and teams:** display names, chat session keys and their Mojang signatures, profile properties other
-  than one unsigned skin, and team display names. A team's name is replaced by an opaque name,
-  and of its members only these are kept: names in player-name syntax (1 to 16 letters, digits and `_`), such a name
-  of up to 15 behind the crossplay prefix `.`, UUIDs, and names the stream's tab list already carries, such as an NPC.
+  than one unsigned skin, and team display names. A team's name is replaced by an opaque name; its entries, prefix
+  and suffix are kept.
+- **Scoreboards:** an objective's name is replaced by an opaque name. Its display name, the scores' holders, values
+  and displays, and number formats are kept as they came, as a team's prefix and suffix are: they are what the
+  sidebar shows. A score update the same as the last one the service received for that holder, and a team update the
+  same as the last one it received for that team, are not sent. On a server whose protocol has no text stripping
+  codec, objectives, scores and display slots are not sent at all.
 - **Block entities** in chunks and block entity updates: their data.
 
 A packet that should be stripped and does not read to its end, or takes more than a fixed amount of work to read, is
