@@ -1578,15 +1578,18 @@ public final class CloudCapture implements PlayerObserver {
     private final class OutboundTap extends ChannelOutboundHandlerAdapter {
         @Override
         public void write(ChannelHandlerContext ctx, Object message, ChannelPromise promise) throws Exception {
-            if (!idle
-                    && message instanceof ByteBuf buf
-                    && buf.isReadable()
-                    && player.user.getEncoderState() == ConnectionPhase.PLAY) {
-                try {
-                    tapClientbound(buf);
-                } catch (Throwable failure) {
-                    tapFailed(failure);
+            CaptureStream written = stream;
+            try {
+                if (idle) {
+                    if (written != null) written.written(-1);
+                } else if (message instanceof ByteBuf buf && buf.isReadable()) {
+                    boolean play = player.user.getEncoderState() == ConnectionPhase.PLAY;
+                    int id = play ? packetId(buf) : -1;
+                    if (written != null) written.written(id);
+                    if (play) tapClientbound(buf, id);
                 }
+            } catch (Throwable failure) {
+                tapFailed(failure);
             }
             ctx.write(message, promise);
         }
@@ -1600,12 +1603,11 @@ public final class CloudCapture implements PlayerObserver {
         }
     }
 
-    private void tapClientbound(ByteBuf buf) {
+    private void tapClientbound(ByteBuf buf, int id) {
         Segment current = segment;
         if (current == null) return;
         // The client's world is set by the time a login reaches here.
         if (!current.bounded) bounds(current);
-        int id = packetId(buf);
         long now = System.nanoTime();
         CaptureStream.Session sent = session();
         CompensatedWorld.ClientboundDimensionData dimension = player.compensatedWorld.getLastClientboundDimension();
