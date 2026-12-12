@@ -562,6 +562,15 @@ public final class CaptureStream {
         put(IntakeWire.META, -1, meta, 0, meta.length, nanos, 0, 0, tapped, 0, false);
     }
 
+    /**
+     * Clientbound packet {@code id} is written to the client, tapped or not; -1 for one written outside play, which
+     * leaves what each display slot shows unknown.
+     */
+    public void written(int id) {
+        if (id < 0) teams.scoreboard.unshown();
+        else if (text != null && text.showsObjectives(id)) teams.scoreboard.expect();
+    }
+
     /** Whether a packet would be kept, so its bytes are copied only then. */
     public boolean wants(int kind, int id) {
         if (!capturing() || overflow || id < 0) return false;
