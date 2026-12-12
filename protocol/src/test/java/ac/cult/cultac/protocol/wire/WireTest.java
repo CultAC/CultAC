@@ -84,6 +84,45 @@ class WireTest {
     }
 
     @Test
+    void readVarIntFastAndSlowPathsMatchBoundariesAndErrors() {
+        ByteBuf buffer = Unpooled.buffer();
+        try {
+            int[] values = {
+                0, 1, 63, 127, 128, 255, 16383, 16384, 2097151, 2097152, 268435455, 268435456, Integer.MAX_VALUE,
+                Integer.MIN_VALUE, -1
+            };
+            for (int value : values) {
+                buffer.clear();
+                Wire.writeVarInt(buffer, value);
+                int encodedLen = buffer.writerIndex();
+                buffer.writeByte(0x5A);
+                assertEquals(value, Wire.readVarInt(buffer));
+                assertEquals(encodedLen, buffer.readerIndex());
+                assertEquals(0x5A, buffer.readByte());
+            }
+
+            // Truncated at every byte position 0..4 matches requireBytes message and readerIndex.
+            for (int bytes = 0; bytes <= 4; bytes++) {
+                buffer.clear();
+                for (int i = 0; i < bytes; i++) buffer.writeByte(0x80);
+                MalformedPacketException ex =
+                        assertThrows(MalformedPacketException.class, () -> Wire.readVarInt(buffer));
+                assertEquals("Expected 1 bytes, available 0", ex.getMessage());
+                assertEquals(bytes, buffer.readerIndex());
+            }
+
+            // More than 5 bytes fails with exact message and consumes 5 bytes.
+            buffer.clear().writeBytes(ByteBufUtil.decodeHexDump("808080808000"));
+            MalformedPacketException overflow =
+                    assertThrows(MalformedPacketException.class, () -> Wire.readVarInt(buffer));
+            assertEquals("VarInt exceeds five bytes", overflow.getMessage());
+            assertEquals(5, buffer.readerIndex());
+        } finally {
+            buffer.release();
+        }
+    }
+
+    @Test
     void packedPositionAndShortMotionRespectSignsAndQuantization() {
         ByteBuf buffer = Unpooled.buffer();
         try {

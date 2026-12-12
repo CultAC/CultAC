@@ -152,6 +152,23 @@ class PlayerTextTest {
     }
 
     @Test
+    void readerReusesWalkAndEditsCleanlyAcrossPackets() {
+        PlayerText.Reader reader = new PlayerText.Reader();
+        int slotId = id(PROTOCOL, true, "container_set_slot");
+        byte[] written = slot(true);
+        byte[] expectedStripped = slot(false);
+        byte[] plain = slot(false);
+
+        assertArrayEquals(expectedStripped, text.clientbound(slotId, written, true, TEAMS, reader));
+        // Clean packet after a stripped packet keeps its original array reference.
+        assertSame(plain, text.clientbound(slotId, plain, true, TEAMS, reader));
+        // Unreadable packet after partial cuts resets cleanly for the next packet.
+        assertNull(text.clientbound(slotId, Arrays.copyOf(written, written.length - 1), true, TEAMS, reader));
+        assertArrayEquals(expectedStripped, text.clientbound(slotId, written, true, TEAMS, reader));
+        assertSame(plain, text.clientbound(slotId, plain, true, TEAMS, reader));
+    }
+
+    @Test
     void aCodecClassThatCannotLoadFailsOpenLikeAMissingCodec() {
         PlayerText broken = PlayerText.load(PROTOCOL, version -> {
             throw new NoClassDefFoundError("codec");
