@@ -76,6 +76,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityRavager;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
 import ac.cult.cultac.utils.inventory.Inventory;
+import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
@@ -644,39 +645,70 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
 
     private void tickEntityInterpolationAtClientTickEnd() {
         player.compensatedEntities.onClientTick();
-        if (player.isBedrockMovement() && player.bedrockState != null) player.bedrockState.clientActors.tick();
-        PacketEntity velocityVehicle = player.compensatedEntities.vehicles.getVelocityMovementVehicle();
+        CompensatedVehicleState vehicles = player.compensatedEntities.vehicles;
+        PacketEntity velocityVehicle = vehicles.getVelocityMovementVehicle();
+        PacketEntity locallyTickedRoot = velocityVehicle != null
+                        && vehicles.isLocallyTickedVelocityRoot(velocityVehicle)
+                ? velocityVehicle
+                : null;
+        if (player.isBedrockMovement()) {
+            if (player.bedrockState != null) player.bedrockState.clientActors.tick();
+            PacketEntity controlledVehicle = BedrockVehicleControl.controlledVehicle(player);
+            player.compensatedEntities.forEachTrackedEntity(
+                    entity -> tickBedrockEntityAtClientTickEnd(entity, vehicles, controlledVehicle, locallyTickedRoot));
+            return;
+        }
         Consumer<PacketEntity> tick = entity -> {
-            if (!player.isBedrockMovement()) JavaFallDistance.tickKept(player, entity);
-            if (entity instanceof PacketEntityHorse horse && !player.isBedrockMovement()) {
-                tickHorseAtClientTickEnd(horse, velocityVehicle);
+            if (entity.keptFallDistance != 0.0) JavaFallDistance.tickKept(player, entity);
+            if (entity instanceof PacketEntityHorse horse) {
+                tickHorseAtClientTickEnd(horse, vehicles, locallyTickedRoot);
             } else {
-                tickEntityAtClientTickEnd(entity, velocityVehicle);
+                tickJavaEntityAtClientTickEnd(entity, vehicles, locallyTickedRoot);
             }
         };
-        if (!player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_17)) {
+        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_17)) {
             player.compensatedEntities.tickClientEntities(tick);
         } else {
             player.compensatedEntities.forEachTrackedEntity(tick);
         }
     }
 
+    private void tickBedrockEntityAtClientTickEnd(
+            PacketEntity entity,
+            CompensatedVehicleState vehicles,
+            @Nullable PacketEntity controlledVehicle,
+            @Nullable PacketEntity locallyTickedRoot) {
+        if (entity == controlledVehicle) return;
+        if (vehicles.isRiddenDrivenBoat(entity)) {
+            JavaRiddenBoatTick.tick(player, entity);
+            return;
+        }
+        if (entity == locallyTickedRoot) {
+            if (entity instanceof PacketEntityStrider strider) strider.calculateLocalWalkAnimation(player);
+            return;
+        }
+        if (player.compensatedEntities.isInBedrockLimbo(entity)) return;
+        entity.beginBedrockClientTick();
+        entity.onMovement(player, true);
+        entity.tickClientFrost(player);
+    }
+
     /** Whether the entity took its interpolation step here. */
-    private boolean tickEntityAtClientTickEnd(PacketEntity entity, PacketEntity velocityVehicle) {
-        if (player.isBedrockMovement() && entity == BedrockVehicleControl.controlledVehicle(player)) return false;
-        if (player.compensatedEntities.vehicles.isRiddenDrivenBoat(entity)) {
+    private boolean tickJavaEntityAtClientTickEnd(
+            PacketEntity entity, CompensatedVehicleState vehicles, @Nullable PacketEntity locallyTickedRoot) {
+        if (vehicles.isRiddenDrivenBoat(entity)) {
             JavaRiddenBoatTick.tick(player, entity);
             return false;
         }
-        if (entity == velocityVehicle && player.compensatedEntities.vehicles.isLocallyTickedVelocityRoot(entity)) {
+        if (entity == locallyTickedRoot) {
             // LivingEntity#aiStep ends the root's tick with its walk animation, after the local travel.
             if (entity instanceof PacketEntityStrider strider) strider.calculateLocalWalkAnimation(player);
             return false;
         }
-        if (player.isBedrockMovement() && player.compensatedEntities.isInBedrockLimbo(entity)) return false;
-        if (player.isBedrockMovement()) entity.beginBedrockClientTick();
         entity.onMovement(player, true);
-        player.compensatedEntities.vehicles.tickRemoteLivingVelocity(entity);
+        if (entity.deltaMovement != Vec3.ZERO) {
+            vehicles.tickRemoteLivingVelocity(entity);
+        }
         // LivingEntity#aiStep replaces frost after interpolating, for remote entities too.
         entity.tickClientFrost(player);
         return true;
@@ -688,7 +720,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
      * player's yaw at that tick is the one its Rot reports in the same tick. Entity#setOldPosAndRot takes xo and zo
      * before the tick, and Mob#tickHeadTurn reads them after the interpolation step.
      */
-    private void tickHorseAtClientTickEnd(PacketEntityHorse horse, PacketEntity velocityVehicle) {
+    private void tickHorseAtClientTickEnd(
+            PacketEntityHorse horse, CompensatedVehicleState vehicles, @Nullable PacketEntity locallyTickedRoot) {
         PacketEntity first = horse.passengers.isEmpty() ? null : horse.passengers.get(0);
         boolean local = first == player.compensatedEntities.playerEntity;
         boolean controlled = horse.hasSaddle && (local || first instanceof PacketEntityPlayer);
@@ -702,7 +735,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 controlled && !controllerYawKnown,
                 controlled && !local);
         Vec3 old = horse.clientPhysicalPositionExact ? horse.clientPhysicalPosition : null;
-        boolean stepped = tickEntityAtClientTickEnd(horse, velocityVehicle);
+        boolean stepped = tickJavaEntityAtClientTickEnd(horse, vehicles, locallyTickedRoot);
         boolean refuses = horse instanceof PacketEntityCamel camel
                 && camel.refuseToMove(player.compensatedWorld.endedTickGameTime());
         float maxHeadYRot = horse instanceof PacketEntityCamel ? 30.0F : 75.0F;
@@ -821,7 +854,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 PacketCodecUtil.clientVelocityFromObserved(
                         event.getDecodedProtocol(),
                         player.getClientVersion(),
-                        new Vec3(
+                        Vec3.of(
                                 packet.velocity().x(),
                                 packet.velocity().y(),
                                 packet.velocity().z())));
@@ -842,7 +875,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         Vec3 movement = PacketCodecUtil.clientVelocityFromObserved(
                 event.getDecodedProtocol(),
                 player.getClientVersion(),
-                new Vec3(
+                Vec3.of(
                         motion.velocity().x(),
                         motion.velocity().y(),
                         motion.velocity().z()));

@@ -181,13 +181,15 @@ public final class CompensatedVehicleState implements Debuggable {
      * and vehicles keep their own rules: Entity#rideTick zeroes a rider, and travelRidden zeroes a root a player steers.
      */
     public void tickRemoteLivingVelocity(PacketEntity entity) {
-        if (player.isBedrockMovement()
+        Vec3 velocity = entity.deltaMovement;
+        if (velocity == Vec3.ZERO
                 || !entity.isLivingEntity()
                 || entity.type == EntityTypeIds.PLAYER
+                || player.isBedrockMovement()
+                || velocity.equals(Vec3.ZERO)
                 || entity.getRiding() != null
-                || !entity.passengers.isEmpty()
-                || entity.deltaMovement.equals(Vec3.ZERO)) return;
-        entity.deltaMovement = uncontrolledLivingAiStep(entity.deltaMovement, aiStepInterpolates(entity));
+                || !entity.passengers.isEmpty()) return;
+        entity.deltaMovement = uncontrolledLivingAiStep(velocity, aiStepInterpolates(entity));
     }
 
     /** Through 26.2 aiStep tests the active path BEFORE stepping it; 26.3 tests AFTER Entity#commonTick. */
@@ -205,11 +207,19 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     private static Vec3 uncontrolledLivingAiStep(Vec3 velocity, boolean interpolating) {
-        Vec3 scaled = interpolating ? velocity : velocity.multiply(0.98D, 0.98D, 0.98D);
-        return new Vec3(
-                Math.abs(scaled.x) < 0.003D ? 0.0D : scaled.x,
-                Math.abs(scaled.y) < 0.003D ? 0.0D : scaled.y,
-                Math.abs(scaled.z) < 0.003D ? 0.0D : scaled.z);
+        double scale = interpolating ? 1.0D : 0.98D;
+        double x = velocity.x * scale;
+        double y = velocity.y * scale;
+        double z = velocity.z * scale;
+        if (Math.abs(x) < 0.003D) x = 0.0D;
+        if (Math.abs(y) < 0.003D) y = 0.0D;
+        if (Math.abs(z) < 0.003D) z = 0.0D;
+        if (x == 0.0D && y == 0.0D && z == 0.0D) return Vec3.ZERO;
+        return Double.compare(x, velocity.x) == 0
+                        && Double.compare(y, velocity.y) == 0
+                        && Double.compare(z, velocity.z) == 0
+                ? velocity
+                : new Vec3(x, y, z);
     }
 
     public void updateServerControlledSafeSetbackPositionOnTickEnd() {
