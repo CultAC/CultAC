@@ -71,11 +71,11 @@ public class CompensatedWorld {
     private final LongSet chunkPositions;
     // Changes whenever a chunk is added to or removed from chunks; every write to chunks bumps it.
     private long chunkEpoch;
-    // The last getChunk answer, null included; valid while chunkEpoch equals lastChunkEpoch.
-    private long lastChunkPosition;
-    private CachedChunk lastChunk;
-    // Whether the last getChunk answer's position has a sent column in flight.
-    private boolean lastChunkInFlight;
+    // 2x2 direct-mapped getChunk cache (null included), indexed by (chunkX & 1) | ((chunkZ & 1) << 1).
+    private final long[] chunkCachePositions = new long[4];
+    private final CachedChunk[] chunkCache = new CachedChunk[4];
+    private int chunkCacheValidMask;
+    private int chunkCacheInFlightMask;
     private final Long2ObjectOpenHashMap<InFlightColumn> inFlight = new Long2ObjectOpenHashMap<>();
     private boolean inFlightView;
     private boolean readInFlight;
@@ -83,7 +83,6 @@ public class CompensatedWorld {
     private boolean watchingInFlight;
     private boolean handledInFlight;
     private long inFlightSends;
-    private long lastChunkEpoch = -1;
     private final Long2ObjectOpenHashMap<String> chunkDimensions = new Long2ObjectOpenHashMap<>();
     // Packet locations for blocks
     public Set<ShulkerData> openShulkerBoxes = new HashSet<>();
@@ -558,6 +557,10 @@ public class CompensatedWorld {
 
         public boolean isEmpty() {
             return nonEmptyBlockCount == 0;
+        }
+
+        public boolean isCanonicalAir() {
+            return this == SectionPool.canonicalAir();
         }
 
         /** False only when no index holds a state matching {@code predicate}. */
@@ -2013,6 +2016,7 @@ public class CompensatedWorld {
             }
 
             candidates.sort(BY_LAST_MUTATED);
+            boolean emptyHoldOnlyAir = emptySectionsHoldOnlyAir();
             for (PendingReinternCandidate candidate : candidates) {
                 CachedSection section = candidate.section();
                 if (!SectionPool.isStableForReintern(section, now)) {
@@ -2022,12 +2026,8 @@ public class CompensatedWorld {
                 String dimension = dimensionForChunk(candidate.key().chunkX, candidate.key().chunkZ);
                 SectionPool pool = SectionPool.forChunk(
                         dimension, candidate.key().chunkX, candidate.key().sectionIndex, candidate.key().chunkZ);
-                SectionPool.ReinternResult result =
-                        pool.tryReinternRetained(
-                        section,
-                        candidate.state().nextComparisonIndex(),
-                        comparisonBudget,
-                        emptySectionsHoldOnlyAir());
+                SectionPool.ReinternResult result = pool.tryReinternRetained(
+                        section, candidate.state().nextComparisonIndex(), comparisonBudget, emptyHoldOnlyAir);
                 if (!result.complete()) {
                     candidate.state().nextComparisonIndex = result.nextComparisonIndex();
                     break;
@@ -2399,7 +2399,9 @@ public class CompensatedWorld {
             if (column == null || y < 0 || (y >> 4) >= column.sectionCount()) return 0;
 
             CachedSection section = column.getSection(y >> 4);
-            if (section != null && !(section.isEmpty() && emptySectionsHoldOnlyAir()))
+            if (section != null
+                    && section != SectionPool.canonicalAir()
+                    && !(section.isEmpty() && emptySectionsHoldOnlyAir()))
                 return section.getStateId(CachedChunk.index(x & 0xF, y & 0xF, z & 0xF));
         } catch (Exception ignored) {
         }
@@ -2449,12 +2451,14 @@ public class CompensatedWorld {
 
     public CachedChunk getChunk(int chunkX, int chunkZ) {
         long chunkPosition = chunkPositionToLong(chunkX, chunkZ);
-        if (chunkPosition == lastChunkPosition && chunkEpoch == lastChunkEpoch) {
-            if (lastChunkInFlight) {
+        int slot = (chunkX & 1) | ((chunkZ & 1) << 1);
+        int bit = 1 << slot;
+        if ((chunkCacheValidMask & bit) != 0 && chunkCachePositions[slot] == chunkPosition) {
+            if ((chunkCacheInFlightMask & bit) != 0) {
                 readInFlight = true;
                 if (watchingInFlight) inFlightRead.add(chunkPosition);
             }
-            return lastChunk;
+            return chunkCache[slot];
         }
         CachedChunk chunk = chunks.get(chunkPosition);
         InFlightColumn sent = inFlight.isEmpty() ? null : inFlightOver(chunkPosition, chunk);
@@ -2464,10 +2468,11 @@ public class CompensatedWorld {
             if (watchingInFlight) inFlightRead.add(chunkPosition);
         }
         if (sent != null && (inFlightView || sent.handled())) chunk = sent.chunk();
-        lastChunkPosition = chunkPosition;
-        lastChunk = chunk;
-        lastChunkInFlight = unhandled;
-        lastChunkEpoch = chunkEpoch;
+        chunkCachePositions[slot] = chunkPosition;
+        chunkCache[slot] = chunk;
+        chunkCacheValidMask |= bit;
+        if (unhandled) chunkCacheInFlightMask |= bit;
+        else chunkCacheInFlightMask &= ~bit;
         return chunk;
     }
 
@@ -2610,7 +2615,10 @@ public class CompensatedWorld {
             InFlightColumn sent = inFlightOver(chunkPosition, chunks.get(chunkPosition));
             if (sent != null && sent.handled()) return true;
         }
-        if (lastChunk != null && chunkPosition == lastChunkPosition && chunkEpoch == lastChunkEpoch) return true;
+        int slot = (chunkX & 1) | ((chunkZ & 1) << 1);
+        if ((chunkCacheValidMask & (1 << slot)) != 0
+                && chunkCachePositions[slot] == chunkPosition
+                && chunkCache[slot] != null) return true;
         return chunks.containsKey(chunkPosition);
     }
 
@@ -2627,7 +2635,14 @@ public class CompensatedWorld {
     /** Every write to chunks calls this before anything reads chunks again. */
     private void chunksChanged() {
         chunkEpoch++;
-        lastChunk = null;
+        if (chunkCacheValidMask != 0) {
+            chunkCacheValidMask = 0;
+            chunkCacheInFlightMask = 0;
+            chunkCache[0] = null;
+            chunkCache[1] = null;
+            chunkCache[2] = null;
+            chunkCache[3] = null;
+        }
     }
 
     /** The positions of the received chunks, read-only, in the map's iteration order. */
@@ -2929,11 +2944,12 @@ public class CompensatedWorld {
     }
 
     private void internChunkSections(CachedSection[] sections, String dimension, int chunkX, int chunkZ) {
+        boolean emptyHoldOnlyAir = emptySectionsHoldOnlyAir();
         for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
             CachedSection section = sections[sectionIndex];
             if (section != null) {
                 sections[sectionIndex] = SectionPool.forChunk(dimension, chunkX, sectionIndex, chunkZ)
-                        .internRetained(section, emptySectionsHoldOnlyAir());
+                        .internRetained(section, emptyHoldOnlyAir);
             }
         }
     }
@@ -3150,7 +3166,10 @@ public class CompensatedWorld {
 
     /** The client's current level, whose dimension type is unknown, holds nothing in the model. */
     public void setUnresolvedDimension(String dimension) {
-        if (!visibleDimension.equals(dimension)) clientBlockEntities.clear();
+        if (!visibleDimension.equals(dimension)) {
+            clientBlockEntities.clear();
+            if (!inFlight.isEmpty()) chunksChanged();
+        }
         visibleDimension = dimension;
         levelUnresolved = true;
     }
@@ -3166,6 +3185,7 @@ public class CompensatedWorld {
             clientBlockEntities.clear();
             clientGameTime = 0;
             clientRainLevel = 0.0F;
+            if (!inFlight.isEmpty()) chunksChanged();
         }
         visibleDimension = dimension;
         visibleDimensionType = type;

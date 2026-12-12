@@ -184,7 +184,7 @@ final class JavaAutoJumpGeometry {
         try {
             if (y < 0 || (y >> 4) >= column.sectionCount()) return 0;
             CachedSection section = column.getSection(y >> 4);
-            if (section != null && !world.readsAsAir(section))
+            if (section != null && !section.isCanonicalAir() && !world.readsAsAir(section))
                 return section.getStateId(CachedChunk.index(x & 0xF, y & 0xF, z & 0xF));
         } catch (Exception ignored) {
         }
