@@ -12,6 +12,7 @@ public final class VoxelShapeCollisionBox extends SimpleCollisionBox {
     private boolean fullBlock;
     private double offsetX, offsetY, offsetZ;
     private boolean translated;
+    private boolean fastUnitCube;
 
     public VoxelShapeCollisionBox(VoxelShape shape) {
         this(shape, false);
@@ -25,6 +26,7 @@ public final class VoxelShapeCollisionBox extends SimpleCollisionBox {
     VoxelShapeCollisionBox reset(VoxelShape shape, boolean fullBlock) {
         offsetX = offsetY = offsetZ = 0;
         translated = false;
+        fastUnitCube = false;
         init(shape, fullBlock);
         return this;
     }
@@ -105,6 +107,7 @@ public final class VoxelShapeCollisionBox extends SimpleCollisionBox {
         if (translated) {
             shape = shape.move(offsetX, offsetY, offsetZ);
             translated = false;
+            fastUnitCube = false;
             offsetX = offsetY = offsetZ = 0;
         }
         return shape;
@@ -147,6 +150,7 @@ public final class VoxelShapeCollisionBox extends SimpleCollisionBox {
         offsetY = other.offsetY;
         offsetZ = other.offsetZ;
         translated = other.translated;
+        fastUnitCube = other.fastUnitCube;
         return this;
     }
 
@@ -198,6 +202,7 @@ public final class VoxelShapeCollisionBox extends SimpleCollisionBox {
         offsetY = y;
         offsetZ = z;
         translated = true;
+        fastUnitCube = shape == Shapes.block() && Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z);
         return this;
     }
 
@@ -240,6 +245,22 @@ public final class VoxelShapeCollisionBox extends SimpleCollisionBox {
     }
 
     private boolean overlaps(SimpleCollisionBox other, boolean strict) {
+        if (fastUnitCube) {
+            double x2 = 1.0 + offsetX, y2 = 1.0 + offsetY, z2 = 1.0 + offsetZ;
+            return strict
+                    ? other.maxX - COLLISION_EPSILON > offsetX
+                            && other.minX + COLLISION_EPSILON < x2
+                            && other.maxY - COLLISION_EPSILON > offsetY
+                            && other.minY + COLLISION_EPSILON < y2
+                            && other.maxZ - COLLISION_EPSILON > offsetZ
+                            && other.minZ + COLLISION_EPSILON < z2
+                    : other.maxX >= offsetX
+                            && other.minX <= x2
+                            && other.maxY >= offsetY
+                            && other.minY <= y2
+                            && other.maxZ >= offsetZ
+                            && other.minZ <= z2;
+        }
         if (!shape.hasFiniteCoordinates() || (translated && !finiteOffsets())) {
             for (Box box : voxelShape().boxes()) {
                 var part = SimpleCollisionBox.between(
@@ -308,10 +329,32 @@ public final class VoxelShapeCollisionBox extends SimpleCollisionBox {
         }
     }
 
-    private double collide(int axis, SimpleCollisionBox moving, double distance) {
+    @Override
+    public double collideX(SimpleCollisionBox moving, double distance, AxisEpsilon epsilon) {
+        if (fastUnitCube) {
+            double minX = moving.minX, minY = moving.minY, minZ = moving.minZ;
+            double maxX = moving.maxX, maxY = moving.maxY, maxZ = moving.maxZ;
+            Box.validateBounds(minX, minY, minZ, maxX, maxY, maxZ);
+            if (Math.abs(distance) < Shapes.EPSILON) return 0.0;
+            if (minY + Shapes.EPSILON >= 1.0 + offsetY
+                    || maxY - Shapes.EPSILON < offsetY
+                    || minZ + Shapes.EPSILON >= 1.0 + offsetZ
+                    || maxZ - Shapes.EPSILON < offsetZ) return distance;
+            if (distance > 0) {
+                double face = 0.0 + offsetX;
+                if (!(maxX - Shapes.EPSILON < face)) return distance;
+                double gap = face - maxX;
+                return gap >= -Shapes.EPSILON ? Math.min(distance, gap) : distance;
+            } else if (distance < 0) {
+                double face = 1.0 + offsetX;
+                if (!(minX + Shapes.EPSILON >= face)) return distance;
+                double gap = face - minX;
+                return gap <= Shapes.EPSILON ? Math.max(distance, gap) : distance;
+            }
+            return distance;
+        }
         if (translated)
-            return shape.collideTranslated(
-                    axis,
+            return shape.collideTranslatedX(
                     moving.minX,
                     moving.minY,
                     moving.minZ,
@@ -322,22 +365,84 @@ public final class VoxelShapeCollisionBox extends SimpleCollisionBox {
                     offsetX,
                     offsetY,
                     offsetZ);
-        return shape.collide(
-                axis, moving.minX, moving.minY, moving.minZ, moving.maxX, moving.maxY, moving.maxZ, distance);
-    }
-
-    @Override
-    public double collideX(SimpleCollisionBox moving, double distance, AxisEpsilon epsilon) {
-        return collide(0, moving, distance);
+        return shape.collide(0, moving.minX, moving.minY, moving.minZ, moving.maxX, moving.maxY, moving.maxZ, distance);
     }
 
     @Override
     public double collideY(SimpleCollisionBox moving, double distance, AxisEpsilon epsilon) {
-        return collide(1, moving, distance);
+        if (fastUnitCube) {
+            double minX = moving.minX, minY = moving.minY, minZ = moving.minZ;
+            double maxX = moving.maxX, maxY = moving.maxY, maxZ = moving.maxZ;
+            Box.validateBounds(minX, minY, minZ, maxX, maxY, maxZ);
+            if (Math.abs(distance) < Shapes.EPSILON) return 0.0;
+            if (minZ + Shapes.EPSILON >= 1.0 + offsetZ
+                    || maxZ - Shapes.EPSILON < offsetZ
+                    || minX + Shapes.EPSILON >= 1.0 + offsetX
+                    || maxX - Shapes.EPSILON < offsetX) return distance;
+            if (distance > 0) {
+                double face = 0.0 + offsetY;
+                if (!(maxY - Shapes.EPSILON < face)) return distance;
+                double gap = face - maxY;
+                return gap >= -Shapes.EPSILON ? Math.min(distance, gap) : distance;
+            } else if (distance < 0) {
+                double face = 1.0 + offsetY;
+                if (!(minY + Shapes.EPSILON >= face)) return distance;
+                double gap = face - minY;
+                return gap <= Shapes.EPSILON ? Math.max(distance, gap) : distance;
+            }
+            return distance;
+        }
+        if (translated)
+            return shape.collideTranslatedY(
+                    moving.minX,
+                    moving.minY,
+                    moving.minZ,
+                    moving.maxX,
+                    moving.maxY,
+                    moving.maxZ,
+                    distance,
+                    offsetX,
+                    offsetY,
+                    offsetZ);
+        return shape.collide(1, moving.minX, moving.minY, moving.minZ, moving.maxX, moving.maxY, moving.maxZ, distance);
     }
 
     @Override
     public double collideZ(SimpleCollisionBox moving, double distance, AxisEpsilon epsilon) {
-        return collide(2, moving, distance);
+        if (fastUnitCube) {
+            double minX = moving.minX, minY = moving.minY, minZ = moving.minZ;
+            double maxX = moving.maxX, maxY = moving.maxY, maxZ = moving.maxZ;
+            Box.validateBounds(minX, minY, minZ, maxX, maxY, maxZ);
+            if (Math.abs(distance) < Shapes.EPSILON) return 0.0;
+            if (minX + Shapes.EPSILON >= 1.0 + offsetX
+                    || maxX - Shapes.EPSILON < offsetX
+                    || minY + Shapes.EPSILON >= 1.0 + offsetY
+                    || maxY - Shapes.EPSILON < offsetY) return distance;
+            if (distance > 0) {
+                double face = 0.0 + offsetZ;
+                if (!(maxZ - Shapes.EPSILON < face)) return distance;
+                double gap = face - maxZ;
+                return gap >= -Shapes.EPSILON ? Math.min(distance, gap) : distance;
+            } else if (distance < 0) {
+                double face = 1.0 + offsetZ;
+                if (!(minZ + Shapes.EPSILON >= face)) return distance;
+                double gap = face - minZ;
+                return gap <= Shapes.EPSILON ? Math.max(distance, gap) : distance;
+            }
+            return distance;
+        }
+        if (translated)
+            return shape.collideTranslatedZ(
+                    moving.minX,
+                    moving.minY,
+                    moving.minZ,
+                    moving.maxX,
+                    moving.maxY,
+                    moving.maxZ,
+                    distance,
+                    offsetX,
+                    offsetY,
+                    offsetZ);
+        return shape.collide(2, moving.minX, moving.minY, moving.minZ, moving.maxX, moving.maxY, moving.maxZ, distance);
     }
 }

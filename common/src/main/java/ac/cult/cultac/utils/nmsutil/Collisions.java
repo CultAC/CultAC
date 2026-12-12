@@ -389,14 +389,27 @@ public class Collisions {
             Axis axis,
             SimpleCollisionBox.AxisEpsilon epsilon,
             boolean vanillaShapeIteration) {
-        for (int i = 0; i < colliders.size(); i++) {
-            if (vanillaShapeIteration && Math.abs(distance) < COLLISION_EPSILON) return 0.0D;
-            var collider = colliders.get(i);
-            distance = switch (axis) {
-                case X -> collider.collideX(actor, distance, epsilon);
-                case Y -> collider.collideY(actor, distance, epsilon);
-                case Z -> collider.collideZ(actor, distance, epsilon);
-            };
+        int size = colliders.size();
+        if (size == 0) return distance;
+        switch (axis) {
+            case X -> {
+                for (int i = 0; i < size; i++) {
+                    if (vanillaShapeIteration && Math.abs(distance) < COLLISION_EPSILON) return 0.0D;
+                    distance = colliders.get(i).collideX(actor, distance, epsilon);
+                }
+            }
+            case Y -> {
+                for (int i = 0; i < size; i++) {
+                    if (vanillaShapeIteration && Math.abs(distance) < COLLISION_EPSILON) return 0.0D;
+                    distance = colliders.get(i).collideY(actor, distance, epsilon);
+                }
+            }
+            case Z -> {
+                for (int i = 0; i < size; i++) {
+                    if (vanillaShapeIteration && Math.abs(distance) < COLLISION_EPSILON) return 0.0D;
+                    distance = colliders.get(i).collideZ(actor, distance, epsilon);
+                }
+            }
         }
         return distance;
     }

@@ -28,6 +28,35 @@ final class AabbVoxelIntersection {
     private static boolean intersects(VoxelShape shape, VoxelShape query, double minX, double minY, double minZ,
                                       double maxX, double maxY, double maxZ, double x, double y, double z,
                                       boolean translated) {
+        if (shape.isSingleCell()) {
+            double sx0 = translated ? shape.singleMinX + x : shape.singleMinX;
+            double sx1 = translated ? shape.singleMaxX + x : shape.singleMaxX;
+            if (sx1 < minX - Shapes.EPSILON || maxX < sx0 - Shapes.EPSILON) return false;
+            double sy0 = translated ? shape.singleMinY + y : shape.singleMinY;
+            double sy1 = translated ? shape.singleMaxY + y : shape.singleMaxY;
+            if (sy1 < minY - Shapes.EPSILON || maxY < sy0 - Shapes.EPSILON) return false;
+            double sz0 = translated ? shape.singleMinZ + z : shape.singleMinZ;
+            double sz1 = translated ? shape.singleMaxZ + z : shape.singleMaxZ;
+            if (sz1 < minZ - Shapes.EPSILON || maxZ < sz0 - Shapes.EPSILON) return false;
+            if (clearlyOverlaps(sx0, sx1, minX, maxX)
+                    && clearlyOverlaps(sy0, sy1, minY, maxY)
+                    && clearlyOverlaps(sz0, sz1, minZ, maxZ)) {
+                return true;
+            }
+        } else {
+            double[] cx = shape.coords[0];
+            double sx0 = translated ? cx[0] + x : cx[0];
+            double sx1 = translated ? cx[cx.length - 1] + x : cx[cx.length - 1];
+            if (sx1 < minX - Shapes.EPSILON || maxX < sx0 - Shapes.EPSILON) return false;
+            double[] cy = shape.coords[1];
+            double sy0 = translated ? cy[0] + y : cy[0];
+            double sy1 = translated ? cy[cy.length - 1] + y : cy[cy.length - 1];
+            if (sy1 < minY - Shapes.EPSILON || maxY < sy0 - Shapes.EPSILON) return false;
+            double[] cz = shape.coords[2];
+            double sz0 = translated ? cz[0] + z : cz[0];
+            double sz1 = translated ? cz[cz.length - 1] + z : cz[cz.length - 1];
+            if (sz1 < minZ - Shapes.EPSILON || maxZ < sz0 - Shapes.EPSILON) return false;
+        }
         if (!safeAxis(shape, 0, minX, maxX, x, translated)
                 || !safeAxis(shape, 1, minY, maxY, y, translated)
                 || !safeAxis(shape, 2, minZ, maxZ, z, translated)) {
@@ -50,6 +79,15 @@ final class AabbVoxelIntersection {
             if (shape.anyFullZ(ix, iy, fromZ, toZ)) return true;
         }
         return false;
+    }
+
+    private static boolean clearlyOverlaps(double s0, double s1, double min, double max) {
+        if (!Double.isFinite(s0) || !Double.isFinite(s1) || !Double.isFinite(min) || !Double.isFinite(max)) {
+            return false;
+        }
+        double lo = Math.max(s0, min);
+        double hi = Math.min(s1, max);
+        return hi - Shapes.EPSILON > lo && s1 > min + Shapes.EPSILON && max > s0 + Shapes.EPSILON;
     }
 
     private static int floor(double[] coordinates, double value, double offset, boolean translated) {
