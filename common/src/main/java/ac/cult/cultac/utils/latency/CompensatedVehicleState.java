@@ -148,14 +148,16 @@ public final class CompensatedVehicleState implements Debuggable {
      * A root the client is not yet seated on takes its single aiStep from {@link #onClientTickEnd}.
      */
     public void tickRemoteLivingVelocity(PacketEntity entity, @Nullable PacketEntity velocityVehicle) {
-        if (entity.deltaMovement.equals(Vec3.ZERO)
-                || player.isBedrockMovement()
+        Vec3 velocity = entity.deltaMovement;
+        if (velocity == Vec3.ZERO
                 || !entity.isLivingEntity()
                 || entity.type == EntityTypeIds.PLAYER
+                || player.isBedrockMovement()
+                || velocity.equals(Vec3.ZERO)
                 || entity.getRiding() != null
                 || !entity.passengers.isEmpty()
                 || (entity == velocityVehicle && decaysAsUncontrolledRoot(entity))) return;
-        entity.deltaMovement = uncontrolledLivingAiStep(entity.deltaMovement, aiStepInterpolates(entity));
+        entity.deltaMovement = uncontrolledLivingAiStep(velocity, aiStepInterpolates(entity));
     }
 
     /** Through 26.2 aiStep tests the active path BEFORE stepping it; 26.3 tests AFTER Entity#commonTick. */
@@ -173,6 +175,7 @@ public final class CompensatedVehicleState implements Debuggable {
         if (Math.abs(x) < 0.003D) x = 0.0D;
         if (Math.abs(y) < 0.003D) y = 0.0D;
         if (Math.abs(z) < 0.003D) z = 0.0D;
+        if (x == 0.0D && y == 0.0D && z == 0.0D) return Vec3.ZERO;
         return Double.compare(x, velocity.x) == 0
                         && Double.compare(y, velocity.y) == 0
                         && Double.compare(z, velocity.z) == 0
