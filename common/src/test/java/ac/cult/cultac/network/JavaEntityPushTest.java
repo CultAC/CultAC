@@ -26,6 +26,7 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveEntities;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateAttributes;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
@@ -701,6 +702,41 @@ class JavaEntityPushTest {
     }
 
     /**
+     * ClientPacketListener#handleRespawn gives the new LocalPlayer the old delta movement with KEEP_ENTITY_DATA, the push
+     * of the entity that ticked after the last travel included; the waiting ticks in the new level do not replace it.
+     */
+    @Test
+    void aPushCarriedIntoARespawnKeepingEntityDataMovesTheFirstLoadedTick() throws Exception {
+        try (var f = falling()) {
+            Vec3 contact = respawnElsewhereAfterContact(f, ClientboundRespawn.KEEP_ENTITY_DATA, true);
+
+            assertExact(f.tick(contact.add(0, SECOND_FALL, PUSH), false));
+        }
+    }
+
+    @Test
+    void aRespawnWithoutKeptEntityDataDropsTheCarriedPush() throws Exception {
+        try (var f = falling()) {
+            Vec3 contact = respawnElsewhereAfterContact(f, 0, true);
+
+            PredictionResult after = f.tick(contact.add(0, FIRST_FALL, PUSH), false);
+            assertFalse(exact(after), describe(after));
+            assertEquals(0, after.getSimulationContext().getWorldData().getNumPushing());
+        }
+    }
+
+    @Test
+    void aRespawnKeepingEntityDataCarriesNoPushWithoutAPusher() throws Exception {
+        try (var f = falling()) {
+            Vec3 contact = respawnElsewhereAfterContact(f, ClientboundRespawn.KEEP_ENTITY_DATA, false);
+
+            PredictionResult after = f.tick(contact.add(0, SECOND_FALL, PUSH), false);
+            assertFalse(exact(after), describe(after));
+            assertEquals(0, after.getSimulationContext().getWorldData().getNumPushing());
+        }
+    }
+
+    /**
      * LocalPlayer#tick waits for the level to load while ClientLevel#tickEntities runs the other entity's
      * pushEntities, so every waiting tick's push is in the first loaded move.
      */
@@ -913,6 +949,23 @@ class JavaEntityPushTest {
 
     private static void assertUnanswered(JavaTickFixture f) {
         assertTrue(f.player.lastTransactionSent.get() > f.player.lastTransactionReceived.get());
+    }
+
+    /**
+     * A falling tick beside a zombie at {@link #TOUCHING} when {@code pusher}, then a respawn into another dimension
+     * keeping {@code dataToKeep}, {@link #TICKS_LOADING} waiting ticks and the spawn teleport keeping the delta
+     * movement; the position the client loads at.
+     */
+    private static Vec3 respawnElsewhereAfterContact(JavaTickFixture f, int dataToKeep, boolean pusher) {
+        if (pusher) entity(f, 100, TOUCHING);
+        Vec3 contact = START.add(0, FIRST_FALL, 0);
+        assertExact(f.tick(contact, false));
+        DeadPlayerSetbackTest.respawn(f, dataToKeep, "minecraft:the_nether");
+        f.pongThrough(f.player.lastTransactionSent.get());
+        for (int tick = 0; tick < TICKS_LOADING; tick++) f.tickEnd();
+        f.teleport(contact, keep(RelativeFlag.DELTA_X, RelativeFlag.DELTA_Y, RelativeFlag.DELTA_Z));
+        f.player.packetStateData.playerLoadedIntoLevel = true;
+        return contact;
     }
 
     /** A respawn into the current level, its spawn teleport to {@link #START}, then two falling ticks to {@link #CONTACT}. */

@@ -3266,6 +3266,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return this.carriedPush;
     }
 
+    /** The delta movement that carried the last travel's pushes is gone. */
+    public void dropCarriedPush() {
+        this.carriedPush = CarriedPush.NONE;
+    }
+
     /**
      * The x/z range of the entity pushes the player took while it waited for its level to load, carried into its
      * first loaded travel; null when none.

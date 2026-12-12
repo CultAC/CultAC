@@ -7,6 +7,7 @@ import ac.cult.cultac.utils.math.Vec3;
 /** Where the inherited-velocity transforms of the teleports since the last travel take a push along X and along Z. */
 public record CarriedPush(double xx, double xy, double xz, double zx, double zy, double zz) {
     public static final CarriedPush IDENTITY = new CarriedPush(1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+    public static final CarriedPush NONE = new CarriedPush(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 
     public CarriedPush after(TeleportData teleport) {
         Vec3 x = teleport.transformInheritedVelocity(new Vec3(xx, xy, xz));

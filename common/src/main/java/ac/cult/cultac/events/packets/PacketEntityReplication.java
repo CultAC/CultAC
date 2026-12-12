@@ -548,8 +548,14 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         transformTick++;
     }
 
+    /**
+     * The pushers of the last travel's client tick. While LocalPlayer#tick waits for the level to load, the pushes of the
+     * ticks without a travel are the loading-level pushes, and the last travel's carried pushers stay in its velocity.
+     */
     private void recountPushersAfterPlayer() {
         if (player.isBedrockMovement()) return;
+        if (!player.packetStateData.playerLoadedIntoLevel
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_4)) return;
         PredictionResult lastPrediction =
                 player.checkManager.getSimulationProcessor().getLastPrediction();
         if (lastPrediction != null) WorldStageBuilder.recountCollidingTickingAfterPlayer(player, lastPrediction);
