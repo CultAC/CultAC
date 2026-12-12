@@ -97,8 +97,7 @@ public final class ClientBlockShapes {
     /** False only when no Bedrock, Via or versioned Java movement override can apply to any state. */
     public static boolean hasMovementAlternatives(CultPlayer player) {
         return player.bedrockState != null
-                || player.getClientVersion().isOlderThan(ClientVersion.V_26_3)
-                || ViaClientBlockShapeMappings.replacesBlockStates(player);
+                || ViaClientBlockShapeMappings.hasJavaMovementAlternatives(player.getClientVersion());
     }
 
     /** Apply the shared Java version catalog to an already-observed local shape. */
@@ -139,37 +138,79 @@ public final class ClientBlockShapes {
 
     public static Optional<CollisionBox> movementAlternative(
             CultPlayer player, int state, int x, int y, int z, double entityBottom) {
-        Optional<CollisionBox> bedrock = BedrockClientBlockShapeMappings.movement(player, state, x, y, z);
-        if (bedrock.isPresent()) {
-            return bedrock;
+        if (player == null || state < 0) {
+            return Optional.empty();
         }
+        if (player.bedrockState != null) {
+            return BedrockClientBlockShapeMappings.movement(player, state, x, y, z);
+        }
+        ClientVersion version = player.getClientVersion();
+        ViaClientBlockShapeMappings.Snapshot current = ViaClientBlockShapeMappings.currentSnapshot();
+        if (!current.hasJavaMovementCandidate(version, state)) {
+            return Optional.empty();
+        }
+        return javaMovementAlternative(current, player, version, state, x, y, z, entityBottom);
+    }
+
+    private static Optional<CollisionBox> javaMovementAlternative(
+            ViaClientBlockShapeMappings.Snapshot current,
+            CultPlayer player,
+            ClientVersion version,
+            int state,
+            int x,
+            int y,
+            int z,
+            double entityBottom) {
         Optional<CollisionBox> viaReplacement =
-                ViaClientBlockShapeMappings.movement(player, state, x, y, z, entityBottom);
+                ViaClientBlockShapeMappings.movement(current, player, version, state, x, y, z, entityBottom);
         if (viaReplacement.isPresent()) {
             return viaReplacement;
         }
-        return VersionedJavaBlockShapes.movement(player, state, x, y, z);
+        return VersionedJavaBlockShapes.movement(version, state, x, y, z);
     }
 
     private static Optional<CollisionBox> contextFreeMovementAlternative(
             CultPlayer player, int state, int x, int y, int z) {
-        Optional<CollisionBox> bedrock = BedrockClientBlockShapeMappings.movement(player, state, x, y, z);
-        if (bedrock.isPresent()) {
-            return bedrock;
+        if (player == null || state < 0) {
+            return Optional.empty();
         }
-        Optional<CollisionBox> viaReplacement = ViaClientBlockShapeMappings.contextFreeMovement(player, state, x, y, z);
+        if (player.bedrockState != null) {
+            return BedrockClientBlockShapeMappings.movement(player, state, x, y, z);
+        }
+        ClientVersion version = player.getClientVersion();
+        ViaClientBlockShapeMappings.Snapshot current = ViaClientBlockShapeMappings.currentSnapshot();
+        if (!current.hasJavaMovementCandidate(version, state)) {
+            return Optional.empty();
+        }
+        return javaContextFreeMovementAlternative(current, player, version, state, x, y, z);
+    }
+
+    private static Optional<CollisionBox> javaContextFreeMovementAlternative(
+            ViaClientBlockShapeMappings.Snapshot current,
+            CultPlayer player,
+            ClientVersion version,
+            int state,
+            int x,
+            int y,
+            int z) {
+        Optional<CollisionBox> viaReplacement =
+                ViaClientBlockShapeMappings.contextFreeMovement(current, player, version, state, x, y, z);
         if (viaReplacement.isPresent()) {
             return viaReplacement;
         }
-        return VersionedJavaBlockShapes.movement(player, state, x, y, z);
+        return VersionedJavaBlockShapes.movement(version, state, x, y, z);
     }
 
     private static Optional<CollisionBox> visualAlternative(CultPlayer player, int state, int x, int y, int z) {
-        Optional<CollisionBox> viaReplacement = ViaClientBlockShapeMappings.visual(player, state, x, y, z);
+        if (player == null || player.bedrockState != null || state < 0) {
+            return Optional.empty();
+        }
+        ClientVersion version = player.getClientVersion();
+        Optional<CollisionBox> viaReplacement = ViaClientBlockShapeMappings.visual(player, version, state, x, y, z);
         if (viaReplacement.isPresent()) {
             return viaReplacement;
         }
-        return VersionedJavaBlockShapes.visual(player, state, x, y, z);
+        return VersionedJavaBlockShapes.visual(version, state, x, y, z);
     }
 
     public static CollisionBox selectIfDifferent(CollisionBox latestJava, Optional<CollisionBox> alternative) {

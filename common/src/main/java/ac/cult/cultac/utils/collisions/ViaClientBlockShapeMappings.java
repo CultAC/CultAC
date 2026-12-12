@@ -20,6 +20,7 @@ import com.viaversion.viaversion.protocols.v1_12_2to1_13.Protocol1_12_2To1_13;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntIterator;
 import java.lang.reflect.Method;
 import java.util.BitSet;
 import java.util.EnumMap;
@@ -27,7 +28,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntUnaryOperator;
 
 public final class ViaClientBlockShapeMappings {
@@ -42,20 +42,20 @@ public final class ViaClientBlockShapeMappings {
             }
         }
     };
-    private static final AtomicReference<Snapshot> SNAPSHOT = new AtomicReference<>(Snapshot.empty());
+    private static volatile Snapshot snapshot = Snapshot.empty();
 
     private ViaClientBlockShapeMappings() {}
 
     public static void initialize() {
         if (!ViaVersionUtil.isAvailable()) {
-            SNAPSHOT.set(Snapshot.empty());
+            snapshot = Snapshot.empty();
             return;
         }
 
         // ViaSponge registers its protocols (and ViaBackwards') when the server starts, after CultAC has started;
         // building now would find no protocol paths. Build when Via finishes init, before it accepts connections.
         if (Via.isLoaded() && !Via.getManager().isInitialized()) {
-            SNAPSHOT.set(Snapshot.empty());
+            snapshot = Snapshot.empty();
             try {
                 Via.getManager().addEnableListener(RuntimeEnvironment.guard(ViaClientBlockShapeMappings::rebuild));
                 return;
@@ -68,57 +68,81 @@ public final class ViaClientBlockShapeMappings {
 
     private static void rebuild() {
         try {
-            Snapshot snapshot = build();
-            SNAPSHOT.set(snapshot);
+            Snapshot built = build();
+            snapshot = built;
             LogUtil.info("[ClientBlockShapes] Via replacement shape cache: "
-                    + snapshot.replacementCount() + " translated state mappings, "
-                    + snapshot.replacementCandidateMaterialCount() + " candidate materials across "
-                    + snapshot.versionCount() + " client versions.");
+                    + built.replacementCount() + " translated state mappings, "
+                    + built.replacementCandidateMaterialCount() + " candidate materials across "
+                    + built.versionCount() + " client versions.");
         } catch (Throwable throwable) {
-            SNAPSHOT.set(Snapshot.empty());
+            snapshot = Snapshot.empty();
             LogUtil.warn("[ClientBlockShapes] Failed to build Via replacement shape cache: " + throwable.getMessage());
         }
     }
 
-    static Optional<CollisionBox> movement(CultPlayer player, int state, int x, int y, int z, double entityBottom) {
-        Replacement replacement = replacement(player, state);
+    static Snapshot currentSnapshot() {
+        return snapshot;
+    }
+
+    static Snapshot swapSnapshot(Snapshot next) {
+        Snapshot previous = snapshot;
+        snapshot = next;
+        return previous;
+    }
+
+    static boolean hasJavaMovementAlternatives(ClientVersion version) {
+        return snapshot.hasJavaMovementAlternatives(version);
+    }
+
+    static Optional<CollisionBox> movement(
+            Snapshot current,
+            CultPlayer player,
+            ClientVersion version,
+            int state,
+            int x,
+            int y,
+            int z,
+            double entityBottom) {
+        Replacement replacement = current.replacement(version, state);
         if (replacement == null) {
             return Optional.empty();
         }
 
         CollisionBox latest =
                 NativeBlockCollisionHelper.getCollisionBox(player, replacement.stateId(), x, y, z, entityBottom);
-        return versionedOrLatest(player, replacement.stateId(), x, y, z, latest);
+        return versionedOrLatest(version, replacement.stateId(), x, y, z, latest);
     }
 
     /** {@link #movement} under CollisionContext.empty(); see NativeBlockCollisionHelper#getContextFreeCollisionShape. */
-    static Optional<CollisionBox> contextFreeMovement(CultPlayer player, int state, int x, int y, int z) {
-        Replacement replacement = replacement(player, state);
+    static Optional<CollisionBox> contextFreeMovement(
+            Snapshot current, CultPlayer player, ClientVersion version, int state, int x, int y, int z) {
+        Replacement replacement = current.replacement(version, state);
         if (replacement == null) {
             return Optional.empty();
         }
 
         CollisionBox latest =
                 NativeBlockCollisionHelper.getContextFreeCollisionBox(player, replacement.stateId(), x, y, z);
-        return versionedOrLatest(player, replacement.stateId(), x, y, z, latest);
+        return versionedOrLatest(version, replacement.stateId(), x, y, z, latest);
     }
 
     private static Optional<CollisionBox> versionedOrLatest(
-            CultPlayer player, int replacementState, int x, int y, int z, CollisionBox latest) {
-        Optional<CollisionBox> versioned = VersionedJavaBlockShapes.movement(player, replacementState, x, y, z);
+            ClientVersion version, int replacementState, int x, int y, int z, CollisionBox latest) {
+        Optional<CollisionBox> versioned = VersionedJavaBlockShapes.movement(version, replacementState, x, y, z);
         return versioned
                 .filter(shape -> !ClientBlockShapes.sameShape(latest, shape))
                 .or(() -> Optional.of(latest));
     }
 
-    static Optional<CollisionBox> visual(CultPlayer player, int state, int x, int y, int z) {
-        Replacement replacement = replacement(player, state);
+    static Optional<CollisionBox> visual(
+            CultPlayer player, ClientVersion version, int state, int x, int y, int z) {
+        Replacement replacement = snapshot.replacement(version, state);
         if (replacement == null) {
             return Optional.empty();
         }
 
         CollisionBox latest = NativeBlockCollisionHelper.getSelectionBox(player, replacement.stateId(), x, y, z);
-        Optional<CollisionBox> versioned = VersionedJavaBlockShapes.visual(player, replacement.stateId(), x, y, z);
+        Optional<CollisionBox> versioned = VersionedJavaBlockShapes.visual(version, replacement.stateId(), x, y, z);
         return versioned
                 .filter(shape -> !ClientBlockShapes.sameShape(latest, shape))
                 .or(() -> Optional.of(latest));
@@ -133,20 +157,14 @@ public final class ViaClientBlockShapeMappings {
     public static int clientBlockStateId(CultPlayer player, int state) {
         if (player == null) return state;
         if (player.bedrockState != null) return BedrockClientBlockStates.clientBlockStateId(player, state);
-        Replacement replacement = SNAPSHOT.get().replacement(player.getClientVersion(), state);
+        Replacement replacement = snapshot.replacement(player.getClientVersion(), state);
         return replacement == null ? state : replacement.stateId();
     }
 
     public static boolean replacesBlockStates(CultPlayer player) {
         if (player == null) return false;
         if (player.bedrockState != null) return BedrockClientBlockStates.replacesBlockStates(player);
-        VersionMappings mapping = SNAPSHOT.get().versions().get(player.getClientVersion());
-        return mapping != null && !mapping.replacements().isEmpty();
-    }
-
-    private static Replacement replacement(CultPlayer player, int state) {
-        if (player == null || player.bedrockState != null || state < 0) return null;
-        return SNAPSHOT.get().replacement(player.getClientVersion(), state);
+        return snapshot.replacesBlockStates(player.getClientVersion());
     }
 
     private static Snapshot build() {
@@ -358,14 +376,82 @@ public final class ViaClientBlockShapeMappings {
         }
     }
 
-    private record Snapshot(EnumMap<ClientVersion, VersionMappings> versions) {
+    static final class Snapshot {
+        private static final int VERSION_COUNT = ClientVersion.values().length;
+
+        static {
+            if (VERSION_COUNT > Long.SIZE) {
+                throw new IllegalStateException("ClientVersion count exceeds bitmask width: " + VERSION_COUNT);
+            }
+        }
+
+        private static final Snapshot EMPTY = new Snapshot(new EnumMap<>(ClientVersion.class));
+
+        private final EnumMap<ClientVersion, VersionMappings> versions;
+        private final VersionMappings[] replacementsByVersion;
+        private final long replacesBlockStatesMask;
+        private final long javaMovementAlternativesMask;
+        private final long[][] viaReplacementBitsByVersion;
+        private final long[][] javaMovementCandidateBitsByVersion;
+
+        Snapshot(EnumMap<ClientVersion, VersionMappings> versions) {
+            this.versions = versions;
+            VersionMappings[] byVersion = new VersionMappings[VERSION_COUNT];
+            long[][] viaBitsByVersion = new long[VERSION_COUNT][];
+            long[][] movementBitsByVersion = new long[VERSION_COUNT][];
+            long replacesMask = 0L;
+            long movementMask = 0L;
+            for (ClientVersion version : ClientVersion.values()) {
+                int ordinal = version.ordinal();
+                long versionBit = 1L << ordinal;
+                VersionMappings mappings = versions.get(version);
+                long[] viaBits = null;
+                if (mappings != null && !mappings.replacements().isEmpty()) {
+                    byVersion[ordinal] = mappings;
+                    replacesMask |= versionBit;
+                    viaBits = buildViaBits(mappings.replacements());
+                    viaBitsByVersion[ordinal] = viaBits;
+                }
+                long[] versionedBits = VersionedJavaBlockShapes.movementCandidateBits(version);
+                if (viaBits != null || versionedBits != null) {
+                    movementMask |= versionBit;
+                    movementBitsByVersion[ordinal] = mergeBits(viaBits, versionedBits);
+                }
+            }
+            this.replacementsByVersion = byVersion;
+            this.replacesBlockStatesMask = replacesMask;
+            this.javaMovementAlternativesMask = movementMask;
+            this.viaReplacementBitsByVersion = viaBitsByVersion;
+            this.javaMovementCandidateBitsByVersion = movementBitsByVersion;
+        }
+
         static Snapshot empty() {
-            return new Snapshot(new EnumMap<>(ClientVersion.class));
+            return EMPTY;
+        }
+
+        boolean replacesBlockStates(ClientVersion version) {
+            return (replacesBlockStatesMask & (1L << version.ordinal())) != 0L;
+        }
+
+        boolean hasJavaMovementAlternatives(ClientVersion version) {
+            return (javaMovementAlternativesMask & (1L << version.ordinal())) != 0L;
+        }
+
+        boolean hasJavaMovementCandidate(ClientVersion version, int state) {
+            long[] bits = javaMovementCandidateBitsByVersion[version.ordinal()];
+            if (bits == null) return false;
+            int word = state >>> 6;
+            return word < bits.length && (bits[word] & (1L << state)) != 0L;
         }
 
         Replacement replacement(ClientVersion version, int currentStateId) {
-            VersionMappings mappings = versions.get(version);
-            return mappings == null ? null : mappings.replacements().get(currentStateId);
+            if (currentStateId < 0) return null;
+            int ordinal = version.ordinal();
+            long[] bits = viaReplacementBitsByVersion[ordinal];
+            if (bits == null) return null;
+            int word = currentStateId >>> 6;
+            if (word >= bits.length || (bits[word] & (1L << currentStateId)) == 0L) return null;
+            return replacementsByVersion[ordinal].replacements().get(currentStateId);
         }
 
         int replacementCount() {
@@ -386,6 +472,40 @@ public final class ViaClientBlockShapeMappings {
                 count += mappings.needsReplacementMaterials().size();
             }
             return count;
+        }
+
+        private static long[] buildViaBits(Int2ObjectMap<Replacement> replacements) {
+            int maxState = -1;
+            IntIterator iterator = replacements.keySet().iterator();
+            while (iterator.hasNext()) {
+                int state = iterator.nextInt();
+                if (state > maxState) {
+                    maxState = state;
+                }
+            }
+            if (maxState < 0) {
+                return null;
+            }
+            long[] bits = new long[(maxState >>> 6) + 1];
+            iterator = replacements.keySet().iterator();
+            while (iterator.hasNext()) {
+                int state = iterator.nextInt();
+                if (state >= 0) {
+                    bits[state >>> 6] |= 1L << state;
+                }
+            }
+            return bits;
+        }
+
+        private static long[] mergeBits(long[] first, long[] second) {
+            if (first == null) return second;
+            if (second == null) return first;
+            long[] merged = new long[Math.max(first.length, second.length)];
+            System.arraycopy(first, 0, merged, 0, first.length);
+            for (int i = 0; i < second.length; i++) {
+                merged[i] |= second[i];
+            }
+            return merged;
         }
     }
 
