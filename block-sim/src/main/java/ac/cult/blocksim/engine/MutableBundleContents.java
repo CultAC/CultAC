@@ -5,6 +5,7 @@ import ac.cult.blocksim.data.ItemRegistry;
 import ac.cult.blocksim.data.ItemTemplate;
 import ac.cult.blocksim.data.ItemTemplates;
 import java.util.ArrayList;
+import java.util.Objects;
 import org.apache.commons.lang3.math.Fraction;
 
 /** Action-local bundle insertion, extraction and selection; no server slot-modifier machinery. */
@@ -14,17 +15,17 @@ public final class MutableBundleContents {
     private Fraction weight = Fraction.ZERO;
     private int selectedItem = -1;
 
-    public MutableBundleContents(BundleContents contents, ItemRegistry registry) {
-        this.registry = java.util.Objects.requireNonNull(registry);
+    /** {@code version} is the client whose ItemStackTemplate#create turns the stored templates into stacks. */
+    public MutableBundleContents(BundleContents contents, ItemRegistry registry, BlockSimClientVersion version) {
+        this.registry = Objects.requireNonNull(registry);
         var initial = contents.weight(registry);
         if (initial.valid()) {
             var templates = new ItemTemplates(registry);
-            contents.items().forEach(item -> items.add(templates.create(item)));
+            contents.items().forEach(item -> items.add(templates.create(item, version)));
             weight = initial.value();
             selectedItem = contents.selectedItem();
         }
     }
-    public Fraction weight() { return weight; }
 
     public int tryInsert(SimItemStack incoming) {
         if (incoming.isEmpty() || !registry.canFitInsideContainerItems(incoming.definition())) return 0;

@@ -30,7 +30,7 @@ class ReceivedHangingEntitiesTest {
     @Test
     void compensatedFramesAndPaintingsUseReceivedDimensionsAndUniqueFrameOutput() throws Exception {
         OfflineCultTestBootstrap.installConfig();
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var type = ac.cult.blocksim.entity.EntityTypes.defaults()
                     .byKey("minecraft:item_frame")
@@ -40,7 +40,7 @@ class ReceivedHangingEntitiesTest {
             var frame = (PacketEntityHanging) player.compensatedEntities.getEntity(42);
             assertEquals(new Box(1.125, 64.125, 1.9375, 1.875, 64.875, 2), frame.actionBounds());
             var codec = new CodecFixture(ProtocolRuntime.create(
-                    ProtocolData.load(ProtocolVersion.V26_3), OfflineCultTestBootstrap.catalog()));
+                    ProtocolData.load(ProtocolVersion.MODEL), OfflineCultTestBootstrap.catalog()));
             codec.phase(ConnectionPhase.PLAY);
             var metadata = Unpooled.buffer();
             try {
@@ -85,7 +85,7 @@ class ReceivedHangingEntitiesTest {
             var view = new BlockSimulatorWorldView(
                     player.compensatedWorld,
                     player.checkManager.getListener(PacketWorldBorder.class),
-                    ModelBlockStates.project(ProtocolVersion.V26_3, ProtocolVersion.V26_3));
+                    ModelBlockStates.project(ProtocolVersion.MODEL, ProtocolVersion.MODEL));
             assertEquals(4, view.itemFrameOutputAt(new BlockPos(1, 64, 1), Direction.NORTH));
             player.compensatedEntities.addEntity(43, type, position, 0, 0, Direction.NORTH.ordinal());
             assertEquals(Integer.MIN_VALUE, view.itemFrameOutputAt(new BlockPos(1, 64, 1), Direction.NORTH));
@@ -126,7 +126,7 @@ class ReceivedHangingEntitiesTest {
     }
 
     private static EntityMetadata decodedMetadata(CodecFixture codec, io.netty.buffer.ByteBuf input) {
-        int id = ProtocolData.load(ProtocolVersion.V26_3)
+        int id = ProtocolData.load(ProtocolVersion.MODEL)
                 .packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND)
                 .id("minecraft:set_entity_data");
         return (EntityMetadata) codec.read(PacketDirection.CLIENTBOUND, id, input);

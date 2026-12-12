@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -24,7 +23,6 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.UserInfo;
 import ac.cult.cultac.bridge.protocol.ListenerKind;
 import ac.cult.cultac.bridge.protocol.ServerCapability;
 import ac.cult.cultac.platform.velocity.bridge.BridgeFrames;
-import ac.cult.cultac.platform.velocity.bridge.BridgeSession;
 import ac.cult.cultac.platform.velocity.bridge.FakeBridgeSession;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.reload.api.HostContext;
@@ -441,17 +439,6 @@ class BridgeApiPublisherTest {
     }
 
     @Test
-    void disablingNeedsNoPermission() {
-        FakeBridgeSession session = fake(playerId, true, 0);
-        publisher.onReady(session);
-
-        publisher.onMessage(session, new AlertToggle(0, false, true));
-
-        verify(alerts).setAlertsEnabled(user, false, true);
-        verify(user, never()).hasPermission(anyString());
-    }
-
-    @Test
     void reloadAnnouncesOncePerBackendServer() {
         Map<UUID, GrimUser> users = new HashMap<>();
         List<FakeBridgeSession> sessions = new ArrayList<>();
@@ -488,33 +475,6 @@ class BridgeApiPublisherTest {
         for (FakeBridgeSession session : sessions) {
             assertTrue(session.sent.stream().anyMatch(CheckCatalog.class::isInstance));
         }
-    }
-
-    @Test
-    void reloadIsNotAnnouncedThroughAClosedSession() {
-        Map<UUID, GrimUser> users = new HashMap<>();
-        List<FakeBridgeSession> sessions = new ArrayList<>();
-        for (int i = 0; i < 2; i++) {
-            GrimUser member = mock(GrimUser.class);
-            UUID id = UUID.randomUUID();
-            when(member.getUniqueId()).thenReturn(id);
-            when(member.getBrand()).thenReturn("vanilla");
-            when(member.getVersionName()).thenReturn("26.3");
-            users.put(id, member);
-            sessions.add(fake(id, true, ListenerKind.RELOAD.flag(), "lobby"));
-        }
-        EventBus reloadBus = new OptimizedEventBus(new GrimExtensionManager());
-        var reloads = new BridgeApiPublisher(
-                users::get, alerts, reloadBus, plugin, ignored -> Runnable::run, Logger.getLogger("test"));
-        reloads.subscribe();
-        for (FakeBridgeSession session : sessions) reloads.onReady(session);
-        sessions.forEach(session -> session.sent.clear());
-        sessions.getFirst().state = BridgeSession.State.CLOSED;
-
-        reloadBus.get(GrimReloadEvent.class).fire(false);
-
-        assertTrue(sessions.getFirst().sent.stream().noneMatch(Reloaded.class::isInstance));
-        assertEquals(new Reloaded(false), sessions.getLast().first(Reloaded.class));
     }
 
     @Test

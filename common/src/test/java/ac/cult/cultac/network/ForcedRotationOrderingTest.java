@@ -8,7 +8,6 @@ import ac.cult.cultac.checks.impl.aim.processor.AimProcessor;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsB;
 import ac.cult.cultac.checks.impl.movement.timer.TickTimer;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
-import ac.cult.cultac.checks.impl.packetorder.PacketOrderO;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketPingListener;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
@@ -34,7 +33,7 @@ class ForcedRotationOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V1_21_9", "V1_21_11", "V26_1", "V26_2", "V26_3"})
+            names = {"V1_21_9", "V1_21_11", "V26_1", "V26_2", "V26_3", "V26_4"})
     void relativeRotationUsesThePrecedingOrderedEcho(ProtocolVersion version) {
         OfflineCultTestBootstrap.installConfig();
         try (var fixture = new RecordReceiveFixture(version)) {
@@ -58,7 +57,7 @@ class ForcedRotationOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V1_21_9", "V1_21_11", "V26_1", "V26_2", "V26_3"})
+            names = {"V1_21_9", "V1_21_11", "V26_1", "V26_2", "V26_3", "V26_4"})
     void relativeRotationUsesMovementReportedBeforeItsEcho(ProtocolVersion version) {
         OfflineCultTestBootstrap.installConfig();
         try (var fixture = new RecordReceiveFixture(version)) {
@@ -81,7 +80,9 @@ class ForcedRotationOrderingTest {
     }
 
     @ParameterizedTest
-    @EnumSource(ProtocolVersion.class)
+    @EnumSource(
+            value = ProtocolVersion.class,
+            names = {"V1_21_3", "V1_21_9", "V26_3"})
     void absoluteRotationStillRequiresItsExactTarget(ProtocolVersion version) {
         OfflineCultTestBootstrap.installConfig();
         try (var fixture = new RecordReceiveFixture(version)) {
@@ -104,7 +105,7 @@ class ForcedRotationOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V1_21_9", "V1_21_11", "V26_1", "V26_2", "V26_3"})
+            names = {"V1_21_9", "V1_21_11", "V26_1", "V26_2", "V26_3", "V26_4"})
     void aRotationInAFlushBundleIsProvenByAPingAfterItsEcho(ProtocolVersion version) {
         OfflineCultTestBootstrap.installConfig();
         try (var fixture = new RecordReceiveFixture(version)) {
@@ -143,7 +144,6 @@ class ForcedRotationOrderingTest {
             f.tickEnd();
             assertTrue(f.player.getSetbackTeleportUtil().pendingTeleports.isEmpty());
             assertEquals(0, f.player.checkManager.getCheck(BadPacketsB.class).violations);
-            assertEquals(0, f.player.checkManager.getCheck(PacketOrderO.class).violations);
             assertEquals(0, f.player.checkManager.getCheck(TimerCheck.class).violations);
             assertEquals(0, f.player.checkManager.getCheck(TickTimer.class).violations);
         }

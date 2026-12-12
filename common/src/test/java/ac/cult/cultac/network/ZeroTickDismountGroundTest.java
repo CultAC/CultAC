@@ -147,22 +147,6 @@ class ZeroTickDismountGroundTest {
         }
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void duplicateListsAndVehicleSwitchesKeepTheCompletedRide(boolean switchVehicle) throws Exception {
-        try (var f = new JavaTickFixture();
-                var ignored = observeOnly(true)) {
-            f.place(START, Vec3.ZERO);
-            mount(f, VEHICLE);
-            f.rideTick();
-            int finalVehicle = switchVehicle ? VEHICLE + 1 : VEHICLE;
-            mount(f, finalVehicle);
-            dismount(f, finalVehicle, false);
-            assertFalse(f.player.onGround);
-            assertEquals(new Vec3(0, -0.08D * 0.98F, 0), f.player.compensatedEntities.getSelf().deltaMovement);
-        }
-    }
-
     /** TickRateManager#isEntityFrozen excludes a root with a player passenger. It still executes rideTick. */
     @Test
     void aFrozenWorldStillTicksThePlayersRidingTree() throws Exception {

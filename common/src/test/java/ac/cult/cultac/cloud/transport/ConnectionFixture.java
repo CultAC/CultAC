@@ -63,7 +63,7 @@ import org.mockito.Mockito;
 
 /** A local intake service and the plugin globals the connection tests run against. */
 public final class ConnectionFixture {
-    static final ProtocolData DATA = ProtocolData.load(ProtocolVersion.V26_3);
+    static final ProtocolData DATA = ProtocolData.load(ProtocolVersion.MODEL);
     static final int LOGIN = id("login");
     static final int CHUNK = id("level_chunk_with_light");
     static final int SPAWN = id("add_entity");
@@ -79,7 +79,7 @@ public final class ConnectionFixture {
     }
 
     public static CloudSettings settings(String url, String key, List<Integer> protocols) {
-        return new CloudSettings(url, key, CloudSettings.DEFAULT_SERVER_ID, "proxy", protocols, false, false);
+        return new CloudSettings(url, key, CloudSettings.DEFAULT_SERVER_ID, "proxy", protocols, false);
     }
 
     /** A taken message's remaining bytes, null for none. */

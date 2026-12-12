@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.crash;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -14,6 +15,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
         name = "CrashE",
         stableKey = "cult.crash.low_view_distance",
         description = "Sent a client view distance below the minimum allowed value")
+@RunsUnheld
 public class CrashE extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("distance={sint}");
 

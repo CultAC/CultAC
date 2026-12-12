@@ -5,15 +5,18 @@ import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
+import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.checks.impl.vehicle.VehicleC;
 import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
 import ac.cult.cultac.checks.type.VehicleListener;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.update.VehiclePositionUpdate;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.CollideAxisData;
+import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.data.SprintingState;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
@@ -21,6 +24,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import java.util.List;
 import java.util.Set;
@@ -28,11 +32,39 @@ import java.util.Set;
 public class VehiclePredictionRunner extends CultProcessor implements VehicleListener, ClientTickEndListener {
     // The collision result that replaced this packet's disproven onGround claim.
     private Boolean correctedOnGround;
+    // The vehicle tick whose Entity#move left the vertical deltaMovement exactly 0, its vehicle and its client tick.
+    private PredictionResult zeroVerticalCarry;
+    private PacketEntity zeroVerticalCarryVehicle;
+    private int zeroVerticalCarryTick;
+    // A vehicle velocity the client applies by this transaction's answer.
+    private int vehicleVelocitySettledTransaction;
+
+    /** The vehicle's position or deltaMovement changed outside Entity#move. */
+    public void dropZeroVerticalCarry() {
+        zeroVerticalCarry = null;
+    }
+
+    /** ClientPacketListener#handleSetEntityMotion replaces the vehicle's deltaMovement before the next ping's answer. */
+    public void onVehicleVelocity() {
+        int settled = player.lastTransactionSent.get() + 1;
+        player.latencyUtils.addRealTimeTaskNow(() -> {
+            zeroVerticalCarry = null;
+            vehicleVelocitySettledTransaction = settled;
+        });
+    }
+    private float correctedYaw = Float.NaN;
 
     /** The onGround a disproven claim of the last processed packet is replaced with, once; null if none. */
     public Boolean takeCorrectedOnGround() {
         Boolean corrected = correctedOnGround;
         correctedOnGround = null;
+        return corrected;
+    }
+
+    /** The yaw the root's tick gave it for the last processed packet when that packet claimed another, once. */
+    public float takeCorrectedYaw() {
+        float corrected = correctedYaw;
+        correctedYaw = Float.NaN;
         return corrected;
     }
 
@@ -71,9 +103,10 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                 horse.tickStandTail();
             }
             // LocalPlayer#jumpableVehicle releases a camel rider's jump only while Camel#canJump holds after the
-            // camel's tick, and Camel#canJump is false while the camel refuses to move.
+            // camel's tick, and Camel#canJump is false while the camel refuses to move. Camel#onPlayerJump then reads
+            // the ground the camel's move and the cooldown the tickDashCooldown above left.
             if (horse instanceof PacketEntityCamel camel
-                    && camel.refuseToMove(player.compensatedWorld.endedTickGameTime())) {
+                    && (camel.refuseToMove(player.compensatedWorld.endedTickGameTime()) || !camel.takesRidingJump())) {
                 camel.dropRidingJump();
             }
             // MCP-Reborn ClientLevel#tickPassenger runs LocalPlayer#rideTick
@@ -102,6 +135,10 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     @Override
     public void process(final VehiclePositionUpdate vehicleUpdate) {
         correctedOnGround = null;
+        PredictionResult previous = player.checkManager.getSimulationProcessor().getLastPrediction();
+        PredictionResult carried = zeroVerticalCarry;
+        zeroVerticalCarry = null;
+        correctedYaw = Float.NaN;
         // We previously didn't do vehicle setbacks because vehicle netcode sucks
         // But the only solution is to fix mojang's bugs, as otherwise bypasses and falses will occur
         PredictionResult result = player.checkManager.getSimulationProcessor().onVehiclePositionUpdate(vehicleUpdate);
@@ -151,6 +188,25 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             }
         }
 
+        SimpleCollisionBox epsilonMoves = movementsBelowCollisionEpsilon(result, riding);
+        if (epsilonMoves != null) {
+            DesyncStatus gather = VehicleColliderGather.gathers(player, result, epsilonMoves);
+            int tick = player.packetStateData.acceptedClientTick;
+            boolean zeroCarry = carried != null
+                    && carried == previous
+                    && zeroVerticalCarryVehicle == riding
+                    && zeroVerticalCarryTick + 1 == tick;
+            lastOnGround = groundBelowCollisionEpsilon(lastOnGround, gather, zeroCarry, epsilonMoves);
+            // Entity#move zeroes the vertical deltaMovement after a vertical collision; a zero distance leaves it 0.
+            if (gather == DesyncStatus.TRUE
+                    && player.lastTransactionReceived.get() >= vehicleVelocitySettledTransaction
+                    && !VehicleColliderGather.nearBubbleColumn(player, result)) {
+                zeroVerticalCarry = result;
+                zeroVerticalCarryVehicle = riding;
+                zeroVerticalCarryTick = tick;
+            }
+        }
+
         DesyncStatus nextLastOnGround = lastOnGround == null ? DesyncStatus.UNKNOWN : lastOnGround;
         if (riding instanceof PacketEntityCamel camel
                 && camel.refuseToMove(player.compensatedWorld.endedTickGameTime())
@@ -178,6 +234,9 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             }
         }
         player.checkManager.getSimulationProcessor().setLastOnGround(nextLastOnGround);
+        if (riding != null && nextLastOnGround == DesyncStatus.FALSE) {
+            clearSupport(player, result);
+        }
         if (riding instanceof PacketEntityHorse && vehicleUpdate.isHasOnGround()) {
             player.getSetbackTeleportUtil().setStagedHorseOnGround(nextLastOnGround);
         }
@@ -193,7 +252,15 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             // deltaRotation on the root entity. A packet accepted from
             // LocalPlayer#tick proves that AbstractBoat#tick completed, so carry
             // those exact post-tick fields into the next vehicle prediction.
-            BoatTransform.commitAcceptedBoatTickState(player, result);
+            // ServerboundMoveVehiclePacket#fromEntity reports the yaw AbstractBoat#controlBoat left, unless it
+            // reports an interpolation target's rotation.
+            boolean reportsOwnYaw = !reportsInterpolationRotation(riding);
+            float claimed = reportsOwnYaw ? vehicleUpdate.getXRot() : Float.NaN;
+            float yaw = reportsOwnYaw && riding.clientPhysicalYawCurrent
+                    ? BoatTransform.acceptedBoatYaw(player, result, claimed)
+                    : Float.NaN;
+            if (!Float.isNaN(yaw) && Float.compare(yaw, claimed) != 0) correctedYaw = yaw;
+            BoatTransform.commitAcceptedBoatTickState(player, result, Float.isNaN(yaw) ? claimed : yaw);
         } else if (riding instanceof PacketEntityHappyGhast) {
             Vec3 velocity =
                     uniqueVelocity(player.checkManager.getSimulationProcessor().getValidPlayerStartingVels());
@@ -297,6 +364,65 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                         || root.type == EntityTypeIds.STRIDER
                         || root instanceof PacketEntityHappyGhast
                         || root instanceof PacketEntityNautilus);
+    }
+
+    /**
+     * Entity#setOnGroundWithMovement's checkSupportingBlock empties mainSupportingBlockPos on a move that leaves the
+     * root off the ground, so the next tick starts with no supporting block whichever candidate explained this move.
+     */
+    private static void clearSupport(CultPlayer player, PredictionResult result) {
+        WorldData world = result.getSimulationContext().getWorldData();
+        MainSupportingBlockData support = world.getMainSupportingBlockPos();
+        if (support == null || !support.isOnGround()) return;
+        MainSupportingBlockData none = new MainSupportingBlockData(null, false);
+        world.setMainSupportingBlockPos(none);
+        world.setOnBlock(BlockProperties.getOnPos(player, none, result.getSimulationContext().getEnd()));
+    }
+
+    /**
+     * The valid pre-collision movements of every reality, when the reported move is exactly 0 vertically and every
+     * valid vertical distance lies in (-1.0E-7, 1.0E-7), the range Shapes#collide returns 0 for once Entity#collide
+     * gathers a collider; else null.
+     */
+    private SimpleCollisionBox movementsBelowCollisionEpsilon(PredictionResult result, PacketEntity riding) {
+        if (riding == null || player.isBedrockMovement()) return null;
+        List<PredictionResult> realities = result.getRealities();
+        if (realities == null || realities.isEmpty()) return null;
+        SimpleCollisionBox moves = null;
+        for (int i = 0, size = realities.size(); i < size; i++) {
+            PredictionResult reality = realities.get(i);
+            // Entity#move multiplies the delta by a stuck speed before Entity#collide.
+            if (reality.getTarget().y != 0.0D || reality.getSimulationContext().consumesStuckSpeed()) return null;
+            SimpleCollisionBox valid = reality.getValidMovements().getCollisionIgnoredMaxStartingVelExtents();
+            if (!(valid.minY > -SimpleCollisionBox.COLLISION_EPSILON
+                    && valid.maxY < SimpleCollisionBox.COLLISION_EPSILON)) return null;
+            moves = moves == null ? valid.copy() : moves.union(valid);
+        }
+        return moves;
+    }
+
+    /**
+     * Entity#move's onGround for a move {@link #movementsBelowCollisionEpsilon} holds for: verticalCollisionBelow, which
+     * a distance in (-1.0E-7, 0) sets whenever Entity#collide gathers a collider. {@code zeroCarry}: the last tick's
+     * collision left the vertical deltaMovement at 0; {@code collision} is the result without the gather.
+     */
+    private static DesyncStatus groundBelowCollisionEpsilon(
+            DesyncStatus collision, DesyncStatus gather, boolean zeroCarry, SimpleCollisionBox moves) {
+        if (gather == DesyncStatus.FALSE) return collision;
+        if (gather == DesyncStatus.TRUE && zeroCarry) {
+            if (moves.maxY < 0.0D) return DesyncStatus.TRUE;
+            return moves.minY >= 0.0D ? DesyncStatus.FALSE : DesyncStatus.UNKNOWN;
+        }
+        return moves.minY < 0.0D ? DesyncStatus.UNKNOWN : collision;
+    }
+
+    /** From 1.21.5 MoveVehicle reports the handler's target rotation while an active path remains. */
+    private boolean reportsInterpolationRotation(PacketEntity vehicle) {
+        return !player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_5)
+                && player.packetStateData.isVehicleMovementFromClientTick()
+                && vehicle.newPacketLocation != null
+                && vehicle.newPacketLocation.hasActiveInterpolationTarget();
     }
 
     private Vec3 uniqueVelocity(Set<Vec3> velocities) {

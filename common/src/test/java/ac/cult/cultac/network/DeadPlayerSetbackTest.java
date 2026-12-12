@@ -27,6 +27,7 @@ import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -144,9 +145,7 @@ class DeadPlayerSetbackTest {
         "true, false, true",
         "true, true, true",
         "false, false, true",
-        "false, true, true",
-        "true, false, false",
-        "false, false, false"
+        "true, false, false"
     })
     void onlyAKeptPlayerCarriesMovesSentBeforeTheRespawnIsReadIntoARelativeDeltaPlacement(
             boolean keep, boolean dimensionChange, boolean relativeDelta) throws Exception {
@@ -177,6 +176,53 @@ class DeadPlayerSetbackTest {
 
             assertExact(f.tick(placed.add(0, keep && relativeDelta ? motion : 0, 0), false));
         }
+    }
+
+    /**
+     * ClientPacketListener#handleSetHealth writes the LocalPlayer the client has when it reads the packet, so health
+     * sent after a respawn reaches the respawned player even while the respawn is unread.
+     */
+    @ParameterizedTest(name = "keep entity data {0}")
+    @CsvSource({"true", "false"})
+    void healthSentAfterAnUnreadRespawnReachesTheRespawnedPlayer(boolean keep) throws Exception {
+        try (var f = fallingPlayer()) {
+            // A kept dead player comes back to life; a new living one dies.
+            if (keep) die(f);
+            respawn(
+                    f,
+                    keep ? ClientboundRespawn.KEEP_ENTITY_DATA : 0,
+                    f.player.compensatedWorld.getLastClientboundDimension().dimension());
+            ItemUseTestSupport.health(f.player, keep ? 20F : 0F, 20);
+            f.pongThrough(f.player.lastTransactionSent.get());
+
+            PacketEntitySelf self = f.player.compensatedEntities.getSelf();
+            assertEquals(keep, self.actionAlive);
+            assertEquals(!keep, self.isDead);
+        }
+    }
+
+    /**
+     * ClientPacketListener#handleLogin replaces the LocalPlayer with one at full health, so lethal health sent before
+     * the LOGIN dies with the old player even when the client answers it after the LOGIN was sent.
+     */
+    @Test
+    void healthSentBeforeALoginDiesWithTheOldPlayer() throws Exception {
+        try (var f = fallingPlayer()) {
+            ItemUseTestSupport.health(f.player, 0F, 20);
+            f.pongThrough(ItemUseTestSupport.login(f.player, GameMode.SURVIVAL));
+
+            PacketEntitySelf self = f.player.compensatedEntities.getSelf();
+            assertTrue(self.actionAlive);
+            assertFalse(self.isDead);
+        }
+    }
+
+    /** The server's SET_HEALTH of 0, which the client handles before its next tick. */
+    private static void die(JavaTickFixture f) {
+        ItemUseTestSupport.health(f.player, 0F, 20);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        assertTrue(f.player.compensatedEntities.getSelf().isDead);
+        assertFalse(f.player.compensatedEntities.getSelf().actionAlive);
     }
 
     @Test

@@ -2,13 +2,16 @@ package ac.cult.cultac.cloud;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import ac.cult.cultac.checks.impl.exploit.ExploitC;
 import ac.cult.cultac.cloud.CaptureFixture.FakeUplink;
+import ac.cult.cultac.cloud.intake.v3.Flag;
 import ac.cult.cultac.cloud.intake.v3.Frame;
 import ac.cult.cultac.cloud.intake.v3.IntakeMessage;
 import ac.cult.cultac.cloud.intake.v3.Join;
 import ac.cult.cultac.cloud.intake.v3.Record;
 import ac.cult.cultac.cloud.intake.v3.World;
 import ac.cult.cultac.cloud.transport.CloudConnection;
+import ac.cult.cultac.cloud.wire.IntakeWire;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
@@ -21,6 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -186,6 +190,94 @@ class CloudCaptureSegmentTest {
     }
 
     @Test
+    void aConfigurationPhaseFlagCarriesItsVerboseIntoTheNextSegmentsFirstVerdict() {
+        try (CaptureFixture fixture = fixture()) {
+            login(fixture, 7);
+            binder.bind(0, "a");
+            fixture.channel.runPendingTasks();
+            fixture.uplinks.socket("a").captureAll(fixture.player.getUniqueId());
+            ticks(fixture, 0, 1);
+            startConfiguration(fixture);
+            assertFalse(fixture.capture.streaming());
+
+            ExploitC exploit = fixture.player.checkManager.getCheck(ExploitC.class);
+            assertTrue(fixture.capture.recordsVerbose(exploit));
+            fixture.capture.flagged(exploit, 9, () -> "Plugin message data too large: 40000");
+            fixture.phase(ConnectionPhase.PLAY);
+            login(fixture, 9);
+            binder.bind(1, "b");
+            fixture.channel.runPendingTasks();
+            FakeUplink b = fixture.uplinks.socket("b");
+            b.captureAll(fixture.player.getUniqueId());
+            ticks(fixture, 1, 2);
+
+            List<List<Flag>> flags = verdictFlags(b);
+            assertEquals(2, flags.size());
+            assertEquals(
+                    List.of(Flag.newBuilder()
+                            .setCheck("ExploitC")
+                            .setViolationsHundredths(900)
+                            .setVerbose("Plugin message data too large: 40000")
+                            .build()),
+                    flags.get(0));
+            assertEquals(List.of(), flags.get(1));
+        }
+    }
+
+    @Test
+    void verboseKeptBetweenSegmentsHoldsTheVerdictsCaps() {
+        try (CaptureFixture fixture = fixture()) {
+            login(fixture, 7);
+            binder.bind(0, "a");
+            fixture.channel.runPendingTasks();
+            fixture.uplinks.socket("a").captureAll(fixture.player.getUniqueId());
+            startConfiguration(fixture);
+
+            ExploitC exploit = fixture.player.checkManager.getCheck(ExploitC.class);
+            AtomicInteger reads = new AtomicInteger();
+            String longText = "x".repeat(IntakeWire.MAX_VERBOSE_BYTES * 2);
+            for (int i = 0; i < IntakeWire.MAX_VERBOSE_FLAGS + 2; i++) {
+                int index = i;
+                fixture.capture.flagged(exploit, 1, () -> {
+                    reads.incrementAndGet();
+                    return index + longText;
+                });
+            }
+            assertEquals(IntakeWire.MAX_VERBOSE_FLAGS, reads.get(), "a verbose was read past the verdict's room");
+            fixture.phase(ConnectionPhase.PLAY);
+            login(fixture, 7);
+            binder.bind(1, "a");
+            fixture.channel.runPendingTasks();
+            FakeUplink a = fixture.uplinks.socket("a");
+            a.captureAll(fixture.player.getUniqueId());
+            ticks(fixture, 0, 1);
+
+            List<List<Flag>> flags = verdictFlags(a);
+            List<Flag> first = flags.get(flags.size() - 1);
+            assertEquals(IntakeWire.MAX_VERBOSE_FLAGS + 2, first.size());
+            for (int i = 0; i < first.size(); i++) {
+                String verbose = first.get(i).getVerbose();
+                if (i < IntakeWire.MAX_VERBOSE_FLAGS) {
+                    assertEquals(i + "x".repeat(IntakeWire.MAX_VERBOSE_BYTES - 1), verbose);
+                } else {
+                    assertEquals("", verbose);
+                }
+            }
+        }
+    }
+
+    private static List<List<Flag>> verdictFlags(FakeUplink socket) {
+        List<List<Flag>> flags = new ArrayList<>();
+        for (IntakeMessage message : socket.of(IntakeMessage.KindCase.FRAME)) {
+            for (Record record : message.getFrame().getRecordsList()) {
+                if (record.getBodyCase() == Record.BodyCase.VERDICT)
+                    flags.add(record.getVerdict().getFlagsList());
+            }
+        }
+        return flags;
+    }
+
+    @Test
     void aSegmentNoBackendClaimsIsDiscardedWithNothingSent() {
         try (CaptureFixture fixture = fixture()) {
             fixture.channel.freezeTime();
@@ -195,6 +287,9 @@ class CloudCaptureSegmentTest {
             fixture.channel.advanceTimeBy(CloudCapture.BIND_TIMEOUT_NANOS, TimeUnit.NANOSECONDS);
             fixture.channel.runScheduledPendingTasks();
             assertEquals(discarded + 1, CloudCapture.unbound.get());
+            assertFalse(
+                    fixture.capture.recordsVerbose(fixture.player.checkManager.getCheck(ExploitC.class)),
+                    "no verbose is kept in play once no backend claims the segment");
             binder.bind(0, "a");
             fixture.channel.runPendingTasks();
             assertTrue(fixture.uplinks.sockets.isEmpty());
@@ -243,7 +338,7 @@ class CloudCaptureSegmentTest {
     void protocolFiveJoinsNameTheRegistries() {
         try (CaptureFixture fixture = fixture()) {
             fixture.receivedRegistries(
-                    ProtocolVersion.V26_3,
+                    ProtocolVersion.MODEL,
                     Map.of("minecraft:damage_type", List.of("minecraft:arrow", "minecraft:magic")));
             fixture.uplinks.terms = CloudConnection.Terms.sections(2, 2);
             login(fixture, 7);
@@ -254,7 +349,7 @@ class CloudCaptureSegmentTest {
                     .of(IntakeMessage.KindCase.JOIN)
                     .get(0)
                     .getJoin();
-            assertEquals(777, join.getServerProtocol());
+            assertEquals(ProtocolVersion.MODEL.protocol(), join.getServerProtocol());
             assertEquals("true", join.getSettingsMap().get("send-check-flags"));
             assertEquals(
                     List.of("minecraft:arrow", "minecraft:magic"),

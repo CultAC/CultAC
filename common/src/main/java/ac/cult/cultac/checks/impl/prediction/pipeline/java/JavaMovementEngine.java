@@ -7,6 +7,7 @@ import ac.cult.cultac.checks.impl.prediction.PredictionCommit;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.MovementEngine;
+import ac.cult.cultac.checks.impl.prediction.runner.PredictionScratch;
 import ac.cult.cultac.checks.impl.prediction.stage.MovementModifiers;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CollisionModifier;
@@ -26,10 +27,15 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.GeyserVelocity;
 import ac.cult.cultac.utils.nmsutil.NextTickVelocityDeriver;
+import ac.cult.cultac.utils.nmsutil.ReusableVelocitySet;
 import ac.cult.cultac.utils.nmsutil.VelocityCandidates;
+import java.util.AbstractSet;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.NoSuchElementException;
+import java.util.Objects;
 import java.util.Set;
 
 public final class JavaMovementEngine implements MovementEngine {
@@ -65,12 +71,32 @@ public final class JavaMovementEngine implements MovementEngine {
                 && player.checkManager.getSimulationProcessor().getCurrentPredictionCarry()
                         instanceof JavaPredictionCarry committed
                 && hasMatchingVelocity(committed, startingVelocities)) {
-            var filtered = new java.util.HashSet<Vec3>();
-            for (var state : selected.states())
-                if (startingVelocities.contains(state.velocity())) filtered.add(state.velocity());
-            if (filtered.isEmpty()) return new ArrayList<>();
-            startingVelocities = filtered;
+            ReusableVelocitySet filtered = filteredVelocities(player);
+            try {
+                for (var state : selected.states())
+                    if (startingVelocities.contains(state.velocity())) filtered.add(state.velocity());
+                if (filtered.isEmpty()) return new ArrayList<>();
+                return modifiedStarts(modifiers, player, filtered, context, lastPrediction, canTickSkip);
+            } finally {
+                filtered.clear();
+            }
         }
+        return modifiedStarts(modifiers, player, startingVelocities, context, lastPrediction, canTickSkip);
+    }
+
+    /** An empty set that iterates as a fresh {@code HashSet} filled the same way: the player's scratch set, if any. */
+    private static ReusableVelocitySet filteredVelocities(CultPlayer player) {
+        PredictionScratch scratch = PredictionScratch.of(player);
+        return scratch == null ? new ReusableVelocitySet() : scratch.filteredVelocities();
+    }
+
+    private static List<PredVector> modifiedStarts(
+            MovementModifiers modifiers,
+            CultPlayer player,
+            Set<Vec3> startingVelocities,
+            SimulationContext context,
+            PredictionResult lastPrediction,
+            boolean canTickSkip) {
         // Before 26.3 the shulker box block shoves run between the last travel and this one.
         PistonPushes pushes =
                 context.getWorldData() == null ? null : context.getWorldData().getPistonPushes();
@@ -147,12 +173,13 @@ public final class JavaMovementEngine implements MovementEngine {
                 probeDimensions(player, context),
                 JavaFallDistance.beforeMove(player, context, initialStartingVelocity),
                 !canStep,
-                context.getHorizontalInputRadius(player, initialStartingVelocity));
+                context.getHorizontalInputRadius(player, initialStartingVelocity),
+                initialStartingVelocity);
     }
 
     /**
      * The box heights the collision probe spans. A crouching player moves its crouching box: Player#updatePlayerPose
-     * sets the pose at the end of the tick before (1.21.11 and 26.2/26.3 Player#tick), and Entity#collide clips that
+     * sets the pose at the end of the tick before (1.21.11 to 26.3 Player#tick), and Entity#collide clips that
      * box, so a ceiling above it but within standing height never stops the move.
      */
     private static CollisionModifier.ProbeDimensions probeDimensions(CultPlayer player, SimulationContext context) {
@@ -169,7 +196,7 @@ public final class JavaMovementEngine implements MovementEngine {
     }
 
     private static boolean collidesAtCrouchingPose(ClientVersion version) {
-        return version == ClientVersion.V_1_21_11 || version.isNewerThanOrEquals(ClientVersion.V_26_2);
+        return version.isNewerThanOrEquals(ClientVersion.V_1_21_11);
     }
 
     @Override
@@ -204,11 +231,12 @@ public final class JavaMovementEngine implements MovementEngine {
             JavaInsideBlockEffects.Scan scan = JavaInsideBlockEffects.scan(player, result, moved.movement());
             Vec3 end = result.getSimulationContext().getStart().add(moved.movement());
             var states = new ArrayList<JavaPredictionCarry.State>(velocities.size());
-            var nextVelocities = new LinkedHashSet<Vec3>(velocities.size() * 2);
             for (Vec3 velocity : velocities) {
                 Vec3 stepped = JavaInsideBlockEffects.stepOn(player, result, moved, velocity);
-                var effects = JavaInsideBlockEffects.resolve(
-                        player, result, scan, moved.fallDistance(), stepped, moved.landed());
+                var fall = JavaInsideBlockEffects.travelFall(player, result, moved);
+                var effects = JavaInsideBlockEffects.resolve(player, result, scan, moved, stepped, fall);
+                // AbstractBoat#checkFallDamage of the first state's pass wrote the lastYd the boat keeps.
+                if (states.isEmpty()) result.setJavaBoatLastYd(fall == null ? null : fall.boatLastYd());
                 effects = afterActorTick(player, result.getSimulationContext(), moved.movement(), effects);
                 effects = GeyserVelocity.applyToState(player, result, end, effects);
                 ShulkerBoxShoveResult shove = shulkerBoxShoveAfterTravel(result);
@@ -217,10 +245,7 @@ public final class JavaMovementEngine implements MovementEngine {
                             effects.fallDistance(), shove.velocityAfter(effects.velocity()), effects.stuckSpeed());
                 var state =
                         new JavaPredictionCarry.State(effects.velocity(), effects.fallDistance(), effects.stuckSpeed());
-                if (!states.contains(state)) {
-                    states.add(state);
-                    nextVelocities.add(state.velocity());
-                }
+                if (!states.contains(state)) states.add(state);
             }
             var stateList = List.copyOf(states);
             Vec3 required = stateList.isEmpty() ? null : stateList.getFirst().stuckSpeed();
@@ -242,7 +267,7 @@ public final class JavaMovementEngine implements MovementEngine {
                             ? moved.fallDistance()
                             : stateList.getFirst().fallDistance(),
                     stateList);
-            return new PredictionCommit(carry, nextVelocities);
+            return new PredictionCommit(carry, new StateVelocities(stateList));
         }
         return new PredictionCommit(
                 JavaFallDistance.commit(player, result, acceptedDiff),
@@ -282,8 +307,7 @@ public final class JavaMovementEngine implements MovementEngine {
         if (scan == null) return carry;
         List<JavaPredictionCarry.State> states = new ArrayList<>(carry.states());
         for (JavaPredictionCarry.State state : carry.states()) {
-            var effects = JavaInsideBlockEffects.resolve(
-                    player, last, scan, moved.fallDistance(), state.velocity(), moved.landed());
+            var effects = JavaInsideBlockEffects.resolve(player, last, scan, moved, state.velocity());
             if (effects.stuckSpeed() == null || effects.stuckSpeed().equals(state.stuckSpeed())) continue;
             var stuck = new JavaPredictionCarry.State(state.velocity(), effects.fallDistance(), effects.stuckSpeed());
             if (!states.contains(stuck)) states.add(stuck);
@@ -314,7 +338,9 @@ public final class JavaMovementEngine implements MovementEngine {
     }
 
     private static boolean hasMatchingVelocity(JavaPredictionCarry carry, Set<Vec3> velocities) {
-        for (var state : carry.states()) if (velocities.contains(state.velocity())) return true;
+        List<JavaPredictionCarry.State> states = carry.states();
+        for (int i = 0; i < states.size(); i++)
+            if (velocities.contains(states.get(i).velocity())) return true;
         return false;
     }
 
@@ -327,5 +353,64 @@ public final class JavaMovementEngine implements MovementEngine {
         // step-based callbacks after travel/landing as 26.1 and 26.2. In particular,
         // powder snow's inside shape must observe the fall distance at that step.
         return version.isNewerThanOrEquals(ClientVersion.V_1_21_11);
+    }
+
+    /**
+     * The distinct velocities of a list of states in first-seen order, as a {@link LinkedHashSet} adding each state's
+     * velocity in turn holds them. The states list must not change while the set is read.
+     */
+    static final class StateVelocities extends AbstractSet<Vec3> {
+        private final List<JavaPredictionCarry.State> states;
+        private final int size;
+
+        StateVelocities(List<JavaPredictionCarry.State> states) {
+            this.states = states;
+            int size = 0;
+            for (int i = 0; i < states.size(); i++) if (firstAt(i)) size++;
+            this.size = size;
+        }
+
+        /** Whether no state before {@code index} has the velocity of the state at {@code index}. */
+        private boolean firstAt(int index) {
+            Vec3 velocity = states.get(index).velocity();
+            for (int i = 0; i < index; i++)
+                if (Objects.equals(velocity, states.get(i).velocity())) return false;
+            return true;
+        }
+
+        @Override
+        public int size() {
+            return size;
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return size == 0;
+        }
+
+        @Override
+        public Iterator<Vec3> iterator() {
+            return new Iterator<>() {
+                private int next = advance(0);
+
+                private int advance(int from) {
+                    while (from < states.size() && !firstAt(from)) from++;
+                    return from;
+                }
+
+                @Override
+                public boolean hasNext() {
+                    return next < states.size();
+                }
+
+                @Override
+                public Vec3 next() {
+                    if (next >= states.size()) throw new NoSuchElementException();
+                    Vec3 velocity = states.get(next).velocity();
+                    next = advance(next + 1);
+                    return velocity;
+                }
+            };
+        }
     }
 }

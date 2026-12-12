@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.multiactions;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.FormerName;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -15,7 +16,8 @@ import ac.cult.cultac.protocol.value.PlayerAction;
 import org.jetbrains.annotations.Nullable;
 
 @CheckData(
-        name = "MultiActionsE",
+        name = "MultiActionsC",
+        formerNames = @FormerName(name = "MultiActionsE", until = 2),
         stableKey = "cult.multiactions.swing_while_using",
         description = "Swinging while using an item",
         experimental = true)
@@ -27,6 +29,13 @@ public class MultiActionsE extends Check implements CheckListener {
         super(player);
     }
 
+    // A drop may have gone by unseen in this client tick.
+    @Override
+    protected void onResume() {
+        dropping = true;
+        useSwingHand = null;
+    }
+
     @CultPacketHandler
     public void onSwing(PacketReceiveEvent<ServerboundSwing> event, CultPlayer player, ServerboundSwing packet) {
         // A swing sent while handling a self animate leaves the drop's and use's own swings pending.
@@ -36,8 +45,12 @@ public class MultiActionsE extends Check implements CheckListener {
         dropping = false;
         boolean usedBeforeSwing = packet.hand() == useSwingHand;
         useSwingHand = null;
+        boolean bundleDropSwing = !droppedBeforeSwing
+                && !usedBeforeSwing
+                && packet.hand() == Hand.MAIN_HAND
+                && player.bundleDrops.takeDropSwing(player);
 
-        if (!droppedBeforeSwing && !usedBeforeSwing && isActivelyUsingItem()) {
+        if (!droppedBeforeSwing && !usedBeforeSwing && !bundleDropSwing && isActivelyUsingItem()) {
             if (flag() && shouldModifyPackets()) {
                 event.setCancelled(true);
                 player.onPacketCancel();

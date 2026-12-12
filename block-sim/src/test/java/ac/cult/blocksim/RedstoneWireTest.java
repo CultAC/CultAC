@@ -1,22 +1,23 @@
 package ac.cult.blocksim;
 
+import static org.junit.jupiter.api.Assertions.*;
+
 import ac.cult.blocksim.behavior.BehaviorRegistry;
 import ac.cult.blocksim.behavior.RedstoneWireBehavior;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.engine.BlockEntityData;
 import ac.cult.blocksim.engine.BlockPos;
 import ac.cult.blocksim.engine.Direction;
 import ac.cult.blocksim.engine.SimLevel;
-import ac.cult.blocksim.engine.SimWorldView;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
-import static org.junit.jupiter.api.Assertions.*;
 
 class RedstoneWireTest {
     private static final DataTables DATA;
     private static final BlockPos POS = new BlockPos(0, 64, 0);
     static {
-        try { DATA = DataTables.load("26.3"); }
+        try { DATA = DataTables.load(DataTables.VERSION); }
         catch (Exception e) { throw new ExceptionInInitializerError(e); }
     }
     private static int state(String block) { return DATA.registry().block("minecraft:" + block).defaultState(); }
@@ -80,9 +81,9 @@ class RedstoneWireTest {
         public boolean isSectionEmpty(BlockPos pos) { return false; }
         public int minY() { return -64; }
         public int height() { return 384; }
-        public boolean isWithinBorder(ac.cult.blocksim.engine.BlockPos pos) { return true; }
-        public boolean creakingActiveAt(ac.cult.blocksim.engine.BlockPos pos) { return false; }
-        public boolean waterEvaporatesAt(ac.cult.blocksim.engine.BlockPos pos) { return false; }
-        public ac.cult.blocksim.engine.BlockEntityData blockEntityAt(ac.cult.blocksim.engine.BlockPos pos) { return null; }
+        public boolean isWithinBorder(BlockPos pos) { return true; }
+        public boolean creakingActiveAt(BlockPos pos) { return false; }
+        public boolean waterEvaporatesAt(BlockPos pos) { return false; }
+        public BlockEntityData blockEntityAt(BlockPos pos) { return null; }
     }
 }

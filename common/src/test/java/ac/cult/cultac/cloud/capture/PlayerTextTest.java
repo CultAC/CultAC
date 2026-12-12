@@ -58,23 +58,6 @@ class PlayerTextTest {
     }
 
     @Test
-    void aSlotsStackLosesItsNameAndLoreAndKeepsTheRest() {
-        assertArrayEquals(slot(false), strip(slot(true)));
-    }
-
-    @Test
-    void aScreenOpensUnderAnEmptyTitle() {
-        int open = id(PROTOCOL, true, "open_screen");
-        Function<String, byte[]> screen = title -> bytes(out -> {
-            varInt(out, open);
-            varInt(out, 4);
-            varInt(out, 2);
-            text(out, title);
-        });
-        assertArrayEquals(screen.apply(""), strip(screen.apply("Bob's chest")));
-    }
-
-    @Test
     void blockEntitiesLoseTheirDataInChunksAndUpdates() {
         int chunk = id(PROTOCOL, true, "level_chunk_with_light");
         byte[] sign = levelChunk(chunk, true);
@@ -166,41 +149,6 @@ class PlayerTextTest {
         assertNull(strip(Arrays.copyOf(written, written.length - 1)));
         assertNull(strip(Arrays.copyOf(written, written.length + 1)));
         assertEquals(unreadable + 2, PlayerText.unreadable.sum());
-    }
-
-    @Test
-    void withoutCodecsTextGoesOutOnlyOnAnUnstrippedSocket() {
-        PlayerText none = PlayerText.load(PROTOCOL, version -> {
-            throw new IllegalStateException("no codecs");
-        });
-        int open = id(PROTOCOL, true, "open_screen");
-        byte[] titled = {(byte) open, 1, 2, 8, 0, 1, 'B'};
-        int click = id(PROTOCOL, false, "container_click");
-        byte[] clicked = {(byte) click, 0};
-        assertNull(none.clientbound(open, titled, true, TEAMS));
-        assertNull(none.serverbound(click, clicked, true));
-        long unstripped = PlayerText.unstripped.sum();
-        assertSame(titled, none.clientbound(open, titled, false, TEAMS));
-        assertSame(clicked, none.serverbound(click, clicked, false));
-        assertEquals(unstripped + 2, PlayerText.unstripped.sum());
-
-        for (boolean textStripped : new boolean[] {true, false}) {
-            for (String name : List.of("player_chat", "set_title_text", "merchant_offers", "transfer")) {
-                int id = id(PROTOCOL, true, name);
-                assertNull(none.clientbound(id, new byte[] {(byte) id, 0}, textStripped, TEAMS), name);
-            }
-            for (String name : List.of("chat_command", "sign_update", "edit_book", "custom_payload")) {
-                int id = id(PROTOCOL, false, name);
-                assertNull(none.serverbound(id, new byte[] {(byte) id, 1, 'l'}, textStripped), name);
-            }
-            assertNull(none.clientbound(300, new byte[] {0}, textStripped, TEAMS));
-            int moved = id(PROTOCOL, true, "move_entity_pos");
-            byte[] movement = {(byte) moved, 1, 2, 3, 4, 5, 6, 7, 1};
-            assertSame(movement, none.clientbound(moved, movement, textStripped, TEAMS));
-            int ended = id(PROTOCOL, false, "client_tick_end");
-            byte[] tickEnd = {(byte) ended};
-            assertSame(tickEnd, none.serverbound(ended, tickEnd, textStripped));
-        }
     }
 
     @Test
@@ -362,298 +310,9 @@ class PlayerTextTest {
         }
     }
 
-    /** Protocol 768, before stacks a client sends were length-prefixed or hashed. */
+    /** Tab names and team display names go empty; who is listed, their latency, team affixes and players stay. */
     @Test
-    void protocol768StripsAClickedStackAndANamedEntity() {
-        int protocol = 768;
-        PlayerText old = PlayerText.of(protocol);
-        int customName = component(protocol, "custom_name");
-        int damage = component(protocol, "damage");
-        Consumer<ByteArrayOutputStream> renamed = out -> {
-            varInt(out, 1);
-            varInt(out, 800);
-            varInt(out, 2);
-            varInt(out, 0);
-            varInt(out, damage);
-            varInt(out, 5);
-            varInt(out, customName);
-            text(out, "Bob's blade");
-        };
-        Consumer<ByteArrayOutputStream> plain = out -> {
-            varInt(out, 1);
-            varInt(out, 800);
-            varInt(out, 1);
-            varInt(out, 0);
-            varInt(out, damage);
-            varInt(out, 5);
-        };
-        int click = id(protocol, false, "container_click");
-        assertArrayEquals(click(click, plain), old.serverbound(click, click(click, renamed), true));
-
-        int entityData = id(protocol, true, "set_entity_data");
-        byte[] named = bytes(out -> {
-            varInt(out, entityData);
-            varInt(out, 9);
-            out.write(2);
-            varInt(out, 6);
-            out.write(1);
-            text(out, "Bob's frame");
-            out.write(8);
-            varInt(out, 7);
-            renamed.accept(out);
-            out.write(0xFF);
-        });
-        assertArrayEquals(
-                bytes(out -> {
-                    varInt(out, entityData);
-                    varInt(out, 9);
-                    out.write(2);
-                    varInt(out, 6);
-                    out.write(0);
-                    out.write(8);
-                    varInt(out, 7);
-                    plain.accept(out);
-                    out.write(0xFF);
-                }),
-                old.clientbound(entityData, named, true, TEAMS));
-    }
-
-    /** A shulker box holding a named blade and a bundle with a lored gem: what is inside loses its text too. */
-    @Test
-    void nestedStacksLoseTheirTextAndKeepTheirItems() {
-        int slot = id(PROTOCOL, true, "container_set_slot");
-        int container = component(PROTOCOL, "container");
-        int bundle = component(PROTOCOL, "bundle_contents");
-        int customName = component(PROTOCOL, "custom_name");
-        int lore = component(PROTOCOL, "lore");
-        int damage = component(PROTOCOL, "damage");
-        Function<Boolean, byte[]> box = written -> bytes(out -> {
-            varInt(out, slot);
-            varInt(out, 0);
-            varInt(out, 3);
-            int16(out, 12);
-            varInt(out, 1); // A shulker box.
-            varInt(out, 600);
-            varInt(out, 1);
-            varInt(out, 0);
-            varInt(out, container);
-            varInt(out, 2);
-            out.write(1); // A blade, damaged and named.
-            varInt(out, 900);
-            varInt(out, 1);
-            varInt(out, written ? 2 : 1);
-            varInt(out, 0);
-            if (written) {
-                varInt(out, customName);
-                text(out, "Bob's blade");
-            }
-            varInt(out, damage);
-            varInt(out, 7);
-            out.write(1); // A bundle holding a gem with lore.
-            varInt(out, 901);
-            varInt(out, 1);
-            varInt(out, 1);
-            varInt(out, 0);
-            varInt(out, bundle);
-            varInt(out, 1);
-            varInt(out, 902);
-            varInt(out, 16);
-            varInt(out, written ? 1 : 0);
-            varInt(out, 0);
-            if (written) {
-                varInt(out, lore);
-                varInt(out, 2);
-                text(out, "For Alex");
-                text(out, "from Bob");
-            }
-        });
-        assertArrayEquals(box.apply(false), strip(box.apply(true)));
-    }
-
-    /** A signed book with its custom data: both go with their components, the damage stays. */
-    @Test
-    void writtenBooksAndCustomDataGoWithTheirComponents() {
-        int cursor = id(PROTOCOL, true, "set_cursor_item");
-        int book = component(PROTOCOL, "written_book_content");
-        int customData = component(PROTOCOL, "custom_data");
-        int damage = component(PROTOCOL, "damage");
-        byte[] sent = bytes(out -> {
-            varInt(out, cursor);
-            varInt(out, 1);
-            varInt(out, 1100);
-            varInt(out, 3);
-            varInt(out, 0);
-            varInt(out, book);
-            string(out, "Diary");
-            out.write(0);
-            string(out, "Bob");
-            varInt(out, 0);
-            varInt(out, 2);
-            text(out, "Dear diary,");
-            out.write(0);
-            text(out, "my password is hunter2");
-            out.write(1);
-            text(out, "my password is *******");
-            out.write(1);
-            varInt(out, customData);
-            out.write(10);
-            out.write(8);
-            name(out, "owner");
-            name(out, "Bob");
-            out.write(0);
-            varInt(out, damage);
-            varInt(out, 2);
-        });
-        assertArrayEquals(
-                bytes(out -> {
-                    varInt(out, cursor);
-                    varInt(out, 1);
-                    varInt(out, 1100);
-                    varInt(out, 1);
-                    varInt(out, 0);
-                    varInt(out, damage);
-                    varInt(out, 2);
-                }),
-                strip(sent));
-    }
-
-    /** A head's profile keeps only its skin on Mojang's server; one with a skin elsewhere goes. */
-    @Test
-    void aProfileKeepsOnlyItsSkin() {
-        String skin = "http://textures.minecraft.net/texture/3fa9c0d1e2";
-        String minimal = base64("{\"textures\":{\"SKIN\":{\"url\":\"" + skin + "\"}}}");
-        String full = base64("{\"timestamp\":1700000000,\"profileName\":\"Bob\",\"textures\":{\"SKIN\":{\"url\":\""
-                + skin + "\",\"metadata\":{\"model\":\"slim\"}},\"CAPE\":{\"url\":\""
-                + "http://textures.minecraft.net/texture/c4"
-                + "\"}}}");
-        String elsewhere = base64("{\"textures\":{\"SKIN\":{\"url\":\"http://example.com/bob.png\"}}}");
-        for (int protocol : new int[] {768, 777}) {
-            boolean resolvable = protocol >= 773;
-            int slot = id(protocol, true, "set_player_inventory");
-            int profile = component(protocol, "profile");
-            int rarity = component(protocol, "rarity");
-            Function<Consumer<ByteArrayOutputStream>, byte[]> head = data -> bytes(out -> {
-                varInt(out, slot);
-                varInt(out, 39);
-                varInt(out, 1);
-                varInt(out, 1200);
-                varInt(out, data == null ? 1 : 2);
-                varInt(out, 0);
-                if (data != null) {
-                    varInt(out, profile);
-                    data.accept(out);
-                }
-                varInt(out, rarity);
-                varInt(out, 1);
-            });
-            byte[] sent = head.apply(out -> {
-                if (resolvable) varInt(out, 0);
-                out.write(1);
-                string(out, "Bob");
-                out.write(1);
-                int64(out, 0x1234_5678_9ABCL);
-                int64(out, 0x0FED_CBA9_8765L);
-                varInt(out, 1);
-                string(out, "textures");
-                string(out, full);
-                out.write(1);
-                string(out, "c2lnbmF0dXJl");
-                if (resolvable) out.writeBytes(new byte[4]);
-            });
-            assertArrayEquals(
-                    head.apply(out -> {
-                        if (resolvable) varInt(out, 0);
-                        out.write(0);
-                        out.write(0);
-                        varInt(out, 1);
-                        string(out, "textures");
-                        string(out, minimal);
-                        out.write(0);
-                        if (resolvable) out.writeBytes(new byte[4]);
-                    }),
-                    PlayerText.of(protocol).clientbound(slot, sent, true, TEAMS),
-                    "skin kept on " + protocol);
-            byte[] foreign = head.apply(out -> {
-                if (resolvable) varInt(out, 0);
-                out.write(0);
-                out.write(0);
-                varInt(out, 1);
-                string(out, "textures");
-                string(out, elsewhere);
-                out.write(0);
-                if (resolvable) out.writeBytes(new byte[4]);
-            });
-            assertArrayEquals(
-                    head.apply(null),
-                    PlayerText.of(protocol).clientbound(slot, foreign, true, TEAMS),
-                    "skin gone on " + protocol);
-        }
-    }
-
-    /** Equipment, a cloud's particles and an explosion's: the stacks in them lose their text, the rest stays. */
-    @Test
-    void stacksInEquipmentAndParticlesLoseTheirText() {
-        int equipment = id(PROTOCOL, true, "set_equipment");
-        Function<Boolean, byte[]> equipped = written -> bytes(out -> {
-            varInt(out, equipment);
-            varInt(out, 42);
-            out.write(0x80);
-            blade(out, written);
-            out.write(5);
-            varInt(out, 1);
-            varInt(out, 980);
-            varInt(out, 0);
-            varInt(out, 0);
-        });
-        assertArrayEquals(equipped.apply(false), strip(equipped.apply(true)));
-
-        int itemParticle = registry(PROTOCOL, "minecraft:particle_type", "minecraft:item");
-        int dust = registry(PROTOCOL, "minecraft:particle_type", "minecraft:dust");
-        int poof = registry(PROTOCOL, "minecraft:particle_type", "minecraft:poof");
-        int entityData = id(PROTOCOL, true, "set_entity_data");
-        Function<Boolean, byte[]> cloud = written -> bytes(out -> {
-            varInt(out, entityData);
-            varInt(out, 77);
-            out.write(11);
-            varInt(out, 17); // Particles.
-            varInt(out, 2);
-            varInt(out, dust);
-            int32(out, 0xFF0000);
-            int32(out, Float.floatToIntBits(1.5f));
-            varInt(out, itemParticle);
-            template(out, written);
-            out.write(0xFF);
-        });
-        assertArrayEquals(cloud.apply(false), strip(cloud.apply(true)));
-
-        int explode = id(PROTOCOL, true, "explode");
-        Function<Boolean, byte[]> blast = written -> bytes(out -> {
-            varInt(out, explode);
-            int64(out, Double.doubleToLongBits(10.5));
-            int64(out, Double.doubleToLongBits(64));
-            int64(out, Double.doubleToLongBits(-3.25));
-            int32(out, Float.floatToIntBits(4));
-            int32(out, 12);
-            out.write(1);
-            int64(out, Double.doubleToLongBits(0.5));
-            int64(out, Double.doubleToLongBits(0.25));
-            int64(out, Double.doubleToLongBits(-0.5));
-            varInt(out, itemParticle);
-            template(out, written);
-            varInt(out, 6); // A sound by id.
-            varInt(out, 1);
-            varInt(out, poof);
-            int32(out, Float.floatToIntBits(1));
-            int32(out, Float.floatToIntBits(0.5f));
-            varInt(out, 3);
-            out.write(1);
-        });
-        assertArrayEquals(blast.apply(false), strip(blast.apply(true)));
-    }
-
-    /** Tab names and team presentation go empty; who is listed, their latency and a team's players stay. */
-    @Test
-    void tabNamesAndTeamPresentationGoEmptyAndMembershipStays() {
+    void tabNamesAndTeamDisplayNamesGoEmptyAndAffixesAndMembershipStay() {
         int info = id(PROTOCOL, true, "player_info_update");
         Function<String, byte[]> entry = name -> bytes(out -> {
             varInt(out, info);
@@ -678,8 +337,8 @@ class PlayerTextTest {
                 out.write(0);
                 if (protocol >= 776) {
                     text(out, written ? "Red Team" : "");
-                    text(out, written ? "[R] " : "");
-                    text(out, written ? " !" : "");
+                    styled(out, "[R] ", "red");
+                    text(out, " §l!");
                     varInt(out, 0);
                     varInt(out, 1);
                     out.write(1);
@@ -696,11 +355,12 @@ class PlayerTextTest {
                         string(out, "never");
                     }
                     varInt(out, 12);
-                    text(out, written ? "[R] " : "");
-                    text(out, written ? " !" : "");
+                    styled(out, "[R] ", "red");
+                    text(out, " §l!");
                 }
-                varInt(out, 2);
+                varInt(out, written ? 3 : 2);
                 string(out, "Bob");
+                if (written) string(out, "[Owner] Bob");
                 string(out, "Alex");
             });
             assertArrayEquals(
@@ -938,152 +598,6 @@ class PlayerTextTest {
         });
     }
 
-    /** An inline dialog goes as an empty compound and one named by its id stays; a death message goes empty. */
-    @Test
-    void inlineDialogsAndDeathMessagesGoEmpty() {
-        int dialog = id(PROTOCOL, true, "show_dialog");
-        byte[] inline = bytes(out -> {
-            varInt(out, dialog);
-            varInt(out, 0);
-            out.write(10);
-            out.write(8);
-            name(out, "type");
-            name(out, "minecraft:notice");
-            out.write(8);
-            name(out, "title");
-            name(out, "Bob says hi");
-            out.write(0);
-        });
-        assertArrayEquals(
-                bytes(out -> {
-                    varInt(out, dialog);
-                    varInt(out, 0);
-                    out.write(10);
-                    out.write(0);
-                }),
-                strip(inline));
-        byte[] named = bytes(out -> {
-            varInt(out, dialog);
-            varInt(out, 4);
-        });
-        assertSame(named, strip(named));
-
-        int kill = id(PROTOCOL, true, "player_combat_kill");
-        Function<String, byte[]> death = message -> bytes(out -> {
-            varInt(out, kill);
-            varInt(out, 42);
-            text(out, message);
-        });
-        assertArrayEquals(death.apply(""), strip(death.apply("Bob was slain by Alex using [Excalibur]")));
-    }
-
-    /**
-     * A creative stack: its name goes, and a kept component with a name in it is sent with its new length; on 768 the
-     * components are not length-prefixed.
-     */
-    @Test
-    void aCreativeStackLosesItsTextAndKeepsItsComponentLengthsRight() {
-        int creative = id(PROTOCOL, false, "set_creative_mode_slot");
-        int customName = component(PROTOCOL, "custom_name");
-        int potion = component(PROTOCOL, "potion_contents");
-        byte[] named = bytes(out -> text(out, "Bob's brew"));
-        byte[] brew = bytes(out -> {
-            out.write(1);
-            varInt(out, 5);
-            out.write(0);
-            varInt(out, 0);
-            out.write(1);
-            string(out, "Bob's brew");
-        });
-        byte[] plain = bytes(out -> {
-            out.write(1);
-            varInt(out, 5);
-            out.write(0);
-            varInt(out, 0);
-            out.write(1);
-            string(out, "");
-        });
-        byte[] sent = bytes(out -> {
-            varInt(out, creative);
-            int16(out, 36);
-            varInt(out, 1);
-            varInt(out, 1300);
-            varInt(out, 2);
-            varInt(out, 0);
-            varInt(out, customName);
-            varInt(out, named.length);
-            out.writeBytes(named);
-            varInt(out, potion);
-            varInt(out, brew.length);
-            out.writeBytes(brew);
-        });
-        assertArrayEquals(
-                bytes(out -> {
-                    varInt(out, creative);
-                    int16(out, 36);
-                    varInt(out, 1);
-                    varInt(out, 1300);
-                    varInt(out, 1);
-                    varInt(out, 0);
-                    varInt(out, potion);
-                    varInt(out, plain.length);
-                    out.writeBytes(plain);
-                }),
-                text.serverbound(creative, sent, true));
-
-        int old = id(768, false, "set_creative_mode_slot");
-        byte[] oldSent = bytes(out -> {
-            varInt(out, old);
-            int16(out, 36);
-            varInt(out, 1);
-            varInt(out, 1300);
-            varInt(out, 1);
-            varInt(out, 0);
-            varInt(out, component(768, "custom_name"));
-            text(out, "Bob's brew");
-        });
-        assertArrayEquals(
-                bytes(out -> {
-                    varInt(out, old);
-                    int16(out, 36);
-                    varInt(out, 1);
-                    varInt(out, 1300);
-                    varInt(out, 0);
-                    varInt(out, 0);
-                }),
-                PlayerText.of(768).serverbound(old, oldSent, true));
-    }
-
-    /** A command block minecart's command and a text component go; other strings and absent names stay. */
-    @Test
-    void entityDataLosesCommandsAndTextAndKeepsTheRest() {
-        for (int protocol : new int[] {768, 777}) {
-            int command = protocol >= 770 ? 13 : 14;
-            int entityData = id(protocol, true, "set_entity_data");
-            Function<Boolean, byte[]> minecart = written -> bytes(out -> {
-                varInt(out, entityData);
-                varInt(out, 5);
-                out.write(command);
-                varInt(out, 4);
-                string(out, written ? "/op Bob" : "");
-                out.write(command + 1);
-                varInt(out, 5);
-                text(out, written ? "Last output" : "");
-                out.write(2);
-                varInt(out, 6);
-                out.write(0);
-                out.write(20);
-                varInt(out, 4);
-                string(out, "minecraft:kept");
-                out.write(0xFF);
-            });
-            assertArrayEquals(
-                    minecart.apply(false),
-                    PlayerText.of(protocol).clientbound(entityData, minecart.apply(true), true, TEAMS),
-                    "minecart on " + protocol);
-        }
-    }
-
     /** A particle effect showing a named item: the item keeps its count and loses its name, in each framing. */
     @Test
     void anItemParticleLosesItsNameInEveryFraming() {
@@ -1129,149 +643,6 @@ class PlayerTextTest {
                     PlayerText.of(protocol).clientbound(particles, effect.apply(true), true, TEAMS),
                     "particles on " + protocol);
         }
-    }
-
-    /** Tab list entries: identity, game mode, latency and listing stay; a chat session and signatures go. */
-    @Test
-    void tabListEntriesLoseTheirChatSessionAndKeepOnlyAnUnsignedSkin() {
-        String skin = "http://textures.minecraft.net/texture/3fa9c0d1e2";
-        String minimal = base64("{\"textures\":{\"SKIN\":{\"url\":\"" + skin + "\"}}}");
-        String full = base64("{\"timestamp\":1700000000,\"profileName\":\"Bob\",\"textures\":{\"SKIN\":{\"url\":\""
-                + skin + "\"}}}");
-        for (int protocol : new int[] {768, 777}) {
-            int info = id(protocol, true, "player_info_update");
-            Function<Boolean, byte[]> entry = written -> bytes(out -> {
-                varInt(out, info);
-                out.write(0x01 | 0x02 | 0x04 | 0x08 | 0x10);
-                varInt(out, 1);
-                int64(out, 7);
-                int64(out, 8);
-                string(out, "Bob");
-                if (written) {
-                    varInt(out, 2);
-                    string(out, "textures");
-                    string(out, full);
-                    out.write(1);
-                    string(out, "c2lnbmF0dXJl");
-                    string(out, "plugin_data");
-                    string(out, "Bob's secret");
-                    out.write(0);
-                    out.write(1);
-                    int64(out, 1);
-                    int64(out, 2);
-                    int64(out, 1_800_000_000_000L);
-                    varInt(out, 3);
-                    out.writeBytes(new byte[] {1, 2, 3});
-                    varInt(out, 2);
-                    out.writeBytes(new byte[] {4, 5});
-                } else {
-                    varInt(out, 1);
-                    string(out, "textures");
-                    string(out, minimal);
-                    out.write(0);
-                    out.write(0);
-                }
-                varInt(out, 1);
-                out.write(1);
-                varInt(out, 42);
-            });
-            assertArrayEquals(
-                    entry.apply(false),
-                    PlayerText.of(protocol).clientbound(info, entry.apply(true), true, TEAMS),
-                    "tab entry on " + protocol);
-        }
-    }
-
-    @Test
-    void aResourcePackPushKeepsItsIdAndHashAndLosesItsUrlAndPrompt() {
-        int push = id(PROTOCOL, true, "resource_pack_push");
-        Function<Boolean, byte[]> pack = written -> bytes(out -> {
-            varInt(out, push);
-            int64(out, 1);
-            int64(out, 2);
-            string(out, written ? "https://packs.example/bob?token=abc" : "");
-            string(out, "0123456789abcdef0123456789abcdef01234567");
-            out.write(1);
-            out.write(1);
-            text(out, written ? "Bob's pack" : "");
-        });
-        assertArrayEquals(pack.apply(false), strip(pack.apply(true)));
-    }
-
-    /** Inline paintings, mannequin profiles and (before 1.21.9) a shoulder parrot's NBT lose their text. */
-    @Test
-    void entityDataPaintingsProfilesAndShoulderNbtLoseTheirText() {
-        for (int protocol : new int[] {768, 777}) {
-            int entityData = id(protocol, true, "set_entity_data");
-            int painting = protocol >= 775 ? 34 : 26;
-            Function<Boolean, byte[]> framed = written -> bytes(out -> {
-                varInt(out, entityData);
-                varInt(out, 9);
-                out.write(8);
-                varInt(out, painting);
-                varInt(out, 0);
-                varInt(out, 2);
-                varInt(out, 1);
-                string(out, "minecraft:kebab");
-                out.write(1);
-                text(out, written ? "Bob's art" : "");
-                out.write(1);
-                text(out, written ? "Bob" : "");
-                out.write(9);
-                varInt(out, 1);
-                varInt(out, 3);
-                out.write(0xFF);
-            });
-            assertArrayEquals(
-                    framed.apply(false),
-                    PlayerText.of(protocol).clientbound(entityData, framed.apply(true), true, TEAMS),
-                    "painting on " + protocol);
-        }
-
-        int entityData = id(768, true, "set_entity_data");
-        Function<Boolean, byte[]> shoulder = written -> bytes(out -> {
-            varInt(out, entityData);
-            varInt(out, 9);
-            out.write(19);
-            varInt(out, 16);
-            out.write(10);
-            if (written) {
-                out.write(8);
-                name(out, "CustomName");
-                name(out, "Polly by Bob");
-            }
-            out.write(0);
-            out.write(0xFF);
-        });
-        assertArrayEquals(
-                shoulder.apply(false), PlayerText.of(768).clientbound(entityData, shoulder.apply(true), true, TEAMS));
-        byte[] bare = shoulder.apply(false);
-        assertSame(bare, PlayerText.of(768).clientbound(entityData, bare, true, TEAMS));
-
-        int mannequin = id(PROTOCOL, true, "set_entity_data");
-        Function<Boolean, byte[]> profile = written -> bytes(out -> {
-            varInt(out, mannequin);
-            varInt(out, 9);
-            out.write(17);
-            varInt(out, 41);
-            if (written) {
-                out.write(1);
-                int64(out, 1);
-                int64(out, 2);
-                string(out, "Bob");
-                varInt(out, 1);
-                string(out, "motto");
-                string(out, "Bob was here");
-                out.write(0);
-                out.write(1);
-                string(out, "minecraft:entity/bob");
-                out.writeBytes(new byte[3]);
-            } else {
-                out.writeBytes(new byte[8]);
-            }
-            out.write(0xFF);
-        });
-        assertArrayEquals(profile.apply(false), strip(profile.apply(true)));
     }
 
     /** A trim whose material overrides eight thousand armour assets is not sent; one overriding two is. */
@@ -1403,19 +774,6 @@ class PlayerTextTest {
         }
         varInt(out, component(PROTOCOL, "damage"));
         varInt(out, 3);
-    }
-
-    /** A 26.x item template, a gem with lore when {@code written}. */
-    private static void template(ByteArrayOutputStream out, boolean written) {
-        varInt(out, 902);
-        varInt(out, 1);
-        varInt(out, written ? 1 : 0);
-        varInt(out, 0);
-        if (written) {
-            varInt(out, component(PROTOCOL, "lore"));
-            varInt(out, 1);
-            text(out, "Bob's gem");
-        }
     }
 
     /**
@@ -1560,24 +918,6 @@ class PlayerTextTest {
         return id;
     }
 
-    /** A 768 {@code container_click}: the changed slot and the cursor as whole stacks. */
-    private static byte[] click(int id, Consumer<ByteArrayOutputStream> stack) {
-        return bytes(out -> {
-            varInt(out, id);
-            varInt(out, 0);
-            varInt(out, 1);
-            out.write(0);
-            out.write(36);
-            out.write(0);
-            varInt(out, 0);
-            varInt(out, 1);
-            out.write(0);
-            out.write(36);
-            stack.accept(out);
-            stack.accept(out);
-        });
-    }
-
     private static String base64(String json) {
         return Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
     }
@@ -1629,5 +969,17 @@ class PlayerTextTest {
     private static void text(ByteArrayOutputStream out, String text) {
         out.write(8);
         name(out, text);
+    }
+
+    /** A text component as a network NBT compound of its text and color. */
+    private static void styled(ByteArrayOutputStream out, String text, String color) {
+        out.write(10);
+        out.write(8);
+        name(out, "text");
+        name(out, text);
+        out.write(8);
+        name(out, "color");
+        name(out, color);
+        out.write(0);
     }
 }

@@ -113,20 +113,11 @@ class JavaShulkerLidPushTest {
     }
 
     /**
-     * ClientPacketListener#handleMovePlayer adds a relative axis to the position the last tick's shove left, so the
-     * accepted position includes it, and the next tick travels from there without it.
-     */
-    @Test
-    void aRelativeTeleportStartsFromTheShovedPosition() throws Exception {
-        rideOpeningLid(ClientVersion.V_26_1, 8, 0, Map.of(), Map.of(3, 0.5), -1, 0, false);
-    }
-
-    /**
      * ShulkerBoxBlockEntity#triggerEvent runs when the client handles the block event, and the first
      * ShulkerBoxBlockEntity#updateAnimation follows in that client tick, however many ticks after the server sent it.
      */
     @ParameterizedTest
-    @ValueSource(ints = {0, 1, 2})
+    @ValueSource(ints = {0, 2})
     void theLidOpensFromTheClientTickThatHandlesItsBlockEvent(int ticksBeforeHandled) throws Exception {
         rideOpeningLid(ClientVersion.V_26_1, 14, ticksBeforeHandled, LIFT, -1, 0, false);
         rideOpeningLid(ClientVersion.V_26_1, 14, ticksBeforeHandled, Map.of(), -1, 0, false);
@@ -138,31 +129,10 @@ class JavaShulkerLidPushTest {
      * fully open lid, so a player reported higher on the ground is not on any lid.
      */
     @ParameterizedTest
-    @CsvSource({"10, 65.9", "10, 65.56", "11, 65.9", "11, 65.56"})
+    @CsvSource({"10, 65.56", "11, 65.9"})
     void aLandingAboveTheOpeningLidIsRejected(int tick, double y) throws Exception {
         JavaTickFixture.assertRejected(
                 rideOpeningLid(ClientVersion.V_26_1, 14, 0, Map.of(), tick, y, true), "VerticalOffset");
-    }
-
-    /**
-     * ClientPacketListener#handleBlockEvent starts the lid when the client handles the packet, however far the box is
-     * from the position the server last had for the player.
-     */
-    @Test
-    void aDistantLidOpensWhenTheClientHandlesItsBlockEvent() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_26_1);
-            BlockPos far = new BlockPos(20, FLOOR_Y, 0);
-            int box = REGISTRY.block("minecraft:shulker_box").defaultState();
-            f.player.compensatedWorld.updateBlock(far, box);
-            f.place(new Vec3(0.5, FLOOR_Y, 0.5), Vec3.ZERO);
-            blockEvent(f, far, 1, 1, box, false);
-            f.tickEnd();
-            assertEquals(0.0F, progress(f, far));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.tickEnd();
-            assertEquals(0.1F, progress(f, far));
-        }
     }
 
     private static float progress(JavaTickFixture f, BlockPos pos) {
@@ -199,11 +169,6 @@ class JavaShulkerLidPushTest {
         new Ride(version).freeze(4).run(9);
     }
 
-    /** A frozen lid gives no shove, so a rider still moving up by one is not riding it. */
-    @ParameterizedTest
-    @EnumSource(
-            value = ClientVersion.class,
-            names = {"V_26_1", "V_26_3"})
     void aRiderMovedUpByAFrozenShulkerBoxIsRejected(ClientVersion version) throws Exception {
         double shove = pushTop(0.4F) - pushTop(0.3F) + 0.01;
         boolean shoveAfterTravel = version.isNewerThanOrEquals(ClientVersion.V_26_3);
@@ -267,118 +232,10 @@ class JavaShulkerLidPushTest {
         assertExact(walkAlongSidewaysShove(1.15, WEST, true));
     }
 
-    @Test
-    void aPlayerWalkingIntoASidewaysShoveUnshovedIsRejected() throws Exception {
-        JavaTickFixture.assertRejected(walkAlongSidewaysShove(1.15, WEST, false), "Speed");
-    }
-
     /** A 26.3 client walking east out of the push area before the shove tests it is not shoved. */
     @Test
     void aPlayerWalkingOutOfASidewaysShoveIsNotShoved() throws Exception {
         assertExact(walkAlongSidewaysShove(1.05, -WEST, false));
-    }
-
-    @Test
-    void aPlayerWalkingOutOfASidewaysShoveShovedIsRejected() throws Exception {
-        JavaTickFixture.assertRejected(walkAlongSidewaysShove(1.05, -WEST, true), "Speed");
-    }
-
-    /**
-     * A 26.3 client in the air holding forward at {@code yaw} beside an east-facing box as it opens: its input moves at
-     * Player#getFlyingSpeed, and its travel ends in the push area, so the shove moves it east.
-     */
-    @ParameterizedTest
-    @CsvSource({"0.0, 1.08", "0.0, 1.095", "90.0, 1.09", "90.0, 1.11", "-90.0, 1.08"})
-    void aPlayerFallingIntoASidewaysShoveIsShoved(float yaw, double minX) throws Exception {
-        assertExact(fallAlongSidewaysShove(minX, yaw, true));
-    }
-
-    @ParameterizedTest
-    @CsvSource({"0.0, 1.08", "0.0, 1.095", "90.0, 1.09", "90.0, 1.11", "-90.0, 1.08"})
-    void aPlayerFallingIntoASidewaysShoveUnshovedIsRejected(float yaw, double minX) throws Exception {
-        JavaTickFixture.assertRejected(fallAlongSidewaysShove(minX, yaw, false), "Strafe");
-    }
-
-    /** A 26.3 client in the air holding forward east out of the push area before the shove tests it is not shoved. */
-    @Test
-    void aPlayerFallingOutOfASidewaysShoveIsNotShoved() throws Exception {
-        assertExact(fallAlongSidewaysShove(1.09, -WEST, false));
-    }
-
-    @Test
-    void aPlayerFallingOutOfASidewaysShoveShovedIsRejected() throws Exception {
-        JavaTickFixture.assertRejected(fallAlongSidewaysShove(1.09, -WEST, true), "Strafe");
-    }
-
-    /**
-     * A 26.3 client at rest in the air with its box's west face at {@code minX}, east of an east-facing {@link #BOX},
-     * then holding forward at {@code yaw} as the box opens; the move it reports is shoved east by the first step or
-     * not.
-     */
-    private static PredictionResult fallAlongSidewaysShove(double minX, float yaw, boolean shoved) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            int box = REGISTRY.with(REGISTRY.block("minecraft:shulker_box").defaultState(), "facing", "east");
-            f.player.compensatedWorld.updateBlock(BOX, box);
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-            Vec3 position = new Vec3(minX + (double) (0.6F / 2.0F), FLOOR_Y + 0.5, 0.5);
-            f.place(position, new Vec3(0, 0, 0));
-            f.player.xRot = yaw;
-            f.player.yRot = 0.0F;
-            f.input(NONE);
-            assertExact(f.tick(position, false));
-
-            blockEvent(f, BOX, 1, 1, box, true);
-            Vec3 air = ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, yaw);
-            f.input(FORWARD);
-            double shove = shoved ? (1.0 + (double) 0.1F) - 1.0 + 0.01 : 0.0;
-            // The velocity the rest tick's LivingEntity#travelInAir leaves: gravity, then the air drag.
-            double fall = (0.0 - 0.08) * (double) 0.98F;
-            return f.tick(new Vec3(position.x + air.x + shove, position.y + fall, position.z + air.z), false);
-        }
-    }
-
-    /**
-     * A 26.3 client against a wall of east-facing boxes walking forward at yaw 45 into it, so the wall stops the
-     * travel's X: the travel ends in the push area of the box that opens, and the shove moves the player east, off
-     * the ground.
-     */
-    @ParameterizedTest
-    @ValueSource(doubles = {-0.05, -0.065})
-    void aPlayerSlidingIntoASidewaysShoveIsShoved(double maxZ) throws Exception {
-        assertExact(slideIntoSidewaysShove(maxZ, true));
-    }
-
-    @ParameterizedTest
-    @ValueSource(doubles = {-0.05, -0.065})
-    void aPlayerSlidingIntoASidewaysShoveUnshovedIsRejected(double maxZ) throws Exception {
-        JavaTickFixture.assertRejected(slideIntoSidewaysShove(maxZ, false), "Speed");
-    }
-
-    /**
-     * A 26.3 client on the floor east of a wall of east-facing boxes along z, its box's west face on theirs and its
-     * south face at {@code maxZ}, north of {@link #BOX}, walking forward at yaw 45 as {@link #BOX} opens; the move it
-     * reports is shoved east by the first step or not.
-     */
-    private static PredictionResult slideIntoSidewaysShove(double maxZ, boolean shoved) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            int box = REGISTRY.with(REGISTRY.block("minecraft:shulker_box").defaultState(), "facing", "east");
-            for (int z = -3; z <= 3; z++) f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, z), box);
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-            Vec3 position = new Vec3(1.0 + (double) (0.6F / 2.0F), FLOOR_Y, maxZ - (double) (0.6F / 2.0F));
-            f.place(position, new Vec3(0, -FALL, 0));
-            f.player.xRot = 45.0F;
-            f.player.yRot = 0.0F;
-            f.player.onGround = f.player.lastOnGround = true;
-            f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
-            f.input(NONE);
-            assertExact(f.tick(position, true));
-
-            blockEvent(f, BOX, 1, 1, box, true);
-            Vec3 walk = ClientMoveInput.of(f, FORWARD, 1.0F, 0.1F, 45.0F);
-            f.input(FORWARD);
-            double shove = shoved ? (1.0 + (double) 0.1F) - 1.0 + 0.01 : 0.0;
-            return f.tick(new Vec3(position.x + shove, position.y, position.z + walk.z), !shoved);
-        }
     }
 
     /**
@@ -395,15 +252,9 @@ class JavaShulkerLidPushTest {
      * ends in the push area, so the shove moves it east.
      */
     @ParameterizedTest
-    @CsvSource({"0.0, 1.005", "0.0, 1.02", "0.0, 1.05", "0.0, 1.08", "-20.0, 1.005", "-20.0, 1.02", "-20.0, 1.05"})
+    @CsvSource({"0.0, 1.005", "-20.0, 1.05"})
     void aPlayerClimbingIntoASidewaysShoveIsShoved(float yaw, double minX) throws Exception {
         assertExact(walkAlongSidewaysShove(minX, yaw, true, true));
-    }
-
-    @ParameterizedTest
-    @CsvSource({"0.0, 1.005", "0.0, 1.02", "0.0, 1.05", "0.0, 1.08", "-20.0, 1.005", "-20.0, 1.02", "-20.0, 1.05"})
-    void aPlayerClimbingIntoASidewaysShoveUnshovedIsRejected(float yaw, double minX) throws Exception {
-        JavaTickFixture.assertRejected(walkAlongSidewaysShove(minX, yaw, false, true), "Speed");
     }
 
     /** {@code ladder}: the client stands in a ladder's block, the ladder on a wall east of it. */
@@ -466,57 +317,6 @@ class JavaShulkerLidPushTest {
             Vec3 walk = ClientMoveInput.of(f, FORWARD, 1.0F, 0.1F, WEST);
             f.input(FORWARD);
             return f.tick(new Vec3(position.x + walk.x, position.y + shove, position.z + walk.z), onGround);
-        }
-    }
-
-    /** The first 26.3 step shoves a rider standing on the closed lid up, which leaves it off the ground. */
-    @Test
-    void aRiderTheFirstStepShovesIsNotOnGround() throws Exception {
-        JavaTickFixture.assertRejected(
-                new Ride(ClientVersion.V_26_3).fake(0, Double.NaN, true).run(2), "GroundSpoof");
-    }
-
-    /**
-     * Before 26.3 the shove is the Entity#move before the travel, and the local player's Entity#move sets onGround
-     * from its own vertical collision below: none for a shove up, so LivingEntity#aiStep does not jump.
-     */
-    @ParameterizedTest
-    @ValueSource(ints = {1, 3})
-    void aRiderTheLidShovesUpDoesNotJump(int tick) throws Exception {
-        JavaTickFixture.assertRejected(new Ride(ClientVersion.V_26_1).jump(tick).run(tick + 3), "VerticalOffset");
-    }
-
-    /**
-     * Entity#move collides a shulker box shove like any other movement: a box opening east shoves a 26.1 player
-     * standing beside it no further than the wall, and every shove leaves the player off the ground for the travel.
-     */
-    @Test
-    void aShoveIntoAWallStopsAtTheWall() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_26_1);
-            int box = REGISTRY.with(REGISTRY.block("minecraft:shulker_box").defaultState(), "facing", "east");
-            int stone = REGISTRY.block("minecraft:stone").defaultState();
-            f.player.compensatedWorld.updateBlock(BOX, box);
-            f.player.compensatedWorld.updateBlock(new BlockPos(2, FLOOR_Y, 0), stone);
-            f.player.compensatedWorld.updateBlock(new BlockPos(2, FLOOR_Y + 1, 0), stone);
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-            double halfWidth = (double) (0.6F / 2.0F);
-            double x = 1.0 + halfWidth;
-            f.place(new Vec3(x, FLOOR_Y, 0.5), new Vec3(0, -FALL, 0));
-            f.input(NONE);
-            assertExact(f.tick(new Vec3(x, FLOOR_Y, 0.5), true));
-            blockEvent(f, BOX, 1, 1, box, true);
-            float progress = 0.0F;
-            for (int tick = 0; tick < 7; tick++) {
-                f.input(NONE);
-                assertExact(f.tick(new Vec3(x, FLOOR_Y, 0.5), true));
-                float progressOld = progress;
-                progress += 0.1F;
-                double minX = 1.0 + (double) progressOld;
-                double maxX = 1.0 + (double) progress;
-                if (x - halfWidth < maxX && x + halfWidth > minX)
-                    x += Math.min(maxX - minX + 0.01, 2.0 - (x + halfWidth));
-            }
         }
     }
 

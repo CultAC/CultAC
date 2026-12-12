@@ -8,10 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.movement.GhostFriction;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketPingListener;
 import ac.cult.cultac.network.event.PacketListenerPriority;
+import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
@@ -27,7 +29,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The client keeps a refused placement until it applies the block-changed ack, and LivingEntity#travelInAir takes that
- * block's friction. Simulation accepts the slide; GhostFriction takes away the speed the server's block would not give.
+ * block's friction. Simulation accepts the slide; GhostFriction takes away the speed the server's block would not give,
+ * and never flags.
  */
 class GhostFrictionTest {
     private static final ServerboundPlayerInput NONE =
@@ -67,7 +70,7 @@ class GhostFrictionTest {
                 assertTrue(exact(result), "tick " + tick + " " + describe(result));
                 velocity *= ICE_FRICTION;
             }
-            assertEquals(1, check.violations, "the second tick moves faster than stone allows");
+            assertNoFlag(f, check);
 
             // Without the ice the first tick carried 0.5 * stone friction, the second moved that and carried less.
             double serverVelocity = 0.5 * STONE_FRICTION * STONE_FRICTION;
@@ -87,7 +90,7 @@ class GhostFrictionTest {
                 assertTrue(exact(result), "after the correction, tick " + tick + " " + describe(result));
                 sent *= STONE_FRICTION;
             }
-            assertEquals(1, check.violations);
+            assertNoFlag(f, check);
             assertTrue(motions(f).isEmpty());
         }
     }
@@ -100,7 +103,7 @@ class GhostFrictionTest {
             answer(f, PACKED_ICE);
             drain(f);
             slide(f, 6);
-            assertEquals(0, check.violations);
+            assertNoFlag(f, check);
             assertTrue(motions(f).isEmpty());
         }
     }
@@ -112,7 +115,7 @@ class GhostFrictionTest {
             predictIce(f);
             drain(f);
             slide(f, 6);
-            assertEquals(0, check.violations);
+            assertNoFlag(f, check);
             assertTrue(motions(f).isEmpty());
         }
     }
@@ -126,7 +129,7 @@ class GhostFrictionTest {
             answer(f, STONE);
             drain(f);
             slide(f, 6);
-            assertEquals(0, check.violations);
+            assertNoFlag(f, check);
             assertTrue(motions(f).isEmpty());
         }
     }
@@ -153,7 +156,7 @@ class GhostFrictionTest {
                 assertTrue(exact(result), "tick " + tick + " " + describe(result));
                 velocity *= ICE_FRICTION;
             }
-            assertEquals(0, check.violations);
+            assertNoFlag(f, check);
             assertTrue(motions(f).isEmpty());
         }
     }
@@ -182,7 +185,7 @@ class GhostFrictionTest {
                 velocity *= ICE_FRICTION;
                 serverVelocity = (serverVelocity + STONE_WALK) * STONE_FRICTION;
             }
-            assertEquals(1, check.violations);
+            assertNoFlag(f, check);
             List<ClientboundEntityMotion> motions = motions(f);
             assertEquals(1, motions.size());
             assertEquals(serverVelocity, motions.getFirst().velocity().z(), 1.0E-4);
@@ -196,7 +199,7 @@ class GhostFrictionTest {
                 assertTrue(exact(result), "after the correction, tick " + tick + " " + describe(result));
                 sent *= STONE_FRICTION;
             }
-            assertEquals(1, check.violations);
+            assertNoFlag(f, check);
             assertTrue(motions(f).isEmpty());
         }
     }
@@ -223,7 +226,7 @@ class GhostFrictionTest {
             z += velocity;
             PredictionResult jump = f.tick(new Vec3(0.5, y, z), false);
             assertTrue(exact(jump), describe(jump));
-            assertEquals(1, check.violations);
+            assertNoFlag(f, check);
             double verticalVelocity = ((double) 0.42F - 0.08) * (double) 0.98F;
             List<ClientboundEntityMotion> motions = motions(f);
             assertEquals(1, motions.size());
@@ -242,7 +245,7 @@ class GhostFrictionTest {
                 verticalVelocity = (verticalVelocity - 0.08) * (double) 0.98F;
                 sent *= AIR_FRICTION;
             }
-            assertEquals(1, check.violations);
+            assertNoFlag(f, check);
             assertTrue(motions(f).isEmpty());
         }
     }
@@ -256,7 +259,7 @@ class GhostFrictionTest {
             answer(f, AIR);
             drain(f);
             slide(f, 2);
-            assertEquals(1, check.violations);
+            assertNoFlag(f, check);
             List<ClientboundEntityMotion> motions = motions(f);
             assertEquals(1, motions.size());
             assertEquals(0.5 * STONE_FRICTION * STONE_FRICTION, motions.getFirst().velocity().z(), 1.0E-4);
@@ -271,7 +274,7 @@ class GhostFrictionTest {
             answer(f, STONE);
             drain(f);
             slide(f, 5);
-            assertEquals(1, check.violations);
+            assertNoFlag(f, check);
             assertEquals(1, motions(f).size());
         }
     }
@@ -304,13 +307,29 @@ class GhostFrictionTest {
         });
         GhostFriction check = f.player.checkManager.getListener(GhostFriction.class);
         check.setEnabled(true);
+        f.player.observer = new FlagLog();
         return check;
+    }
+
+    /** GhostFriction corrects without flagging: no violation and no flag reaches the player's observer. */
+    private static void assertNoFlag(JavaTickFixture f, GhostFriction check) {
+        assertEquals(0, check.violations);
+        assertEquals(List.of(), ((FlagLog) f.player.observer).flagged);
+    }
+
+    private static final class FlagLog implements PlayerObserver {
+        final List<Check> flagged = new ArrayList<>();
+
+        @Override
+        public void flagged(Check check, double violations) {
+            if (check instanceof GhostFriction) flagged.add(check);
+        }
     }
 
     /** One placement the client predicts: packed ice in the floor under the slide. */
     private static void predictIce(JavaTickFixture f) {
         CompensatedWorld world = f.player.compensatedWorld;
-        world.advanceClientPredictionSequence();
+        world.advanceClientPredictionSequence(world.clientPredictionSequence() + 1);
         world.startPredicting();
         for (BlockPos pos : floor()) world.updateBlock(pos, PACKED_ICE);
         world.stopPredicting(world.clientPredictionSequence());

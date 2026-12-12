@@ -1,24 +1,28 @@
 package ac.cult.blocksim.data;
 
-import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.data.nbt.NbtValue;
+import ac.cult.blocksim.engine.BlockSimClientVersion;
+import ac.cult.blocksim.engine.SimItemStack;
 import com.google.gson.JsonElement;
+import java.util.HashMap;
+import java.util.Objects;
 
 /** Template creation and strict component validation, including raw nested template counts. */
 public final class ItemTemplates {
     private final ItemRegistry items;
-    public ItemTemplates(ItemRegistry items) { this.items = java.util.Objects.requireNonNull(items); }
+    public ItemTemplates(ItemRegistry items) { this.items = Objects.requireNonNull(items); }
 
-    public SimItemStack create(JsonElement value) {
-        return create(value, null);
+    /** ItemStackTemplate#create on {@code version}'s client: the empty stack when ItemStack#validateStrict rejects it. */
+    public SimItemStack create(JsonElement value, BlockSimClientVersion version) {
+        return create(value, null, version);
     }
-    public SimItemStack create(JsonElement value, NbtValue encoding) {
+    public SimItemStack create(JsonElement value, NbtValue encoding, BlockSimClientVersion version) {
         SimItemStack result = decode(value, encoding);
-        return valid(result) ? result : items.empty();
+        return valid(result, version) ? result : items.empty();
     }
-    public SimItemStack create(ItemTemplate template) {
+    public SimItemStack create(ItemTemplate template, BlockSimClientVersion version) {
         var result = decode(template);
-        return valid(result) ? result : items.empty();
+        return valid(result, version) ? result : items.empty();
     }
     public SimItemStack decode(ItemTemplate template) { return items.stack(template.itemKey(), template.count(), template.patch()); }
 
@@ -35,8 +39,10 @@ public final class ItemTemplates {
         return items.stack(HolderSets.identifier(key), count, patch);
     }
 
-    public boolean valid(SimItemStack stack) {
-        return validComponents(stack.components()) && stack.count() <= stack.components().integer("minecraft:max_stack_size", 1);
+    /** ItemStack#validateStrict; from 26.4 it also rejects a damageable stack whose damage has reached its maximum. */
+    public boolean valid(SimItemStack stack, BlockSimClientVersion version) {
+        if (!validComponents(stack.components()) || stack.count() > stack.components().integer("minecraft:max_stack_size", 1)) return false;
+        return version.before(BlockSimClientVersion.V26_4) || !stack.isDamageable() || stack.damage() < stack.maxDamage();
     }
 
     private boolean validComponents(Components components) {
@@ -44,7 +50,7 @@ public final class ItemTemplates {
         var container = components.get("minecraft:container");
         if (container != null) {
             // ItemContainerContents.fromSlots keeps only the last template at each slot.
-            var slots = new java.util.HashMap<Integer, ItemTemplate>();
+            var slots = new HashMap<Integer, ItemTemplate>();
             if (components.hasEncodedNbt("minecraft:container")) {
                 for (var entry : ((NbtValue.Sequence)components.encodedNbt("minecraft:container")).values()) {
                     var fields = ((NbtValue.Compound)entry).values();

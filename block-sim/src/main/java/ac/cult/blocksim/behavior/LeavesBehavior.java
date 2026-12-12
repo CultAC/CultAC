@@ -33,7 +33,7 @@ public final class LeavesBehavior extends BlockBehavior {
     @Override
     public int placementState(BlockDefinition block, PlacementContext context) {
         var level = context.level(); int state = level.registry().with(block.defaultState(), "persistent", "true");
-        state = level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(context.clickedPos()).is("minecraft:water")));
+        state = level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(context.clickedPos()).isSourceOfType("minecraft:water")));
         return updateDistance(level, state, context.clickedPos());
     }
 

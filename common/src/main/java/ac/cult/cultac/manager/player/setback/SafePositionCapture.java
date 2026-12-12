@@ -1,6 +1,7 @@
 package ac.cult.cultac.manager.player.setback;
 
 import ac.cult.cultac.bedrock.protocol.BedrockTeleportProvenance;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.PredictionSetbackState;
@@ -33,6 +34,7 @@ public final class SafePositionCapture {
     private final CultPlayer player;
     private final SafePositionTracker safePositions;
     private final CorrectionState corrections;
+    private int heldUntil = Integer.MIN_VALUE;
 
     public SafePositionCapture(CultPlayer player, SafePositionTracker safePositions, CorrectionState corrections) {
         this.player = player;
@@ -148,10 +150,18 @@ public final class SafePositionCapture {
             // strict.
             // No simulation... we can do that later. We just need to know the valid position.
             // As we didn't setback here, the new position is safe unless a check that runs later sets it back.
+            SimulationContext moved = completedPrediction == null || predictionComplete.isTeleport()
+                    ? null
+                    : completedPrediction.getSimulationContext();
+            if (!player.isBedrockMovement()
+                    && moved != null
+                    && (player.compensatedWorld.meetsUnansweredPrediction(moved.getStart(), moved.getEnd())
+                            || completedPrediction.isClientRestWorld())) return;
             SetbackPosWithVector safe = new SetbackPosWithVector(to, afterTickFriction, profileState)
                     .provenBy(
                             SetbackEntity.of(player.getRidingVehicleId()),
                             SafeProof.movement(player.lastTransactionReceived.get()));
+            if (player.lastTransactionReceived.get() < heldUntil) return;
             if (!safePositions.accepts(safe, false)) return;
             safe.setSprintOutcomes(SimulationProcessor.sprintOutcomesAfter(
                     player, predictionComplete.isTeleport() ? null : completedPrediction));
@@ -165,10 +175,21 @@ public final class SafePositionCapture {
                     safe.setHorseOnGround(VelocityCandidates.verticalCollisionBelow(completedPrediction));
                 } else if (completedPrediction.getSimulationContext().getVehicle() == null) {
                     safe.setOnGround(VelocityCandidates.verticalCollisionBelow(completedPrediction));
+                    if (safe.getOnGround() == DesyncStatus.TRUE
+                            && !completedPrediction.isClientOnlyWorld()
+                            && completedPrediction.getFlags().isEmpty()) {
+                        player.compensatedWorld.standsOnServerGround();
+                    }
+                    if (player.compensatedWorld.holdsRestBlock()) return;
                 }
             }
             safePositions.stage(safe);
         }
+    }
+
+    /** Movements stage no safe position until the client answers {@code transaction}. */
+    public void holdUntil(int transaction) {
+        heldUntil = Math.max(heldUntil, transaction);
     }
 
     /** Whether the client just accepted {@code teleport} as a Java correction whose delta movement is absolute. */

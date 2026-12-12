@@ -15,7 +15,7 @@ public final class PotentSulfurBehavior extends BlockBehavior {
     }
 
     private static boolean isSourceIfFluid(SimLevel level, int state) {
-        SimFluidState fluid = SimFluidState.of(level.registry().facts(state));
+        SimFluidState fluid = level.fluid(state);
         return fluid.isEmpty() || fluid.isSource();
     }
 

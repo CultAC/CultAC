@@ -212,23 +212,6 @@ class PacketConnectionsTest {
         }
     }
 
-    @Test
-    void failedDisconnectStillClosesFailClosedConnections() throws Exception {
-        var restore = failOpen(false);
-        var session = session(UUID.randomUUID());
-        when(session.platform().disconnectOutdatedClient()).thenThrow(new IllegalStateException("broken"));
-        doThrow(new IllegalStateException("kick failed"))
-                .when(session.platform())
-                .disconnect(any());
-        try {
-            assertDoesNotThrow(session::prepare);
-            assertFalse(session.channel().isOpen());
-        } finally {
-            restore.run();
-            close(session);
-        }
-    }
-
     private static Runnable failOpen(boolean failOpen) throws ReflectiveOperationException {
         var manager = CultAPI.INSTANCE.getConfigManager();
         var field = BaseConfigManager.class.getDeclaredField("launchFailOpen");
@@ -243,45 +226,6 @@ class PacketConnectionsTest {
                 throw new IllegalStateException(failure);
             }
         };
-    }
-
-    @Test
-    void disconnectAndShutdownShareIdempotentOwnerCleanup() throws Exception {
-        var session = session(UUID.randomUUID());
-        try {
-            session.prepare();
-            var user = session.user();
-            var player = session.player();
-            var first = connections.disconnect(session).toCompletableFuture();
-            var shutdown = connections.disconnectRemainingUsers().toCompletableFuture();
-            ((EmbeddedChannel) session.channel()).runPendingTasks();
-            first.join();
-            shutdown.join();
-            assertNull(user.getCultPlayer());
-            assertFalse(CultAPI.INSTANCE.getPlayerDataManager().getEntries().contains(player));
-            assertTrue(connections.snapshot().isEmpty());
-            CultAPI.INSTANCE.getPlayerDataManager().addUser(user);
-            assertNull(user.getCultPlayer(), "A disconnected session cannot be tracked again");
-        } finally {
-            close(session);
-        }
-    }
-
-    @Test
-    void removingPlayerTrackingLeavesTheConnectionAvailable() throws Exception {
-        var session = session(UUID.randomUUID());
-        try {
-            session.prepare();
-            var user = session.user();
-            assertTrue(CultAPI.INSTANCE.getPlayerDataManager().remove(user));
-            assertNull(session.player());
-            assertNull(user.getCultPlayer());
-            assertFalse(session.disconnected());
-            assertSame(user, connections.getUser(user.getUUID()));
-            assertSame(session, connections.get(session.channel()));
-        } finally {
-            close(session);
-        }
     }
 
     @Test

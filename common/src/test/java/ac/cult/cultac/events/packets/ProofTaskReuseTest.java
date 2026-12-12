@@ -27,7 +27,6 @@ import org.mockito.Mockito;
 /** Entity movements are reused only once their proof has run them. */
 class ProofTaskReuseTest {
     private static final int ENTITY = 4000;
-    private static final int UNKNOWN = 5000;
 
     @Test
     void aQueuedMovementIsReusableOnlyAfterItsProofRuns() throws Exception {
@@ -45,38 +44,6 @@ class ProofTaskReuseTest {
             assertEquals(0, free(player), "the next movement takes the released one");
             acknowledge(player);
             assertSame(released, firstFree(player));
-        } finally {
-            close(player);
-        }
-    }
-
-    @Test
-    void tasksThatNeverQueueAreReusableAtOnce() throws Exception {
-        CultPlayer player = player();
-        try {
-            player.lastTransactionReceived.set(player.lastTransactionSent.get() + 2);
-            move(player, ENTITY);
-            assertEquals(1, free(player), "an answered proof runs the movement in place");
-            ping(player);
-            move(player, UNKNOWN);
-            assertEquals(1, free(player), "a move of an unknown entity is discarded");
-        } finally {
-            close(player);
-        }
-    }
-
-    @Test
-    void reuseIsBounded() throws Exception {
-        CultPlayer player = player();
-        try {
-            for (int i = 0; i < 100; i++) {
-                ping(player);
-                move(player, ENTITY);
-            }
-            assertEquals(0, free(player));
-            assertEquals(64, (int) field(player, "filledMovementSlots"));
-            acknowledge(player);
-            assertEquals(64, free(player));
         } finally {
             close(player);
         }
@@ -103,7 +70,10 @@ class ProofTaskReuseTest {
     }
 
     private static int free(CultPlayer player) throws ReflectiveOperationException {
-        return Long.bitCount((long) field(player, "freeMovementSlots"));
+        int free = Long.bitCount((long) field(player, "freeMovementSlots"));
+        long[] burst = (long[]) field(player, "freeBurstMovementSlots");
+        if (burst != null) for (long word : burst) free += Long.bitCount(word);
+        return free;
     }
 
     private static Object firstFree(CultPlayer player) throws ReflectiveOperationException {

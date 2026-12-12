@@ -75,6 +75,11 @@ public class PacketEntity {
 
     public final int type;
     private final boolean living;
+    // AntiStutter and Interpolation Fix give a living entity LinearInterpolationHandler when it is created.
+    private boolean linearInterpolationHandler;
+    // 1.21.11 to 26.2 run a living entity's InterpolationHandler from LivingEntity#aiStep, before its travel, and a
+    // boat's from AbstractBoat#tick, before floatBoat, also while its rider controls it.
+    private boolean aiStepInterpolationHandler;
     private final boolean boat;
     private final boolean minecart;
     private final boolean happyGhast;
@@ -89,6 +94,9 @@ public class PacketEntity {
     public boolean isDead = false;
     public boolean isBaby = false;
     public boolean hasGravity = true;
+    // Entity#fallDistance as the last tick the local player controlled this living entity left it. Unridden, the
+    // client runs neither its travel nor its Entity#applyEffectsFromBlocks, so it is still there on the next ride.
+    public double keptFallDistance;
     public double gravity = 0.08D;
     public double bounciness = 0.0D;
     public double frictionModifier = 1.0D;
@@ -103,6 +111,8 @@ public class PacketEntity {
     public boolean actionAlive = true;
     // The EquipmentSlot.SADDLE item, which a mount's inventory menu shows in its saddle slot.
     public SimItemStack saddleItem = SimItemStack.EMPTY;
+    // A living entity's EquipmentSlot.FEET item, which PowderSnowBlock#canEntityWalkOnPowderSnow reads.
+    public SimItemStack feetItem = SimItemStack.EMPTY;
     public byte actionSharedFlags;
     public boolean actionArrowInGround;
     public float scale = 1.0f;
@@ -138,9 +148,24 @@ public class PacketEntity {
     private SimpleCollisionBox carryLocationBox;
     private SimpleCollisionBox oldLocationBox;
     private @Nullable ReachInterpolationData settledInterpolation;
+    // True only while settledInterpolation is settled; that state names this entity its settled owner.
+    private boolean settledFlag;
+    private boolean aiStepInterpolating;
+    // The constructor's zero-distance path: Entity#recreateFromPacket snaps the entity, so no handler steps it.
+    private @Nullable ReachInterpolationData spawnInterpolation;
     private @Nullable Vec3 settledPhysicalPosition;
     private @Nullable ReachInterpolationData spareInterpolation;
+    private @Nullable ReachInterpolationData spareFinishedInterpolation;
     private @Nullable SimpleCollisionBox interpolationStart;
+    // Interpolation bounds of the snapshots holding the New/Old stamps (0 for none); either snapshot invalidates
+    // them on change or owner change.
+    private boolean movementBoundsValid;
+    private long movementBoundsNewStamp;
+    private long movementBoundsOldStamp;
+    private long movementBoundsStamps;
+    private double movementBoundsMinX, movementBoundsMinY, movementBoundsMinZ;
+    private double movementBoundsMaxX, movementBoundsMaxY, movementBoundsMaxZ;
+    private boolean movementBoundsFullBlock;
     // Valid while the position, the world and its chunk epoch are the ones it was computed for.
     private @Nullable Vec3 loadedChunkPosition;
     private @Nullable CompensatedWorld loadedChunkWorld;
@@ -171,6 +196,15 @@ public class PacketEntity {
         Vec3 spawnPosition = new Vec3(x, y, z);
         this.desyncClientPos = spawnPosition;
         this.clientPhysicalPosition = spawnPosition;
+        this.linearInterpolationHandler = living
+                && type != EntityTypeIds.SHULKER
+                && !cultPlayer.isBedrockMovement()
+                && cultPlayer.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
+                && cultPlayer.interpolationOptIn.linearForNewEntities();
+        this.aiStepInterpolationHandler = (living && type != EntityTypeIds.SHULKER || boat)
+                && !cultPlayer.isBedrockMovement()
+                && cultPlayer.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && cultPlayer.getClientVersion().isOlderThan(ClientVersion.V_26_3);
         SimpleCollisionBox spawnBox = GetBoundingBox.getPacketEntityBoundingBox(cultPlayer, x, y, z, this);
         this.newPacketLocation = ReachInterpolationData.takingStart(
                 cultPlayer,
@@ -183,6 +217,7 @@ public class PacketEntity {
                 clientPhysicalYaw,
                 clientPhysicalPitch,
                 this);
+        this.spawnInterpolation = this.newPacketLocation;
     }
 
     public int getType() {
@@ -191,6 +226,65 @@ public class PacketEntity {
 
     public boolean isLivingEntity() {
         return living;
+    }
+
+    /** Whether this living entity interpolates with LinearInterpolationHandler instead of the stepped handler. */
+    public boolean usesLinearInterpolationHandler() {
+        return linearInterpolationHandler;
+    }
+
+    /** Whether this entity's 1.21.11 to 26.2 InterpolationHandler steps it before its own travel. */
+    public boolean usesAiStepInterpolationHandler() {
+        return aiStepInterpolationHandler;
+    }
+
+    /**
+     * Gives this living entity LinearInterpolationHandler: its physical transform is kept, and the end of its queued
+     * stepped path, if any, becomes a fresh linear target.
+     */
+    public void useLinearInterpolationHandler(CultPlayer player) {
+        if (linearInterpolationHandler
+                || !living
+                || type == EntityTypeIds.SHULKER
+                || player.isBedrockMovement()
+                || player.getClientVersion().isOlderThan(ClientVersion.V_26_3)) return;
+        linearInterpolationHandler = true;
+        restartLinearInterpolation(player);
+    }
+
+    private void restartLinearInterpolation(CultPlayer player) {
+        ReachInterpolationData stepped = newPacketLocation;
+        ReachInterpolationData.Transform target = stepped != null
+                        && stepped.usesSteppedInterpolation()
+                        && stepped.hasActiveInterpolationTarget()
+                ? stepped.steppedTarget()
+                : null;
+        Vec3 at = clientPhysicalPosition;
+        oldPacketLocation = null;
+        newPacketLocation = ReachInterpolationData.takingStart(
+                player,
+                GetBoundingBox.getPacketEntityBoundingBox(player, at.x, at.y, at.z, this),
+                at.x,
+                at.y,
+                at.z,
+                clientPhysicalYaw,
+                clientPhysicalPitch,
+                clientPhysicalYaw,
+                clientPhysicalPitch,
+                this);
+        if (target != null) {
+            newPacketLocation = nextInterpolation(
+                    player,
+                    interpolationStartingLocation(player, interpolationStart()),
+                    target.position().x,
+                    target.position().y,
+                    target.position().z,
+                    clientPhysicalYaw,
+                    clientPhysicalPitch,
+                    target.yaw(),
+                    target.pitch());
+        }
+        keepPositionCertainty();
     }
 
     public boolean isMinecart() {
@@ -310,8 +404,8 @@ public class PacketEntity {
 
         float targetYaw = interpolationTargetYaw(hasYaw, yaw);
         float targetPitch = interpolationTargetPitch(hasPitch, pitch);
-        if (matchesActiveInterpolationTarget(
-                desyncClientPos.x, desyncClientPos.y, desyncClientPos.z, targetYaw, targetPitch)) {
+        Vec3 target = hasPos ? desyncClientPos : rotationOnlyTarget(player);
+        if (matchesActiveInterpolationTarget(target.x, target.y, target.z, targetYaw, targetPitch)) {
             return;
         }
 
@@ -324,9 +418,9 @@ public class PacketEntity {
                 nextInterpolation(
                         player,
                         startingLocation,
-                        desyncClientPos.x,
-                        desyncClientPos.y,
-                        desyncClientPos.z,
+                        target.x,
+                        target.y,
+                        target.z,
                         placed ? targetYaw : clientPhysicalYaw,
                         placed ? targetPitch : clientPhysicalPitch,
                         targetYaw,
@@ -503,7 +597,9 @@ public class PacketEntity {
                     interpolationTargetPitch(hasPitch, pitch));
             return;
         }
-        if (living && (newPacketLocation == null || !newPacketLocation.usesSteppedInterpolation())) {
+        if (living
+                && !linearInterpolationHandler
+                && (newPacketLocation == null || !newPacketLocation.usesSteppedInterpolation())) {
             SimpleCollisionBox start = interpolationStartingLocation(player);
             Vec3 current = positionFromCollisionBox(start);
             newPacketLocation = ReachInterpolationData.takingStart(
@@ -547,6 +643,29 @@ public class PacketEntity {
                 hasPitch,
                 pitch,
                 player);
+    }
+
+    /**
+     * Where a packet without a position interpolates this entity. On 1.21.11 and 26.2,
+     * ClientPacketListener#handleMoveEntity takes InterpolationHandler#position: the running target, else the entity's
+     * position. A far sync's Entity#snapTo moves the codec base without ending that interpolation, so the two differ
+     * until it ends. 26.3 takes the running target too, through AbstractInterpolationHandler#interpolateTo, which
+     * onPositionPath models for stepped paths without this method. Only 1.21.11 and 26.2 are modelled here: they are
+     * the InterpolationHandler clients whose ClientPacketListener this rule is verified on. Every other client takes the
+     * codec base, which equals the running target or a finished interpolation's end unless a snap moved it.
+     */
+    private Vec3 rotationOnlyTarget(CultPlayer player) {
+        ClientVersion version = player.getClientVersion();
+        if (player.isBedrockMovement() || (version != ClientVersion.V_1_21_11 && version != ClientVersion.V_26_2)) {
+            return desyncClientPos;
+        }
+        ReachInterpolationData target = newPacketLocation;
+        if (target == null || !target.hasActiveInterpolationTarget()) return clientPhysicalPosition;
+        return target.targetCenterX() == desyncClientPos.x
+                        && target.targetMinY() == desyncClientPos.y
+                        && target.targetCenterZ() == desyncClientPos.z
+                ? desyncClientPos
+                : target.targetPosition();
     }
 
     private void applyEntityPositionUpdate(boolean relative, boolean hasPos, double relX, double relY, double relZ) {
@@ -631,8 +750,8 @@ public class PacketEntity {
             setPositionRaw(packetPositionBox(player), targetYaw, targetPitch);
             return;
         }
-        if (matchesActiveInterpolationTarget(
-                desyncClientPos.x, desyncClientPos.y, desyncClientPos.z, targetYaw, targetPitch)) {
+        Vec3 target = hasPos ? desyncClientPos : rotationOnlyTarget(player);
+        if (matchesActiveInterpolationTarget(target.x, target.y, target.z, targetYaw, targetPitch)) {
             return;
         }
         ReachInterpolationData replaced = newPacketLocation;
@@ -640,9 +759,9 @@ public class PacketEntity {
         this.newPacketLocation = nextInterpolation(
                 player,
                 interpolationStartingLocation(player, interpolationStart()),
-                desyncClientPos.x,
-                desyncClientPos.y,
-                desyncClientPos.z,
+                target.x,
+                target.y,
+                target.z,
                 clientPhysicalYaw,
                 clientPhysicalPitch,
                 targetYaw,
@@ -787,12 +906,31 @@ public class PacketEntity {
         recycleInterpolation(dropped);
     }
 
-    /** Keeps a snapshot that no field references any more for {@link #nextInterpolation} to restart. */
+    /**
+     * Keeps a snapshot that no field references any more for {@link #nextInterpolation} or, when finished,
+     * {@link #nextFinishedInterpolation} to restart.
+     */
     private void recycleInterpolation(@Nullable ReachInterpolationData dropped) {
         if (dropped == null || dropped.usesSteppedInterpolation()) return;
         if (dropped == newPacketLocation || dropped == oldPacketLocation) return;
-        if (dropped == settledInterpolation) settledInterpolation = null;
-        spareInterpolation = dropped;
+        if (dropped == settledInterpolation) {
+            settledInterpolation = null;
+            settledFlag = false;
+        }
+        if (dropped == spawnInterpolation) spawnInterpolation = null;
+        if (dropped.isFinished()) spareFinishedInterpolation = dropped;
+        else spareInterpolation = dropped;
+    }
+
+    /** {@code new ReachInterpolationData(box)}, resetting the spare finished snapshot when there is one. */
+    private ReachInterpolationData nextFinishedInterpolation(SimpleCollisionBox box) {
+        ReachInterpolationData spare = spareFinishedInterpolation;
+        spareFinishedInterpolation = null;
+        // The constructor stores no Bedrock feet, and resetFinished keeps them.
+        if (spare != null && spare.bedrockStoredFeet() == null && spare.resetFinished(box)) {
+            return spare;
+        }
+        return new ReachInterpolationData(box);
     }
 
     /**
@@ -811,6 +949,7 @@ public class PacketEntity {
             float targetPitch) {
         ReachInterpolationData spare = spareInterpolation;
         spareInterpolation = null;
+        spareFinishedInterpolation = null;
         if (spare != null
                 && spare.restart(
                         player, startingLocation, x, y, z, currentYaw, currentPitch, targetYaw, targetPitch, this)) {
@@ -905,7 +1044,7 @@ public class PacketEntity {
             // A settled state with the inputs it settled on makes this tick a no-op.
             if (interpolation == settledInterpolation
                     && physicalBefore == settledPhysicalPosition
-                    && interpolation.isSettled()) return;
+                    && settledFlag) return;
             idleProbe = interpolation.beginIdleProbe();
         }
         stepInterpolation(player, tickingReliably);
@@ -931,12 +1070,20 @@ public class PacketEntity {
                 && clientPhysicalPosition == physicalBefore
                 && clientPhysicalPositionExact
                 && interpolation.settleIfIdleTickUnchanged()) {
+            interpolation.claimSettledOwner(this);
             settledInterpolation = interpolation;
+            settledFlag = true;
             settledPhysicalPosition = physicalBefore;
         }
     }
 
+    /** {@code data} stopped being settled. */
+    public void settledCleared(ReachInterpolationData data) {
+        if (data == settledInterpolation) settledFlag = false;
+    }
+
     private void stepInterpolation(CultPlayer player, boolean tickingReliably) {
+        snappedPhysicalBox = null;
         carryInterpolationTargetByLocalPhysics(player);
         if (player.isBedrockMovement()) newPacketLocation.rebaseBedrock(BoundingBoxSize.getHeight(player, this));
         SimpleCollisionBox exactAfterClientTick = exactInterpolatedLocationAfterClientTick(player);
@@ -1001,7 +1148,7 @@ public class PacketEntity {
     /**
      * Entity#commonTick for the root of a client tick's ServerboundMoveVehiclePacket, whether or not the server accepts
      * that packet: InterpolationHandler#interpolate advances the server path the root still follows before
-     * LivingEntity#aiStep reaches travelRidden. Covers 26.3's stepped interpolation and a boat's LinearInterpolationHandler.
+     * LivingEntity#aiStep reaches travelRidden. Covers 26.3's stepped interpolation and LinearInterpolationHandler.
      */
     public void interpolateBeforeLocalTravel(CultPlayer player) {
         if (!hasActiveLocalRootInterpolation()) {
@@ -1020,10 +1167,47 @@ public class PacketEntity {
 
     private boolean hasActiveLocalRootInterpolation() {
         return hasActiveSteppedInterpolation()
-                || (boat
+                || ((boat || linearInterpolationHandler)
                         && newPacketLocation != null
                         && newPacketLocation.followsInterpolationHandler()
-                        && newPacketLocation.hasActiveInterpolationTarget());
+                        && newPacketLocation.hasActiveInterpolationTarget())
+                || hasActiveAiStepInterpolation();
+    }
+
+    /** Takes, before this client tick's interpolation step, whether that step is still ahead. */
+    public void recordAiStepInterpolation() {
+        // A settled interpolation has no active target, so this would write the values the fields hold.
+        if (settledFlag
+                && newPacketLocation == settledInterpolation
+                && !aiStepInterpolating
+                && (spawnInterpolation == null || spawnInterpolation == newPacketLocation)) return;
+        if (newPacketLocation != spawnInterpolation && oldPacketLocation != spawnInterpolation) {
+            spawnInterpolation = null;
+        }
+        aiStepInterpolating = newPacketLocation != null
+                && newPacketLocation != spawnInterpolation
+                && newPacketLocation.hasActiveInterpolationTarget();
+    }
+
+    /**
+     * Whether LivingEntity#aiStep through 26.2 entered its interpolation branch in the last recorded client tick: it
+     * tests InterpolationHandler#hasActiveInterpolation before the step, so the tick of the last step counts.
+     */
+    public boolean aiStepInterpolatedBeforeStep() {
+        return aiStepInterpolating;
+    }
+
+    /**
+     * Whether a 1.21.11 to 26.2 living entity or boat still lerps to its target from a known step:
+     * InterpolationHandler#interpolate moves it one step from its position before LivingEntity#travel, or before
+     * AbstractBoat#tick floats and moves it.
+     */
+    public boolean hasActiveAiStepInterpolation() {
+        return aiStepInterpolationHandler
+                && oldPacketLocation == null
+                && newPacketLocation != null
+                && !newPacketLocation.usesSteppedInterpolation()
+                && newPacketLocation.interpolatesFromPhysicalAfterClientTick();
     }
 
     private boolean hasActiveSteppedInterpolation() {
@@ -1043,6 +1227,7 @@ public class PacketEntity {
 
     private void tickPacketInterpolationPreservingPhysical(
             CultPlayer player, Vec3 physicalPosition, float physicalYaw, float physicalPitch, boolean carryTarget) {
+        snappedPhysicalBox = null;
         if (carryTarget) {
             carryInterpolationTargetByLocalPhysics(player);
         }
@@ -1265,13 +1450,15 @@ public class PacketEntity {
 
     private float exactYawAfterClientTick() {
         return exactRotationAfterClientTick()
-                ? newPacketLocation.getExactYawAfterClientTickFromPhysical(clientPhysicalYaw)
+                ? newPacketLocation.getExactYawAfterClientTickFromPhysical(
+                        clientPhysicalYaw, aiStepInterpolationHandler)
                 : clientPhysicalYaw;
     }
 
     private float exactPitchAfterClientTick() {
         return exactRotationAfterClientTick()
-                ? newPacketLocation.getExactPitchAfterClientTickFromPhysical(clientPhysicalPitch)
+                ? newPacketLocation.getExactPitchAfterClientTickFromPhysical(
+                        clientPhysicalPitch, aiStepInterpolationHandler)
                 : clientPhysicalPitch;
     }
 
@@ -1344,6 +1531,7 @@ public class PacketEntity {
         // The client snaps ridden/attached entities straight onto the packet
         // position, desync be damned — mirror that flawed client-sided logic.
         Vec3 snappedPosition = positionFromCollisionBox(box, clientPhysicalPosition);
+        snappedPhysicalBox = null;
         this.desyncClientPos = snappedPosition;
         this.clientPhysicalPosition = snappedPosition;
         this.clientPhysicalPositionExact = true;
@@ -1351,12 +1539,16 @@ public class PacketEntity {
         if (newPacketLocation == null
                 || newPacketLocation == oldPacketLocation
                 || !newPacketLocation.resetFinished(box)) {
-            this.newPacketLocation = new ReachInterpolationData(box);
+            ReachInterpolationData replaced = newPacketLocation;
+            this.newPacketLocation = nextFinishedInterpolation(box);
+            recycleInterpolation(replaced);
         }
         keepPositionCertainty();
     }
 
     private SimpleCollisionBox passengerPhysicalBox;
+    // Where Entity#snapTo put the entity until its next tick; its interpolation path keeps the transform it left.
+    private SimpleCollisionBox snappedPhysicalBox;
 
     public void setPassengerPosition(CultPlayer player, SimpleCollisionBox box) {
         if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_26_3)) {
@@ -1367,6 +1559,7 @@ public class PacketEntity {
         // the pending interpolation path is replaced by the attachment position.
         if (passengerPhysicalBox == null) passengerPhysicalBox = box.copy();
         else passengerPhysicalBox.set(box);
+        snappedPhysicalBox = null;
         clientPhysicalPosition = positionFromCollisionBox(box);
         clientPhysicalPositionExact = true;
     }
@@ -1387,6 +1580,27 @@ public class PacketEntity {
         }
     }
 
+    /**
+     * Leaves a rider of the local player's riding trees on the seat it holds now, the one its last Entity#rideTick or
+     * the handler's Entity#positionRider gave it. Entity#stopRiding keeps its InterpolationHandler: a path it still
+     * follows stays, and its next tick shifts that path by the seat minus where its last step left it before stepping
+     * (AbstractInterpolationHandler#adjustInterpolationTargetFromDeltas); an idle rider settles on the seat through
+     * {@link #settleAtSeat}. A rider without that seat keeps its position.
+     */
+    public void settleAtCommittedSeat(CultPlayer player) {
+        if (riding == null || passengerPhysicalBox == null) return;
+        if (newPacketLocation != null
+                && newPacketLocation.hasActiveInterpolationTarget()
+                && newPacketLocation.getExactMovementLocation() != null) {
+            snappedPhysicalBox = passengerPhysicalBox;
+            passengerPhysicalBox = null;
+            clientPhysicalPosition = positionFromCollisionBox(snappedPhysicalBox, clientPhysicalPosition);
+            clientPhysicalPositionExact = true;
+            return;
+        }
+        settleAtSeat(player, passengerPhysicalBox.copy());
+    }
+
     public void setPositionRaw(SimpleCollisionBox box, float yaw, float pitch) {
         setPositionRaw(box);
         setClientPhysicalRotation(yaw, pitch);
@@ -1397,8 +1611,9 @@ public class PacketEntity {
      * Entity#snapTo (Entity#moveTo before 1.21.5), which leaves the running interpolation in place: the entity sits at
      * {@code box} and its next step lerps on from there. From 1.21.5, InterpolationHandler#interpolate first shifts the
      * path it still follows by the jump from where its last step left the entity, where the shifted target is collision
-     * free; before it, LivingEntity#aiStep lerps toward the unshifted lerp target. A path whose current location is not
-     * exact is replaced by {@code box}.
+     * free; a changed target arriving before that tick takes the snapped position as that reference, so nothing
+     * shifts. Before 1.21.5, LivingEntity#aiStep lerps toward the unshifted lerp target. A path whose current location
+     * is not exact is replaced by {@code box}.
      */
     public void snapTo(CultPlayer player, SimpleCollisionBox box, float yaw, float pitch) {
         if (newPacketLocation == null
@@ -1412,10 +1627,12 @@ public class PacketEntity {
         clientPhysicalPositionExact = true;
         setClientPhysicalRotation(yaw, pitch);
         if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_5)) {
-            carryInterpolationTargetByLocalPhysics(player);
+            // The path keeps the transform its last step left; the entity shows the snapped box until it next ticks.
+            snappedPhysicalBox = box.copy();
+        } else {
+            newPacketLocation.setExactMovementLocation(box);
+            newPacketLocation.setExactRotation(yaw, pitch);
         }
-        newPacketLocation.setExactMovementLocation(box);
-        newPacketLocation.setExactRotation(yaw, pitch);
         desyncClientPos = snappedPosition;
     }
 
@@ -1429,6 +1646,7 @@ public class PacketEntity {
             setPositionRaw(box, yaw, pitch);
             return;
         }
+        snappedPhysicalBox = null;
         clientPhysicalPosition = positionFromCollisionBox(box);
         clientPhysicalPositionExact = true;
         setClientPhysicalRotation(yaw, pitch);
@@ -1438,7 +1656,11 @@ public class PacketEntity {
         this.clientPhysicalYaw = yaw;
         this.clientPhysicalPitch = pitch;
         this.clientPhysicalYawCurrent = true;
+        onClientRotationPlaced();
     }
+
+    /** The yaw and pitch were set apart from an interpolation step. */
+    protected void onClientRotationPlaced() {}
 
     private Vec3 positionFromCollisionBox(SimpleCollisionBox box) {
         return new Vec3((box.maxX - box.minX) / 2 + box.minX, box.minY, (box.maxZ - box.minZ) / 2 + box.minZ);
@@ -1470,6 +1692,10 @@ public class PacketEntity {
             Vec3 feet = positionFromCollisionBox(passengerPhysicalBox);
             passengerPhysicalBox = GetBoundingBox.getBoundingBoxFromPosAndSize(feet.x, feet.y, feet.z, width, height);
         }
+        if (snappedPhysicalBox != null) {
+            Vec3 feet = positionFromCollisionBox(snappedPhysicalBox);
+            snappedPhysicalBox = GetBoundingBox.getBoundingBoxFromPosAndSize(feet.x, feet.y, feet.z, width, height);
+        }
     }
 
     public SimpleCollisionBox getPossibleCollisionBoxes() {
@@ -1483,6 +1709,7 @@ public class PacketEntity {
      */
     public SimpleCollisionBox getPossibleCollisionBoxes(SimpleCollisionBox out, SimpleCollisionBox scratch) {
         if (passengerPhysicalBox != null && riding != null) return out.set(passengerPhysicalBox);
+        if (snappedPhysicalBox != null) return out.set(snappedPhysicalBox);
         newPacketLocation.getPossibleLocationCombined(out);
         if (oldPacketLocation != null) {
             ReachInterpolationData.combineCollisionBox(
@@ -1502,12 +1729,48 @@ public class PacketEntity {
      */
     public SimpleCollisionBox getPossibleMovementCollisionBoxes(SimpleCollisionBox out, SimpleCollisionBox scratch) {
         if (passengerPhysicalBox != null && riding != null) return out.set(passengerPhysicalBox);
-        newPacketLocation.getPossibleMovementLocationCombined(out);
-        if (oldPacketLocation != null) {
-            ReachInterpolationData.combineCollisionBox(
-                    oldPacketLocation.getPossibleMovementLocationCombined(scratch), out, out);
+        if (snappedPhysicalBox != null) return out.set(snappedPhysicalBox);
+        ReachInterpolationData current = newPacketLocation;
+        ReachInterpolationData old = oldPacketLocation;
+        if (movementBoundsValid
+                && current.boundsStamp(this) == movementBoundsNewStamp
+                && (old == null ? 0L : old.boundsStamp(this)) == movementBoundsOldStamp) {
+            return out.set(
+                    movementBoundsMinX,
+                    movementBoundsMinY,
+                    movementBoundsMinZ,
+                    movementBoundsMaxX,
+                    movementBoundsMaxY,
+                    movementBoundsMaxZ,
+                    movementBoundsFullBlock);
         }
+        current.claimBoundsOwner(this);
+        if (old != null) old.claimBoundsOwner(this);
+        current.getPossibleMovementLocationCombined(out);
+        if (old != null) {
+            ReachInterpolationData.combineCollisionBox(old.getPossibleMovementLocationCombined(scratch), out, out);
+        }
+        movementBoundsMinX = out.minX;
+        movementBoundsMinY = out.minY;
+        movementBoundsMinZ = out.minZ;
+        movementBoundsMaxX = out.maxX;
+        movementBoundsMaxY = out.maxY;
+        movementBoundsMaxZ = out.maxZ;
+        movementBoundsFullBlock = out.isFullBlock();
+        movementBoundsNewStamp = current.boundsStamp(this);
+        movementBoundsOldStamp = old == null ? 0L : old.boundsStamp(this);
+        movementBoundsValid = true;
         return out;
+    }
+
+    /** Drops the memo {@link #getPossibleMovementCollisionBoxes(SimpleCollisionBox, SimpleCollisionBox)} keeps. */
+    public void invalidateMovementBounds() {
+        movementBoundsValid = false;
+    }
+
+    /** A stamp no snapshot this entity claimed before holds; never 0. */
+    public long nextMovementBoundsStamp() {
+        return ++movementBoundsStamps;
     }
 
     /**
@@ -1528,6 +1791,7 @@ public class PacketEntity {
 
     public List<SimpleCollisionBox> getPossibleMovementCollisionBoxCandidates() {
         if (passengerPhysicalBox != null && riding != null) return List.of(passengerPhysicalBox.copy());
+        if (snappedPhysicalBox != null) return List.of(snappedPhysicalBox.copy());
         List<SimpleCollisionBox> candidates = new ArrayList<>();
         if (oldPacketLocation != null) {
             candidates.addAll(oldPacketLocation.getPossibleMovementLocations());
@@ -1539,6 +1803,7 @@ public class PacketEntity {
     /** The number of {@link #getPossibleMovementCollisionBoxCandidates()}. */
     public int possibleMovementCollisionBoxCandidateCount() {
         if (passengerPhysicalBox != null && riding != null) return 1;
+        if (snappedPhysicalBox != null) return 1;
         int count = newPacketLocation.possibleMovementLocationCount();
         if (oldPacketLocation != null) count += oldPacketLocation.possibleMovementLocationCount();
         return count;
@@ -1547,6 +1812,7 @@ public class PacketEntity {
     /** Writes the {@code index}th of {@link #getPossibleMovementCollisionBoxCandidates()} into {@code out}. */
     public SimpleCollisionBox possibleMovementCollisionBoxCandidate(int index, SimpleCollisionBox out) {
         if (passengerPhysicalBox != null && riding != null) return out.set(passengerPhysicalBox);
+        if (snappedPhysicalBox != null) return out.set(snappedPhysicalBox);
         if (oldPacketLocation != null) {
             int old = oldPacketLocation.possibleMovementLocationCount();
             if (index < old) return oldPacketLocation.possibleMovementLocation(index, out);
@@ -1575,6 +1841,7 @@ public class PacketEntity {
 
     public SimpleCollisionBox getExactMovementCollisionBox() {
         if (passengerPhysicalBox != null && riding != null) return passengerPhysicalBox.copy();
+        if (snappedPhysicalBox != null) return snappedPhysicalBox.copy();
         if (newPacketLocation == null || oldPacketLocation != null) {
             return null;
         }
@@ -1585,6 +1852,15 @@ public class PacketEntity {
 
     public long getClientTickOrder() {
         return clientTickOrder;
+    }
+
+    /** Reads the header and one field of each line an entity tick reads first, changing nothing. */
+    public int touchTickLines() {
+        return (getClass() == PacketEntity.class ? 1 : 0)
+                + (clientPhysicalPositionExact ? 2 : 0)
+                + (riding == null ? 4 : 0)
+                + (clientPhysicalPosition == null ? 8 : 0)
+                + (newPacketLocation == null ? 16 : 0);
     }
 
     /** Whether {@code world} holds the chunk column containing {@code position}. */

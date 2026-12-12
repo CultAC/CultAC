@@ -35,6 +35,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.tools.JavaCompiler;
@@ -43,12 +45,14 @@ import javax.tools.ToolProvider;
 import org.junit.jupiter.api.Test;
 
 /**
- * Holds every call that kicks a player, cancels or rewrites a packet, resyncs or teleports to a condition on
- * {@code isObserveOnly()}, {@code shouldModifyPackets()} or {@code failsOpen()} (true in observe-only), or to an
- * entry in {@link #ALLOWED}. A call is guarded when
- * a condition naming the guard encloses it: an {@code if} or {@code ?:} around it, the left side of an {@code &&} or
- * {@code ||}, or an earlier {@code if (...) return|continue|break|throw} in an enclosing block. The scan is syntactic:
- * it resolves neither receivers nor the guard's polarity, which {@code ObserveOnlyTest} pins.
+ * Holds every call that kicks a player, cancels or rewrites a packet, resyncs or teleports to a condition on a
+ * player's {@code isObserveOnly()}, {@code shouldModifyPackets()}, {@code mayModifyPackets()} or {@code failsOpen()}
+ * (true in observe-only), or to an entry in {@link #ALLOWED}. A call is guarded when a condition naming the guard
+ * encloses it: an {@code if} or {@code ?:} around it, the left side of an {@code &&} or {@code ||}, or an earlier
+ * {@code if (...) return|continue|break|throw} in an enclosing block. The network's shared settings set the mode per
+ * backend server, so what runs for a player reads the player's mode; the instance's own mode,
+ * {@code getConfigManager().isObserveOnly()}, is read and guards only in the methods {@link #INSTANCE_MODE} lists. The
+ * scan is syntactic: it resolves neither receivers nor the guard's polarity, which {@code ObserveOnlyTest} pins.
  */
 class ObserveOnlyCallSiteTest {
     private static final List<String> MODULES = List.of(
@@ -90,8 +94,11 @@ class ObserveOnlyCallSiteTest {
             "resyncCancelledClick",
             "sendCorrections",
             "rejectPlace",
+            "rejectUse",
             "rejectDig",
             "rejectEarly",
+            "rejectInteract",
+            "abortTranslatedDig",
             "sendServerStates",
             "resyncFromServerView",
             "inject",
@@ -104,7 +111,27 @@ class ObserveOnlyCallSiteTest {
             "sendVehicleProtocolResync",
             "resyncPose");
 
-    private static final List<String> GUARDS = List.of("isObserveOnly()", "shouldModifyPackets()", "failsOpen()");
+    private static final List<String> GUARDS = List.of("shouldModifyPackets()", "mayModifyPackets()", "failsOpen()");
+    /** A player's mode: {@code isObserveOnly()} on any receiver but the config manager. */
+    private static final Pattern PLAYER_MODE = Pattern.compile("(?<!getConfigManager\\(\\)\\.)\\bisObserveOnly\\(\\)");
+
+    /** Each {@code file#method} reading the instance's own mode, under a {@code [] reason} line. */
+    private static final String INSTANCE_MODE = """
+            [] the instance's mode as /cult observe, /cult version, the host and the cloud panel show it
+            command/commands/CultObserve.java#mode()
+            command/commands/CultVersion.java#sendVersion(Sender)
+            cloud/transport/CloudConnection.java#agent()
+            runtime/EngineRuntime.java#isObserveOnly()
+            [] storage that fails to start in observe-only leaves the instance running
+            manager/datastore/DataStoreLifecycle.java#initialize(boolean)
+            [] the loaded config taking the network's value for the instance
+            network/routing/NetCommands.java#observeOnly(boolean)
+            [] a player whose backend server the network's settings leave to the instance
+            player/CultPlayer.java#isObserveOnly()
+            [] a connection without a player yet
+            events/packets/PacketPluginMessage.java#checkChannel(User,String)
+            protocol/netty/CultDecoder.java#process(ByteBuf,ModelRead)
+            """;
 
     /**
      * {@code [guard] reason} starts a section; {@code [] reason} starts a section of exceptions. Each entry is
@@ -113,8 +140,10 @@ class ObserveOnlyCallSiteTest {
      */
     private static final String ALLOWED = """
             [isExempt()] SetbackPolicy.isExempt() is true in observe-only
-            manager/player/setback/SetbackPolicy.java#executeTooHighLatencySetback(String) blockMovementsUntilResync
-            manager/player/setback/SetbackPolicy.java#executeViolationSetback(PredictionResult) blockMovementsUntilResync
+            manager/player/setback/SetbackPolicy.java#executeTooHighLatencySetback(String,boolean) blockMovementsUntilResync
+            manager/player/setback/SetbackPolicy.java#executeViolationSetback(PredictionResult,Check) blockMovementsUntilResync
+            [resyncs()] SetbackPolicy.resyncs() is false in observe-only
+            manager/player/setback/SetbackPolicy.java#executeForceResync(String) blockMovementsUntilResync
             [shouldBlockMovement()] true in observe-only only before the world loads; the codec forwards the client's packet
             checks/impl/combat/ReachCheck.java#handleInteract(PacketReceiveEvent,ServerboundInteract) setCancelled
             checks/impl/movement/timer/AbstractTimerCheck.java#recordModernMovePlayerPacket(PacketReceiveEvent,boolean) setCancelled
@@ -125,28 +154,32 @@ class ObserveOnlyCallSiteTest {
             checks/impl/badpackets/BadPacketsH.java#onUseItem(PacketReceiveEvent,CultPlayer,ServerboundUseItem) setCancelled
             [handleLegacySneak(] BadPacketsG rejects only under shouldModifyPackets()
             checks/impl/badpackets/BadPacketsG.java#onPlayerCommand(PacketReceiveEvent,CultPlayer,ServerboundPlayerCommand) setCancelled
-            [canceled] console commands are withheld in observe-only
-            manager/PunishmentManager.java#handleAlert(CultPlayer,Supplier,Supplier,Check) dispatchCommand
             [REJECT] AbstractTimerCheck rejects only under shouldModifyPackets()
             checks/impl/movement/timer/TimerCheck.java#onBedrockAuthInput(PacketReceiveEvent) setCancelled
             [] reached only from callers that return first in observe-only
+            bedrock/bridge/GeyserBedrockBridgeRuntime.java#processAuthInput(CultPlayer,PlayerAuthInputPacket) abortTranslatedDig
+            manager/PunishmentManager.java#dispatch(PunishGroup,ParsedCommand,Delivery,Check) dispatchCommand
             checks/impl/prediction/checks/NoSlow.java#clearFlaggedUse() clearActiveItem
             events/packets/patch/ResyncWorldUtil.java#resyncOnOwner(CultPlayer,int,int,int,int,int,int) sendServerStates
             manager/player/setback/CorrectionSender.java#sendSetback(SetBackData) sendSetback
             manager/player/setback/CorrectionSender.java#sendSetback(SetBackData,boolean) sendSetback
             manager/player/setback/CorrectionSender.java#sendSetback(SetBackData,boolean,boolean) sendSetback
-            manager/player/setback/SetbackPolicy.java#blockMovementsUntilResync(boolean,boolean,boolean,PredictionResult) sendSetback
+            manager/player/setback/CorrectionSender.java#sendSetback(SetBackData,boolean,boolean,SetbackReason,String,Check) sendSetback
+            manager/player/setback/SetbackPolicy.java#blockMovementsUntilResync(boolean,boolean,boolean,PredictionResult,SetbackReason,String,Check) sendSetback
             [] needs a Bedrock vehicle setback in flight; observe-only sends none and drops it when it starts
             manager/player/setback/VehicleTeleportTracker.java#transferBedrockVehicleSetback(int) sendDismounted
             [reachesServer(] CheckManagerListener.reachesServer(PacketReceiveEvent) is true in observe-only
             events/packets/listeners/CheckManagerListener.java#handle(PacketReceiveEvent,CultPlayer,Object) rejectEarly
             events/packets/listeners/CheckManagerListener.java#onContainerClick(PacketReceiveEvent,CultPlayer,InventoryClick) resyncCancelledClick
+            events/packets/listeners/CheckManagerListener.java#onUseItem(PacketReceiveEvent,CultPlayer,ServerboundUseItem) rejectUse
+            events/packets/listeners/CheckManagerListener.java#onUseItemOn(PacketReceiveEvent,CultPlayer,ServerboundUseItemOn) rejectPlace
             events/packets/listeners/CheckManagerListener.java#processPlayerActionReceive(PacketReceiveEvent,CultPlayer,ServerboundPlayerAction) rejectDig
             [] sends the correction its caller decided on; each caller is listed
             events/packets/patch/ResyncWorldUtil.java#sendServerStates(CultPlayer,Collection,int) sendCorrections x2
             manager/player/SetbackTeleportUtil.java#sendDismounted(SetBackData) sendSetback
             utils/latency/BlockActionReconciler.java#rejectEarly(Object) rejectDig
             utils/latency/BlockActionReconciler.java#rejectEarly(Object) rejectPlace
+            utils/latency/BlockActionReconciler.java#rejectEarly(Object) rejectUse
             utils/latency/BlockActionReconciler.java#send(Correction) sendCorrections
             utils/latency/BlockPredictionAckSender.java#sendAck(CultPlayer,int,Collection) sendCorrections
             utils/latency/BlockPredictionAckSender.java#sendCorrections(CultPlayer,int,boolean,Collection,Collection) sendCorrections
@@ -172,13 +205,24 @@ class ObserveOnlyCallSiteTest {
             checks/impl/movement/SetbackBlocker.java#handleMovePlayer(PacketReceiveEvent,ServerboundMovePlayer,boolean) replace
             checks/impl/movement/SetbackBlocker.java#handleMovePlayer(PacketReceiveEvent,ServerboundMovePlayer,boolean) setCancelled x2
             checks/impl/movement/SetbackBlocker.java#handleMoveVehicle(PacketReceiveEvent) setCancelled x6
+            checks/impl/movement/SetbackBlocker.java#onInteract(PacketReceiveEvent,CultPlayer,ServerboundInteract) setCancelled
             checks/impl/movement/SetbackBlocker.java#onJavaMovePlayerAfterChecks(PacketReceiveEvent) setCancelled
+            checks/impl/movement/SetbackBlocker.java#onPlayerAction(PacketReceiveEvent,CultPlayer,ServerboundPlayerAction) setCancelled
+            events/packets/listeners/CheckManagerListener.java#onUseItemOn(PacketReceiveEvent,CultPlayer,ServerboundUseItemOn) resync
             events/packets/listeners/CheckManagerListener.java#processMovePlayerReceive(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) replace x2
             events/packets/listeners/CheckManagerListener.java#processMovePlayerReceive(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) setCancelled x3
             events/packets/listeners/CheckManagerListener.java#processMoveVehicleReceive(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle) setCancelled x5
+            events/packets/listeners/CheckManagerListener.java#receiveJavaMoveVehicle(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,Vec3) replace
+            events/packets/listeners/CheckManagerListener.java#withholdDroppedAction(PacketReceiveEvent,CultPlayer) setCancelled
+            events/packets/listeners/PacketEntityAction.java#chargedReleaseData(PacketReceiveEvent,CultPlayer,ServerboundPlayerCommand) replace
+            events/packets/listeners/PacketEntityAction.java#chargedReleaseData(PacketReceiveEvent,CultPlayer,ServerboundPlayerCommand) setCancelled
             events/packets/listeners/PacketServerTeleport.java#onAcceptTeleportation(PacketReceiveEvent,CultPlayer,ServerboundAcceptTeleportation) setCancelled
             manager/player/PluginChannelManager.java#handle(String,byte[],PacketReceiveEvent) setCancelled
-            utils/latency/CompensatedInventory.java#onContainerClick(PacketReceiveEvent,CultPlayer,InventoryClick) setCancelled
+            manager/player/PluginChannelManager.java#withholdLargeChannelList(byte[],PacketReceiveEvent) setCancelled
+            utils/latency/CompensatedInventory.java#onContainerClick(PacketReceiveEvent,CultPlayer,InventoryClick) setCancelled x2
+            [] CultAC stays the only source of the linear interpolation channel it offers
+            events/packets/listeners/PacketServerChannels.java#onCustomPayload(PacketSendEvent,ClientboundCustomPayload) cancelFinally
+            events/packets/listeners/PacketServerChannels.java#onCustomPayload(PacketSendEvent,ClientboundCustomPayload) replace
             [] README: a non-finite rotation from the server is sent as 0
             events/packets/PacketServerPlayerRotation.java#onPlayerRotation(PacketSendEvent,CultPlayer,ClientboundPlayerRotation) replace
             [] README: the self pose strip; the health spoof breaks out on isObserveOnly() first
@@ -217,7 +261,8 @@ class ObserveOnlyCallSiteTest {
             bedrock/prediction/integration/BedrockReplayContextEvent.java#state(BedrockMovementState) replace
             bedrock/prediction/state/BedrockActorAttributes.java#replace(Map) replace
             checks/impl/prediction/runner/PacketModHandler.java#bundlePacketWithTrailingTransaction(PacketSendEvent,R) replace
-            events/packets/listeners/PacketPingListener.java#onPong(PacketReceiveEvent,CultPlayer,ServerboundPong) setCancelled
+            events/packets/listeners/PacketPingListener.java#onPong(PacketReceiveEvent,CultPlayer,ServerboundPong) cancelFinally
+            events/packets/listeners/PacketPingListener.java#onRetiredPong(PacketReceiveEvent,ServerboundPong) cancelFinally
             events/packets/worldreader/BasePacketWorldReader.java#handleBlockChange(CultPlayer,PacketSendEvent,BlockUpdate) replace
             events/packets/worldreader/BasePacketWorldReader.java#handleBlockEvent(CultPlayer,PacketSendEvent,ClientboundBlockEvent) replace
             network/PacketDispatcher.java#clear() replace
@@ -230,7 +275,7 @@ class ObserveOnlyCallSiteTest {
             bedrock/bridge/GeyserBedrockBridgeRuntime.java#releaseSession(Object) disconnect
             bedrock/bridge/GeyserBedrockBridgeRuntime.java#stop() disconnect
             bedrock/logging/BedrockPacketLogger.java#close() shutdown
-            cloud/CloudModule.java#shutdown() shutdown
+            cloud/CloudModule.java#shutdown() shutdown x2
             cloud/transport/SharedTransport.java#stopIfDone() shutdown x2
             manager/InitManager.java#<init>(Initable[]) shutdown
             manager/datastore/SharedDataStoreLifecycle.java#close() shutdown
@@ -243,6 +288,8 @@ class ObserveOnlyCallSiteTest {
             network/PacketConnections.java#disconnectRemainingUsers() disconnect
             network/logging/JavaPacketLogger.java#close() shutdown
             network/protocol/player/User.java#closeConnection() disconnect
+            network/routing/NetCommands.java#close() shutdown
+            network/routing/NetUpdates.java#close() shutdown
             platform/bukkit/CultACBukkitLoaderPlugin.java#disconnect(Channel) disconnect
             platform/bukkit/PaperInjector.java#disconnect(Channel) disconnect
             platform/bukkit/PaperRuntimeEntrypoint.java#disconnectChannel(Channel) disconnect
@@ -256,6 +303,9 @@ class ObserveOnlyCallSiteTest {
             reload/host/GenerationManager.java#stop() shutdown
             velocity/CultVelocityPlugin.java#login(PostLoginEvent) disconnect x2
             velocity/CultVelocityPlugin.java#shutdown(ProxyShutdownEvent) shutdown
+            [] a dormant connection that would keep part of CultAC's handlers
+            network/DormancyController.java#resume(Platform,DormantWatch) close
+            network/DormancyController.java#swap(Platform,CultConnection,boolean) close
             [] tasks and futures
             cloud/transport/CloudConnection.java#onNext(List) cancel
             companion/api/ApiModule.java#disable() cancel
@@ -278,11 +328,9 @@ class ObserveOnlyCallSiteTest {
             platform/bukkit/BukkitPlatformServer.java#runCommand(Sender,String,PlatformPlayer) dispatchCommand
             platform/bukkit/BukkitValidationBlocks.java#apply(PlatformPlayer,int,int,int,String,Runnable) setBlockData
             platform/bukkit/PaperInjector.java#injectNew(Channel) inject
-            platform/bukkit/PaperInjector.java#register() inject x2
             platform/bukkit/PaperRuntimeEntrypoint.java#attach(Object,Object) inject
             platform/bukkit/entity/BukkitCultEntity.java#eject() eject
             platform/bukkit/entity/BukkitCultEntity.java#teleportAsync(Location) teleportAsync
-            platform/bukkit/manager/BukkitItemResetHandler.java#resetItemUsage(PlatformPlayer) clearActiveItem
             platform/bukkit/player/BukkitPlatformPlayer.java#closeInventory() closeInventory
             platform/bukkit/player/BukkitPlatformPlayer.java#eject() eject
             platform/bukkit/player/BukkitPlatformPlayer.java#kickPlayer(String) kickPlayer
@@ -292,8 +340,8 @@ class ObserveOnlyCallSiteTest {
             platform/velocity/VelocityConnectionAdapter.java#disconnect(Component) disconnect
             platform/velocity/VelocityPlayer.java#closeInventory() inject
             platform/velocity/VelocityPlayer.java#kickPlayer(String) disconnect
-            platform/velocity/VelocityServer.java#dispatchCommand(Sender,String,PlatformPlayer) dispatchCommand x2
-            platform/velocity/VelocityServer.java#dispatchCommand(Sender,String,PlatformPlayer,AbstractCheck,double,String) dispatchCommand
+            platform/velocity/VelocityServer.java#dispatchCommand(Sender,String,PlatformPlayer) dispatchCommand
+            platform/velocity/VelocityServer.java#dispatchRouted(Sender,String,PlatformPlayer) dispatchCommand
             player/CultPlayer.java#closeInventorySafely() closeInventory
             player/CultPlayer.java#disconnect(Component) closeConnection
             player/CultPlayer.java#disconnect(Component) disconnectPacket
@@ -325,14 +373,17 @@ class ObserveOnlyCallSiteTest {
     @Test
     void everyGameplayCallIsGuardedOrListed() throws IOException {
         Map<String, Allowed> allowed = allowed();
+        Set<String> instanceMode = instanceMode();
         List<String> problems = new ArrayList<>();
-        scan().forEach((key, calls) -> {
+        scan().sites().forEach((key, calls) -> {
             Allowed entry = allowed.remove(key);
             List<String> guards = new ArrayList<>(GUARDS);
             if (entry != null && entry.guard() != null) guards.add(entry.guard());
+            if (instanceMode.contains(key.substring(0, key.lastIndexOf(' ')))) guards.add("isObserveOnly()");
             long open = calls.stream()
-                    .filter(conditions ->
-                            conditions.stream().noneMatch(c -> guards.stream().anyMatch(c::contains)))
+                    .filter(conditions -> conditions.stream()
+                            .noneMatch(c -> PLAYER_MODE.matcher(c).find()
+                                    || guards.stream().anyMatch(c::contains)))
                     .count();
             long expected = entry == null ? 0 : entry.open();
             if (open != expected) problems.add(key + " x" + open + " (allowed " + expected + ")");
@@ -346,7 +397,37 @@ class ObserveOnlyCallSiteTest {
                         + String.join("\n  ", problems));
     }
 
+    @Test
+    void theInstanceModeIsReadOnlyWhereListed() throws IOException {
+        Set<String> listed = instanceMode();
+        Set<String> found = scan().instanceReads();
+        List<String> problems = new ArrayList<>();
+        for (String read : found) {
+            if (!listed.contains(read)) problems.add(read);
+        }
+        for (String read : listed) {
+            if (!found.contains(read)) problems.add(read + ": listed but not found");
+        }
+        assertTrue(
+                problems.isEmpty(),
+                "What runs for a player reads that player's isObserveOnly(), which follows their backend server. Read"
+                        + " getConfigManager().isObserveOnly() only for the instance itself and add it to"
+                        + " INSTANCE_MODE:\n  " + String.join("\n  ", problems));
+    }
+
     private record Allowed(String guard, long open) {}
+
+    /** The {@code file#method} entries of {@link #INSTANCE_MODE}, where the instance's mode guards gameplay too. */
+    private static Set<String> instanceMode() {
+        Set<String> listed = new TreeSet<>();
+        for (String line : INSTANCE_MODE.lines().map(String::strip).toList()) {
+            if (!line.isEmpty() && !line.startsWith("[")) listed.add(line);
+        }
+        return listed;
+    }
+
+    /** Each gameplay call with the conditions that enclose it, and each {@code file#method} reading the instance mode. */
+    private record Scan(Map<String, List<List<String>>> sites, Set<String> instanceReads) {}
 
     private static Map<String, Allowed> allowed() {
         Map<String, Allowed> allowed = new TreeMap<>();
@@ -368,11 +449,12 @@ class ObserveOnlyCallSiteTest {
     }
 
     /** Each gameplay call, keyed by file, method and called name, as the conditions that enclose it. */
-    private static Map<String, List<List<String>>> scan() throws IOException {
+    private static Scan scan() throws IOException {
         Path repository = Path.of("").toAbsolutePath();
         while (!Files.exists(repository.resolve("settings.gradle.kts"))) repository = repository.getParent();
         JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
         Map<String, List<List<String>>> sites = new TreeMap<>();
+        Set<String> instanceReads = new TreeSet<>();
         try (StandardJavaFileManager files = javac.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
             for (String module : MODULES) {
                 Path root = repository.resolve(module).resolve("src/main/java");
@@ -389,26 +471,38 @@ class ObserveOnlyCallSiteTest {
                             .toString()
                             .replace('\\', '/')
                             .replaceFirst("^ac/cult/(cultac/)?", "");
-                    new Finder(file, sites).scan(unit, null);
+                    new Finder(file, sites, instanceReads).scan(unit, null);
                 }
             }
         }
-        return sites;
+        return new Scan(sites, instanceReads);
     }
 
     private static final class Finder extends TreePathScanner<Void, Void> {
         private final String file;
         private final Map<String, List<List<String>>> sites;
+        private final Set<String> instanceReads;
 
-        Finder(String file, Map<String, List<List<String>>> sites) {
+        Finder(String file, Map<String, List<List<String>>> sites, Set<String> instanceReads) {
             this.file = file;
             this.sites = sites;
+            this.instanceReads = instanceReads;
         }
 
         @Override
         public Void visitMethodInvocation(MethodInvocationTree call, Void unused) {
             String name = name(call.getMethodSelect());
             if (name != null && GAMEPLAY.contains(name) && affectsGameplay(name, call)) record(name);
+            if ("isObserveOnly".equals(name)
+                    && call.getMethodSelect() instanceof MemberSelectTree member
+                    && member.getExpression().toString().endsWith("getConfigManager()")) {
+                TreePath at = getCurrentPath();
+                while (!(at.getLeaf() instanceof MethodTree
+                        || at.getParentPath().getLeaf() instanceof ClassTree)) {
+                    at = at.getParentPath();
+                }
+                instanceReads.add(file + "#" + ownerName(at.getLeaf()));
+            }
             return super.visitMethodInvocation(call, unused);
         }
 

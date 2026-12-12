@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
-import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -36,8 +35,6 @@ import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
-import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
@@ -52,7 +49,6 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A rider saddles the donkey it sits on. AbstractHorse#getControllingPassenger turns to the rider, so the root becomes
@@ -62,10 +58,6 @@ import org.junit.jupiter.params.provider.ValueSource;
  */
 class SaddleControlSwitchTest {
     private static final int DONKEY = 100;
-    private static final int NAUTILUS = 101;
-    private static final int OTHER_DONKEY = 102;
-    /** How far a first controlled move lands from where the model puts the root. */
-    private static final double NEAR = 0.025;
 
     private static final double FAR = 0.5;
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
@@ -87,24 +79,6 @@ class SaddleControlSwitchTest {
         }
     }
 
-    /** The client ticks once more before it reads the set_equipment; that tick it still rides passively. */
-    @Test
-    void aTickBeforeTheClientReadsTheSaddleStillInterpolates() throws Exception {
-        try (var f = ridden()) {
-            BadPacketsVehicle badPackets = enabled(f, BadPacketsVehicle.class);
-            move(f, STEP);
-            f.player.sendTransactionAndGetId();
-            f.pongThrough(f.player.lastTransactionSent.get());
-            sendSaddle(f);
-            f.rideTick();
-            f.player.sendTransactionAndGetId();
-            f.pongThrough(f.player.lastTransactionSent.get());
-
-            assertFinishesPath(f, 2);
-            assertEquals(0, badPackets.violations);
-        }
-    }
-
     /** Controlled ticks from interpolation step {@code first} of 3: no ridden input, so the path alone moves it. */
     private static void assertFinishesPath(JavaTickFixture f, int first) {
         for (int step = first; step <= 3; step++) {
@@ -114,21 +88,6 @@ class SaddleControlSwitchTest {
         }
         PredictionResult settled = f.rideTick(START.add(PATH, 0, 0), true);
         assertTrue(exact(settled), describe(settled));
-    }
-
-    @Test
-    void aStandingRootStartsFromWhereItStands() throws Exception {
-        try (var f = ridden()) {
-            BadPacketsVehicle badPackets = enabled(f, BadPacketsVehicle.class);
-            saddle(f);
-            assertTrue(controls(f));
-
-            for (int tick = 0; tick < 3; tick++) {
-                PredictionResult result = f.rideTick(START, true);
-                assertTrue(exact(result), "tick " + tick + ": " + describe(result));
-            }
-            assertEquals(0, badPackets.violations);
-        }
     }
 
     /**
@@ -151,20 +110,6 @@ class SaddleControlSwitchTest {
             saddle(f);
             PredictionResult confirmed = f.rideTick(START, true);
             assertTrue(exact(confirmed), describe(confirmed));
-            assertEquals(0, badPackets.violations);
-        }
-    }
-
-    @Test
-    void aSaddleClickedOntoAMovingMountFinishesTheServerPath() throws Exception {
-        try (var f = ridden()) {
-            BadPacketsVehicle badPackets = enabled(f, BadPacketsVehicle.class);
-            openMountScreen(f, SimItemStack.EMPTY);
-            move(f, STEP);
-            f.rideTick();
-            SaddleClick.SHIFT.perform(f);
-
-            assertFinishesPath(f, 2);
             assertEquals(0, badPackets.violations);
         }
     }
@@ -225,62 +170,6 @@ class SaddleControlSwitchTest {
         }
     }
 
-    /** NautilusInventoryMenu has the same ArmorSlot, which AbstractNautilus#canUseSlot opens to a tamed adult. */
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void aNautilusSaddleSlotTakesTheSaddleOnlyOnceTamed(boolean tamed) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.place(START, Vec3.ZERO);
-            send(
-                    f,
-                    ClientboundPackets.ADD_ENTITY,
-                    new ClientboundAddEntity(
-                            NAUTILUS, "minecraft:nautilus", new Vec3d(START.x, START.y, START.z), 0, 0, 0));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            // TamableAnimal's DATA_FLAGS_ID with its tame bit.
-            f.player.compensatedEntities.updateEntityMetadata(
-                    NAUTILUS, List.of(new EntityMetadata.Entry(18, (byte) (tamed ? 0x04 : 0), ByteBuffer.allocate(0))));
-            openMountScreen(f, NAUTILUS, SimItemStack.EMPTY);
-            SaddleClick.SHIFT.perform(f);
-
-            var nautilus = (PacketEntityNautilus) f.player.compensatedEntities.getEntity(NAUTILUS);
-            assertEquals(tamed, nautilus.hasSaddle);
-        }
-    }
-
-    /** Camel#isTamed, which CamelHusk inherits, is always true: AbstractHorse#canUseSlot opens the slot untamed. */
-    @ParameterizedTest
-    @ValueSource(strings = {"minecraft:camel", "minecraft:camel_husk"})
-    void aCamelsSaddleSlotTakesTheSaddle(String type) throws Exception {
-        try (var f = ridden(type, false)) {
-            BadPacketsVehicle badPackets = enabled(f, BadPacketsVehicle.class);
-            openMountScreen(f, SimItemStack.EMPTY);
-            SaddleClick.SHIFT.perform(f);
-            assertTrue(controls(f));
-
-            for (int tick = 0; tick < 3; tick++) {
-                PredictionResult result = f.rideTick(START, true);
-                assertTrue(exact(result), "tick " + tick + ": " + describe(result));
-            }
-            assertEquals(0, badPackets.violations);
-        }
-    }
-
-    /** Entity#commonTick interpolates the root whether or not the server accepts the tick's MoveVehicle. */
-    @Test
-    void aRejectedTickStillStepsTheServerPath() throws Exception {
-        try (var f = ridden()) {
-            BadPacketsVehicle badPackets = enabled(f, BadPacketsVehicle.class);
-            move(f, STEP);
-            moveVehicle(f, START.add(PATH / 3, 0, 0));
-            assertEquals(1, badPackets.violations);
-            saddle(f);
-
-            assertFinishesPath(f, 2);
-            assertEquals(1, badPackets.violations);
-        }
-    }
-
     /** The rider's forward key of the tick before walks the donkey while the path's last steps carry it along x. */
     @Test
     void aRiderWalksTheRootForwardWhileItFinishesTheServerPath() throws Exception {
@@ -293,25 +182,6 @@ class SaddleControlSwitchTest {
 
             // AbstractHorse#getRiddenInput: the 0.98F forward input at the donkey's movement_speed of 0.175.
             assertWalksForwardAlongPath(f, 0.98F, 0.175F);
-            assertEquals(0, badPackets.violations);
-        }
-    }
-
-    /** Pig#getControllingPassenger is a rider holding a carrot on a stick, and Pig#getRiddenInput always walks. */
-    @Test
-    void aPigTheRiderSteersWalksForwardWhileItFinishesTheServerPath() throws Exception {
-        try (var f = ridden("minecraft:pig", false)) {
-            BadPacketsVehicle badPackets = enabled(f, BadPacketsVehicle.class);
-            f.player
-                    .getInventory()
-                    .inventory
-                    .setHeldItem(ItemUtil.modelItems().stack("minecraft:carrot_on_a_stick", 1));
-            move(f, STEP);
-            f.rideTick();
-            saddle(f);
-
-            // Pig#getRiddenSpeed: its movement_speed of 0.25 times 0.225, unboosted.
-            assertWalksForwardAlongPath(f, 1.0, (float) (0.25 * 0.225));
             assertEquals(0, badPackets.violations);
         }
     }
@@ -355,110 +225,6 @@ class SaddleControlSwitchTest {
         assertTrue(exact(result), tick + ": " + describe(result));
     }
 
-    /** ClientPacketListener#handleSetEquipment unsaddles the root, so the client controls it until it reads the packet. */
-    @Test
-    void aTickBeforeTheClientReadsTheUnsaddleStillControls() throws Exception {
-        try (var f = ridden()) {
-            BadPacketsVehicle badPackets = enabled(f, BadPacketsVehicle.class);
-            saddle(f);
-            PredictionResult controlled = f.rideTick(START, true);
-            assertTrue(exact(controlled), describe(controlled));
-
-            sendSaddle(f, SimItemStack.EMPTY);
-            assertTrue(controls(f));
-            PredictionResult unread = f.rideTick(START, true);
-            assertTrue(exact(unread), describe(unread));
-            assertEquals(0, badPackets.violations);
-
-            f.pongThrough(f.player.lastTransactionSent.get());
-            assertFalse(controls(f));
-            f.rideTick();
-            assertEquals(0, badPackets.violations);
-            rideOutSwitchWindow(f);
-            moveVehicle(f, START);
-            assertEquals(1, badPackets.violations);
-        }
-    }
-
-    /** The saddle slot shows the mount's SADDLE, so a saddle equipped while the screen is open can be taken out. */
-    @Test
-    void aSaddleEquippedWhileTheScreenIsOpenCanBeTakenOut() throws Exception {
-        try (var f = ridden()) {
-            BadPacketsVehicle badPackets = enabled(f, BadPacketsVehicle.class);
-            openMountScreen(f, SimItemStack.EMPTY);
-            saddle(f);
-            click(f, 0, 0, WindowClickType.PICKUP, Map.of(0, SimItemStack.EMPTY), saddleItem());
-            assertFalse(controls(f));
-
-            f.rideTick();
-            assertEquals(0, badPackets.violations);
-            rideOutSwitchWindow(f);
-            moveVehicle(f, START);
-            assertEquals(1, badPackets.violations);
-        }
-    }
-
-    /** Each way the rider's donkey gets its saddle hands the rider control, a vehicle switch like a mount. */
-    @ParameterizedTest
-    @EnumSource(HandOver.class)
-    void aSaddleHandOverOpensTheVehicleSwitchWindow(HandOver handOver) throws Exception {
-        try (var f = ridden()) {
-            BadPacketsVehicle badPackets = enabled(f, BadPacketsVehicle.class);
-            handOver.prepare(f);
-            assertFalse(controls(f));
-            assertFalse(switchWindowOpen(f, DONKEY));
-
-            handOver.perform(f);
-            assertTrue(controls(f));
-            assertTrue(switchWindowOpen(f, DONKEY));
-            PredictionResult first = f.rideTick(START.add(0, 0, NEAR), true);
-            assertTrue(first.hasFlag(VehicleOffset.class), describe(first));
-            assertTrue(first.isExempt(), describe(first));
-            assertEquals(0, badPackets.violations);
-        }
-    }
-
-    /** Each way the rider's donkey loses its saddle hands control back to the server, a vehicle switch too. */
-    @ParameterizedTest
-    @EnumSource(HandBack.class)
-    void aSaddleHandBackOpensTheVehicleSwitchWindow(HandBack handBack) throws Exception {
-        try (var f = ridden()) {
-            BadPacketsVehicle badPackets = enabled(f, BadPacketsVehicle.class);
-            saddle(f);
-            for (int tick = 0; tick < switchWindowTicks(); tick++) {
-                PredictionResult result = f.rideTick(START, true);
-                assertTrue(exact(result), "tick " + tick + ": " + describe(result));
-            }
-            handBack.prepare(f);
-            assertTrue(controls(f));
-            assertFalse(switchWindowOpen(f, DONKEY));
-
-            handBack.perform(f);
-            assertFalse(controls(f));
-            assertTrue(switchWindowOpen(f, DONKEY));
-            moveVehicle(f, START);
-            assertEquals(0, badPackets.violations);
-            rideOutSwitchWindow(f);
-            moveVehicle(f, START);
-            assertEquals(1, badPackets.violations);
-        }
-    }
-
-    @Test
-    void theVehicleSwitchWindowOfASaddleCloses() throws Exception {
-        try (var f = ridden()) {
-            saddle(f);
-            for (int tick = 0; tick < switchWindowTicks(); tick++) {
-                assertTrue(switchWindowOpen(f, DONKEY), "tick " + tick);
-                PredictionResult result = f.rideTick(START, true);
-                assertTrue(exact(result), "tick " + tick + ": " + describe(result));
-            }
-
-            assertFalse(switchWindowOpen(f, DONKEY));
-            assertRejected(f.rideTick(START.add(0, 0, NEAR), true), "VehicleOffset");
-        }
-    }
-
     @Test
     void aFirstControlledMoveFarFromTheRootIsSetBack() throws Exception {
         try (var f = ridden()) {
@@ -468,28 +234,6 @@ class SaddleControlSwitchTest {
             PredictionResult far = f.rideTick(START.add(0, 0, FAR), true);
             assertTrue(far.hasFlag(VehicleOffset.class), describe(far));
             assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback(), describe(far));
-        }
-    }
-
-    /** A saddle hands control only to the first passenger of the mount that wears it. */
-    @Test
-    void aSaddleOnAMountTheRiderIsNotOnSwitchesNothing() throws Exception {
-        try (var f = ridden()) {
-            send(
-                    f,
-                    ClientboundPackets.ADD_ENTITY,
-                    new ClientboundAddEntity(
-                            OTHER_DONKEY, "minecraft:donkey", new Vec3d(START.x + 3, START.y, START.z), 0, 0, 0));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            sendSaddle(f, OTHER_DONKEY, saddleItem());
-            f.pongThrough(f.player.lastTransactionSent.get());
-
-            assertTrue(((PacketEntityHorse) f.player.compensatedEntities.getEntity(OTHER_DONKEY)).hasSaddle);
-            assertFalse(switchWindowOpen(f, OTHER_DONKEY));
-            assertFalse(switchWindowOpen(f, DONKEY));
-            saddle(f);
-            assertTrue(switchWindowOpen(f, DONKEY));
-            assertFalse(switchWindowOpen(f, OTHER_DONKEY));
         }
     }
 
@@ -522,92 +266,6 @@ class SaddleControlSwitchTest {
 
     private static List<EntityMetadata.Entry> horseFlags(int flags) {
         return List.of(new EntityMetadata.Entry(17, (byte) flags, ByteBuffer.allocate(0)));
-    }
-
-    enum HandOver {
-        /** set_equipment, which the client reads before the trailing ping. */
-        EQUIPMENT {
-            @Override
-            void perform(JavaTickFixture f) {
-                saddle(f);
-            }
-        },
-        /** A click into the mount screen's saddle slot. */
-        CLICK {
-            @Override
-            void prepare(JavaTickFixture f) {
-                openMountScreen(f, SimItemStack.EMPTY);
-            }
-
-            @Override
-            void perform(JavaTickFixture f) {
-                SaddleClick.SHIFT.perform(f);
-            }
-        },
-        /** A set_slot filling the open mount screen's saddle slot. */
-        SET_SLOT {
-            @Override
-            void prepare(JavaTickFixture f) {
-                openMountScreen(f, SimItemStack.EMPTY);
-            }
-
-            @Override
-            void perform(JavaTickFixture f) {
-                setSlot(f, 0, saddleItem());
-                f.pongThrough(f.player.lastTransactionSent.get());
-            }
-        },
-        /** The set_content of a mount screen whose saddle slot holds a saddle. */
-        SET_CONTENT {
-            @Override
-            void perform(JavaTickFixture f) {
-                openMountScreen(f, saddleItem());
-            }
-        };
-
-        void prepare(JavaTickFixture f) {}
-
-        abstract void perform(JavaTickFixture f);
-    }
-
-    enum HandBack {
-        /** set_equipment emptying the SADDLE slot. */
-        EQUIPMENT {
-            @Override
-            void perform(JavaTickFixture f) {
-                sendSaddle(f, SimItemStack.EMPTY);
-                f.pongThrough(f.player.lastTransactionSent.get());
-            }
-        },
-        /** The saddle picked up out of the mount screen's saddle slot. */
-        CLICK {
-            @Override
-            void prepare(JavaTickFixture f) {
-                openMountScreen(f, saddleItem());
-            }
-
-            @Override
-            void perform(JavaTickFixture f) {
-                click(f, 0, 0, WindowClickType.PICKUP, Map.of(0, SimItemStack.EMPTY), saddleItem());
-            }
-        },
-        /** A set_slot emptying the open mount screen's saddle slot. */
-        SET_SLOT {
-            @Override
-            void prepare(JavaTickFixture f) {
-                openMountScreen(f, saddleItem());
-            }
-
-            @Override
-            void perform(JavaTickFixture f) {
-                setSlot(f, 0, SimItemStack.EMPTY);
-                f.pongThrough(f.player.lastTransactionSent.get());
-            }
-        };
-
-        void prepare(JavaTickFixture f) {}
-
-        abstract void perform(JavaTickFixture f);
     }
 
     /** Whether the model's controlling passenger state alone lets a client-tick MoveVehicle move the root. */

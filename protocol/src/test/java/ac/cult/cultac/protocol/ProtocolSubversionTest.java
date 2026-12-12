@@ -18,6 +18,7 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import java.util.OptionalInt;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -56,7 +57,7 @@ class ProtocolSubversionTest {
                 bytes.clear()
                         .writeByte(version.atLeast(ProtocolVersion.V1_21_4) ? 128 : 0)
                         .writeByte(1);
-                Wire.writeUuid(bytes, new java.util.UUID(1, 2));
+                Wire.writeUuid(bytes, new UUID(1, 2));
                 if (version.atLeast(ProtocolVersion.V1_21_4)) bytes.writeBoolean(true);
                 var info = read(version, ClientboundPackets.PLAYER_INFO_UPDATE, bytes);
                 assertEquals(
@@ -118,10 +119,10 @@ class ProtocolSubversionTest {
                         };
                 for (int ordinal = 0; ordinal < expected.length; ordinal++) {
                     bytes.clear().writeByte(7).writeByte(ordinal).writeByte(90);
-                    assertEquals(
-                            expected[ordinal],
-                            read(version, ServerboundPackets.PLAYER_COMMAND, bytes)
-                                    .action());
+                    var command = read(version, ServerboundPackets.PLAYER_COMMAND, bytes);
+                    assertEquals(expected[ordinal], command.action());
+                    bytes.readerIndex(0);
+                    assertWrittenBytes(version, ServerboundPackets.PLAYER_COMMAND, command, bytes);
                 }
                 bytes.clear().writeByte(7).writeByte(expected.length).writeByte(0);
                 assertThrows(
@@ -144,7 +145,7 @@ class ProtocolSubversionTest {
                 assertWrittenBytes(version, ClientboundPackets.ENTITY_MOTION, motion, bytes);
 
                 bytes.clear().writeByte(7);
-                Wire.writeUuid(bytes, new java.util.UUID(1, 2));
+                Wire.writeUuid(bytes, new UUID(1, 2));
                 Wire.writeVarInt(
                         bytes,
                         ProtocolData.load(version)
@@ -161,33 +162,36 @@ class ProtocolSubversionTest {
                 assertEquals(12, spawn.data());
                 assertEquals(new Vec3d(1, -1, 0), spawn.velocity());
 
-                bytes.clear().writeDouble(1).writeDouble(2).writeDouble(3);
-                if (compact) bytes.writeFloat(4).writeInt(5);
-                bytes.writeBoolean(true).writeDouble(0.25).writeDouble(-0.5).writeDouble(1);
-                // Particle and sound suffixes are deliberately unconsumed.
-                bytes.writeByte(99);
-                assertEquals(
-                        new Vec3d(0.25, -0.5, 1),
-                        read(version, ClientboundPackets.EXPLODE, bytes).knockback());
+                // 26.4's explode has no knockback; ExplodeCodecTest holds its layout.
+                if (!version.atLeast(ProtocolVersion.V26_4)) {
+                    bytes.clear().writeDouble(1).writeDouble(2).writeDouble(3);
+                    if (compact) bytes.writeFloat(4).writeInt(5);
+                    bytes.writeBoolean(true).writeDouble(0.25).writeDouble(-0.5).writeDouble(1);
+                    // Particle and sound suffixes are deliberately unconsumed.
+                    bytes.writeByte(99);
+                    assertEquals(
+                            new Vec3d(0.25, -0.5, 1),
+                            read(version, ClientboundPackets.EXPLODE, bytes).knockback());
 
-                bytes.clear().writeDouble(1).writeDouble(2).writeDouble(3);
-                if (compact) bytes.writeFloat(4).writeInt(0);
-                bytes.writeBoolean(true).writeDouble(0.25).writeDouble(-0.5).writeDouble(1);
-                Wire.writeVarInt(
-                        bytes,
-                        ModelRegistryData.load(version)
-                                .registry("minecraft:particle_type")
-                                .id("minecraft:explosion"));
-                Wire.writeVarInt(bytes, 0);
-                Wire.writeString(bytes, "minecraft:entity.generic.explode", 32767);
-                bytes.writeBoolean(false);
-                if (compact) Wire.writeVarInt(bytes, 0);
-                if (version.atLeast(ProtocolVersion.V26_3)) bytes.writeBoolean(true);
-                assertWrittenBytes(
-                        version,
-                        ClientboundPackets.EXPLODE,
-                        new ClientboundExplode(new Vec3d(1, 2, 3), new Vec3d(0.25, -0.5, 1)),
-                        bytes);
+                    bytes.clear().writeDouble(1).writeDouble(2).writeDouble(3);
+                    if (compact) bytes.writeFloat(4).writeInt(0);
+                    bytes.writeBoolean(true).writeDouble(0.25).writeDouble(-0.5).writeDouble(1);
+                    Wire.writeVarInt(
+                            bytes,
+                            ModelRegistryData.load(version)
+                                    .registry("minecraft:particle_type")
+                                    .id("minecraft:explosion"));
+                    Wire.writeVarInt(bytes, 0);
+                    Wire.writeString(bytes, "minecraft:entity.generic.explode", 32767);
+                    bytes.writeBoolean(false);
+                    if (compact) Wire.writeVarInt(bytes, 0);
+                    if (version.atLeast(ProtocolVersion.V26_3)) bytes.writeBoolean(true);
+                    assertWrittenBytes(
+                            version,
+                            ClientboundPackets.EXPLODE,
+                            new ClientboundExplode(new Vec3d(1, 2, 3), new Vec3d(0.25, -0.5, 1)),
+                            bytes);
+                }
 
                 bytes.clear().writeFloat(90);
                 if (compact) bytes.writeBoolean(true);

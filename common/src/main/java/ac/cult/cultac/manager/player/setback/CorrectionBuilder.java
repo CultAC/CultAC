@@ -15,6 +15,7 @@ import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.TransactionVel;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
@@ -125,12 +126,19 @@ public final class CorrectionBuilder {
                 && flagged != null
                 && !player.isBedrockMovement()
                 && flagged.getSimulationContext().getVehicle() != null;
-        boolean onFootTick = simulateNext
+        Vec3 serverVehiclePosition = vehicleSimulated ? null : unplacedVehiclePosition(safe);
+        boolean onFootTick = serverVehiclePosition == null
+                && simulateNext
                 && lastPrediction != null
                 && !player.compensatedEntities.getSelf().inVehicle();
+        // Entity#collide and LivingEntity#travelInAir read Entity#onGround as the correction tick starts.
+        boolean startOnGround =
+                onFootTick && lastPrediction.getSimulationContext().getLastOnGround().determineOptimistically();
         // We don't want to make it IMPOSSIBLE for high ping players to play after taking knockback
         // If the player isn't really moving at all, don't bother
-        if (onFootTick && request.ignoreUnchanged() && SetbackPhysics.barelyMoves(player, position, clientVel)) {
+        if (onFootTick
+                && request.ignoreUnchanged()
+                && SetbackPhysics.barelyMoves(player, position, clientVel, startOnGround)) {
             return null;
         }
         // Use Java's correction tick for both platforms. The caller owns whether
@@ -157,7 +165,7 @@ public final class CorrectionBuilder {
                 // Entity#move multiplies the movement by the stuck speed before Entity#collide.
                 if (stuckSpeedMultiplier != null) clientVel = clientVel.multiply(stuckSpeedMultiplier);
 
-                Vec3 collide = Collisions.collide(player, clientVel.x, clientVel.y, clientVel.z);
+                Vec3 collide = Collisions.collide(player, clientVel.x, clientVel.y, clientVel.z, startOnGround);
                 // Entity#move's verticalCollisionBelow for the correction tick.
                 expectedOnGround = clientVel.y < 0.0D && clientVel.y != collide.y;
 
@@ -200,7 +208,7 @@ public final class CorrectionBuilder {
                         context.getWorldData().getInWater().determineOptimistically(),
                         context.getWorldData().getInLava().determineOptimistically(),
                         context.usesFallFlyingMovement(),
-                        context.getLastOnGround().determineOptimistically(),
+                        startOnGround,
                         stuckSpeedMultiplier != null,
                         context);
             } finally {
@@ -217,6 +225,9 @@ public final class CorrectionBuilder {
                             player, flagged, lastPrediction, movement, null)
                     .iterator()
                     .next();
+        } else if (serverVehiclePosition != null) {
+            position = serverVehiclePosition;
+            clientVel = Vec3.ZERO;
         }
 
         if (bedrockVehicle && profileState != null) {
@@ -259,6 +270,18 @@ public final class CorrectionBuilder {
             }
         }
         return data;
+    }
+
+    /**
+     * Where the server has the vehicle a Java setback moves when the safe position is not one of that vehicle's, such
+     * as an on-foot position from before the server seated the player; null otherwise.
+     */
+    private Vec3 unplacedVehiclePosition(SetbackPosWithVector safe) {
+        if (player.isBedrockMovement()) return null;
+        SetbackEntity moved = SetbackEntity.current(player);
+        if (moved.isPlayer() || moved.equals(safe.getOwner())) return null;
+        TrackerData tracked = player.compensatedEntities.getTrackedEntity(moved.vehicleId());
+        return tracked == null ? null : new Vec3(tracked.getX(), tracked.getY(), tracked.getZ());
     }
 
     /**

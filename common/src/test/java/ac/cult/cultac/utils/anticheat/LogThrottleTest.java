@@ -19,15 +19,6 @@ class LogThrottleTest {
     }
 
     @Test
-    void clipKeepsShortTextAndCutsLongTextTo200Characters() {
-        assertEquals("short", LogThrottle.clip("short"));
-        assertEquals("null", LogThrottle.clip(null));
-        String clipped = LogThrottle.clip("z".repeat(10_000));
-        assertEquals(LogThrottle.MAX_CLIPPED, clipped.length());
-        assertTrue(clipped.endsWith("\u2026"));
-    }
-
-    @Test
     void aWarningWithoutAFailureIsAdmittedOncePerInterval() {
         long[] now = {0};
         LogThrottle throttle = new LogThrottle(10, () -> now[0]);

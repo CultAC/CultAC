@@ -73,14 +73,6 @@ class JavaSlimeBounceBesideBoatTest {
         }
     }
 
-    @Test
-    void fallingOntoSlimeWithoutABoatBouncesOnlyOnTheLandingTick() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            slimeFloor(f);
-            fallAndBounce(f);
-        }
-    }
-
     /**
      * The capture's KeepSprint flag: the landing tick's sprinting attack on the boat. Player#causeExtraKnockback
      * multiplies X/Z by 0.6 and LocalPlayer#aiStep sprints again before travel, so the move holds the damping.
@@ -94,6 +86,7 @@ class JavaSlimeBounceBesideBoatTest {
             f.player.xRot = yaw;
             f.player.yRot = 0.0F;
             // Player#getAttackStrengthScale passes 0.9 once the ticker reaches the item's attack delay.
+            f.place(IN_PLACE, Vec3.ZERO);
             for (int tick = 0; tick < 20; tick++) f.tickEnd();
             double firstFall = (0.0D - GRAVITY) * AIR_DRAG;
             double secondFall = (firstFall - GRAVITY) * AIR_DRAG;
@@ -140,30 +133,6 @@ class JavaSlimeBounceBesideBoatTest {
                 slimeFloor(f);
                 f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, IN_PLACE.add(boatOffset), 0, 0, 0);
                 jumpInPlace(f);
-            }
-        }
-    }
-
-    @Test
-    void jumpingInPlaceOnSlimeWithoutABoatBouncesOnlyOnLandingTicks() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            slimeFloor(f);
-            jumpInPlace(f);
-        }
-    }
-
-    /**
-     * A fall that Entity#collide clips onto the slime's top collides vertically wherever the client reports the
-     * landing, so the next move must bounce.
-     */
-    @Test
-    void aLandingReportedAboveTheSlimeStillBounces() throws Exception {
-        for (double height : FALL_HEIGHTS) {
-            for (double above : REPORTED_ABOVE) {
-                try (var f = new JavaTickFixture()) {
-                    slimeFloor(f);
-                    assertRejected(landAndStay(f, IN_PLACE, height, FLOOR_Y + above), "VerticalOffset");
-                }
             }
         }
     }

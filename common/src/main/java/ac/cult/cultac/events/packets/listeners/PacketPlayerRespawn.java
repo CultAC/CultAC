@@ -13,16 +13,19 @@ import ac.cult.cultac.checks.impl.breaking.AirLiquidBreak;
 import ac.cult.cultac.checks.impl.breaking.FastBreak;
 import ac.cult.cultac.checks.impl.combat.FairReach;
 import ac.cult.cultac.checks.impl.elytra.ElytraC;
+import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.events.packets.PacketChangeGameState;
 import ac.cult.cultac.events.packets.RegistryGenerationAlerts;
 import ac.cult.cultac.network.CultPacketHandler;
+import ac.cult.cultac.network.CultWrite;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundLogin;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerCombatKill;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHealth;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -32,10 +35,18 @@ import ac.cult.cultac.utils.data.SprintingState;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
 import ac.cult.cultac.utils.enums.Pose;
+import ac.cult.cultac.utils.latency.ClientInterpolationOptIn;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
+import org.jetbrains.annotations.Nullable;
 
 public class PacketPlayerRespawn {
+
+    @CultPacketHandler
+    public void onPlayerCombatKill(
+            PacketSendEvent<ClientboundPlayerCombatKill> event, CultPlayer player, ClientboundPlayerCombatKill packet) {
+        if (packet.playerId() == player.entityID) player.blockActionReconciler.deathSent();
+    }
 
     // HIGH
     @CultPacketHandler
@@ -49,10 +60,14 @@ public class PacketPlayerRespawn {
         player.sendTransaction();
         int preceding = player.lastTransactionSent.get();
 
-        final PacketEntitySelf healthSelf = player.compensatedEntities.getSelf();
+        final int level = player.compensatedWorld.level();
         if (packet.health() <= 0) {
             player.latencyUtils.addRealTimeTaskNow(() -> {
-                healthSelf.isDead = true;
+                PacketEntitySelf self = healthTarget(player, level);
+                if (self != null) self.isDead = true;
+                if (self != null && player.isBedrockMovement()) {
+                    player.checkManager.getSimulationProcessor().markBedrockDeath();
+                }
                 player.checkManager.getListener(BadPacketsM.class).onDeath();
             });
         }
@@ -61,13 +76,26 @@ public class PacketPlayerRespawn {
         boolean bundled = player.runAtTrailingProof(event, () -> {
             player.food = packet.food();
             player.clientItemUse.foodReceived();
-            if (packet.health() > 0) healthSelf.isDead = false;
-            player.compensatedEntities.getSelf().setHealth(packet.health());
+            PacketEntitySelf self = healthTarget(player, level);
+            if (self == null) return;
+            if (packet.health() > 0) self.isDead = false;
+            self.setHealth(packet.health());
         });
         // A higher food level refuses more starts and permits more sprinting.
         if (!bundled) {
             player.latencyUtils.addRealTimeTask(preceding, () -> player.food = Math.max(player.food, packet.food()));
         }
+    }
+
+    /**
+     * The self ClientPacketListener#handleSetHealth writes when the client reads health sent in {@code level}, or null.
+     * A respawn replaces the self only once the client reads it, so health sent after the respawn reaches the new
+     * player. A LOGIN replaces it when sent: Java's handleLogin LocalPlayer starts at full health, so health sent
+     * before it reaches no current self, while Geyser's session player keeps its health across a LOGIN.
+     */
+    private static @Nullable PacketEntitySelf healthTarget(CultPlayer player, int level) {
+        if (!player.isBedrockMovement() && level != player.compensatedWorld.level()) return null;
+        return player.compensatedEntities.getSelf();
     }
 
     @CultPacketHandler("clientbound.start_configuration")
@@ -87,6 +115,11 @@ public class PacketPlayerRespawn {
         // handles transaction split between JOIN_GAME and server teleport
 
         player.packetStateData.showsDeathScreen = packet.showDeathScreen();
+        final boolean interpolationOffered = ClientInterpolationOptIn.offeredAtLogin(player);
+        player.interpolationOptIn.loginSent(interpolationOffered);
+        if (interpolationOffered) {
+            event.getWritesBeforeSend().add(new CultWrite(player.interpolationOptIn.offer(), true));
+        }
         final boolean newJavaLocalPlayer =
                 !player.isBedrockMovement() && !player.packetStateData.javaLocalPlayerPresent;
         event.getTasksAfterSend().add(() -> {
@@ -95,6 +128,8 @@ public class PacketPlayerRespawn {
             // before new self metadata can start another use; receipt resets only client state.
             // reset() preserves accumulated debt.
             if (newJavaLocalPlayer) player.itemUseBurst.reset();
+            // A Java login places a new LocalPlayer, whose ticks start with it.
+            if (!player.isBedrockMovement()) player.checkManager.getListener(DumbTimer.class).resetTimerWindow();
         });
 
         var spawnInfo = packet.spawnInfo();
@@ -115,6 +150,10 @@ public class PacketPlayerRespawn {
         clearFairReachLevel(player);
         player.compensatedEntities.vehicles.clearServerVehicle();
         final PacketEntitySelf freshSelf = new PacketEntitySelf(player);
+        // Geyser's JavaLoginTranslator keeps the session player for a server switch and resends only its movement
+        // speed (SessionPlayerEntity#resetAttributes). The first LOGIN precedes the actor's creation.
+        if (player.isBedrockMovement()) freshSelf.keepBedrockActorFrom(player.compensatedEntities.playerEntity);
+        player.compensatedEntities.loginsSent++;
         player.compensatedEntities.playerEntity = freshSelf;
         // ClientPacketListener#handleLogin clears clientLoaded until ServerboundPlayerLoadedPacket.
         player.packetStateData.playerLoadedIntoLevel = false;
@@ -123,7 +162,7 @@ public class PacketPlayerRespawn {
         player.packetStateData.lastSentTickPitch = Float.NaN;
         player.packetStateData.lastSendPositionYaw = Float.NaN;
         player.packetStateData.lastSendPositionPitch = Float.NaN;
-        if (!player.isBedrockMovement()) player.onLocalPlayerCreated();
+        if (!player.isBedrockMovement()) player.onLocalPlayerCreated(spawnInfo.portalCooldown());
         if (!player.isBedrockMovement()) {
             // Minecraft#clearClientLevel discards the LocalPlayer before a reconfiguration login.
             player.isSprinting = false;
@@ -137,9 +176,6 @@ public class PacketPlayerRespawn {
         // identity-compared deque with the constructor-time instance, so re-seed it from the
         // replacement or isSelf() stays false forever after every login.
         player.cameraEntity.reset();
-        // Preserve the current Bedrock jump strength across Geyser backend switches.
-        // Geyser's SessionPlayerEntity.resetAttributes only sends movement speed
-        // (SessionPlayerEntity.java:462-471), so the Bedrock player keeps this value.
         player.compensatedEntities.resetClientTickOrder();
         player.compensatedEntities
                 .getSelf()
@@ -155,16 +191,24 @@ public class PacketPlayerRespawn {
         // Its replacement player has no prior travel carry, ground state or active use.
         // Apply only when the ping after LOGIN proves that ordered client processing.
         if (!player.isBedrockMovement()) {
+            // Minecraft#clearClientLevel leaves a reconfigured client without a MultiPlayerGameMode until
+            // ClientPacketListener#handleLogin creates one, so every set_carried_item from here on comes from the new
+            // one. Its echo of the server's set_held_slot can arrive ahead of the answer to the ping after LOGIN.
+            if (newJavaLocalPlayer) player.checkManager.getListener(BadPacketsA.class).resetCarriedIndex();
             player.latencyUtils.addRealTimeTaskNext(() -> {
                 player.compensatedWorld.clearChunks();
                 player.compensatedWorld.clearPistonLikeState();
                 player.compensatedEntities.clearClientLevel();
+                player.interpolationOptIn.loginHandled(interpolationOffered);
                 // ClientPacketListener#handleLogin's LocalPlayer#resetPos zeroes the new player's velocity.
                 player.compensatedFireworks.localPlayerReplaced(false);
                 player.compensatedWorld.isRaining = false;
-                player.checkManager.getListener(BadPacketsA.class).resetCarriedIndex();
+                // A LOGIN without a reconfiguration replaces a game mode whose slots can still be on their way.
+                if (!newJavaLocalPlayer) player.checkManager.getListener(BadPacketsA.class).resetCarriedIndex();
                 player.checkManager.getListener(AirLiquidBreak.class).resetPending();
                 player.checkManager.getListener(FastBreak.class).resetDestroyDelay();
+                player.openWindow.closeFromLogin();
+                player.checkManager.getListener(BadPacketsM.class).onLogin();
                 // ClientPacketListener#handleLogin runs MultiPlayerGameMode#setLocalMode on the local player.
                 PacketChangeGameState.applyGameModeAbilities(player, loginMode, newJavaLocalPlayer);
                 // ClientPacketListener#handleLogin gives the local player a new KeyboardInput, even one it keeps.
@@ -183,13 +227,21 @@ public class PacketPlayerRespawn {
                     player.packetStateData.respawnShiftPending = false;
                     player.isGliding = false;
                     player.isInBed = false;
+                    // A fresh LocalPlayer starts with default living flags and no spin attack.
+                    player.isRiptidePose = false;
+                    player.riptideSpinDamage = false;
+                    player.riptideSpinAttackTicks = 0;
+                    player.riptideSpinCertain = false;
                     player.packetStateData.packetPlayerOnGround = false;
+                    player.packetStateData.sentPositionCache.onNewLocalPlayer();
                     player.checkManager.getSimulationProcessor().handleRespawn();
                 }
             });
             event.getTasksAfterSend().add(player::sendTransaction);
         }
         player.serverSentSelfSharedFlags = null;
+        player.forwardedShift = false;
+        player.serverSentSelfLivingFlags = null;
         player.compensatedWorld.onClientLogin();
         var dimensionType = dimensionType(player, spawnInfo.dimensionTypeId());
         if (dimensionType != null) {
@@ -202,6 +254,7 @@ public class PacketPlayerRespawn {
         player.compensatedWorld.clientSeaLevel(spawnInfo.seaLevel());
         player.compensatedWorld.clientBiomeZoomSeed(spawnInfo.biomeZoomSeed());
         player.compensatedWorld.resetClientPredictions();
+        player.blockActionReconciler.loginSent();
         player.checkManager.getListener(BadPacketsH.class).resetLevel();
         player.getGhostBlockMitigator().clearLevel();
         final long joinedAt = System.currentTimeMillis();
@@ -246,8 +299,10 @@ public class PacketPlayerRespawn {
         if (dimensionType != null)
             player.compensatedWorld.setLastClientboundDimension(worldName, dimensionType.dimension());
         else player.compensatedWorld.setLastClientboundUnresolved(worldName);
-        // The server's new player entity starts from default shared flags.
+        // The server's new player entity starts from default shared and living flags.
         player.serverSentSelfSharedFlags = null;
+        player.forwardedShift = false;
+        player.serverSentSelfLivingFlags = null;
 
         // Force the player to accept a teleport before respawning
         // (We won't process movements until they accept a teleport, we won't let movements though either)
@@ -275,12 +330,15 @@ public class PacketPlayerRespawn {
             });
         }
         event.getTasksAfterSend().add(player::sendTrailingTransaction);
+        if (player.blockActionReconciler.isServerRespawn()) {
+            event.getTasksAfterSend().add(() -> player.blockActionReconciler.serverRespawned(!worldChange));
+        }
 
         final boolean keepEntityData = packet.shouldKeep(ClientboundRespawn.KEEP_ENTITY_DATA);
         final boolean keepAttributeModifiers = packet.shouldKeep(ClientboundRespawn.KEEP_ATTRIBUTE_MODIFIERS);
-        // TODO: What does keep all metadata do?
         // A later login replaces this level; its respawn must not touch the new one.
         int level = player.compensatedWorld.level();
+        final int vehicleSends = player.compensatedEntities.vehicles.serverVehicleSends();
         final Runnable applyRespawnState = () -> {
             setbacks.respawnRead();
             if (level != player.compensatedWorld.level()) return;
@@ -293,15 +351,30 @@ public class PacketPlayerRespawn {
             // shift at the first LocalPlayer#aiStep.
             player.packetStateData.respawnShiftPending =
                     !player.isBedrockMovement() && player.packetStateData.knownInput.shift();
-            // KEEP_ENTITY_DATA copies the old pose, which refreshPlayerPose below takes from the old shift key.
-            if (!keepEntityData || player.isBedrockMovement()) player.isSneaking = false;
+            if (!player.isBedrockMovement()) player.boatData.onNewKeyboardInput();
+            // LocalPlayer#isShiftKeyDown reads the fresh KeyboardInput's Input.EMPTY until the first aiStep.
+            player.isSneaking = false;
             // ClientPacketListener#handleRespawn gives every new LocalPlayer a fresh KeyboardInput.
             FlightToggle.reset(player.packetStateData, keepEntityData);
             final BadPacketsF badPacketsF = player.checkManager.getListener(BadPacketsF.class);
             badPacketsF.exemptNext = true;
             player.lastOnGround = false;
-            player.isGliding = false;
-            player.isInBed = false;
+            // ClientPacketListener#handleRespawn copies the old shared flags, fall flying included, only for
+            // KEEP_ENTITY_DATA.
+            if (!keepEntityData || player.isBedrockMovement()) player.isGliding = false;
+            if (!player.isBedrockMovement()) {
+                // The copied living flags keep a riptide pose, and the copied sleeping position keeps the player
+                // asleep until the server wakes it; LivingEntity only checks the bed on the server. A new
+                // LocalPlayer's autoSpinAttackTicks always start at 0.
+                if (!keepEntityData) {
+                    player.isRiptidePose = false;
+                    player.isInBed = false;
+                }
+                player.riptideSpinAttackTicks = 0;
+                player.riptideSpinCertain = false;
+            } else {
+                player.isInBed = false;
+            }
             // Respawn permits one glide-state re-entry.
             ElytraC elytraC = player.checkManager.getListener(ElytraC.class);
             if (elytraC != null) {
@@ -349,13 +422,19 @@ public class PacketPlayerRespawn {
             player.dimension = dimension;
             player.world = worldName;
 
-            player.compensatedEntities.vehicles.clearServerVehicle(); // All entities get removed on respawn
-            final PacketEntitySelf respawnedSelf =
-                    new PacketEntitySelf(player, player.compensatedEntities.playerEntity);
+            // All entities get removed on respawn. A mount sent after this respawn already replaced the state this
+            // clears: Entity#teleportCrossDimension seats its passengers on the vehicle's copy in the same server
+            // tick, and that copy's pairing mounts the player before the client can answer the respawn.
+            if (player.compensatedEntities.vehicles.serverVehicleSends() == vehicleSends) {
+                player.compensatedEntities.vehicles.clearServerVehicle();
+            }
+            final PacketEntitySelf oldSelf = player.compensatedEntities.playerEntity;
+            final PacketEntitySelf respawnedSelf = new PacketEntitySelf(player, oldSelf);
             if (player.isBedrockMovement()) {
-                // Java replaces its player here; the Bedrock actor keeps attributes until wire updates replace them.
-                respawnedSelf.bedrockRuntimeId = player.compensatedEntities.playerEntity.bedrockRuntimeId;
-                respawnedSelf.bedrockAttributes = player.compensatedEntities.playerEntity.bedrockAttributes;
+                // Geyser's JavaRespawnTranslator restores the actor's health on every respawn.
+                respawnedSelf.keepBedrockActorFrom(oldSelf);
+            } else if (keepEntityData) {
+                respawnedSelf.keepEntityDataFrom(oldSelf);
             }
             player.compensatedEntities.playerEntity = respawnedSelf;
             // Same self-instance replacement as login: re-seed the identity-compared camera
@@ -366,9 +445,7 @@ public class PacketPlayerRespawn {
                 player.checkManager
                         .getListener(ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAutoJump.class)
                         .reset();
-                player.checkManager
-                        .getCheck(ac.cult.cultac.checks.impl.badpackets.BadPacketsV.class)
-                        .onNewLocalPlayer();
+                player.packetStateData.sentPositionCache.onNewLocalPlayer();
             }
             if (worldChange || player.isBedrockMovement()) player.compensatedEntities.resetClientTickOrder();
             else player.compensatedEntities.appendSelfToClientTickOrder();
@@ -384,18 +461,25 @@ public class PacketPlayerRespawn {
             player.packetStateData.lastSentTickPitch = Float.NaN;
             player.packetStateData.lastSendPositionYaw = Float.NaN;
             player.packetStateData.lastSendPositionPitch = Float.NaN;
-            if (!player.isBedrockMovement()) player.onLocalPlayerCreated();
+            if (!player.isBedrockMovement()) player.onLocalPlayerCreated(spawnInfo.portalCooldown());
             player.sprintState.onRespawn(keepEntityData, keepAttributeModifiers);
             player.swimState.onRespawn(keepEntityData);
             player.attackStrength.reset();
+            // The new LocalPlayer's autoSpinAttackDmg starts at 0.
+            player.riptideSpinDamage = false;
             player.combatAttributes.onRespawn(keepAttributeModifiers);
             player.isSprinting = !player.isBedrockMovement() && player.sprintState.flag();
             player.vehicleData.camelSprintingState = SprintingState.STOPPED;
             badPacketsF.lastSprinting = player.isSprinting;
-            if (!keepEntityData) player.pose = Pose.STANDING;
-            player.refreshPlayerPose();
-            // LocalPlayer#isShiftKeyDown reads the fresh KeyboardInput's Input.EMPTY until the first aiStep.
-            player.isSneaking = false;
+            if (player.isBedrockMovement()) {
+                if (!keepEntityData) player.pose = Pose.STANDING;
+                player.refreshPlayerPose();
+            } else {
+                // KEEP_ENTITY_DATA copies the old pose; a fresh LocalPlayer starts STANDING. Player#updatePlayerPose
+                // replaces it only after the first aiStep, so a kept FALL_FLYING pose without fall flying still
+                // makes LocalPlayer#isMovingSlowly crawl for that tick.
+                player.refreshPlayerPose(keepEntityData ? player.pose : Pose.STANDING);
+            }
             player.gamemode = ac.cult.cultac.protocol.value.GameMode.valueOf(
                     spawnInfo.gameMode().name());
             player.canInstabuild = player.gamemode == ac.cult.cultac.protocol.value.GameMode.CREATIVE;
@@ -419,6 +503,7 @@ public class PacketPlayerRespawn {
         };
         // The respawned LocalPlayer carries no passengers.
         player.compensatedEntities.markSelfPassengersChange(player.lastTransactionSent.get() + 1);
+        player.openWindow.onRespawnSent(player.lastTransactionSent.get() + 1);
         player.latencyUtils.addRealTimeTaskNext(applyRespawnState);
     }
 }

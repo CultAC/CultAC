@@ -1,13 +1,11 @@
 package ac.cult.cultac.utils.data.packetentity;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
-import ac.cult.cultac.checks.impl.sprint.SprintD;
 import ac.cult.cultac.network.packet.EntityPositionPath;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.AttributeModifier;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
-import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.ClientAttributeInstance;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
@@ -35,13 +33,35 @@ public class PacketEntitySelf extends PacketEntity {
     @Setter
     int opLevel;
 
+    // LivingEntity's constructor sets DATA_HEALTH_ID to getMaxHealth(), a new player's default max_health of 20.
     @Getter
-    double health;
+    double health = 20.0D;
 
     public void setHealth(double health) {
         this.health = health;
         // SET_HEALTH and entity metadata both write LivingEntity's DATA_HEALTH_ID on the client.
         this.actionAlive = health > 0.0D;
+    }
+
+    /**
+     * ClientPacketListener#handleRespawn with KEEP_ENTITY_DATA gives the new LocalPlayer the old one's non-default
+     * synched data, in every supported release. LivingEntity defines DATA_HEALTH_ID as 1.0F, so any other health,
+     * a dead player's included, carries over with the death isDead tracks; at exactly 1.0F the new player keeps its
+     * max health.
+     */
+    public void keepEntityDataFrom(PacketEntitySelf old) {
+        if (Float.compare((float) old.health, 1.0F) == 0) return;
+        setHealth(old.health);
+        isDead = old.isDead;
+    }
+
+    /**
+     * A respawn or a server switch's LOGIN replaces the Java player, but Geyser keeps its session player: the Bedrock
+     * actor keeps its runtime ID and the attributes last written to it until wire updates replace them.
+     */
+    public void keepBedrockActorFrom(PacketEntitySelf old) {
+        bedrockRuntimeId = old.bedrockRuntimeId;
+        bedrockAttributes = old.bedrockAttributes;
     }
 
     // Player#blockInteractionRange and #entityInteractionRange read these attributes. Only server
@@ -182,19 +202,6 @@ public class PacketEntitySelf extends PacketEntity {
         // please don't send this type of packet to the player self, it's not possible in vanilla
     }
 
-    @Override
-    public void addPotionEffect(MovementEffect effect, int amplifier) {
-        // Blindness does not cancel sprinting that began before the effect.
-        if (effect == MovementEffect.BLINDNESS
-                && (potionsMap == null || !potionsMap.containsKey(MovementEffect.BLINDNESS))) {
-            SprintD check = player.checkManager.getCheck(SprintD.class);
-            if (check != null) {
-                check.startedSprintingBeforeBlind = player.isSprinting;
-            }
-        }
-        super.addPotionEffect(effect, amplifier);
-    }
-
     public double getBlockInteractionRange() {
         return blockInteractionRange.value();
     }
@@ -236,7 +243,8 @@ public class PacketEntitySelf extends PacketEntity {
             movementEfficiencyAttribute.clearModifiers();
             waterMovementEfficiencyAttribute.clearModifiers();
             refreshAttributeValues();
-            if (scale != keptScale) player.refreshPlayerPose();
+            // AttributeMap#assignBaseValues refreshes dimensions for the current pose; it does not choose another.
+            if (scale != keptScale) player.refreshPlayerPose(player.pose);
         }
     }
 

@@ -28,13 +28,60 @@ public final class ClientItemUseState {
             float slowestMultiplier,
             boolean canSprint,
             boolean required,
-            boolean definitelyUsing) {
+            boolean definitelyUsing,
+            float endedMultiplier) {
         public static final Snapshot NONE = new Snapshot(0, -1, -1, 1, 1, 1, true, false, false);
+
+        /** A snapshot with no ended use. */
+        public Snapshot(
+                long session,
+                int tick,
+                int proof,
+                float legalMultiplier,
+                float requiredMultiplier,
+                float slowestMultiplier,
+                boolean canSprint,
+                boolean required,
+                boolean definitelyUsing) {
+            this(
+                    session,
+                    tick,
+                    proof,
+                    legalMultiplier,
+                    requiredMultiplier,
+                    slowestMultiplier,
+                    canSprint,
+                    required,
+                    definitelyUsing,
+                    1);
+        }
     }
 
     public record ActiveUse(Hand hand, String itemKey) {}
 
     private record Use(Hand hand, SimItemStack stack, int remaining, SimItemStack boundStack) {}
+
+    /**
+     * A use the client started on its own in client tick {@code tick} while a completion of its previous use was in
+     * flight to it. {@code duration} is a consumable's use duration, which caps how long the restart may slow the
+     * client, and 0 for a use it holds until a release.
+     */
+    private record Restart(Hand hand, SimItemStack stack, int sequence, int tick, int duration) {
+        boolean cappedByItsDuration() {
+            return duration > 0;
+        }
+
+        /**
+         * The use duration has passed on the client ticks counted from the use_item, counted as the server's
+         * LivingEntity#updateUsingItem counts it: vanilla completes a use only on the server.
+         */
+        boolean ranItsDuration(int at) {
+            return cappedByItsDuration() && at - tick >= duration - 1;
+        }
+    }
+
+    /** Client ticks, from the first one after the end, that an ended use's multiplier stays a reality. */
+    private static final int ENDED_USE_TICKS = 11;
 
     /** One LivingEntity.completeUsingItem outcome: the used hand and its native inventory slot. */
     public record Completion(Hand hand, int slot) {}
@@ -50,6 +97,12 @@ public final class ClientItemUseState {
     private Snapshot prepared = Snapshot.NONE;
     private final Map<SimItemStack, Integer> possiblyChanged = new IdentityHashMap<>();
     private boolean possiblyFull;
+    // One per hand and item: the latest use_item of each, since acknowledgements are cumulative.
+    private final List<Restart> restarts = new ArrayList<>(2);
+    private int completionsInFlight;
+    private List<SimItemStack> ended = List.of();
+    private int endedFrom;
+    private boolean endedPending;
 
     /**
      * An uncertain start keeps the candidate while the client may equally not be using; the
@@ -94,16 +147,91 @@ public final class ClientItemUseState {
     }
 
     public void release() {
+        if (holdsUse()) {
+            var held = new ArrayList<SimItemStack>(candidates.size() + 1);
+            if (!inactive) for (Use use : candidates) held.add(use.stack());
+            if (obligation != null) held.add(obligation.stack());
+            ended = List.copyOf(held);
+            endedPending = true;
+        }
         candidates = List.of();
         inactive = true;
         obligation = null;
         // Do not rewrite prepared: a later release cannot excuse this tick's earlier movement.
     }
 
+    /**
+     * ServerboundPlayerAction RELEASE_USE_ITEM: LocalPlayer#releaseUsingItem ends every local use; the model keeps a
+     * restarted consumable open until its use duration caps it.
+     */
+    public void clientReleased() {
+        release();
+        if (!restarts.isEmpty()) restarts.removeIf(restart -> !restart.cappedByItsDuration());
+    }
+
     public void claimedSlotChanged() {
         // ServerGamePacketListenerImpl.handleSetCarriedItem stops MAIN_HAND use only.
         // The local client compares item types at its entity tick, not slot numbers.
         if (obligation != null && obligation.hand() == Hand.MAIN_HAND) obligation = null;
+        if (!restarts.isEmpty())
+            restarts.removeIf(restart -> restart.hand() == Hand.MAIN_HAND && !restart.cappedByItsDuration());
+    }
+
+    /**
+     * ServerboundPlayerCommand START_SPRINTING: LocalPlayer#canStartSprinting requires !isSlowDueToUsingItem, so the
+     * client holds no restarted use whose item blocks sprinting.
+     */
+    public void startedSprinting(ClientVersion version) {
+        if (!restarts.isEmpty())
+            restarts.removeIf(restart -> !effects(restart.stack(), version).canSprint());
+    }
+
+    /** A ClientboundEntityEvent(9) for the local player is sent; Player#handleEntityEvent completes the use on it. */
+    public void completionSent() {
+        completionsInFlight++;
+    }
+
+    public void completionHandled() {
+        completionsInFlight = Math.max(0, completionsInFlight - 1);
+    }
+
+    /**
+     * Whether a ServerboundUseItem received at this point starts a use the client holds before it has handled the
+     * completion of the use the model still holds: Minecraft#handleKeybinds starts a use only while the client is not
+     * using one.
+     */
+    public boolean restartsBeforeCompletion() {
+        return completionsInFlight > 0 && (!candidates.isEmpty() || obligation != null);
+    }
+
+    /**
+     * A consumable restarted in client tick {@code tick} may slow the client's travel, whatever the server answers,
+     * until its use duration has passed. Any other use may slow it until the client has handled the server's answer to
+     * {@code sequence}: the ClientboundBlockChangedAck of that sequence, which shares one client task with any start
+     * metadata of its flush bundle (CultPlayer#appendTrailingProofTransaction), so its proof is no earlier than theirs.
+     */
+    public void restarted(Hand hand, SimItemStack stack, int sequence, int tick) {
+        int duration = duration(stack);
+        if (stack.isEmpty() || duration == 0) return;
+        var consumable = ItemComponents.consumable(stack.components());
+        int timer = consumable != null && consumable.ticks() == duration ? duration : 0;
+        for (int i = 0; i < restarts.size(); i++) {
+            Restart open = restarts.get(i);
+            if (open.hand() != hand || !sameItem(open.stack(), stack)) continue;
+            if (sequence > open.sequence()) restarts.set(i, new Restart(hand, stack.copy(), sequence, tick, timer));
+            return;
+        }
+        restarts.add(new Restart(hand, stack.copy(), sequence, tick, timer));
+    }
+
+    /** The client handled ClientboundBlockChangedAck up to {@code sequence}. */
+    public void serverAnswered(int sequence) {
+        if (!restarts.isEmpty())
+            restarts.removeIf(restart -> !restart.cappedByItsDuration() && restart.sequence() <= sequence);
+    }
+
+    int openRestarts() {
+        return restarts.size();
     }
 
     public Snapshot prepare(
@@ -115,24 +243,28 @@ public final class ClientItemUseState {
             List<SimItemStack> hotbar) {
         if (lastPreparedTick == tick) return prepared;
         lastPreparedTick = tick;
-        var next = new ArrayList<Use>();
-        for (Use use : candidates) {
-            // Minecraft.tick syncs the selected slot BEFORE handleKeybinds. Selection
-            // during keybinds can therefore be unreported for this tick (and scroll
-            // can restore it before the next sync). Only inventory-proven stacks apply.
-            for (SimItemStack held : use.hand() == Hand.MAIN_HAND ? hotbar : List.of(off)) {
-                if (!sameItem(use.stack(), held)) {
-                    inactive = true;
-                    continue;
+        if (candidates.isEmpty()) {
+            candidates = List.of();
+        } else {
+            var next = new ArrayList<Use>();
+            for (Use use : candidates) {
+                // Minecraft.tick syncs the selected slot BEFORE handleKeybinds. Selection
+                // during keybinds can therefore be unreported for this tick (and scroll
+                // can restore it before the next sync). Only inventory-proven stacks apply.
+                for (SimItemStack held : use.hand() == Hand.MAIN_HAND ? hotbar : List.of(off)) {
+                    if (!sameItem(use.stack(), held)) {
+                        inactive = true;
+                        continue;
+                    }
+                    merge(next, new Use(use.hand(), held.copy(), nextRemaining(use.remaining()), held));
+                    // BrushItem.onUseTick directly releases when its pre-travel ray misses.
+                    // The movement packet's look is sent AFTER that callback, so it cannot
+                    // prove the callback's earlier ray hit a block.
+                    if (held.is("minecraft:brush")) inactive = true;
                 }
-                merge(next, new Use(use.hand(), held.copy(), nextRemaining(use.remaining()), held));
-                // BrushItem.onUseTick directly releases when its pre-travel ray misses.
-                // The movement packet's look is sent AFTER that callback, so it cannot
-                // prove the callback's earlier ray hit a block.
-                if (held.is("minecraft:brush")) inactive = true;
             }
+            candidates = List.copyOf(next);
         }
-        candidates = List.copyOf(next);
         if (candidates.isEmpty()) inactive = true;
         if (obligation != null) {
             SimItemStack held = obligation.hand() == Hand.MAIN_HAND ? main : off;
@@ -143,25 +275,72 @@ public final class ClientItemUseState {
         // LocalPlayer#modifyInput slows by any use the client may hold, including one it may have refused.
         float slowest = 1;
         boolean canSprint = inactive;
-        for (Use use : candidates) {
-            var effects = effects(use.stack(), version);
+        for (int i = 0; i < candidates.size(); i++) {
+            var effects = effects(candidates.get(i).stack(), version);
             legal = Math.max(legal, effects.speedMultiplier());
             slowest = Math.min(slowest, effects.speedMultiplier());
             canSprint |= effects.canSprint();
         }
         float required =
                 obligation == null ? 1 : effects(obligation.stack(), version).speedMultiplier();
+        slowest = Math.min(slowest, required);
+        if (!restarts.isEmpty()) restarts.removeIf(restart -> restart.ranItsDuration(tick));
+        for (Restart restart : restarts) {
+            SimItemStack held = restart.hand() == Hand.MAIN_HAND ? main : off;
+            // LivingEntity#updatingUsingItem stops a use whose hand holds another item; ItemStack#isSameItem
+            // matches a use stack consumed to empty with the empty hand and keeps that use. A restarted
+            // consumable stays open to its use duration whatever the hand holds.
+            if (!restart.cappedByItsDuration() && !held.isEmpty() && !sameItem(restart.stack(), held)) continue;
+            slowest = Math.min(slowest, effects(restart.stack(), version).speedMultiplier());
+        }
+        float endedMultiplier = endedMultiplier(tick, version);
         prepared = new Snapshot(
                 session,
                 tick,
                 proof,
                 legal,
                 required,
-                Math.min(slowest, required),
+                slowest,
                 canSprint,
                 obligation != null && required < 1,
-                !inactive && !candidates.isEmpty());
+                !inactive && !candidates.isEmpty(),
+                endedMultiplier);
         return prepared;
+    }
+
+    /** Whether {@link #prepare} reads its {@code hotbar} for the next tick: only a use candidate's hand reads it. */
+    public boolean preparesFromHotbar() {
+        for (int i = 0; i < candidates.size(); i++) if (candidates.get(i).hand() == Hand.MAIN_HAND) return true;
+        return false;
+    }
+
+    /**
+     * The slowest LocalPlayer#modifyInput multiplier of the use this state held before its last end, while the client
+     * ticks after that end still number fewer than {@link #ENDED_USE_TICKS}; 1 otherwise. Some 1.21.11 and later
+     * clients keep applying it after LocalPlayer#stopUsingItem. A use held again replaces it.
+     */
+    private float endedMultiplier(int tick, ClientVersion version) {
+        if (ended.isEmpty()) return 1;
+        if (holdsUse()) {
+            ended = List.of();
+            return 1;
+        }
+        if (endedPending) {
+            endedFrom = tick;
+            endedPending = false;
+        }
+        if (tick - endedFrom >= ENDED_USE_TICKS) {
+            ended = List.of();
+            return 1;
+        }
+        if (!version.isNewerThanOrEquals(ClientVersion.V_1_21_11)) return 1;
+        float slowest = 1;
+        for (SimItemStack stack : ended) slowest = Math.min(slowest, effects(stack, version).speedMultiplier());
+        return slowest;
+    }
+
+    private boolean holdsUse() {
+        return !inactive && !candidates.isEmpty() || obligation != null;
     }
 
     public boolean definitelyUsing() {
@@ -270,12 +449,25 @@ public final class ClientItemUseState {
         return new ActiveUse(first.hand(), itemKey);
     }
 
+    /** Whether every use candidate is a use of {@code itemKey} in {@code hand}; false without a candidate. */
+    public boolean everyCandidateUses(Hand hand, String itemKey) {
+        if (candidates.isEmpty()) return false;
+        for (int i = 0; i < candidates.size(); i++) {
+            Use use = candidates.get(i);
+            if (use.hand() != hand || !use.stack().itemKey().equals(itemKey)) return false;
+        }
+        return true;
+    }
+
     public boolean hasObligation() {
         return obligation != null;
     }
 
     public void reset() {
         release();
+        restarts.clear();
+        ended = List.of();
+        endedPending = false;
         lastPreparedTick = Integer.MIN_VALUE;
         prepared = Snapshot.NONE;
     }

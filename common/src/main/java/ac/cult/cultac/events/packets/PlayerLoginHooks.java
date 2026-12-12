@@ -1,10 +1,9 @@
 package ac.cult.cultac.events.packets;
 
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.cloud.CloudModule;
 import ac.cult.cultac.manager.datastore.PlayerToggleStore;
-import ac.cult.cultac.network.netty.channel.ChannelHelper;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
-import ac.cult.cultac.utils.anticheat.LogUtil;
 import java.util.function.BiConsumer;
 import org.jetbrains.annotations.NotNull;
 
@@ -18,11 +17,6 @@ public class PlayerLoginHooks implements ac.cult.cultac.network.UserLifecycleHoo
 
         var config = CultAPI.INSTANCE.getConfigManager();
 
-        if (config.getConfig().getBooleanElse("debug-pipeline-on-join", false)) {
-            String pipeline = ChannelHelper.pipelineHandlerNamesAsString(user.getChannel());
-            LogUtil.info("Pipeline: " + pipeline);
-        }
-
         CultAPI.INSTANCE.getPortalSync().joined(platformPlayer);
 
         // An adopted connection keeps its alert subscriptions and session; only the session row is extended.
@@ -34,9 +28,32 @@ public class PlayerLoginHooks implements ac.cult.cultac.network.UserLifecycleHoo
             return;
         }
 
-        if (platformPlayer.hasPermission("cult.alerts")
+        applyStaffState(platformPlayer);
+
+        CultAPI.INSTANCE
+                .getDataStoreLifecycle()
+                .liveWriteHooks()
+                .onJoinFromUserLogin(platformPlayer, user, System.currentTimeMillis());
+    }
+
+    /**
+     * The login steps of a player joining on a connection CultAC does not inspect, which need no CultAC player: portal
+     * sync, the alert scope, the alert, verbose and brand toggles and spectator hiding.
+     */
+    public static void joinedUninspected(@NotNull PlatformPlayer platformPlayer) {
+        CultAPI.INSTANCE.getPortalSync().joined(platformPlayer);
+        applyStaffState(platformPlayer);
+    }
+
+    /**
+     * Loads the alert scope, applies the alert, verbose and brand toggles, reads the cloud's for staff and hides a
+     * spectator.
+     */
+    private static void applyStaffState(@NotNull PlatformPlayer platformPlayer) {
+        boolean staff = platformPlayer.hasPermission("cult.alerts")
                 || platformPlayer.hasPermission("cult.verbose")
-                || platformPlayer.hasPermission("cult.brand")) {
+                || platformPlayer.hasPermission("cult.brand");
+        if (staff) {
             CultAPI.INSTANCE.getAlertManager().loadScope(platformPlayer);
         }
 
@@ -68,16 +85,15 @@ public class PlayerLoginHooks implements ac.cult.cultac.network.UserLifecycleHoo
                 "cult.brand.enable-on-join.silent",
                 (p, silent) -> CultAPI.INSTANCE.getAlertManager().toggleBrands(p, silent),
                 (p, value) -> CultAPI.INSTANCE.getAlertManager().setBrandsEnabled(p, value, true));
+        if (staff) {
+            CloudModule.staffJoined(platformPlayer);
+        }
 
+        var config = CultAPI.INSTANCE.getConfigManager();
         if (platformPlayer.hasPermission("cult.spectate")
                 && config.getConfig().getBooleanElse("spectators.hide-regardless", false)) {
             CultAPI.INSTANCE.getSpectateManager().onLogin(platformPlayer.getUniqueId());
         }
-
-        CultAPI.INSTANCE
-                .getDataStoreLifecycle()
-                .liveWriteHooks()
-                .onJoinFromUserLogin(platformPlayer, user, System.currentTimeMillis());
     }
 
     static void applyToggle(

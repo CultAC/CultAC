@@ -15,6 +15,7 @@ import ac.cult.cultac.events.packets.listeners.PacketPlayerSteer;
 import ac.cult.cultac.manager.datastore.DataStoreLifecycle;
 import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -215,10 +216,22 @@ class ScaledPlayerCollisionTest {
                 false));
     }
 
+    /** The recordings are of a 26.3 client, whose version an unidentified connection no longer takes. */
+    private static void recordedClient(CultPlayer player) {
+        try {
+            Field resolved = CultPlayer.class.getDeclaredField("resolvedClientVersion");
+            resolved.setAccessible(true);
+            resolved.set(player, ClientVersion.V_26_3);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     /** A player at {@code scale} in the air over empty chunks around ({@code x}, {@code z}), floored at y 61. */
     private CultPlayer scaled(int x, int z, float scale, float movementSpeed, boolean sprinting) {
         User user = TestUsers.create(new User.Profile(UUID.randomUUID(), ".Scaled_Fall"), new EmbeddedChannel());
         CultPlayer player = new CultPlayer(user);
+        recordedClient(player);
         players.add(player);
         player.gamemode = GameMode.SURVIVAL;
         CompensatedWorld world = player.compensatedWorld;
@@ -288,6 +301,7 @@ class ScaledPlayerCollisionTest {
     private CultPlayer player(float scale, float movementSpeed) {
         User user = TestUsers.create(new User.Profile(UUID.randomUUID(), ".Scaled_Jump"), new EmbeddedChannel());
         CultPlayer player = new CultPlayer(user);
+        recordedClient(player);
         players.add(player);
         player.gamemode = GameMode.SURVIVAL;
         CompensatedWorld world = player.compensatedWorld;

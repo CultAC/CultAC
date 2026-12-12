@@ -8,20 +8,21 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.World;
 import ac.cult.cultac.checks.CheckPermissions;
 import ac.cult.cultac.cloud.CloudModule;
 import ac.cult.cultac.manager.init.start.StartableInitable;
+import ac.cult.cultac.network.DormancyController;
+import ac.cult.cultac.network.DormantWatch;
 import ac.cult.cultac.network.PacketOwner;
 import ac.cult.cultac.network.codec.ClientPacketCodecs;
 import ac.cult.cultac.network.routing.NetworkModule;
 import ac.cult.cultac.platform.api.PlatformLoader;
 import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.platform.api.command.CommandService;
-import ac.cult.cultac.platform.api.manager.ItemResetHandler;
 import ac.cult.cultac.platform.api.manager.MessagePlaceHolderManager;
 import ac.cult.cultac.platform.api.manager.PermissionRegistrationManager;
 import ac.cult.cultac.platform.api.manager.PlatformPluginManager;
-import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.player.PlatformPlayerFactory;
 import ac.cult.cultac.platform.api.scheduler.PlatformScheduler;
 import ac.cult.cultac.platform.api.sender.SenderFactory;
+import ac.cult.cultac.platform.velocity.bridge.BackendNames;
 import ac.cult.cultac.platform.velocity.bridge.BridgeMessageListener;
 import ac.cult.cultac.platform.velocity.bridge.BridgeService;
 import ac.cult.cultac.platform.velocity.bridge.BridgeSession;
@@ -36,17 +37,18 @@ import ac.cult.cultac.protocol.ProtocolRuntime;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.WireValueDecoder;
 import ac.cult.cultac.protocol.data.ProtocolData;
-import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.grim.grimac.api.GrimAPIProvider;
 import ac.grim.grimac.api.plugin.GrimPlugin;
+import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
 import io.netty.channel.Channel;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -67,6 +69,8 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
     private final VelocityServer server;
     private final BridgeService bridge;
     private final VelocityNetwork network;
+    private final VelocityDormancy dormancy;
+    private final @Nullable VelocityCompressedForward compressedForward;
     /** Set while the cloud upload is on and the bridge has started. */
     private volatile @Nullable CloudBackends cloudBackends;
     /** The bridge sessions the cloud's backends listen to; null until the bridge has started. */
@@ -98,6 +102,9 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
             this.plugins = new VelocityPlugins(proxy);
             this.commands = new VelocityCommands(proxy, senders).service(nativePlugin);
             var manager = CultAPI.INSTANCE.getNetworkManager();
+            var transports = new AtomicReference<VelocityTransport>();
+            this.compressedForward = VelocityCompressedForward.fromSystemProperties(
+                    proxy, nativePlugin, player -> transports.get().channel(player));
             this.transport = new VelocityTransport(
                     proxy,
                     nativePlugin,
@@ -109,9 +116,13 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
                             channel.eventLoop(),
                             codecs,
                             bedrock),
-                    this::bedrockOwner);
+                    this::bedrockOwner,
+                    compressedForward);
+            transports.set(transport);
             this.bridge =
                     new BridgeService(proxy, nativePlugin, transport::channel, manager::connection, plugin.getLogger());
+            this.dormancy = new VelocityDormancy(proxy, transport, bridge, this::cloudAdopted);
+            transport.dormancy(dormancy);
             this.server = new VelocityServer(proxy, senders, bridge::tps);
             this.network = new VelocityNetwork(proxy, nativePlugin, transport::channel);
             manager.setPacketOwnerResolver(channel -> {
@@ -124,7 +135,7 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
             });
             // Vanilla's command packet uses FriendlyByteBuf.readUtf() (32767 characters).
             var runtime = ProtocolRuntime.create(
-                    ProtocolData.load(ProtocolVersion.V26_3), ClientPacketCodecs.connectionCatalog(), 32767);
+                    ProtocolData.load(ProtocolVersion.MODEL), ClientPacketCodecs.connectionCatalog(), 32767);
             manager.configureTransport(runtime, transport::install, () -> {}, transport::remove);
             if (ac.cult.cultac.runtime.RuntimeEnvironment.host() == null)
                 CultAPI.INSTANCE
@@ -157,16 +168,23 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
         load();
         CloudModule.platformHooks(this::cloudTurnedOn, this::cloudTurnedOff);
         NetworkModule.platform(network);
+        DormancyController.platform(dormancy);
         network.listen();
+        if (compressedForward != null) {
+            compressedForward.listen();
+            plugin.getLogger().info(compressedForward.describe());
+        }
         CultAPI.INSTANCE.start();
         boolean bridged = bridge.start(
                 CultAPI.INSTANCE.getNetworkManager().dispatcher(),
-                CultAPI.INSTANCE.getConfigManager().getConfig().getStringElse("bridge.secret", ""));
+                CultAPI.INSTANCE.getConfigManager().getConfig());
         synchronized (this) {
             cloudBridge = bridged ? bridge : BridgeSessions.NONE;
             startCloudBackends();
         }
-        plugin.getLogger().info("CultAC is inspecting Velocity client connections using the bundled 26.3 model");
+        plugin.getLogger()
+                .info("CultAC is inspecting Velocity client connections using the bundled "
+                        + ProtocolVersion.MODEL.minecraftVersion() + " model");
         plugin.getLogger()
                 .info("Proxy mode: resyncs use the server state each backend sent; server tick ends are estimated "
                         + "from the backend stream.");
@@ -178,6 +196,8 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
                 @Override
                 public void onReady(BridgeSession session) {
                     mirrorWorld(session.playerId(), session.worldUid());
+                    var player = CultAPI.INSTANCE.getPlayerDataManager().getPlayer(session.playerId());
+                    if (player != null) player.runSafely(player.punishmentManager::deliverWaiting);
                 }
 
                 @Override
@@ -189,6 +209,7 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
                     }
                 }
             });
+            bridge.addListener(new BackendNames(bridge, id -> CultAPI.INSTANCE.getPlayerDataManager().getPlayer(id)));
             BridgeApiService.start();
             BridgeCommandService.start(proxy, nativePlugin, plugin.getLogger());
         } else {
@@ -304,26 +325,6 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
             GrimAPIProvider.init(CultAPI.INSTANCE.getExternalAPI());
     }
 
-    @Override
-    public ItemResetHandler getItemResetHandler() {
-        return new ItemResetHandler() {
-            @Override
-            public void resetItemUsage(PlatformPlayer player) {
-                // A proxy clear must name the use it ends; this request names none.
-            }
-
-            @Override
-            public boolean isUsingItem(PlatformPlayer player) {
-                return false;
-            }
-
-            @Override
-            public Hand getItemUsageHand(PlatformPlayer player) {
-                return null;
-            }
-        };
-    }
-
     VelocitySenders senders() {
         return senders;
     }
@@ -331,28 +332,43 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
     void attach(com.velocitypowered.api.proxy.Player player, Channel channel) {
         var owner = bedrockOwner(channel);
         if (owner == null && new VelocityClientSupport(proxy).isBedrock(player.getUniqueId())) {
-            VelocityTransport.refuse(
-                    player, VelocityTransport.REFUSED, "Bedrock session without a Geyser bridge", null);
+            VelocityTransport.refuseUnbridged(player);
             return;
         }
-        transport.attach(player, channel, owner, null);
+        transport.join(player, channel, owner);
     }
 
     java.util.Map<String, Object> release(Channel channel) {
-        return transport.release(channel);
+        var dormant = dormancy.release(channel);
+        return dormant != null ? dormant : transport.release(channel);
     }
 
-    /** Adopts both halves of a translated session before forwarding its reconfiguration acknowledgement. */
+    /**
+     * Adopts both halves of a translated session before forwarding its reconfiguration acknowledgement; a Java player
+     * switching to a dormant server gets a watch.
+     */
     void adopt(com.velocitypowered.api.proxy.Player player, Channel channel, java.util.Map<String, Object> state) {
+        if (Boolean.TRUE.equals(state.get(DormantWatch.DORMANT))) {
+            dormancy.adopt(player, channel, state);
+            return;
+        }
         if (state.get("bedrock") instanceof java.util.Map<?, ?> continued) {
             var session = state.get("bedrock-session");
             if (session == null || !ac.cult.cultac.runtime.RuntimeEnvironment.owns(session))
                 throw new IllegalStateException("Missing transferred Bedrock session");
             GeyserBedrockBridgeRuntime.adoptSession(session, continued);
+        } else if (dormancy.adoptDormant(player, channel, state)) {
+            return;
         }
         transport.attach(
                 player, channel, bedrockOwner(channel), ac.cult.cultac.network.ConnectionContinuation.from(state));
         bridge.adopted(player);
+        CloudBackends backends = cloudBackends;
+        if (backends != null) backends.adopted(player);
+    }
+
+    /** Tells the cloud upload's backends, while it runs, that {@code player}'s connection is attached again. */
+    private void cloudAdopted(Player player) {
         CloudBackends backends = cloudBackends;
         if (backends != null) backends.adopted(player);
     }
@@ -375,6 +391,7 @@ public final class VelocityPlatform implements PlatformLoader, AutoCloseable {
         closed = true;
         try {
             network.close();
+            if (compressedForward != null) compressedForward.close();
             if (cloudBackends != null) cloudBackends.close();
             bridge.close();
             VelocityBridge.install(BridgeSessions.NONE);

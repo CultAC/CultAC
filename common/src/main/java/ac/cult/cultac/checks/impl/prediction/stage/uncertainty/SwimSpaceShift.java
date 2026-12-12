@@ -1,13 +1,17 @@
 package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 
 public class SwimSpaceShift implements UncertaintyHandler {
+    private static final String THRESHOLD_REASON = "Inertia threshold";
+
     @Override
     public boolean skipsContext(CultPlayer player, SimulationContext context, PredictionResult lastResult) {
         return !context.getWorldData().maybeInLiquid() || context.getVehicle() != null;
@@ -26,10 +30,12 @@ public class SwimSpaceShift implements UncertaintyHandler {
         if (context.getVehicle() != null) return start;
 
         if (end.y - start.y > 0) {
+            if (VelocityTransformer.jumpsInLiquid(player, context)) return start;
             double baseY = applyLivingEntityThresholdBeforeWaterJump(start.y);
             return start.withY(CultMath.clamp(end.y, baseY, baseY + 0.04F), "swim space");
         } else if (context.isSneaking()) {
-            return start.withY(CultMath.clamp(end.y, start.y, start.y - 0.04F), "swim sneak");
+            double sinkY = sunk(start.y + carryCutBeforeSink(context, start));
+            return start.withY(CultMath.clamp(end.y, start.y, sinkY), "swim sneak");
         }
 
         return start;
@@ -44,17 +50,36 @@ public class SwimSpaceShift implements UncertaintyHandler {
             SimulationContext context,
             PredictionResult lastResult,
             PredVector carrier,
-            Vec3 end) {
+            double endX,
+            double endY,
+            double endZ) {
         if (!result.getSimulationContext().getWorldData().maybeInLiquid()) return;
         if (context.getVehicle() != null) return;
 
         double y = xyz[1];
-        if (end.y - y > 0) {
+        if (endY - y > 0) {
+            if (VelocityTransformer.jumpsInLiquid(player, context)) return;
             double baseY = applyLivingEntityThresholdBeforeWaterJump(y);
-            xyz[1] = CultMath.clamp(end.y, baseY, baseY + 0.04F);
+            xyz[1] = CultMath.clamp(endY, baseY, baseY + 0.04F);
         } else if (context.isSneaking()) {
-            xyz[1] = CultMath.clamp(end.y, y, y - 0.04F);
+            xyz[1] = CultMath.clamp(endY, y, sunk(y + carryCutBeforeSink(context, carrier)));
         }
+    }
+
+    /** LivingEntity#goDownInWater's sink from {@code y}, then the LivingEntity#aiStep movement threshold after it. */
+    private static double sunk(double y) {
+        double sinkY = y - 0.04F;
+        return Math.abs(sinkY) < 0.003D ? 0.0D : sinkY;
+    }
+
+    /**
+     * The y that LivingEntity#aiStep's movement threshold zeroed in {@code vector}'s lineage. LocalPlayer#aiStep runs
+     * goDownInWater before that threshold, so a sinking tick in water keeps it.
+     */
+    private static double carryCutBeforeSink(SimulationContext context, PredVector vector) {
+        if (context.getWorldData().getInWater() == DesyncStatus.FALSE) return 0.0D;
+        PredVector threshold = vector.latestWithReason(THRESHOLD_REASON);
+        return threshold == null ? 0.0D : vector.vectorBeforeFirstReason(THRESHOLD_REASON).y - threshold.y;
     }
 
     private double applyLivingEntityThresholdBeforeWaterJump(double y) {

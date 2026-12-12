@@ -124,9 +124,11 @@ public class Riptide implements UncertaintyHandler {
     }
 
     private static Vec3 push(TrigHandler trig, float yRot, float xRot, float strength) {
-        float xd = -trig.sin(yRot * (float) (Math.PI / 180.0)) * trig.cos(xRot * (float) (Math.PI / 180.0));
-        float yd = -trig.sin(xRot * (float) (Math.PI / 180.0));
-        float zd = trig.cos(yRot * (float) (Math.PI / 180.0)) * trig.cos(xRot * (float) (Math.PI / 180.0));
+        float xd = -trig.clientSin(yRot * (float) (Math.PI / 180.0))
+                * trig.clientCos(xRot * (float) (Math.PI / 180.0));
+        float yd = -trig.clientSin(xRot * (float) (Math.PI / 180.0));
+        float zd = trig.clientCos(yRot * (float) (Math.PI / 180.0))
+                * trig.clientCos(xRot * (float) (Math.PI / 180.0));
         float dist = (float) Math.sqrt(xd * xd + yd * yd + zd * zd);
         xd *= strength / dist;
         yd *= strength / dist;
@@ -140,7 +142,7 @@ public class Riptide implements UncertaintyHandler {
 
     /** How far the grounded lift moves {@code box}, scaled by a consumed stuck multiplier's {@code stuckY}. */
     public static double groundLift(CultPlayer player, SimpleCollisionBox box, double stuckY) {
-        double lift = Collisions.collide(player, box, 0, LIFT * stuckY, 0).y;
+        double lift = Collisions.collide(player, box, 0, LIFT * stuckY, 0, false).y;
         // Entity#move keeps the position for a collided movement whose squared length is at most 1.0E-7.
         return lift * lift > 1.0E-7 ? lift : 0;
     }
@@ -159,7 +161,7 @@ public class Riptide implements UncertaintyHandler {
         } else {
             int state = player.compensatedWorld.getBlockStateIdAt(
                     CultMath.floor(position.x), CultMath.floor(position.y - 0.2F), CultMath.floor(position.z));
-            double clipped = Collisions.collide(player, context.getFromActualPose(), 0, LIFT, 0).y;
+            double clipped = Collisions.collide(player, context.getFromActualPose(), 0, LIFT, 0, false).y;
             double y = VelocityCandidates.afterVerticalCollision(
                     player, state, context.isLastSneaking(), true, false, velocity.y, clipped);
             moved.add(new Vec3(velocity.x, y, velocity.z));

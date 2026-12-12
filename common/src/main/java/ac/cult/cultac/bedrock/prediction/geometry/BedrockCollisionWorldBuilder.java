@@ -13,6 +13,7 @@ import ac.cult.cultac.bedrock.prediction.world.BedrockBlockMetadata;
 import ac.cult.cultac.bedrock.prediction.world.BlockCollisionWorld;
 import ac.cult.cultac.bedrock.prediction.world.PlacedBlockCollision;
 import ac.cult.cultac.bedrock.prediction.world.PlacedBlockCollision.BlockContactBehavior;
+import ac.cult.cultac.bedrock.protocol.BedrockCoordinateFrame;
 import ac.cult.cultac.protocol.value.Direction;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -27,9 +28,16 @@ public final class BedrockCollisionWorldBuilder {
     private static final BlockRegistry REGISTRY = DataTables.defaults().registry();
 
     private final BedrockCollisionOverrideCatalog catalog;
+    private final BedrockCoordinateFrame frame;
 
     public BedrockCollisionWorldBuilder(BedrockCollisionOverrideCatalog catalog) {
+        this(catalog, BedrockCoordinateFrame.IDENTITY);
+    }
+
+    /** A builder for a session in {@code frame}, the coordinate frame that places its position-shifted shapes. */
+    public BedrockCollisionWorldBuilder(BedrockCollisionOverrideCatalog catalog, BedrockCoordinateFrame frame) {
         this.catalog = Objects.requireNonNull(catalog, "catalog");
+        this.frame = Objects.requireNonNull(frame, "frame");
     }
 
     public BlockCollisionWorld build(Map<BlockPosition, Integer> blockStates) {
@@ -77,6 +85,21 @@ public final class BedrockCollisionWorldBuilder {
 
     public static boolean dynamicMovement(int state) {
         return scaffoldingBlock(state) || powderSnowBlock(state);
+    }
+
+    /** Whether the shape of {@code state} depends on the position it is at. */
+    public static boolean positionDependentMovement(int state) {
+        return maxPositionOffset(state) > 0.0F;
+    }
+
+    /** How far a hash of its position shifts the shape of {@code state} on X and Z; 0 for a shape it does not. */
+    private static float maxPositionOffset(int state) {
+        if (BlockIds.is(state, BlockIds.BAMBOO)) {
+            return 0.25F;
+        }
+        return BlockIds.is(state, BlockIds.POINTED_DRIPSTONE) || BlockIds.is(state, BlockIds.SULFUR_SPIKE)
+                ? 0.125F
+                : 0.0F;
     }
 
     public static boolean clientComputedMovement(int state) {
@@ -165,9 +188,10 @@ public final class BedrockCollisionWorldBuilder {
         if (shulkerBoxBlock(state)) {
             return List.of(fullBlockBox(position));
         }
+        float maxOffset = maxPositionOffset(state);
         return catalog.override(state)
-                .map(shape -> bambooBlock(state)
-                        ? BedrockBambooCollisionShape.at(position, shape)
+                .map(shape -> maxOffset > 0.0F
+                        ? BedrockOffsetBlockShape.at(position, shape, maxOffset, frame)
                         : overrideCollisionBoxes(position, shape))
                 .orElseGet(List::of);
     }
@@ -224,10 +248,6 @@ public final class BedrockCollisionWorldBuilder {
 
     private static boolean powderSnowBlock(int state) {
         return BlockFamilies.POWDER_SNOW.test(state) || BlockIds.is(state, BlockIds.POWDER_SNOW);
-    }
-
-    private static boolean bambooBlock(int state) {
-        return BlockIds.is(state, BlockIds.BAMBOO);
     }
 
     private static boolean shulkerBoxBlock(int state) {

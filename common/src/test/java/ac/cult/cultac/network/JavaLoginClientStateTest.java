@@ -49,12 +49,37 @@ class JavaLoginClientStateTest {
         }
     }
 
+    // A reconfigured client has no MultiPlayerGameMode until it handles the LOGIN (Minecraft#clearClientLevel), and the
+    // new one's first slot is the echo of the server's set_held_slot, sent on its next tick.
     @Test
-    void aSlotTheClientSendsBeforeItProcessesTheLoginRepeatsTheOldCarriedIndex() throws Exception {
+    void theHeldSlotEchoAheadOfTheLoginPingAnswerLeavesSlotZeroToBeSent() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            carry(f, 3);
+            int ping = switchBackend(f, false);
+            assertEquals(0, carry(f, 2));
+            f.pongThrough(ping);
+            assertEquals(0, carry(f, 0));
+        }
+    }
+
+    @Test
+    void slotZeroAheadOfTheLoginPingAnswerRepeatsTheNewCarriedIndex() throws Exception {
         try (var f = new JavaTickFixture()) {
             carry(f, 3);
             switchBackend(f, false);
+            assertEquals(1, carry(f, 0));
+        }
+    }
+
+    @Test
+    void aSlotSentBeforeALoginWithoutAReconfigurationIsHandledRepeatsTheOldCarriedIndex() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            switchBackend(f, true);
+            carry(f, 3);
+            int ping = ItemUseTestSupport.login(f.player, GameMode.SURVIVAL);
             assertEquals(1, carry(f, 3));
+            f.pongThrough(ping);
+            assertEquals(0, carry(f, 3));
         }
     }
 
@@ -81,13 +106,14 @@ class JavaLoginClientStateTest {
     }
 
     /** A reconfiguration and a LOGIN; with {@code received}, the client answers the ping after the LOGIN. */
-    private static void switchBackend(JavaTickFixture f, boolean received) {
+    private static int switchBackend(JavaTickFixture f, boolean received) {
         var type = ClientboundPackets.FINISH_CONFIGURATION;
         var finish = new PacketSendEvent<>(f.player.user, ConnectionPhase.CONFIGURATION, type, new Opaque(type), false);
         new PacketServerRegistries().onFinishConfiguration(finish, f.player, new Opaque(type));
         finish.getTasksAfterSend().forEach(Runnable::run);
         int ping = ItemUseTestSupport.login(f.player, GameMode.SURVIVAL);
         if (received) f.pongThrough(ping);
+        return ping;
     }
 
     /** A set_carried_item for {@code slot}; the BadPacketsA violations it added. */

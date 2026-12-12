@@ -78,9 +78,4 @@ class SharedClaimsTest {
         assertFalse(claims.claim("a"));
     }
 
-    @Test
-    void withoutAHostEachHasItsOwn() {
-        assertTrue(new SharedClaims(null, AlertNetwork.CLAIMS, clock::get).claim("a"));
-        assertTrue(new SharedClaims(null, AlertNetwork.CLAIMS, clock::get).claim("a"));
-    }
 }

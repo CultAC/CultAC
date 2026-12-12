@@ -8,17 +8,20 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.GZIPInputStream;
 
 /** Exact static vanilla IDs. Dynamic/custom registries still come from connection configuration. */
 public final class ModelRegistryData {
-    private static final Map<ProtocolVersion, ModelRegistryData> CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<ProtocolVersion, ModelRegistryData> CACHE = new ConcurrentHashMap<>();
     private final ProtocolVersion version;
-    private final Map<String, IdTable> registries;
+    private final HashMap<String, IdTable> registries;
     private final List<String> states;
     private final Map<String, Integer> stateIds;
 
@@ -26,7 +29,7 @@ public final class ModelRegistryData {
         this.version = version;
         var tables = new HashMap<String, IdTable>();
         registries.forEach((key, names) -> tables.put(key, new IdTable(version + "/" + key, names)));
-        this.registries = Map.copyOf(tables);
+        this.registries = tables;
         this.states = List.copyOf(states);
         var ids = new HashMap<String, Integer>();
         for (int id = 0; id < states.size(); id++) {
@@ -45,8 +48,8 @@ public final class ModelRegistryData {
             if (resource == null) throw new ProtocolResolutionException("Missing model registry data for " + version);
             try (var reader =
                     new BufferedReader(new InputStreamReader(new GZIPInputStream(resource), StandardCharsets.UTF_8))) {
-                // Format 2 (scripts/compact-model-registries.py) leaves IDs implicit and lists each block's
-                // property values once instead of every state.
+                // Format 2 leaves IDs implicit and lists each block's property values once;
+                // format 1 lists every state.
                 String header = reader.readLine();
                 String versionSuffix = "\t" + version.protocol() + "\t" + version.minecraftVersion();
                 boolean compact = ("cult-model-registries\t2" + versionSuffix).equals(header);
@@ -136,15 +139,15 @@ public final class ModelRegistryData {
     }
 
     public boolean hasRegistry(String key) {
-        return registries.containsKey(key);
+        return registries.containsKey(Objects.requireNonNull(key));
     }
 
     Set<String> registryKeys() {
-        return registries.keySet();
+        return Collections.unmodifiableSet(registries.keySet());
     }
 
     public IdTable registry(String key) {
-        var table = registries.get(key);
+        var table = registries.get(Objects.requireNonNull(key));
         if (table == null) throw new ProtocolResolutionException("Unknown static registry " + key);
         return table;
     }
@@ -152,15 +155,5 @@ public final class ModelRegistryData {
     public String blockStateName(int id) {
         if (id < 0 || id >= states.size()) throw new MalformedPacketException("Unknown block state ID " + id);
         return states.get(id);
-    }
-
-    /** -1 means absent in the target; callers must not silently substitute air or an unrelated ID. */
-    public int translateBlockState(int id, ModelRegistryData target) {
-        return target.blockStateId(blockStateName(id));
-    }
-
-    /** Translates IDs only; component payloads require the exact source protocol's codecs. */
-    public int translateRegistryId(String registry, int id, ModelRegistryData target) {
-        return target.registry(registry).id(registry(registry).name(id));
     }
 }

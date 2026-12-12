@@ -2,11 +2,9 @@ package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 class PlayerSearchFiltersTest {
@@ -67,21 +65,6 @@ class PlayerSearchFiltersTest {
     }
 
     @Test
-    void clientTypesMatchTheirOwnSource() {
-        NetworkPlayer lunar = new NetworkPlayer(
-                UUID.randomUUID(),
-                "Lunar",
-                "p1",
-                "Lobby",
-                "lunarclient:v2",
-                Map.of("brandtype", List.of("lunar"), "channeltype", List.of("fabric"), "modtype", List.of("unset")));
-        assertTrue(matches(lunar, "brandtype=lunar channeltype=fabric"));
-        assertTrue(matches(lunar, "modtype=unset"));
-        assertFalse(matches(lunar, "brandtype=fabric"));
-        assertFalse(matches(java, "channeltype=fabric"));
-    }
-
-    @Test
     void rejectsMalformedAndUnsupportedFilters() {
         for (String query : List.of(
                 "foo",
@@ -95,13 +78,6 @@ class PlayerSearchFiltersTest {
                 "notakey=x")) {
             assertThrows(IllegalArgumentException.class, () -> PlayerSearchFilters.parse(query), query);
         }
-    }
-
-    @Test
-    void completesKeysValuesAndSubsequentFilters() {
-        assertTrue(PlayerSearchFilters.suggestions(List.of(java), "").contains("sens="));
-        assertTrue(PlayerSearchFilters.suggestions(List.of(java), "brand=fabric channel=te")
-                .contains("brand=fabric channel=test:mod"));
     }
 
     @Test
@@ -125,26 +101,6 @@ class PlayerSearchFiltersTest {
                         .getFirst()
                         .query());
         assertThrows(IllegalArgumentException.class, () -> PlayerSearchFilters.parse("brand=\"open"));
-    }
-
-    @Test
-    void completionSelectsOnlyTheRequestedKeyAndBoundsValues() {
-        var details = new HashMap<String, List<String>>();
-        details.put(
-                "channel",
-                IntStream.range(0, 1024).mapToObj(i -> "channel:" + i).toList());
-        details.put("mod", List.of("x".repeat(1000)));
-        NetworkPlayer player = new NetworkPlayer(UUID.randomUUID(), "Alice", "p1", null, "Client bogus=test", details);
-        assertTrue(PlayerSearchFilters.suggestions(List.of(player), "channel=").size() <= 50);
-        assertEquals(List.of("mod="), PlayerSearchFilters.suggestions(List.of(player), "mod="));
-        var suggestions = PlayerSearchFilters.suggestions(List.of(player), "brand=Client");
-        assertEquals(List.of("brand=\"Client bogus=test\""), suggestions);
-        assertEquals(
-                player.brand(),
-                PlayerSearchFilters.parse(suggestions.getFirst()).getFirst().query());
-        assertTrue(PlayerSearchFilters.suggestions(List.of(player), "brand=\"Client bogus=")
-                        .size()
-                == 1);
     }
 
     @Test

@@ -95,6 +95,8 @@ class CloudConnectionLoginTest {
             assertTrue(connect.get("textStripped").getAsBoolean());
             assertFalse(connect.has("entityFilter"));
             assertTrue(connect.has("diag"));
+            assertEquals(1, connect.get("profile").getAsInt());
+            assertEquals(IntakeWire.CAPTURE_VERSION, connect.get("capture").getAsInt());
             assertEquals("[5]", connect.getAsJsonArray("protocols").toString());
             JsonObject agent = connect.getAsJsonObject("agent");
             assertEquals("cultac", agent.get("name").getAsString());
@@ -127,31 +129,6 @@ class CloudConnectionLoginTest {
                         .toList();
                 assertEquals(1, refusals.size(), String.valueOf(refusals));
             }
-        }
-    }
-
-    @Test
-    void connectOffersPerfOnlyWhenTheSettingsTurnItOn() throws Exception {
-        try (Globals globals = new Globals();
-                Receiver receiver = new Receiver()) {
-            CloudConnections connections = receiver.connections;
-            connections.configure(settings(receiver.url(), "test-key", CloudSettings.PROTOCOLS));
-            connections.forServer("proxy.a");
-            receiver.allowConnect();
-            String body = receiver.connectBodies.poll(5, TimeUnit.SECONDS);
-            assertNotNull(body);
-            JsonObject connect = JsonParser.parseString(body).getAsJsonObject();
-            assertFalse(connect.has("perf"), body);
-            assertTrue(connect.has("diag"), body);
-
-            CloudSettings off = settings(receiver.url(), "test-key", CloudSettings.PROTOCOLS);
-            connections.configure(new CloudSettings(
-                    off.url(), off.apiKey(), off.serverIdTemplate(), off.proxyId(), off.protocols(), true, false));
-            connections.forServer("proxy.a");
-            receiver.allowConnect();
-            connect = JsonParser.parseString(receiver.connectBodies.poll(5, TimeUnit.SECONDS))
-                    .getAsJsonObject();
-            assertEquals(1, connect.get("perf").getAsInt());
         }
     }
 

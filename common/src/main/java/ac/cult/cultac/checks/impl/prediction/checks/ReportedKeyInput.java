@@ -21,6 +21,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientKeyInput;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -31,6 +32,7 @@ import java.util.List;
  */
 public final class ReportedKeyInput {
     private static final Vec3 NO_STUCK_SPEED = new Vec3(1, 1, 1);
+    private static final int ENDED_USE = 3;
 
     private ReportedKeyInput() {}
 
@@ -38,8 +40,9 @@ public final class ReportedKeyInput {
     static final class Scratch {
         private float[] speeds = new float[4];
         private final float[] slows = new float[2];
-        private final float[] itemUses = new float[3];
+        private final float[] itemUses = new float[4];
         private double[] inputs = new double[24];
+        private boolean[] endedInputs = new boolean[12];
         private final SimpleCollisionBox standing = new SimpleCollisionBox();
         private final SimpleCollisionBox pose = new SimpleCollisionBox();
         private final SimpleCollisionBox firstRest = new SimpleCollisionBox();
@@ -61,12 +64,19 @@ public final class ReportedKeyInput {
         SimpleCollisionBox extents = result.getValidMovements().getCollisionIgnoredMaxStartingVelExtents();
         if (extents == null) return 0.0D;
         double best = Double.MAX_VALUE;
+        double ended = Double.MAX_VALUE;
         for (int i = 0; i < inputs; i++) {
-            best = Math.min(
-                    best, offset(player, result, extents, scratch.inputs[2 * i], scratch.inputs[2 * i + 1], scratch));
-            if (best == 0.0D) return 0.0D;
+            double offset =
+                    offset(player, result, extents, scratch.inputs[2 * i], scratch.inputs[2 * i + 1], scratch);
+            if (scratch.endedInputs[i]) {
+                ended = Math.min(ended, offset);
+            } else {
+                best = Math.min(best, offset);
+                if (best == 0.0D) return 0.0D;
+            }
         }
-        return best;
+        // An ended use's multiplier is not vanilla, so it may only explain a move, never rank one candidate over another.
+        return ended <= HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY ? Math.min(best, ended) : best;
     }
 
     /**
@@ -76,10 +86,25 @@ public final class ReportedKeyInput {
      * that input.
      */
     public static List<Vec3> travelInputs(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
-        if (appliesTo(player, result, lastResult)) return travelInputs(player, result, groundSpeeds(player, result));
-        return inAir(player, result, lastResult)
-                ? travelInputs(player, result, flyingSpeeds(player, result.getSimulationContext()))
-                : null;
+        SimulationContext context = result.getSimulationContext();
+        if (appliesTo(player, result, lastResult)) return travelInputs(player, context, groundSpeeds(player, result));
+        return inAir(player, result, lastResult) ? travelInputs(player, context, flyingSpeeds(player, context)) : null;
+    }
+
+    /**
+     * Every moveRelative addition the client's latest PLAYER_INPUT keys can give {@code candidate}'s
+     * LivingEntity#travelInWater or travelInLava. Null when the tick's state does not decide that input.
+     */
+    public static List<Vec3> liquidTravelInputs(CultPlayer player, SimulationContext context, PredVector candidate) {
+        if (!keysDecideLiquidTravel(player, context)) return null;
+        WorldData world = context.getWorldData();
+        float[] water = world.getInWater() == DesyncStatus.FALSE
+                ? new float[0]
+                : context.getWaterMoveRelativeSpeeds(player, context.getSprintOutcome(player, candidate));
+        boolean lava = world.getInLava() != DesyncStatus.FALSE;
+        float[] speeds = Arrays.copyOf(water, water.length + (lava ? 1 : 0));
+        if (lava) speeds[water.length] = context.getMoveRelativeSpeed(player, false, false, true);
+        return travelInputs(player, context, speeds);
     }
 
     private static float[] groundSpeeds(CultPlayer player, PredictionResult result) {
@@ -127,8 +152,7 @@ public final class ReportedKeyInput {
         return context.getIsSprinting() == DesyncStatus.TRUE && player.packetStateData.knownInput.forwardImpulse() <= 0;
     }
 
-    private static List<Vec3> travelInputs(CultPlayer player, PredictionResult result, float[] speeds) {
-        SimulationContext context = result.getSimulationContext();
+    private static List<Vec3> travelInputs(CultPlayer player, SimulationContext context, float[] speeds) {
         KnownInput keys = player.packetStateData.knownInput;
         ClientItemUseState.Snapshot use = context.getItemUse();
         float[] slows = new float[2];
@@ -172,10 +196,13 @@ public final class ReportedKeyInput {
         itemUses[0] = use.legalMultiplier();
         itemUses[1] = use.requiredMultiplier();
         itemUses[2] = use.slowestMultiplier();
+        // The multiplier of a use that has ended moves the keys at the walking speed only.
+        itemUses[ENDED_USE] = use.endedMultiplier();
         // The loop below runs at least once, and ClientKeyInput's pose test is the same for every combination.
         if (!ClientKeyInput.decidesTravelInput(player, context, scratch.standing)) return -1;
         if (scratch.inputs.length < 2 * slowCount * speedCount * itemUses.length) {
             scratch.inputs = new double[2 * slowCount * speedCount * itemUses.length];
+            scratch.endedInputs = new boolean[slowCount * speedCount * itemUses.length];
         }
         int count = 0;
         for (int l = 0; l < slowCount; l++) {
@@ -185,8 +212,10 @@ public final class ReportedKeyInput {
                 if (repeats(speeds, s)) continue;
                 for (int u = 0; u < itemUses.length; u++) {
                     float itemUse = itemUses[u];
-                    if (repeats(itemUses, u)) continue;
+                    // An ended multiplier of 1 is no ended use, not an unslowed reality beside a held one.
+                    if (u == ENDED_USE && (s != 0 || itemUse >= 1) || repeats(itemUses, u)) continue;
                     ClientKeyInput.travelInput(scratch.inputs, 2 * count, player, context, keys, itemUse, slow, speed);
+                    scratch.endedInputs[count] = u == ENDED_USE;
                     count++;
                 }
             }
@@ -209,9 +238,18 @@ public final class ReportedKeyInput {
         if (!player.mayPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z)) {
             return slows(out, 1.0F);
         }
-        boolean crouchFits = player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z);
+        // The crouching scan above holds for the queries below unless a clock-read border moved since it ran.
+        boolean scanned = player.checkManager.getWorldBorder().hasClockIndependentDiameter();
+        boolean crouchFits = scanned
+                ? player.crouchFitsGivenBlocksEmpty(from.x, from.y, from.z)
+                : player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z);
         if (context.isLastSneaking()) return crouchFits ? slows(out, sneaking) : slows(out, sneaking, 1.0F);
-        if (player.isInBed || !player.mayFitOnlyCrouchingWhen(from.x, from.y, from.z)) return slows(out, 1.0F);
+        if (player.isInBed
+                || !(scanned
+                        ? player.mayFitOnlyCrouchingGivenCrouchMayFit(from.x, from.y, from.z)
+                        : player.mayFitOnlyCrouchingWhen(from.x, from.y, from.z))) {
+            return slows(out, 1.0F);
+        }
         return crouchFits && !player.mayPlayerFitWithinBlocksAndEntitiesWhen(Pose.STANDING, from.x, from.y, from.z)
                 ? slows(out, sneaking)
                 : slows(out, sneaking, 1.0F);
@@ -362,6 +400,17 @@ public final class ReportedKeyInput {
     private static boolean inAir(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
         return keysDecideTravel(player, result, lastResult)
                 && result.getSimulationContext().getWorldData().getLastOnGround() == DesyncStatus.FALSE;
+    }
+
+    /** Whether the keys alone decide the input LivingEntity#travelInWater or travelInLava adds this tick. */
+    private static boolean keysDecideLiquidTravel(CultPlayer player, SimulationContext context) {
+        return player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_6)
+                && !player.isBedrockMovement()
+                && player.cameraEntity.isSelf()
+                && context.getVehicle() == null
+                && !player.isFlying
+                && !context.usesFallFlyingMovement()
+                && context.getWorldData().getStuckSpeed().getUnknownStuckSpeedMultiplier() == null;
     }
 
     /**

@@ -9,22 +9,28 @@ import ac.cult.cultac.checks.impl.combat.BedrockPlayerReach;
 import ac.cult.cultac.checks.impl.combat.EntityReach;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
 import ac.cult.cultac.checks.impl.combat.ReachCheck;
+import ac.cult.cultac.checks.impl.prediction.SuperDebug;
 import ac.cult.cultac.cloud.capture.ActionRef;
 import ac.cult.cultac.cloud.capture.CaptureStream;
+import ac.cult.cultac.cloud.capture.ChunkHeaders;
 import ac.cult.cultac.cloud.capture.ChunkIds;
 import ac.cult.cultac.cloud.capture.EngineVerdicts;
 import ac.cult.cultac.cloud.capture.PlayerText;
+import ac.cult.cultac.cloud.capture.ProfileUploads;
 import ac.cult.cultac.cloud.capture.SectionBytes;
 import ac.cult.cultac.cloud.capture.Sections;
 import ac.cult.cultac.cloud.capture.TickFlags;
+import ac.cult.cultac.cloud.diag.DiagWatch;
 import ac.cult.cultac.cloud.diag.Diagnostics;
 import ac.cult.cultac.cloud.diag.PredictionDiagnostics;
 import ac.cult.cultac.cloud.intake.v3.Outcome;
 import ac.cult.cultac.cloud.transport.CloudConnection;
 import ac.cult.cultac.cloud.wire.IntakeWire;
+import ac.cult.cultac.manager.player.setback.SetbackReason;
 import ac.cult.cultac.network.codec.ClientPacketCodecs;
 import ac.cult.cultac.platform.api.ServerFacts;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
+import ac.cult.cultac.player.ClientProfile;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -33,6 +39,7 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.WireValueDecoder;
 import ac.cult.cultac.protocol.data.IdTable;
 import ac.cult.cultac.protocol.data.ProtocolData;
+import ac.cult.cultac.protocol.data.RegistryNames;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundLogin;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
@@ -46,6 +53,7 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
+import ac.cult.cultac.utils.latency.ClientWorldRegistries;
 import ac.cult.cultac.utils.latency.CompensatedInventory;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.Vec3;
@@ -76,6 +84,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -92,8 +101,9 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>A segment starts at each clientbound play {@code login} and ends at the next {@code start_configuration} or the
  * disconnect. The {@link SegmentBinder} names the backend a segment belongs to, and the segment uploads on that
- * backend's socket; frames wait until it is bound and the service has answered its JOIN. Java clients are streamed;
- * Bedrock players are only announced, with a JOIN saying why and a LEAVE.
+ * backend's socket; frames wait until it is bound and the service has answered its JOIN. A segment of a backend in
+ * {@code cloud.uncaptured-servers} never joins: the taps pass its packets by unread. Java clients are streamed;
+ * Bedrock players are only announced, with a JOIN saying why, their client profile and a LEAVE.
  */
 public final class CloudCapture implements PlayerObserver {
     static final String INBOUND = "cult-cloud-in";
@@ -116,7 +126,7 @@ public final class CloudCapture implements PlayerObserver {
     private static final double PICK_RANGE = 6;
     private static final int MAX_EYES = 8;
     /** The last protocol whose packet ids and player text codecs a capture knows. */
-    static final int LAST_PROTOCOL = 777;
+    static final int LAST_PROTOCOL = ProtocolVersion.MODEL.protocol();
     /** Segments discarded because no backend was named for them in time. */
     static final AtomicLong unbound = new AtomicLong();
     /** Diagnostics cuts dropped because their player's loop already had {@link #MAX_WAITING_CUTS} to take. */
@@ -129,9 +139,80 @@ public final class CloudCapture implements PlayerObserver {
     private static final LogThrottle THROTTLE = new LogThrottle();
     private static final List<Class<? extends ReachCheck>> REACH_CHECKS =
             List.of(PlayerReach.class, EntityReach.class, BedrockPlayerReach.class, BedrockEntityReach.class);
+    /** The checks whose flags carry their verbose; none of their verbose holds text a player wrote. */
+    static final Set<String> VERBOSE_CHECKS = Set.of(
+            "Timer",
+            "ItemUseBurst",
+            "ExploitC",
+            "ExploitF",
+            "CrashC",
+            "CrashD",
+            "CrashE",
+            "CrashF",
+            "CrashH",
+            "CrashI",
+            "BadPacketsA",
+            "BadPacketsD",
+            "BadPacketsE",
+            "BadPacketsF",
+            "BadPacketsG",
+            "BadPacketsH",
+            "BadPacketsL",
+            "BadPacketsN",
+            "BadPacketsO",
+            "BadPacketsP",
+            "BadPacketsQ",
+            "BadPacketsR",
+            "BadPacketsT",
+            "BadPacketsV",
+            "BadPacketsVehicle",
+            "BadPacketsW",
+            "BadPacketsWindow",
+            "BadPacketsY",
+            "PacketOrderB",
+            "PacketOrderC",
+            "PacketOrderD",
+            "PacketOrderE",
+            "PacketOrderF",
+            "PacketOrderG",
+            "PacketOrderI",
+            "PacketOrderK",
+            "PacketOrderL",
+            "Simulation",
+            "Speed",
+            "Strafe",
+            "Angle",
+            "OmniSprint",
+            "NoSneakSlow",
+            "InputKeys",
+            "GroundSpoof",
+            "VerticalOffset",
+            "VehicleOffset",
+            "BoatOffset",
+            "Elytra",
+            "HappyGhastOffset",
+            "RiptideOffset");
+
+    /** The {@link #VERBOSE_CHECKS} that flag through the movement prediction, whose verbose yields to packet checks. */
+    static final Set<String> MOVEMENT_VERBOSE_CHECKS = Set.of(
+            "Simulation",
+            "Speed",
+            "Strafe",
+            "Angle",
+            "OmniSprint",
+            "NoSneakSlow",
+            "InputKeys",
+            "GroundSpoof",
+            "VerticalOffset",
+            "VehicleOffset",
+            "BoatOffset",
+            "Elytra",
+            "HappyGhastOffset",
+            "RiptideOffset");
 
     private static volatile SegmentBinder binder = SegmentBinder.NONE;
     private static volatile Uplinks uplinks = Uplinks.NONE;
+    private static volatile UncapturedServers uncaptured = UncapturedServers.NONE;
 
     private final CultPlayer player;
     private final TickFlags tickFlags = new TickFlags();
@@ -141,8 +222,12 @@ public final class CloudCapture implements PlayerObserver {
     private CaptureStream stream;
 
     private EngineVerdicts engine;
+    /** The diagnostics watch the service last started on this player; only touched on the event loop. */
+    private DiagWatch watching;
     /** Whether the stream holds or sends frames, as last seen on the event loop. */
     private volatile boolean capturing;
+    /** Whether the open segment's backend is one of {@code cloud.uncaptured-servers}; written on the event loop. */
+    private volatile boolean idle;
     /** Runs of this tick-end handler; behind the received count when a tick end's handlers were skipped. */
     private final AtomicLong handledTickEnds = new AtomicLong();
     /** Received minus handled tick ends when the segment started, so both count frames from the same start. */
@@ -239,6 +324,11 @@ public final class CloudCapture implements PlayerObserver {
             return true;
         }
 
+        /** Whether the connect of the socket of {@code generation} took client profiles; false once it is gone. */
+        default boolean profiles(long generation) {
+            return false;
+        }
+
         int maxFrameBytes();
 
         /** The socket's queue is backed up. */
@@ -255,6 +345,23 @@ public final class CloudCapture implements PlayerObserver {
 
     static void uplinks(Uplinks sockets) {
         uplinks = Objects.requireNonNull(sockets);
+    }
+
+    /**
+     * The backends whose segments capture nothing; a capture applies them to its open segment at its next
+     * reconfigure.
+     */
+    static void uncaptured(UncapturedServers servers) {
+        uncaptured = Objects.requireNonNull(servers);
+    }
+
+    static UncapturedServers uncaptured() {
+        return uncaptured;
+    }
+
+    /** Whether {@code cloud.uncaptured-servers} names any backend. Any thread. */
+    public static boolean uncapturesAny() {
+        return !uncaptured.isEmpty();
     }
 
     /** Loads every streamed protocol's packet ids and player text codecs ahead of the first capture. */
@@ -296,15 +403,74 @@ public final class CloudCapture implements PlayerObserver {
 
     @Override
     public void flagged(Check check, double violations) {
+        flagged(check, violations, null);
+    }
+
+    @Override
+    public void flagged(Check check, double violations, Supplier<String> verbose) {
         // Cloud checks' violations are not captured.
-        if (channel == null || check instanceof Cloud || check instanceof CloudFlagCheck) return;
+        if (channel == null || idle || check instanceof Cloud || check instanceof CloudFlagCheck) return;
         try {
-            String name = check.getCheckName();
-            if (name == null || name.isEmpty()) name = check.getClass().getSimpleName();
-            tickFlags.add(name, violations);
+            String name = checkName(check);
+            boolean movement = MOVEMENT_VERBOSE_CHECKS.contains(name);
+            String text = verbose != null
+                            && VERBOSE_CHECKS.contains(name)
+                            && keepsVerbose()
+                            && tickFlags.verboseRoom(movement)
+                    ? render(verbose)
+                    : null;
+            tickFlags.add(name, violations, text, movement);
         } catch (Throwable failure) {
             failed("flag", failure);
         }
+    }
+
+    /** {@code verbose} rendered; null when rendering it fails, which leaves the flag without one. */
+    private String render(Supplier<String> verbose) {
+        try {
+            return verbose.get();
+        } catch (Throwable failure) {
+            failed("verbose", failure);
+            return null;
+        }
+    }
+
+    @Override
+    public boolean recordsVerbose(Check check) {
+        if (!keepsVerbose() || idle || check instanceof Cloud || check instanceof CloudFlagCheck) return false;
+        try {
+            return VERBOSE_CHECKS.contains(checkName(check));
+        } catch (Throwable failure) {
+            failed("verbose", failure);
+            return false;
+        }
+    }
+
+    @Override
+    public void setbackSent(SetbackReason reason, String cause, Check check) {
+        if (!streaming()) return;
+        try {
+            tickFlags.setback(setbackKind(reason), cause, check == null ? null : checkName(check));
+        } catch (Throwable failure) {
+            failed("setback", failure);
+        }
+    }
+
+    /** The wire's SetbackKind of {@code reason}. */
+    static int setbackKind(SetbackReason reason) {
+        return switch (reason) {
+            case VIOLATION -> IntakeWire.SETBACK_VIOLATION;
+            case NON_SIMULATING -> IntakeWire.SETBACK_NON_SIMULATING;
+            case RESYNC -> IntakeWire.SETBACK_RESYNC;
+            case LATENCY -> IntakeWire.SETBACK_LATENCY;
+            case RESEND -> IntakeWire.SETBACK_RESEND;
+        };
+    }
+
+    // The cloud reads one name per check from every server, whichever name version a server's files are written in.
+    private static String checkName(Check check) {
+        String name = check.getLatestName();
+        return name == null || name.isEmpty() ? check.getClass().getSimpleName() : name;
     }
 
     @Override
@@ -313,7 +479,7 @@ public final class CloudCapture implements PlayerObserver {
                 && action.action() == PlayerAction.SWAP_ITEM_WITH_OFFHAND;
         if (!swap && !(packet instanceof InventoryClick || packet instanceof ServerboundSetCarriedItem)) return;
         Channel tapped = channel;
-        if (tapped == null || !tapped.eventLoop().inEventLoop()) return;
+        if (tapped == null || !tapped.eventLoop().inEventLoop() || idle) return;
         try {
             if (!swap && !cancelled) actions.handsMoved();
             if (unstreamed || !swap && !binder.marks(player)) return;
@@ -335,7 +501,7 @@ public final class CloudCapture implements PlayerObserver {
     @Override
     public void sent(Object packet) {
         Channel tapped = channel;
-        if (tapped == null || !tapped.eventLoop().inEventLoop()) return;
+        if (tapped == null || !tapped.eventLoop().inEventLoop() || idle) return;
         try {
             actions.sent(packet, System.nanoTime());
         } catch (Throwable failure) {
@@ -346,7 +512,7 @@ public final class CloudCapture implements PlayerObserver {
     @Override
     public void totemPopped() {
         Channel tapped = channel;
-        if (tapped == null || unstreamed || !tapped.eventLoop().inEventLoop()) return;
+        if (tapped == null || unstreamed || !tapped.eventLoop().inEventLoop() || idle) return;
         try {
             actions.popped(player.getInventory().inventory.selected, System.nanoTime());
         } catch (Throwable failure) {
@@ -382,7 +548,7 @@ public final class CloudCapture implements PlayerObserver {
     public static void factsChanged(CultPlayer player) {
         CloudCapture capture = of(player);
         Channel tapped = capture == null ? null : capture.channel;
-        if (tapped == null || capture.unstreamed) return;
+        if (tapped == null || capture.unstreamed || capture.idle) return;
         try {
             Map<String, String> settings = capture.facts().settings();
             capture.onLoop(tapped, () -> {
@@ -418,6 +584,16 @@ public final class CloudCapture implements PlayerObserver {
     /** Whether the tick's attack geometry and target sight go out; read on the player's packet thread. */
     boolean streaming() {
         return channel != null && !unstreamed && capturing;
+    }
+
+    /**
+     * Whether a flag's verbose is kept: while a segment captures, and out of play, where a flag between segments rides
+     * the next verdict.
+     */
+    boolean keepsVerbose() {
+        return channel != null
+                && !unstreamed
+                && (capturing || player.user.getEncoderState() != ConnectionPhase.PLAY);
     }
 
     /** Mirrors the stream's state for the packet thread; on the event loop after the stream changes. */
@@ -496,6 +672,15 @@ public final class CloudCapture implements PlayerObserver {
             resume(channel);
             return;
         }
+        if (!unstreamed && current.serverName != null && current.uncaptured != uncaptured.matches(current.serverName)) {
+            endSegment();
+            if (current.uncaptured) resume(channel);
+            else {
+                segment = uncapturedSegment(current.serverName, current.resumed);
+                idled();
+            }
+            return;
+        }
         if (current.uplink == null) return;
         Uplink fresh = uplinks.open(current.serverName);
         if (fresh != null && fresh.same(current.uplink)) {
@@ -542,6 +727,8 @@ public final class CloudCapture implements PlayerObserver {
             built.pingPacket(ids.ping());
             built.pongPacket(ids.pong());
             built.chunks(ids.chunks());
+            built.headers(new ChunkHeaders(protocol, this::biomeRegistrySize));
+            built.watched(this::watched);
             built.text(PlayerText.of(protocol));
             built.terrain(new SimulationTerrain());
             stream = built;
@@ -652,6 +839,16 @@ public final class CloudCapture implements PlayerObserver {
         if (tapped == null) return;
         if (segment != null) endSegment();
         actions.forget();
+        UncapturedServers servers = uncaptured;
+        if (!unstreamed && !servers.isEmpty()) {
+            String upcoming = binder.upcoming(player, playing);
+            if (servers.matches(upcoming)) {
+                segment = uncapturedSegment(upcoming, playing);
+                idled();
+                mirror();
+                return;
+            }
+        }
         Segment started = new Segment();
         segment = started;
         started.resumed = playing;
@@ -659,6 +856,8 @@ public final class CloudCapture implements PlayerObserver {
         handledOffset = received - handledTickEnds.get();
         if (!unstreamed) {
             stream.start(received);
+            SuperDebug debug = player.checkManager.getListener(SuperDebug.class);
+            if (debug != null) debug.framesStart();
             started.initialSession = session();
             started.initiallyLoggedIn = loggedIn;
             if (playing) bounds(started);
@@ -688,8 +887,26 @@ public final class CloudCapture implements PlayerObserver {
         started.bounded = true;
     }
 
+    /**
+     * A segment of backend {@code server}, one of {@code cloud.uncaptured-servers}: it holds and sends nothing, and the
+     * taps pass every packet by until the next segment starts.
+     */
+    private static Segment uncapturedSegment(String server, boolean resumed) {
+        Segment uncaptured = new Segment();
+        uncaptured.serverName = server;
+        uncaptured.resumed = resumed;
+        uncaptured.uncaptured = true;
+        return uncaptured;
+    }
+
+    /** The open segment captures nothing from here; flags raised for a verdict not yet cut go with it. */
+    private void idled() {
+        idle = true;
+        tickFlags.drain();
+    }
+
     private void unbound(Segment started) {
-        if (segment != started || started.uplink != null) return;
+        if (segment != started || started.uplink != null || started.uncaptured) return;
         unbound.incrementAndGet();
         segment = null;
         stream.reset();
@@ -700,6 +917,15 @@ public final class CloudCapture implements PlayerObserver {
     private void bind(Segment started, String serverName) {
         if (segment != started || started.uplink != null || started.serverName != null) return;
         started.serverName = serverName;
+        if (!unstreamed && uncaptured.matches(serverName)) {
+            started.uncaptured = true;
+            idled();
+            if (started.timeout != null) started.timeout.cancel(false);
+            actions.forget();
+            stream.reset();
+            mirror();
+            return;
+        }
         Uplink uplink = serverName == null || serverName.isBlank() ? null : uplinks.open(serverName);
         if (uplink == null) {
             unbound(started);
@@ -716,8 +942,10 @@ public final class CloudCapture implements PlayerObserver {
         Segment ended = segment;
         if (ended == null) return;
         segment = null;
+        if (ended.uncaptured) idle = false;
         actions.forget();
         if (ended.timeout != null) ended.timeout.cancel(false);
+        if (ended.uncaptured) return;
         if (ended.uplink == null) {
             stream.reset();
             mirror();
@@ -733,8 +961,9 @@ public final class CloudCapture implements PlayerObserver {
         PredictionDiagnostics.INSTANCE.ended(player);
     }
 
-    /** The segment's socket is let go after its LEAVE. */
+    /** The segment's socket is let go after its LEAVE, and its profile checks with it. */
     private void leaveUplink(Segment owner) {
+        stopProfiles(owner);
         mirror();
         owner.uplink.diagnostics().left(player.getUniqueId());
         owner.uplink.unregister(player.getUniqueId(), owner.registration);
@@ -848,6 +1077,40 @@ public final class CloudCapture implements PlayerObserver {
                         ClientPacketCodecs.MODEL_VERSION.protocol());
         stream.join(sink(uplink, generation), join, base, sent);
         if (!unstreamed) mirror();
+        profiles(owner, uplink, generation);
+    }
+
+    /** The client profile goes out when the socket takes it, then is checked every {@link ProfileUploads#CHECK_NANOS}. */
+    private void profiles(Segment owner, Uplink uplink, long generation) {
+        stopProfiles(owner);
+        owner.profiles.reset();
+        Channel tapped = channel;
+        if (tapped == null || !uplink.profiles(generation)) return;
+        sendProfile(owner, generation);
+        owner.profileChecks = tapped.eventLoop()
+                .scheduleAtFixedRate(
+                        guarded("profile", () -> sendProfile(owner, generation)),
+                        ProfileUploads.CHECK_NANOS,
+                        ProfileUploads.CHECK_NANOS,
+                        TimeUnit.NANOSECONDS);
+    }
+
+    private static void stopProfiles(Segment owner) {
+        if (owner.profileChecks != null) owner.profileChecks.cancel(false);
+        owner.profileChecks = null;
+    }
+
+    private void sendProfile(Segment owner, long generation) {
+        Uplink uplink = owner.uplink;
+        if (segment != owner || uplink == null || owner.refused || generation != owner.generation || !stream.joined())
+            return;
+        ClientProfile current =
+                ClientProfile.of(player, uplink.terms(generation).extended());
+        long now = System.nanoTime();
+        if (owner.profiles.due(current, now)
+                && uplink.send(generation, IntakeWire.profile(player.getUniqueId(), current), 0)) {
+            owner.profiles.sent(current, now);
+        }
     }
 
     private void reply(Segment owner, long generation, IntakeWire.Reply reply) {
@@ -861,12 +1124,12 @@ public final class CloudCapture implements PlayerObserver {
                     return;
                 }
                 PredictionDiagnostics.INSTANCE.watch(player, sink, generation, watch.leaseSeconds(), this::frameSeq);
+                SuperDebug debug = player.checkManager.getListener(SuperDebug.class);
+                watching = debug != null && debug.watch() instanceof DiagWatch started ? started : null;
             }
             case IntakeWire.DiagCutReply cut ->
                 PredictionDiagnostics.INSTANCE.cut(player, uplink.diagnostics(), cut.cut());
             case IntakeWire.DiagLimitsReply ignored -> {}
-            case IntakeWire.PerfLimitsReply ignored -> {}
-            case IntakeWire.PerfStartReply ignored -> {}
             case IntakeWire.TeamStateReply ignored -> {}
             case IntakeWire.TeamSweepReply ignored -> {}
             case IntakeWire.Event ignored -> {}
@@ -1095,9 +1358,14 @@ public final class CloudCapture implements PlayerObserver {
 
     @Override
     public void tickEnded() {
+        if (idle) {
+            if (sightOrigin != null) sightOrigin = null;
+            return;
+        }
         long index = player.clientTickEnds.get();
         long handled = handledTickEnds.incrementAndGet() + handledOffset;
         List<IntakeWire.Flag> flags = tickFlags.drain();
+        List<IntakeWire.Setback> setbacks = tickFlags.drainSetbacks();
         boolean streaming = streaming();
         List<IntakeWire.Geometry> measured = List.of();
         IntakeWire.Target seen = null;
@@ -1119,9 +1387,9 @@ public final class CloudCapture implements PlayerObserver {
             long bits = conditions() | engine.conditions();
             EventLoop loop = tapped.eventLoop();
             if (loop.inEventLoop()) {
-                verdict(index, handled, bits, flags, sight, attacks, state);
+                verdict(index, handled, bits, flags, setbacks, sight, attacks, state);
             } else {
-                loop.execute(() -> verdict(index, handled, bits, flags, sight, attacks, state));
+                loop.execute(() -> verdict(index, handled, bits, flags, setbacks, sight, attacks, state));
             }
         } catch (Throwable failure) {
             failed("tick end", failure);
@@ -1217,12 +1485,13 @@ public final class CloudCapture implements PlayerObserver {
             long handled,
             long bits,
             List<IntakeWire.Flag> flags,
+            List<IntakeWire.Setback> setbacks,
             IntakeWire.Target sight,
             List<IntakeWire.Geometry> attacks,
             IntakeWire.Engine state) {
         try {
             if (segment == null) return;
-            stream.verdict(index, handled, bits, flags, sight, attacks, state);
+            stream.verdict(index, handled, bits, flags, setbacks, sight, attacks, state);
             if (flags.isEmpty()) return;
             List<String> checks = new ArrayList<>(flags.size());
             for (IntakeWire.Flag flag : flags) checks.add(flag.check());
@@ -1267,7 +1536,7 @@ public final class CloudCapture implements PlayerObserver {
     private final class InboundTap extends ChannelInboundHandlerAdapter {
         @Override
         public void channelRead(ChannelHandlerContext ctx, Object message) throws Exception {
-            if (stream != null && message instanceof ByteBuf buf && buf.isReadable()) {
+            if (stream != null && !idle && message instanceof ByteBuf buf && buf.isReadable()) {
                 int id = packetId(buf);
                 try {
                     if (stream.capturing()
@@ -1309,7 +1578,8 @@ public final class CloudCapture implements PlayerObserver {
     private final class OutboundTap extends ChannelOutboundHandlerAdapter {
         @Override
         public void write(ChannelHandlerContext ctx, Object message, ChannelPromise promise) throws Exception {
-            if (message instanceof ByteBuf buf
+            if (!idle
+                    && message instanceof ByteBuf buf
                     && buf.isReadable()
                     && player.user.getEncoderState() == ConnectionPhase.PLAY) {
                 try {
@@ -1343,6 +1613,7 @@ public final class CloudCapture implements PlayerObserver {
         int height = dimension.maxHeight() - dimension.minHeight();
         stream.observe(sent, minY, height, now);
         if (!stream.capturing()) return;
+        stream.header(id, buf, now);
         int pingKind = id == pingPacket && id >= 0 ? pingKind(buf, id) : 0;
         if (!stream.wants(IntakeWire.CLIENTBOUND, id)) return;
         stream.tap(IntakeWire.CLIENTBOUND, id, buf, now, minY, height, sent, pingKind);
@@ -1355,7 +1626,7 @@ public final class CloudCapture implements PlayerObserver {
     @Override
     public void serverTickEnded(int serverTick) {
         Channel tapped = channel;
-        if (tapped == null) return;
+        if (tapped == null || idle) return;
         onLoop(tapped, () -> {
             CaptureStream current = stream;
             if (segment == null || current == null || !current.capturing()) return;
@@ -1365,6 +1636,17 @@ public final class CloudCapture implements PlayerObserver {
                 tapFailed(failure);
             }
         });
+    }
+
+    /** Whether the player's diagnostics watch holds its lease; on the event loop. */
+    private boolean watched() {
+        DiagWatch current = watching;
+        return current != null && !current.ended();
+    }
+
+    /** The size of the biome registry the client was sent. */
+    private int biomeRegistrySize() {
+        return player.user.getCultConnection().require(RegistryNames.class).size(ClientWorldRegistries.BIOMES);
     }
 
     /** A tapped ping's {@code PingKind}. */
@@ -1399,6 +1681,8 @@ public final class CloudCapture implements PlayerObserver {
 
     /** The simulation world, read on the event loop, which owns it: protocol 5's terrain. */
     private final class SimulationTerrain implements Sections.Terrain {
+        private final SectionRecord record = new SectionRecord();
+
         @Override
         public long position() {
             return Sections.pack(
@@ -1418,15 +1702,59 @@ public final class CloudCapture implements PlayerObserver {
         /** Only loaded columns of the dimension the client was last sent; none while its dimension type is unknown. */
         @Override
         public byte[] section(int x, int y, int z) {
+            CompensatedWorld.CachedChunk column = column(x, y, z);
+            if (column == null) return null;
+            return SectionBytes.record(x, y, z, column.getSection(index(y)));
+        }
+
+        @Override
+        public Sections.Body record(int x, int y, int z) {
+            CompensatedWorld.CachedChunk column = column(x, y, z);
+            if (column == null) return null;
+            return record.of(x, y, z, column.getSection(index(y)));
+        }
+
+        /** The loaded column holding section {@code y} at {@code x}, {@code z}; null when there is none. */
+        private CompensatedWorld.CachedChunk column(int x, int y, int z) {
             CompensatedWorld world = player.compensatedWorld;
             if (world.isClientboundUnresolved() || world.isLevelUnresolved()) return null;
             CompensatedWorld.CachedChunk column = world.getChunk(x, z);
             if (column == null) return null;
             CompensatedWorld.ClientboundDimensionData dimension = world.getLastClientboundDimension();
             if (!dimension.dimension().equals(world.dimensionForChunk(x, z))) return null;
-            int index = y - (dimension.minHeight() >> 4);
+            int index = index(y);
             if (index < 0 || index >= column.sectionCount()) return null;
-            return SectionBytes.record(x, y, z, column.getSection(index));
+            return column;
+        }
+
+        private int index(int y) {
+            return y - (player.compensatedWorld.getLastClientboundDimension().minHeight() >> 4);
+        }
+    }
+
+    /** A simulation section's {@code SECTION} record, rewritten for each one the terrain hands out. */
+    private static final class SectionRecord implements Sections.Body {
+        private int x;
+        private int y;
+        private int z;
+        private CompensatedWorld.CachedSection section;
+
+        SectionRecord of(int x, int y, int z, CompensatedWorld.CachedSection section) {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.section = section;
+            return this;
+        }
+
+        @Override
+        public int length() {
+            return SectionBytes.recordLength(x, y, z, section);
+        }
+
+        @Override
+        public void write(byte[] into, int offset) {
+            SectionBytes.record(x, y, z, section, into, offset);
         }
     }
 
@@ -1494,6 +1822,9 @@ public final class CloudCapture implements PlayerObserver {
         @Nullable
         String serverName;
 
+        /** Its backend is one of {@code cloud.uncaptured-servers}: it never joins and holds nothing. */
+        boolean uncaptured;
+
         @Nullable
         Uplink uplink;
 
@@ -1506,6 +1837,11 @@ public final class CloudCapture implements PlayerObserver {
 
         @Nullable
         Future<?> timeout;
+
+        @Nullable
+        Future<?> profileChecks;
+
+        final ProfileUploads profiles = new ProfileUploads();
 
         CaptureStream.Session initialSession;
         boolean initiallyLoggedIn;

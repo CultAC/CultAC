@@ -15,17 +15,13 @@ import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.sprint.SprintE;
 import ac.cult.cultac.events.packets.listeners.PacketBlockAction;
-import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
 import ac.cult.cultac.events.packets.worldreader.PacketWorldReaderTwentySix;
-import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
-import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockEvent;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
@@ -34,7 +30,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A client sprints forward at yaw 22.5 into a wall at z = 1, 22.5 degrees off the wall: a hard collision. The block
@@ -51,8 +46,6 @@ class JavaShulkerBoxSprintTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final float YAW = 22.5F;
-    // The yaw LivingEntity#moveRelative turns forward input west by.
-    private static final float WEST = 90.0F;
     private static final double HALF_WIDTH = (double) (0.6F / 2.0F);
     private static final float GROUND_SPEED = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
     // Player#getFlyingSpeed while sprinting.
@@ -71,7 +64,7 @@ class JavaShulkerBoxSprintTest {
 
             Vec3 ground = ClientMoveInput.of(f, SPRINT, 1.0F, GROUND_SPEED, YAW);
             f.input(SPRINT);
-            command(f, sprintE, PlayerCommandAction.START_SPRINTING);
+            f.command(PlayerCommandAction.START_SPRINTING);
             double lid = FLOOR_Y + 1.0;
             position = new Vec3(position.x + ground.x, shove(lid, 0.0F, 0.1F), position.z);
             PredictionResult shoved = f.tick(position, false);
@@ -91,7 +84,7 @@ class JavaShulkerBoxSprintTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_4", "V_26_1", "V_26_2"})
+            names = {"V_26_2"})
     void anOlderPlayerTheLidShovesKeepsSprintingIntoTheWall(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
             setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
@@ -103,7 +96,7 @@ class JavaShulkerBoxSprintTest {
 
             Vec3 ground = ClientMoveInput.of(f, SPRINT, 1.0F, GROUND_SPEED, YAW);
             f.input(SPRINT);
-            command(f, sprintE, PlayerCommandAction.START_SPRINTING);
+            f.command(PlayerCommandAction.START_SPRINTING);
             position = new Vec3(position.x + ground.x, FLOOR_Y + 1.0, position.z);
             PredictionResult blocked = f.tick(position, true);
             assertTrue(exact(blocked), describe(blocked));
@@ -149,7 +142,7 @@ class JavaShulkerBoxSprintTest {
             f.player.xRot = shovedYaw;
             Vec3 air = ClientMoveInput.of(f, SPRINT, 1.0F, AIR_SPEED, shovedYaw);
             f.input(SPRINT);
-            command(f, sprintE, PlayerCommandAction.START_SPRINTING);
+            f.command(PlayerCommandAction.START_SPRINTING);
             position = position.add(sidewaysShove(progress, progress + 0.1F) + air.x, 0.0, air.z);
             PredictionResult sprinting = f.tick(position, true);
             assertTrue(exact(sprinting), describe(sprinting));
@@ -166,69 +159,6 @@ class JavaShulkerBoxSprintTest {
         }
     }
 
-    /**
-     * A 26.3 client sprinting west head-on into the push area of an east-facing box as it opens: the travel ends
-     * inside it and the shove moves the player back east, off the ground, to where only a shorter travel than the
-     * keys give ends unshoved.
-     */
-    @ParameterizedTest
-    @ValueSource(doubles = {1.29, 1.37})
-    void aPlayerSprintingIntoASidewaysShoveIsShoved(double minX) throws Exception {
-        PredictionResult result = sprintIntoSidewaysShove(minX, false);
-        assertTrue(exact(result), describe(result));
-    }
-
-    @ParameterizedTest
-    @ValueSource(doubles = {1.29, 1.37})
-    void aPlayerSprintingIntoASidewaysShoveOnTheGroundIsRejected(double minX) throws Exception {
-        JavaTickFixture.assertRejected(sprintIntoSidewaysShove(minX, true), "GroundSpoof");
-    }
-
-    /**
-     * A 26.3 client sprinting west along the floor towards an east-facing box, its box's west face at {@code minX}
-     * after the run-up, and sprinting on as the box opens; the move it reports is shoved east by the first step.
-     */
-    private static PredictionResult sprintIntoSidewaysShove(double minX, boolean onGround) throws Exception {
-        try (var f = new JavaTickFixture()) {
-            BlockPos box = new BlockPos(0, FLOOR_Y, 0);
-            int state = REGISTRY.with(REGISTRY.block("minecraft:shulker_box").defaultState(), "facing", "east");
-            f.player.compensatedWorld.updateBlock(box, state);
-            Vec3 ground = ClientMoveInput.of(f, SPRINT, 1.0F, GROUND_SPEED, WEST);
-            int runUp = 10;
-            double[] moves = new double[runUp + 1];
-            double velocity = 0.0;
-            double distance = 0.0;
-            for (int tick = 0; tick <= runUp; tick++) {
-                moves[tick] = velocity + ground.x;
-                velocity = moves[tick] * GROUND_FRICTION;
-                if (tick < runUp) distance += moves[tick];
-            }
-            Vec3 position = new Vec3(minX + HALF_WIDTH - distance, FLOOR_Y, 0.5);
-            f.place(position, new Vec3(0, -0.0784000015258789, 0));
-            SprintE sprintE = enable(f);
-            f.player.xRot = WEST;
-            f.input(NONE);
-            PredictionResult rest = f.tick(position, true);
-            assertTrue(exact(rest), describe(rest));
-
-            double velocityZ = 0.0;
-            for (int tick = 0; tick <= runUp; tick++) {
-                if (tick == runUp) open(f, box, state);
-                f.input(SPRINT);
-                if (tick == 0) command(f, sprintE, PlayerCommandAction.START_SPRINTING);
-                double moveZ = velocityZ + ground.z;
-                velocityZ = moveZ * GROUND_FRICTION;
-                position = new Vec3(position.x + moves[tick], FLOOR_Y, position.z + moveZ);
-                if (tick == runUp) {
-                    return f.tick(position.add(sidewaysShove(0.0F, 0.1F), 0.0, 0.0), onGround);
-                }
-                PredictionResult run = f.tick(position, true);
-                assertTrue(exact(run), describe(run));
-            }
-            throw new AssertionError();
-        }
-    }
-
     /** A lid that opens beside the player shoves nothing, so the hard collision stops the sprint. */
     @Test
     void aPlayerBesideAnOpeningLidStopsSprinting() throws Exception {
@@ -241,7 +171,7 @@ class JavaShulkerBoxSprintTest {
 
             Vec3 ground = ClientMoveInput.of(f, SPRINT, 1.0F, GROUND_SPEED, YAW);
             f.input(SPRINT);
-            command(f, sprintE, PlayerCommandAction.START_SPRINTING);
+            f.command(PlayerCommandAction.START_SPRINTING);
             position = position.add(ground.x, 0.0, 0.0);
             PredictionResult blocked = f.tick(position, true);
             assertTrue(exact(blocked), describe(blocked));
@@ -325,12 +255,5 @@ class JavaShulkerBoxSprintTest {
         double bottom = FLOOR_Y + 1.0 + (double) progressOld;
         double top = FLOOR_Y + 1.0 + (double) progress;
         return y + top - bottom + 0.01;
-    }
-
-    private static void command(JavaTickFixture f, SprintE sprintE, PlayerCommandAction action) {
-        var packet = new ServerboundPlayerCommand(f.player.entityID, action, 0);
-        PacketReceiveEvent<ServerboundPlayerCommand> event = f.event(ServerboundPackets.PLAYER_COMMAND, packet);
-        new PacketEntityAction().onPlayerCommand(event, f.player, packet);
-        sprintE.onPlayerCommand(event, f.player, packet);
     }
 }

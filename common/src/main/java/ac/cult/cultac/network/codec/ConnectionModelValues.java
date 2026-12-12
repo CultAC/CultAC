@@ -11,7 +11,7 @@ import java.util.function.Supplier;
 
 /**
  * One connection's model registry names and older-wire value decoder. Every platform whose
- * observed wire can differ from the 26.3 model owns one, so both use the same projection.
+ * observed wire can differ from the model wire owns one, so both use the same projection.
  */
 public final class ConnectionModelValues {
     private final ModelRegistryNamesState names = new ModelRegistryNamesState();
@@ -86,7 +86,7 @@ public final class ConnectionModelValues {
      * binds its configuration tags against them. Nothing is published until {@link #publish}.
      */
     public Staged stage(ProtocolVersion decoded) {
-        if (decoded == ProtocolVersion.V26_3) return new Staged(names.staged(false), null);
+        if (decoded == ProtocolVersion.MODEL) return new Staged(names.staged(false), null);
         var generation = names.staged(true);
         return new Staged(generation, values == null ? null : values.bindConfigurationTags(names.contentsReceived()));
     }

@@ -96,6 +96,20 @@ public class Vec3 {
         return new Vec3(x * cos + z * sin, y, z * cos - x * sin);
     }
 
+    /** {@link #xRot(float)} through the Mth table of a Java client from 26.4, which rounds its index. */
+    public Vec3 xRot(float radians, boolean roundedMth) {
+        if (!roundedMth) return xRot(radians);
+        float cos = VanillaMath.roundedCos(radians), sin = VanillaMath.roundedSin(radians);
+        return new Vec3(x, y * cos + z * sin, z * cos - y * sin);
+    }
+
+    /** {@link #yRot(float)} through the Mth table of a Java client from 26.4, which rounds its index. */
+    public Vec3 yRot(float radians, boolean roundedMth) {
+        if (!roundedMth) return yRot(radians);
+        float cos = VanillaMath.roundedCos(radians), sin = VanillaMath.roundedSin(radians);
+        return new Vec3(x * cos + z * sin, y, z * cos - x * sin);
+    }
+
     public Vec3 with(Direction.Axis axis, double value) {
         return new Vec3(
                 axis == Direction.Axis.X ? value : x,

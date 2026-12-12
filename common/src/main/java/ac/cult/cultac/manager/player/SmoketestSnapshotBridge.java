@@ -15,6 +15,7 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.inventory.InventoryStorage;
 import ac.cult.cultac.utils.inventory.ItemUtil;
+import io.netty.buffer.Unpooled;
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
@@ -154,14 +155,14 @@ final class SmoketestSnapshotBridge {
                     // carries the model schema. Dynamic IDs are received registries.
                     @Override
                     public String name(String registry, int id) {
-                        if (sourceVersion != ProtocolVersion.V26_3 && nativeNames != null)
+                        if (sourceVersion != ProtocolVersion.MODEL && nativeNames != null)
                             return nativeNames.name(registry, id);
                         return (builtin.contains(registry) ? modelNames : names).name(registry, id);
                     }
 
                     @Override
                     public int id(String registry, String name) {
-                        if (sourceVersion != ProtocolVersion.V26_3 && nativeNames != null)
+                        if (sourceVersion != ProtocolVersion.MODEL && nativeNames != null)
                             return nativeNames.id(registry, name);
                         return (builtin.contains(registry) ? modelNames : names).id(registry, name);
                     }
@@ -221,7 +222,7 @@ final class SmoketestSnapshotBridge {
         var cult = item == null ? SimItemStack.EMPTY : item;
         var client = SimItemStack.EMPTY;
         if (expected.components().length > 0) {
-            var input = io.netty.buffer.Unpooled.wrappedBuffer(expected.components());
+            var input = Unpooled.wrappedBuffer(expected.components());
             try {
                 client = values.item(input, false);
                 if (input.isReadable()) throw new IllegalStateException("Unread client snapshot item bytes");

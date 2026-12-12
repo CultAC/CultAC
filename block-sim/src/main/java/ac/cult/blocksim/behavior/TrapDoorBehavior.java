@@ -22,7 +22,7 @@ public final class TrapDoorBehavior extends BlockBehavior {
             state = level.registry().with(state, "half", face == Direction.UP ? "bottom" : "top");
         }
         if (new Signals(level).hasNeighborSignal(pos)) state = level.registry().with(level.registry().with(state, "open", "true"), "powered", "true");
-        return level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(pos).is("minecraft:water")));
+        return level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(pos).isSourceOfType("minecraft:water")));
     }
 
     @Override

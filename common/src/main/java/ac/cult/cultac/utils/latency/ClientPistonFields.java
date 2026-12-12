@@ -29,7 +29,7 @@ final class ClientPistonFields {
                 versions,
                 v -> new Projection(
                         new ClientBlockStateNbt(v.source()),
-                        ModelBlockStates.project(v.source(), v.client(), ProtocolVersion.V26_3)));
+                        ModelBlockStates.project(v.source(), v.client(), ProtocolVersion.MODEL)));
         int movedState =
                 projection.states().toModel(projection.nbt().read(tag.values().get("blockState")));
         NbtValue facing = tag.values().get("facing");

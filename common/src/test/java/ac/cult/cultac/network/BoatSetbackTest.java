@@ -7,7 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
+import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -16,8 +19,11 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Vec3d;
+import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.data.SetBackData;
+import ac.cult.cultac.utils.enums.BoatEntityStatus;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.List;
@@ -35,6 +41,7 @@ class BoatSetbackTest {
     // Ticks fallen before the rejected one.
     private static final int FALL_TICKS = 8;
     private static final Vec3 GROUND_SEAT = new Vec3(0.5, FLOOR_Y, 0.5);
+    private static final Vec3 WATER_SEAT = new Vec3(0.5, FLOOR_Y - 0.5, 0.5);
     private static final ServerboundPlayerInput LEFT =
             new ServerboundPlayerInput(false, false, true, false, false, false, false);
     private static final ServerboundPlayerInput RELEASED =
@@ -76,30 +83,6 @@ class BoatSetbackTest {
                 ride.f.rideTick(position, false);
             }
             JavaTickFixture.assertRejected(ride.f.rideTick(position, false), "VehicleOffset");
-            SetBackData setback = ride.f.player.getSetbackTeleportUtil().getRequiredSetBack();
-            velocity = ride.acceptSetback(setback);
-
-            position = setback.getTeleportData().getLocation();
-            for (int tick = 0; tick < 3; tick++) {
-                velocity = floatBoatInAir(velocity);
-                position = position.add(velocity);
-                JavaTickFixture.assertVehicleExact(ride.f.rideTick(position, false), tick);
-            }
-        }
-    }
-
-    /** A correction that leaves the boat where it is still sets the velocity the boat falls on with. */
-    @Test
-    void theVanillaFallAfterACorrectionAtTheLastPositionIsExact() throws Exception {
-        try (Ride ride = mount(SEAT)) {
-            Vec3 position = SEAT;
-            Vec3 velocity = Vec3.ZERO;
-            for (int tick = 0; tick < FALL_TICKS; tick++) {
-                velocity = floatBoatInAir(velocity);
-                position = position.add(velocity);
-                ride.f.rideTick(position, false);
-            }
-            ride.f.player.getSetbackTeleportUtil().executeForceResync("correction");
             SetBackData setback = ride.f.player.getSetbackTeleportUtil().getRequiredSetBack();
             velocity = ride.acceptSetback(setback);
 
@@ -168,6 +151,139 @@ class BoatSetbackTest {
     }
 
     /**
+     * The client keeps running AbstractBoat#tick on the ticks whose moves the setback withholds, and
+     * ClientPacketListener#handleMoveVehicle's snap sets the boat's yaw but keeps the deltaRotation those ticks turned
+     * it by, so the boat keeps turning by it after the echo.
+     */
+    @Test
+    void theTurnOfTheTicksASetbackWithheldCarriesPastItsEcho() throws Exception {
+        try (Ride ride = mount(GROUND_SEAT)) {
+            TurningBoat boat = turnThroughASetback(ride);
+            for (int tick = 0; tick < 6; tick++) {
+                JavaTickFixture.assertVehicleExact(boat.tick(ride.f, 0, Vec3.ZERO), tick);
+                assertEquals(boat.yaw, ride.f.player.compensatedEntities.getEntity(BOAT).clientPhysicalYaw);
+            }
+        }
+    }
+
+    @Test
+    void aTurnTheWithheldTicksKeysCannotGiveIsNotFollowed() throws Exception {
+        try (Ride ride = mount(GROUND_SEAT)) {
+            TurningBoat boat = turnThroughASetback(ride);
+            boat.deltaRotation -= 5.0F;
+            boat.tick(ride.f, 0, Vec3.ZERO);
+            assertNotEquals(boat.yaw, ride.f.player.compensatedEntities.getEntity(BOAT).clientPhysicalYaw);
+        }
+    }
+
+    /** LocalPlayer#tick sends one vehicle move per client tick, so more moves in a withheld tick turn the boat once. */
+    @Test
+    void moreMovesInAWithheldTickTurnTheBoatOnce() throws Exception {
+        try (Ride ride = mount(GROUND_SEAT)) {
+            TurningBoat boat = turnThroughASetback(ride, 5);
+            for (int tick = 0; tick < 6; tick++) {
+                JavaTickFixture.assertVehicleExact(boat.tick(ride.f, 0, Vec3.ZERO), tick);
+                assertEquals(boat.yaw, ride.f.player.compensatedEntities.getEntity(BOAT).clientPhysicalYaw);
+            }
+        }
+    }
+
+    /** AbstractBoat#floatBoat's friction in the air is 0.9, and a withheld tick in the air decays the turn by it. */
+    @Test
+    void aWithheldTickInTheAirTurnsTheBoatByTheAirFriction() throws Exception {
+        try (Ride ride = mount(SEAT)) {
+            Vec3 position = SEAT;
+            Vec3 velocity = Vec3.ZERO;
+            for (int tick = 0; tick < FALL_TICKS; tick++) {
+                velocity = floatBoatInAir(velocity);
+                position = position.add(velocity);
+                JavaTickFixture.assertVehicleExact(ride.f.rideTick(position, false), tick);
+            }
+            ride.f.input(LEFT);
+            JavaTickFixture.assertRejected(ride.f.rideTick(position, false), "VehicleOffset");
+            for (int tick = 0; tick < 2; tick++) {
+                var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, false, false, false, true);
+                ride.f.listener.onMovePlayer(ride.f.event(ServerboundPackets.MOVE_PLAYER, rot), ride.f.player, rot);
+                ride.f.moveVehicle(position, 0, 0, false);
+                ride.f.tickEnd();
+            }
+            assertTrue(ride.f.player.getSetbackTeleportUtil().isPendingSetback());
+            assertEquals(BoatEntityStatus.IN_AIR, ride.f.player.boatData.status);
+            assertEquals(-1.0F * 0.9F + -1.0F, ride.f.player.boatData.deltaRotation);
+        }
+    }
+
+    /** AbstractBoat#floatBoat's branch for a boat the air leaves in water applies no friction to deltaRotation. */
+    @Test
+    void aWithheldTickThatEntersWaterKeepsTheTurnUndecayed() throws Exception {
+        try (Ride ride = mount(WATER_SEAT)) {
+            steerLeftInWater(ride);
+            BoatTransform.turnWithheldTick(ride.f.player);
+            ride.f.player.boatData.status = BoatEntityStatus.IN_AIR;
+            BoatTransform.turnWithheldTick(ride.f.player);
+            assertEquals(BoatEntityStatus.IN_WATER, ride.f.player.boatData.status);
+            assertEquals(-2.0F, ride.f.player.boatData.deltaRotation);
+        }
+    }
+
+    /** A move the timer rejects with no setback pending runs no AbstractBoat#tick, so it leaves the turn as it was. */
+    @Test
+    void aMoveTheTimerRejectsAloneLeavesTheTurnAsItWas() throws Exception {
+        try (Ride ride = mount(GROUND_SEAT)) {
+            TurningBoat boat = new TurningBoat();
+            for (int tick = 0; tick < 4; tick++) {
+                JavaTickFixture.assertVehicleExact(boat.tick(ride.f, -1, Vec3.ZERO), tick);
+            }
+            float turn = ride.f.player.boatData.deltaRotation;
+            assertNotEquals(0.0F, turn);
+            VehicleTimer timer = ride.f.player.checkManager.getCheck(VehicleTimer.class);
+            timer.setEnabled(true);
+            JavaTickFixture.setField(
+                    AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 10_000_000_000L);
+            var rot = new ServerboundMovePlayer(0, 0, 0, boat.yaw + 30, 0, true, false, false, true);
+            ride.f.listener.onMovePlayer(ride.f.event(ServerboundPackets.MOVE_PLAYER, rot), ride.f.player, rot);
+            assertTrue(ride.f.moveVehicle(boat.position, boat.yaw, 0, true).isCancelled());
+            ride.f.tickEnd();
+            assertFalse(ride.f.player.getSetbackTeleportUtil().isPendingSetback());
+            assertEquals(turn, ride.f.player.boatData.deltaRotation);
+        }
+    }
+
+    /** The boat afloat in water with the left key held, as AbstractBoat#setInput leaves it. */
+    private static void steerLeftInWater(Ride ride) {
+        ride.f.water(new BlockPos(-8, FLOOR_Y - 1, -8), new BlockPos(8, FLOOR_Y - 1, 8));
+        KnownInput left = new KnownInput(false, false, true, false, false, false, false);
+        ride.f.player.compensatedEntities.getEntity(BOAT).boatInput = left;
+        ride.f.player.boatData.nextVehicleKeys = left;
+        ride.f.player.boatData.vehicleKeys = left;
+    }
+
+    /**
+     * The boat stands still until a move off its tick is set back as the left key is sent, turns on the ticks the
+     * setback withholds, then takes the setback.
+     */
+    private static TurningBoat turnThroughASetback(Ride ride) {
+        return turnThroughASetback(ride, 0);
+    }
+
+    /** As {@link #turnThroughASetback(Ride)}, each withheld tick sending {@code extraMoves} more Rot and moves. */
+    private static TurningBoat turnThroughASetback(Ride ride, int extraMoves) {
+        TurningBoat boat = new TurningBoat();
+        for (int tick = 0; tick < FALL_TICKS; tick++) {
+            JavaTickFixture.assertVehicleExact(boat.tick(ride.f, 0, Vec3.ZERO), tick);
+        }
+        JavaTickFixture.assertRejected(boat.tick(ride.f, -1, new Vec3(0.5, 0, 0)), "VehicleOffset");
+        SetBackData setback = ride.f.player.getSetbackTeleportUtil().getRequiredSetBack();
+        for (int tick = 0; tick < 2; tick++) boat.tick(ride.f, -1, Vec3.ZERO, extraMoves);
+        assertTrue(ride.f.player.getSetbackTeleportUtil().isPendingSetback());
+        assertEquals(boat.deltaRotation, ride.f.player.boatData.deltaRotation);
+        boat.velocity = ride.acceptSetback(setback);
+        boat.position = setback.getTeleportData().getLocation();
+        boat.yaw = ride.moves.getLast().yaw();
+        return boat;
+    }
+
+    /**
      * A boat on stone its rider drives with the left key, which turns it the ticks after the key is sent and thrusts it
      * 0.005 along its yaw; the rider looks 30 degrees to the boat's right.
      */
@@ -180,6 +296,11 @@ class BoatSetbackTest {
 
         /** One client tick sending {@code keys}; the boat reports its vanilla move plus {@code extra}. */
         PredictionResult tick(JavaTickFixture f, int keys, Vec3 extra) {
+            return tick(f, keys, extra, 0);
+        }
+
+        /** As {@link #tick(JavaTickFixture, int, Vec3)}, sending its Rot and move {@code extraMoves} more times. */
+        PredictionResult tick(JavaTickFixture f, int keys, Vec3 extra, int extraMoves) {
             deltaRotation = deltaRotation * LAND_FRICTION + held;
             yaw += deltaRotation;
             float thrust = held != 0 ? 0.005F : 0.0F;
@@ -191,10 +312,12 @@ class BoatSetbackTest {
             if (keys != held) f.input(keys < 0 ? LEFT : RELEASED);
             held = keys;
             var rot = new ServerboundMovePlayer(0, 0, 0, yaw + 30, 0, true, false, false, true);
-            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
             Vec3 to = position.add(extra);
             var move = new ServerboundMoveVehicle(new Vec3d(to.x, to.y, to.z), yaw, 0, true, true);
-            f.listener.onMoveVehicle(f.event(ServerboundPackets.MOVE_VEHICLE, move), f.player, move);
+            for (int sent = 0; sent <= extraMoves; sent++) {
+                f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+                f.listener.onMoveVehicle(f.event(ServerboundPackets.MOVE_VEHICLE, move), f.player, move);
+            }
             f.tickEnd();
             return f.player.checkManager.getSimulationProcessor().getLastPrediction();
         }
@@ -202,7 +325,7 @@ class BoatSetbackTest {
 
     /** AbstractBoat#floatBoat in the air: 0.9 friction and 0.04 gravity, then no input. */
     private static Vec3 floatBoatInAir(Vec3 velocity) {
-        return new Vec3(velocity.x * 0.9F, velocity.y - 0.04F, velocity.z * 0.9F);
+        return new Vec3(velocity.x * 0.9F, velocity.y - 0.04, velocity.z * 0.9F);
     }
 
     private static float groundFriction(int blocks) {

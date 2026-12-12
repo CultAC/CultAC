@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.groundspoof;
 import ac.cult.cultac.checks.BedrockSupported;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -10,6 +11,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 
 @BedrockSupported
+@RunsUnheld
 public class NoFallExecutor extends Check implements CheckListener {
     public static final CheckInfo INFO = CheckInfo.builder()
             .name("NoFall")

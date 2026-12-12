@@ -31,8 +31,10 @@ public interface PlatformServer {
     /**
      * Dispatches a punishment command {@code check} triggered for {@code subject}. A proxy may run it on the subject's
      * backend console, where backend CommandExecuteEvent listeners can still cancel it.
+     *
+     * @return false when nothing that can run {@code command} is reachable now, so it was not dispatched
      */
-    default void dispatchCommand(
+    default boolean dispatchCommand(
             Sender sender,
             String command,
             @Nullable PlatformPlayer subject,
@@ -40,6 +42,7 @@ public interface PlatformServer {
             double violations,
             String verbose) {
         dispatchCommand(sender, command);
+        return true;
     }
 
     /**
@@ -51,8 +54,6 @@ public interface PlatformServer {
     }
 
     Sender getConsoleSender();
-
-    void registerOutgoingPluginChannel(String name);
 
     void forwardAlert(String message);
 
@@ -69,16 +70,6 @@ public interface PlatformServer {
      */
     default boolean isOnlineMode() {
         return false;
-    }
-
-    /** Players connected to this server or proxy; -1 when it cannot tell. Any thread. */
-    default int onlinePlayers() {
-        return -1;
-    }
-
-    /** A copy of the server's recent tick durations in nanoseconds; null when it has none. Any thread. */
-    default long[] recentTickNanos() {
-        return null;
     }
 
     /**

@@ -28,6 +28,11 @@ public class MultiInteractB extends Check implements CheckListener {
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        hasInteracted = false;
+    }
+
     @CultPacketHandler
     public void onInteractEntity(
             PacketReceiveEvent<ServerboundInteract> event, CultPlayer player, ServerboundInteract packet) {

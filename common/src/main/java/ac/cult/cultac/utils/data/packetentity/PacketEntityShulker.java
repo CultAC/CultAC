@@ -1,5 +1,6 @@
 package ac.cult.cultac.utils.data.packetentity;
 
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -29,6 +30,8 @@ public class PacketEntityShulker extends PacketEntity {
     private boolean lastStepGrew;
     // The largest Shulker#getPhysicalPeek of peeks, of their next step, and whether that step may grow one.
     private float physicalPeek;
+    // The smallest Shulker#getPhysicalPeek of peeks.
+    private float smallestPhysicalPeek;
     private float nextPhysicalPeek;
     private boolean nextStepGrows;
     private boolean atRest = true;
@@ -105,6 +108,14 @@ public class PacketEntityShulker extends PacketEntity {
         return grow(box, physicalPeek);
     }
 
+    /**
+     * The smallest Shulker#makeBoundingBox the shulker may have after the client tick that ended last: {@code box}, the
+     * closed box, grown by the smallest physical peek it may hold.
+     */
+    public SimpleCollisionBox tickedSmallestBoundingBox(SimpleCollisionBox box) {
+        return grow(box, smallestPhysicalPeek);
+    }
+
     private SimpleCollisionBox grow(SimpleCollisionBox box, float physicalPeek) {
         double grow = (double) physicalPeek * scale;
         Direction direction = facing.getOppositeFace();
@@ -121,10 +132,14 @@ public class PacketEntityShulker extends PacketEntity {
 
     private void update() {
         physicalPeek = 0.0F;
+        smallestPhysicalPeek = Float.MAX_VALUE;
         nextPhysicalPeek = 0.0F;
         nextStepGrows = false;
         atRest = peeks.size() == 1;
-        for (float amount : peeks.keySet()) physicalPeek = Math.max(physicalPeek, physicalPeek(amount));
+        for (float amount : peeks.keySet()) {
+            physicalPeek = Math.max(physicalPeek, physicalPeek(amount));
+            smallestPhysicalPeek = Math.min(smallestPhysicalPeek, physicalPeek(amount));
+        }
         forEachTarget((amount, target, sequence) -> {
             float next = physicalPeek(step(amount, target));
             nextPhysicalPeek = Math.max(nextPhysicalPeek, next);
@@ -157,9 +172,15 @@ public class PacketEntityShulker extends PacketEntity {
         return targets.get(target - firstTarget);
     }
 
-    // Shulker#updatePeekAmount.
-    private static float step(float current, float target) {
+    // Shulker#updatePeekAmount. Through 26.3 a closing peek stays at or under 1 and an opening one at or over 0; from
+    // 26.4 Mth#approach steps a peek outside that range by 0.05 like any other.
+    private float step(float current, float target) {
         if (current == target) return current;
+        if (!player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)) {
+            return current < target
+                    ? Math.clamp(current + 0.05F, current, target)
+                    : Math.clamp(current - 0.05F, target, current);
+        }
         return current > target
                 ? CultMath.clamp(current - 0.05F, target, 1.0F)
                 : CultMath.clamp(current + 0.05F, 0.0F, target);

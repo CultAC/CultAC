@@ -3,6 +3,7 @@ package ac.cult.cultac.bedrock.bridge;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.logging.BedrockPacketLogOutboundHandler;
 import ac.cult.cultac.bedrock.logging.BedrockPacketLogger;
+import ac.cult.cultac.bedrock.player.BedrockClientBlockStates;
 import ac.cult.cultac.bedrock.prediction.BedrockPredictionDebug;
 import ac.cult.cultac.bedrock.prediction.geometry.BedrockPositionTranslator;
 import ac.cult.cultac.bedrock.prediction.geometry.Vec3d;
@@ -19,6 +20,7 @@ import ac.cult.cultac.bedrock.protocol.BedrockMovementCorrection;
 import ac.cult.cultac.bedrock.protocol.BedrockProtocolVersion;
 import ac.cult.cultac.bedrock.protocol.BedrockTeleportOperation;
 import ac.cult.cultac.bedrock.protocol.BedrockTeleportProvenance;
+import ac.cult.cultac.network.CultConnection;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.LogUtil;
@@ -41,6 +43,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import org.cloudburstmc.math.vector.Vector2f;
 import org.cloudburstmc.math.vector.Vector3f;
+import org.cloudburstmc.math.vector.Vector3i;
 import org.cloudburstmc.protocol.bedrock.BedrockSession;
 import org.cloudburstmc.protocol.bedrock.data.AuthoritativeMovementMode;
 import org.cloudburstmc.protocol.bedrock.data.PlayerActionType;
@@ -77,6 +80,10 @@ import org.geysermc.geyser.api.event.lifecycle.GeyserPostInitializeEvent;
 import org.geysermc.geyser.api.event.lifecycle.GeyserPostReloadEvent;
 import org.geysermc.geyser.entity.type.BoatEntity;
 import org.geysermc.geyser.session.GeyserSession;
+import org.geysermc.geyser.session.cache.BlockBreakHandler;
+import org.geysermc.geyser.util.BlockUtils;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerActionPacket;
 
 public final class GeyserBedrockBridgeRuntime {
     private static final Map<GeyserConnection, GeyserFloatingPointsAdapter> GFP_ADAPTERS = new ConcurrentHashMap<>();
@@ -136,6 +143,7 @@ public final class GeyserBedrockBridgeRuntime {
 
         GeyserUtil.forceForwardPlayerPing();
         refreshCollisionMappings();
+        BedrockClientBlockStates.install(GeyserClientBlockStates::of);
         if (ac.cult.cultac.network.protocol.util.viaversion.ViaVersionUtil.isAvailable()
                 && !com.viaversion.viaversion.api.Via.getManager().isInitialized()) {
             com.viaversion.viaversion.api.Via.getManager()
@@ -235,6 +243,7 @@ public final class GeyserBedrockBridgeRuntime {
 
     public static synchronized void stop() {
         started = false;
+        BedrockClientBlockStates.uninstall();
         if (sprintTranslator != null) {
             sprintTranslator.close();
             sprintTranslator = null;
@@ -547,7 +556,33 @@ public final class GeyserBedrockBridgeRuntime {
         return tap == null ? null : tap.currentPlayer();
     }
 
+    /** The Java connection behind {@code session}, with or without an attached player. */
+    static CultConnection connectionForSession(GeyserSession session) {
+        var tap = PACKET_TAPS.get(session);
+        if (tap == null) return bridgedConnection(session);
+        CultPlayer player = tap.currentPlayer();
+        if (player != null) return tap.javaConnection = player.user.getCultConnection();
+        CultConnection known = tap.javaConnection;
+        if (known != null && known.bedrockBridge() == session && !known.disconnected()) return known;
+        known = bridgedConnection(session);
+        if (known != null) tap.javaConnection = known;
+        return known;
+    }
+
+    private static CultConnection bridgedConnection(GeyserSession session) {
+        for (CultConnection connection : CultAPI.INSTANCE.getNetworkManager().connections())
+            if (connection.bedrockBridge() == session) return connection;
+        return null;
+    }
+
+    /** Whether {@code id} answers a ping of the attached player or a retired ping of its connection. */
     static boolean acceptTransaction(GeyserSession session, int id) {
+        if (acceptPlayerTransaction(session, id)) return true;
+        CultConnection connection = connectionForSession(session);
+        return connection != null && connection.takeRetiredPing(id);
+    }
+
+    static boolean acceptPlayerTransaction(GeyserSession session, int id) {
         CultPlayer player = playerForSession(session);
         if (player == null) return false;
         boolean[] accepted = new boolean[1];
@@ -608,6 +643,8 @@ public final class GeyserBedrockBridgeRuntime {
         private final GeyserQueue.Scope latencyScope;
         private final AtomicBoolean detached = new AtomicBoolean();
         private volatile boolean handedOff;
+        // The Java connection last seen behind this session; it is used only while it still names this session.
+        private volatile CultConnection javaConnection;
         private final String outboundHandlerName;
         private final String packetLogHandlerName;
         private final Map<BedrockPacket, BedrockTeleportOperation> playerSetbackSources = new IdentityHashMap<>();
@@ -750,6 +787,9 @@ public final class GeyserBedrockBridgeRuntime {
                 if (packet instanceof PlayerAuthInputPacket authInput) {
                     long consumedInputs = player.bedrockState.authoritativeInputTick();
                     if (!processAuthInput(player, authInput)) {
+                        // ServerPlayerGameMode measures a dig the server holds open by its own ticks, these included.
+                        if (ticksWithheldDig(player, authInput))
+                            connection.getBlockBreakHandler().handlePlayerAuthInputPacket(authInput);
                         // The engine simulated this frame's actor actions; only its movement was rejected.
                         if (player.bedrockState.authoritativeInputTick() != consumedInputs) {
                             poses.observeRejected(connection, authInput);
@@ -1180,8 +1220,37 @@ public final class GeyserBedrockBridgeRuntime {
             connection.sendUpstreamPacket(packet);
         }
 
+        // BlockBreakHandler#handleAbortBreaking: the server ends the dig Geyser started for the client at this block.
+        private void abortTranslatedDig(Vector3i block) {
+            BlockBreakHandler breaking = connection.getBlockBreakHandler();
+            if (!block.equals(breaking.getCurrentBlockPos())) return;
+            connection.sendDownstreamGamePacket(
+                    new ServerboundPlayerActionPacket(GeyserPlayerActions.ABORT_DIG, block, Direction.DOWN, 0));
+            breaking.reset();
+        }
+
+        /** Whether the client's block actions in this input end or replace its dig; a drop alone does neither. */
+        private boolean actsOnBlocks(PlayerAuthInputPacket packet) {
+            if (!packet.getInputData().contains(PlayerAuthInputData.PERFORM_BLOCK_ACTIONS)) return false;
+            for (var action : packet.getPlayerActions()) {
+                if (action.getAction() != PlayerActionType.DROP_ITEM) return true;
+            }
+            return false;
+        }
+
+        /** BlockBreakHandler#handlePlayerAuthInputPacket ticks the open dig on an input without block actions. */
+        private boolean ticksWithheldDig(CultPlayer player, PlayerAuthInputPacket packet) {
+            BlockBreakHandler breaking = connection.getBlockBreakHandler();
+            return breaking.getCurrentBlockPos() != null
+                    && !player.isObserveOnly()
+                    && player.getSetbackTeleportUtil().withholdsClientActions()
+                    && !packet.getInputData().contains(PlayerAuthInputData.PERFORM_BLOCK_ACTIONS)
+                    && GeyserBlockBreaking.tickSendsNothing(connection, breaking);
+        }
+
         private boolean processAuthInput(CultPlayer player, PlayerAuthInputPacket packet) {
             if (!hasFiniteMovement(packet)) return false;
+            boolean actsOnBlocks = actsOnBlocks(packet);
             if (!installFloatingPoints(connection, true)) return false;
             initializeActor(player);
             var beforeSprint = sprintBoundary();
@@ -1200,15 +1269,25 @@ public final class GeyserBedrockBridgeRuntime {
                                     resolved.getPosition(),
                                     packet.getPlayerActions(),
                                     local -> {
-                                        org.geysermc.geyser.util.BlockUtils.sendBedrockStopBlockBreak(
-                                                connection, local.toFloat());
-                                        org.geysermc.geyser.util.BlockUtils.restoreCorrectBlock(
+                                        abortTranslatedDig(local);
+                                        BlockUtils.sendBedrockStopBlockBreak(connection, local.toFloat());
+                                        BlockUtils.restoreCorrectBlock(
                                                 connection,
                                                 local,
                                                 connection.getPlayerInventory().getHeldItemSlot());
                                     });
                         }
                     });
+            // BlockBreakHandler#tick continues the dig Geyser holds open on each input it handles.
+            Vector3i open = connection.getBlockBreakHandler().getCurrentBlockPos();
+            if (open != null
+                    && !player.isObserveOnly()
+                    && player.getSetbackTeleportUtil().withholdsClientActions()
+                    && (actsOnBlocks
+                            || !GeyserBlockBreaking.tickSendsNothing(connection, connection.getBlockBreakHandler()))) {
+                abortTranslatedDig(open);
+                BlockUtils.sendBedrockStopBlockBreak(connection, open.toFloat());
+            }
             // Recovery must run even when the pending teleport rejects movement before Geyser's translator.
             var recoveryAdapter = GFP_ADAPTERS.get(connection);
             teleportRecovery.input(

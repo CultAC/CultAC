@@ -1,8 +1,8 @@
 package ac.cult.cultac.manager.player.setback;
 
-import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsB;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsN;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.LogUtil;
@@ -172,10 +172,13 @@ public final class JavaTeleportTracker {
 
             boolean exactTeleportPosition = xPass && yPass && zPass;
             if (exactTeleportPosition
-                    && (teleportPos.isPositionOnly() || receivedTransaction == teleportPos.getTransaction())) {
+                    && (teleportPos.isPositionOnly()
+                            || (receivedTransaction == teleportPos.getTransaction() && idSentAhead(teleportPos)))) {
                 pendingTeleports.poll();
                 player.compensatedWorld.onClientPositionSet();
-                TeleportAcceptData accepted = answers.complete(teleportPos, clamped, true);
+                // The rotation this response replaces is the one the client handled the teleport with.
+                TeleportAcceptData accepted =
+                        answers.complete(teleportPos.resolvePositionRotation(player.xRot, player.yRot), clamped, true);
                 accepted.setForwardedPosition(clamped);
                 return accepted;
             } else if (teleportPos.isPositionOnly() && receivedTransaction <= teleportPos.getTransaction()) {
@@ -202,7 +205,7 @@ public final class JavaTeleportTracker {
                 }
                 pendingTeleports.poll();
                 if (currentRequiredSetback) {
-                    if (CultAPI.INSTANCE.getConfigManager().isObserveOnly()) {
+                    if (player.isObserveOnly()) {
                         reissue.release(physicalFeetPosition);
                     } else {
                         corrections.required().setPlugin(false);
@@ -323,6 +326,40 @@ public final class JavaTeleportTracker {
                 sourcePitch,
                 finalYaw,
                 finalPitch,
+                Float.NaN,
+                Float.NaN);
+    }
+
+    /**
+     * {@code packetYaw}/{@code packetPitch} are a player_position's own rotation, whose source the acceptance
+     * resolves; NaN keeps {@code sourceYaw}/{@code sourcePitch}.
+     */
+    public void addSentTeleport(
+            Vec3 position,
+            Vec3 deltaMovement,
+            int transaction,
+            RelativeFlag flags,
+            boolean plugin,
+            int teleportId,
+            float sourceYaw,
+            float sourcePitch,
+            float finalYaw,
+            float finalPitch,
+            float packetYaw,
+            float packetPitch) {
+        addSentTeleport(
+                position,
+                deltaMovement,
+                transaction,
+                flags,
+                plugin,
+                teleportId,
+                sourceYaw,
+                sourcePitch,
+                finalYaw,
+                finalPitch,
+                packetYaw,
+                packetPitch,
                 null);
     }
 
@@ -334,7 +371,19 @@ public final class JavaTeleportTracker {
     public void addSentCorrection(
             Vec3 position, Vec3 deltaMovement, int transaction, RelativeFlag flags, int teleportId, boolean onGround) {
         addSentTeleport(
-                position, deltaMovement, transaction, flags, false, teleportId, 0.0F, 0.0F, 0.0F, 0.0F, onGround);
+                position,
+                deltaMovement,
+                transaction,
+                flags,
+                false,
+                teleportId,
+                0.0F,
+                0.0F,
+                0.0F,
+                0.0F,
+                Float.NaN,
+                Float.NaN,
+                onGround);
     }
 
     private void addSentTeleport(
@@ -348,9 +397,13 @@ public final class JavaTeleportTracker {
             float sourcePitch,
             float finalYaw,
             float finalPitch,
+            float packetYaw,
+            float packetPitch,
             Boolean sentOnGround) {
         TeleportData data = new TeleportData(
                 position, flags, deltaMovement, transaction, teleportId, sourceYaw, sourcePitch, finalYaw, finalPitch);
+        data.setRoundedMth(player.trigHandler.roundsMth());
+        data.setPacketRotation(packetYaw, packetPitch);
         data.setSentOnGround(sentOnGround);
         data.setSentWhileVehicle(player.compensatedEntities.vehicles.serverPlayerVehicle != null
                 || player.compensatedEntities.getSelf().inVehicle());
@@ -424,6 +477,16 @@ public final class JavaTeleportTracker {
         return false;
     }
 
+    /**
+     * From 1.21.4 ClientPacketListener#handleMovePlayer sends the ID ahead of the PosRot that answers it; a Bedrock
+     * player's Java acknowledgement comes from Geyser and is not read as an answer.
+     */
+    private boolean idSentAhead(TeleportData teleport) {
+        return teleport.isAnswered()
+                || player.isBedrockMovement()
+                || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_4);
+    }
+
     /** A player_position teleport, which the Java client accepts by ID. */
     private static boolean isJavaIdTeleport(TeleportData pending) {
         return !pending.isRotationOnly() && !pending.isPositionOnly() && pending.getBedrockTransportRevision() < 0L;
@@ -445,6 +508,7 @@ public final class JavaTeleportTracker {
         int transaction = proofTransaction < 0 ? Integer.MAX_VALUE : proofTransaction;
         TeleportData data = new TeleportData(
                 position, flags, deltaMovement, transaction, 0, sourceYaw, sourcePitch, finalYaw, finalPitch);
+        data.setRoundedMth(player.trigHandler.roundsMth());
         data.setPositionOnly(true);
         pendingTeleports.addFirst(data);
     }

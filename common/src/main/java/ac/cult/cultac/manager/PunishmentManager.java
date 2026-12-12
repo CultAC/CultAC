@@ -2,36 +2,82 @@ package ac.cult.cultac.manager;
 
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.manager.AlertManagerImpl.Recipients;
+import ac.cult.cultac.manager.PunishmentLedger.GroupState;
 import ac.cult.cultac.manager.config.EnglishDefaults;
+import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.MessageUtil;
 import ac.grim.grimac.api.AbstractCheck;
 import ac.grim.grimac.api.config.ConfigManager;
 import ac.grim.grimac.api.config.ConfigReloadable;
 import ac.grim.grimac.api.event.events.CommandExecuteEvent;
-import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.*;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
-import lombok.RequiredArgsConstructor;
 import net.kyori.adventure.text.Component;
 import org.jetbrains.annotations.Nullable;
 
 public class PunishmentManager implements ConfigReloadable {
     private static final CommandExecuteEvent.Channel COMMAND_CHANNEL =
             CultAPI.INSTANCE.getEventBus().get(CommandExecuteEvent.class);
-    private static final Set<String> BUILTIN_ACTIONS = Set.of("[webhook]", "[log]", "[proxy]", "[alert]");
+    static final Set<String> BUILTIN_ACTIONS = Set.of("[webhook]", "[log]", "[proxy]", "[alert]");
     private final CultPlayer player;
+    private final LongSupplier clock;
+    private final PunishmentLedger ledger;
     private final List<PunishGroup> groups = new ArrayList<>();
+    private volatile @Nullable UUID ledgerId;
+    // The state the groups count in, as the ledger last handed it out.
+    private List<GroupState> states = List.of();
+    private volatile boolean released;
+    // config.yml's skip-unheld-checks as the last reload applied it.
+    private boolean skipsUnheld;
     private String experimentalSymbol = "*";
     private String alertString;
     private boolean testMode;
     private String proxyAlertString = "";
 
     public PunishmentManager(CultPlayer player) {
+        this(player, System::currentTimeMillis, PunishmentLedger.INSTANCE);
+    }
+
+    /**
+     * @param clock the wall clock in milliseconds that ages the groups' flags
+     * @param ledger the state the player's connections share
+     */
+    PunishmentManager(CultPlayer player, LongSupplier clock, PunishmentLedger ledger) {
         this.player = player;
+        this.clock = clock;
+        this.ledger = ledger;
+    }
+
+    /** Drops the punishment state kept for players who left. */
+    public static void forgetPlayersWhoLeft() {
+        PunishmentLedger.INSTANCE.clear();
+    }
+
+    /**
+     * The state the groups count in: the first load of a connection joins the player's shared state, a later load
+     * starts it over.
+     */
+    private List<GroupState> counted(List<PunishmentRules.Group> rules, List<GroupState> fresh) {
+        UUID id = player.getUniqueId();
+        if (id == null || released) return fresh;
+        if (ledgerId == null) {
+            ledgerId = id;
+            return states = ledger.attach(id, this, rules, fresh, clock.getAsLong());
+        }
+        return states = ledger.restart(id, this, states, rules, fresh);
+    }
+
+    /** Ends this connection's share of the player's punishment state. */
+    public void release() {
+        if (released) return;
+        released = true;
+        if (ledgerId != null) ledger.detach(ledgerId, this, clock.getAsLong());
     }
 
     @Override
@@ -49,43 +95,71 @@ public class PunishmentManager implements ConfigReloadable {
         PunishmentRules rules = PunishmentRules.parse(punish);
         groups.clear();
 
-        // To support reloading
-        for (AbstractCheck check : player.getChecks()) {
-            check.setEnabled(false);
-        }
-
         AbstractCheck[] known = player.getChecks().toArray(new AbstractCheck[0]);
-        String[] names = new String[known.length];
-        String[] alternativeNames = new String[known.length];
-        for (int i = 0; i < known.length; i++) {
-            names[i] = lowerCase(known[i].getCheckName());
-            alternativeNames[i] = lowerCase(known[i].getAlternativeName());
-        }
-        for (PunishmentRules.Group rule : rules.groups()) {
-            List<AbstractCheck> held = new ArrayList<>();
+        // Each check is set once, after the groups are read: a held check's handlers keep running through the reload.
+        boolean[] held = new boolean[known.length];
+        boolean read = false;
+        try {
+            String[] names = new String[known.length];
+            String[] alternativeNames = new String[known.length];
+            // The groups name checks as the name version of punishments.yml has them.
+            int nameVersion = CheckNames.version(config, CheckNames.PUNISHMENTS_KEY);
             for (int i = 0; i < known.length; i++) {
-                if (rule.holds(names[i], alternativeNames[i])) held.add(known[i]);
+                names[i] = lowerCase(
+                        known[i] instanceof Check check ? check.nameIn(nameVersion) : known[i].getCheckName());
+                alternativeNames[i] = lowerCase(known[i].getAlternativeName());
             }
-            for (AbstractCheck check : held) check.setEnabled(true);
-
-            List<ParsedCommand> parsed = new ArrayList<>();
-            for (PunishmentRules.Command command : rule.commands()) {
-                parsed.add(new ParsedCommand(
-                        command.threshold(),
-                        command.interval(),
-                        command.command(),
-                        alertFormat(config, command.command())));
+            List<GroupState> fresh = new ArrayList<>();
+            for (PunishmentRules.Group rule : rules.groups()) {
+                List<ParsedCommand> parsed = new ArrayList<>();
+                for (PunishmentRules.Command command : rule.commands()) {
+                    parsed.add(new ParsedCommand(
+                            command.threshold(),
+                            command.interval(),
+                            command.command(),
+                            alertFormat(config, command.command())));
+                }
+                fresh.add(new GroupState(parsed, new ViolationWindow(), rule.removeViolationsAfter() * 1000));
             }
-            groups.add(new PunishGroup(held, parsed, rule.removeViolationsAfter() * 1000));
-        }
-        for (int i = 0; i < known.length; i++) {
-            if (PunishmentRules.holds(rules.unreadGroupSelectors(), names[i], alternativeNames[i])) {
-                known[i].setEnabled(true);
+            List<GroupState> states = counted(rules.groups(), fresh);
+            for (int g = 0; g < states.size(); g++) {
+                PunishmentRules.Group rule = rules.groups().get(g);
+                List<AbstractCheck> checks = new ArrayList<>();
+                for (int i = 0; i < known.length; i++) {
+                    if (rule.holds(names[i], alternativeNames[i])) {
+                        checks.add(known[i]);
+                        held[i] = true;
+                    }
+                }
+                groups.add(new PunishGroup(checks, states.get(g)));
             }
+            for (int i = 0; i < known.length; i++) {
+                if (PunishmentRules.holds(rules.unreadGroupSelectors(), names[i], alternativeNames[i])) held[i] = true;
+            }
+            read = true;
+        } finally {
+            // While some group cannot be read no check stops for want of one.
+            if (!read) Arrays.fill(held, false);
+            boolean readAll = read && rules.failure() == null;
+            hold(known, held, readAll && config.getBooleanElse(Check.SKIP_UNHELD_KEY, false));
         }
         if (rules.failure() != null) {
             LogUtil.error("Error while loading punishments.yml! This is likely your fault!", rules.failure());
         }
+    }
+
+    /**
+     * Sets each check's hold and {@value Check#SKIP_UNHELD_KEY} together. While the key is on the dispatch loops ask
+     * each check whether it runs, so the flag is raised before any check stops and lowered after every check resumes.
+     */
+    private void hold(AbstractCheck[] known, boolean[] held, boolean skip) {
+        if (skip && !skipsUnheld) player.checkManager.skipUnheld(true);
+        for (int i = 0; i < known.length; i++) {
+            if (known[i] instanceof Check check) check.hold(held[i], skip);
+            else known[i].setEnabled(held[i]);
+        }
+        if (!skip && skipsUnheld) player.checkManager.skipUnheld(false);
+        skipsUnheld = skip;
     }
 
     /** What {@code command} alerts with: {@code alerts-format}, or the message an {@code [alert:<key>]} names. */
@@ -132,20 +206,48 @@ public class PunishmentManager implements ConfigReloadable {
         return name == null ? null : name.toLowerCase(Locale.ROOT);
     }
 
-    /** {@code original} with its placeholders filled; {@code verbose} is rendered only for a %verbose% in it. */
-    private String replaceAlertPlaceholders(ParsedCommand command, int vl, Check check, Supplier<String> verbose) {
+    /**
+     * {@code original} with its placeholders filled, client values and {@code verbose} as text for {@link
+     * MessageUtil#miniMessage} when {@code asText}; {@code verbose} is rendered only for a %verbose% in it.
+     */
+    private String replaceAlertPlaceholders(
+            PunishGroup group, ParsedCommand command, int vl, Check check, Supplier<String> verbose, boolean asText) {
         String original = command.alertFormat != null
                 ? command.alertFormat
                 : command.command.replace("[alert]", alertString).replace("[proxy]", proxyAlertString);
-        String replaced = MessageUtil.replacePlaceholders(
-                player,
-                original.replace("%check_name%", check.getDisplayName())
-                        .replace("%experimental%", check.isExperimental() ? experimentalSymbol : "")
-                        .replace("%vl%", Integer.toString(vl))
-                        .replace("%description%", check.getDescription())
-                        .replace("%stable_key%", check.getStableKey()));
+        if (original.contains("%group_flags%")) original = original.replace("%group_flags%", groupFlags(group));
+        String filled = original.replace("%check_name%", check.getDisplayName())
+                .replace("%experimental%", check.isExperimental() ? experimentalSymbol : "")
+                .replace("%vl%", Integer.toString(vl))
+                .replace("%description%", check.getDescription())
+                .replace("%stable_key%", check.getStableKey());
+        String replaced = asText
+                ? MessageUtil.replacePlaceholdersForMiniMessage(player, filled)
+                : MessageUtil.replacePlaceholders(player, filled);
         if (!replaced.contains("%verbose%")) return replaced;
-        return replaced.replace("%verbose%", MessageUtil.miniMessageSafe(safeGet(verbose)));
+        String text = safeGet(verbose);
+        return replaced.replace("%verbose%", asText ? MessageUtil.plainText(text) : MessageUtil.miniMessageSafe(text));
+    }
+
+    /**
+     * The flags in {@code group}'s window as {@code <check> x<count>} by check display name, most flags first, joined
+     * by ", ". A check the group does not hold shows by its stable key.
+     */
+    static String groupFlags(PunishGroup group) {
+        Map<String, Integer> byKey = new HashMap<>();
+        synchronized (group.violations) {
+            group.violations.forEachCount(byKey::put);
+        }
+        Map<String, Integer> counts = new HashMap<>();
+        for (Map.Entry<String, Integer> entry : byKey.entrySet()) {
+            Check check = heldCheck(group, entry.getKey());
+            counts.merge(check != null ? check.getDisplayName() : entry.getKey(), entry.getValue(), Integer::sum);
+        }
+        List<Map.Entry<String, Integer>> sorted = new ArrayList<>(counts.entrySet());
+        sorted.sort(Map.Entry.<String, Integer>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()));
+        StringJoiner joined = new StringJoiner(", ");
+        for (Map.Entry<String, Integer> entry : sorted) joined.add(entry.getKey() + " x" + entry.getValue());
+        return joined.toString();
     }
 
     public boolean handleAlert(CultPlayer player, String verbose, Check check) {
@@ -168,8 +270,12 @@ public class PunishmentManager implements ConfigReloadable {
         // Check commands
         for (PunishGroup group : groups) {
             if (group.checks.contains(check)) {
-                final int vl = getViolations(group, check);
-                final int violationCount = group.violations.size();
+                final int vl;
+                final int violationCount;
+                synchronized (group.violations) {
+                    vl = getViolations(group, check);
+                    violationCount = group.violations.size();
+                }
                 for (ParsedCommand command : group.commands) {
                     @Nullable Recipients verboseListeners = null;
                     // Verbose that prints all flags: /cult verbose subscribers get EVERY flag, not just thresholded
@@ -179,120 +285,260 @@ public class PunishmentManager implements ConfigReloadable {
                             && CultAPI.INSTANCE.getAlertManager().hasVerboseListeners(player)) {
                         sentDebug = true;
                         try {
-                            String listenerCmd = replaceAlertPlaceholders(command, vl, check, verbose);
+                            String listenerCmd = replaceAlertPlaceholders(group, command, vl, check, verbose, true);
                             verboseListeners = CultAPI.INSTANCE
                                     .getAlertManager()
                                     .sendVerbose(
                                             player,
                                             CheckNameLink.link(MessageUtil.miniMessage(listenerCmd), check),
                                             null);
-                        } catch (RuntimeException e) {
+                        } catch (RuntimeException | LinkageError e) {
                             logDeliveryFailure(command, check, e);
                         }
                     }
-                    if (violationCount >= command.threshold) {
-                        boolean shouldRun = command.interval == 0
-                                ? command.executeCount == 0
-                                : violationCount >= command.nextBoundary;
-                        if (shouldRun) {
-                            Supplier<String> text = command.command.equals("[log]") ? logVerbose : verbose;
-                            Supplier<String> shown = () -> safeGet(text);
-                            String cmd = replaceAlertPlaceholders(command, vl, check, shown);
-                            // Only console commands can reach a backend's CommandExecuteEvent listeners;
-                            // the built-in actions below are decided by this event alone.
-                            boolean withheld =
-                                    CultAPI.INSTANCE.getConfigManager().isObserveOnly()
-                                            && !BUILTIN_ACTIONS.contains(command.action());
-                            boolean canceled = withheld
-                                    || COMMAND_CHANNEL.fire(
-                                            ac.cult.cultac.runtime.RuntimeEnvironment.outwardUser(player),
-                                            ac.cult.cultac.runtime.RuntimeEnvironment.outwardCheck(check),
-                                            shown,
-                                            cmd);
-                            if (command.interval == 0) {
-                                command.executeCount++;
-                            } else {
-                                advanceBoundary(command, violationCount);
-                            }
-                            if (canceled) continue;
-
+                    if (due(group, command, violationCount)) {
+                        Supplier<String> text = command.command.equals("[log]") ? logVerbose : verbose;
+                        Supplier<String> shown = () -> safeGet(text);
+                        if (withheld(player, command)) {
+                            if (command.interval == 0) holdBack(group, command);
+                            continue;
+                        }
+                        if (command.interval == 0 && !claim(group, command)) continue;
+                        boolean handedOver = command.interval > 0;
+                        boolean builtin = BUILTIN_ACTIONS.contains(command.action());
+                        // Only console commands can reach a backend's CommandExecuteEvent listeners;
+                        // the built-in actions below are decided by this event alone.
+                        // The configured line is for the event's listeners and a console command.
+                        String cmd = null;
+                        boolean canceled = false;
+                        if (!builtin || !COMMAND_CHANNEL.isEmpty()) {
                             try {
-                                switch (command.action()) {
-                                    case "[webhook]" ->
-                                        CultAPI.INSTANCE
-                                                .getDiscordManager()
-                                                .sendAlert(player, safeGet(verbose), check.getDisplayName(), vl);
-                                    case "[log]" -> {
-                                        // Binary flags already stored a row; avoid an extra legacy text row.
-                                        if (!check.isLastFlagStoredBinaryVerbose()) {
-                                            String verboseWithoutGl =
-                                                    safeGet(logVerbose).replaceAll(" /gl .*", "");
-                                            CultAPI.INSTANCE
-                                                    .getDataStoreLifecycle()
-                                                    .liveWriteHooks()
-                                                    .recordFlagFromCheck(player, check, vl, verboseWithoutGl);
-                                        }
-                                    }
-                                    case "[proxy]" ->
-                                        CultAPI.INSTANCE.getAlertManager().forwardAlert(cmd);
-                                    case "[alert]" -> {
-                                        sentDebug = true;
-                                        Component message = CheckNameLink.link(MessageUtil.miniMessage(cmd), check);
-                                        if (testMode) { // secret test mode
-                                            if (verboseListeners == null
-                                                    || verboseListeners
-                                                            .players()
-                                                            .contains(player.platformPlayer)) {
-                                                player.sendMessage(message);
-                                            }
-                                        } else {
-                                            CultAPI.INSTANCE
-                                                    .getAlertManager()
-                                                    .sendAlert(player, message, verboseListeners);
-                                        }
-                                    }
-                                    default -> {
-                                        double violations = check.getViolations();
-                                        // Only where the platform hands it on, such as to a backend plugin.
-                                        String renderedVerbose = CultAPI.INSTANCE
-                                                        .getPlatformServer()
-                                                        .dispatchesVerbose(cmd, player.platformPlayer)
-                                                ? safeGet(verbose)
-                                                : "";
-                                        CultAPI.INSTANCE
-                                                .getScheduler()
-                                                .getGlobalRegionScheduler()
-                                                .run(
-                                                        CultAPI.INSTANCE.getGrimPlugin(),
-                                                        () -> CultAPI.INSTANCE
-                                                                .getPlatformServer()
-                                                                .dispatchCommand(
-                                                                        CultAPI.INSTANCE
-                                                                                .getPlatformServer()
-                                                                                .getConsoleSender(),
-                                                                        cmd,
-                                                                        player.platformPlayer,
-                                                                        check,
-                                                                        violations,
-                                                                        renderedVerbose));
-                                    }
-                                }
-                            } catch (RuntimeException e) {
+                                cmd = replaceAlertPlaceholders(group, command, vl, check, shown, false);
+                                canceled = COMMAND_CHANNEL.fire(
+                                        RuntimeEnvironment.outwardUser(player),
+                                        RuntimeEnvironment.outwardCheck(check),
+                                        shown,
+                                        cmd);
+                            } catch (RuntimeException | LinkageError e) {
+                                if (!handedOver) unclaim(group, command);
                                 logDeliveryFailure(command, check, e);
+                                continue;
                             }
                         }
+                        if (!handedOver && (canceled || builtin)) {
+                            handedOver = true;
+                            settle(group, command, null, true);
+                        }
+                        if (canceled) continue;
 
-                        if (command.interval > 0) command.executeCount++;
-                    } else {
-                        // Interval commands re-arm after the active rolling count
-                        // cools below their threshold.
-                        command.nextBoundary = command.threshold;
+                        try {
+                            switch (command.action()) {
+                                case "[webhook]" ->
+                                    CultAPI.INSTANCE
+                                            .getDiscordManager()
+                                            .sendAlert(player, safeGet(verbose), check.getDisplayName(), vl);
+                                case "[log]" -> {
+                                    // Binary flags already stored a row; avoid an extra legacy text row.
+                                    if (!check.isLastFlagStoredBinaryVerbose()) {
+                                        String verboseWithoutGl =
+                                                safeGet(logVerbose).replaceAll(" /gl .*", "");
+                                        CultAPI.INSTANCE
+                                                .getDataStoreLifecycle()
+                                                .liveWriteHooks()
+                                                .recordFlagFromCheck(player, check, vl, verboseWithoutGl);
+                                    }
+                                }
+                                // Every version of the receiving server reads the line as MiniMessage.
+                                case "[proxy]" ->
+                                    CultAPI.INSTANCE
+                                            .getAlertManager()
+                                            .forwardAlert(MessageUtil.relayed(MessageUtil.miniMessage(
+                                                    replaceAlertPlaceholders(group, command, vl, check, shown, true))));
+                                case "[alert]" -> {
+                                    sentDebug = true;
+                                    Component message = CheckNameLink.link(
+                                            MessageUtil.miniMessage(
+                                                    replaceAlertPlaceholders(group, command, vl, check, shown, true)),
+                                            check);
+                                    if (testMode) { // secret test mode
+                                        if (verboseListeners == null
+                                                || verboseListeners.players().contains(player.platformPlayer)) {
+                                            player.sendMessage(message);
+                                        }
+                                    } else {
+                                        CultAPI.INSTANCE.getAlertManager().sendAlert(player, message, verboseListeners);
+                                    }
+                                }
+                                default -> {
+                                    double violations = check.getViolations();
+                                    // Only where the platform hands it on, such as to a backend plugin.
+                                    String renderedVerbose = CultAPI.INSTANCE
+                                                    .getPlatformServer()
+                                                    .dispatchesVerbose(cmd, player.platformPlayer)
+                                            ? safeGet(verbose)
+                                            : "";
+                                    handedOver = true;
+                                    dispatch(
+                                            group,
+                                            command,
+                                            new Delivery(cmd, check.getStableKey(), violations, renderedVerbose),
+                                            check);
+                                }
+                            }
+                        } catch (RuntimeException | LinkageError e) {
+                            if (!handedOver) unclaim(group, command);
+                            logDeliveryFailure(command, check, e);
+                        }
                     }
                 }
             }
         }
 
         return sentDebug;
+    }
+
+    /**
+     * Runs the one-time console commands that wait for a server able to run them, such as a backend whose companion
+     * was not ready yet, while the flags in the window still reach them. On the player's packet owner.
+     */
+    public void deliverWaiting() {
+        long now = clock.getAsLong();
+        for (PunishGroup group : groups) {
+            for (ParsedCommand command : group.commands) {
+                Delivery waiting;
+                Check check;
+                synchronized (group.violations) {
+                    waiting = command.waiting;
+                    if (waiting == null || command.claimed || command.executeCount > 0) continue;
+                    if (withheld(player, command)) {
+                        command.withheldThrough = group.violations.added();
+                        command.waiting = null;
+                        continue;
+                    }
+                    group.violations.expire(now, group.removeViolationsAfter);
+                    check = heldCheck(group, waiting.checkKey());
+                    if (check == null || group.violations.countAfter(command.withheldThrough) < command.threshold) {
+                        command.waiting = null;
+                        continue;
+                    }
+                    command.claimed = true;
+                }
+                dispatch(group, command, waiting, check);
+            }
+        }
+    }
+
+    private static @Nullable Check heldCheck(PunishGroup group, String checkKey) {
+        for (AbstractCheck held : group.checks) {
+            if (held instanceof Check check && check.getStableKey().equals(checkKey)) return check;
+        }
+        return null;
+    }
+
+    /** Whether punishments.yml commands other than the built-in actions are withheld for {@code player}. */
+    private static boolean withheld(CultPlayer player, ParsedCommand command) {
+        return (player.isObserveOnly() || player.isPunishmentsPaused()) && !BUILTIN_ACTIONS.contains(command.action());
+    }
+
+    /**
+     * Whether {@code command} runs for the flag that brought the group to {@code violationCount}. A recurring command
+     * moves to its next boundary here; a one-time command counts only the flags after its window mark.
+     */
+    private static boolean due(PunishGroup group, ParsedCommand command, int violationCount) {
+        synchronized (group.violations) {
+            if (command.interval == 0) {
+                return command.executeCount == 0
+                        && !command.claimed
+                        && group.violations.countAfter(command.withheldThrough) >= command.threshold;
+            }
+            if (violationCount < command.threshold) {
+                // Interval commands re-arm after the active rolling count
+                // cools below their threshold.
+                command.nextBoundary = command.threshold;
+                return false;
+            }
+            command.executeCount++;
+            if (violationCount < command.nextBoundary) return false;
+            advanceBoundary(command, violationCount);
+            return true;
+        }
+    }
+
+    /** Takes a due one-time command for this run; false when another run already took it. */
+    private static boolean claim(PunishGroup group, ParsedCommand command) {
+        synchronized (group.violations) {
+            if (command.executeCount > 0 || command.claimed) return false;
+            command.claimed = true;
+            return true;
+        }
+    }
+
+    /** Gives back a one-time command taken for a run that never reached the platform. */
+    private static void unclaim(PunishGroup group, ParsedCommand command) {
+        synchronized (group.violations) {
+            command.claimed = false;
+        }
+    }
+
+    /** A withheld one-time command stays unused; the flags that made it due no longer count toward it. */
+    private static void holdBack(PunishGroup group, ParsedCommand command) {
+        synchronized (group.violations) {
+            command.withheldThrough = group.violations.added();
+            command.waiting = null;
+        }
+    }
+
+    /** Hands {@code delivery} to the platform on the thread its commands need. */
+    private void dispatch(PunishGroup group, ParsedCommand command, Delivery delivery, Check check) {
+        try {
+            CultAPI.INSTANCE.getScheduler().getGlobalRegionScheduler().run(CultAPI.INSTANCE.getGrimPlugin(), () -> {
+                boolean delivered = true;
+                try {
+                    PlatformServer server = CultAPI.INSTANCE.getPlatformServer();
+                    delivered = server.dispatchCommand(
+                            server.getConsoleSender(),
+                            delivery.command(),
+                            player.platformPlayer,
+                            check,
+                            delivery.violations(),
+                            delivery.verbose());
+                } catch (RuntimeException | LinkageError e) {
+                    logDeliveryFailure(command, check, e);
+                }
+                settle(group, command, delivery, delivered);
+            });
+        } catch (RuntimeException | LinkageError e) {
+            settle(group, command, delivery, true);
+            logDeliveryFailure(command, check, e);
+        }
+    }
+
+    /**
+     * A one-time command is used once it was handed to something that runs it, and waits for the next flag or a
+     * ready server otherwise.
+     */
+    private void settle(PunishGroup group, ParsedCommand command, @Nullable Delivery delivery, boolean delivered) {
+        if (command.interval > 0) {
+            if (!delivered) {
+                LogUtil.warn("Punishment command did not run: no server can run it now: " + delivery.command());
+            }
+            return;
+        }
+        boolean waitStarted;
+        synchronized (group.violations) {
+            command.claimed = false;
+            if (delivered) {
+                command.executeCount++;
+                command.usedAt = clock.getAsLong();
+                command.waiting = null;
+                return;
+            }
+            waitStarted = command.waiting == null;
+            command.waiting = delivery;
+        }
+        if (waitStarted) {
+            LogUtil.warn("Punishment command waits for a server that can run it: " + delivery.command());
+        }
     }
 
     /**
@@ -305,19 +551,25 @@ public class PunishmentManager implements ConfigReloadable {
         boolean verboseListeners = CultAPI.INSTANCE.getAlertManager().hasVerboseListeners(player);
         for (PunishGroup group : groups) {
             if (!group.checks.contains(check)) continue;
-            int violationCount = group.violations.size() + pending;
-            for (ParsedCommand command : group.commands) {
-                if (command.command.equals("[log]")) continue;
-                if (verboseListeners && command.alertFormat != null) return true;
-                if (violationCount >= command.threshold
-                        && (command.interval == 0 ? command.executeCount == 0 : violationCount >= command.nextBoundary))
-                    return true;
+            synchronized (group.violations) {
+                int violationCount = group.violations.size() + pending;
+                for (ParsedCommand command : group.commands) {
+                    if (command.command.equals("[log]")) continue;
+                    if (verboseListeners && command.alertFormat != null) return true;
+                    if (command.interval == 0
+                            ? command.executeCount == 0
+                                    && !command.claimed
+                                    && group.violations.countAfter(command.withheldThrough) + pending
+                                            >= command.threshold
+                            : violationCount >= command.threshold && violationCount >= command.nextBoundary)
+                        return true;
+                }
             }
         }
         return false;
     }
 
-    private static void logDeliveryFailure(ParsedCommand command, Check check, RuntimeException e) {
+    private static void logDeliveryFailure(ParsedCommand command, Check check, Throwable e) {
         LogUtil.error("Failed to run " + command.command + " for " + check.getCheckName(), e);
     }
 
@@ -337,32 +589,32 @@ public class PunishmentManager implements ConfigReloadable {
     public void handleViolation(Check check) {
         for (PunishGroup group : groups) {
             if (group.checks.contains(check)) {
-                long currentTime = System.currentTimeMillis();
-
-                group.violations.put(currentTime, check);
-                // Remove violations older than the defined time in the config
-                group.violations
-                        .long2ObjectEntrySet()
-                        .removeIf(time -> currentTime - time.getLongKey() > group.removeViolationsAfter);
+                long currentTime = clock.getAsLong();
+                synchronized (group.violations) {
+                    group.violations.add(currentTime, check.getStableKey());
+                    group.violations.expire(currentTime, group.removeViolationsAfter);
+                }
             }
         }
     }
 
     private int getViolations(PunishGroup group, Check check) {
-        int vl = 0;
-        for (Check value : group.violations.values()) {
-            if (value == check) vl++;
-        }
-        return vl;
+        return group.violations.count(check.getStableKey());
     }
 }
 
-@RequiredArgsConstructor
 class PunishGroup {
     public final List<AbstractCheck> checks;
     public final List<ParsedCommand> commands;
-    public final Long2ObjectMap<Check> violations = new Long2ObjectOpenHashMap<>();
+    public final ViolationWindow violations;
     public final int removeViolationsAfter; // time to remove violations after in milliseconds
+
+    PunishGroup(List<AbstractCheck> checks, GroupState state) {
+        this.checks = checks;
+        this.commands = state.commands();
+        this.violations = state.violations();
+        this.removeViolationsAfter = state.removeViolationsAfter();
+    }
 }
 
 class ParsedCommand {
@@ -373,6 +625,14 @@ class ParsedCommand {
     public final @Nullable String alertFormat;
     // For M=0, a non-zero count keeps the command from running again in this loaded state.
     public int executeCount;
+    // For M=0, when the command was used.
+    public long usedAt;
+    // For M=0, a run of this command is on its way to the platform.
+    public boolean claimed;
+    // For M=0, only the flags added after this window mark count toward it.
+    public long withheldThrough;
+    // For M=0, the run that waits for a server able to run it.
+    public @Nullable Delivery waiting;
     // For M>0, the next active violation count that should run this command.
     public int nextBoundary;
 
@@ -389,3 +649,6 @@ class ParsedCommand {
         return alertFormat != null ? "[alert]" : command;
     }
 }
+
+/** A console command as rendered for a flag of the check with {@code checkKey}. */
+record Delivery(String command, String checkKey, double violations, String verbose) {}

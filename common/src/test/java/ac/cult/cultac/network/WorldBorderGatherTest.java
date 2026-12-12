@@ -1,0 +1,203 @@
+package ac.cult.cultac.network;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundInitializeBorder;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.Collisions;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+
+/**
+ * Entity#collide adds the world border's shape only when WorldBorder#isInsideCloseToBorder holds for the box it
+ * queries, the mover's box expanded towards its movement: the mover is closer to the border than twice that box's
+ * larger horizontal size, and at least 1.0. Shapes#collide returns 0 for an axis distance under 1.0E-7 only once
+ * a shape is gathered.
+ */
+class WorldBorderGatherTest {
+    /** A border of 10 around 0, 0: its south edge is at z 5. */
+    private static final double SIZE = 10.0;
+
+    private static final double SUB_EPSILON = -5.0E-8;
+    private static final int FALLING_BLOCK = 10;
+
+    @Test
+    void aPlayerGathersTheBorderWithinTwiceItsReach() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            initializeBorder(f);
+            // A player at rest queries its own 0.6 wide box, so bbMax is 1.0.
+            assertEquals(SUB_EPSILON, fall(f, 5.0 - 2.0, 0.0, 0.6));
+            assertEquals(0.0, fall(f, 5.0 - 2.0 + 1.0E-6, 0.0, 0.6));
+            // Moving 1.0 towards the border widens the box to 1.6, so it reaches 3.2.
+            assertEquals(SUB_EPSILON, fall(f, 5.0 - 3.0, 0.5, 0.6));
+            assertEquals(0.0, fall(f, 5.0 - 3.0, 1.0, 0.6));
+        }
+    }
+
+    @Test
+    void aBoatGathersTheBorderWithinTwiceItsReach() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            initializeBorder(f);
+            // A boat's 1.375 wide box moving 0.3 or 0.4 reaches 3.35 or 3.55.
+            assertEquals(SUB_EPSILON, fall(f, 5.0 - 3.5, 0.3, 1.375));
+            assertEquals(0.0, fall(f, 5.0 - 3.5, 0.4, 1.375));
+            assertEquals(0.0, fall(f, 5.0 - 3.5, -0.4, 1.375));
+        }
+    }
+
+    @Test
+    void aMoveIntoTheBorderStopsAtIt() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            initializeBorder(f);
+            for (double width : new double[] {0.6, 1.375}) {
+                Vec3 at = new Vec3(0.5, JavaTickFixture.FLOOR_Y + 8.0, 4.0);
+                f.place(at, Vec3.ZERO);
+                SimpleCollisionBox box = box(at, width);
+                Vec3 moved = Collisions.collide(f.player, box, 0.0, 0.0, 1.5, false);
+                assertEquals(5.0 - box.maxZ, moved.z, String.valueOf(width));
+            }
+        }
+    }
+
+    /**
+     * Before 1.21.11 MovingBorderExtent#getSize follows the client's clock from when it handled the packet; a lerp of
+     * no length, and a tick lerp once WorldBorder#tick has finished it, hold the target size. A knocked player stops
+     * at the edge of the size the client holds.
+     */
+    @Test
+    void aPlayerKnockedIntoALerpedBorderStopsAtTheSizeTheClientHolds() {
+        record Lerp(ProtocolVersion protocol, ClientVersion client, double from, double to, long length, double edge) {}
+        List<Lerp> lerps = List.of(
+                new Lerp(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9, 10.0, 10.0, 0L, 5.0),
+                new Lerp(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9, 20.0, 10.0, 1L, 5.0),
+                new Lerp(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9, 10.0, 20.0, 1L, 10.0),
+                new Lerp(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9, 2000.0, 10.0, 1L, 5.0),
+                new Lerp(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9, 20.0, 10.0, 600_000L, 10.0),
+                new Lerp(ProtocolVersion.MODEL, ClientVersion.V_26_3, 20.0, 10.0, 0L, 5.0),
+                new Lerp(ProtocolVersion.MODEL, ClientVersion.V_26_3, 20.0, 10.0, 2L, 5.0));
+        List<Executable> rows = new ArrayList<>();
+        for (Lerp lerp : lerps) {
+            rows.add(() -> {
+                try (var f = new JavaTickFixture(lerp.protocol(), lerp.client())) {
+                    sendBorder(f, lerp.from(), lerp.to(), lerp.length());
+                    Thread.sleep(50L);
+                    Vec3 start = new Vec3(0.5, JavaTickFixture.FLOOR_Y, lerp.edge() - 1.0);
+                    f.place(start, Vec3.ZERO);
+                    for (int tick = 0; tick < 3; tick++) f.tick(start, false);
+                    knockedInto(f, lerp.toString(), lerp.edge());
+                }
+            });
+        }
+        assertAll(rows);
+    }
+
+    /** Before 1.21.11 MovingBorderExtent shrinks on the client's clock; a player knocked into its edge stops there. */
+    @Test
+    void aPlayerKnockedIntoABorderShrinkingOnTheClientsClockStopsAtIt() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9)) {
+            send(f, 40.0, 20.0, 100_000L);
+            Thread.sleep(15_000L);
+            settle(f);
+            Vec3 start = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 19.625);
+            f.place(start, Vec3.ZERO);
+            for (int tick = 0; tick < 3; tick++) f.tick(start, false);
+            knockedInto(f, "shrinking", start.z, 0.3, 20.0);
+        }
+    }
+
+    /** The border placed for a clock lerp follows its length on the server's clock, whatever ticks have ended. */
+    @Test
+    void aClockLerpHoldsUntilItsLengthHasPassed() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9)) {
+            sendBorder(f, 20.0, SIZE, 600_000L);
+            for (long tick = 0; tick < 12_100L; tick++) f.tickEnd();
+            assertEquals(0.0, fall(f, 5.0 - 2.0, 0.0, 0.6));
+        }
+    }
+
+    /**
+     * FallingBlockEntity#tick moves by Entity#move, which gathers the border from the falling block's own position: a
+     * block 1.0 from the edge sliding 1.0 towards it stops with its 0.98 wide box on the edge while the player stands
+     * 4.5 from every edge.
+     */
+    @Test
+    void aFallingBlockSlidingIntoTheBorderStopsAtIt() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            initializeBorder(f);
+            double y = JavaTickFixture.FLOOR_Y + 8.0;
+            f.place(new Vec3(0.5, y, 0.5), Vec3.ZERO);
+            f.player.compensatedEntities.addEntity(
+                    FALLING_BLOCK, EntityTypeIds.FALLING_BLOCK, new Vec3(0.5, y, 4.0), 0, 0, 0);
+            PacketEntity block = f.player.compensatedEntities.getEntity(FALLING_BLOCK);
+            block.hasGravity = false;
+            block.deltaMovement = new Vec3(0.0, 0.0, 1.0);
+            block.onMovement(f.player, true);
+            assertEquals(5.0 - 0.98F / 2.0, block.clientPhysicalPosition.z, 1.0E-9);
+        }
+    }
+
+    /** Knocks a player 1.0 inside the south edge at {@code edge} towards it by 1.5. */
+    private static void knockedInto(JavaTickFixture f, String border, double edge) {
+        knockedInto(f, border, edge - 1.0, 1.5, edge);
+    }
+
+    /** Knocks a player at {@code startZ} by {@code speed} towards the south edge at {@code edge}. */
+    private static void knockedInto(JavaTickFixture f, String border, double startZ, double speed, double edge) {
+        Vec3 start = new Vec3(0.5, JavaTickFixture.FLOOR_Y, startZ);
+        f.place(start, Vec3.ZERO);
+        f.pongThrough(f.velocity(new Vec3(0.0, 0.0, speed)));
+        double z = edge - f.player.boundingBox.maxZ + start.z;
+        PredictionResult result = f.tick(new Vec3(start.x, start.y, z), false);
+        double offset =
+                result.getTarget().subtract(result.getAcceptedClosestToTarget()).length();
+        assertTrue(result.getFlags().isEmpty() && offset < 1.0E-5, border + " offset " + offset);
+    }
+
+    /** Collides a fall of {@link #SUB_EPSILON} with a horizontal move of {@code towards} towards the south edge. */
+    private static double fall(JavaTickFixture f, double z, double towards, double width) {
+        Vec3 at = new Vec3(0.5, JavaTickFixture.FLOOR_Y + 8.0, z);
+        f.place(at, Vec3.ZERO);
+        return Collisions.collide(f.player, box(at, width), 0.0, SUB_EPSILON, towards, false).y;
+    }
+
+    private static SimpleCollisionBox box(Vec3 at, double width) {
+        double half = width / 2.0;
+        return new SimpleCollisionBox(at.x - half, at.y, at.z - half, at.x + half, at.y + 0.5625, at.z + half, false);
+    }
+
+    private static void initializeBorder(JavaTickFixture f) {
+        sendBorder(f, SIZE, SIZE, 0L);
+    }
+
+    private static void sendBorder(JavaTickFixture f, double from, double to, long length) {
+        send(f, from, to, length);
+        settle(f);
+    }
+
+    /** Answers the ping after the border packet, the one the client answers only after handling it. */
+    private static void settle(JavaTickFixture f) {
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.player.sendTransaction();
+        f.pongThrough(f.player.lastTransactionSent.get());
+    }
+
+    private static void send(JavaTickFixture f, double from, double to, long length) {
+        var packet = new ClientboundInitializeBorder(0.0, 0.0, from, to, length, 29_999_984);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.INITIALIZE_BORDER, packet, false);
+        f.player.checkManager.getWorldBorder().onInitializeBorder(event, f.player, packet);
+    }
+}

@@ -8,11 +8,20 @@ import java.util.Map;
 
 /** Composed ViaVersion numeric mappings, including vanilla identifier and property renames. */
 public final class ModelIdMappings {
-    private final Map<String, int[]> ids;
+    private final int[] blockStates;
+    private final int[] items;
+    private final int[] entities;
+    private final int[] blocks;
+    private final int[] sounds;
 
     /** The isolated provider transfers ownership of its validated arrays to this neutral view. */
     public ModelIdMappings(Map<String, int[]> ids) {
-        this.ids = Map.copyOf(ids);
+        var copy = Map.copyOf(ids);
+        blockStates = copy.get("blockstates");
+        items = copy.get("items");
+        entities = copy.get("entities");
+        blocks = copy.get("blocks");
+        sounds = copy.get("sounds");
     }
 
     /** Source must be older than target; newer content cannot be inverted by guessing a fallback. */
@@ -31,16 +40,16 @@ public final class ModelIdMappings {
     }
 
     public int blockState(int sourceId) {
-        return mapped("blockstates", sourceId);
+        return mapped(blockStates, "blockstates", sourceId);
     }
 
     public int item(int sourceId) {
-        return mapped("items", sourceId);
+        return mapped(items, "items", sourceId);
     }
 
     /** Via's entity mapping data, including ViaBackwards fallbacks such as happy_ghast -> ghast. */
     public int entity(int sourceId) {
-        return mapped("entities", sourceId);
+        return mapped(entities, "entities", sourceId);
     }
 
     /**
@@ -56,34 +65,32 @@ public final class ModelIdMappings {
     }
 
     public int entityCount() {
-        var values = ids.get("entities");
-        if (values == null) throw new ProtocolResolutionException("Missing directed entity mappings");
-        return values.length;
+        if (entities == null) throw new ProtocolResolutionException("Missing directed entity mappings");
+        return entities.length;
     }
 
     public int block(int sourceId) {
-        return mapped("blocks", sourceId);
+        return mapped(blocks, "blocks", sourceId);
     }
 
     public int sound(int sourceId) {
-        return mapped("sounds", sourceId);
+        return mapped(sounds, "sounds", sourceId);
     }
 
-    private int mapped(String key, int id) {
-        var values = ids.get(key);
+    private static int mapped(int[] values, String key, int id) {
         if (id < 0 || id >= values.length) throw new MalformedPacketException("Unknown source " + key + " ID " + id);
         return values[id];
     }
 
     public int blockStateCount() {
-        return ids.get("blockstates").length;
+        return blockStates.length;
     }
 
     public int itemCount() {
-        return ids.get("items").length;
+        return items.length;
     }
 
     public int blockCount() {
-        return ids.get("blocks").length;
+        return blocks.length;
     }
 }

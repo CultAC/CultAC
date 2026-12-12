@@ -159,8 +159,7 @@ class OlderBackendRegistriesTest {
             var bytes = Unpooled.wrappedBuffer(
                     updates.getFirst().chunks().getFirst().sections());
             int[][] palettes = new int[sections][];
-            for (int section = 0; section < sections; section++)
-                palettes[section] = PalettedSection.readBiomes(bytes, names.size(BIOME));
+            for (int section = 0; section < sections; section++) palettes[section] = hostBiomes(bytes, names);
             bytes.release();
             world.applyClientBiomes("minecraft:overworld", 0, 0, palettes);
             assertColdBiome(player, cold);
@@ -606,6 +605,42 @@ class OlderBackendRegistriesTest {
     }
 
     @Test
+    void aFailedTagsOnlyGenerationStopsResolvingABiomeItResolvedBefore() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var fixture = RecordReceiveFixture.olderHost(HOST)) {
+            listen(fixture);
+            fixture.phase(ConnectionPhase.CONFIGURATION);
+            send(fixture, coldBiomes(fixture));
+            finishConfiguration(fixture);
+            var player = fixture.player;
+            var registries = player.getWorldRegistries();
+            var overworld = registries.dimension("minecraft:overworld");
+            player.compensatedWorld.setLastClientboundDimension("minecraft:overworld", overworld.dimension());
+            int sections = player.compensatedWorld.getLastClientboundSectionCount();
+            var updates = new ArrayList<Object>();
+            fixture.registrar.register(routes -> routes.sendRoute(
+                    fixture.registrar.runtime().typeForKey("clientbound.chunks_biomes"),
+                    PacketListenerPriority.NORMAL,
+                    (event, ignored, packet) -> updates.add(packet)));
+            send(fixture, biomeUpdate(fixture, sections, 1));
+            assertEquals(1, updates.size());
+
+            reconfigure(fixture);
+            send(fixture, tags(fixture, ClientWorldRegistries.TIMELINES, "example:any", 0));
+            var failures =
+                    sendReporting(fixture, frame(fixture, ConnectionPhase.CONFIGURATION, "finish_configuration"));
+            fixture.phase(ConnectionPhase.PLAY);
+            assertEquals(1, failures.size(), failures.toString());
+            assertTrue(fixture.connection.require(RegistryNames.class).id(BIOME, COLD) < 0);
+
+            failures = sendReporting(fixture, biomeUpdate(fixture, sections, 1));
+            assertEquals(1, failures.size(), failures.toString());
+            assertTrue(failures.getFirst().contains("Unavailable older biome " + COLD), failures.toString());
+            assertEquals(1, updates.size());
+        }
+    }
+
+    @Test
     void failedGenerationBindsDimensionTypesByName() throws Exception {
         try (var services = new RecordConsumerServices();
                 var fixture = RecordReceiveFixture.olderHost(HOST)) {
@@ -800,7 +835,7 @@ class OlderBackendRegistriesTest {
         var view = new BlockSimulatorWorldView(
                 world,
                 player.checkManager.getListener(PacketWorldBorder.class),
-                ModelBlockStates.project(HOST, HOST, ProtocolVersion.V26_3));
+                ModelBlockStates.project(HOST, HOST, ProtocolVersion.MODEL));
         var center = new ac.cult.blocksim.engine.BlockPos(8, 64, 8);
         assertEquals(COLD, view.biomeKeyAt(center));
         assertFalse(player.getWorldRegistries().canRain(COLD, center, 63));
@@ -808,7 +843,7 @@ class OlderBackendRegistriesTest {
         assertFalse(world.clientIsRainingAt(pos));
         assertTrue(world.clientEnvironmentAt(pos).waterEvaporates());
         var tags = player.registryState
-                .blockSimulatorTags(ProtocolVersion.V26_3, ProtocolVersion.V26_3, DataTables.defaults())
+                .blockSimulatorTags(ProtocolVersion.MODEL, ProtocolVersion.MODEL, DataTables.defaults())
                 .apply(DataTables.defaults());
         assertTrue(HolderSets.contains(tags, "worldgen/biome", new JsonPrimitive("#example:cold"), COLD));
         var direct = new JsonArray();
@@ -1030,7 +1065,7 @@ class OlderBackendRegistriesTest {
             for (int section = 0; section < sections; section++) {
                 bytes.skipBytes(4);
                 PalettedSection.readBlocks(bytes);
-                palettes[section] = PalettedSection.readBiomes(bytes, names.size(BIOME));
+                palettes[section] = hostBiomes(bytes, names);
             }
             return palettes;
         } finally {
@@ -1038,8 +1073,16 @@ class OlderBackendRegistriesTest {
         }
     }
 
+    /** A biome container of a chunk the host sent, in the encoding of its decoded sections: the host wire's cells. */
+    private static int[] hostBiomes(ByteBuf bytes, RegistryNames names) {
+        var section = PalettedSection.readBiomes(bytes, HOST, names.size(BIOME));
+        int[] values = new int[section.size()];
+        for (int i = 0; i < values.length; i++) values[i] = section.get(i);
+        return values;
+    }
+
     private static int[][] uniform(int sections, int id) {
-        int[][] palettes = new int[sections][64];
+        int[][] palettes = new int[sections][PalettedSection.biomeCells(HOST)];
         for (var palette : palettes) Arrays.fill(palette, id);
         return palettes;
     }

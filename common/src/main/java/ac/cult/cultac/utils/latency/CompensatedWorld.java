@@ -7,14 +7,18 @@ import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.BlockEntityData;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.events.packets.PacketWorldBorder;
 import ac.cult.cultac.network.packet.WorldPackets.BlockEntityUpdate;
 import ac.cult.cultac.network.packet.WorldPackets.SectionBlocksUpdate;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.utils.blockplace.BlockSimulatorWorldView;
+import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.collisions.ClientBlockShapes;
 import ac.cult.cultac.utils.collisions.ViaClientBlockShapeMappings;
+import ac.cult.cultac.utils.collisions.datatypes.CollisionBox;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.*;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
@@ -32,13 +36,18 @@ import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
 import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.IntPredicate;
+import java.util.function.Supplier;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 
@@ -47,6 +56,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 public class CompensatedWorld {
     private static final int RECENT_CLIENT_COLLISION_CHANGE_TICKS = 3;
     private static final int RECENT_CLIENT_FLUID_CHANGE_TICKS = 3;
+    private static final int RECENT_CHANGE_TRIM_PEAK = 64;
     private static final int MAX_PENDING_PREDICTIONS = 1024;
     private static final int MAX_REINTERN_CONTENT_COMPARISONS_PER_TICK = 10;
     private static final int MAX_REINTERN_HASH_CALCULATIONS_PER_TICK = 50;
@@ -55,6 +65,7 @@ public class CompensatedWorld {
             Comparator.comparingLong(PendingReinternCandidate::lastMutatedNanos);
     private static final byte RECENT_FLUID_WATER = 1;
     private static final byte RECENT_FLUID_LAVA = 1 << 1;
+    private static final long[] NO_POSITIONS = {};
     public final CultPlayer player;
     private final Long2ObjectMap<CachedChunk> chunks;
     private final LongSet chunkPositions;
@@ -63,6 +74,15 @@ public class CompensatedWorld {
     // The last getChunk answer, null included; valid while chunkEpoch equals lastChunkEpoch.
     private long lastChunkPosition;
     private CachedChunk lastChunk;
+    // Whether the last getChunk answer's position has a sent column in flight.
+    private boolean lastChunkInFlight;
+    private final Long2ObjectOpenHashMap<InFlightColumn> inFlight = new Long2ObjectOpenHashMap<>();
+    private boolean inFlightView;
+    private boolean readInFlight;
+    private final LongOpenHashSet inFlightRead = new LongOpenHashSet();
+    private boolean watchingInFlight;
+    private boolean handledInFlight;
+    private long inFlightSends;
     private long lastChunkEpoch = -1;
     private final Long2ObjectOpenHashMap<String> chunkDimensions = new Long2ObjectOpenHashMap<>();
     // Packet locations for blocks
@@ -84,10 +104,37 @@ public class CompensatedWorld {
     private final Long2IntOpenHashMap recentClientCollisionChanges = new Long2IntOpenHashMap();
     private final Long2IntOpenHashMap recentClientFluidChanges = new Long2IntOpenHashMap();
     private final Long2ByteOpenHashMap recentClientFluidChangeKinds = new Long2ByteOpenHashMap();
+    private int recentClientCollisionPeak;
+    private int recentClientFluidPeak;
     // Blocks a Bedrock client's own predictions wrote that no server update has replaced since. Its predictions are
     // written straight into this world, and the client may not hold them: Geyser can refuse a use and restore the
     // block on the client without anything reaching this world.
     private final LongOpenHashSet bedrockClientWrites = new LongOpenHashSet();
+    private final ClientOnlyBlocks clientOnly = new ClientOnlyBlocks();
+    private boolean clientOnlyView;
+    // The block of ClientOnlyBlocks#placed a movement of the client met, until one ends on the server's ground.
+    private long restsOn;
+    private boolean rests;
+    private long restView;
+    private boolean restViewOn;
+    /** The predicted states {@link #setServerStateView} replaced, by position. */
+    private final Long2IntOpenHashMap serverStateView = new Long2IntOpenHashMap();
+    // The block lists of the unanswered or refused predictions a movement has met since the client was last placed.
+    private final Set<List<BlockPos>> metUnanswered = Collections.newSetFromMap(new IdentityHashMap<>());
+    // The block lists of the unanswered digs where a movement has entered the block the server holds, since the client
+    // was last placed.
+    private final Set<List<BlockPos>> enteredUnanswered = Collections.newSetFromMap(new IdentityHashMap<>());
+    // Per position, the block list of an answered prediction the server left another state in place of, until the
+    // client applies the acknowledgement. The ClientLevel holds the prediction until then.
+    private final Long2ObjectOpenHashMap<List<BlockPos>> refusedUnapplied = new Long2ObjectOpenHashMap<>();
+    // The positions of refusedUnapplied whose predicted block stands against no block the server holds.
+    private final LongOpenHashSet refusedUnsupported = new LongOpenHashSet();
+    // Per position, the newest update sent before the acknowledgement that ended its prediction. The client holds
+    // every older one back until that acknowledgement, which leaves this one's state.
+    private final Long2LongOpenHashMap answeredWith = new Long2LongOpenHashMap();
+    // A view's exchange writes states the client or the server already holds: no block entity, piston or terrain
+    // listener learns of it.
+    private boolean viewWrite;
     private final Map<PendingReinternSection, PendingReinternState> pendingReinternSections = new LinkedHashMap<>();
     /** One tick end's reintern candidates, empty outside processPendingReinterns; owned by the packet thread. */
     private final List<PendingReinternCandidate> reinternCandidates = new ArrayList<>();
@@ -121,8 +168,10 @@ public class CompensatedWorld {
     private final ServerBlockView serverBlockView = new ServerBlockView();
     // Blocks the client changed while placing or breaking blocks
     private List<BlockPos> currentlyChangedBlocks = new LinkedList<>();
-    private final Map<Integer, List<BlockPos>> serverIsCurrentlyProcessingThesePredictions = new LinkedHashMap<>();
+    private final Map<Integer, PredictionBatch> serverIsCurrentlyProcessingThesePredictions = new LinkedHashMap<>();
     private int clientPredictionSequence;
+    /** The sequence the client sent with its newest sequenced action; the server acknowledges this value. */
+    private int clientWireSequence;
     /** The newest block-changed ack sequence sent to the client: the server answered every prediction up to it. */
     private int answeredPredictionSequence = -1;
     /** BlockStatePredictionHandler#lastTeleportSequence: the prediction sequence when the client last took a teleport. */
@@ -179,12 +228,26 @@ public class CompensatedWorld {
         return geometry;
     }
 
+    /**
+     * A column sent to the client whose proof transaction is not answered yet, as it was sent; {@code order} counts the
+     * columns sent before it.
+     */
+    private record InFlightColumn(
+            CachedChunk chunk, String dimension, int transaction, int level, long order, boolean handled) {
+        InFlightColumn withHandled(boolean handled) {
+            return new InFlightColumn(chunk, dimension, transaction, level, order, handled);
+        }
+    }
+
     public static final class CachedChunk {
         private final CachedSection[] sections;
         private final int transaction;
+        private int loadedTransaction;
         private MotionHeightmap motionHeightmap;
         private final List<ac.cult.cultac.network.packet.WorldPackets.BlockEntityUpdate> blockEntities;
         private static final AtomicReferenceArray<int[]> UNIFORM_BIOMES = new AtomicReferenceArray<>(1024);
+        private static final AtomicReferenceArray<int[]> UNIFORM_BLOCK_BIOMES = new AtomicReferenceArray<>(1024);
+        /** Per section, the 4x4x4 noise cells a wire before 26.4 sends, or 26.4's cell per block. */
         private int[][] biomes;
 
         public CachedChunk(CachedSection[] sections, int transaction) {
@@ -198,13 +261,36 @@ public class CompensatedWorld {
                 int[][] biomes) {
             this.sections = sections;
             this.transaction = transaction;
+            this.loadedTransaction = transaction;
             this.blockEntities = List.copyOf(blockEntities);
             replaceBiomes(biomes);
         }
 
+        /**
+         * The biome of a section's 4x4x4 quart cell, which a client before 26.4 reads. Of a section that
+         * {@link #holdsBlockBiomes} it is the block at the cell's low corner: what such a client is sent for a
+         * per-block section is not known until ViaBackwards publishes its 26.4 data.
+         */
         public int biomeAt(int section, int quartX, int quartY, int quartZ) {
             if (biomes == null) throw new IllegalStateException("Chunk has no received biome palette");
-            return biomes[Math.clamp(section, 0, sections.length - 1)][(quartY << 4) | (quartZ << 2) | quartX];
+            int[] cells = biomes[Math.clamp(section, 0, sections.length - 1)];
+            return cells.length == 4096
+                    ? cells[(quartY << 10) | (quartZ << 6) | (quartX << 2)]
+                    : cells[(quartY << 4) | (quartZ << 2) | quartX];
+        }
+
+        /** Whether the sections hold a biome cell per block, as LevelChunkSection does from 26.4. */
+        public boolean holdsBlockBiomes() {
+            return biomes != null && biomes.length != 0 && biomes[0].length == 4096;
+        }
+
+        /**
+         * LevelChunkSection#getBiome from 26.4: the cell of the block at section-relative {@code x}, {@code y} and
+         * {@code z}. Only for a chunk that {@link #holdsBlockBiomes}.
+         */
+        public int blockBiomeAt(int section, int x, int y, int z) {
+            if (biomes == null) throw new IllegalStateException("Chunk has no received biome palette");
+            return biomes[section][(y << 8) | (z << 4) | x];
         }
 
         /** As the constructor, but takes ownership of {@code biomes} and every array in it. */
@@ -226,26 +312,38 @@ public class CompensatedWorld {
             }
             if (biomes.length != sections.length) throw new IllegalArgumentException("Biome section count mismatch");
             int[][] retained = owned ? biomes : new int[biomes.length][];
+            // One wire fills a column, so every section has the same cell count: a cell per block, else noise cells.
+            int cells = biomes.length != 0 && biomes[0].length == 4096 ? 4096 : 64;
             for (int i = 0; i < biomes.length; i++) {
                 int[] values = biomes[i];
-                if (values.length != 64) throw new IllegalArgumentException("Biome section must contain 64 values");
-                retained[i] = isUniform(values) ? uniformBiomes(values[0]) : owned ? values : values.clone();
+                if (values.length != cells)
+                    throw new IllegalArgumentException("Biome section must contain " + cells + " values");
+                retained[i] = isUniform(values) ? uniformBiomes(values[0], cells) : owned ? values : values.clone();
             }
             this.biomes = retained;
         }
 
         /** 64 copies of {@code biome}; arrays are shared between chunks, so no caller may write to them. */
         public static int[] uniformBiomes(int biome) {
-            if (biome < 0 || biome >= UNIFORM_BIOMES.length()) {
-                int[] values = new int[64];
+            return uniformBiomes(biome, 64);
+        }
+
+        /**
+         * {@code cells} copies of {@code biome}, for 64 or 4096 cells; arrays are shared between chunks, so no caller
+         * may write to them.
+         */
+        public static int[] uniformBiomes(int biome, int cells) {
+            var uniform = cells == 64 ? UNIFORM_BIOMES : UNIFORM_BLOCK_BIOMES;
+            if (biome < 0 || biome >= uniform.length()) {
+                int[] values = new int[cells];
                 Arrays.fill(values, biome);
                 return values;
             }
-            int[] shared = UNIFORM_BIOMES.get(biome);
+            int[] shared = uniform.get(biome);
             if (shared != null) return shared;
-            int[] values = new int[64];
+            int[] values = new int[cells];
             Arrays.fill(values, biome);
-            return UNIFORM_BIOMES.compareAndSet(biome, null, values) ? values : UNIFORM_BIOMES.get(biome);
+            return uniform.compareAndSet(biome, null, values) ? values : uniform.get(biome);
         }
 
         private static boolean isUniform(int[] values) {
@@ -296,6 +394,11 @@ public class CompensatedWorld {
             return transaction;
         }
 
+        /** The transaction from which the client has held a column at this position without a gap. */
+        public int getLoadedTransaction() {
+            return loadedTransaction;
+        }
+
         public void setSection(int sectionIndex, CachedSection section) {
             if (sectionIndex < 0 || sectionIndex >= sections.length) {
                 return;
@@ -344,6 +447,8 @@ public class CompensatedWorld {
         private final PalettedSection states;
         private int nonEmptyBlockCount;
         private int fluidCount;
+        /** The fluid count of these contents, which a received count may differ from; -1 until counted. */
+        private int countedFluidCount = -1;
         private volatile boolean shared;
         private long lastMutatedNanos;
         private int poolReferences;
@@ -427,7 +532,9 @@ public class CompensatedWorld {
         public CachedSection mutableCopy() {
             mutableCopyCounter.incrementAndGet();
             // An exact copy: its counts are this section's.
-            return new CachedSection(states.copy(), nonEmptyBlockCount, fluidCount);
+            var copy = new CachedSection(states.copy(), nonEmptyBlockCount, fluidCount);
+            copy.countedFluidCount = countedFluidCount;
+            return copy;
         }
 
         public static CachedSection createAirSection() {
@@ -453,12 +560,23 @@ public class CompensatedWorld {
             return nonEmptyBlockCount == 0;
         }
 
+        /** False only when no index holds a state matching {@code predicate}. */
+        public boolean maybeHas(IntPredicate predicate) {
+            return states.maybeHas(predicate);
+        }
+
         public boolean hasFluid() {
             return fluidCount > 0;
         }
 
         int fluidCount() {
             return fluidCount;
+        }
+
+        /** The fluid count of these contents, counted on the first call; callers hold the lock of a pool holding it. */
+        int countedFluidCount() {
+            if (countedFluidCount < 0) countedFluidCount = (int) (counts(states) >>> 32);
+            return countedFluidCount;
         }
 
         public long getLastMutatedNanos() {
@@ -479,6 +597,16 @@ public class CompensatedWorld {
             states.write(output);
         }
 
+        /** The bytes {@link #writeStates(ByteBuf)} writes. */
+        public int statesBytes() {
+            return states.writtenBytes();
+        }
+
+        /** As {@link #writeStates(ByteBuf)}, into {@code into} from {@code offset}; returns the index past the last byte. */
+        public int writeStates(byte[] into, int offset) {
+            return states.write(into, offset);
+        }
+
         boolean hasCachedContentHash() {
             return cachedContentHashValid;
         }
@@ -490,6 +618,10 @@ public class CompensatedWorld {
         void cacheContentHash(int hash) {
             this.cachedContentHash = hash;
             this.cachedContentHashValid = true;
+        }
+
+        static boolean isNotAir(int state) {
+            return !facts(state).has(StateFacts.AIR);
         }
 
         private static ac.cult.blocksim.data.StateFacts facts(int state) {
@@ -508,32 +640,36 @@ public class CompensatedWorld {
         }
 
         private void recalcCounts() {
-            long counts = states.weightSumWithin(COUNT_WEIGHTS);
-            if (counts >= 0) {
-                nonEmptyBlockCount = (int) counts;
-                fluidCount = (int) (counts >>> 32);
-                return;
-            }
-            nonEmptyBlockCount = 0;
-            fluidCount = 0;
-            int lone = states.loneEntry();
-            if (lone >= 0) addCounts(lone, states.size());
-            else states.forEachCountWithin(DataTables.defaults().registry().stateCount(), this::addCounts);
+            long counts = counts(states);
+            nonEmptyBlockCount = (int) counts;
+            fluidCount = (int) (counts >>> 32);
+            countedFluidCount = fluidCount;
         }
 
-        private void addCounts(int state, int count) {
-            var facts = facts(state);
-            if (!facts.has(ac.cult.blocksim.data.StateFacts.AIR)) {
-                nonEmptyBlockCount += count;
-                if (!facts.fluid().equals("minecraft:empty")) fluidCount += count;
-            }
+        /** The non-air block count of {@code states} in the low 32 bits, its fluid count in the high 32. */
+        private static long counts(PalettedSection states) {
+            long counts = states.weightSumWithin(COUNT_WEIGHTS);
+            if (counts >= 0) return counts;
+            long[] sum = new long[1];
+            PalettedSection.CountConsumer add = (state, count) -> {
+                var facts = facts(state);
+                if (!facts.has(ac.cult.blocksim.data.StateFacts.AIR))
+                    sum[0] += facts.fluid().equals("minecraft:empty") ? count : count + ((long) count << 32);
+            };
+            int lone = states.loneEntry();
+            if (lone >= 0) add.accept(lone, states.size());
+            else states.forEachCountWithin(DataTables.defaults().registry().stateCount(), add);
+            return sum[0];
         }
 
         private void decrementCounts(int state) {
             var facts = facts(state);
             if (!facts.has(ac.cult.blocksim.data.StateFacts.AIR)) {
                 nonEmptyBlockCount--;
-                if (!facts.fluid().equals("minecraft:empty")) fluidCount--;
+                if (!facts.fluid().equals("minecraft:empty")) {
+                    fluidCount--;
+                    if (countedFluidCount >= 0) countedFluidCount--;
+                }
             }
         }
 
@@ -541,13 +677,23 @@ public class CompensatedWorld {
             var facts = facts(state);
             if (!facts.has(ac.cult.blocksim.data.StateFacts.AIR)) {
                 nonEmptyBlockCount++;
-                if (!facts.fluid().equals("minecraft:empty")) fluidCount++;
+                if (!facts.fluid().equals("minecraft:empty")) {
+                    fluidCount++;
+                    if (countedFluidCount >= 0) countedFluidCount++;
+                }
             }
         }
     }
 
     public void startPredicting() {
         this.isCurrentlyPredicting = true;
+    }
+
+    /** Reopens the batch of the action predicted last, so an action predicted again ends with the same sequence. */
+    public void resumePredicting() {
+        this.isCurrentlyPredicting = true;
+        PredictionBatch batch = serverIsCurrentlyProcessingThesePredictions.remove(clientPredictionSequence);
+        if (batch != null) this.currentlyChangedBlocks = batch.blocks();
     }
 
     /** Minecraft#pick precedes all local block predictions in handleKeybinds. */
@@ -601,15 +747,19 @@ public class CompensatedWorld {
                         "Block changes " + (debugBlockChanges ? "enabled" : "disabled") + ".", NamedTextColor.GRAY)));
     }
 
-    public void advanceClientPredictionSequence() {
+    /** BlockStatePredictionHandler#startPredicting; a vanilla client sends the new counter as {@code wireSequence}. */
+    public void advanceClientPredictionSequence(int wireSequence) {
         if (player.isBedrockMovement()) return;
         clientPredictionSequence++;
+        clientWireSequence = wireSequence;
     }
 
     /** ClientPacketListener#handleMovePlayer -> BlockStatePredictionHandler#onTeleport. */
     public void onClientTeleport() {
+        metUnanswered.clear();
+        enteredUnanswered.clear();
         if (!tracksTeleportSequence()) return;
-        lastTeleportPredictionSequence = clientPredictionSequence;
+        lastTeleportPredictionSequence = clientWireSequence;
     }
 
     public void onClientPositionSet() {
@@ -637,57 +787,445 @@ public class CompensatedWorld {
         player.blockActionReconciler.reset();
         endSelectionSnapshot();
         clientPredictionSequence = 0;
+        clientWireSequence = 0;
         answeredPredictionSequence = -1;
         lastTeleportPredictionSequence = -1;
         isCurrentlyPredicting = false;
         currentlyChangedBlocks.clear();
         originalServerBlocks.clear();
         serverIsCurrentlyProcessingThesePredictions.clear();
+        clientOnly.clear();
+        rests = false;
+        metUnanswered.clear();
+        enteredUnanswered.clear();
+        answeredWith.clear();
+        refusedUnapplied.clear();
+        refusedUnsupported.clear();
     }
 
-    public void handlePredictionConfirmation(int prediction) {
+    /** {@link #handlePredictionConfirmation(int, int)} behind a ping of its own. */
+    public boolean handlePredictionConfirmation(int prediction) {
         player.sendTransaction();
-        handlePredictionConfirmation(prediction, player.lastTransactionSent.get());
+        return handlePredictionConfirmation(prediction, player.lastTransactionSent.get());
     }
 
-    public void handlePredictionConfirmation(int prediction, int transaction) {
+    /**
+     * An acknowledgement of {@code prediction} is written to the client ahead of the ping {@code transaction}. True
+     * when it leaves the server's state in place of a predicted one a movement has met, other than the block of
+     * {@link #restOn}: the caller resyncs the client once the acknowledgement is written.
+     */
+    public boolean handlePredictionConfirmation(int prediction, int transaction) {
         answeredPredictionSequence = Math.max(answeredPredictionSequence, prediction);
-        for (Iterator<Map.Entry<Integer, List<BlockPos>>> it =
-                        serverIsCurrentlyProcessingThesePredictions.entrySet().iterator();
+        boolean refusedUnderClient = false;
+        // The server acknowledges the sequence each action carried; a vanilla client sends its prediction counter
+        // there, so a batch ends at the acknowledgement of its own sequence. Every batch is scanned.
+        for (Iterator<PredictionBatch> it =
+                        serverIsCurrentlyProcessingThesePredictions.values().iterator();
                 it.hasNext(); ) {
-            Map.Entry<Integer, List<BlockPos>> iter = it.next();
-            if (iter.getKey() <= prediction) {
-                applyBlockChanges(iter.getValue(), transaction, prediction);
+            PredictionBatch batch = it.next();
+            if (batch.wireSequence() <= prediction) {
+                boolean met = metUnanswered.remove(batch.blocks());
+                boolean entered = enteredUnanswered.remove(batch.blocks());
+                refusedUnderClient |= serverAnswered(batch, transaction, met, entered);
+                applyBlockChanges(batch.blocks(), transaction, prediction);
                 it.remove();
             }
         }
         endGhostPositionsUpTo(prediction, transaction);
+        if (refusedUnderClient) {
+            metUnanswered.clear();
+            enteredUnanswered.clear();
+        }
+        return refusedUnderClient;
     }
 
-    public void handlePredictionConfirmation(int prediction, CultPlayer.TrackedTransaction transaction) {
-        answeredPredictionSequence = Math.max(answeredPredictionSequence, prediction);
-        for (Iterator<Map.Entry<Integer, List<BlockPos>>> it =
-                        serverIsCurrentlyProcessingThesePredictions.entrySet().iterator();
-                it.hasNext(); ) {
-            Map.Entry<Integer, List<BlockPos>> iter = it.next();
-            if (iter.getKey() <= prediction) {
-                applyBlockChanges(iter.getValue(), transaction, prediction);
-                it.remove();
+    public boolean handlePredictionConfirmation(int prediction, CultPlayer.TrackedTransaction transaction) {
+        return handlePredictionConfirmation(prediction, transaction.transaction());
+    }
+
+    /**
+     * ClientLevel#handleBlockChangedAck leaves each position of an acknowledged prediction with the newest state the
+     * server sent before the acknowledgement, once the client processes it; until the ping {@code transaction} is
+     * answered the client holds its prediction, and so does the world. Where that state is not the predicted one, the
+     * server's world never held the prediction: the position is in {@link #refusedUnapplied} until that answer. A
+     * block placed against one the server holds that a movement has {@code met} is the one of {@link #restOn}. True
+     * when a movement has {@code met} such a position holding a block that stands against no block the server holds,
+     * or the client already rests on another. ClientLevel#syncBlockState moves the client out of a refused dig only if
+     * its box is inside the restored block when it applies the answer, which {@link #meetsRefusalUnderClient} reads
+     * from the movement; true for a refused dig of a batch a movement {@code entered} before the answer, a move the
+     * server rejected.
+     */
+    private boolean serverAnswered(PredictionBatch answered, int transaction, boolean met, boolean entered) {
+        if (player.isBedrockMovement() || !player.getSetbackTeleportUtil().resyncsClient()) return false;
+        boolean refused = false;
+        boolean returned = false;
+        for (BlockPos pos : answered.blocks()) {
+            long position = pos.asLong();
+            BlockPrediction prediction = originalServerBlocks.get(position);
+            if (prediction == null || prediction.getForBlockUpdate() != answered.blocks()) continue;
+            if (refusedUnapplied.get(position) == answered.blocks()) continue;
+            int server = getServerSentBlockStateIdAt(pos);
+            int predicted = getBlockStateIdAt(pos);
+            if (server == UNKNOWN_SERVER_STATE || server == predicted) continue;
+            refused = true;
+            refusedUnapplied.put(position, answered.blocks());
+            if (isAir(predicted)) {
+                returned |= entered;
+                continue;
+            }
+            if (!rests && standsAgainstServerBlock(pos)) {
+                if (met) restOn(position);
+                continue;
+            }
+            refusedUnsupported.add(position);
+            returned |= met;
+        }
+        if (refused) player.latencyUtils.addRealTimeTask(transaction, () -> clientApplied(answered.blocks()));
+        return returned;
+    }
+
+    /** The client applied the acknowledgement that ended the prediction of {@code blocks}. */
+    private void clientApplied(List<BlockPos> blocks) {
+        metUnanswered.remove(blocks);
+        for (BlockPos pos : blocks) {
+            long position = pos.asLong();
+            if (refusedUnapplied.get(position) != blocks) continue;
+            refusedUnapplied.remove(position);
+            refusedUnsupported.remove(position);
+        }
+    }
+
+    /** Whether the position of {@link #refusedUnapplied} still holds the prediction of {@code blocks}. */
+    private boolean holdsRefused(long position, List<BlockPos> blocks) {
+        BlockPrediction prediction = originalServerBlocks.get(position);
+        return prediction != null && prediction.getForBlockUpdate() == blocks;
+    }
+
+    /**
+     * MultiPlayerGameMode#useItemOn places a block against the one it clicked. Whether a block the server holds shares
+     * a face with {@code pos}; one predicted for a use the server has not answered is none.
+     */
+    private boolean standsAgainstServerBlock(BlockPos pos) {
+        for (int face = 0; face < 6; face++) {
+            int x = pos.getX() + (face == 0 ? -1 : face == 1 ? 1 : 0);
+            int y = pos.getY() + (face == 2 ? -1 : face == 3 ? 1 : 0);
+            int z = pos.getZ() + (face == 4 ? -1 : face == 5 ? 1 : 0);
+            BlockPrediction pending = originalServerBlocks.get(BlockPos.asLong(x, y, z));
+            int state = pending == null ? getBlockStateIdAt(x, y, z) : stateIdOrAir(pending.getOriginalBlockId());
+            if (!isAir(state)) return true;
+        }
+        return false;
+    }
+
+    private static boolean isAir(int state) {
+        return DataTables.defaults().registry().facts(state).has(StateFacts.AIR);
+    }
+
+    /** Whether the update {@code id} for {@code position} was sent before the one {@link #serverAnswered} applied. */
+    private boolean answeredAfter(long position, long id) {
+        if (answeredWith.isEmpty()) return false;
+        long newest = answeredWith.get(position);
+        if (newest == 0L) return false;
+        if (id < newest) return true;
+        answeredWith.remove(position);
+        return false;
+    }
+
+    /**
+     * Whether the movement from {@code from} to {@code to}, or one before it since the client was last placed, met a
+     * block predicted for an action the server has not answered, or one of {@link #refusedUnapplied}. The server's
+     * world may not hold that block, so where such a movement leads is no setback target.
+     */
+    public boolean meetsUnansweredPrediction(Vec3 from, Vec3 to) {
+        if (serverIsCurrentlyProcessingThesePredictions.isEmpty() && refusedUnapplied.isEmpty()) return false;
+        SimpleCollisionBox movement = movementBox(from, to);
+        for (var refused : refusedUnapplied.long2ObjectEntrySet()) {
+            List<BlockPos> blocks = refused.getValue();
+            long position = refused.getLongKey();
+            if (metUnanswered.contains(blocks) || !holdsRefused(position, blocks)) continue;
+            if (movement.isIntersected(new SimpleCollisionBox(BlockPos.of(position)))) metUnanswered.add(blocks);
+        }
+        for (PredictionBatch batch : serverIsCurrentlyProcessingThesePredictions.values()) {
+            if (metUnanswered.contains(batch.blocks())) continue;
+            for (BlockPos pos : batch.blocks()) {
+                BlockPrediction prediction = originalServerBlocks.get(pos.asLong());
+                if (prediction == null || prediction.getForBlockUpdate() != batch.blocks()) continue;
+                if (!movement.isIntersected(new SimpleCollisionBox(pos))) continue;
+                metUnanswered.add(batch.blocks());
+                break;
             }
         }
-        endGhostPositionsUpTo(prediction, transaction.transaction());
+        return !metUnanswered.isEmpty();
+    }
+
+    /**
+     * Whether the movement from {@code from} to {@code to} meets a position of {@link #refusedUnapplied} the server's
+     * world holds nothing to stand on at: one whose predicted state stands against no block the server holds, or a
+     * second one besides the block of {@link #restOn}. The first other one it meets becomes the block of
+     * {@link #restOn}. The client returns to the server's position from any of them, and from a refused dig whose
+     * block the server holds when the client's box, {@code fromBody} at the start and {@code toBody} at the end,
+     * enters that block's collision shape (see {@link #insideServerBlock}). A dig the server has not answered that the
+     * movement enters that way is in {@link #enteredUnanswered}.
+     */
+    public boolean meetsRefusalUnderClient(
+            Vec3 from, Vec3 to, Supplier<SimpleCollisionBox> fromBody, Supplier<SimpleCollisionBox> toBody) {
+        if (refusedUnapplied.isEmpty() && serverIsCurrentlyProcessingThesePredictions.isEmpty()) return false;
+        SimpleCollisionBox start = null;
+        SimpleCollisionBox end = null;
+        for (PredictionBatch batch : serverIsCurrentlyProcessingThesePredictions.values()) {
+            if (enteredUnanswered.contains(batch.blocks())) continue;
+            for (BlockPos pos : batch.blocks()) {
+                BlockPrediction prediction = originalServerBlocks.get(pos.asLong());
+                if (prediction == null || prediction.getForBlockUpdate() != batch.blocks()) continue;
+                if (!isAir(getBlockStateIdAt(pos))) continue;
+                if (start == null) {
+                    start = fromBody.get();
+                    end = toBody.get();
+                }
+                if (!insideServerBlock(pos, start, end)) continue;
+                enteredUnanswered.add(batch.blocks());
+                break;
+            }
+        }
+        if (refusedUnapplied.isEmpty()) return false;
+        SimpleCollisionBox movement = movementBox(from, to);
+        for (var refused : refusedUnapplied.long2ObjectEntrySet()) {
+            long position = refused.getLongKey();
+            if (!holdsRefused(position, refused.getValue())) continue;
+            BlockPos pos = BlockPos.of(position);
+            if (isAir(getBlockStateIdAt(pos))) {
+                if (start == null) {
+                    start = fromBody.get();
+                    end = toBody.get();
+                }
+                if (insideServerBlock(pos, start, end)) return true;
+                continue;
+            }
+            if (!movement.isIntersected(new SimpleCollisionBox(pos))) continue;
+            if (refusedUnsupported.contains(position) || rests && restsOn != position) return true;
+            restOn(position);
+        }
+        return false;
+    }
+
+    /**
+     * Whether the client's box moving from {@code start} to {@code end} enters the collision shape of the state the
+     * server holds at {@code pos}: Entity#isColliding at either end, which a box touching a face does not meet, or
+     * AABB#collidedAlongVector between them.
+     */
+    private boolean insideServerBlock(BlockPos pos, SimpleCollisionBox start, SimpleCollisionBox end) {
+        CollisionBox shape = NativeBlockCollisionHelper.getCollisionBox(
+                player, serverHolds(pos), pos.getX(), pos.getY(), pos.getZ(), Math.min(start.minY, end.minY));
+        if (shape.isIntersected(start) || shape.isIntersected(end)) return true;
+        List<SimpleCollisionBox> parts = new ArrayList<>();
+        shape.downCast(parts);
+        return start.collidedAlongVector(end.getCenter().subtract(start.getCenter()), parts);
+    }
+
+    /**
+     * The server handles a packet after every update it has sent, so its newest sent state is the one it holds; while
+     * that is unknown, the retained state.
+     */
+    private int serverHolds(BlockPos pos) {
+        int sent = getServerSentBlockStateIdAt(pos);
+        return sent != UNKNOWN_SERVER_STATE ? sent : stateIdOrAir(getServerBlockStateIdAt(pos));
+    }
+
+    private static SimpleCollisionBox movementBox(Vec3 from, Vec3 to) {
+        SimpleCollisionBox movement = new SimpleCollisionBox(from, to);
+        movement.expandMax(0.33, 1.83, 0.33);
+        movement.expandMin(-0.33, -0.03, -0.33);
+        return movement;
     }
 
     /** ClientLevel#handleBlockChangedAck: the client has ended every prediction up to this sequence. */
     private void endGhostPositionsUpTo(int prediction, int transaction) {
         if (player.isBedrockMovement()) return;
-        player.latencyUtils.addRealTimeTask(
-                transaction, () -> player.getGhostBlockMitigator().onClientAck(prediction));
+        player.latencyUtils.addRealTimeTask(transaction, () -> {
+            player.getGhostBlockMitigator().onClientAck(prediction);
+            clientOnly.endUpTo(prediction);
+        });
+    }
+
+    /**
+     * The client wrote {@code state} with the prediction of a use that carried {@code sequence} and that the server
+     * does not receive. The world keeps the server's state at {@code pos}.
+     */
+    public void holdClientOnly(BlockPos pos, int state, int sequence) {
+        if (player.isBedrockMovement()) return;
+        clientOnly.hold(
+                pos.asLong(),
+                ViaClientBlockShapeMappings.clientBlockStateId(player, stateIdOrAir(state)),
+                sequence,
+                false);
+    }
+
+    /** Whether the client holds a block state the server does not have. */
+    public boolean holdsClientOnly() {
+        return !clientOnly.isEmpty();
+    }
+
+    /**
+     * Whether the client holds a block at {@code pos} where the server holds none. A position of
+     * {@link #refusedUnapplied} holds the client's prediction in the world, and the server the state of
+     * {@link #serverHolds}.
+     */
+    public boolean holdsBlockServerLacks(BlockPos pos) {
+        long position = pos.asLong();
+        if (clientOnly.holds(position) && isAir(getBlockStateIdAt(pos))) return true;
+        List<BlockPos> refused = refusedUnapplied.get(position);
+        if (refused == null || !holdsRefused(position, refused) || isAir(getBlockStateIdAt(pos))) return false;
+        return isAir(serverHolds(pos));
+    }
+
+    /**
+     * The blocks of {@link ClientOnlyBlocks#placed} the movement from {@code from} to {@code to} meets: the client
+     * stands on such a block until it applies the acknowledgement. After {@link #restOn}, that block alone.
+     */
+    public long[] placedBlocksMeeting(Vec3 from, Vec3 to) {
+        LongSet placed = clientOnly.placed();
+        if (placed.isEmpty() || rests && !placed.contains(restsOn)) return NO_POSITIONS;
+        SimpleCollisionBox movement = new SimpleCollisionBox(from, to);
+        movement.expandMax(0.33, 1.83, 0.33);
+        movement.expandMin(-0.33, -0.03, -0.33);
+        if (rests) {
+            return movement.isIntersected(new SimpleCollisionBox(BlockPos.of(restsOn)))
+                    ? new long[] {restsOn}
+                    : NO_POSITIONS;
+        }
+        LongArrayList met = new LongArrayList();
+        for (LongIterator held = placed.iterator(); held.hasNext(); ) {
+            long position = held.nextLong();
+            if (movement.isIntersected(new SimpleCollisionBox(BlockPos.of(position)))) met.add(position);
+        }
+        return met.toLongArray();
+    }
+
+    /** A movement met the block of {@link ClientOnlyBlocks#placed} at {@code position}. */
+    public void restOn(long position) {
+        rests = true;
+        restsOn = position;
+    }
+
+    /** Whether the client holds the block of {@link #restOn}. */
+    public boolean holdsRestBlock() {
+        return rests && (clientOnly.placed().contains(restsOn) || refusedUnapplied.containsKey(restsOn));
+    }
+
+    /** A movement ended on the ground of the states the server holds. */
+    public void standsOnServerGround() {
+        rests = false;
+    }
+
+    /**
+     * Shows the states only the client holds in place of the server's, as the ClientLevel has them. Off outside a
+     * prediction that asks for it; no state is held or ended while it is on.
+     */
+    public void setClientOnlyView(boolean view) {
+        if (clientOnlyView == view) return;
+        clientOnlyView = view;
+        if (clientOnly.isEmpty()) return;
+        viewWrite = true;
+        try {
+            clientOnly.exchange(this::exchangeClientOnly);
+        } finally {
+            viewWrite = false;
+        }
+    }
+
+    /** {@link #setClientOnlyView} for the state at {@code position} alone. */
+    public void setRestView(long position, boolean view) {
+        if (restViewOn == view) return;
+        restViewOn = view;
+        if (view) restView = position;
+        viewWrite = true;
+        try {
+            clientOnly.exchange(restView, this::exchangeClientOnly);
+        } finally {
+            viewWrite = false;
+        }
+    }
+
+    /** {@link #setRestView(long, boolean)} for the block the client rests on. */
+    public void setRestView(boolean view) {
+        setRestView(restsOn, view && rests);
+    }
+
+    private int exchangeClientOnly(long position, int state) {
+        BlockPos pos = BlockPos.of(position);
+        if (!clientHoldsBlockAt(pos.getY()) || getChunk(pos.getX() >> 4, pos.getZ() >> 4) == null) return state;
+        int shown = getBlockStateIdAt(pos);
+        applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), state, pos);
+        return shown;
+    }
+
+    /**
+     * Shows the server's state at every position whose prediction the client has not ended. Off outside a prediction
+     * that asks for it; no prediction is made or ended while it is on.
+     */
+    public void setServerStateView(boolean view) {
+        if (view == !serverStateView.isEmpty()) return;
+        viewWrite = true;
+        try {
+            if (view) {
+                for (BlockPrediction pending : originalServerBlocks.values()) {
+                    BlockPos pos = pending.getBlockPosition();
+                    int server = stateIdOrAir(pending.getOriginalBlockId());
+                    int predicted = getBlockStateIdAt(pos);
+                    if (predicted == server || getChunk(pos.getX() >> 4, pos.getZ() >> 4) == null) continue;
+                    serverStateView.put(pos.asLong(), predicted);
+                    applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), server, pos);
+                }
+            } else {
+                for (var shown : serverStateView.long2IntEntrySet()) {
+                    BlockPos pos = BlockPos.of(shown.getLongKey());
+                    applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), shown.getIntValue(), pos);
+                }
+                serverStateView.clear();
+            }
+        } finally {
+            viewWrite = false;
+        }
+    }
+
+    /**
+     * The server does not receive the action whose prediction {@link #stopPredicting} filed under {@code batch}, the
+     * {@link #clientPredictionSequence} it was predicted at. Its positions get the server's states back and keep the
+     * predicted ones as states only the client holds.
+     */
+    public void withholdPrediction(int batch) {
+        PredictionBatch withheld = serverIsCurrentlyProcessingThesePredictions.remove(batch);
+        if (withheld == null) return;
+        boolean met = metUnanswered.remove(withheld.blocks());
+        enteredUnanswered.remove(withheld.blocks());
+        boolean changed = false;
+        for (BlockPos pos : withheld.blocks()) {
+            BlockPrediction prediction = originalServerBlocks.get(pos.asLong());
+            if (prediction == null || prediction.getForBlockUpdate() != withheld.blocks()) continue;
+            originalServerBlocks.remove(pos.asLong());
+            int predicted = getBlockStateIdAt(pos);
+            int server = stateIdOrAir(prediction.getOriginalBlockId());
+            player.getGhostBlockMitigator().handleNewBlock(pos);
+            if (predicted == server) continue;
+            applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), server, pos);
+            geysers.updateBlock(pos, predicted, server);
+            clientOnly.hold(pos.asLong(), predicted, withheld.wireSequence(), false);
+            changed = true;
+        }
+        if (met && changed) {
+            metUnanswered.clear();
+            player.getSetbackTeleportUtil().executeForceResync("withheld place");
+        }
     }
 
     /** BlockStatePredictionHandler#currentSequence: the client's local block prediction counter. */
     public int clientPredictionSequence() {
         return clientPredictionSequence;
+    }
+
+    /** The sequence the client sent with its newest sequenced action. */
+    public int clientWireSequence() {
+        return clientWireSequence;
     }
 
     public void handleServerBlockUpdate(BlockPos pos, int state, CultPlayer.TrackedTransaction transaction) {
@@ -701,7 +1239,7 @@ public class CompensatedWorld {
                 position, ViaClientBlockShapeMappings.clientBlockStateId(player, stateIdOrAir(state)));
         int queuedLevel = level;
         player.latencyUtils.addRealTimeTask(transaction, () -> {
-            if (queuedLevel == level) handleServerBlockUpdate(x, y, z, state, transaction);
+            if (!answeredAfter(position, id) && queuedLevel == level) handleServerBlockUpdate(x, y, z, state, transaction);
             serverBlockView.applied(position, id);
         });
     }
@@ -715,8 +1253,12 @@ public class CompensatedWorld {
         player.latencyUtils.addRealTimeTask(transaction, () -> {
             int[] applied = {0};
             update.runUpdates((x, y, z, state) -> {
-                if (queuedLevel == level) handleServerBlockUpdate(x, y, z, state, transaction);
-                serverBlockView.applied(BlockPos.asLong(x, y, z), ids[applied[0]++]);
+                long position = BlockPos.asLong(x, y, z);
+                long id = ids[applied[0]++];
+                if (!answeredAfter(position, id) && queuedLevel == level) {
+                    handleServerBlockUpdate(x, y, z, state, transaction);
+                }
+                serverBlockView.applied(position, id);
             });
         });
     }
@@ -795,11 +1337,6 @@ public class CompensatedWorld {
         });
     }
 
-    private void applyBlockChanges(
-            List<BlockPos> toApplyBlocks, CultPlayer.TrackedTransaction transaction, int sequence) {
-        applyBlockChanges(toApplyBlocks, transaction.transaction(), sequence);
-    }
-
     private void handleAck(BlockPos vector3i, int originalBlockId, Vec3 playerPosition, boolean snapsBack) {
         // make sure that this "delayed" block update is always known to the ghost block mitigator
         final GhostBlockMitigator mitigator = player.getGhostBlockMitigator();
@@ -809,28 +1346,35 @@ public class CompensatedWorld {
         int state = stateIdOrAir(originalBlockId);
         if (getBlockStateIdAt(vector3i) != state) {
             updateBlock(vector3i.getX(), vector3i.getY(), vector3i.getZ(), state);
-
-            if (playerPosition == null) {
-                // Fuck you player. You tried teleporting and then causing an illegal block change to try to validate
-                // your illegal teleport.
-                final ac.cult.cultac.manager.player.SetbackTeleportUtil setbackUtil = player.getSetbackTeleportUtil();
-                setbackUtil.executeForceResync("block ack");
-            } else if (snapsBack
-                    && ClientBlockShapes.movement(player, state, vector3i.getX(), vector3i.getY(), vector3i.getZ())
-                            .isIntersected(player.boundingBox)) {
-                // The player will teleport themselves if they get stuck in the reverted block
-                player.lastX = player.x;
-                player.lastY = player.y;
-                player.lastZ = player.z;
-                player.x = playerPosition.x;
-                player.y = playerPosition.y;
-                player.z = playerPosition.z;
-                player.boundingBox = GetBoundingBox.getCollisionBoxForPlayer(player, player.x, player.y, player.z);
-            }
+            clientSyncedBlock(vector3i, state, playerPosition, snapsBack);
         }
     }
 
-    public void stopPredicting(int ignoredWireSequence) {
+    /** ClientLevel#syncBlockState left {@code state} at {@code vector3i} in place of the client's prediction. */
+    private void clientSyncedBlock(BlockPos vector3i, int state, Vec3 playerPosition, boolean snapsBack) {
+        if (playerPosition == null) {
+            // Fuck you player. You tried teleporting and then causing an illegal block change to try to validate
+            // your illegal teleport.
+            final ac.cult.cultac.manager.player.SetbackTeleportUtil setbackUtil = player.getSetbackTeleportUtil();
+            setbackUtil.executeForceResync("block ack");
+        } else if (snapsBack
+                && ClientBlockShapes.movement(player, state, vector3i.getX(), vector3i.getY(), vector3i.getZ())
+                        .isIntersected(player.boundingBox)) {
+            // The player will teleport themselves if they get stuck in the reverted block
+            player.lastX = player.x;
+            player.lastY = player.y;
+            player.lastZ = player.z;
+            player.x = playerPosition.x;
+            player.y = playerPosition.y;
+            player.z = playerPosition.z;
+            player.boundingBox = GetBoundingBox.getCollisionBoxForPlayer(player, player.x, player.y, player.z);
+            // ClientLevel#syncBlockState snaps with Entity#absSnapTo and sends nothing: the client picks its next
+            // use-on or dig from here, before any movement reports it.
+            player.packetStateData.clientSidePosition = playerPosition;
+        }
+    }
+
+    public void stopPredicting(int wireSequence) {
         this.isCurrentlyPredicting = false; // We aren't in a block place or use item
 
         if (this.currentlyChangedBlocks.isEmpty()) return; // Nothing to change
@@ -839,17 +1383,40 @@ public class CompensatedWorld {
                 this.currentlyChangedBlocks; // We must now track the client applying the server predicted blocks
         this.currentlyChangedBlocks = new LinkedList<>(); // Reset variable without changing original
 
-        // Only a client whose wire sequence stops advancing reaches this; its oldest prediction reverts to the server.
+        // Only a client whose actions go unacknowledged reaches this; its oldest prediction reverts to the server.
         if (serverIsCurrentlyProcessingThesePredictions.size() >= MAX_PENDING_PREDICTIONS) {
-            Iterator<Map.Entry<Integer, List<BlockPos>>> oldest =
-                    serverIsCurrentlyProcessingThesePredictions.entrySet().iterator();
-            Map.Entry<Integer, List<BlockPos>> entry = oldest.next();
-            applyBlockChanges(entry.getValue(), player.lastTransactionSent.get() + 1, entry.getKey());
+            Iterator<PredictionBatch> oldest =
+                    serverIsCurrentlyProcessingThesePredictions.values().iterator();
+            PredictionBatch batch = oldest.next();
+            metUnanswered.remove(batch.blocks());
+            enteredUnanswered.remove(batch.blocks());
+            applyBlockChanges(batch.blocks(), player.lastTransactionSent.get() + 1, batch.wireSequence());
             oldest.remove();
         }
-        // Vanilla stores predictions under its local monotonic counter, not the untrusted packet sequence.
-        serverIsCurrentlyProcessingThesePredictions.put(clientPredictionSequence, toApplyBlocks);
+        // Keyed by the local counter so a repeated wire sequence cannot replace a pending batch.
+        serverIsCurrentlyProcessingThesePredictions.put(
+                clientPredictionSequence, new PredictionBatch(wireSequence, toApplyBlocks));
     }
+
+    /** The highest sequence among predictions no acknowledgement has ended, or -1 when there are none. */
+    public int highestUnacknowledgedPredictionSequence() {
+        int highest = -1;
+        for (PredictionBatch batch : serverIsCurrentlyProcessingThesePredictions.values()) {
+            highest = Math.max(highest, batch.wireSequence());
+        }
+        return highest;
+    }
+
+    /** The positions of every prediction no acknowledgement has ended. */
+    public List<BlockPos> unacknowledgedPredictionPositions() {
+        List<BlockPos> positions = new ArrayList<>();
+        for (PredictionBatch batch : serverIsCurrentlyProcessingThesePredictions.values()) {
+            positions.addAll(batch.blocks());
+        }
+        return positions;
+    }
+
+    private record PredictionBatch(int wireSequence, List<BlockPos> blocks) {}
 
     public static long chunkPositionToLong(int x, int z) {
         return ((x & 0xFFFFFFFFL) << 32L) | (z & 0xFFFFFFFFL);
@@ -865,6 +1432,24 @@ public class CompensatedWorld {
 
     public void updateBlock(BlockPos pos, int state) {
         updateBlock(pos.getX(), pos.getY(), pos.getZ(), state);
+    }
+
+    /**
+     * Level#setBlockAndUpdate on the client's own world outside a prediction: the write, and the neighbor shape
+     * updates no client guard skips. The writes stay until the server's block updates replace them.
+     */
+    public void setClientBlockAndUpdate(BlockPos pos, int state) {
+        var binding = ClientBlockActions.binding(player);
+        var view = new BlockSimulatorWorldView(
+                this, player.checkManager.getListener(PacketWorldBorder.class), binding.states());
+        var level = binding.simulator().level(view, binding.tags(), ClientBlockActions.rules(player));
+        level.setBlock(
+                new ac.cult.blocksim.engine.BlockPos(pos.getX(), pos.getY(), pos.getZ()),
+                binding.states().toModel(state),
+                3);
+        for (var write : level.writes()) {
+            updateBlock(write.pos().x(), write.pos().y(), write.pos().z(), binding.states().toHost(write.newState()));
+        }
     }
 
     public void ensureValidationChunkLoaded(int chunkX, int chunkZ) {
@@ -940,11 +1525,32 @@ public class CompensatedWorld {
     /** Level.precipitationAt (26.3), retaining only the inputs needed by trident use. */
     public boolean clientIsRainingAt(BlockPos pos) {
         if (!clientIsRaining() || clientMotionBlockingHeightAt(pos.getX(), pos.getZ()) > pos.getY()) return false;
+        // The Bedrock bridge keeps the heightmap test alone.
+        if (!player.isBedrockMovement() && !clientCanSeeSkyAboveMotionBlocking(pos)) return false;
         return player.getWorldRegistries()
                 .canRain(
                         clientBiomeKeyAt(pos),
                         new ac.cult.blocksim.engine.BlockPos(pos.getX(), pos.getY(), pos.getZ()),
                         clientSeaLevel);
+    }
+
+    /**
+     * BlockAndLightGetter#canSeeSky, sky light 15, at a position no lower than its column's MOTION_BLOCKING height.
+     * ChunkSkyLightSources gives full sky light to every position below no occluded edge. Above that height the only
+     * shape LightEngine#getOcclusionShape occludes with is a snow layer's, which leaves its own block full sky light
+     * and stands on a motion-blocking block. An edge there occludes exactly when its lower block dampens light
+     * (BlockBehaviour#getLightDampening): powder snow and cobwebs stop rain from reaching the blocks they fill.
+     */
+    private boolean clientCanSeeSkyAboveMotionBlocking(BlockPos pos) {
+        CachedChunk column = getChunk(pos.getX() >> 4, pos.getZ() >> 4);
+        if (column == null) return true;
+        var registry = DataTables.defaults().registry();
+        int top = minHeight + column.heightmapScanHeight();
+        for (int y = Math.max(pos.getY(), minHeight); y < top; y++) {
+            var facts = registry.facts(getBlockStateIdAt(pos.getX(), y, pos.getZ()));
+            if (facts.has(StateFacts.SOLID_RENDER) || !facts.has(StateFacts.PROPAGATES_SKYLIGHT)) return false;
+        }
+        return true;
     }
 
     /** Level.getHeight(MOTION_BLOCKING): first available Y, including missing/out-of-world fallbacks. */
@@ -1167,6 +1773,7 @@ public class CompensatedWorld {
 
     private void tickRecentClientCollisionChanges() {
         if (recentClientCollisionChanges.isEmpty()) return;
+        recentClientCollisionPeak = Math.max(recentClientCollisionPeak, recentClientCollisionChanges.size());
         var iterator = recentClientCollisionChanges.long2IntEntrySet().fastIterator();
         while (iterator.hasNext()) {
             var entry = iterator.next();
@@ -1174,10 +1781,12 @@ public class CompensatedWorld {
             if (ticks <= 0) iterator.remove();
             else entry.setValue(ticks);
         }
+        recentClientCollisionPeak = trimAfterBurst(recentClientCollisionChanges, recentClientCollisionPeak);
     }
 
     private void tickRecentClientFluidChanges() {
         if (recentClientFluidChanges.isEmpty()) return;
+        recentClientFluidPeak = Math.max(recentClientFluidPeak, recentClientFluidChanges.size());
         var iterator = recentClientFluidChanges.long2IntEntrySet().fastIterator();
         while (iterator.hasNext()) {
             var entry = iterator.next();
@@ -1187,6 +1796,19 @@ public class CompensatedWorld {
                 iterator.remove();
             } else entry.setValue(ticks);
         }
+        recentClientFluidPeak = trimAfterBurst(recentClientFluidChanges, recentClientFluidPeak);
+    }
+
+    /**
+     * Rehashes a recent-change table down once it holds an eighth of its largest size. The iterator visits every
+     * slot of the table on each client tick and removing through it never shrinks the table.
+     *
+     * @return the peak to carry on: the current size after a rehash, otherwise {@code peak}
+     */
+    private static int trimAfterBurst(Long2IntOpenHashMap changes, int peak) {
+        if (peak < RECENT_CHANGE_TRIM_PEAK || changes.size() * 8 > peak) return peak;
+        changes.trim();
+        return changes.size();
     }
 
     public int updateBlock(int x, int y, int z, int newState) {
@@ -1201,6 +1823,7 @@ public class CompensatedWorld {
         }
 
         if (isCurrentlyPredicting && player.isBedrockMovement()) bedrockClientWrites.add(asVector.asLong());
+        if (isCurrentlyPredicting) clientOnly.forget(asVector.asLong());
         if (isCurrentlyPredicting && !player.isBedrockMovement()) {
             if (prediction == null) {
                 boolean isPlayerTryingToDisableCult =
@@ -1214,13 +1837,13 @@ public class CompensatedWorld {
                                 serverState,
                                 newState,
                                 isPlayerTryingToDisableCult ? null : new Vec3(player.x, player.y, player.z),
-                                clientPredictionSequence)); // Remember server controlled block type
+                                clientWireSequence)); // Remember server controlled block type
             } else {
                 prediction.setForBlockUpdate(
                         currentlyChangedBlocks); // Block existing there was placed by client, mark block to have a new
                 // prediction
                 prediction.setPredictedBlockId(newState);
-                prediction.setSequence(clientPredictionSequence);
+                prediction.setSequence(clientWireSequence);
             }
             currentlyChangedBlocks.add(asVector);
         }
@@ -1279,6 +1902,10 @@ public class CompensatedWorld {
             int sectionIndex = offsetY >> 4;
             CachedSection section = column.getOrCreateSection(sectionIndex);
             if (section == null) return;
+            // LevelChunk#setBlockState drops an air write into a section whose count is 0 and keeps its contents.
+            if (section.isEmpty()
+                    && emptySectionsHoldOnlyAir()
+                    && DataTables.defaults().registry().facts(combinedState).has(StateFacts.AIR)) return;
             if (section.isShared()) {
                 section = prepareSectionForWrite(chunkX, sectionIndex, chunkZ, section);
                 column.setSection(sectionIndex, section);
@@ -1293,7 +1920,7 @@ public class CompensatedWorld {
                                     .facts(combinedState)
                                     .has(ac.cult.blocksim.data.StateFacts.AIR));
             if (position == null) position = new BlockPos(x, y, z);
-            clientBlockEntities.stateChanged(position, previous, combinedState);
+            if (!viewWrite) clientBlockEntities.stateChanged(position, previous, combinedState);
             section.setStateId(index, combinedState);
             if (heightmapChange)
                 column.motionHeightmap()
@@ -1304,6 +1931,7 @@ public class CompensatedWorld {
                                 column::stateAtIndex,
                                 motionBlockingPredicate());
             queuePendingReintern(chunkX, sectionIndex, chunkZ, section);
+            if (viewWrite) return;
             pistons.handleBlockStateApplied(position, combinedState);
             if (terrainListener != null) terrainListener.blockChanged(x, y, z, combinedState);
         }
@@ -1395,7 +2023,11 @@ public class CompensatedWorld {
                 SectionPool pool = SectionPool.forChunk(
                         dimension, candidate.key().chunkX, candidate.key().sectionIndex, candidate.key().chunkZ);
                 SectionPool.ReinternResult result =
-                        pool.tryReinternRetained(section, candidate.state().nextComparisonIndex(), comparisonBudget);
+                        pool.tryReinternRetained(
+                        section,
+                        candidate.state().nextComparisonIndex(),
+                        comparisonBudget,
+                        emptySectionsHoldOnlyAir());
                 if (!result.complete()) {
                     candidate.state().nextComparisonIndex = result.nextComparisonIndex();
                     break;
@@ -1425,7 +2057,9 @@ public class CompensatedWorld {
     }
 
     private CachedSection prepareSectionForWrite(int chunkX, int sectionIndex, int chunkZ, CachedSection section) {
-        if (section.isEmpty() && !section.hasFluid()) {
+        if (section.isEmpty()
+                && !section.hasFluid()
+                && !(emptySectionsHoldOnlyAir() && section.maybeHas(CachedSection::isNotAir))) {
             return CachedSection.createAirSection();
         }
 
@@ -1435,6 +2069,16 @@ public class CompensatedWorld {
         }
         SectionPool.releaseSectionReference(dimension, chunkX, sectionIndex, chunkZ, section);
         return section.mutableCopy();
+    }
+
+    /** LevelChunk#getBlockState and #setBlockState read a section whose received count reached 0 as air. */
+    private boolean emptySectionsHoldOnlyAir() {
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
+    }
+
+    /** Whether {@link #getBlockStateIdAt} reads every cell of {@code section} as air. */
+    public boolean readsAsAir(CachedSection section) {
+        return section.isEmpty() && emptySectionsHoldOnlyAir();
     }
 
     public String dimensionForChunk(int chunkX, int chunkZ) {
@@ -1755,7 +2399,8 @@ public class CompensatedWorld {
             if (column == null || y < 0 || (y >> 4) >= column.sectionCount()) return 0;
 
             CachedSection section = column.getSection(y >> 4);
-            if (section != null) return section.getStateId(CachedChunk.index(x & 0xF, y & 0xF, z & 0xF));
+            if (section != null && !(section.isEmpty() && emptySectionsHoldOnlyAir()))
+                return section.getStateId(CachedChunk.index(x & 0xF, y & 0xF, z & 0xF));
         } catch (Exception ignored) {
         }
 
@@ -1763,8 +2408,9 @@ public class CompensatedWorld {
     }
 
     /**
-     * Whether a section holding part of the inclusive block range has fluid, as 26.1+
-     * EntityFluidInteraction#hasFluidAndLoaded asks before it scans for fluid. False proves every cell in the range
+     * Whether a section holding part of the inclusive block range, or of the cells beside it in X and Z, has fluid, as
+     * 26.1+ EntityFluidInteraction#hasFluidAndLoaded asks for the fluid interaction box before it scans it, by the
+     * counts its chunk packet carried. Where those are the counts of the cells, false proves every cell in the range
      * reads without fluid: cells of unloaded columns and outside the height read as air. While the selection snapshot
      * is read, cells can hold original states their sections no longer do, so nothing is ruled out.
      */
@@ -1773,7 +2419,8 @@ public class CompensatedWorld {
         if (readingSelectionSnapshot) return true;
         long top = (long) y1 - minHeight;
         if (top < 0) return false;
-        int chunkX0 = x0 >> 4, chunkX1 = x1 >> 4, chunkZ0 = z0 >> 4, chunkZ1 = z1 >> 4;
+        int chunkX0 = (int) (((long) x0 - 1) >> 4), chunkX1 = (int) (((long) x1 + 1) >> 4);
+        int chunkZ0 = (int) (((long) z0 - 1) >> 4), chunkZ1 = (int) (((long) z1 + 1) >> 4);
         // An entity's box spans a few columns; a larger range keeps its cell scan rather than a column walk.
         if ((long) chunkX1 - chunkX0 >= 8 || (long) chunkZ1 - chunkZ0 >= 8) return true;
         int section0 = (int) (Math.max(0L, (long) y0 - minHeight) >> 4);
@@ -1802,12 +2449,150 @@ public class CompensatedWorld {
 
     public CachedChunk getChunk(int chunkX, int chunkZ) {
         long chunkPosition = chunkPositionToLong(chunkX, chunkZ);
-        if (chunkPosition == lastChunkPosition && chunkEpoch == lastChunkEpoch) return lastChunk;
+        if (chunkPosition == lastChunkPosition && chunkEpoch == lastChunkEpoch) {
+            if (lastChunkInFlight) {
+                readInFlight = true;
+                if (watchingInFlight) inFlightRead.add(chunkPosition);
+            }
+            return lastChunk;
+        }
         CachedChunk chunk = chunks.get(chunkPosition);
+        InFlightColumn sent = inFlight.isEmpty() ? null : inFlightOver(chunkPosition, chunk);
+        boolean unhandled = sent != null && !sent.handled();
+        if (unhandled) {
+            readInFlight = true;
+            if (watchingInFlight) inFlightRead.add(chunkPosition);
+        }
+        if (sent != null && (inFlightView || sent.handled())) chunk = sent.chunk();
         lastChunkPosition = chunkPosition;
         lastChunk = chunk;
+        lastChunkInFlight = unhandled;
         lastChunkEpoch = chunkEpoch;
         return chunk;
+    }
+
+    /**
+     * The column sent for the position while its proof is in flight, when it is newer than {@code stored}, in the
+     * client's current level; null for none.
+     */
+    private InFlightColumn inFlightOver(long chunkPosition, CachedChunk stored) {
+        InFlightColumn sent = inFlight.get(chunkPosition);
+        if (sent == null || sent.level() != level || !sent.dimension().equals(visibleDimension)) return null;
+        if (stored != null && stored.getTransaction() >= sent.transaction()) return null;
+        return sent;
+    }
+
+    /**
+     * Clears the mark {@link #readInFlight} reports. Until the next call, every read of a position with a sent column
+     * in flight sets it, whether or not the view shows that column.
+     */
+    public void watchInFlight() {
+        readInFlight = false;
+        inFlightRead.clear();
+        watchingInFlight = true;
+    }
+
+    /** Ends the watch {@link #watchInFlight} starts; {@link #readInFlight} still reports reads after it. */
+    public void stopWatchingInFlight() {
+        watchingInFlight = false;
+        inFlightRead.clear();
+    }
+
+    /**
+     * The send order of the oldest unhandled sent column read since {@link #watchInFlight} among those in the chunk
+     * range, or among all of them when none is in the range; -1 for none.
+     */
+    public long oldestInFlightRead(int minChunkX, int maxChunkX, int minChunkZ, int maxChunkZ) {
+        long oldest = -1L, oldestInRange = -1L;
+        var positions = inFlightRead.iterator();
+        while (positions.hasNext()) {
+            long chunkPosition = positions.nextLong();
+            InFlightColumn sent = inFlight.get(chunkPosition);
+            if (sent == null || sent.handled() || sent.level() != level) continue;
+            if (!sent.dimension().equals(visibleDimension)) continue;
+            if (oldest < 0 || sent.order() < oldest) oldest = sent.order();
+            int chunkX = chunkXFromPosition(chunkPosition), chunkZ = chunkZFromPosition(chunkPosition);
+            if (chunkX < minChunkX || chunkX > maxChunkX || chunkZ < minChunkZ || chunkZ > maxChunkZ) continue;
+            if (oldestInRange < 0 || sent.order() < oldestInRange) oldestInRange = sent.order();
+        }
+        return oldestInRange >= 0 ? oldestInRange : oldest;
+    }
+
+    /**
+     * The client holds the sent column of send order {@code order}, and every column sent before it, as it handles
+     * packets in order: from now on every view shows those columns as sent, and reading them sets no
+     * {@link #readInFlight} mark.
+     */
+    public void handledInFlightThrough(long order) {
+        if (order < 0) return;
+        boolean changed = false;
+        for (var entry : inFlight.long2ObjectEntrySet()) {
+            InFlightColumn sent = entry.getValue();
+            if (sent.handled() || sent.order() > order || sent.level() != level) continue;
+            if (!sent.dimension().equals(visibleDimension)) continue;
+            entry.setValue(sent.withHandled(true));
+            changed = true;
+        }
+        if (!changed) return;
+        handledInFlight = true;
+        chunksChanged();
+    }
+
+    /** Every view shows the stored column again for each sent column {@link #handledInFlightThrough} marked. */
+    public void forgetHandledInFlight() {
+        if (!handledInFlight) return;
+        handledInFlight = false;
+        for (var entry : inFlight.long2ObjectEntrySet()) {
+            InFlightColumn sent = entry.getValue();
+            if (!sent.handled()) continue;
+            entry.setValue(sent.withHandled(false));
+        }
+        chunksChanged();
+    }
+
+    /** Whether a read since {@link #watchInFlight} touched a position whose sent column is in flight. */
+    public boolean readInFlight() {
+        return readInFlight;
+    }
+
+    /**
+     * Shows each column the server sent whose proof is in flight in place of the stored one, as a client that has
+     * already handled the packets holds it. Off outside a prediction that asks for it.
+     */
+    public void setInFlightView(boolean view) {
+        if (inFlightView == view) return;
+        inFlightView = view;
+        chunksChanged();
+    }
+
+    /** Whether a column sent for the chunk position is in flight in the client's current level. */
+    public boolean hasInFlightColumn(int chunkX, int chunkZ) {
+        if (inFlight.isEmpty()) return false;
+        long chunkPosition = chunkPositionToLong(chunkX, chunkZ);
+        return inFlightOver(chunkPosition, chunks.get(chunkPosition)) != null;
+    }
+
+    /** Whether a walk over these chunk ranges is long enough to bound by {@link #storedChunkBounds} first. */
+    public static boolean isWideColumnWalk(int firstChunkX, int lastChunkX, int firstChunkZ, int lastChunkZ) {
+        return lastChunkX >= firstChunkX
+                && lastChunkZ >= firstChunkZ
+                && ((long) lastChunkX - firstChunkX + 1) * ((long) lastChunkZ - firstChunkZ + 1) > 4096;
+    }
+
+    /**
+     * {minX, maxX, minZ, maxZ} over the stored columns, with minX above maxX when none is stored. {@link #getChunk} is
+     * null for every column outside them.
+     */
+    public int[] storedChunkBounds() {
+        int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
+        for (long key : chunks.keySet()) {
+            int chunkX = chunkXFromPosition(key), chunkZ = chunkZFromPosition(key);
+            minX = Math.min(minX, chunkX);
+            maxX = Math.max(maxX, chunkX);
+            minZ = Math.min(minZ, chunkZ);
+            maxZ = Math.max(maxZ, chunkZ);
+        }
+        return new int[] {minX, maxX, minZ, maxZ};
     }
 
     /** Whether the client has applied the column at the chunk position and no load or unload of it is in flight. */
@@ -1819,7 +2604,12 @@ public class CompensatedWorld {
     }
 
     public boolean isChunkLoaded(int chunkX, int chunkZ) {
+        if (inFlightView && !inFlight.isEmpty()) return getChunk(chunkX, chunkZ) != null;
         long chunkPosition = chunkPositionToLong(chunkX, chunkZ);
+        if (handledInFlight && !inFlight.isEmpty()) {
+            InFlightColumn sent = inFlightOver(chunkPosition, chunks.get(chunkPosition));
+            if (sent != null && sent.handled()) return true;
+        }
         if (lastChunk != null && chunkPosition == lastChunkPosition && chunkEpoch == lastChunkEpoch) return true;
         return chunks.containsKey(chunkPosition);
     }
@@ -1856,6 +2646,11 @@ public class CompensatedWorld {
             return original != null ? original : clientBlockEntities.prototype(getBlockStateIdAt(pos));
         }
         return clientBlockEntities.snapshot(pos, getBlockStateIdAt(pos));
+    }
+
+    /** The data held for the block entity at {@code pos}, or {@code null} when none is held. */
+    public BlockEntityData storedClientBlockEntityData(BlockPos pos) {
+        return clientBlockEntities.stored(pos);
     }
 
     public void applyPredictedBlockEntityData(BlockPos pos, ac.cult.blocksim.engine.BlockEntityData data) {
@@ -1895,6 +2690,8 @@ public class CompensatedWorld {
     /** Login creates fresh level data even when the dimension key is unchanged. */
     public void onClientLogin() {
         level++;
+        inFlight.clear();
+        chunksChanged();
         clientGameTime = 0;
         clientPeaceful = false;
         clientRainLevel = 0.0F;
@@ -1932,14 +2729,35 @@ public class CompensatedWorld {
         var chunk = getChunk(pos.getX() >> 4, pos.getZ() >> 4);
         if (chunk == null) throw new IllegalStateException("Missing client chunk " + pos);
         int y = Math.clamp(pos.getY(), minHeight, maxHeight - 1);
+        // From 26.4 EnvironmentAttributeSystem.BiomeLayer reads LevelReader#getBiome at the block.
+        if (chunk.holdsBlockBiomes())
+            return clientEnvironment.at(
+                    chunk.blockBiomeAt((y - minHeight) >> 4, pos.getX() & 15, y & 15, pos.getZ() & 15));
         return clientEnvironment.at(
                 chunk.biomeAt((y - minHeight) >> 4, (pos.getX() >> 2) & 3, (y >> 2) & 3, (pos.getZ() >> 2) & 3));
     }
 
     public String clientBiomeKeyAt(BlockPos pos) {
-        var quart =
-                ac.cult.blocksim.engine.BiomeLookup.quartAt(clientBiomeZoomSeed, pos.getX(), pos.getY(), pos.getZ());
         var names = player.user.getCultConnection().require(ac.cult.cultac.protocol.data.RegistryNames.class);
+        // From 26.4 LevelReader#getBiome reads the block's own cell of its chunk, with no biome zoom, and
+        // ClientLevel#getUncachedBiome gives plains for a missing chunk.
+        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)) {
+            var column = getChunk(pos.getX() >> 4, pos.getZ() >> 4);
+            if (column == null || column.holdsBlockBiomes()) {
+                String received;
+                if (column == null)
+                    received = names.name(
+                            "minecraft:worldgen/biome", names.id("minecraft:worldgen/biome", "minecraft:plains"));
+                else {
+                    int y = Math.clamp(pos.getY(), minHeight, maxHeight - 1);
+                    received = names.name(
+                            "minecraft:worldgen/biome",
+                            column.blockBiomeAt((y - minHeight) >> 4, pos.getX() & 15, y & 15, pos.getZ() & 15));
+                }
+                return player.getWorldRegistries().biome(received, visibleDimensionType);
+            }
+        }
+        var quart = ac.cult.blocksim.engine.BiomeLookup.quartAt(clientBiomeZoomSeed, pos.getX(), pos.getY(), pos.getZ());
         var chunk = getChunk(quart.x() >> 2, quart.z() >> 2);
         String received;
         // LevelReader.getNoiseBiome delegates missing chunks to ClientLevel.getUncachedNoiseBiome.
@@ -2014,8 +2832,12 @@ public class CompensatedWorld {
         long chunkPosition = chunkPositionToLong(chunkX, chunkZ);
         serverBlockView.columnSent(chunkX, chunkZ);
         int queuedLevel = level;
+        inFlight.put(
+                chunkPosition, new InFlightColumn(chunk, dimension, transaction, queuedLevel, inFlightSends++, false));
+        chunksChanged();
         player.latencyUtils.addRealTimeTask(transaction, () -> {
             serverBlockView.columnApplied(chunkX, chunkZ);
+            landInFlight(chunkPosition, transaction);
             if (queuedLevel != level) return;
             CachedChunk previous = chunks.get(chunkPosition);
             String previousDimension = chunkDimensions.get(chunkPosition);
@@ -2029,6 +2851,9 @@ public class CompensatedWorld {
                     && dimension.equals(previousDimension)
                     && previous.sectionCount() == chunk.sectionCount())
                 chunk.motionHeightmap = previous.motionHeightmap;
+            // ClientChunkCache#replaceWithPacketData refills the loaded LevelChunk: the column never unloads.
+            if (previous != null && dimension.equals(previousDimension))
+                chunk.loadedTransaction = previous.loadedTransaction;
 
             sectionPoolLeases.retain(dimension, chunkX, chunkZ, chunk.sectionCount());
             internChunkSections(chunk, dimension, chunkX, chunkZ);
@@ -2050,10 +2875,19 @@ public class CompensatedWorld {
                 pistons.forgetChunk(chunkX, chunkZ);
                 clientBlockEntities.forgetChunk(chunkX, chunkZ);
                 forgetBedrockClientWrites(chunkX, chunkZ);
+                clientOnly.forgetChunk(chunkX, chunkZ);
                 for (var entity : chunk.blockEntities) applyClientBlockEntityData(dimension, entity);
             }
             if (terrainListener != null) terrainListener.columnLoaded(chunkX, chunkZ);
         });
+    }
+
+    /** The client handled the column sent with {@code transaction}: one in flight sent no later is in the world. */
+    private void landInFlight(long chunkPosition, int transaction) {
+        InFlightColumn sent = inFlight.get(chunkPosition);
+        if (sent == null || sent.transaction() > transaction) return;
+        inFlight.remove(chunkPosition);
+        chunksChanged();
     }
 
     public void mergeIntoCache(CachedChunk existingColumn, CachedSection[] toMerge, int chunkX, int chunkZ) {
@@ -2099,7 +2933,7 @@ public class CompensatedWorld {
             CachedSection section = sections[sectionIndex];
             if (section != null) {
                 sections[sectionIndex] = SectionPool.forChunk(dimension, chunkX, sectionIndex, chunkZ)
-                        .internRetained(section);
+                        .internRetained(section, emptySectionsHoldOnlyAir());
             }
         }
     }
@@ -2132,7 +2966,8 @@ public class CompensatedWorld {
     }
 
     private void preservePendingPredictions(CachedChunk chunk, int chunkX, int chunkZ) {
-        if (originalServerBlocks.isEmpty()) {
+        // ClientChunkCache#replaceWithPacketData shows the chunk's block and leaves the retained server state as is.
+        if (originalServerBlocks.isEmpty() || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) {
             return;
         }
 
@@ -2229,6 +3064,7 @@ public class CompensatedWorld {
     public void removeChunkLater(String dimension, int chunkX, int chunkZ, int transaction) {
         long chunkPosition = chunkPositionToLong(chunkX, chunkZ);
         serverBlockView.columnSent(chunkX, chunkZ);
+        if (inFlight.remove(chunkPosition) != null) chunksChanged();
         int queuedLevel = level;
         player.latencyUtils.addRealTimeTask(transaction, () -> {
             serverBlockView.columnApplied(chunkX, chunkZ);
@@ -2259,6 +3095,7 @@ public class CompensatedWorld {
                 pistons.forgetChunk(chunkX, chunkZ);
                 clientBlockEntities.forgetChunk(chunkX, chunkZ);
                 forgetBedrockClientWrites(chunkX, chunkZ);
+                clientOnly.forgetChunk(chunkX, chunkZ);
             }
             if (removed != null && terrainListener != null) terrainListener.columnUnloaded(chunkX, chunkZ);
         });
@@ -2372,6 +3209,7 @@ public class CompensatedWorld {
     }
 
     public void clearChunksForDimension(String dimension) {
+        if (inFlight.values().removeIf(sent -> sent.dimension().equals(dimension))) chunksChanged();
         Iterator<Map.Entry<Long, CachedChunk>> iterator = chunks.entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<Long, CachedChunk> entry = iterator.next();
@@ -2394,6 +3232,7 @@ public class CompensatedWorld {
                 pistons.forgetChunk(chunkX, chunkZ);
                 clientBlockEntities.forgetChunk(chunkX, chunkZ);
                 forgetBedrockClientWrites(chunkX, chunkZ);
+                clientOnly.forgetChunk(chunkX, chunkZ);
             }
             iterator.remove();
             chunksChanged();
@@ -2415,12 +3254,15 @@ public class CompensatedWorld {
         }
         sectionPoolLeases.clear();
         chunks.clear();
+        inFlight.clear();
         chunksChanged();
         chunkDimensions.clear();
         pendingReinternSections.clear();
         geysers.clear();
         clientBlockEntities.clear();
         bedrockClientWrites.clear();
+        clientOnly.clear();
+        rests = false;
         if (cleared != null) {
             for (long position : cleared)
                 listener.columnUnloaded(chunkXFromPosition(position), chunkZFromPosition(position));

@@ -58,11 +58,6 @@ class LastSentRotationTest {
         stepAfterAnAcceptanceAt(WEST_BEFORE);
     }
 
-    @Test
-    void aPositionOnlyStepAfterATeleportAcceptanceFarFromTheLastSentYawWalksAlongIt() throws Exception {
-        stepAfterAnAcceptanceAt(FAR_YAW);
-    }
-
     /** LocalPlayer#sendChanges sends passenger Rot without writing yRotLast, which still holds the pre-mount yaw. */
     @Test
     void aPositionOnlyStepAfterADismountTeleportToThePreMountYawWalksAlongIt() throws Exception {

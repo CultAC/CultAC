@@ -7,11 +7,13 @@ import ac.cult.cultac.protocol.codec.connection.ClientboundCustomPayloadCodec;
 import ac.cult.cultac.protocol.codec.connection.ClientboundKeepAliveCodec;
 import ac.cult.cultac.protocol.codec.connection.DisconnectCodec;
 import ac.cult.cultac.protocol.codec.connection.MountScreenOpenCodec;
+import ac.cult.cultac.protocol.codec.connection.OpenBookCodec;
 import ac.cult.cultac.protocol.codec.connection.OpenScreenCodec;
 import ac.cult.cultac.protocol.codec.connection.PingCodec;
 import ac.cult.cultac.protocol.codec.connection.SetHeldSlotCodec;
 import ac.cult.cultac.protocol.codec.connection.ShowDialogCodec;
 import ac.cult.cultac.protocol.codec.entity.AddEntityCodec;
+import ac.cult.cultac.protocol.codec.entity.AddEntityMotionCodec;
 import ac.cult.cultac.protocol.codec.entity.AnimateCodec;
 import ac.cult.cultac.protocol.codec.entity.CooldownCodec;
 import ac.cult.cultac.protocol.codec.entity.DamageEventCodec;
@@ -24,6 +26,7 @@ import ac.cult.cultac.protocol.codec.entity.PlayerCombatKillCodec;
 import ac.cult.cultac.protocol.codec.entity.PlayerInfoUpdateCodec;
 import ac.cult.cultac.protocol.codec.entity.RemoveEntitiesCodec;
 import ac.cult.cultac.protocol.codec.entity.RemoveMobEffectCodec;
+import ac.cult.cultac.protocol.codec.entity.RotateHeadCodec;
 import ac.cult.cultac.protocol.codec.entity.SetCameraCodec;
 import ac.cult.cultac.protocol.codec.entity.SetHealthCodec;
 import ac.cult.cultac.protocol.codec.entity.SetPassengersCodec;
@@ -33,6 +36,7 @@ import ac.cult.cultac.protocol.codec.entity.UpdateAttributesCodec;
 import ac.cult.cultac.protocol.codec.entity.UpdateMobEffectCodec;
 import ac.cult.cultac.protocol.codec.movement.ClientboundMoveVehicleCodec;
 import ac.cult.cultac.protocol.codec.movement.ClientboundPlayerAbilitiesCodec;
+import ac.cult.cultac.protocol.codec.movement.PlayerLookAtCodec;
 import ac.cult.cultac.protocol.codec.movement.PlayerPositionCodec;
 import ac.cult.cultac.protocol.codec.movement.PlayerRotationCodec;
 import ac.cult.cultac.protocol.codec.world.BlockChangedAckCodec;
@@ -49,6 +53,7 @@ import ac.cult.cultac.protocol.codec.world.SetBorderSizeCodec;
 import ac.cult.cultac.protocol.codec.world.TickingStateCodec;
 import ac.cult.cultac.protocol.codec.world.TickingStepCodec;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAnimate;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockChangedAck;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockEvent;
@@ -69,16 +74,19 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundMountScreenOpen;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveMinecart;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenBook;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerAbilities;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerCombatKill;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerInfoUpdate;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerLookAt;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerPosition;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerRotation;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveEntities;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveMobEffect;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundRotateHead;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetBorderCenter;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetBorderLerpSize;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetBorderSize;
@@ -101,8 +109,12 @@ import java.util.Set;
  * that version's protocol data; {@code since} marks codecs verified only from a version onward.
  */
 public final class ClientboundPackets {
-    /** The CultAC proxy-to-backend bridge channel, the only clientbound payload channel handlers read. */
+    /** The CultAC proxy-to-backend bridge channel. */
     public static final String BRIDGE_CHANNEL = "cultac:bridge";
+    /** The channels a server declares; with the bridge and unregister, the only clientbound payloads decoded. */
+    public static final String REGISTER_CHANNEL = "minecraft:register";
+    /** The channels a server withdraws. */
+    public static final String UNREGISTER_CHANNEL = "minecraft:unregister";
 
     private static final PacketCatalog C = PacketCatalog.clientbound();
     private static final PacketCatalog.Scope PLAY = C.in(ConnectionPhase.PLAY);
@@ -125,7 +137,7 @@ public final class ClientboundPackets {
     public static final PacketType<ClientboundCustomPayload> CUSTOM_PAYLOAD = COMMON.add(
             "custom_payload",
             ClientboundCustomPayload.class,
-            new ClientboundCustomPayloadCodec(Set.of(BRIDGE_CHANNEL)));
+            new ClientboundCustomPayloadCodec(Set.of(BRIDGE_CHANNEL, REGISTER_CHANNEL, UNREGISTER_CHANNEL)));
     public static final PacketType<ClientboundShowDialog> SHOW_DIALOG =
             PLAY.add("show_dialog", ClientboundShowDialog.class, new ShowDialogCodec());
     public static final PacketType<Opaque> CLEAR_DIALOG = PLAY.writableEmpty("clear_dialog");
@@ -140,6 +152,8 @@ public final class ClientboundPackets {
             PLAY.add("player_position", ClientboundPlayerPosition.class, new PlayerPositionCodec());
     public static final PacketType<ClientboundPlayerRotation> PLAYER_ROTATION =
             PLAY.add("player_rotation", ClientboundPlayerRotation.class, new PlayerRotationCodec());
+    public static final PacketType<ClientboundPlayerLookAt> PLAYER_LOOK_AT =
+            PLAY.add("player_look_at", ClientboundPlayerLookAt.class, new PlayerLookAtCodec());
     public static final PacketType<ClientboundMoveVehicle> MOVE_VEHICLE =
             PLAY.add("move_vehicle", ClientboundMoveVehicle.class, new ClientboundMoveVehicleCodec());
     public static final PacketType<ClientboundPlayerAbilities> PLAYER_ABILITIES =
@@ -173,10 +187,15 @@ public final class ClientboundPackets {
             PLAY.add("teleport_entity", ClientboundTeleportEntity.class, new TeleportEntityCodec());
     public static final PacketType<ClientboundEntityPositionSync> ENTITY_POSITION_SYNC =
             PLAY.add("entity_position_sync", ClientboundEntityPositionSync.class, new EntityPositionSyncCodec());
+    public static final PacketType<ClientboundRotateHead> ROTATE_HEAD =
+            PLAY.add("rotate_head", ClientboundRotateHead.class, new RotateHeadCodec());
     public static final PacketType<ClientboundMoveMinecart> MOVE_MINECART = PLAY.add(
             "move_minecart", "move_minecart_along_track", ClientboundMoveMinecart.class, new MoveMinecartCodec());
     public static final PacketType<ClientboundEntityMotion> ENTITY_MOTION =
             PLAY.add("entity_motion", "set_entity_motion", ClientboundEntityMotion.class, new EntityMotionCodec());
+    /** Sent from 26.4, where explosions push the player with it. */
+    public static final PacketType<ClientboundAddEntityMotion> ADD_ENTITY_MOTION =
+            PLAY.add("add_entity_motion", ClientboundAddEntityMotion.class, new AddEntityMotionCodec());
     public static final PacketType<ClientboundSetPassengers> SET_PASSENGERS =
             PLAY.add("set_passengers", ClientboundSetPassengers.class, new SetPassengersCodec());
     public static final PacketType<ClientboundSetCamera> SET_CAMERA =
@@ -230,6 +249,8 @@ public final class ClientboundPackets {
             new MountScreenOpenCodec(),
             "mount_screen_open",
             "horse_screen_open");
+    public static final PacketType<ClientboundOpenBook> OPEN_BOOK =
+            PLAY.add("open_book", ClientboundOpenBook.class, new OpenBookCodec());
     public static final PacketType<ClientboundOpenScreen> OPEN_SCREEN =
             PLAY.add("open_screen", ClientboundOpenScreen.class, new OpenScreenCodec());
     public static final PacketType<Opaque> OPEN_SIGN_EDITOR = PLAY.ignored("open_sign_editor");

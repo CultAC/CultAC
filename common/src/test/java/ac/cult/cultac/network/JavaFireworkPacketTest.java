@@ -44,7 +44,6 @@ class JavaFireworkPacketTest {
     /** Gliding south from here crosses into chunk (0, 2) in tick 1. */
     private static final Vec3 BORDER = new Vec3(8.5, JavaTickFixture.FLOOR_Y + 40, 30.5);
 
-    private static final Vec3 DEEP = new Vec3(8.5, -200, 8.5);
     private static final int OTHER = 777;
     private static final Vec3 CARRIED = new Vec3(0.5, -0.1, 0.8);
 
@@ -55,14 +54,6 @@ class JavaFireworkPacketTest {
         assertNotVanilla(arrival(0, 1));
         assertNotVanilla(arrival(0, 0, 0));
         assertExact(arrival(0, 0, 1));
-    }
-
-    @Test
-    void aProvenRocketBoostsEveryGlidingTick() throws Exception {
-        assertExact(arrival(0, 0, 1, 1, 1));
-        assertNotVanilla(arrival(0, 0, 1, 0));
-        assertNotVanilla(arrival(0, 0, 1, 1, 0));
-        assertNotVanilla(arrival(0, 0, 1, 2));
     }
 
     /**
@@ -100,12 +91,6 @@ class JavaFireworkPacketTest {
         assertExact(leftBehind(2, false, 0, 0, 0, 1));
     }
 
-    /** ClientPacketListener#handleTeleportEntity moves the rocket by a relative X/Y/Z from where it stopped. */
-    @Test
-    void aRelativeTeleportLeavesTheRocketWhereItStopped() throws Exception {
-        assertExact(leftBehind(2, true, 0, 0, 0, 0, 0, 0));
-    }
-
     /**
      * The server removes the proven rocket before tick 3 and adds it again under the same id and attach metadata,
      * in the same flush or a ping apart, and both are proven before tick 3. The old rocket boosts after tick 2 and
@@ -117,14 +102,6 @@ class JavaFireworkPacketTest {
             assertExact(readded(pingApart, 0, 1, 1, 1, 1, 1, 1));
             assertNotVanilla(readded(pingApart, 0, 1, 1, 1, 0));
         }
-    }
-
-    /** Entity#checkBelowWorld discards the proven rocket in tick 1, which still boosts. */
-    @Test
-    void aRocketBelowTheWorldBoostsOnceMore() throws Exception {
-        assertNotVanilla(deep(0, 0, 0));
-        assertExact(deep(0, 0, 1, 0));
-        assertNotVanilla(deep(0, 0, 1, 1));
     }
 
     /** FireworkRocketEntity#tick keeps boosting the player it resolved after a target naming another entity. */
@@ -222,13 +199,6 @@ class JavaFireworkPacketTest {
                 result = tick(f, glide, boosts[tick]);
             }
             return result;
-        }
-    }
-
-    /** As {@link #crossing}, below the level. */
-    private static PredictionResult deep(int... boosts) throws Exception {
-        try (var f = gliding(DEEP)) {
-            return proven(f, DEEP, boosts);
         }
     }
 

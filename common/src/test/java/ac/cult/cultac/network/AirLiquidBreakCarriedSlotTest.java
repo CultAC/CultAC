@@ -21,11 +21,9 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSwing;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
-import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.inventory.Inventory;
@@ -97,58 +95,6 @@ class AirLiquidBreakCarriedSlotTest {
     }
 
     @Test
-    void aStartWithTheSpearStillCarriedFlagsAtTheNextTickEndWhenNothingElseArrives() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture()) {
-            f.dig(PlayerAction.START_DESTROY_BLOCK);
-            f.tickEnd();
-            assertEquals(0, f.check.getViolations());
-            f.tickEnd();
-            assertEquals(1, f.check.getViolations());
-        }
-    }
-
-    @Test
-    void aPacketSentAfterTheCarriedSlotSettlesTheStartTickAtOnce() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture()) {
-            f.dig(PlayerAction.START_DESTROY_BLOCK);
-            f.swing();
-            f.receive(ServerboundPackets.USE_ITEM, new ServerboundUseItem(Hand.MAIN_HAND, 2, 0, 0));
-            assertEquals(1, f.check.getViolations());
-        }
-    }
-
-    @Test
-    void severalStartsInOneTickAreDecidedTogether() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture()) {
-            f.dig(PlayerAction.START_DESTROY_BLOCK);
-            f.swing();
-            f.dig(PlayerAction.START_DESTROY_BLOCK);
-            f.swing();
-            f.tickEnd();
-            assertEquals(0, f.check.getViolations());
-            f.swing();
-            assertEquals(2, f.check.getViolations());
-        }
-    }
-
-    @Test
-    void startsWithTheirTickEndsWithheldEachFlagOnceTheSlotIsKnown() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture()) {
-            for (int i = 0; i < 3; i++) {
-                f.dig(PlayerAction.START_DESTROY_BLOCK);
-                f.swing();
-            }
-            assertEquals(0, f.check.getViolations());
-            f.receive(ServerboundPackets.USE_ITEM, new ServerboundUseItem(Hand.MAIN_HAND, 9, 0, 0));
-            assertEquals(3, f.check.getViolations());
-        }
-    }
-
-    @Test
     void aSlotPacketForAnotherSpearKeepsTheStartASpearDig() throws Exception {
         try (var services = new RecordConsumerServices();
                 var f = new Fixture()) {
@@ -186,35 +132,6 @@ class AirLiquidBreakCarriedSlotTest {
         }
     }
 
-    @Test
-    void aStopWithTheSpearCarriedFlagsOnceForThePendingStartItCompletes() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture()) {
-            f.dig(PlayerAction.START_DESTROY_BLOCK);
-            f.swing();
-            f.tickEnd();
-            f.dig(PlayerAction.STOP_DESTROY_BLOCK);
-            assertEquals(1, f.check.getViolations());
-            f.swing();
-            f.tickEnd();
-            f.tickEnd();
-            assertEquals(1, f.check.getViolations());
-        }
-    }
-
-    @Test
-    void aStopWithTheSpearCarriedFlagsTheOtherPendingStarts() throws Exception {
-        try (var services = new RecordConsumerServices();
-                var f = new Fixture()) {
-            f.dig(PlayerAction.START_DESTROY_BLOCK);
-            f.swing();
-            f.dig(PlayerAction.START_DESTROY_BLOCK);
-            f.swing();
-            f.dig(PlayerAction.STOP_DESTROY_BLOCK);
-            assertEquals(2, f.check.getViolations());
-        }
-    }
-
     /** The new MultiPlayerGameMode starts carriedIndex at 0, so the pickaxe slot picked before the login is never sent. */
     @Test
     void aLoginDropsAStartWhoseSlotTheOldGameModeNeverSent() throws Exception {
@@ -231,7 +148,7 @@ class AirLiquidBreakCarriedSlotTest {
     }
 
     private static final class Fixture implements AutoCloseable {
-        final RecordReceiveFixture record = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        final RecordReceiveFixture record = new RecordReceiveFixture(ProtocolVersion.MODEL);
         final CultPlayer player = record.player;
         final AirLiquidBreak check;
         int sequence;

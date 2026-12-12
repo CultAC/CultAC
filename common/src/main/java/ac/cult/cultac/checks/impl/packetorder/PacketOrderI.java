@@ -50,6 +50,12 @@ public class PacketOrderI extends Check implements PostPredictionListener {
     private int startedDiggingState;
     private boolean digging;
 
+    @Override
+    protected void onResume() {
+        setback = false;
+        resetDiggingState();
+    }
+
     static String typeName(int type) {
         return switch (type) {
             case TYPE_INTERACT -> "interact";
@@ -149,7 +155,9 @@ public class PacketOrderI extends Check implements PostPredictionListener {
             PacketReceiveEvent<ServerboundPlayerAction> event, CultPlayer player, ServerboundPlayerAction packet) {
         switch (packet.action()) {
             case STAB -> onAttack(event, player);
-            case RELEASE_USE_ITEM -> {
+            // Minecraft#handleKeybinds releases a use before the tick's attack, use, pick or dig. From 26.4
+            // Minecraft#pauseGame cancels one as input is polled or after the frame's ticks, outside Minecraft#tick.
+            case RELEASE_USE_ITEM, CANCEL_USE_ITEM -> {
                 if (player.packetOrderProcessor.isAttackingOrStabbing()
                         || player.packetOrderProcessor.isRightClicking()
                         || player.packetOrderProcessor.isPicking()

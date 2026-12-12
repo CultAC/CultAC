@@ -17,6 +17,7 @@ public final class CultACBootstrapPlugin extends JavaPlugin implements TabExecut
     private GenerationManager runtimes;
     private BukkitLegacyEvents legacyEvents;
     private CultPlaceholderExpansion placeholders;
+    private UpdateCompletions updateCompletions;
     private final Set<String> registeredRoots = new HashSet<>();
 
     @Override
@@ -33,6 +34,7 @@ public final class CultACBootstrapPlugin extends JavaPlugin implements TabExecut
                     Bukkit.getMinecraftVersion(),
                     LoaderVersions.read(getResource("plugin.yml"), "paper"));
             runtimes.connectionResolver(ac.cult.reload.integrations.GeyserConnections::upstream);
+            updateCompletions = new UpdateCompletions(null, runtimes.updates(), "", Runnable::run);
             runtimes.loadInitial(getResource("cult-runtime/default.jar"));
             ChannelInitializeListenerHolder.addListener(INJECTOR, channel -> {
                 channel.closeFuture().addListener(ignored -> runtimes.disconnect(channel));
@@ -191,8 +193,13 @@ public final class CultACBootstrapPlugin extends JavaPlugin implements TabExecut
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String label, String[] args) {
-        return runtimes.suggest(sender, primaryRoot() + " " + String.join(" ", args))
+        boolean mayUpdate = sender.hasPermission("cult.update");
+        if (args.length > 1 && args[0].equalsIgnoreCase("update"))
+            return mayUpdate ? updateCompletions.suggest(args, false) : List.of();
+        var suggestions = runtimes.suggest(sender, primaryRoot() + " " + String.join(" ", args))
                 .toCompletableFuture()
+                .exceptionally(failure -> List.of())
                 .getNow(List.of());
+        return args.length == 1 && mayUpdate ? UpdateCompletions.withUpdate(suggestions, args[0]) : suggestions;
     }
 }

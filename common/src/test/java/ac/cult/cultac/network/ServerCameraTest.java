@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
 class ServerCameraTest {
     @Test
     void aCameraSentAfterARespawnOutlivesTheRespawnsAcknowledgement() {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             fixture.user.bind(mock(PlatformPlayer.class));
             var player = fixture.player;
             sendRespawn(fixture);

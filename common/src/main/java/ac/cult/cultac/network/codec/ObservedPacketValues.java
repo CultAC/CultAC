@@ -51,8 +51,8 @@ public final class ObservedPacketValues implements PacketValueAdapter {
         this.version = version;
         this.stacks = stacks;
         names = new WireRegistryState(version, modelNames);
-        toModel = ModelIdMappings.project(version, ProtocolVersion.V26_3);
-        toWire = ModelIdMappings.project(ProtocolVersion.V26_3, version);
+        toModel = ModelIdMappings.project(version, ProtocolVersion.MODEL);
+        toWire = ModelIdMappings.project(ProtocolVersion.MODEL, version);
         inventory = new ModelInventoryValues(decoder, version, names, stacks, names::generation);
         world = new ObservedWorldValues(this, dimension, poolDimension);
         metadata = new ModelEntityMetadataValues(decoder, version, names, paintings);
@@ -125,7 +125,7 @@ public final class ObservedPacketValues implements PacketValueAdapter {
             case "minecraft:add_entity" -> {
                 var packet = new AddEntityCodec().read(input, context);
                 var sourceTypes = ModelRegistryData.load(version).registry("minecraft:entity_type");
-                String type = ModelRegistryData.load(ProtocolVersion.V26_3)
+                String type = ModelRegistryData.load(ProtocolVersion.MODEL)
                         .registry("minecraft:entity_type")
                         .name(toModel.entity(sourceTypes.id(packet.entityType())));
                 int data = packet.entityType().equals("minecraft:falling_block")
@@ -139,7 +139,8 @@ public final class ObservedPacketValues implements PacketValueAdapter {
                         packet.pitch(),
                         data,
                         packet.uuid(),
-                        packet.velocity());
+                        packet.velocity(),
+                        packet.headYaw());
             }
             case "minecraft:block_event" -> {
                 var packet = new BlockEventCodec().read(input, context);

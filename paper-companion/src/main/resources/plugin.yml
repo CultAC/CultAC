@@ -68,3 +68,6 @@ permissions:
   cult.cloud.label:
     description: Label players in the cloud
     default: op
+  cult.capture:
+    description: Request on-demand captures of players from the cloud
+    default: op

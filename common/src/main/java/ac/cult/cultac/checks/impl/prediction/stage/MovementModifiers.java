@@ -6,6 +6,7 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext.SpinRebound;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ElytraTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPush;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.data.TransactionVel;
@@ -81,6 +82,8 @@ public class MovementModifiers {
             FluidHopMode fluidHopMode,
             boolean includeSlimePistonLaunches) {
         List<PredVector> start = new ArrayList<>(initial.size() + 10);
+        // A sneaking edge's carried deltaMovement starts a client whose CLIENT_TICK_END proves no skipped tick.
+        if (lastResult != null && lastResult.isSneakEdgeCarried()) canTickSkip = false;
 
         // This happens on first join, good to keep in case other things do this too.
         if (initial.isEmpty()) {
@@ -88,7 +91,7 @@ public class MovementModifiers {
         }
 
         boolean canStartWithFluidHop =
-                fluidHopMode == FluidHopMode.INCLUDE && canStartWithFluidHop(state, lastResult, canTickSkip);
+                fluidHopMode == FluidHopMode.INCLUDE && canStartWithFluidHop(player, state, lastResult, canTickSkip);
         boolean canStartWithRiddenFluidHopFloat = canStartWithRiddenFluidHopFloat(lastResult);
         Set<Vec3> unrebounded = state.getSpinRebound() == SpinRebound.ONLY ? Set.of() : initial;
         if (canStartWithFluidHop) {
@@ -150,7 +153,9 @@ public class MovementModifiers {
         addFireworkBoosts(player, start, state);
 
         // To prevent trying to add a million vectors, we limit the overridden vels
-        for (TransactionVel order : player.checkManager.getKnockbackHandler().overriddenVels) {
+        List<TransactionVel> overriddenVels = player.checkManager.getKnockbackHandler().overriddenVels;
+        for (int i = 0, size = overriddenVels.size(); i < size; i++) {
+            TransactionVel order = overriddenVels.get(i);
             PredVector overriddenVel = new PredVector(order.getVel());
             overriddenVel.setTickSkip(canTickSkip);
             overriddenVel.setEntityMotion(true);
@@ -176,7 +181,8 @@ public class MovementModifiers {
         // TODO: This should just be refactored for 1.20.4+ clients with tick end and bundle packet!
         for (int eventIndex = 0, eventCount = packetEventsInOrder.size(); eventIndex < eventCount; eventIndex++) {
             TransactionVel vel = packetEventsInOrder.get(eventIndex);
-            for (PredVector vector : new ArrayList<>(start)) {
+            for (int i = 0, size = start.size(); i < size; i++) {
+                PredVector vector = start.get(i);
                 Vec3 eventVel = vel.getVel();
 
                 if (vel.isVelocity()) { // Velocity
@@ -228,7 +234,8 @@ public class MovementModifiers {
     }
 
     private static void addSlimePistonLaunches(List<PredVector> start, SimulationContext state) {
-        for (PredVector vector : new ArrayList<>(start)) {
+        for (int i = 0, size = start.size(); i < size; i++) {
+            PredVector vector = start.get(i);
             for (Direction direction : state.getWorldData().getPistonPushes().getSlimeBlockLaunches()) {
                 double x = direction.getModX() == 0 ? vector.getX() : direction.getModX();
                 double y = direction.getModY() == 0 ? vector.getY() : direction.getModY();
@@ -247,7 +254,9 @@ public class MovementModifiers {
         }
     }
 
-    private boolean canStartWithFluidHop(SimulationContext state, PredictionResult lastResult, boolean canTickSkip) {
+    private boolean canStartWithFluidHop(
+            CultPlayer player, SimulationContext state, PredictionResult lastResult, boolean canTickSkip) {
+        if (!hopsOutOfFluid(player, state, lastResult, canTickSkip)) return false;
         if (state.getWorldData().isCanFluidHop()) {
             return true;
         }
@@ -261,6 +270,26 @@ public class MovementModifiers {
         // following simulated client tick. Tick-skipped packets can span that exact tick.
         return lastResult.getSimulationContext().getWorldData().isCanFluidHop()
                 && lastResult.getSimulationContext().getWorldData().maybeInLiquid();
+    }
+
+    /**
+     * From 26.4 LivingEntity#jumpOutOfFluid hops only an entity that is jumping, swimming or has a controlling
+     * passenger: the vehicle the player controls, or the player whose last travel held the jump key or swam. A tick the
+     * client did not report can lie between that travel and this one, with the keys of either.
+     */
+    private static boolean hopsOutOfFluid(
+            CultPlayer player, SimulationContext state, PredictionResult lastResult, boolean canTickSkip) {
+        if (player.isBedrockMovement()
+                || state.getVersion().isOlderThan(ClientVersion.V_26_4)
+                || state.getVehicle() != null) {
+            return true;
+        }
+        if (canTickSkip && (state.getKeys().jump() || state.getWorldData().isSwimming())) return true;
+        SimulationContext last = lastResult == null ? null : lastResult.getSimulationContext();
+        return last != null
+                && (last.getVehicle() != null
+                        || last.getKeys().jump()
+                        || last.getWorldData() != null && last.getWorldData().isSwimming());
     }
 
     private boolean canStartWithRiddenFluidHopFloat(PredictionResult lastResult) {

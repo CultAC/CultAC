@@ -1,19 +1,37 @@
 package ac.cult.blocksim;
 
+import static org.junit.jupiter.api.Assertions.*;
+
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.StateFacts;
+import ac.cult.blocksim.data.nbt.NbtJson;
+import ac.cult.blocksim.engine.ClientClocks;
+import ac.cult.blocksim.environment.ClientWorldDefaults;
+import ac.cult.blocksim.environment.DimensionData;
+import ac.cult.blocksim.environment.EnvironmentData;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.zip.GZIPInputStream;
 import org.junit.jupiter.api.Test;
-import static org.junit.jupiter.api.Assertions.*;
 
 class DataTablesTest {
+    @Test void everyGeneratedBlockHandleNamesItsOwnBlock() throws Exception {
+        int handles = 0;
+        for (var field : ac.cult.blocksim.data.BlockIds.class.getFields()) {
+            if (field.getType() != ac.cult.blocksim.data.BlockDefinition.class) continue;
+            var block = (ac.cult.blocksim.data.BlockDefinition) field.get(null);
+            assertEquals("minecraft:" + field.getName().toLowerCase(java.util.Locale.ROOT), block.key());
+            handles++;
+        }
+        assertTrue(handles > 60);
+    }
+
     @Test void everyWireStateAndPropertyTransitionMatchesVanillaReport() throws Exception {
-        var data = DataTables.load("26.3");
-        try (var reportStream = getClass().getResourceAsStream("/block-sim/26.3/blocks.json.gz")) {
+        var data = DataTables.load(DataTables.VERSION);
+        try (var reportStream = getClass().getResourceAsStream("/block-sim/" + DataTables.VERSION + "/blocks.json.gz")) {
             assertNotNull(reportStream);
             var report = JsonParser.parseReader(new InputStreamReader(new GZIPInputStream(reportStream), StandardCharsets.UTF_8)).getAsJsonObject();
             assertEquals(report.size(), data.registry().blocks().size());
@@ -40,9 +58,9 @@ class DataTablesTest {
     }
 
     @Test void sourceEstablishedFactsCoverFluidsShapesToolsAndTags() throws Exception {
-        var data = DataTables.load("26.3");
+        var data = DataTables.load(DataTables.VERSION);
         var registry = data.registry();
-        assertEquals("4508d006323f24fa02876310c192d739af56516eb259000ac50f0909a68c9a2d", data.vanillaSha256());
+        assertEquals("db9a102dc6a7e8dafa01229085107cc8869d53dd196f8ec1f25743b9ed9743fc", data.vanillaSha256());
         assertTrue(data.enabledFeatures().contains("minecraft:vanilla"));
         int stone = registry.block("minecraft:stone").defaultState();
         assertEquals(1.5f, registry.facts(stone).destroyTime());
@@ -74,24 +92,24 @@ class DataTablesTest {
     }
 
     @Test void bundledWorldDefinitionsResolveDimensionTagsAndDriveTheNightClockBoundary() throws Exception {
-        var defaults = ac.cult.blocksim.environment.ClientWorldDefaults.defaults();
+        var defaults = ClientWorldDefaults.defaults();
         var overworld = defaults.resolve("dimension_type", "overworld");
-        var dimension = new ac.cult.blocksim.environment.DimensionData("overworld", overworld.data(), overworld.json());
+        var dimension = new DimensionData("overworld", overworld.data(), overworld.json());
         assertEquals(-64, dimension.minY());
         assertEquals(384, dimension.height());
         assertTrue(dimension.hasSkyLight());
         var nether = defaults.resolve("dimension_type", "the_nether");
-        assertTrue(new ac.cult.blocksim.environment.DimensionData("the_nether", nether.data(), nether.json()).hasFastLava());
+        assertTrue(new DimensionData("the_nether", nether.data(), nether.json()).hasFastLava());
         var members = defaults.tags("timeline").get("minecraft:in_overworld");
         assertNotNull(members);
-        var timelines = members.stream().map(key -> ac.cult.blocksim.data.nbt.NbtJson.encode(defaults.resolve("timeline", key).data())).toList();
-        var biome = ac.cult.blocksim.data.nbt.NbtJson.encode(defaults.resolve("worldgen/biome", "plains").data()).getAsJsonObject();
-        var clocks = new ac.cult.blocksim.engine.ClientClocks();
-        clocks.handleUpdates(0, java.util.Map.of("minecraft:overworld", new ac.cult.blocksim.engine.ClientClocks.State(18000, 0, 0)));
-        var metadata = new ac.cult.blocksim.environment.EnvironmentData(dimension.attributes(), java.util.Map.of(5, biome.getAsJsonObject("attributes")), timelines);
+        var timelines = members.stream().map(key -> NbtJson.encode(defaults.resolve("timeline", key).data())).toList();
+        var biome = NbtJson.encode(defaults.resolve("worldgen/biome", "plains").data()).getAsJsonObject();
+        var clocks = new ClientClocks();
+        clocks.handleUpdates(0, Map.of("minecraft:overworld", new ClientClocks.State(18000, 0, 0)));
+        var metadata = new EnvironmentData(dimension.attributes(), Map.of(5, biome.getAsJsonObject("attributes")), timelines);
         var environment = metadata.create(clocks);
         assertTrue(environment.at(5).creakingActive());
-        clocks.handleUpdates(1, java.util.Map.of("minecraft:overworld", new ac.cult.blocksim.engine.ClientClocks.State(23401, 0, 0)));
+        clocks.handleUpdates(1, Map.of("minecraft:overworld", new ClientClocks.State(23401, 0, 0)));
         environment.tick();
         assertFalse(environment.at(5).creakingActive());
     }

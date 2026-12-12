@@ -8,13 +8,21 @@ import ac.cult.cultac.checks.impl.multiactions.MultiActionsH;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAutoJump;
+import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.data.KnownInput;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.latency.CompensatedWorld.CachedChunk;
+import ac.cult.cultac.utils.latency.CompensatedWorld.CachedSection;
+import ac.cult.cultac.utils.latency.PalettedSection;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class ClientAutoJumpTest {
     @Test
@@ -55,6 +63,68 @@ class ClientAutoJumpTest {
                 engine.onPredictionComplete(complete());
                 assertFalse(engine.jumpedThisTick(), "layout " + layout);
             }
+        }
+    }
+
+    /**
+     * LocalPlayer#updateAutoJump skips a move whose dot with Entity#getForward is below -0.15F. Entity#getForward is
+     * Vec3#directionFromRotation of the rotation in the client's Mth table: at -621.37573 the dot is just below it,
+     * at 1178.6298 just above it, in the table of a client before 26.4, which rounds its index.
+     */
+    @ParameterizedTest
+    @CsvSource({"-621.37573, false", "1178.6298, true"})
+    void anAutomaticJumpFollowsTheClientsForwardVector(float yaw, boolean jumps) throws Exception {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_2)) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_26_2);
+            prepare(f);
+            f.player.xRot = yaw;
+            f.player.yRot = 0.0F;
+            stone(f, 0, 64, 1);
+            var engine = f.player.checkManager.getListener(JavaAutoJump.class);
+            engine.onPredictionComplete(complete());
+            f.player.packetStateData.knownInput = new KnownInput(false, false, false, false, true, false, false);
+            engine.onPredictionComplete(complete());
+            assertEquals(jumps, engine.jumpedThisTick());
+        }
+    }
+
+    /**
+     * A section received with a non-empty count short of its blocks reads as air once block updates take the count to
+     * 0 (LevelChunk#getBlockState), so no box crosses LocalPlayer#updateAutoJump's look-ahead rays there.
+     */
+    @Test
+    void aStepInASectionWhoseCountReachedZeroLeavesNothingAheadOfAnAutomaticJump() {
+        assertFalse(canAutoJumpAtAStepInASectionSentWithCount(2));
+    }
+
+    @Test
+    void aStepInASectionWithItsFullCountCanBeAutomaticallyJumped() {
+        assertTrue(canAutoJumpAtAStepInASectionSentWithCount(4));
+    }
+
+    private static boolean canAutoJumpAtAStepInASectionSentWithCount(int count) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.V1_21_11)) {
+            prepare(f);
+            var player = f.player;
+            player.x = 8.5;
+            player.z = 8.598;
+            player.boundingBox = GetBoundingBox.getPlayerBoundingBox(player, player.x, player.y, player.z);
+            CompensatedWorld world = player.compensatedWorld;
+            for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) world.ensureValidationChunkLoaded(x, z);
+            int stone = DataTables.defaults().registry().block("minecraft:stone").defaultState();
+            int air = DataTables.defaults().registry().block("minecraft:air").defaultState();
+            int[][] cleared = {{1, 70, 1}, {2, 70, 1}, {3, 70, 1}};
+            PalettedSection states = PalettedSection.blocks();
+            states.getAndSet(CachedChunk.index(8, 0, 9), stone);
+            for (int[] cell : cleared) states.getAndSet(CachedChunk.index(cell[0], cell[1] - 64, cell[2]), stone);
+            world.getChunk(0, 0).setSection((64 - world.getMinHeight()) >> 4, CachedSection.received(states, count, -1));
+            for (int[] cell : cleared) world.updateBlock(cell[0], cell[1], cell[2], air);
+            var engine = player.checkManager.getListener(JavaAutoJump.class);
+            var complete = complete();
+            when(complete.getPredictionResult().getSimulationContext().getStart())
+                    .thenReturn(new Vec3(player.x, player.y, player.z - 0.098));
+            engine.onPredictionComplete(complete);
+            return engine.canFireIn(player.packetStateData.acceptedClientTick);
         }
     }
 

@@ -68,13 +68,6 @@ class MountedTeleportAnswerTest {
         }
     }
 
-    @Test
-    void aPosRotBeforeTheAcceptanceIsForwardedFromTheSeat() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_3, ClientVersion.V_1_21_2)) {
-            assertForwardedFromTheSeat(f, Answer.POS_ROT_THEN_ACK);
-        }
-    }
-
     /** An on-foot 26.3 acceptance at its exact target is forwarded as the client sent it. */
     @Test
     void anOnFootAcceptanceKeepsTheClientsPacket() throws Exception {

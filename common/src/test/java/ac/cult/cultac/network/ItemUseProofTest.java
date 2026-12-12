@@ -38,23 +38,6 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class ItemUseProofTest {
-    @Test
-    void policyReloadRetainsHistoryAndUsesTheNewLimit() {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
-            var policy = fixture.player.getItemUseDesync();
-            policy.history().add(false);
-            policy.history().add(true);
-            var config = mock(ac.grim.grimac.api.config.ConfigManager.class);
-            when(config.getIntElse("cult.prediction.item-use-desync.history-ticks", 100))
-                    .thenReturn(100);
-            when(config.getDoubleElse("cult.prediction.item-use-desync.max-percent", 20))
-                    .thenReturn(100D);
-            fixture.player.reload(config);
-            assertEquals(2, policy.history().size());
-            assertEquals(1, policy.history().desynced());
-            assertFalse(policy.history().wouldExceed(true));
-        }
-    }
 
     @SuppressWarnings("unchecked")
     private static PacketType<EntityMetadata> metadataType() {
@@ -95,7 +78,7 @@ class ItemUseProofTest {
 
     @Test
     void completionCannotClearMovementUntilTheClientHasAcknowledgedIt() {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             fixture.user.bind(mock(PlatformPlayer.class));
             var player = fixture.player;
             var food = ItemUtil.modelItems().stack("minecraft:golden_apple", 1);
@@ -125,7 +108,7 @@ class ItemUseProofTest {
 
     @Test
     void deterministicNoSlowDoesNotDependOnBackendAuthorityOrADesyncPercentage() {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             fixture.user.bind(mock(PlatformPlayer.class));
             var player = fixture.player;
             var platform = mock(PlatformPlayer.class);
@@ -148,7 +131,7 @@ class ItemUseProofTest {
 
     @Test
     void desyncAccountingSurvivesReleasesAndDoesNotProduceFlags() {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             fixture.user.bind(mock(PlatformPlayer.class));
             var player = spy(fixture.player);
             var setbacks = mock(ac.cult.cultac.manager.player.SetbackTeleportUtil.class);

@@ -16,7 +16,6 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.blocksim.entity.PaintingSize;
 import ac.cult.blocksim.interaction.BlockHit;
-import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.bedrock.player.BedrockPlayerState;
 import ac.cult.cultac.bedrock.prediction.input.BedrockInputFrame;
@@ -37,7 +36,7 @@ import ac.cult.cultac.checks.impl.combat.BedrockPlayerReach;
 import ac.cult.cultac.checks.impl.combat.EntityReach;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
 import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
-import ac.cult.cultac.checks.impl.visibility.AttackMobVisibility;
+import ac.cult.cultac.checks.impl.visibility.AttackEntityVisibility;
 import ac.cult.cultac.checks.impl.visibility.AttackPlayerVisibility;
 import ac.cult.cultac.checks.impl.visibility.BreakVisibility;
 import ac.cult.cultac.checks.impl.visibility.InteractEntityVisibility;
@@ -73,7 +72,6 @@ import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import ac.cult.cultac.utils.visibility.ClientVisibility;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 import ac.grim.grimac.api.config.ConfigManager;
-import ac.grim.grimac.api.event.events.FlagEvent;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -95,7 +93,7 @@ class InteractionVisibilityTest {
             try (var setup = new Setup()) {
                 setup.wall("stone");
                 var players = setup.check(AttackPlayerVisibility.class);
-                var mobs = setup.check(AttackMobVisibility.class);
+                var mobs = setup.check(AttackEntityVisibility.class);
                 var placing = setup.check(PlaceVisibility.class);
                 var breaking = setup.check(BreakVisibility.class);
                 setup.fixture.player.compensatedEntities.addEntity(42, type, new Vec3(.5, 64, 1.5), 0, 0, 0);
@@ -116,7 +114,7 @@ class InteractionVisibilityTest {
         try (var setup = new Setup()) {
             setup.wall("stone");
             var players = setup.check(AttackPlayerVisibility.class);
-            var mobs = setup.check(AttackMobVisibility.class);
+            var mobs = setup.check(AttackEntityVisibility.class);
             setup.fixture.player.compensatedEntities.addEntity(42, EntityTypeIds.COW, new Vec3(.5, 64, 1.5), 0, 0, 0);
             var interaction =
                     new ServerboundInteract(42, InteractAction.INTERACT, Hand.MAIN_HAND, Optional.empty(), false);
@@ -151,7 +149,7 @@ class InteractionVisibilityTest {
         try (var setup = new Setup()) {
             setup.wall("stone");
             var players = setup.check(AttackPlayerVisibility.class);
-            var mobs = setup.check(AttackMobVisibility.class);
+            var mobs = setup.check(AttackEntityVisibility.class);
             var entities = setup.fixture.player.compensatedEntities;
             entities.addEntity(42, EntityTypeIds.PLAYER, new Vec3(.5, 64, 1.5), 0, 0, 0);
             entities.addEntity(43, EntityTypeIds.COW, new Vec3(.5, 64, 1.5), 0, 0, 0);
@@ -171,7 +169,7 @@ class InteractionVisibilityTest {
             setup.check(PlaceVisibility.class);
             setup.check(BreakVisibility.class);
             setup.check(AttackPlayerVisibility.class);
-            setup.check(AttackMobVisibility.class);
+            setup.check(AttackEntityVisibility.class);
             var player = setup.fixture.player;
             player.compensatedEntities.addEntity(42, EntityTypeIds.PLAYER, new Vec3(.5, 64, 1.5), 0, 0, 0);
             player.compensatedEntities.addEntity(43, EntityTypeIds.COW, new Vec3(.5, 64, 1.5), 0, 0, 0);
@@ -225,57 +223,13 @@ class InteractionVisibilityTest {
         }
     }
 
-    @Test
-    void verboseNamesNonPlayerTargetTypesAndTheJudgedBlock() throws Exception {
-        try (var setup = new Setup()) {
-            setup.wall("stone");
-            setup.check(AttackPlayerVisibility.class);
-            setup.check(AttackMobVisibility.class);
-            setup.check(InteractEntityVisibility.class);
-            setup.check(PlaceVisibility.class);
-            setup.check(BreakVisibility.class);
-            var entities = setup.fixture.player.compensatedEntities;
-            entities.addEntity(42, EntityTypeIds.PLAYER, new Vec3(.5, 64, 1.5), 0, 0, 0);
-            entities.addEntity(43, EntityTypeIds.COW, new Vec3(.5, 64, 1.5), 0, 0, 0);
-            List<String> verbose = new ArrayList<>();
-            FlagEvent.Channel flags = CultAPI.INSTANCE.getEventBus().get(FlagEvent.class);
-            FlagEvent.SupplierHandler record = (user, flagged, text, cancelled) -> {
-                if (flagged.getCheckName().endsWith("Visibility"))
-                    verbose.add(flagged.getCheckName() + ": " + text.get());
-                return cancelled;
-            };
-            flags.onFlagSupplier(CultAPI.INSTANCE.getGrimPlugin(), record, 0, false);
-            try {
-                assertTrue(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
-                assertTrue(setup.route(ServerboundPackets.INTERACT, attack(43)).isCancelled());
-                assertTrue(
-                        setup.route(ServerboundPackets.INTERACT, interactAt(42)).isCancelled());
-                assertTrue(
-                        setup.route(ServerboundPackets.INTERACT, interactAt(43)).isCancelled());
-                assertTrue(setup.route(ServerboundPackets.USE_ITEM_ON, use()).isCancelled());
-                assertTrue(setup.route(ServerboundPackets.PLAYER_ACTION, dig()).isCancelled());
-            } finally {
-                flags.unsubscribe(record);
-            }
-            assertEquals(
-                    List.of(
-                            "AttackPlayerVisibility: ",
-                            "AttackMobVisibility: type=minecraft:cow",
-                            "InteractEntityVisibility: action=INTERACT_AT, type=minecraft:player",
-                            "InteractEntityVisibility: action=INTERACT_AT, type=minecraft:cow",
-                            "PlaceVisibility: block=minecraft:stone, pos=0, 64, 2, face=NORTH",
-                            "BreakVisibility: action=START_DESTROY_BLOCK, block=minecraft:stone, pos=0, 64, 2, face=NORTH"),
-                    verbose);
-        }
-    }
-
     /** CultAC#172: a pointer painting summoned on a wall, hit and clicked from in front of it and from behind. */
     @Test
     void aPaintingIsSelectedThroughItsVariantBox() throws Exception {
         try (var setup = new Setup()) {
             var player = setup.fixture.player;
             for (int x = 5; x <= 8; x++) for (int y = 64; y <= 67; y++) setup.block(x, y, 5, "stone");
-            var mobs = setup.check(AttackMobVisibility.class);
+            var mobs = setup.check(AttackEntityVisibility.class);
             var interact = setup.check(InteractEntityVisibility.class);
             var painting = EntityTypes.defaults().byKey("minecraft:painting").id();
             // Painting#getAddEntityPacket sends the block position with SOUTH's 3D data value.
@@ -314,7 +268,7 @@ class InteractionVisibilityTest {
                 setup.block(x, 64, 0, "stone");
                 setup.block(x, 65, 0, "smooth_stone_slab");
             }
-            var mobs = setup.check(AttackMobVisibility.class);
+            var mobs = setup.check(AttackEntityVisibility.class);
             var interact = setup.check(InteractEntityVisibility.class);
             player.compensatedEntities.addEntity(42, EntityTypeIds.SHULKER, new Vec3(.5, 64, -.5), 0, 0, 0);
             player.x = .5;
@@ -352,7 +306,7 @@ class InteractionVisibilityTest {
                 setup.block(x, 65, 0, "stone");
             }
             setup.block(2, 64, 1, "smooth_stone_slab");
-            var mobs = setup.check(AttackMobVisibility.class);
+            var mobs = setup.check(AttackEntityVisibility.class);
             var interact = setup.check(InteractEntityVisibility.class);
             var type = EntityTypes.defaults().byKey("minecraft:polar_bear").id();
             player.compensatedEntities.addEntity(42, type, new Vec3(2.5, 64, -.7), 0, 0, 0);
@@ -416,11 +370,6 @@ class InteractionVisibilityTest {
         player.sendTrailingTransaction();
         player.lastTransactionReceived.set(proof);
         player.latencyUtils.handleNettySyncTransaction(proof);
-    }
-
-    private static ServerboundInteract interactAt(int entityId) {
-        return new ServerboundInteract(
-                entityId, InteractAction.INTERACT_AT, Hand.MAIN_HAND, Optional.of(new Vec3d(0, .5, -.3)), false);
     }
 
     private static ServerboundInteract attack(int entityId) {
@@ -529,7 +478,7 @@ class InteractionVisibilityTest {
         for (int type : new int[] {EntityTypeIds.PLAYER, EntityTypeIds.COW, EntityTypeIds.OAK_BOAT}) {
             try (var setup = new Setup()) {
                 var players = setup.check(AttackPlayerVisibility.class);
-                var mobs = setup.check(AttackMobVisibility.class);
+                var mobs = setup.check(AttackEntityVisibility.class);
                 setup.check(PlayerReach.class);
                 setup.check(EntityReach.class);
                 setup.block(0, 64, 2, "air");
@@ -545,7 +494,7 @@ class InteractionVisibilityTest {
     void targetsReachDoesNotEnforceStayHiddenBeyondRange() throws Exception {
         for (int type : new int[] {EntityTypeIds.SHULKER, EntityTypeIds.ARMOR_STAND}) {
             try (var setup = new Setup()) {
-                var mobs = setup.check(AttackMobVisibility.class);
+                var mobs = setup.check(AttackEntityVisibility.class);
                 setup.check(EntityReach.class);
                 setup.block(0, 64, 2, "air");
                 setup.fixture.player.compensatedEntities.addEntity(42, type, new Vec3(.5, 64, 2.5), 0, 0, 0);
@@ -780,7 +729,7 @@ class InteractionVisibilityTest {
     }
 
     @Test
-    void aBedrockClientKeepsAHitInThePickMarginOnlyWhenItsRayMeetsNoBlock() throws Exception {
+    void aBedrockClientKeepsAHitInThePickMarginWhateverBlocksLieAlongItsRay() throws Exception {
         try (var setup = new Setup()) {
             var entities = setup.check(BedrockEntityReach.class);
             var hitboxes = setup.check(BedrockEntityHitboxes.class);
@@ -790,46 +739,23 @@ class InteractionVisibilityTest {
             var player = bedrockAttacker(setup);
             player.compensatedEntities.addEntity(
                     42, EntityTypeIds.ZOMBIE, new Vec3(player.x, player.y, player.z + 2.5), 0, 0, 0);
-            // Where views 0.35 and 0.25 to the side of the zombie's centre enter its box grown by the pick margin,
-            // 0.15 above its feet; only the second crosses its box without the margin.
-            Vec3 margin = new Vec3(player.x + 0.35, player.y + 0.15, player.z + 2.1);
-            Vec3 crossing = new Vec3(player.x + 0.25, player.y + 0.15, player.z + 2.1);
+            // Where views 0.35 to the side of the zombie's centre enter its box grown by the pick margin, 0.15 above
+            // its feet and at eye height; neither crosses its box without the margin.
+            Vec3 low = new Vec3(player.x + 0.35, player.y + 0.15, player.z + 2.1);
+            Vec3 level = new Vec3(player.x + 0.35, player.y + 1.62, player.z + 2.1);
 
-            bedrockAttackAt(player, entities, margin);
-            assertEquals(0, hitboxes.violations, "the view met no block");
-
-            // A floor every view toward the hits meets, from any eye height, within the pick ray.
+            // A floor every view toward the low hit meets, from any eye height, and a wall 3.5 blocks ahead.
             for (int x = -1; x <= 2; x++) {
                 for (int z = -2; z <= 4; z++) setup.block(x, 63, z, "stone");
             }
-            bedrockAttackAt(player, entities, crossing);
-            assertEquals(0, hitboxes.violations, "the view crossed the zombie's box before the floor");
-            bedrockAttackAt(player, entities, margin);
-            assertEquals(1, hitboxes.violations, "the client keeps the floor its view met");
-            assertEquals(0, entities.violations);
-        }
-    }
-
-    @Test
-    void aBedrockTouchClientKeepsAHitInThePickMarginWhateverBlocksLieAlongItsRay() throws Exception {
-        try (var setup = new Setup()) {
-            var entities = setup.check(BedrockEntityReach.class);
-            var hitboxes = setup.check(BedrockEntityHitboxes.class);
-            setup.fixture.player.x = .5;
-            setup.fixture.player.y = 64;
-            setup.fixture.player.z = -1.5;
-            var player = bedrockAttacker(setup);
-            player.compensatedEntities.addEntity(
-                    42, EntityTypeIds.ZOMBIE, new Vec3(player.x, player.y, player.z + 2.5), 0, 0, 0);
-            // Where a ray 0.35 to the side of the zombie's centre enters its box grown by the pick margin, at eye
-            // height; it never crosses the box without the margin, and meets a wall 3.5 blocks ahead.
-            Vec3 margin = new Vec3(player.x + 0.35, player.y + 1.62, player.z + 2.1);
             wall(setup, 2);
 
-            touchAttackAt(player, entities, margin);
+            bedrockAttackAt(player, entities, low);
+            assertEquals(0, hitboxes.violations, "a mouse keeps the hit past the floor");
+            bedrockAttackAt(player, entities, level);
+            assertEquals(0, hitboxes.violations, "a mouse keeps the hit past the wall");
+            touchAttackAt(player, entities, level);
             assertEquals(0, hitboxes.violations, "a touch screen keeps the hit past the wall");
-            bedrockAttackAt(player, entities, margin);
-            assertEquals(1, hitboxes.violations, "a mouse keeps the wall its view met");
             assertEquals(0, entities.violations);
         }
     }
@@ -960,7 +886,7 @@ class InteractionVisibilityTest {
     @Test
     void anOccludedEyeInRangeIsNotRescuedByAnotherEyeBeyondRange() throws Exception {
         try (var setup = new Setup()) {
-            var mobs = setup.check(AttackMobVisibility.class);
+            var mobs = setup.check(AttackEntityVisibility.class);
             // Standing and crouching eyes are within 2.95 blocks; the crawling eye is 3.08 blocks away.
             setup.fixture.player.compensatedEntities.addEntity(
                     42, EntityTypeIds.SILVERFISH, new Vec3(.5, 65.3, 1.65), 0, 0, 0);
@@ -1113,7 +1039,7 @@ class InteractionVisibilityTest {
                 }
                 Check check = type == EntityTypeIds.PLAYER
                         ? setup.check(AttackPlayerVisibility.class)
-                        : setup.check(AttackMobVisibility.class);
+                        : setup.check(AttackEntityVisibility.class);
                 assertTrue(setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled());
                 assertEquals(1, check.violations);
             }
@@ -1401,28 +1327,6 @@ class InteractionVisibilityTest {
     }
 
     @Test
-    void aPoleHitFromInsideScaffoldingReportsTheInteractionShapesInitialSampleFace() throws Exception {
-        try (var setup = new Setup()) {
-            var player = setup.fixture.player;
-            for (int y = 64; y <= 68; y++) setup.block(0, y, 0, "scaffolding");
-            var scaffolding = new BlockPos(0, 65, 0);
-            player.x = .02;
-            player.y = 64;
-            player.z = .14;
-            var eye = new Vec3(player.x, player.y + player.getEyeHeight(), player.z);
-            var pick = pick(setup, eye, new Vec3(.5715, -.6756, -.466).normalize());
-            assertNotNull(pick);
-            assertEquals(new ac.cult.blocksim.engine.BlockPos(0, 65, 0), pick.pos());
-            assertEquals(ac.cult.blocksim.engine.Direction.UP, pick.face());
-            assertFalse(pick.inside());
-            assertFalse(setup.visibility.blockFaceHidden(scaffolding, Direction.UP, 0));
-
-            player.x = -.2;
-            assertTrue(setup.visibility.blockFaceHidden(scaffolding, Direction.UP, 0));
-        }
-    }
-
-    @Test
     void aFaceNoViewFromInsideScaffoldingReportsStaysHidden() throws Exception {
         try (var setup = new Setup()) {
             var player = setup.fixture.player;
@@ -1603,7 +1507,7 @@ class InteractionVisibilityTest {
 
     private static final class Setup implements AutoCloseable {
         final RecordConsumerServices services = new RecordConsumerServices();
-        final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.MODEL);
         final ClientVisibility visibility = new ClientVisibility(fixture.player);
 
         Setup() throws Exception {

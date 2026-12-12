@@ -16,6 +16,7 @@ import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.bridge.protocol.CommandRoots;
+import ac.cult.cultac.command.NetworkPlayerArguments.NameRefusedException;
 import ac.cult.cultac.command.NetworkPlayerArguments.NetworkTarget;
 import ac.cult.cultac.command.NetworkPlayerArguments.PlayerElsewhereException;
 import ac.cult.cultac.network.NetworkPlayer;
@@ -34,10 +35,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.incendo.cloud.context.CommandContext;
@@ -67,6 +71,7 @@ class NetworkPlayerArgumentsTest {
     private final Players onP9 = new Players().with(DANA.uuid(), "Dana", null);
     private final List<String> ranOnP7 = new CopyOnWriteArrayList<>();
     private final List<String> ranOnP9 = new CopyOnWriteArrayList<>();
+    private NetworkService p3;
     private NetworkService p9;
     private CloudCommandService service;
     private PlainPlaceholders placeholders;
@@ -126,7 +131,8 @@ class NetworkPlayerArgumentsTest {
 
     /** Runs this instance, p3, as the current routing, with Alice on p7 and Dana on p9. */
     private void networked() {
-        TestNetworks.install(networks.service("p3").platform(here).start());
+        p3 = networks.service("p3").platform(here).start();
+        TestNetworks.install(p3);
         networks.service("p7")
                 .platform(new Players().with(ALICE.uuid(), "Alice", "lobby"))
                 .recording(ranOnP7)
@@ -274,28 +280,11 @@ class NetworkPlayerArgumentsTest {
     }
 
     @Test
-    void aLocalPlayerParsesAsBefore() {
-        var result = new NetworkPlayerArguments(local)
-                .singlePlayerSelectorParser()
-                .parser()
-                .parseFuture(new CommandContext<>(sender, manager), CommandInput.of("bob"))
-                .join();
-        assertSame(local.players.get("bob"), result.parsedValue().orElseThrow().getSinglePlayer());
-    }
-
-    @Test
     void withoutATransportAPlayerWhoIsNotHereIsTheUsualParseFailureEvenWithRedisBungee() {
         withoutTransport();
         NetworkModule.platform(new Networked());
         execute(sender, "cult debug mods Alice");
         assertTrue(ranOnP7.isEmpty() && ranOnP9.isEmpty());
-        assertEquals(List.of("Invalid argument: Player is not online: Alice"), messages());
-    }
-
-    @Test
-    void withoutATransportOrANetworkAPlayerWhoIsNotHereIsTheUsualParseFailure() {
-        withoutTransport();
-        execute(sender, "cult debug mods Alice");
         assertEquals(List.of("Invalid argument: Player is not online: Alice"), messages());
     }
 
@@ -387,6 +376,144 @@ class NetworkPlayerArgumentsTest {
     }
 
     @Test
+    void aStoredAccountByTheTypedNameComesBeforeAPlayerListedUnderIt() {
+        UUID stored = UUID.randomUUID();
+        ShownNames.Match listed = new ShownNames.Match(ALICE.uuid(), "Alice", "Shown");
+        BiFunction<Sender, String, CompletableFuture<ShownNames.@Nullable Match>> find =
+                (who, name) -> CompletableFuture.completedFuture("shown".equalsIgnoreCase(name) ? listed : null);
+        Function<String, CompletableFuture<Optional<UUID>>> account =
+                name -> CompletableFuture.completedFuture(Optional.of(stored));
+        Function<String, CompletableFuture<Optional<UUID>>> none =
+                name -> CompletableFuture.completedFuture(Optional.empty());
+        var context = new CommandContext<>(sender, manager);
+
+        NameRefusedException ambiguous = assertInstanceOf(
+                NameRefusedException.class,
+                NetworkPlayerArguments.shownAs(StringParser.stringParser(), true, find, account)
+                        .parser()
+                        .parseFuture(context, CommandInput.of("Shown"))
+                        .join()
+                        .failure()
+                        .orElseThrow());
+        String said = PlainTextComponentSerializer.plainText().serialize(ambiguous.message(sender));
+        assertTrue(said.contains("Alice") && said.contains(stored.toString()), said);
+        assertNull(context.getOrDefault(ShownNames.MATCHES, null));
+
+        assertEquals(
+                "Alice",
+                NetworkPlayerArguments.shownAs(StringParser.stringParser(), true, find, none)
+                        .parser()
+                        .parseFuture(context, CommandInput.of("Shown"))
+                        .join()
+                        .parsedValue()
+                        .orElseThrow());
+        assertEquals(List.of(listed), context.get(ShownNames.MATCHES));
+
+        var label = NetworkPlayerArguments.shownAs(StringParser.stringParser(), false, find, none).parser();
+        NameRefusedException typed = assertInstanceOf(
+                NameRefusedException.class,
+                label.parseFuture(new CommandContext<>(sender, manager), CommandInput.of("Shown"))
+                        .join()
+                        .failure()
+                        .orElseThrow());
+        assertTrue(PlainTextComponentSerializer.plainText().serialize(typed.message(sender)).contains("Alice"));
+        assertEquals(
+                "Carol",
+                label.parseFuture(new CommandContext<>(sender, manager), CommandInput.of("Carol"))
+                        .join()
+                        .parsedValue()
+                        .orElseThrow());
+    }
+
+    @Test
+    void aNameAPlayerOnAnotherInstanceIsListedUnderMatchesTheirAccountUnlessItIsAStoredAccount() {
+        p9.shownNames(uuid -> uuid.equals(DANA.uuid()) ? "Nick" : null);
+        networks.tick(p9);
+        Function<String, CompletableFuture<Optional<UUID>>> none =
+                name -> CompletableFuture.completedFuture(Optional.empty());
+        var context = new CommandContext<>(sender, manager);
+
+        assertEquals(
+                "Dana",
+                NetworkPlayerArguments.shownAs(StringParser.stringParser(), true, ShownNames::find, none)
+                        .parser()
+                        .parseFuture(context, CommandInput.of("nick"))
+                        .join()
+                        .parsedValue()
+                        .orElseThrow());
+        assertEquals(new ShownNames.Match(DANA.uuid(), "Dana", "Nick"), ShownNames.matched(context, "Dana"));
+
+        UUID stored = UUID.randomUUID();
+        Throwable refused = NetworkPlayerArguments.shownAs(
+                        StringParser.stringParser(),
+                        true,
+                        ShownNames::find,
+                        name -> CompletableFuture.completedFuture(Optional.of(stored)))
+                .parser()
+                .parseFuture(new CommandContext<>(sender, manager), CommandInput.of("Nick"))
+                .join()
+                .failure()
+                .orElseThrow();
+        assertInstanceOf(NameRefusedException.class, refused);
+
+        UUID erin = UUID.randomUUID();
+        NetworkService p8 = networks.service("p8")
+                .platform(new Players().with(erin, "Erin", null))
+                .start();
+        p8.shownNames(uuid -> uuid.equals(erin) ? "NICK" : null);
+        networks.tick(p8);
+        assertEquals(
+                "Nick",
+                NetworkPlayerArguments.shownAs(StringParser.stringParser(), true, ShownNames::find, none)
+                        .parser()
+                        .parseFuture(new CommandContext<>(sender, manager), CommandInput.of("Nick"))
+                        .join()
+                        .parsedValue()
+                        .orElseThrow());
+    }
+
+    @Test
+    void aPlayerElsewhereTypedByTheNameTheyAreListedUnderIsForwardedAndNamedByIt() {
+        p9.shownNames(uuid -> uuid.equals(DANA.uuid()) ? "Nick" : null);
+        networks.tick(p9);
+        execute(sender, "cult profile Nick");
+        assertEquals(List.of("cult profile Nick"), ranOnP9);
+        execute(sender, "cult debug proxyticks Nick");
+        assertEquals(List.of("Nick is on p9; this command only works on the same server."), messages());
+    }
+
+    @Test
+    void aForwardedCommandTakesTheTypedNameForThePlayerTheSendersInstanceMatched() {
+        UUID adam = uuidOf("Adam");
+        UUID bob = uuidOf("Bob");
+        p3.shownNames(uuid -> uuid.equals(bob) ? "Nick" : null);
+        p9.shownNames(uuid -> uuid.equals(DANA.uuid()) ? "Nick" : null);
+        networks.tick(p9);
+        var parser = new NetworkPlayerArguments(local).singlePlayerSelectorParser().parser();
+
+        var forwarded = new CommandContext<Sender>(TestNetworks.forwarded(adam, "Nick"), manager);
+        PlayerSelector found = parser.parseFuture(forwarded, CommandInput.of("nick"))
+                .join()
+                .parsedValue()
+                .orElseThrow();
+        assertEquals("Adam", found.getSinglePlayer().getName());
+        assertEquals(new ShownNames.Match(adam, "Adam", "nick"), ShownNames.matched(forwarded, "Adam"));
+
+        assertTrue(parser.parseFuture(new CommandContext<>(sender, manager), CommandInput.of("Nick"))
+                .join()
+                .failure()
+                .isPresent());
+    }
+
+    private UUID uuidOf(String name) {
+        return here.online.values().stream()
+                .filter(player -> player.name().equals(name))
+                .findFirst()
+                .orElseThrow()
+                .uuid();
+    }
+
+    @Test
     void aPacketLogNameFailsOnlyForAPlayerOnAnotherInstance() {
         var parser = NetworkPlayerArguments.playerName(StringParser.quotedStringParser())
                 .parser();
@@ -438,30 +565,6 @@ class NetworkPlayerArgumentsTest {
         List<String> many = suggestions(arguments.onlinePlayerSuggestions(), "AL");
         assertEquals(NetworkPlayerArguments.MAX_SUGGESTIONS, many.size());
         assertEquals(List.of("Alice", "alex", "Al0"), many.subList(0, 3));
-    }
-
-    @Test
-    void withoutATransportSuggestionsAreThisInstancesPlayersOnly() {
-        withoutTransport();
-        NetworkPlayerArguments arguments = new NetworkPlayerArguments(local);
-        assertEquals(List.of("Adam", "Bob"), suggestions(arguments.singlePlayerSelectorParser(), "a"));
-        assertEquals(List.of("Adam", "Bob"), suggestions(arguments.onlinePlayerSuggestions(), ""));
-    }
-
-    @Test
-    void commandsThatRunHereSuggestThisInstancesPlayersOnly() {
-        NetworkPlayerArguments arguments = new NetworkPlayerArguments(local);
-        assertEquals(
-                List.of("Adam", "Bob"),
-                suggestions(arguments.singlePlayerSelectorParser(), "cult debug rewind ", ""));
-        assertEquals(
-                List.of("Adam", "Bob", "Alice", "Dana"),
-                suggestions(
-                        NetworkPlayerArguments.anyInstance(arguments.singlePlayerSelectorParser())
-                                .parser()
-                                .suggestionProvider(),
-                        "cult spectate ",
-                        ""));
     }
 
     private List<String> suggestions(ParserDescriptor<Sender, ?> descriptor, String typed) {

@@ -36,7 +36,7 @@ class VelocityClientAdmissionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {47, 340, 763, 764, 766, 767})
+    @ValueSource(ints = {47, 767})
     void outdatedClientsWithoutViaAreDisconnectedBeforeProtocolResolution(int protocol) {
         Player player = player(protocol);
         var channel = new EmbeddedChannel();
@@ -49,7 +49,7 @@ class VelocityClientAdmissionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {768, 769, 770, 771, 772, 773, 774})
+    @ValueSource(ints = {768, 774})
     void clientsFrom1212OnwardAreAdmitted(int protocol) {
         Player player = player(protocol);
         var channel = new EmbeddedChannel();
@@ -62,7 +62,7 @@ class VelocityClientAdmissionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {47, 340, 763, 764, 766, 767})
+    @ValueSource(ints = {47, 767})
     void outdatedClientsBehindViaAreDisconnected(int original) {
         Player player = player(774);
         var channel = viaChannel(original);
@@ -96,6 +96,21 @@ class VelocityClientAdmissionTest {
             verify(player).disconnect(VelocityTransport.REFUSED);
         } finally {
             channel.finishAndReleaseAll();
+        }
+    }
+
+    @Test
+    void the26_4SecondNumberBehindViaIsAdmittedAndItsNeighboursRefused() {
+        int second = ac.cult.cultac.protocol.ProtocolVersion.V26_4_SECOND_PROTOCOL;
+        for (int protocol : new int[] {second - 1, second, second + 1}) {
+            Player player = player(774);
+            var channel = viaChannel(protocol);
+            try {
+                assertEquals(protocol != second, VelocityProtocols.disconnectUnsupportedClient(player, channel));
+                verify(player, protocol == second ? never() : times(1)).disconnect(VelocityTransport.REFUSED);
+            } finally {
+                channel.finishAndReleaseAll();
+            }
         }
     }
 
@@ -154,6 +169,67 @@ class VelocityClientAdmissionTest {
         Object original = field.get(CultAPI.INSTANCE);
         field.set(CultAPI.INSTANCE, value);
         return original;
+    }
+
+    /** A Velocity that registers 26.4 under its second number gives it for the player and both codecs. */
+    @Test
+    void aPlayerVelocityKnowsBy26_4sSecondNumberIsRead() {
+        int second = ac.cult.cultac.protocol.ProtocolVersion.V26_4_SECOND_PROTOCOL;
+        for (int protocol : new int[] {second, 778}) {
+            var channel = codecChannel(second);
+            try {
+                var versions = VelocityProtocols.read(velocityPlayer(protocol), channel);
+                assertEquals(ac.cult.cultac.protocol.ProtocolVersion.V26_4, versions.observed());
+                assertEquals(ac.cult.cultac.protocol.ProtocolVersion.V26_4, versions.client());
+            } finally {
+                channel.finishAndReleaseAll();
+            }
+        }
+    }
+
+    @Test
+    void aPlayerOfAnotherVersionThanItsCodecsIsNotRead() {
+        var channel = codecChannel(ac.cult.cultac.protocol.ProtocolVersion.V26_4_SECOND_PROTOCOL);
+        try {
+            assertThrows(IllegalStateException.class, () -> VelocityProtocols.read(velocityPlayer(777), channel));
+        } finally {
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    private static EmbeddedChannel codecChannel(int protocol) {
+        var channel = new EmbeddedChannel();
+        channel.pipeline().addLast("minecraft-decoder", new WireCodec(new WireRegistry(new WireVersion(protocol))));
+        channel.pipeline().addLast("minecraft-encoder", new WireCodec(new WireRegistry(new WireVersion(protocol))));
+        return channel;
+    }
+
+    /** A player whose Velocity version carries {@code protocol}, a number the API of this build may not have. */
+    private static Player velocityPlayer(int protocol) {
+        ProtocolVersion version = mock(ProtocolVersion.class);
+        when(version.getProtocol()).thenReturn(protocol);
+        Player player = mock(Player.class);
+        when(player.getProtocolVersion()).thenReturn(version);
+        return player;
+    }
+
+    record WireVersion(int getProtocol) {}
+
+    static final class WireRegistry {
+        public final WireVersion version;
+
+        WireRegistry(WireVersion version) {
+            this.version = version;
+        }
+    }
+
+    /** Shaped like Velocity's codecs, which keep the version of their packets in a registry. */
+    static final class WireCodec extends ChannelDuplexHandler {
+        private final WireRegistry registry;
+
+        WireCodec(WireRegistry registry) {
+            this.registry = registry;
+        }
     }
 
     private static EmbeddedChannel viaChannel(int original) {

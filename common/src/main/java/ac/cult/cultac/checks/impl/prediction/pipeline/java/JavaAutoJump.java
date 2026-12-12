@@ -25,7 +25,7 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
     private boolean possible;
     private int movedClientTick = -1;
     private final SimpleCollisionBox fromScratch = new SimpleCollisionBox(), regionScratch = new SimpleCollisionBox();
-    private final SimpleCollisionBox entityScratch = new SimpleCollisionBox();
+    private final SimpleCollisionBox entityScratch = new SimpleCollisionBox(), endScratch = new SimpleCollisionBox();
     private final List<SimpleCollisionBox> blockScratch = new ArrayList<>();
 
     public JavaAutoJump(CultPlayer player) {
@@ -98,7 +98,8 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
                 context.getWorldData().getMainSupportingBlockPos(),
                 new Vec3(player.x, player.y, player.z))) return true;
         double margin = positionMargin();
-        SimpleCollisionBox end = GetBoundingBox.getCollisionBoxForPlayer(player, player.x, player.y, player.z);
+        SimpleCollisionBox end =
+                GetBoundingBox.getCollisionBoxForPlayer(endScratch, player, player.x, player.y, player.z);
         return cannotHaveLanded(result, end, margin) || ceilingBlocks(end, margin) || nothingAhead(context, margin);
     }
 
@@ -233,7 +234,7 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
                 (keys.forward() ? 1 : 0) - (keys.backward() ? 1 : 0));
         if (input.horizontalDistanceSqr() == 0) return false;
         float yaw = player.xRot * ((float) Math.PI / 180.0F);
-        float sin = player.trigHandler.sin(yaw), cos = player.trigHandler.cos(yaw);
+        float sin = player.trigHandler.clientSin(yaw), cos = player.trigHandler.clientCos(yaw);
         float speed = (float) player.compensatedEntities.getMaxPlayerMovementSpeed(false, sprint);
         Vec3 begin = new Vec3(player.x, player.y, player.z);
         float dx = (float) move.x, dz = (float) move.z;
@@ -249,9 +250,11 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
         }
         float inverse = org.joml.Math.invsqrt(distanceSq);
         Vec3 direction = diff.scale(inverse);
-        float pitchCos = player.trigHandler.cos(player.yRot * ((float) Math.PI / 180.0F));
-        if ((float) (player.trigHandler.sin(-yaw) * pitchCos * direction.x
-                        + player.trigHandler.cos(-yaw) * pitchCos * direction.z)
+        // Entity#getForward: Vec3#directionFromRotation of the player's rotation.
+        float forwardYaw = -player.xRot * ((float) Math.PI / 180.0F) - (float) Math.PI;
+        float pitchCos = -player.trigHandler.clientCos(-player.yRot * ((float) Math.PI / 180.0F));
+        if ((float) (player.trigHandler.clientSin(forwardYaw) * pitchCos * direction.x
+                        + player.trigHandler.clientCos(forwardYaw) * pitchCos * direction.z)
                 < -0.15F) return false;
         int ceilingX = (int) Math.floor(player.x),
                 ceilingY = (int) Math.floor(player.boundingBox.maxY),

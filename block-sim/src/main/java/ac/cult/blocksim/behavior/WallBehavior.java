@@ -2,7 +2,9 @@ package ac.cult.blocksim.behavior;
 
 import ac.cult.blocksim.data.BlockDefinition;
 import ac.cult.blocksim.engine.BlockPos;
+import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.Direction;
+import ac.cult.blocksim.engine.EntityCollisionContext;
 import ac.cult.blocksim.engine.SimLevel;
 import ac.cult.blocksim.engine.shapes.BooleanOp;
 import ac.cult.blocksim.engine.shapes.Shapes;
@@ -36,7 +38,7 @@ public final class WallBehavior extends BlockBehavior {
             Direction direction = SIDES[i]; BlockPos neighbor = pos.relative(direction); int state = level.stateAt(neighbor);
             connected[i] = connectsTo(level, state, level.isFaceSturdy(state, neighbor, direction.opposite()), direction.opposite());
         }
-        int result = level.registry().with(block.defaultState(), "waterlogged", Boolean.toString(level.fluidAt(pos).is("minecraft:water")));
+        int result = level.registry().with(block.defaultState(), "waterlogged", Boolean.toString(level.fluidAt(pos).isSourceOfType("minecraft:water")));
         BlockPos above = pos.relative(Direction.UP);
         return updateWall(level, result, above, level.stateAt(above), connected);
     }
@@ -69,7 +71,12 @@ public final class WallBehavior extends BlockBehavior {
     }
 
     private int updateWall(SimLevel level, int state, BlockPos topPos, int topState, boolean[] connected) {
-        VoxelShape aboveShape = level.behavior(topState).collisionShape(level, topState, topPos).face(Direction.DOWN);
+        // WallBlock#updateShape: from 26.4 a wall_side_shape_override block above is tested by its outline.
+        var top = level.behavior(topState);
+        boolean outline = level.clientVersion().atLeast(BlockSimClientVersion.V26_4)
+            && rules.wallSideShapeOverride.contains(level.registry().block(topState).key());
+        VoxelShape aboveShape = (outline ? top.outlineShape(level, topState, topPos, EntityCollisionContext.emptyContext())
+            : top.collisionShape(level, topState, topPos)).face(Direction.DOWN);
         int sidesUpdated = updateSides(level, state, connected, aboveShape);
         return level.registry().with(sidesUpdated, "up", Boolean.toString(shouldRaisePost(level, sidesUpdated, topState, aboveShape)));
     }

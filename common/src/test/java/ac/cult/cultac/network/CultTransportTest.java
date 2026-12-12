@@ -38,7 +38,7 @@ import org.junit.jupiter.api.Test;
 
 /** Replacement contract, written before the transport implementation (D1–D7, C1/C2). */
 class CultTransportTest {
-    private static final ProtocolRuntime RUNTIME = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3));
+    private static final ProtocolRuntime RUNTIME = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL));
 
     // The decoder reads CultAPI's config; it must initialize before a test binds a mock host.
     @BeforeAll
@@ -630,7 +630,7 @@ class CultTransportTest {
                         assertThrows(IllegalStateException.class, () -> event.replace(event.getPacket()));
                     });
                 String wireName =
-                        type.wireNames(ProtocolData.load(ProtocolVersion.V26_3)).getFirst();
+                        type.wireNames(ProtocolData.load(ProtocolVersion.MODEL)).getFirst();
                 ByteBuf terminal = f.frame(type.direction(), initial, wireName);
                 if (type == ClientboundPackets.LOGIN_FINISHED)
                     terminal.writeLong(0).writeLong(0).writeByte(0).writeByte(0);
@@ -1604,7 +1604,7 @@ class CultTransportTest {
         try (var services = new RecordConsumerServices();
                 var f = translated
                         ? RecordReceiveFixture.olderHost(ProtocolVersion.V1_21_11)
-                        : new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                        : new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             services.useNetwork(f.manager);
             f.user.bind(mock(ac.cult.cultac.platform.api.player.PlatformPlayer.class));
             f.player.nettyScheduler.removeScheduler();
@@ -1805,7 +1805,7 @@ class CultTransportTest {
     @Test
     void aProtocolTerminalCannotAllocateAnOldPhaseTrailingProof() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             services.useNetwork(f.manager);
             f.user.bind(mock(ac.cult.cultac.platform.api.player.PlatformPlayer.class));
             f.player.nettyScheduler.removeScheduler();
@@ -2130,7 +2130,7 @@ class CultTransportTest {
         try (var services = new RecordConsumerServices();
                 var f = translated
                         ? RecordReceiveFixture.olderHost(ProtocolVersion.V1_21_11)
-                        : new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                        : new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             services.useNetwork(f.manager);
             f.user.bind(mock(ac.cult.cultac.platform.api.player.PlatformPlayer.class));
             f.player.nettyScheduler.removeScheduler();

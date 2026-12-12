@@ -1,23 +1,23 @@
 write 0 00
 send camera 2
-write 1 3e ping#0
-write 2 5f02
+write 1 3f ping#0
+write 2 6002
 task camera 2
-write 3 77
+write 3 78
 send camera 3
 send motion 3
-write 4 6703f3ff7ffeffff
-write 5 5f03
-write 6 3e ping#1
+write 4 6803f3ff7ffeffff
+write 5 6003
+write 6 3f ping#1
 task camera 3
 send camera 4
-write 7 5f04
+write 7 6004
 send camera 25
-write 8 5f19
+write 8 6019
 task camera 4
 task camera 25
 send camera 5
-write 9 5f05
+write 9 6005
 task camera 5
 write 10 00
 flush
@@ -34,13 +34,13 @@ wire 9 ok
 wire 10 ok
 send block 7 8
 write 11 00
-write 12 3e ping#2
-write 13 070000000000001234070801
+write 12 3f ping#2
+write 13 080000000000001234070801
 write 14 00
 send motion 8
 write 15 00
-write 16 6708f9ff7ffffff9
-write 17 3e ping#3
+write 16 6808f9ff7ffffff9
+write 17 3f ping#3
 write 18 00
 flush
 wire 11 ok
@@ -53,17 +53,17 @@ wire 17 ok
 wire 18 ok
 after writes
 flush
-write 19 2d0000000000000009
+write 19 2e0000000000000009
 send camera 6
 send motion 6
 write 20 00
-write 21 6706f6ff7ffeffff01
-write 22 3e ping#4
+write 21 6806f6ff7ffeffff01
+write 22 3f ping#4
 write 23 00
 write 24 00
-write 25 3e ping#5
-write 26 5f06
-write 27 3e ping#6
+write 25 3f ping#5
+write 26 6006
+write 27 3f ping#6
 task camera 6
 write 28 00
 flush
@@ -79,8 +79,8 @@ wire 27 ok
 wire 28 ok
 send camera 10
 write 29 00
-write 30 3e ping#7
-write 31 5f0a
+write 30 3f ping#7
+write 31 600a
 task camera 10
 write 32 00
 flush
@@ -88,7 +88,7 @@ wire 29 ok
 wire 30 ok
 wire 31 ok
 wire 32 ok
-write 33 78
+write 33 79
 write 34 04000000000000000c
 flush
 wire 33 ok
@@ -99,12 +99,12 @@ flush
 wire 35 ok
 send camera 14
 write 36 00
-write 37 3e ping#8
-write 38 5f0e
+write 37 3f ping#8
+write 38 600e
 task camera 14
 task camera 14.0
 send camera 26
-write 39 5f1a
+write 39 601a
 task camera 14.1
 task camera 14.2
 task camera 14.3
@@ -115,22 +115,22 @@ task camera 26
 extra task camera 26
 send camera 15
 send motion 15
-write 40 670ff7ff7ffeffff03
-write 41 5f0f
-write 42 3e ping#9
+write 40 680ff7ff7ffeffff03
+write 41 600f
+write 42 3f ping#9
 task camera 15
 send block 16 17
-write 43 3e ping#10
-write 44 070000000000001234101101
+write 43 3f ping#10
+write 44 080000000000001234101101
 send camera 18
 send motion 18
-write 45 6712f6ff7ffeffff04
-write 46 5f12
-write 47 3e ping#11
+write 45 6812f6ff7ffeffff04
+write 46 6012
+write 47 3f ping#11
 task camera 18
 send camera 21
 send motion 21
-write 48 6715f5ff7ffeffff05
+write 48 6815f5ff7ffeffff05
 wire 36 failed StacklessClosedChannelException
 wire 37 failed StacklessClosedChannelException
 wire 38 failed StacklessClosedChannelException
@@ -144,9 +144,9 @@ wire 45 failed StacklessClosedChannelException
 wire 46 failed StacklessClosedChannelException
 wire 47 failed StacklessClosedChannelException
 wire 48 failed StacklessClosedChannelException
-write 49 5f15
+write 49 6015
 wire 49 failed StacklessClosedChannelException
-write 50 3e ping#12
+write 50 3f ping#12
 wire 50 failed StacklessClosedChannelException
 task camera 21
 task camera 21.0
@@ -180,38 +180,38 @@ caller 20 failed StacklessClosedChannelException
 caller 21 failed StacklessClosedChannelException
 open false
 out 00
-out 3e ping#0
-out 5f02
-out 77
-out 6703f3ff7ffeffff
-out 5f03
-out 3e ping#1
-out 5f04
-out 5f19
-out 5f05
-out 00
-out 00
-out 3e ping#2
-out 070000000000001234070801
-out 00
-out 00
-out 6708f9ff7ffffff9
-out 3e ping#3
-out 00
-out 2d0000000000000009
-out 00
-out 6706f6ff7ffeffff01
-out 3e ping#4
-out 00
-out 00
-out 3e ping#5
-out 5f06
-out 3e ping#6
-out 00
-out 00
-out 3e ping#7
-out 5f0a
-out 00
+out 3f ping#0
+out 6002
 out 78
+out 6803f3ff7ffeffff
+out 6003
+out 3f ping#1
+out 6004
+out 6019
+out 6005
+out 00
+out 00
+out 3f ping#2
+out 080000000000001234070801
+out 00
+out 00
+out 6808f9ff7ffffff9
+out 3f ping#3
+out 00
+out 2e0000000000000009
+out 00
+out 6806f6ff7ffeffff01
+out 3f ping#4
+out 00
+out 00
+out 3f ping#5
+out 6006
+out 3f ping#6
+out 00
+out 00
+out 3f ping#7
+out 600a
+out 00
+out 79
 out 04000000000000000c
 out 03

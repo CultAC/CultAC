@@ -1,31 +1,44 @@
 package ac.cult.cultac.network;
 
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.network.codec.ClientPacketCodecs;
 import ac.cult.cultac.network.logging.PacketLogObserver;
 import ac.cult.cultac.network.packet.FrameLease;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.*;
+import ac.cult.cultac.protocol.codec.entity.EntityPositionSyncCodec;
+import ac.cult.cultac.protocol.codec.entity.MoveEntityCodec;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.*;
 import io.netty.util.concurrent.EventExecutor;
+import it.unimi.dsi.fastutil.ints.IntCollection;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import java.lang.reflect.Method;
 import java.nio.channels.ClosedChannelException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.Nullable;
 
 /** Authoritative identity, player attachment and transport state for one channel. */
-public final class CultConnection implements CodecState, FrameLease.Source {
+public final class CultConnection
+        implements CodecState, FrameLease.Source, MoveEntityCodec.Sink, EntityPositionSyncCodec.Sink {
     private static final int CONTEXT_SLOTS = 256;
 
     private final Channel channel;
@@ -56,6 +69,8 @@ public final class CultConnection implements CodecState, FrameLease.Source {
 
     /** A movement was forwarded since the last forwarded tick end, for a client that ends its ticks. Owner only. */
     private boolean midClientTick;
+
+    private final ForwardHold forwardHold = new ForwardHold();
 
     private final List<Runnable> afterClientTick = new ArrayList<>();
 
@@ -88,18 +103,87 @@ public final class CultConnection implements CodecState, FrameLease.Source {
         flushPingSource = source;
     }
 
+    /** Takes over the ids of CultAC pings written for a player removed from this connection. */
+    public void retirePings(IntCollection ids) {
+        synchronized (retiredPings) {
+            retiredPings.addAll(ids);
+        }
+    }
+
+    /** Takes over the id of a CultAC ping its removed player writes after the removal. */
+    public void retirePing(int id) {
+        synchronized (retiredPings) {
+            retiredPings.add(id);
+        }
+    }
+
+    /** Whether {@code id} answers a retired CultAC ping; each id is taken once. */
+    public boolean takeRetiredPing(int id) {
+        synchronized (retiredPings) {
+            return retiredPings.remove(id);
+        }
+    }
+
+    /** Whether {@code id} answers a retired CultAC ping not yet taken; it takes nothing. */
+    public boolean holdsRetiredPing(int id) {
+        synchronized (retiredPings) {
+            return retiredPings.contains(id);
+        }
+    }
+
+    /** Takes every retired CultAC ping id not yet answered. */
+    public int[] drainRetiredPings() {
+        synchronized (retiredPings) {
+            int[] ids = retiredPings.toIntArray();
+            retiredPings.clear();
+            return ids;
+        }
+    }
+
+    /** Whether the connection completed a CultAC login. */
+    public boolean loginNotified() {
+        return loginNotified;
+    }
+
+    /**
+     * The state captured when the connection's player was taken out of inspection while the connection stayed open,
+     * the connection's continuation and {@link DormantWatch#LOGIN_NOTIFIED}; null while it is inspected.
+     */
+    public @Nullable Map<String, Object> dormant() {
+        return dormant;
+    }
+
+    /** Marks the connection dormant with the state its player left; on the packet owner, or before its login. */
+    public void dormant(Map<String, Object> state) {
+        dormant = Map.copyOf(state);
+    }
+
+    /** Takes the dormant mark off a connection whose player is inspected again; on the packet owner. */
+    void awake() {
+        dormant = null;
+    }
+
     private boolean ownerResolved, prepared;
     private Consumer<CultConnection> initializer = ignored -> {};
     private BiConsumer<Object, ChannelPromise> reentrantWriter;
     private java.util.function.IntSupplier flushPingSource;
+    /** Ids of CultAC pings whose player was removed while the connection stays open; guarded by itself. */
+    private final IntOpenHashSet retiredPings = new IntOpenHashSet(0);
     private volatile CompletableFuture<Void> removed;
     private volatile PacketLogObserver packetObserver = PacketLogObserver.NONE;
     private io.netty.util.concurrent.GenericFutureListener<io.netty.util.concurrent.Future<? super Void>> closeListener;
     private volatile ConnectionContinuation continuation;
+    private volatile @Nullable Map<String, Object> dormant;
     /** Codec contexts bound to this connection, by base identity; a slot holds one immutable context or none. */
     private final ProtocolContext[] contexts = new ProtocolContext[CONTEXT_SLOTS];
 
     private final FrameLease.Lender frameLender = new FrameLease.Lender();
+    private final SunkMove sunkMove = new SunkMove();
+    private final SunkPositionSync sunkPositionSync = new SunkPositionSync();
+    /** The encoder's current read may sink a move or a linear position sync. Owner only. */
+    private boolean sinksMoves;
+
+    private ClientPacketCodecs.MetadataReader metadataReader;
 
     public void packetObserver(PacketLogObserver observer) {
         packetObserver = Objects.requireNonNull(observer);
@@ -191,6 +275,105 @@ public final class CultConnection implements CodecState, FrameLease.Source {
     @Override
     public FrameLease lease(ByteBuf frame) {
         return frameLender.lease(frame);
+    }
+
+    /** Lets the read the encoder begins next sink a move or a linear position sync, or stops it. Model context only. */
+    @ApiStatus.Internal
+    public void sinkMoves(boolean sink) {
+        sinksMoves = sink;
+    }
+
+    @Override
+    public boolean sinksMove() {
+        return sinksMoves && !sunkMove.held;
+    }
+
+    @Override
+    @ApiStatus.Internal
+    public void move(
+            int entityId,
+            short x,
+            short y,
+            short z,
+            float yaw,
+            float pitch,
+            boolean onGround,
+            boolean hasPosition,
+            boolean hasRotation) {
+        sunkMove.hold(entityId, x, y, z, yaw, pitch, onGround, hasPosition, hasRotation);
+    }
+
+    @Override
+    public boolean sinksSteps(int steps) {
+        return sinksMove() && steps <= SunkMove.MAX_STEPS;
+    }
+
+    @Override
+    @ApiStatus.Internal
+    public void step(int index, short x, short y, short z, int ticks) {
+        sunkMove.step(index, x, y, z, ticks);
+    }
+
+    @Override
+    @ApiStatus.Internal
+    public void steppedMove(
+            int entityId,
+            int steps,
+            boolean startImmediately,
+            float yaw,
+            float pitch,
+            boolean onGround,
+            boolean hasRotation) {
+        sunkMove.holdStepped(entityId, steps, startImmediately, yaw, pitch, onGround, hasRotation);
+    }
+
+    /**
+     * The values of the move the encoder's read returned as {@link MoveEntityCodec#SUNK}, until it
+     * {@link SunkMove#release releases} them once its dispatch returns. Model context only.
+     */
+    @ApiStatus.Internal
+    public SunkMove sunkMove() {
+        return sunkMove;
+    }
+
+    @Override
+    public boolean sinksPositionSync() {
+        return sinksMoves && !sunkPositionSync.held;
+    }
+
+    @Override
+    @ApiStatus.Internal
+    public void positionSync(
+            int entityId,
+            double x,
+            double y,
+            double z,
+            float yaw,
+            float pitch,
+            float headYaw,
+            boolean hasHeadYaw,
+            boolean onGround) {
+        sunkPositionSync.hold(entityId, x, y, z, yaw, pitch, headYaw, hasHeadYaw, onGround);
+    }
+
+    /**
+     * The values of the position sync the encoder's read returned as {@link EntityPositionSyncCodec#SUNK}, until it
+     * {@link SunkPositionSync#release releases} them once its dispatch returns. Model context only.
+     */
+    @ApiStatus.Internal
+    public SunkPositionSync sunkPositionSync() {
+        return sunkPositionSync;
+    }
+
+    /** The entity metadata reader last built for this connection's registry names, or null. */
+    @ApiStatus.Internal
+    public ClientPacketCodecs.MetadataReader metadataReader() {
+        return metadataReader;
+    }
+
+    @ApiStatus.Internal
+    public void metadataReader(ClientPacketCodecs.MetadataReader reader) {
+        metadataReader = reader;
     }
 
     @Override
@@ -455,22 +638,55 @@ public final class CultConnection implements CodecState, FrameLease.Source {
             var values = platform.modelValues();
             if (values != null) values.beginConfiguration();
         }
+        if (packet instanceof ServerboundPlayerInput input && player != null) player.forwardedShift = input.shift();
+        // ServerPlayerGameMode handles the digs in the order they leave here; a dropped one never reaches it.
+        if (packet instanceof ServerboundPlayerAction dig && player != null) {
+            player.blockActionReconciler.digReachedServer(dig);
+        }
+        // ServerGamePacketListenerImpl#checkLimit counts the uses in the order and at the times they leave here.
+        if ((packet instanceof ServerboundUseItem || packet instanceof ServerboundUseItemOn) && player != null) {
+            player.blockActionReconciler.useReachedServer();
+        }
         if (type == ServerboundPackets.CLIENT_TICK_END || serverbound != ConnectionPhase.PLAY) clientTickEnded();
         else if (type == ServerboundPackets.MOVE_PLAYER
                 && packets.observed().supports(ServerboundPackets.CLIENT_TICK_END)) midClientTick = true;
     }
 
     /**
-     * Whether the server has been forwarded this client's movement and not yet the tick end that follows it: a packet
-     * forwarded now lands inside the client's tick. Never for a client without tick ends. On the channel loop.
+     * Whether the server has been forwarded this client's movement and not yet the tick end that follows it, or packets
+     * of the client's tick are held: a packet written to the server now lands inside the client's tick or ahead of
+     * packets the client sent before it. Never for a client without tick ends. On the channel loop.
      */
     public boolean midClientTick() {
-        return midClientTick && owner == channel.eventLoop();
+        return owner == channel.eventLoop() && (midClientTick || forwardHold.holds());
+    }
+
+    /** The serverbound packets processed and not yet forwarded. On the owner. */
+    public ForwardHold forwardHold() {
+        return forwardHold;
+    }
+
+    /**
+     * Names {@code packet} to go to the server in place of the held packet being received if that one is dropped.
+     * False when the packet being received is not held. On the owner.
+     */
+    public <R> boolean forwardIfHeldPacketDropped(PacketType<R> type, R packet) {
+        var encoded = packets.encode(ConnectionPhase.PLAY, type, packet, channel.alloc(), this);
+        if (encoded.frames().size() != 1) {
+            encoded.frames().forEach(ByteBuf::release);
+            throw new IllegalStateException("Inbound replacement must encode one physical frame");
+        }
+        return forwardHold.forwardIfDropped(encoded.frames().getFirst(), type, packet);
     }
 
     /** Runs {@code task} once, right after the next tick end is forwarded or the client leaves play. On the owner. */
     public void afterClientTick(Runnable task) {
         afterClientTick.add(Objects.requireNonNull(task));
+    }
+
+    /** Whether a task waits for the next forwarded tick end. On the owner. */
+    public boolean hasClientTickTasks() {
+        return !afterClientTick.isEmpty();
     }
 
     /** Releases tick-bound tasks after a forwarded tick end, leaving play, or the synthetic tick-end timeout. */
@@ -518,17 +734,23 @@ public final class CultConnection implements CodecState, FrameLease.Source {
             levelLost();
     }
 
-    /** Run before forwarding the ack to the host, which may immediately connect the next backend. */
+    /**
+     * Run before forwarding the ack to the host, which may immediately connect the next backend. A connection no newer
+     * generation adopts goes to {@link DormancyController#reconfiguring}.
+     */
     public boolean handoffAtReconfiguration() {
         if (!owner.inEventLoop()) throw new IllegalStateException("Hand-off requires the packet owner");
         var host = ac.cult.cultac.runtime.RuntimeEnvironment.host();
-        if (host == null || !host.platform().equals("velocity")) return true;
+        if (host != null && !host.platform().equals("velocity")) return true;
         var player = this.player;
+        var user = this.user;
+        // A dormant connection's player is gone; its user still names the native player.
+        var platformPlayer =
+                player != null ? player.platformPlayer : dormant != null && user != null ? user.getPlayer() : null;
         try {
-            host.handoff(
-                    channel,
-                    player == null || player.platformPlayer == null ? null : player.platformPlayer.getNative());
-            return true;
+            if (host != null && host.handoff(channel, platformPlayer == null ? null : platformPlayer.getNative()))
+                return true;
+            return DormancyController.reconfiguring(this);
         } catch (Throwable failure) {
             // The releasing generation's config decides: the adopting one failed and may not have loaded.
             if (CultAPI.INSTANCE.getConfigManager().failsOpen()) {

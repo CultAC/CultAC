@@ -23,7 +23,7 @@ class OlderClientActionsTest {
     @Test
     void supportedClientsPlaceInTheBundledModelStateSpace() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var version = player.getClass().getDeclaredField("resolvedClientVersion");
             version.setAccessible(true);
@@ -36,7 +36,8 @@ class OlderClientActionsTest {
             world.ensureValidationChunkLoaded(0, 0);
             int stone =
                     DataTables.defaults().registry().block("minecraft:stone").defaultState();
-            for (int protocol = 768; protocol <= 777; protocol++) {
+            for (ProtocolVersion client : ProtocolVersion.values()) {
+                int protocol = client.protocol();
                 version.set(player, ClientVersion.fromProtocolVersion(protocol));
                 player.registryState = new ClientComponentRegistries();
                 world.updateBlock(support, stone);
@@ -50,11 +51,8 @@ class OlderClientActionsTest {
                 assertEquals(1, player.getInventory().getHeldItem().getCount());
                 assertEquals(2, held.getCount());
                 var binding = player.registryState.blockSimulatorActions(
-                        ProtocolVersion.V26_3,
-                        ProtocolVersion.of(protocol),
-                        world.clientFeatures(),
-                        DataTables.defaults());
-                assertEquals(ProtocolVersion.V26_3, binding.states().target());
+                        ProtocolVersion.MODEL, client, world.clientFeatures(), DataTables.defaults());
+                assertEquals(ProtocolVersion.MODEL, binding.states().target());
                 assertEquals(stone, binding.states().toModel(stone));
             }
         }
@@ -63,7 +61,7 @@ class OlderClientActionsTest {
     @Test
     void anOlderClientKeepsItsOwnReceivedTagGeneration() throws Exception {
         try (var services = new RecordConsumerServices();
-                var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var version = fixture.player.getClass().getDeclaredField("resolvedClientVersion");
             version.setAccessible(true);
             version.set(fixture.player, ClientVersion.fromProtocolVersion(774));
@@ -74,7 +72,7 @@ class OlderClientActionsTest {
             state.appendTags(new RegistryTags(
                     Map.of("minecraft:block", new RegistryTags.Payload(Map.of("test:received", List.of(stone))))));
             var first = state.blockSimulatorActions(
-                    ProtocolVersion.V26_3,
+                    ProtocolVersion.MODEL,
                     ProtocolVersion.V1_21_11,
                     fixture.player.compensatedWorld.clientFeatures(),
                     data);
@@ -83,13 +81,13 @@ class OlderClientActionsTest {
             assertSame(
                     first,
                     state.blockSimulatorActions(
-                            ProtocolVersion.V26_3,
+                            ProtocolVersion.MODEL,
                             ProtocolVersion.V1_21_11,
                             fixture.player.compensatedWorld.clientFeatures(),
                             data));
             state.appendTags(new RegistryTags(Map.of("minecraft:block", RegistryTags.Payload.EMPTY)));
             var next = state.blockSimulatorActions(
-                    ProtocolVersion.V26_3,
+                    ProtocolVersion.MODEL,
                     ProtocolVersion.V1_21_11,
                     fixture.player.compensatedWorld.clientFeatures(),
                     data);

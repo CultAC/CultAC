@@ -13,22 +13,29 @@ import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.bedrock.player.BedrockPlayerState;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsG;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsM;
+import ac.cult.cultac.checks.impl.chat.ChatE;
 import ac.cult.cultac.checks.impl.combat.FairReach;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
+import ac.cult.cultac.events.packets.listeners.PacketPlayerWindow;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
+import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
+import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundLogin;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHealth;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundChatCommand;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
@@ -242,6 +249,58 @@ public final class PacketPlayerRespawnLifecycleTest {
         }
     }
 
+    /**
+     * ClientPacketListener#handleRespawn always creates a LocalPlayer, whose autoSpinAttackDmg starts at 0; only
+     * KEEP_ENTITY_DATA copies the old living flags, the spin bit among them.
+     */
+    @Test
+    public void respawnStartsANewLocalPlayerWithoutSpinAttackDamage() throws Exception {
+        OfflineCultTestBootstrap.installConfig();
+        for (byte kept : new byte[] {0, ClientboundRespawn.KEEP_ENTITY_DATA}) {
+            CultPlayer player = offlineJavaPlayer();
+            try {
+                player.isRiptidePose = true;
+                player.riptideSpinDamage = true;
+                ClientboundRespawn respawn = respawnPacket(kept);
+                new PacketPlayerRespawn()
+                        .onRespawn(sendEvent(player, ClientboundPackets.RESPAWN, respawn), player, respawn);
+                assertTrue("before the proof", player.riptideSpinDamage);
+                player.lastTransactionReceived.set(1);
+                player.latencyUtils.handleNettySyncTransaction(1);
+
+                assertFalse("kept " + kept, player.riptideSpinDamage);
+                assertEquals("kept " + kept, kept != 0, player.isRiptidePose);
+            } finally {
+                OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
+            }
+        }
+    }
+
+    /** ClientPacketListener#handleLogin creates a LocalPlayer only where none exists, and keeps one that does. */
+    @Test
+    public void loginResetsTheSpinAttackDamageOnlyOfANewLocalPlayer() throws Exception {
+        OfflineCultTestBootstrap.installConfig();
+        for (boolean present : new boolean[] {false, true}) {
+            CultPlayer player = offlineJavaPlayer();
+            try {
+                player.packetStateData.javaLocalPlayerPresent = present;
+                player.isRiptidePose = true;
+                player.riptideSpinDamage = true;
+                ClientboundLogin login = loginPacket(true);
+                var event = sendEvent(player, ClientboundPackets.LOGIN, login);
+                new PacketPlayerRespawn().onLogin(event, player, login);
+                event.tasksAfter().forEach(Runnable::run);
+                player.lastTransactionReceived.set(1);
+                player.latencyUtils.handleNettySyncTransaction(1);
+
+                assertEquals("present " + present, present, player.riptideSpinDamage);
+                assertEquals("present " + present, present, player.isRiptidePose);
+            } finally {
+                OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
+            }
+        }
+    }
+
     @Test
     public void respawnKeepsTheSentKeysOnlyWithKeptEntityData() throws Exception {
         OfflineCultTestBootstrap.installConfig();
@@ -262,6 +321,39 @@ public final class PacketPlayerRespawnLifecycleTest {
                         player.packetStateData.knownInput);
             } finally {
                 OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
+            }
+        }
+    }
+
+    /**
+     * ClientPacketListener#handleRespawn copies a dead Java player's zero health to the new LocalPlayer only with
+     * KEEP_ENTITY_DATA. Geyser's JavaRespawnTranslator restores a Bedrock player's health on every respawn.
+     */
+    @Test
+    public void onlyAJavaRespawnKeepingEntityDataKeepsTheDeadPlayersHealth() throws Exception {
+        OfflineCultTestBootstrap.installConfig();
+        for (boolean bedrock : new boolean[] {false, true}) {
+            for (byte kept = 0; kept < 4; kept++) {
+                CultPlayer player = offlinePlayer(bedrock);
+                String label = (bedrock ? "bedrock" : "java") + " kept " + kept;
+                try {
+                    PacketPlayerRespawn listener = new PacketPlayerRespawn();
+                    ClientboundSetHealth lethal = new ClientboundSetHealth(0.0F, 20, 5.0F);
+                    listener.onSetHealth(sendEvent(player, ClientboundPackets.SET_HEALTH, lethal), player, lethal);
+                    acknowledge(player, player.lastTransactionSent.get() + 1);
+                    assertFalse(label, player.compensatedEntities.getSelf().actionAlive);
+
+                    ClientboundRespawn respawn = respawnPacket(kept);
+                    listener.onRespawn(sendEvent(player, ClientboundPackets.RESPAWN, respawn), player, respawn);
+                    acknowledge(player, player.lastTransactionSent.get() + 1);
+
+                    boolean dead = !bedrock && (kept & ClientboundRespawn.KEEP_ENTITY_DATA) != 0;
+                    var self = player.compensatedEntities.getSelf();
+                    assertEquals(label, !dead, self.actionAlive);
+                    assertEquals(label, dead, self.isDead);
+                } finally {
+                    OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
+                }
             }
         }
     }
@@ -570,6 +662,63 @@ public final class PacketPlayerRespawnLifecycleTest {
                 OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
             }
         }
+    }
+
+    @Test
+    public void aBackendSwitchClosesTheScreenOfTheOldLevelButNotOneOpenedAfterTheLogin() throws Exception {
+        OfflineCultTestBootstrap.installConfig();
+        CultPlayer player = offlineJavaPlayer();
+        try {
+            player.user.bind(mock(PlatformPlayer.class));
+            openScreen(player, 7);
+            assertTrue(player.openWindow.mustBeOpen());
+
+            var listener = new PacketPlayerRespawn();
+            listener.onStartConfiguration(null, player, null);
+            ClientboundLogin login = loginPacket(true);
+            var loginEvent = sendEvent(player, ClientboundPackets.LOGIN, login);
+            int receipt = player.lastTransactionSent.get() + 1;
+            listener.onLogin(loginEvent, player, login);
+            loginEvent.tasksAfter().forEach(Runnable::run);
+            acknowledge(player, receipt);
+
+            ChatE chat = spy(new ChatE(player));
+            doReturn(true).when(chat).flag();
+            doReturn(true).when(chat).shouldModifyPackets();
+            var command = new ServerboundChatCommand("spawn");
+            chat.onCommand(
+                    new PacketReceiveEvent<>(
+                            player.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND, command),
+                    player,
+                    command);
+            verify(chat, never()).flag();
+            assertEquals(0, player.openWindow.getTicksOpen());
+
+            openScreen(player, 1);
+            chat.onCommand(
+                    new PacketReceiveEvent<>(
+                            player.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND, command),
+                    player,
+                    command);
+            verify(chat).flag();
+        } finally {
+            OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
+        }
+    }
+
+    private static void openScreen(CultPlayer player, int id) {
+        int sent = player.lastTransactionSent.get();
+        var packet = new ClientboundOpenScreen(id, "minecraft:generic_9x1");
+        var event = sendEvent(player, ClientboundPackets.OPEN_SCREEN, packet);
+        new PacketPlayerWindow().onOpenScreen(event, player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+        acknowledge(player, sent + 1);
+        acknowledge(player, sent + 2);
+    }
+
+    private static void acknowledge(CultPlayer player, int transaction) {
+        player.lastTransactionReceived.set(transaction);
+        player.latencyUtils.handleNettySyncTransaction(transaction);
     }
 
     private static ClientboundRespawn respawnPacket() {

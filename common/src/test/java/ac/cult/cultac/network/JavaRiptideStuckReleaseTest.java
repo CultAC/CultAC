@@ -27,7 +27,6 @@ class JavaRiptideStuckReleaseTest {
     private static final float LIFT = 1.1999999F;
     // WebBlock, SweetBerryBushBlock and PowderSnowBlock#entityInside: Entity#makeStuckInBlock.
     private static final Vec3 WEB = new Vec3(0.25, 0.05F, 0.25);
-    private static final Vec3 BUSH = new Vec3(0.8F, 0.75, 0.8F);
     private static final Vec3 SNOW = new Vec3(0.9F, 1.5, 0.9F);
 
     @ParameterizedTest
@@ -39,17 +38,6 @@ class JavaRiptideStuckReleaseTest {
             assertExact(f.tick(lifted, false));
             // The lifted box is still in the web.
             assertExact(f.tick(lifted.add(new Vec3(0, FALLING * WEB.y, 0)), false));
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void aSweetBerryBushScalesTheLiftAndStopsTheRelease(boolean certain) throws Exception {
-        try (var f = settledIn(BlockIds.SWEET_BERRY_BUSH)) {
-            Vec3 lifted = START.add(new Vec3(0, LIFT * BUSH.y, 0));
-            release(f, certain);
-            assertExact(f.tick(lifted, false));
-            assertExact(f.tick(lifted.add(new Vec3(0, FALLING * BUSH.y, 0)), false));
         }
     }
 

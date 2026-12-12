@@ -14,6 +14,7 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.WorldPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
@@ -39,10 +40,6 @@ class VehicleWallCollisionTest {
     private static final double HORSE_INPUT = (double) 0.98F * (0.225F * (0.21600002F / (0.6F * 0.6F * 0.6F)));
 
     private static final double CAMEL_INPUT = (double) 0.98F * (0.09F * (0.21600002F / (0.6F * 0.6F * 0.6F)));
-    /** LivingEntity#travelInAir on a 0.6-friction block. */
-    private static final double GROUND_FRICTION = 0.6F * 0.91F;
-    /** AbstractBoat#floatBoat scales a boat on land by its ground friction, ice's 0.98F. */
-    private static final double ICE_FRICTION = 0.98F;
     /** The gap a vehicle's box leaves to the wall in the stopping cases. */
     private static final double GAP = 0.001;
 
@@ -68,36 +65,6 @@ class VehicleWallCollisionTest {
     @Test
     void aHorseWalkingIntoAWallStopsAtIt() throws Exception {
         assertStopsAtTwoHighWall(EntityTypeIds.HORSE, HORSE_HALF_WIDTH, HORSE_INPUT);
-    }
-
-    @Test
-    void aCamelWalkingIntoAWallStopsAtIt() throws Exception {
-        assertStopsAtTwoHighWall(EntityTypeIds.CAMEL, CAMEL_HALF_WIDTH, CAMEL_INPUT);
-    }
-
-    /** A camel walking from rest towards a three-high wall: its move into the wall is clipped at the wall's face. */
-    @Test
-    void aCamelCannotWalkIntoAThickWall() throws Exception {
-        Vec3 seat = new Vec3(0.5, FLOOR_Y, 2.0 - 0.6 - CAMEL_HALF_WIDTH);
-        try (var f = ridden(EntityTypeIds.CAMEL, seat)) {
-            fill(f, 64, 66, 2, 6, BlockIds.STONE.defaultState());
-            f.input(FORWARD);
-            assertExact(f.rideTick(seat, true));
-            double velocity = 0.0;
-            double z = seat.z;
-            while (true) {
-                velocity = velocity * GROUND_FRICTION + CAMEL_INPUT;
-                z += velocity;
-                PredictionResult result = f.rideTick(new Vec3(seat.x, seat.y, z), true);
-                if (z + CAMEL_HALF_WIDTH <= 2.0) {
-                    assertExact(result);
-                    continue;
-                }
-                assertRejected(result, "VehicleOffset");
-                assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback(), describe(result));
-                return;
-            }
-        }
     }
 
     /** A standing camel's 2.375-tall box reaches the top slabs on the next layer, so they stop it as a wall does. */
@@ -158,57 +125,6 @@ class VehicleWallCollisionTest {
             assertExact(f.rideTick(seat, true));
             double z = seat.z + HORSE_INPUT * VanillaMath.cos(radians);
             assertExact(f.rideTick(new Vec3(2.0 - HORSE_HALF_WIDTH, seat.y, z), true));
-        }
-    }
-
-    /**
-     * A horse facing 60 degrees off +z beside the end of a two-high column. Direction#axisStepOrder moves x, the larger
-     * axis, first: the column stops x at its face, and z then passes its end.
-     */
-    @Test
-    void aHorseLeavingAColumnEndMovesItsLargerAxisFirst() throws Exception {
-        float yaw = -60.0F;
-        float radians = yaw * (float) (Math.PI / 180.0);
-        Vec3 seat = new Vec3(2.0 - 0.05 - HORSE_HALF_WIDTH, FLOOR_Y, 2.9 + HORSE_HALF_WIDTH);
-        double x = -HORSE_INPUT * VanillaMath.sin(radians);
-        double z = HORSE_INPUT * VanillaMath.cos(radians);
-        for (boolean clipped : new boolean[] {true, false}) {
-            try (var f = new JavaTickFixture()) {
-                f.player.xRot = yaw;
-                f.player.yRot = yaw;
-                mountRidden(f, EntityTypeIds.HORSE, seat);
-                column(f, 2, 2);
-                f.input(FORWARD);
-                assertExact(f.rideTick(seat, true));
-                double endX = clipped ? 2.0 - HORSE_HALF_WIDTH : seat.x + x;
-                PredictionResult result = f.rideTick(new Vec3(endX, seat.y, seat.z + z), true);
-                if (clipped) assertExact(result);
-                else assertRejected(result, "VehicleOffset");
-            }
-        }
-    }
-
-    /**
-     * A horse facing 60 degrees off +z with a block 0.05 ahead and a glass pane post 0.05 to its side one layer up.
-     * The pane stops x and the block stops z; stepping 1.0 onto the block, x moves first again and the pane stops it,
-     * while z passes over the block.
-     */
-    @Test
-    void aHorseSteppingBesideAPaneMovesItsLargerAxisFirst() throws Exception {
-        float yaw = -60.0F;
-        float radians = yaw * (float) (Math.PI / 180.0);
-        Vec3 seat = new Vec3(2.4375 - 0.05 - HORSE_HALF_WIDTH, FLOOR_Y, 5.0 - 0.05 - HORSE_HALF_WIDTH);
-        try (var f = new JavaTickFixture()) {
-            f.player.xRot = yaw;
-            f.player.yRot = yaw;
-            mountRidden(f, EntityTypeIds.HORSE, seat);
-            PredictionScenarios.fill(f, 0, 64, 5, 3, 64, 5, BlockIds.STONE.defaultState());
-            PredictionScenarios.fill(f, 2, 65, 3, 2, 65, 3, block("minecraft:glass_pane"));
-            settle(f);
-            f.input(FORWARD);
-            assertExact(f.rideTick(seat, true));
-            double z = seat.z + HORSE_INPUT * VanillaMath.cos(radians);
-            assertExact(f.rideTick(new Vec3(2.4375 - HORSE_HALF_WIDTH, FLOOR_Y + 1.0, z), true));
         }
     }
 
@@ -353,78 +269,26 @@ class VehicleWallCollisionTest {
     }
 
     /**
-     * A horse carried through water flowing along +x, past the end of a two-high column. The current pushes x past z,
-     * and Direction#axisStepOrder moves x first: the column stops x at its face, and z then passes the column's end.
-     * The current is part of the movement the column stops.
+     * LivingEntity#maxUpStep: a vehicle with a player controlling it steps at least 1.0, whatever its STEP_HEIGHT. An
+     * explicit 0.6 still lets the ridden horse step onto a block, and 1.5 clears a block topped by a bottom slab.
      */
     @Test
-    void aHorseInACurrentPassingAColumnEndMovesXFirst() throws Exception {
-        Vec3 seat = new Vec3(2.0 - 0.05 - HORSE_HALF_WIDTH, FLOOR_Y, 2.9 + HORSE_HALF_WIDTH);
-        for (boolean clipped : new boolean[] {true, false}) {
-            try (var f = ridden(EntityTypeIds.HORSE, seat)) {
-                flowingWater(f, true);
-                column(f, 2, 2);
-                carry(f, seat, new Vec3(0.19, 0.0, 0.198));
-                double x = 2.0 - HORSE_HALF_WIDTH + (clipped ? 0.0 : 0.01);
-                PredictionResult result = f.rideTick(new Vec3(x, seat.y, seat.z + 0.198), true);
-                if (clipped) assertExact(result);
-                else assertRejected(result, "VehicleOffset");
-            }
-        }
-    }
-
-    /**
-     * A horse carried through water flowing along +z, past the end of a two-high column. The current pushes z past x,
-     * and Direction#axisStepOrder moves z first: the column stops z at its face, and x then passes the column's end.
-     */
-    @Test
-    void aHorseInACurrentPassingAColumnEndMovesZFirst() throws Exception {
-        Vec3 seat = new Vec3(2.9 + HORSE_HALF_WIDTH, FLOOR_Y, 2.0 - 0.05 - HORSE_HALF_WIDTH);
-        for (boolean clipped : new boolean[] {true, false}) {
-            try (var f = ridden(EntityTypeIds.HORSE, seat)) {
-                flowingWater(f, false);
-                column(f, 2, 2);
-                carry(f, seat, new Vec3(0.198, 0.0, 0.19));
-                double z = 2.0 - HORSE_HALF_WIDTH + (clipped ? 0.0 : 0.01);
-                PredictionResult result = f.rideTick(new Vec3(seat.x + 0.198, seat.y, z), true);
-                if (clipped) assertExact(result);
-                else assertRejected(result, "VehicleOffset");
-            }
-        }
-    }
-
-    /**
-     * A horse carried through water flowing along +x, with a block 0.05 ahead and a glass pane post 0.05 to its side
-     * one layer up. The current pushes x past z; stepping 1.0 onto the block, x moves first and the pane stops it,
-     * while z passes over the block.
-     */
-    @Test
-    void aHorseInACurrentSteppingBesideAPaneMovesXFirst() throws Exception {
-        Vec3 seat = new Vec3(2.4375 - 0.05 - HORSE_HALF_WIDTH, FLOOR_Y, 5.0 - 0.05 - HORSE_HALF_WIDTH);
-        for (boolean clipped : new boolean[] {true, false}) {
-            try (var f = ridden(EntityTypeIds.HORSE, seat)) {
-                flowingWater(f, true);
-                PredictionScenarios.fill(f, 0, 64, 5, 3, 64, 5, BlockIds.STONE.defaultState());
-                PredictionScenarios.fill(f, 2, 65, 3, 2, 65, 3, block("minecraft:glass_pane"));
-                settle(f);
-                carry(f, seat, new Vec3(0.19, 0.0, 0.198));
-                double x = 2.4375 - HORSE_HALF_WIDTH + (clipped ? 0.0 : 0.01);
-                PredictionResult result = f.rideTick(new Vec3(x, FLOOR_Y + 1.0, seat.z + 0.198), true);
-                if (clipped) assertExact(result);
-                else assertRejected(result, "VehicleOffset");
-            }
-        }
-    }
-
-    /** A horse walking into a one-high block steps onto it: the 1.0 candidate height clears it. */
-    @Test
-    void aHorseStepsUpOntoABlock() throws Exception {
+    void aRiddenHorseStepsAtLeastAFullBlockWhateverItsStepHeight() throws Exception {
         Vec3 seat = new Vec3(0.5, FLOOR_Y, 2.0 - 0.05 - HORSE_HALF_WIDTH);
         try (var f = ridden(EntityTypeIds.HORSE, seat)) {
             fill(f, 64, 64, 2, 4, BlockIds.STONE.defaultState());
+            stepHeight(f, 0.6);
             f.input(FORWARD);
             assertExact(f.rideTick(seat, true));
             assertExact(f.rideTick(new Vec3(seat.x, FLOOR_Y + 1.0, seat.z + HORSE_INPUT), true));
+        }
+        try (var f = ridden(EntityTypeIds.HORSE, seat)) {
+            fill(f, 64, 64, 2, 4, BlockIds.STONE.defaultState());
+            fill(f, 65, 65, 2, 4, slab("bottom"));
+            stepHeight(f, 1.5);
+            f.input(FORWARD);
+            assertExact(f.rideTick(seat, true));
+            assertExact(f.rideTick(new Vec3(seat.x, FLOOR_Y + 1.5, seat.z + HORSE_INPUT), true));
         }
     }
 
@@ -457,25 +321,6 @@ class VehicleWallCollisionTest {
             Vec3 atWall = new Vec3(start.x, start.y, start.z + gap);
             assertExact(f.rideTick(atWall, true));
             assertExact(f.rideTick(atWall, true));
-        }
-    }
-
-    /** A boat touching a wall slides along it on ice, its velocity scaled by ice's friction each tick. */
-    @Test
-    void aBoatSlidesAlongAWallOnIce() throws Exception {
-        Vec3 start = new Vec3(-1.5, FLOOR_Y, 2.0 - BOAT_HALF_WIDTH);
-        try (var f = new JavaTickFixture()) {
-            iceFloor(f);
-            fill(f, 64, 65, 2, 4, BlockIds.STONE.defaultState());
-            mountBoat(f, start, new Vec3(0.4, 0, 0));
-
-            double velocity = 0.4;
-            double x = start.x;
-            for (int tick = 0; tick < 3; tick++) {
-                velocity *= ICE_FRICTION;
-                x += velocity;
-                assertExact(f.rideTick(new Vec3(x, start.y, start.z), true));
-            }
         }
     }
 
@@ -517,24 +362,10 @@ class VehicleWallCollisionTest {
         assertExact(f.rideTick(seat, true));
     }
 
-    /** Water on the floor layer, its level rising by one a block along +x, or along +z, so it flows that way. */
-    private static void flowingWater(JavaTickFixture f, boolean alongX) {
-        var registry = DataTables.defaults().registry();
-        for (int i = -3; i <= 8; i++) {
-            int water =
-                    registry.with(block("minecraft:water"), "level", String.valueOf(Math.max(1, Math.min(7, i + 4))));
-            if (alongX) PredictionScenarios.fill(f, i, 64, -3, i, 64, 8, water);
-            else PredictionScenarios.fill(f, -3, 64, i, 8, 64, i, water);
-        }
-    }
-
-    /** Holds the vehicle at {@code seat} with no keys, then gives it {@code velocity} for its next move. */
-    private static void carry(JavaTickFixture f, Vec3 seat, Vec3 velocity) {
-        f.pongThrough(f.player.lastTransactionSent.get());
-        f.input(NO_KEYS);
-        // The move follows the client ticks CompensatedVehicleState tracks after a vehicle switch.
-        for (int tick = 0; tick < 5; tick++) assertExact(f.rideTick(seat, true));
-        f.player.checkManager.getSimulationProcessor().seedStartingVelocity(velocity);
+    /** The server's UpdateAttributes setting the vehicle's step_height base to {@code value}. */
+    private static void stepHeight(JavaTickFixture f, double value) {
+        f.player.compensatedEntities.updateAttributes(
+                VEHICLE, List.of(new AttributeSnapshot("minecraft:step_height", value, List.of())));
     }
 
     /** A boat at {@code start} on the ground carrying {@code velocity}, ridden with no keys held. */

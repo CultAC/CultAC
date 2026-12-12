@@ -186,7 +186,7 @@ public final class ClientWorldRegistries {
             ProtocolVersion source,
             Map<String, RegistryTags.Payload> tags,
             boolean contentsReceived) {
-        if (source != ProtocolVersion.V26_3 && !contentsReceived) {
+        if (source != ProtocolVersion.MODEL && !contentsReceived) {
             // RegistryDataCollector.loadOnlyTags keeps the registries and replaces only the supplied tag sets.
             var next = data;
             for (var entry : tags.entrySet())
@@ -194,12 +194,12 @@ public final class ClientWorldRegistries {
             return new Generation(next, timelines, paintings, initialPainting);
         }
         var generation = new Generation(data, timelines, paintings, initialPainting);
-        if (source != ProtocolVersion.V26_3 || contentsReceived) {
+        if (source != ProtocolVersion.MODEL || contentsReceived) {
             var registries = new HashMap<String, List<Definition>>();
             for (String registry : REGISTRIES) {
                 var entries = received.get(registry);
                 List<Definition> values;
-                if (source == ProtocolVersion.V26_3)
+                if (source == ProtocolVersion.MODEL)
                     values = entries == null
                             ? List.of()
                             : entries.stream()
@@ -208,10 +208,10 @@ public final class ClientWorldRegistries {
                 else values = older(registry, entries, source);
                 registries.put(registry, values);
             }
-            generation = derive(new Data(registries, source == ProtocolVersion.V26_3 ? Map.of() : olderTags(received)));
+            generation = derive(new Data(registries, source == ProtocolVersion.MODEL ? Map.of() : olderTags(received)));
             var paintings = received.get(PAINTINGS);
             // Painting.defineSynchedData reads the client's first received variant.
-            if (source != ProtocolVersion.V26_3
+            if (source != ProtocolVersion.MODEL
                     && paintings != null
                     && !paintings.isEmpty()
                     && generation
@@ -227,7 +227,7 @@ public final class ClientWorldRegistries {
         var next = generation.data();
         for (var entry : tags.entrySet()) {
             var payload = entry.getValue();
-            if ((source == ProtocolVersion.V26_3 ? !contentsReceived || !payload.isEmpty() : !payload.isEmpty())
+            if ((source == ProtocolVersion.MODEL ? !contentsReceived || !payload.isEmpty() : !payload.isEmpty())
                     && REGISTRIES.contains(entry.getKey())) next = withTags(next, entry.getKey(), payload);
         }
         return new Generation(next, generation.timelines(), generation.paintings(), generation.initialPainting());
@@ -316,7 +316,7 @@ public final class ClientWorldRegistries {
                 ? WorldRegistryJson.dimension(nbt)
                 : NbtJson.encode(nbt).getAsJsonObject();
         String encoded = registry.equals(DIMENSIONS)
-                ? ModelDimensions.project(entry.name(), json.toString(), source, ProtocolVersion.V26_3)
+                ? ModelDimensions.project(entry.name(), json.toString(), source, ProtocolVersion.MODEL)
                 : json.toString();
         return new Definition(entry.name(), new ClientWorldDefaults.Entry(nbt, encoded));
     }

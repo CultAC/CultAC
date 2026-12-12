@@ -83,6 +83,9 @@ public class SimulationContext implements DebugText.Recordable {
     boolean gliding;
     // Index at 0, null = none
     Integer jumpAmplifier;
+    /** The slow falling amplifier of the entity in control while this tick travels, or null. */
+    @Setter
+    Integer slowFallingAmplifier;
     float depthStriderLevel;
     int swiftSneakLevel;
 
@@ -134,6 +137,10 @@ public class SimulationContext implements DebugText.Recordable {
 
     @Setter
     KnownInput boatInputs = KnownInput.DEFAULT;
+
+    /** The keys of the last PLAYER_INPUT the client sent before this tick's movement. */
+    @Setter
+    KnownInput keys = KnownInput.DEFAULT;
 
     MainSupportingBlockData lastTickMainSupportingBlockData;
     Pose pose;
@@ -297,8 +304,7 @@ public class SimulationContext implements DebugText.Recordable {
     public boolean stopsFallFlyingAfterTravel() {
         // LivingEntity#travel prioritizes fluids. In dry travelFallFlying,
         // stopFallFlying runs AFTER travelInAir, even if the move leaves the climbable.
-        return vehicle == null
-                && gliding
+        return gliding
                 && version.isNewerThanOrEquals(ClientVersion.V_1_21_5)
                 && worldData.getClimbingAtStart().determinePessimistically()
                 && !worldData.maybeInLiquid();
@@ -326,7 +332,12 @@ public class SimulationContext implements DebugText.Recordable {
         if (getVehicle() != null) {
             return GetBoundingBox.getBoundingBoxFromPosAndSize(out, end.x, end.y, end.z, getMaxWidth(), getMaxHeight());
         }
-        return GetBoundingBox.getBoundingBoxFromPosAndSize(out, end.x, end.y, end.z, getMaxWidth(), getMaxHeight())
+        return getToMaximumExtent(out, scale);
+    }
+
+    /** {@link #getToMaximumExtent(SimpleCollisionBox)} of a player outside a vehicle at {@code scale}. */
+    public SimpleCollisionBox getToMaximumExtent(SimpleCollisionBox out, float scale) {
+        return GetBoundingBox.getBoundingBoxFromPosAndSize(out, end.x, end.y, end.z, 0.6f * scale, 1.8f * scale)
                 .expand(getMovementThreshold());
     }
 
@@ -416,9 +427,9 @@ public class SimulationContext implements DebugText.Recordable {
 
     /** Radius of the circular horizontal input allowance around the input-free movement of {@code candidate}. */
     public double getHorizontalInputRadius(CultPlayer player, PredVector candidate) {
-        return getVehicle() == null
-                ? getHorizontalInputAllowance(player, getSprintOutcome(player, candidate))
-                : getMaxSpeed(player);
+        if (getVehicle() == null) return getHorizontalInputAllowance(player, getSprintOutcome(player, candidate));
+        // LivingEntity#travelFallFlying moves without moveRelative, so a dry glide takes no input.
+        return usesFallFlyingMovement() && !worldData.maybeInLiquid() ? 0.0D : getMaxSpeed(player);
     }
 
     /**
@@ -507,6 +518,27 @@ public class SimulationContext implements DebugText.Recordable {
             groundMoveRelativeSpeeds[outcome.ordinal()] = cached;
         }
         return cached;
+    }
+
+    /**
+     * LivingEntity#travelInWater's moveRelative speed for a player in water, for each getSpeed() the client's sprint
+     * modifier allows in {@code outcome} when water_movement_efficiency raises the speed toward it.
+     */
+    public float[] getWaterMoveRelativeSpeeds(CultPlayer player, ClientSprintState.Outcome outcome) {
+        if (vehicle != null || player.isFlying || waterMovementEfficiency <= 0 || !sprintModifier) {
+            return new float[] {getMoveRelativeSpeed(player, true, true, false)};
+        }
+        double[] speeds = entities.getPossiblePlayerMovementSpeeds(!player.sprintState.modifier(), outcome);
+        float[] water = new float[speeds.length];
+        for (int i = 0; i < speeds.length; i++) water[i] = waterSpeed(speeds[i]);
+        return water;
+    }
+
+    /** LivingEntity#travelInWater's 0.02 raised toward getSpeed() by water_movement_efficiency. */
+    private float waterSpeed(double livingSpeed) {
+        float speed = 0.02f;
+        speed += ((float) livingSpeed - speed) * waterMovementEfficiency;
+        return speed;
     }
 
     private double sprintSpeedMultiplier(CultPlayer player, boolean onGround, boolean fluid) {
@@ -606,17 +638,12 @@ public class SimulationContext implements DebugText.Recordable {
         // Player#isAffectedByFluids is false in flight, so LivingEntity#travel takes travelInAir in water and lava.
         boolean fluidTravel = vehicle != null || !player.isFlying;
         if (water && fluidTravel) {
-            float speed = 0.02f;
-
-            if (waterMovementEfficiency > 0) {
-                // A player's getSpeed carries minecraft:sprinting only while applied; a vehicle's is getRiddenSpeed
-                float livingSpeed = (float)
-                        (vehicle == null && sprintModifier
-                                ? entities.getMaxPlayerMovementSpeed(!player.sprintState.modifier(), outcome)
-                                : normalSpeed);
-                speed += (livingSpeed - speed) * waterMovementEfficiency;
-            }
-            return speed;
+            if (waterMovementEfficiency <= 0) return 0.02f;
+            // A player's getSpeed carries minecraft:sprinting only while applied; a vehicle's is getRiddenSpeed
+            return waterSpeed(
+                    vehicle == null && sprintModifier
+                            ? entities.getMaxPlayerMovementSpeed(!player.sprintState.modifier(), outcome)
+                            : normalSpeed);
         }
 
         if (lava && fluidTravel) {
@@ -738,6 +765,7 @@ public class SimulationContext implements DebugText.Recordable {
         sb.append(", lastSneaking=").append(lastSneaking);
         sb.append(", gliding=").append(gliding);
         sb.append(", jumpAmplifier=").append(jumpAmplifier);
+        sb.append(", slowFallingAmplifier=").append(slowFallingAmplifier);
         sb.append(", depthStriderLevel=").append(depthStriderLevel);
         sb.append(", swiftSneakLevel=").append(swiftSneakLevel);
         sb.append(", isSprinting=").append(isSprinting);
@@ -758,6 +786,7 @@ public class SimulationContext implements DebugText.Recordable {
         sb.append(", lastStuckSpeed=").append(lastStuckSpeed);
         sb.append(", horseInputs=").append(horseInputs);
         sb.append(", boatInputs=").append(boatInputs);
+        sb.append(", keys=").append(keys);
         sb.append(", lastTickMainSupportingBlockData=").append(lastTickMainSupportingBlockData);
         sb.append(", pose=").append(pose);
         sb.append(", scale=").append(scale);

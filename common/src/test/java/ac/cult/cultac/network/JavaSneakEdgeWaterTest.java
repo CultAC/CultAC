@@ -1,6 +1,7 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
+import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -23,6 +24,7 @@ import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.nmsutil.Collisions;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -62,8 +64,6 @@ class JavaSneakEdgeWaterTest {
             new ServerboundPlayerInput(true, false, true, false, false, true, true);
     private static final ServerboundPlayerInput SPRINT_KEY =
             new ServerboundPlayerInput(false, false, false, false, false, false, true);
-    private static final ServerboundPlayerInput FORWARD_SPRINT_KEY =
-            new ServerboundPlayerInput(true, false, false, false, false, false, true);
     // JavaTickFixture's floor ends at x = 9; the player's box overhangs it by 0.299.
     private static final double EDGE_X = 9.299;
 
@@ -211,6 +211,112 @@ class JavaSneakEdgeWaterTest {
     }
 
     /**
+     * A walker sinking through a still pool presses shift a tick above the floor, next to its edge, and holds it on
+     * landing. Player#isAboveGround backs off the sinking move already, deltaMovement keeps the move toward the drop
+     * with the full input of the tick shift went down, and the crouched ticks on the floor build on it until releasing
+     * shift moves on all of it. The moves are a real client's, translated onto the fixture: its edge z = -37 becomes 1.
+     */
+    @Test
+    void theEdgeAShiftInTheWaterHoldsIsReleasedOnTheFloor() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            sinkTowardTheEdge(f, SINKING_OTHER_REALITY);
+            assertSinkingExact(f, 137.9309549836505, 102.0580211498264, -37.27220213402329, false);
+            assertSinkingExact(f, 138.00121691277974, 102.0, -37.27220213402329, true);
+            assertSinkingExact(f, 138.0622018330633, 102.0, -37.27220213402329, true);
+            assertSinkingExact(f, 138.11576514615976, 102.0, -37.27220213402329, true);
+            assertSinkingExact(f, 138.16339117341806, 102.0, -37.27220213402329, true);
+
+            f.input(WALK);
+            assertSinkingExact(f, 138.20626737193504, 102.0, -37.30234539580996, true);
+        }
+    }
+
+    /** The same release moving 0.03 further toward the drop than the deltaMovement both realities hide. */
+    @Test
+    void aReleaseBeyondTheVelocityTheRealitiesHideFlagsSpeed() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            sinkTowardTheEdge(f, SINKING_OTHER_REALITY);
+            holdSinkingEdge(f);
+            f.input(WALK);
+            assertSpeed(f.tick(sinkingRecorded(138.20626737193504, 102.0, -37.33234539580996), true));
+        }
+    }
+
+    /**
+     * The same release when the other reality starts 0.05 faster toward the drop: Player#maybeBackOffFromEdge steps
+     * both moves back to the same position, so each reality carries its own deltaMovement and the client's is one.
+     */
+    @Test
+    void aReleaseFromRealitiesHidingDifferentVelocityMovesOnTheClientsOwn() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            sinkTowardTheEdge(f, SINKING_START.add(0.0, 0.0, -0.05));
+            assertSinkingExact(f, 137.9309549836505, 102.0580211498264, -37.27220213402329, false);
+            assertEquals(
+                    2, f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels().size());
+            assertSinkingExact(f, 138.00121691277974, 102.0, -37.27220213402329, true);
+            assertSinkingExact(f, 138.0622018330633, 102.0, -37.27220213402329, true);
+            assertSinkingExact(f, 138.11576514615976, 102.0, -37.27220213402329, true);
+            assertSinkingExact(f, 138.16339117341806, 102.0, -37.27220213402329, true);
+
+            f.input(WALK);
+            assertSinkingExact(f, 138.20626737193504, 102.0, -37.30234539580996, true);
+        }
+    }
+
+    /** The same release moving 0.03 further toward the drop than the client's deltaMovement, beyond the faster one. */
+    @Test
+    void aReleaseBeyondTheFasterHiddenVelocityFlagsSpeed() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            sinkTowardTheEdge(f, SINKING_START.add(0.0, 0.0, -0.05));
+            holdSinkingEdge(f);
+            f.input(WALK);
+            assertSpeed(f.tick(sinkingRecorded(138.20626737193504, 102.0, -37.33234539580996), true));
+        }
+    }
+
+    /**
+     * A player standing over the trench with two starting velocities the engine cannot tell apart holds shift. The
+     * backoff hides both on X, so each carries its own deltaMovement with goDownInWater's -0.04F into the fall.
+     */
+    @Test
+    void eachStartingVelocityTheEdgeHidesCarriesTheSink() throws Exception {
+        PredictionResult result = sinkAfterHiddenStart(false);
+        assertTrue(exact(result), describe(result));
+    }
+
+    @Test
+    void holdingHeightAfterTheHiddenStartStillFlags() throws Exception {
+        assertRejected(sinkAfterHiddenStart(true), "VerticalOffset");
+    }
+
+    /**
+     * The shift tick over the trench, then the next tick on the second start's carry, or at the same height when
+     * {@code hover}.
+     */
+    private static PredictionResult sinkAfterHiddenStart(boolean hover) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            trench(f);
+            rotate(f, 0.0F, 20.0F);
+            Vec3 start = new Vec3(2.0, FLOOR_Y, 0.5);
+            f.place(start, Vec3.ZERO);
+            f.player.checkManager
+                    .getSimulationProcessor()
+                    .seedStartingVelocities(List.of(new Vec3(0.04, -0.005, 0.0), new Vec3(0.05, -0.005, 0.0)));
+            f.input(SHIFT);
+            // LocalPlayer#aiStep's goDownInWater: -0.005 - 0.04F.
+            double sink = -0.005D + (double) -0.04F;
+            PredictionResult hidden = f.tick(start.add(0.0, sink, 0.0), false);
+            assertTrue(exact(hidden), describe(hidden));
+            assertEquals(
+                    2, f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels().size());
+            // LivingEntity#travelInWater: deltaMovement * 0.8F, then getFluidFallingAdjustedMovement's -0.005.
+            double carriedX = 0.05 * 0.8F;
+            double nextY = hover ? 0.0D : sink * 0.8F - 0.005D + (double) -0.04F;
+            return f.tick(start.add(carriedX, sink + nextY, 0.0), false);
+        }
+    }
+
+    /**
      * A crouched player walking on the pool floor straight at its edge holds its position while deltaMovement builds
      * toward the drop. LivingEntity#travelInWater's drag follows the sprint flag, so each hidden tick leaves a single
      * deltaMovement, and releasing shift moves on it.
@@ -300,6 +406,93 @@ class JavaSneakEdgeWaterTest {
     }
 
     /**
+     * The same swimmer with water_movement_efficiency 0.5 on the floor: LivingEntity#travelInWater raises the swim
+     * speed toward the sprinting getSpeed() and the slowdown toward 0.54600006F, and every tick the edge shortens
+     * carries the deltaMovement that speed builds, so the release moves on all of it.
+     */
+    @Test
+    void aSwimmerWithWaterMovementEfficiencyHeldAtAnEdgeMovesOnWithTheFullInput() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            List<PredictionResult> held = new ArrayList<>();
+            PredictionResult release = efficientSwimmerHeldAtAnEdge(f, 0.0, held);
+            assertTrue(held.size() >= 3, "shortened ticks " + held.size());
+            for (int tick = 0; tick < held.size(); tick++) {
+                assertTrue(held.get(tick).isSneakEdgeCarried(), "tick " + tick + " " + describe(held.get(tick)));
+            }
+            assertTrue(exact(release), describe(release));
+        }
+    }
+
+    /** The same release moving 0.02 further toward the drop than the deltaMovement the edge held. */
+    @Test
+    void anEfficientSwimmersReleaseBeyondTheHeldDeltaMovementFlagsSpeed() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            assertSpeed(efficientSwimmerHeldAtAnEdge(f, 0.02, new ArrayList<>()));
+        }
+    }
+
+    /**
+     * A sprint-swimmer with water_movement_efficiency 0.5 on the floor of the x = 9 edge, swimming toward it and then
+     * holding shift, each tick the edge shortens added to {@code held}; returns the release {@code further} past
+     * the deltaMovement on x.
+     */
+    private static PredictionResult efficientSwimmerHeldAtAnEdge(
+            JavaTickFixture f, double further, List<PredictionResult> held) {
+        for (int x = -8; x <= 12; x++) {
+            for (int z = -8; z <= 8; z++) {
+                for (int y = FLOOR_Y; y <= FLOOR_Y + 3; y++) water(f, x, y, z);
+                if (x >= 9) {
+                    water(f, x, FLOOR_Y - 1, z);
+                    water(f, x, FLOOR_Y - 2, z);
+                }
+            }
+        }
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        f.player.compensatedEntities.updateAttributes(
+                f.player.entityID,
+                List.of(new AttributeSnapshot(
+                        "minecraft:water_movement_efficiency",
+                        0.0,
+                        List.of(new AttributeModifier(
+                                "test:depth_strider", 0.5, AttributeModifier.Operation.ADD_VALUE)))));
+        float yaw = -90.0F;
+        rotate(f, yaw, 20.0F);
+        double x = 8.0;
+        f.place(new Vec3(x, FLOOR_Y, 0.5), Vec3.ZERO);
+        f.input(SWIM);
+        var sprint = new ServerboundPlayerCommand(f.player.entityID, PlayerCommandAction.START_SPRINTING, 0);
+        new PacketEntityAction().onPlayerCommand(f.event(ServerboundPackets.PLAYER_COMMAND, sprint), f.player, sprint);
+
+        // LivingEntity#travelInWater on the ground: 0.02F and 0.9F lerped by the whole efficiency.
+        float efficiency = 0.5F;
+        float speed = 0.02F + (0.13F - 0.02F) * efficiency;
+        float slowDown = 0.9F + (0.54600006F - 0.9F) * efficiency;
+        Vec3 input = ClientMoveInput.of(f, SWIM, 1.0F, speed, yaw);
+        double velocityX = 0.0;
+        double velocityZ = 0.0;
+        double z = 0.5;
+        for (int tick = 0; tick < 12; tick++) {
+            boolean shift = tick >= 3;
+            f.input(shift ? SWIM_SHIFT : SWIM);
+            double deltaX = velocityX + input.x;
+            double movedX = deltaX;
+            // Player#maybeBackOffFromEdge steps the move back by 0.05 while the deflated box could fall.
+            while (shift && movedX != 0.0 && x - 0.3 + 1.0E-7 + movedX >= 9.0) {
+                movedX = Math.abs(movedX) <= 0.05 ? 0.0 : movedX - 0.05;
+            }
+            x += movedX;
+            z += velocityZ + input.z;
+            PredictionResult result = f.tick(new Vec3(x, FLOOR_Y, z), true);
+            assertTrue(exact(result), "tick " + tick + " " + describe(result));
+            if (movedX != deltaX) held.add(result);
+            velocityX = deltaX * slowDown;
+            velocityZ = (velocityZ + input.z) * slowDown;
+        }
+        f.input(SWIM);
+        return f.tick(new Vec3(x + velocityX + input.x + further, FLOOR_Y, z + velocityZ + input.z), true);
+    }
+
+    /**
      * A 1.21.11 client with Swift Sneak III crouches on the 0.1875-wide floor an open trapdoor leaves, in the water of
      * a waterlogged open trapdoor whose panel stands at its feet past the floor's end. Player#canFallAtLeast probes
      * only the slab under the feet, so the panel never props the edge: Player#maybeBackOffFromEdge holds x while
@@ -327,30 +520,12 @@ class JavaSneakEdgeWaterTest {
     }
 
     private static double backedOffX(ClientVersion client) throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, client)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, client)) {
             f.place(new Vec3(0.5, FLOOR_Y + 0.6 + 5.0E-6, 0.5), new Vec3(0.0, 0.0, 0.0));
             f.player.isSneaking = true;
             return Collisions.maybeBackOffFromEdge(
                             new Vector3dm(0.1, 0.0, 0.0), f.player, true, f.player.boundingBox, false)
                     .getX();
-        }
-    }
-
-    /**
-     * The same ledge released with no keys, moving 0.08 along x: past the 0.0588 a held water edge's deltaMovement can
-     * reach (0.8F drag on 0.02F * 0.98F * 0.75 of input per tick) and past the hidden velocity any detected edge allows.
-     */
-    @Test
-    void aReleaseBeyondTheHiddenVelocityFlagsSpeed() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
-            holdLedge(f);
-            f.input(SPRINT_KEY);
-            rotate(f, 282.8528747558594F, 30.488279342651367F);
-            PredictionResult result = f.tick(ledge(2694.469471827136 + 0.08, 66.0, -1302.654464900829), true);
-            assertTrue(
-                    result.getFlags().stream()
-                            .anyMatch(flag -> flag.getCheck().getCheckName().equals("Speed")),
-                    describe(result));
         }
     }
 
@@ -475,6 +650,60 @@ class JavaSneakEdgeWaterTest {
             f.player.compensatedWorld.updateBlock(new BlockPos(9, FLOOR_Y, z), flowing);
         }
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+    }
+
+    /**
+     * The recorded pool: two blocks of still water over a floor whose cell z = 0 holds water instead, a block above
+     * the ground below; the cell 6, 1 under the feet is a waterlogged sea pickle, which reaches no box at the floor.
+     */
+    private static void sinkingPool(JavaTickFixture f) {
+        for (int x = -8; x <= 8; x++) {
+            for (int z = -8; z <= 8; z++) {
+                water(f, x, FLOOR_Y, z);
+                water(f, x, FLOOR_Y + 1, z);
+                if (z <= 0) water(f, x, FLOOR_Y - 1, z);
+            }
+        }
+        water(f, 6, FLOOR_Y - 1, 1);
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+    }
+
+    private static final Vec3 SINKING_START =
+            new Vec3(0.06594026984644188, -0.030552631982986897, -0.04535847259165848);
+    private static final Vec3 SINKING_OTHER_REALITY =
+            new Vec3(0.06594026984644188, -0.030552631661834317, -0.04535847259165848);
+
+    /** A tick above the floor beside the pool's z = 1 edge, about to press shift with two realities to start from. */
+    private static void sinkTowardTheEdge(JavaTickFixture f, Vec3 otherReality) {
+        sinkingPool(f);
+        rotate(f, -485.6957702636719F, 43.04994201660156F);
+        f.place(sinkingRecorded(137.849096793637, 102.12857378129608, -37.265407758860825), SINKING_START);
+        f.player.checkManager.getSimulationProcessor().seedStartingVelocities(List.of(SINKING_START, otherReality));
+        f.input(SNEAK_FORWARD);
+    }
+
+    private static void holdSinkingEdge(JavaTickFixture f) {
+        f.tick(sinkingRecorded(137.9309549836505, 102.0580211498264, -37.27220213402329), false);
+        f.tick(sinkingRecorded(138.00121691277974, 102.0, -37.27220213402329), true);
+        f.tick(sinkingRecorded(138.0622018330633, 102.0, -37.27220213402329), true);
+        f.tick(sinkingRecorded(138.11576514615976, 102.0, -37.27220213402329), true);
+        f.tick(sinkingRecorded(138.16339117341806, 102.0, -37.27220213402329), true);
+    }
+
+    private static void assertSpeed(PredictionResult result) {
+        assertTrue(
+                result.getFlags().stream().anyMatch(flag -> flag.getCheck().getCheckName().equals("Speed")),
+                describe(result));
+    }
+
+    private static void assertSinkingExact(JavaTickFixture f, double x, double y, double z, boolean onGround) {
+        PredictionResult result = f.tick(sinkingRecorded(x, y, z), onGround);
+        assertTrue(exact(result), describe(result));
+    }
+
+    /** A recorded pool position moved onto the fixture: its floor top 102 becomes FLOOR_Y and its edge -37 becomes 1. */
+    private static Vec3 sinkingRecorded(double x, double y, double z) {
+        return new Vec3(x - 132.0, y - 102.0 + FLOOR_Y, z + 38.0);
     }
 
     private static void water(JavaTickFixture f, int x, int y, int z) {

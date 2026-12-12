@@ -5,7 +5,6 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
-import ac.cult.cultac.checks.DeadCheck;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsB;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsH;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsO;
@@ -13,15 +12,12 @@ import ac.cult.cultac.checks.impl.badpackets.BadPacketsV;
 import ac.cult.cultac.checks.impl.combat.EntityHitboxes;
 import ac.cult.cultac.checks.impl.combat.PlayerHitboxes;
 import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
-import ac.cult.cultac.checks.impl.movement.timer.NegativeTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.TickTimer;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsE;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderB;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderH;
-import ac.cult.cultac.checks.impl.packetorder.PacketOrderO;
-import ac.cult.cultac.checks.impl.packetorder.PacketOrderP;
 import ac.cult.cultac.checks.impl.post.PostCheck;
 import ac.cult.cultac.checks.impl.sprint.SprintB;
 import ac.cult.cultac.checks.impl.sprint.SprintE;
@@ -40,7 +36,6 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundKeepAlive;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSwing;
@@ -49,7 +44,6 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerAction;
-import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.data.ClientItemUseState;
@@ -66,7 +60,7 @@ import org.junit.Test;
 
 public final class OrderedLegacyCheckDispatchTest {
     @Test
-    public void streamChecksUseTickBoundaryHandlersAndDeadCheckStaysUnregistered() {
+    public void streamChecksUseTickBoundaryHandlers() {
         CultPlayer player = offlineJavaPlayer();
         try {
             var records = ac.cult.cultac.CultAPI.INSTANCE
@@ -75,9 +69,6 @@ public final class OrderedLegacyCheckDispatchTest {
                     .scanner();
             assertTrue(records.hasReceiveHandlerDeclaration(MultiActionsE.class));
             assertTrue(records.hasReceiveHandlerDeclaration(PacketOrderB.class));
-            // PacketOrderO flags any packet between movement and tick end, so it observes the whole stream.
-            assertFalse(records.hasReceiveHandlerDeclaration(PacketOrderO.class));
-            assertFalse(player.checkManager.getAllChecks().stream().anyMatch(check -> check instanceof PacketOrderP));
         } finally {
             OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
         }
@@ -140,26 +131,6 @@ public final class OrderedLegacyCheckDispatchTest {
     }
 
     @Test
-    public void packetOrderOTracksMovementUntilTickEnd() throws Exception {
-        CultPlayer player = offlineJavaPlayer();
-        player.setDisabled(true);
-        try {
-            PacketOrderO check = player.checkManager.getListener(PacketOrderO.class);
-            ServerboundMovePlayer movement = new ServerboundMovePlayer(0, 0, 0, 0, 0, true, false, false, false);
-            player.checkManager.dispatchNonAsyncReceive(receiveEvent(player, movement));
-            assertTrue(booleanField(check, "flying"));
-
-            player.checkManager.dispatchNonAsyncReceive(receiveEvent(player, new ServerboundKeepAlive(21L)));
-            assertTrue(booleanField(check, "flying"));
-
-            player.checkManager.dispatchNonAsyncReceive(RecordReceiveTestEvents.tickEnd(player));
-            assertFalse(booleanField(check, "flying"));
-        } finally {
-            OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
-        }
-    }
-
-    @Test
     public void postCheckClosesOnlyForAnAcceptedInboundTransaction() throws Exception {
         CultPlayer player = offlineJavaPlayer();
         player.setDisabled(true);
@@ -203,24 +174,17 @@ public final class OrderedLegacyCheckDispatchTest {
     }
 
     @Test
-    public void legacyTimerCallbacksRemainRegisteredWithoutRevivingNegativeTimer() throws Exception {
+    public void legacyTimerCallbacksRemainRegistered() throws Exception {
         CultPlayer player = offlineJavaPlayer();
         player.setDisabled(true);
         try {
             TickTimer tickTimer = player.checkManager.getListener(TickTimer.class);
             assertTrue(player.checkManager.getListener(DumbTimer.class) != null);
-            assertTrue(player.checkManager.getListener(NegativeTimerCheck.class) != null);
-            assertTrue(NegativeTimerCheck.class.isAnnotationPresent(DeadCheck.class));
             assertTrue(ac.cult.cultac.CultAPI.INSTANCE
                     .getNetworkManager()
                     .dispatcher()
                     .scanner()
                     .hasReceiveHandlerDeclaration(DumbTimer.class));
-            assertTrue(ac.cult.cultac.CultAPI.INSTANCE
-                    .getNetworkManager()
-                    .dispatcher()
-                    .scanner()
-                    .hasReceiveHandlerDeclaration(NegativeTimerCheck.class));
 
             ServerboundMovePlayer movement = new ServerboundMovePlayer(0, 0, 0, 0, 0, true, false, false, false);
             player.checkManager.dispatchPrePredictionReceive(receiveEvent(player, movement));
@@ -317,18 +281,12 @@ public final class OrderedLegacyCheckDispatchTest {
     }
 
     @Test
-    public void deletedSprintChecksAreRegisteredAndSprintEReceivesCommands() throws Exception {
+    public void deletedSprintChecksAreRegistered() throws Exception {
         CultPlayer player = offlineJavaPlayer();
         player.setDisabled(true);
         try {
             assertTrue(player.checkManager.getListener(SprintB.class) != null);
-            SprintE sprintE = player.checkManager.getListener(SprintE.class);
-            assertTrue(sprintE != null);
-
-            ServerboundPlayerCommand startSprint =
-                    new ServerboundPlayerCommand(0, PlayerCommandAction.START_SPRINTING, 0);
-            player.checkManager.dispatchReceiveHandlers(receiveEvent(player, startSprint));
-            assertTrue(booleanField(sprintE, "startedSprintingThisTick"));
+            assertTrue(player.checkManager.getListener(SprintE.class) != null);
         } finally {
             OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
         }
@@ -423,7 +381,6 @@ public final class OrderedLegacyCheckDispatchTest {
         try {
             PacketOrderH check = player.checkManager.getListener(PacketOrderH.class);
             assertTrue(check != null);
-            assertFalse(PacketOrderH.class.isAnnotationPresent(DeadCheck.class));
 
             var shifted = new ServerboundPlayerInput(false, false, false, false, false, true, false);
             player.checkManager.dispatchReceiveHandlers(RecordReceiveTestEvents.input(player, shifted));
@@ -435,17 +392,13 @@ public final class OrderedLegacyCheckDispatchTest {
     }
 
     @Test
-    public void callbackOnlyChecksAreConstructedAndNotMarkedDead() {
+    public void callbackOnlyChecksAreConstructed() {
         CultPlayer player = offlineJavaPlayer();
         try {
             assertTrue(player.checkManager.getListener(BadPacketsB.class) != null);
             assertTrue(player.checkManager.getListener(PlayerHitboxes.class) != null);
             assertTrue(player.checkManager.getListener(EntityHitboxes.class) != null);
             assertTrue(player.checkManager.getListener(VehicleC.class) != null);
-            assertFalse(BadPacketsB.class.isAnnotationPresent(DeadCheck.class));
-            assertFalse(PlayerHitboxes.class.isAnnotationPresent(DeadCheck.class));
-            assertFalse(EntityHitboxes.class.isAnnotationPresent(DeadCheck.class));
-            assertFalse(VehicleC.class.isAnnotationPresent(DeadCheck.class));
             assertFalse(player.checkManager.getListener(VehicleC.class) instanceof PostPredictionListener);
         } finally {
             OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
@@ -528,11 +481,6 @@ public final class OrderedLegacyCheckDispatchTest {
     private static PacketReceiveEvent<ServerboundMoveVehicle> receiveEvent(
             CultPlayer player, ServerboundMoveVehicle packet) {
         return RecordReceiveTestEvents.vehicle(player, packet);
-    }
-
-    private static PacketReceiveEvent<ServerboundPlayerCommand> receiveEvent(
-            CultPlayer player, ServerboundPlayerCommand packet) {
-        return RecordReceiveTestEvents.playerCommand(player, packet);
     }
 
     private static PacketReceiveEvent<ServerboundPlayerAction> receiveEvent(

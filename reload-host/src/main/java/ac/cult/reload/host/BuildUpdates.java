@@ -59,7 +59,7 @@ public final class BuildUpdates {
     /** One request lists this many releases; the anonymous API allows 60 requests an hour. */
     static final int LISTED_RELEASES = 100;
 
-    private static final int LISTED_LINES = 15;
+    static final int LISTED_LINES = 15;
     private static final int MAX_REDIRECTS = 3;
     private static final Pattern BUILD_NUMBER = Pattern.compile("-b([0-9]{1,18})-");
     private static final Pattern REPOSITORY =
@@ -70,7 +70,7 @@ public final class BuildUpdates {
     private static final Pattern COMMIT = Pattern.compile("[0-9a-f]{40}");
     private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern VERSION = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._+-]{0,127}");
-    private static final Pattern JAR = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,99}\\.jar");
+    static final Pattern JAR = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,99}\\.jar");
     private static final Pattern DOWNLOAD = Pattern.compile("build-[0-9]{1,18}(-[0-9a-f]{12}\\.jar|\\.jar\\.part)");
     /** The update holding the one-at-a-time guard of this loader; null when none runs. */
     private static final AtomicReference<Object> RUNNING = new AtomicReference<>();
@@ -173,7 +173,32 @@ public final class BuildUpdates {
      * {@code needs a proxy restart} or why it was refused.
      */
     public CompletionStage<String> install(GenerationManager engine, long number, Executor executor) {
-        return exclusive(() -> installBuild(engine, number, null), executor, updateLimit);
+        return install(engine, number, null, executor);
+    }
+
+    /** {@link #install(GenerationManager, long, Executor)}, refusing a build not signed for {@code branch} unless null. */
+    public CompletionStage<String> install(GenerationManager engine, long number, String branch, Executor executor) {
+        return exclusive(() -> installBuild(engine, number, branch), executor, updateLimit);
+    }
+
+    /** The newest build number of {@code branch}, from one GitHub API request; fails with the refusal. */
+    public CompletionStage<Long> newest(String branch, Executor executor) {
+        return CompletableFuture.supplyAsync(
+                () -> {
+                    try {
+                        var newest = list(branch).stream().findFirst();
+                        if (newest.isEmpty())
+                            throw new Refused("no build of " + branch + " among the newest " + LISTED_RELEASES
+                                    + " releases of " + settings.repository());
+                        return newest.get().number();
+                    } catch (Refused refused) {
+                        throw new CompletionException(refused);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new CompletionException(new Refused("interrupted"));
+                    }
+                },
+                executor);
     }
 
     /** Installs the newest build of {@code branch}, as {@link #install} does. */
@@ -594,7 +619,7 @@ public final class BuildUpdates {
 
     private String repository() throws Refused {
         if (!REPOSITORY.matcher(settings.repository()).matches())
-            throw new Refused("update.repository " + settings.repository() + " is not owner/repo");
+            throw new Refused("the update repository " + settings.repository() + " is not owner/repo");
         return settings.repository();
     }
 

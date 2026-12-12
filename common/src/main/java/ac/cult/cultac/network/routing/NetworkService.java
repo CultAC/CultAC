@@ -17,8 +17,10 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -42,8 +44,10 @@ import org.jetbrains.annotations.Nullable;
  * instance, to every other instance, or to this instance's engine generations over the in-process bus. Messages for
  * this instance never reach the broker and need no transport. Only the current generation publishes the roster: a
  * full snapshot every {@value #ROSTER_PERIOD_MILLIS} ms and, at most every {@value #DELTA_PERIOD_MILLIS} ms, one delta
- * with the joins, quits, backend switches and brand changes reported since the last roster message, the last report
- * per player winning, or with a change in the servers verbose staff here cover. Every generation of one host reports
+ * with the joins, quits, backend switches, brand and shown-name changes reported since the last roster message, the
+ * last report per player winning, or with a change in the servers verbose staff here cover or in this instance's
+ * state, which every roster message lists with its role and build for network commands, or with records new to the
+ * shared settings ({@link NetSettings}), which a full snapshot lists in full. Every generation of one host reports
  * into one shared map that only the current generation takes from, so a report made on a superseded generation rides
  * the current one's next roster message. The generation that drew the last roster number sends an empty snapshot when
  * it stops. The generations of one host check that they are current, draw the number and publish one at a time,
@@ -66,9 +70,9 @@ public final class NetworkService implements NetworkRouting {
     static final String NONCE_KEY = "cultac.network.nonce";
     /**
      * The host-shared {@code Map<UUID, String[]>} of each player reported since the last roster message: {@code {name,
-     * server, brand}} for a join, switch or brand change and an empty array for a quit. Generations load their own
-     * classes, so it holds JDK types only. Past {@value #MAX_PENDING_REPORTS} players it holds only {@link #FULL_ROSTER},
-     * which the next delta turns into a full roster.
+     * server, brand}} for a join, switch, brand or shown-name change and an empty array for a quit. Generations load
+     * their own classes, so it holds JDK types only. Past {@value #MAX_PENDING_REPORTS} players it holds only
+     * {@link #FULL_ROSTER}, which the next delta turns into a full roster.
      */
     static final String REPORTS_KEY = "cultac.network.reports";
 
@@ -113,17 +117,27 @@ public final class NetworkService implements NetworkRouting {
     private final LogThrottle staleDrops = new LogThrottle(STALE_WARNING_NANOS, System::nanoTime);
     private final AtomicBoolean rosterTooLarge = new AtomicBoolean();
     private final AtomicBoolean brandsLeftOut = new AtomicBoolean();
+    private final AtomicBoolean shownLeftOut = new AtomicBoolean();
     private final AtomicBoolean duplicateId = new AtomicBoolean();
     private final RemoteCommands commands;
+    private final NetCommands.Local netLocal;
+    private final NetCommands netCommands;
+    private final NetSettings netSettings;
     private final PlayerSearchNetwork searches;
     private volatile Function<UUID, Map<String, List<String>>> searchDetails = ignored -> Map.of();
     private final Map<String, Function<UUID, Map<String, List<String>>>> searchProviders;
+    private volatile Function<UUID, @Nullable String> shownNames = ignored -> null;
+    private final Map<String, Function<UUID, @Nullable String>> shownProviders;
 
     private @Nullable InProcessBus bus;
     private volatile boolean running;
     private volatile Supplier<Set<String>> verbose = Set::of;
     /** The verbose servers the last roster message listed; guarded by {@link #rosterOrder}. */
     private Set<String> verboseSent = Set.of();
+    /** The state the last roster message listed; guarded by {@link #rosterOrder}. */
+    private RosterCache.@Nullable State stateSent;
+    /** The shared settings' records as the last roster message left them; guarded by {@link #rosterOrder}. */
+    private Set<NetSettings.Record> settingsSent = Set.of();
     /** The last roster number this generation drew; guarded by {@link #rosterOrder}. */
     private long rosterDrawn = Long.MIN_VALUE;
     /** The {@value #REPORTS_KEY} map, a local one without a host; guarded by itself. */
@@ -140,12 +154,14 @@ public final class NetworkService implements NetworkRouting {
             @Nullable ScheduledExecutorService scheduler,
             @Nullable ExecutorService receiver,
             LogThrottle dropWarnings,
-            Commands commands) {
+            Commands commands,
+            NetCommands.Local netLocal) {
         this.searches = new PlayerSearchNetwork(this, clock);
         this.settings = settings;
         this.platform = platform;
         this.host = host;
         this.searchProviders = host == null ? new ConcurrentHashMap<>() : sharedSearchProviders(host);
+        this.shownProviders = host == null ? new ConcurrentHashMap<>() : sharedShownProviders(host);
         this.instanceId = instanceId;
         this.transport = transport;
         this.clock = clock;
@@ -171,6 +187,12 @@ public final class NetworkService implements NetworkRouting {
                 dropWarnings);
         this.commands = new RemoteCommands(this, clock, commands, host);
         this.commands.register();
+        this.netLocal = netLocal;
+        this.netCommands = new NetCommands(this, clock, netLocal, host);
+        this.netCommands.register();
+        this.netSettings = new NetSettings(this, clock, netLocal, host);
+        this.netSettings.register();
+        this.netSettings.listen(netCommands::settingsChanged);
     }
 
     @SuppressWarnings("unchecked")
@@ -181,6 +203,9 @@ public final class NetworkService implements NetworkRouting {
     /** A service for {@code settings}, without a transport and with one error logged when they cannot start one. */
     static NetworkService create(NetworkSettings settings, NetworkPlatform platform, @Nullable HostContext host) {
         String instanceId = settings.resolveInstanceId(platform::redisBungeeId, platform::address);
+        if (NetCommands.reserved(instanceId))
+            LogUtil.warn("This instance's id " + instanceId + " is also a /cult net target; network commands reach it"
+                    + " as id:" + instanceId);
         byte[] key = settings.resolveSecret(platform.defaultSecret());
         Redaction redaction = Redaction.of(settings);
         MessageTransport transport = transport(settings, platform, instanceId, key, redaction);
@@ -205,7 +230,8 @@ public final class NetworkService implements NetworkRouting {
                 scheduler,
                 receiver,
                 new LogThrottle(),
-                RemoteCommands.CULT);
+                RemoteCommands.CULT,
+                NetCommands.CULT);
     }
 
     /** Where the signing key came from, for the start line; instances that name different sources may disagree. */
@@ -274,6 +300,7 @@ public final class NetworkService implements NetworkRouting {
             transport.start(
                     List.of(directChannel, broadcastChannel),
                     (channel, text) -> enqueue(text, channel.equals(broadcastChannel), false));
+            netSettings.start();
             publishRoster();
         }
         if (scheduler != null) {
@@ -302,15 +329,21 @@ public final class NetworkService implements NetworkRouting {
         if (transport != null) {
             synchronized (rosterOrder) {
                 if (host == null || rosterOrder.get() == rosterDrawn)
-                    publish(NetworkSettings.ALL, RosterCache.TYPE, rosterBody(List.of(), true, List.of(), Set.of()));
+                    publish(
+                            NetworkSettings.ALL,
+                            RosterCache.TYPE,
+                            rosterBody(List.of(), true, List.of(), Set.of(), null, List.of()));
             }
             closing.execute(transport::close);
         }
         if (scheduler != null) scheduler.shutdownNow();
         if (receiver != null) receiver.shutdownNow();
         commands.close();
+        netCommands.close();
+        netSettings.close();
         searches.close();
         if (host != null) searchProviders.remove(host.generationId(), searchDetails);
+        if (host != null) shownProviders.remove(host.generationId(), shownNames);
     }
 
     NetworkSettings settings() {
@@ -379,6 +412,20 @@ public final class NetworkService implements NetworkRouting {
         }
     }
 
+    /**
+     * Reports a change of the name {@code uuid}'s own client lists them under, which the next roster message reads
+     * from the providers, while the platform lists them online here. Any thread.
+     */
+    public void shownNameChanged(UUID uuid) {
+        if (transport == null) return;
+        for (OnlinePlayer player : platform.onlinePlayers()) {
+            if (player.uuid().equals(uuid)) {
+                report(uuid, new String[] {player.name(), player.server(), player.brand()});
+                return;
+            }
+        }
+    }
+
     /** Reports a quit here. Any thread. */
     public void playerLeft(UUID uuid) {
         report(uuid, new String[0]);
@@ -427,14 +474,26 @@ public final class NetworkService implements NetworkRouting {
                     for (Map.Entry<UUID, String[]> report : reports.entrySet()) {
                         String[] player = report.getValue();
                         if (player.length == 0) left.add(report.getKey());
-                        else changed.add(new OnlinePlayer(report.getKey(), player[0], player[1], player[2]));
+                        else changed.add(withShown(new OnlinePlayer(report.getKey(), player[0], player[1], player[2])));
                     }
                     reports.clear();
                 }
                 Set<String> wanted = Set.copyOf(verbose.get());
-                if (changed.isEmpty() && left.isEmpty() && wanted.equals(verboseSent)) return;
+                RosterCache.State state = state();
+                List<NetSettings.Record> records = netSettings.records();
+                List<NetSettings.Record> fresh = new ArrayList<>();
+                for (NetSettings.Record record : records) {
+                    if (!settingsSent.contains(record)) fresh.add(record);
+                }
+                if (changed.isEmpty()
+                        && left.isEmpty()
+                        && wanted.equals(verboseSent)
+                        && Objects.equals(state, stateSent)
+                        && fresh.isEmpty()) return;
                 verboseSent = wanted;
-                publish(NetworkSettings.ALL, RosterCache.TYPE, rosterBody(changed, false, left, wanted));
+                stateSent = state;
+                settingsSent = Set.copyOf(records);
+                publish(NetworkSettings.ALL, RosterCache.TYPE, rosterBody(changed, false, left, wanted, state, fresh));
             }
         } catch (RuntimeException failure) {
             LogUtil.warn("Network roster update failed", failure);
@@ -474,6 +533,28 @@ public final class NetworkService implements NetworkRouting {
         return platform.remoteSenderBase();
     }
 
+    NetworkPlatform platform() {
+        return platform;
+    }
+
+    /** Whether this instance is a proxy. */
+    boolean proxy() {
+        return platform.proxy();
+    }
+
+    /** The other instances heard from lately, as their rosters describe them. */
+    List<RosterCache.Instance> instances() {
+        return roster.instances(clock.getAsLong());
+    }
+
+    NetCommands netCommands() {
+        return netCommands;
+    }
+
+    NetSettings netSettings() {
+        return netSettings;
+    }
+
     void sweepCommands() {
         try {
             commands.sweep();
@@ -489,36 +570,104 @@ public final class NetworkService implements NetworkRouting {
             if (!running || !current()) return;
             drainReports();
             Set<String> wanted = Set.copyOf(verbose.get());
-            Collection<OnlinePlayer> players = platform.onlinePlayers();
+            List<OnlinePlayer> players = new ArrayList<>();
+            for (OnlinePlayer player : platform.onlinePlayers()) players.add(withShown(player));
+            RosterCache.State state = state();
+            List<NetSettings.Record> records = netSettings.records();
             verboseSent = wanted;
-            publish(NetworkSettings.ALL, RosterCache.TYPE, rosterBody(players, true, List.of(), wanted));
+            stateSent = state;
+            settingsSent = Set.copyOf(records);
+            publish(
+                    NetworkSettings.ALL,
+                    RosterCache.TYPE,
+                    rosterBody(players, true, List.of(), wanted, state, records));
         }
     }
 
-    /** A roster body with the next number drawn; called holding {@link #rosterOrder}. */
+    /**
+     * A roster body with this instance's role, build, {@code state} and the shared settings' {@code records}, and the
+     * next number drawn; called holding {@link #rosterOrder}.
+     */
     private JsonObject rosterBody(
-            Collection<OnlinePlayer> players, boolean full, Collection<UUID> left, Set<String> wanted) {
+            Collection<OnlinePlayer> players,
+            boolean full,
+            Collection<UUID> left,
+            Set<String> wanted,
+            RosterCache.@Nullable State state,
+            List<NetSettings.Record> records) {
         JsonObject body = RosterCache.body(players, full, left, wanted, nonce);
+        if (!records.isEmpty()) body.add(NetSettings.SETTINGS, NetSettings.json(records));
+        body.addProperty(RosterCache.ROLE, platform.proxy() ? RosterCache.PROXY : RosterCache.SERVER);
+        try {
+            body.addProperty(RosterCache.BUILD, netLocal.build());
+        } catch (RuntimeException unknown) {
+            // The roster goes out without the build.
+        }
+        if (state != null) body.add(RosterCache.STATE, state.toJson());
         rosterDrawn = rosterOrder.incrementAndGet();
         body.addProperty(RosterCache.ORDER, rosterDrawn);
         return body;
+    }
+
+    /** This instance's state for the roster; null when it cannot be read now. */
+    private RosterCache.@Nullable State state() {
+        try {
+            return netLocal.state(platform).withBackends(backends());
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
+    }
+
+    /** The backend servers this instance answers for: on a proxy each one registered with it, else its own id. */
+    List<String> backends() {
+        if (!platform.proxy()) return List.of(instanceId);
+        Set<String> names = new TreeSet<>();
+        for (String name : platform.backends()) {
+            if (name != null && RosterCache.backendName(name)) names.add(name);
+            if (names.size() >= RosterCache.MAX_LISTED) break;
+        }
+        return List.copyOf(names);
     }
 
     private boolean publish(String to, String type, JsonObject body) {
         MessageTransport transport = this.transport;
         if (transport == null) return false;
         String text = codec.encode(Envelope.create(type, instanceId, to, clock.getAsLong(), body));
+        JsonObject sent = body;
         if (EnvelopeCodec.utf8Length(text) > EnvelopeCodec.MAX_BYTES
                 && type.equals(RosterCache.TYPE)
                 && body.has(RosterCache.BRANDS)) {
             JsonObject withoutBrands = body.deepCopy();
             withoutBrands.remove(RosterCache.BRANDS);
+            sent = withoutBrands;
             text = codec.encode(Envelope.create(type, instanceId, to, clock.getAsLong(), withoutBrands));
             if (EnvelopeCodec.utf8Length(text) <= EnvelopeCodec.MAX_BYTES && brandsLeftOut.compareAndSet(false, true))
                 LogUtil.warn("Network roster sent without client brands: "
                         + platform.onlinePlayers().size()
                         + " players with their brands do not fit in " + EnvelopeCodec.MAX_BYTES + " bytes; other"
                         + " instances do not see the brands of this instance's players");
+        }
+        if (EnvelopeCodec.utf8Length(text) > EnvelopeCodec.MAX_BYTES
+                && type.equals(RosterCache.TYPE)
+                && sent.has(RosterCache.SHOWN)) {
+            JsonObject withoutShown = sent.deepCopy();
+            withoutShown.remove(RosterCache.SHOWN);
+            sent = withoutShown;
+            text = codec.encode(Envelope.create(type, instanceId, to, clock.getAsLong(), withoutShown));
+            if (EnvelopeCodec.utf8Length(text) <= EnvelopeCodec.MAX_BYTES && shownLeftOut.compareAndSet(false, true))
+                LogUtil.warn("Network roster sent without shown names: "
+                        + platform.onlinePlayers().size()
+                        + " players with their shown names do not fit in " + EnvelopeCodec.MAX_BYTES + " bytes;"
+                        + " other instances do not find this instance's players by the names they are listed under");
+        }
+        if (EnvelopeCodec.utf8Length(text) > EnvelopeCodec.MAX_BYTES
+                && type.equals(RosterCache.TYPE)
+                && sent.has(NetSettings.SETTINGS)) {
+            JsonObject withoutSettings = sent.deepCopy();
+            JsonObject settings = new JsonObject();
+            settings.add(NetSettings.SETTINGS, withoutSettings.remove(NetSettings.SETTINGS));
+            publish(to, NetSettings.STATE, settings);
+            text = codec.encode(Envelope.create(type, instanceId, to, clock.getAsLong(), withoutSettings));
         }
         if (EnvelopeCodec.utf8Length(text) > EnvelopeCodec.MAX_BYTES) {
             if (!type.equals(RosterCache.TYPE))
@@ -567,8 +716,10 @@ public final class NetworkService implements NetworkRouting {
             return;
         }
         if (!local && !envelope.from().equals(instanceId)) {
+            boolean appeared = roster.heardAt(envelope.from(), now) == Long.MIN_VALUE;
             if (envelope.type().equals(RosterCache.TYPE)) roster.apply(envelope.from(), envelope.body(), now);
             else roster.heard(envelope.from(), now);
+            if (appeared) netSettings.appeared(envelope.from(), envelope.type());
         }
         for (MessageHandler handler : handlers.getOrDefault(envelope.type(), List.of())) {
             try {
@@ -657,18 +808,36 @@ public final class NetworkService implements NetworkRouting {
         return List.copyOf(players.values());
     }
 
+    @Override
+    public List<NetworkPlayer> listedAs(String name) {
+        Map<UUID, NetworkPlayer> found = new LinkedHashMap<>();
+        List<NetworkPlayer> players = new ArrayList<>();
+        for (OnlinePlayer player : platform.onlinePlayers()) players.add(local(player));
+        players.addAll(roster.players(clock.getAsLong()));
+        for (NetworkPlayer player : players) {
+            if (player.shown() != null && player.shown().equalsIgnoreCase(name))
+                found.putIfAbsent(player.uuid(), player);
+        }
+        return List.copyOf(found.values());
+    }
+
     /**
      * Runs {@code line} here when this generation answers for {@code where}, else on the generation or instance that
      * does. A command forwarded here is never forwarded again.
      */
     @Override
     public CompletableFuture<Boolean> run(Sender sender, String line, NetworkPlayer where) {
+        return run(sender, line, where, null);
+    }
+
+    @Override
+    public CompletableFuture<Boolean> run(Sender sender, String line, NetworkPlayer where, @Nullable String shown) {
         if (where.instance().equals(instanceId) && answers(where.uuid())) return commands.runHere(sender, line, where);
         if (sender instanceof RemoteCommandSource forwarded) {
             forwarded.targetLeft();
             return CompletableFuture.completedFuture(false);
         }
-        return commands.forward(sender, line, where);
+        return commands.forward(sender, line, where, shown);
     }
 
     @Override
@@ -697,6 +866,35 @@ public final class NetworkService implements NetworkRouting {
         return Map.of();
     }
 
+    /**
+     * Gives each roster message the name {@code provider} says a player here is listed under on their own client, null
+     * when it holds none; the providers of this host's other generations answer for the players they hold.
+     */
+    public void shownNames(Function<UUID, @Nullable String> provider) {
+        shownNames = provider;
+        if (host != null) shownProviders.put(host.generationId(), provider);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Function<UUID, @Nullable String>> sharedShownProviders(HostContext host) {
+        return (Map<String, Function<UUID, @Nullable String>>)
+                host.shared("cultac.network.shown-providers", ConcurrentHashMap::new);
+    }
+
+    private @Nullable String shown(UUID uuid) {
+        String found = shownNames.apply(uuid);
+        if (found != null) return found;
+        for (var provider : shownProviders.values()) {
+            found = provider.apply(uuid);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private OnlinePlayer withShown(OnlinePlayer player) {
+        return new OnlinePlayer(player.uuid(), player.name(), player.server(), player.brand(), shown(player.uuid()));
+    }
+
     List<NetworkPlayer> searchPlayers() {
         return platform.onlinePlayers().stream()
                 .map(p -> new NetworkPlayer(p.uuid(), p.name(), instanceId, p.server(), p.brand(), details(p.uuid())))
@@ -714,7 +912,14 @@ public final class NetworkService implements NetworkRouting {
     }
 
     private NetworkPlayer local(OnlinePlayer player) {
-        return new NetworkPlayer(player.uuid(), player.name(), instanceId, player.server(), player.brand());
+        return new NetworkPlayer(
+                player.uuid(),
+                player.name(),
+                instanceId,
+                player.server(),
+                player.brand(),
+                Map.of(),
+                shown(player.uuid()));
     }
 
     private static boolean matches(UUID playerUuid, String name, @Nullable UUID uuid, String query) {

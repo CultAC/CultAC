@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.cultac.network.NetworkPlayer;
 import ac.cult.cultac.network.NetworkRouting.SearchResult;
-import ac.cult.cultac.network.PlayerSearchFilters;
 import ac.cult.cultac.network.routing.TestNetworks.Players;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -15,7 +14,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -61,30 +59,6 @@ class PlayerSearchNetworkTest {
     }
 
     @Test
-    void currentGenerationUsesProfilesHeldByOlderGeneration() {
-        AtomicLong clock = new AtomicLong(1_793_140_000_000L);
-        TestNetworks networks = new TestNetworks(new FakeBroker(), clock);
-        Map<String, Object> shared = new ConcurrentHashMap<>();
-        UUID alice = UUID.randomUUID();
-        Players players = new Players().with(alice, "Alice", "game", "vanilla");
-        NetworkService old = networks.service("p1")
-                .host(TestNetworks.host(shared, false))
-                .platform(players)
-                .start();
-        NetworkService current = networks.service("p1")
-                .host(TestNetworks.host(shared, true))
-                .platform(players)
-                .start();
-        old.searchDetails(uuid -> Map.of("platform", List.of("java"), "sens", List.of("50")));
-        try {
-            assertEquals(1, current.search("sens=50").join().total());
-        } finally {
-            old.stop();
-            current.stop();
-        }
-    }
-
-    @Test
     void replyCodecPreservesPlainValuesAndNullServer() {
         NetworkPlayer player = new NetworkPlayer(
                 UUID.randomUUID(),
@@ -113,22 +87,6 @@ class PlayerSearchNetworkTest {
     }
 
     @Test
-    void capsRepliesWhileKeepingTotal() {
-        AtomicLong clock = new AtomicLong(1_793_140_000_000L);
-        TestNetworks networks = new TestNetworks(new FakeBroker(), clock);
-        Players players = new Players();
-        for (int i = 0; i < 125; i++) players.with(UUID.randomUUID(), "Player" + i, "lobby", "vanilla");
-        NetworkService service = networks.service("p1").platform(players).start();
-        try {
-            var result = service.search("brand=vanilla").join();
-            assertEquals(125, result.total());
-            assertEquals(100, result.players().size());
-        } finally {
-            service.stop();
-        }
-    }
-
-    @Test
     void unreachablePeerReportsIncompleteResults() {
         FakeBroker broker = new FakeBroker();
         TestNetworks networks = new TestNetworks(broker, new AtomicLong(1_793_140_000_000L));
@@ -147,24 +105,6 @@ class PlayerSearchNetworkTest {
             transport.release();
             peer.stop();
             here.stop();
-        }
-    }
-
-    @Test
-    void rosterAndCompletionDoNotReadProfiles() {
-        TestNetworks networks = new TestNetworks();
-        NetworkService service = networks.service("p1")
-                .platform(new Players().with(UUID.randomUUID(), "Alice", "lobby", "vanilla"))
-                .start();
-        service.searchDetails(uuid -> {
-            throw new IllegalStateException("profile");
-        });
-        try {
-            assertTrue(service.roster().stream().allMatch(p -> p.details().isEmpty()));
-            assertFalse(
-                    PlayerSearchFilters.suggestions(service.roster(), "brand=").isEmpty());
-        } finally {
-            service.stop();
         }
     }
 

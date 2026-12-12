@@ -23,13 +23,13 @@ import org.junit.jupiter.api.Test;
 class ReceivedEntityValuesTest {
     @Test
     void receivedCrouchingPoseChangesRemoteBodyThroughBothDecoders() throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             player.compensatedEntities.addEntity(42, EntityTypeIds.PLAYER, new Vec3(0, 64, 0), 0, 0, 0);
             var remote = (PacketEntityPlayer) player.compensatedEntities.getEntity(42);
             var position = new SimpleCollisionBox(-.3, 64, -.3, .3, 65.8, .3);
             assertEquals((double) 1.8F, remote.actionBounds(position).maxY() - 64);
-            var data = ProtocolData.load(ProtocolVersion.V26_3);
+            var data = ProtocolData.load(ProtocolVersion.MODEL);
             var runtime = ProtocolRuntime.create(data, OfflineCultTestBootstrap.catalog());
             var codec = new CodecFixture(runtime);
             codec.phase(ConnectionPhase.PLAY);
@@ -70,8 +70,8 @@ class ReceivedEntityValuesTest {
 
     @Test
     void receivedEquipmentKeepsWireSlotOrder() throws Exception {
-        try (var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
-            var data = ProtocolData.load(ProtocolVersion.V26_3);
+        try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
+            var data = ProtocolData.load(ProtocolVersion.MODEL);
             var codec = new CodecFixture(ProtocolRuntime.create(data, OfflineCultTestBootstrap.catalog()));
             codec.phase(ConnectionPhase.PLAY);
             int id = data.packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND)

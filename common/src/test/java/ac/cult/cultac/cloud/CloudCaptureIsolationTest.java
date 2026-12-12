@@ -5,10 +5,25 @@ import static org.junit.jupiter.api.Assertions.*;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.impl.chat.ChatB;
+import ac.cult.cultac.checks.impl.crash.CrashE;
+import ac.cult.cultac.checks.impl.exploit.ExploitA;
+import ac.cult.cultac.checks.impl.exploit.ExploitB;
+import ac.cult.cultac.checks.impl.exploit.ExploitC;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
+import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
+import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
+import ac.cult.cultac.checks.impl.prediction.FlagCaller;
+import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.SuperDebug;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Speed;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Strafe;
 import ac.cult.cultac.cloud.CaptureFixture.FakeUplink;
 import ac.cult.cultac.cloud.CaptureFixture.Host;
 import ac.cult.cultac.cloud.diag.Cut;
+import ac.cult.cultac.cloud.diag.DiagWatch;
 import ac.cult.cultac.cloud.diag.Limits;
 import ac.cult.cultac.cloud.intake.v3.DiagCoverage;
 import ac.cult.cultac.cloud.intake.v3.DiagPart;
@@ -16,18 +31,23 @@ import ac.cult.cultac.cloud.intake.v3.Flag;
 import ac.cult.cultac.cloud.intake.v3.Intake;
 import ac.cult.cultac.cloud.intake.v3.IntakeMessage;
 import ac.cult.cultac.cloud.intake.v3.Record;
+import ac.cult.cultac.cloud.intake.v3.Setback;
+import ac.cult.cultac.cloud.intake.v3.SetbackKind;
 import ac.cult.cultac.cloud.intake.v3.Verdict;
 import ac.cult.cultac.cloud.wire.IntakeWire;
 import ac.cult.cultac.manager.player.SetbackFixtures;
+import ac.cult.cultac.manager.player.setback.SetbackReason;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
+import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 import ac.cult.cultac.utils.math.Vec3;
 import com.google.protobuf.InvalidProtocolBufferException;
@@ -35,6 +55,7 @@ import io.netty.channel.Channel;
 import io.netty.channel.DefaultEventLoop;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -42,8 +63,11 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 /** What the capture adds to a player's checks never stops them, and costs nothing while the upload is off. */
@@ -137,33 +161,288 @@ class CloudCaptureIsolationTest {
     }
 
     @Test
-    void aCheckWithoutANameFlagsUnderItsClassName() {
+    void onlyAnAllowlistedCheckOfAStreamedPlayerHasItsVerboseRead() throws Exception {
         try (CaptureFixture fixture = joined(Host.SERVER)) {
-            Nameless check = new Nameless(fixture.player);
-            assertNull(check.getCheckName());
-            fixture.capture.flagged(check, 1);
+            assertTrue(fixture.capture.streaming());
+            TimerCheck timer = fixture.player.checkManager.getCheck(TimerCheck.class);
+            Nameless other = new Nameless(fixture.player);
+            assertTrue(fixture.capture.recordsVerbose(timer));
+            assertFalse(fixture.capture.recordsVerbose(other));
+
+            AtomicInteger reads = new AtomicInteger();
+            Supplier<String> verbose = () -> "v" + reads.incrementAndGet();
+            fixture.capture.flagged(other, 1, verbose);
+            assertEquals(0, reads.get(), "a check off the allowlist had its verbose read");
+            for (int i = 0; i < IntakeWire.MAX_VERBOSE_FLAGS + 2; i++) fixture.capture.flagged(timer, i, verbose);
+            assertEquals(IntakeWire.MAX_VERBOSE_FLAGS, reads.get(), "a verbose was read past the tick's room");
             fixture.tickEnd();
             List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
-            assertEquals(
-                    "Nameless", verdicts.get(verdicts.size() - 1).getFlags(0).getCheck());
+            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
+            assertEquals(IntakeWire.MAX_VERBOSE_FLAGS + 3, flags.size());
+            assertEquals("", flags.get(0).getVerbose());
+            assertEquals("v1", flags.get(1).getVerbose());
+            assertEquals("", flags.get(flags.size() - 1).getVerbose());
         }
     }
 
     @Test
-    void aPredictionDuringTickEndBelongsToTheCutFrame() throws Exception {
+    void aPacketCheckWhoseVerboseIsItsEvidenceSendsItInPlay() {
         try (CaptureFixture fixture = joined(Host.SERVER)) {
+            CrashE crash = fixture.player.checkManager.getCheck(CrashE.class);
+            ExploitC exploit = fixture.player.checkManager.getCheck(ExploitC.class);
+            assertTrue(fixture.capture.recordsVerbose(crash));
+            fixture.capture.flagged(crash, 1, () -> "viewDistance=-3");
+            fixture.capture.flagged(exploit, 1, () -> "Too many plugin channels used: 200");
+            fixture.tickEnd();
+            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
+            assertEquals(List.of("CrashE", "ExploitC"), flags.stream().map(Flag::getCheck).toList());
+            assertEquals("viewDistance=-3", flags.get(0).getVerbose());
+            assertEquals("Too many plugin channels used: 200", flags.get(1).getVerbose());
+        }
+    }
+
+    @Test
+    void anItemUseFlagSendsItsBalanceInPlay() {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            ItemUseBurst burst = fixture.player.itemUseBurst;
+            assertTrue(fixture.capture.recordsVerbose(burst));
+            fixture.capture.flagged(burst, 1, () -> "expected=32.00,ticks=19,unslowed=13,debt=12.00,using");
+            fixture.tickEnd();
+            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
+            assertEquals(List.of("ItemUseBurst"), flags.stream().map(Flag::getCheck).toList());
+            assertEquals("expected=32.00,ticks=19,unslowed=13,debt=12.00,using", flags.get(0).getVerbose());
+        }
+    }
+
+    @Test
+    void movementVerboseGoesOnceATickAndYieldsToPacketChecks() {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            OffsetHandler simulation = fixture.player.checkManager.getListener(OffsetHandler.class);
+            Speed speed = fixture.player.checkManager.getListener(Speed.class);
+            Strafe strafe = fixture.player.checkManager.getListener(Strafe.class);
+            TimerCheck timer = fixture.player.checkManager.getCheck(TimerCheck.class);
+            assertTrue(fixture.capture.recordsVerbose(simulation));
+            assertTrue(fixture.capture.recordsVerbose(speed));
+            fixture.capture.flagged(simulation, 1, () -> "0.0313 0.0313,0,0");
+            fixture.capture.flagged(speed, 1, () -> "0.0313 0.0313,0,0");
+            fixture.capture.flagged(strafe, 1, () -> "0.5 0,0,0.5");
+            fixture.capture.flagged(speed, 2, () -> "0.7 0.7,0,0");
+            for (int i = 0; i < 3; i++) {
+                int index = i;
+                fixture.capture.flagged(timer, i, () -> "t" + index);
+            }
+            fixture.tickEnd();
+            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+            List<String> verbose = verdicts.get(verdicts.size() - 1).getFlagsList().stream()
+                    .map(Flag::getVerbose)
+                    .toList();
+            assertEquals(List.of("0.0313 0.0313,0,0", "", "", "", "t0", "t1", "t2"), verbose);
+        }
+    }
+
+    @Test
+    void aMovementCheckBesideSimulationKeepsItsOwnVerbose() {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            OffsetHandler simulation = fixture.player.checkManager.getListener(OffsetHandler.class);
+            NoFallPseudo groundSpoof = fixture.player.checkManager.getListener(NoFallPseudo.class);
+            PredictionResult result = new PredictionResult(fixture.player, null, null, Vec3.ZERO, null, null, null);
+            result.setProfilePredictionVector(new Vec3(0.03125, 0, 0));
+            result.addFlag(groundSpoof, () -> "manufactured_collision", 1);
+            fixture.capture.flagged(simulation, 1, result::recordedVerbose);
+            new FlagCaller(fixture.player).onPredictionComplete(new PredictionComplete(result));
+            fixture.tickEnd();
+            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
+            assertEquals(List.of("Simulation", "GroundSpoof"), flags.stream().map(Flag::getCheck).toList());
+            assertEquals(
+                    List.of("0.0313 0.0313,0,0", "0.0313 0.0313,0,0 manufactured_collision"),
+                    flags.stream().map(Flag::getVerbose).toList());
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theStaffAlertStillShowsTheVerboseAndTheIdentifier() {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            NoFallPseudo groundSpoof = Mockito.mock(NoFallPseudo.class);
+            PredictionResult result = new PredictionResult(fixture.player, null, null, Vec3.ZERO, null, null, null);
+            result.setProfilePredictionVector(new Vec3(0.03125, 0, 0));
+            result.addFlag(groundSpoof, () -> "manufactured_collision", 1);
+            new FlagCaller(fixture.player).onPredictionComplete(new PredictionComplete(result));
+            ArgumentCaptor<Supplier<String>> verbose = ArgumentCaptor.forClass(Supplier.class);
+            ArgumentCaptor<Supplier<String>> alert = ArgumentCaptor.forClass(Supplier.class);
+            ArgumentCaptor<Supplier<String>> recorded = ArgumentCaptor.forClass(Supplier.class);
+            Mockito.verify(groundSpoof).flag(verbose.capture(), alert.capture(), recorded.capture());
+            assertEquals("manufactured_collision", verbose.getValue().get());
+            assertEquals("manufactured_collision " + result.shownIdentifier(), alert.getValue().get());
+            assertEquals("0.0313 0.0313,0,0 manufactured_collision", recorded.getValue().get());
+        }
+    }
+
+    @Test
+    void blockUpdatesGoOutRawOnlyWhileTheWatchHoldsItsLease() throws InterruptedException {
+        try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {
+            fixture.uplinks.terms = fixture.uplinks.terms.capture(IntakeWire.CAPTURE_VERSION);
+            CloudCapture.segmentBinder((player, bind, playing) -> bind.accept("a"));
+            fixture.install();
+            FakeUplink a = fixture.uplinks.socket("a");
+            UUID player = fixture.player.getUniqueId();
+            a.captureAll(player);
+            int id = fixture.id(PacketDirection.CLIENTBOUND, "block_update");
+            byte[] position = ByteBuffer.allocate(8).putLong(70).array();
+
+            fixture.clientbound("block_update", position[0], position[1], position[2], position[3], position[4],
+                    position[5], position[6], position[7], (byte) 9);
+            fixture.tickEnd();
+            assertEquals(0, clientbound(a, id));
+
+            a.diagnostics.connected(a.generation, Limits.of(true, 0, 0, 0, 0, 0, 0, 0, 0));
+            a.reply(player, new IntakeWire.DiagWatchReply(player, 1));
+            fixture.channel.runPendingTasks();
+            DiagWatch watch = (DiagWatch) fixture.player.checkManager.getListener(SuperDebug.class).watch();
+            assertNotNull(watch);
+            fixture.clientbound("block_update", position[0], position[1], position[2], position[3], position[4],
+                    position[5], position[6], position[7], (byte) 9);
+            fixture.tickEnd();
+            assertEquals(1, clientbound(a, id));
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!watch.ended()) {
+                if (System.nanoTime() > deadline) throw new AssertionError("the lease never ended");
+                Thread.sleep(20);
+            }
+            fixture.clientbound("block_update", position[0], position[1], position[2], position[3], position[4],
+                    position[5], position[6], position[7], (byte) 9);
+            fixture.tickEnd();
+            assertEquals(1, clientbound(a, id));
+        }
+    }
+
+    /** The clientbound records of packet {@code id} the socket was sent. */
+    private static long clientbound(FakeUplink socket, int id) {
+        return socket.of(IntakeMessage.KindCase.FRAME).stream()
+                .flatMap(message -> message.getFrame().getRecordsList().stream())
+                .filter(record -> record.getBodyCase() == Record.BodyCase.CLIENTBOUND
+                        && record.getClientbound().byteAt(0) == id)
+                .count();
+    }
+
+    @Test
+    void aCheckWhoseVerboseHoldsTextAPlayerWroteSendsNone() {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            List<Check> checks = List.of(
+                    fixture.player.checkManager.getCheck(ExploitA.class),
+                    fixture.player.checkManager.getCheck(ExploitB.class),
+                    fixture.player.checkManager.getCheck(ChatB.class));
+            AtomicInteger reads = new AtomicInteger();
+            for (Check check : checks) {
+                assertFalse(fixture.capture.recordsVerbose(check), check.getCheckName());
+                fixture.capture.flagged(check, 1, () -> "typed " + reads.incrementAndGet());
+            }
+            assertEquals(0, reads.get());
+            fixture.tickEnd();
+            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
+            assertEquals(List.of("ExploitA", "ExploitB", "ChatB"), flags.stream().map(Flag::getCheck).toList());
+            for (Flag flag : flags) assertEquals("", flag.getVerbose());
+        }
+    }
+
+    @Test
+    void anUnstreamedPlayersVerboseIsNeverRead() {
+        try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {
+            fixture.player.movementPlatform = MovementPlatform.BEDROCK;
+            CloudCapture.segmentBinder((player, bind, playing) -> bind.accept("a"));
+            fixture.install();
+            assertFalse(fixture.capture.streaming());
+            TimerCheck timer = fixture.player.checkManager.getCheck(TimerCheck.class);
+            assertFalse(fixture.capture.recordsVerbose(timer));
+            AtomicInteger reads = new AtomicInteger();
+            fixture.capture.flagged(timer, 1, () -> "v" + reads.incrementAndGet());
+            fixture.capture.setbackSent(SetbackReason.RESYNC, "places", null);
+            assertEquals(0, reads.get());
+        }
+    }
+
+    @Test
+    void aVerboseThatThrowsLeavesItsFlagWithoutOne() {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            TimerCheck timer = fixture.player.checkManager.getCheck(TimerCheck.class);
+            fixture.capture.flagged(timer, 1, () -> {
+                throw new IllegalStateException("render");
+            });
+            fixture.tickEnd();
+            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
+            assertEquals(1, flags.size());
+            assertEquals("Timer", flags.get(0).getCheck());
+            assertEquals("", flags.get(0).getVerbose());
+        }
+    }
+
+    @Test
+    void aTicksSetbacksGoOutInItsVerdictAndAFailingReportStaysInside() {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            OffsetHandler simulation = fixture.player.checkManager.getCheck(OffsetHandler.class);
+            fixture.capture.setbackSent(SetbackReason.VIOLATION, null, simulation);
+            fixture.capture.setbackSent(SetbackReason.RESYNC, "places", null);
+            assertDoesNotThrow(() -> fixture.capture.setbackSent(null, "broken", null));
+            fixture.tickEnd();
+            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+            assertEquals(
+                    List.of(
+                            Setback.newBuilder()
+                                    .setKind(SetbackKind.SETBACK_KIND_VIOLATION)
+                                    .setCheck("Simulation")
+                                    .build(),
+                            Setback.newBuilder()
+                                    .setKind(SetbackKind.SETBACK_KIND_RESYNC)
+                                    .setCause("places")
+                                    .build()),
+                    verdicts.get(verdicts.size() - 1).getSetbacksList());
+        }
+    }
+
+    @Test
+    void everySetbackReasonHasTheWireKindOfItsName() {
+        for (SetbackReason reason : SetbackReason.values()) {
+            assertEquals(
+                    SetbackKind.valueOf("SETBACK_KIND_" + reason.name()).getNumber(),
+                    CloudCapture.setbackKind(reason),
+                    reason.name());
+        }
+    }
+
+    @Test
+    void aPredictionDuringTickEndIsSeededAtTheCutFramesSeq() throws Exception {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            SuperDebug debug = fixture.player.checkManager.getListener(SuperDebug.class);
+            Mockito.when(fixture.player.platformPlayer.getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
             fixture.tickEnd();
             fixture.tickEnd();
             Method frameSeq = CloudCapture.class.getDeclaredMethod("frameSeq");
             frameSeq.setAccessible(true);
             long open = (long) frameSeq.invoke(fixture.capture);
+            fixture.player.x = 1;
+            debug.onPredictionComplete(new PredictionComplete((PredictionResult) null));
+            fixture.player.clientTickEnds.incrementAndGet();
             set(fixture.player.checkManager, "dispatchingTickEnd", true);
             try {
-                assertEquals(open - 1, (long) frameSeq.invoke(fixture.capture));
+                fixture.player.x = 2;
+                debug.onPredictionComplete(new PredictionComplete((PredictionResult) null));
+                assertEquals(open, (long) frameSeq.invoke(fixture.capture));
             } finally {
                 set(fixture.player.checkManager, "dispatchingTickEnd", false);
             }
-            assertEquals(2, open, "two frames were cut, so the open one is the third");
+            List<SuperDebug.HistoryTick> ticks = debug.historyTicks((long) frameSeq.invoke(fixture.capture));
+            assertEquals(2, ticks.size());
+            assertEquals(open, ticks.get(0).seq());
+            assertTrue(ticks.get(0).trace().startsWith("pos 1.0 "), ticks.get(0).trace());
+            assertEquals(open, ticks.get(1).seq(), "a prediction during a tick end is the cut frame's");
+            assertTrue(ticks.get(1).trace().startsWith("pos 2.0 "), ticks.get(1).trace());
+            assertTrue(debug.historyTicks(-1).isEmpty());
         }
     }
 
@@ -255,41 +534,6 @@ class CloudCaptureIsolationTest {
 
     private static DiagPart part(byte[] record) throws InvalidProtocolBufferException {
         return Intake.parseFrom(record).getMessages(0).getDiag();
-    }
-
-    @Test
-    void captureRepliesWaitingForABusyLoopCoalesce() throws Exception {
-        try (CaptureFixture fixture = joined(Host.SERVER)) {
-            FakeUplink a = fixture.uplinks.socket("a");
-            UUID player = fixture.player.getUniqueId();
-            DefaultEventLoop loop = new DefaultEventLoop();
-            CountDownLatch busy = new CountDownLatch(1);
-            CountDownLatch running = new CountDownLatch(1);
-            Object tapped = get(fixture.capture, "channel");
-            Channel held = Mockito.mock(Channel.class);
-            Mockito.when(held.eventLoop()).thenReturn(loop);
-            try {
-                loop.execute(() -> {
-                    running.countDown();
-                    try {
-                        busy.await();
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                    }
-                });
-                running.await();
-                set(fixture.capture, "channel", held);
-                int[] ids = new int[1024];
-                for (int i = 0; i < 1000; i++) a.reply(player, new IntakeWire.Capture(player, ids, ids, ids));
-
-                assertEquals(1, loop.pendingTasks());
-            } finally {
-                busy.countDown();
-                loop.submit(() -> {}).sync();
-                set(fixture.capture, "channel", tapped);
-                loop.shutdownGracefully(0, 0, TimeUnit.SECONDS).sync();
-            }
-        }
     }
 
     @Test

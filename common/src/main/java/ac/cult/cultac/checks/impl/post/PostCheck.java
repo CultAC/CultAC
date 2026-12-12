@@ -44,6 +44,15 @@ public class PostCheck extends Check implements CheckListener, PostPredictionLis
         super(playerData, INFO);
     }
 
+    // A server swing may have gone by unseen: swings answered before the current transaction are exempt.
+    @Override
+    protected void onResume() {
+        post = null;
+        flags.clear();
+        sentFlying = false;
+        isExemptFromSwingingCheck = player.lastTransactionSent.get();
+    }
+
     @CultPacketHandler
     public void onSwingAnimation(
             PacketSendEvent<ClientboundSwingAnimation> event, CultPlayer player, ClientboundSwingAnimation packet) {

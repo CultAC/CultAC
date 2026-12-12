@@ -7,6 +7,7 @@ import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.platform.api.ServerFacts;
 import ac.cult.cultac.platform.api.manager.PlatformPluginManager;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -58,7 +59,13 @@ public final class PredictionDiagnostics {
             return;
         }
         DiagWatch watch = diagnostics.watch(
-                player.getUniqueId(), generation, leaseSeconds, frameSeq, debug::history, debug::unwatch);
+                player.getUniqueId(),
+                generation,
+                leaseSeconds,
+                frameSeq,
+                debug::history,
+                () -> debug.historyTicks(frameSeq.getAsLong()),
+                debug::unwatch);
         if (watch == null || watch == debug.watch()) return;
         debug.watch(watch);
         if (watch.ended()) debug.unwatch(watch);
@@ -73,7 +80,13 @@ public final class PredictionDiagnostics {
         } catch (RuntimeException unreadable) {
             header = "";
         }
-        diagnostics.cut(player.getUniqueId(), cut, header);
+        String state;
+        try {
+            state = EngineStateSnapshot.render(player);
+        } catch (RuntimeException unreadable) {
+            state = "state unreadable";
+        }
+        diagnostics.cut(player.getUniqueId(), cut, withState(header, state));
     }
 
     /** The checks that flagged the frame of seq {@code frameSeq}, in flag order. */
@@ -100,12 +113,28 @@ public final class PredictionDiagnostics {
                 player.getClientVersion().getReleaseName(),
                 player.getBrand(),
                 player.getTransactionPing(),
+                gamemode(player.gamemode, player.serverGamemode),
                 serverFields);
     }
 
-    static String header(String agent, String client, String brand, int ping, @Nullable String serverFields) {
-        return "agent " + agent + ", client " + client + ", brand " + brand + ", ping " + ping + " ms"
-                + (serverFields == null ? "" : ", " + serverFields);
+    static String header(
+            String agent, String client, String brand, int ping, String gamemode, @Nullable String serverFields) {
+        return "agent " + agent + ", client " + client + ", brand " + headerText(brand) + ", ping " + ping
+                + " ms, gamemode " + gamemode + (serverFields == null ? "" : ", " + serverFields);
+    }
+
+    /** The applied game mode, followed by {@code /<sent>} when the server last sent another. */
+    static String gamemode(@Nullable GameMode applied, @Nullable GameMode sent) {
+        String shown = applied == null ? "unknown" : applied.name();
+        return sent == null || sent == applied ? shown : shown + "/" + sent.name();
+    }
+
+    /**
+     * The header on its first line, its own line breaks blanked, and the engine state on the lines after it, which
+     * {@link DiagCuts} bounds apart.
+     */
+    static String withState(String header, String state) {
+        return header.replace('\r', ' ').replace('\n', ' ') + '\n' + state;
     }
 
     /** Reads the server and plugin fields once, a tick after it is first called, when every plugin has enabled. */

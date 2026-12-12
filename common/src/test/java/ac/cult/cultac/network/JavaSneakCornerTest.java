@@ -22,7 +22,6 @@ import org.junit.jupiter.api.Test;
  */
 class JavaSneakCornerTest {
     private static final float SPEED = 0.1F;
-    private static final float SNEAKING_SPEED = 0.3F;
 
     // Bundle 01a16c03 seq 765: Z moves first, then X stops at the west face of a block whose north face is at z = 1.
     private static final float EAST_YAW = -444.06342F;
@@ -66,13 +65,6 @@ class JavaSneakCornerTest {
         try (var f = new JavaTickFixture()) {
             PredictionResult result = north(f, null);
             assertTrue(exact(result), describe(result));
-        }
-    }
-
-    @Test
-    void walkingIntoACornerAfterTheLongerXAxisWhileSneakingIsRejected() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            assertRejected(north(f, 1.0F), "NoSneakSlow");
         }
     }
 

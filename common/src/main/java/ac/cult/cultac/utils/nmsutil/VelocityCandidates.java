@@ -2,6 +2,7 @@ package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Ladder;
@@ -28,9 +29,55 @@ public final class VelocityCandidates {
         return List.of(result);
     }
 
-    /** Adds the candidates to the empty {@code validPlayerStartingVels} and returns it. */
+    /**
+     * Whether the tick started from the client's deltaMovement: no committed tick before it, one whose velocities hid
+     * nothing, or one that bounds the client's horizontal deltaMovement under LivingEntity#aiStep's 0.003 for a start
+     * the engine also has at zero; and no skipped ticks between.
+     */
+    private static boolean exactSneakEdgeStart(PredictionResult result, PredictionResult lastPrediction) {
+        PredVector start = result.getInitialStartingVel();
+        if (start == null || start.isTickSkip()) return false;
+        if (lastPrediction == null || lastPrediction.isSneakEdgeExact()) return true;
+        double bound = lastPrediction.getSneakEdgeSpeedBound();
+        // LivingEntity#aiStep zeroes a player's horizontal deltaMovement whose horizontalDistanceSqr is under 9.0E-6.
+        return bound * bound < 9.0E-6 && start.x == 0.0D && start.z == 0.0D;
+    }
+
+    /** A carry is the client's deltaMovement only when its tick started from deltaMovement. */
+    private static void recordSneakEdge(
+            PredictionResult result, PredictionResult lastPrediction, SneakEdgeBackoff.Carry edge, boolean exactStart) {
+        boolean onEdge = result.getSimulationContext().getWorldData().getSneak().isOnEdge();
+        boolean exact = edge.leavesExact(exactStart, onEdge);
+        result.setSneakEdgeCarried(edge.carriesExactly(exactStart));
+        result.setSneakEdgeExact(exact);
+        if (exact) return;
+        result.setSneakEdgeSpeedBound(SneakEdgeBackoff.nextSpeedBound(
+                result, exactStart ? startSpeed(result) : lastPrediction.getSneakEdgeSpeedBound()));
+    }
+
+    /** The longest horizontal start of the result and its zero-flag realities. */
+    private static double startSpeed(PredictionResult result) {
+        double speed = Math.sqrt(result.getInitialStartingVel().horizontalDistanceSqr());
+        List<PredictionResult> realities = result.getRealities();
+        for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
+            PredictionResult reality = realities.get(i);
+            if (reality.getFlagSeverity() != 0.0) continue;
+            speed = Math.max(speed, Math.sqrt(reality.getInitialStartingVel().horizontalDistanceSqr()));
+        }
+        return speed;
+    }
+
+    /**
+     * Adds the candidates to the empty {@code validPlayerStartingVels} and returns it. A {@code commit} derivation
+     * records on {@code result} whether they are a sneaking edge's carried deltaMovement and whether they hide nothing
+     * an edge's back-off kept.
+     */
     static Set<Vec3> derive(
-            PredictionResult result, PredictionResult lastPrediction, Vec3 diff, Set<Vec3> validPlayerStartingVels) {
+            PredictionResult result,
+            PredictionResult lastPrediction,
+            Vec3 diff,
+            Set<Vec3> validPlayerStartingVels,
+            boolean commit) {
         Vec3 positionOnlyDelta = result.getValidMovements().getPositionOnlyDelta();
         if (positionOnlyDelta.lengthSqr() > 1.0E-14) {
             // MCP-Reborn has a few packet-visible Entity#move paths that do not
@@ -50,15 +97,18 @@ public final class VelocityCandidates {
         if (player != null) {
             Vec3 moved = diff;
             diff = applyPostMoveLivingFluidCurrent(player, result, diff);
-            Vec3 edge = moved.equals(diff)
-                            && !hasUnknownStuckSpeed(lastPrediction)
-                            && !consumedRequiredStuckSpeedThisMove(result)
-                    ? SneakEdgeBackoff.deltaMovement(result, diff)
-                    : null;
-            if (edge != null) {
-                validPlayerStartingVels.add(edge);
-                return validPlayerStartingVels;
-            }
+            boolean exactStart = exactSneakEdgeStart(result, lastPrediction);
+            // The current applyPostMoveLivingFluidCurrent adds reaches only a player that was out of water.
+            boolean dryCurrent = !moved.equals(diff);
+            SneakEdgeBackoff.Carry edge =
+                    (!dryCurrent || result.getSimulationContext().getWorldData().getInWater() == DesyncStatus.UNKNOWN)
+                                    && !hasUnknownStuckSpeed(lastPrediction)
+                                    && !consumedRequiredStuckSpeedThisMove(result)
+                            ? SneakEdgeBackoff.addDeltaMovements(
+                                    result, moved, validPlayerStartingVels, exactStart, dryCurrent)
+                            : SneakEdgeBackoff.Carry.UNKNOWN;
+            if (commit) recordSneakEdge(result, lastPrediction, edge, exactStart);
+            if (edge.found()) return validPlayerStartingVels;
             // A pre-move water state the engine cannot resolve leaves both LivingEntity#checkFallDamage branches open.
             if (!moved.equals(diff)
                     && result.getSimulationContext().getWorldData().getInWater() == DesyncStatus.UNKNOWN) {
@@ -94,6 +144,14 @@ public final class VelocityCandidates {
                     diff.x,
                     applyPostVerticalCollisionBlockVelocity(result, preCollisionVelocity(result).y, collisionMovementY),
                     diff.z);
+            if (withoutCurrent != null) withoutCurrent = new Vec3(withoutCurrent.x, diff.y, withoutCurrent.z);
+            isY = false;
+        } else if (requiredPostCollisionY.isEmpty()
+                && player != null
+                && landedOnFloor(result, diff, collisionMovementY)) {
+            // Entity#move runs Block#updateEntityMovementAfterFallOn on every vertical clip, so the clipped move's y
+            // never survives into deltaMovement.
+            diff = new Vec3(diff.x, afterVerticalCollision(result, collisionMovementY), diff.z);
             if (withoutCurrent != null) withoutCurrent = new Vec3(withoutCurrent.x, diff.y, withoutCurrent.z);
             isY = false;
         }
@@ -135,9 +193,11 @@ public final class VelocityCandidates {
             CultPlayer player, PredictionResult result, Vec3 postMoveDelta) {
         SimulationContext context = result.getSimulationContext();
         PacketEntity vehicle = context == null ? null : context.getVehicle();
+        // From 26.4 LivingEntity#checkFallDamage refreshes no fluid: Entity#baseTick's update stands until the next tick.
         if (context == null
                 || vehicle != null && (EntityTypeUtil.isBoat(vehicle.type) || vehicle instanceof PacketEntityHappyGhast)
                 || player.getClientVersion() == ClientVersion.V_1_21_4
+                || WaterCurrent.sumsImpulses(player)
                 || context.getWorldData().getInWater().determinePessimistically()) {
             return postMoveDelta;
         }
@@ -274,7 +334,7 @@ public final class VelocityCandidates {
     }
 
     /**
-     * Whether a 1.21.11 client's rise is decided by its own pose box: Entity#collide resolves Y first
+     * Whether a 1.21.11 or 26.1 client's rise is decided by its own pose box: Entity#collide resolves Y first
      * (Direction#axisStepOrder) from Entity#getBoundingBox, the box Player#updatePlayerPose left last tick, unless a
      * shulker box shove moved that box first or a stepping move changes Y on its own.
      */
@@ -282,7 +342,8 @@ public final class VelocityCandidates {
         CultPlayer player = result.getPlayer();
         SimulationContext context = result.getSimulationContext();
         PistonPushes pushes = context.getWorldData().getPistonPushes();
-        return player.getClientVersion() == ClientVersion.V_1_21_11
+        ClientVersion version = player.getClientVersion();
+        return (version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_1)
                 && context.getVehicle() == null
                 && (pushes == null || pushes.getShulkerBoxShoveResult() == null)
                 && !result.getValidMovements().isCanStep();
@@ -294,16 +355,16 @@ public final class VelocityCandidates {
     }
 
     /**
-     * Whether a block or a possible entity box stops the pose box within {@code trace}'s accepted rise. Entity#collide
-     * resolves Y first from the start box and clips a rise onto a collider's bottom; the accepted rise is the reported
-     * one, which can sit up to the collision epsilon past that bottom.
+     * Whether a block or a possible entity box stops the pose box within {@code trace}'s rise before collision.
+     * Entity#collide resolves Y first from the start box and clips a rise onto a collider's bottom, and Entity#move
+     * reads a vertical collision where that clip changed the move.
      */
     private static boolean meetsCeiling(PredictionResult result, MovementTrace trace) {
         CultPlayer player = result.getPlayer();
         SimpleCollisionBox start = result.getSimulationContext().getFromActualPose().copy();
-        double rise = trace.position().y + SimpleCollisionBox.COLLISION_EPSILON;
+        double rise = trace.preCollisionMovement().y;
         return Collisions.collideWithAdditionalCollisionBoxes(
-                                player, start, 0.0D, rise, 0.0D, player.entityCollisionBoxes())
+                                player, start, 0.0D, rise, 0.0D, player.entityCollisionBoxes(), false)
                         .y
                 != rise;
     }
@@ -319,6 +380,25 @@ public final class VelocityCandidates {
         if (!tracesVerticalClip(result, trace)) return DesyncStatus.UNKNOWN;
         double delta = trace.preCollisionMovement().y;
         return DesyncStatus.fromBoolean(delta < 0.0D && trace.position().y != delta);
+    }
+
+    /**
+     * Whether Entity#collide clipped the fall onto a collider's top where the client's move ended and that landing
+     * changes the carry {@code diff} offers. A +0.0 move whose collision leaves +0.0 already yields that carry alone.
+     */
+    private static boolean landedOnFloor(PredictionResult result, Vec3 diff, double collisionMovementY) {
+        MovementTrace trace = result.getValidMovements().getClosestTrace();
+        if (!clippedVertically(result)
+                || trace.preCollisionMovement().y >= 0.0D
+                || trace.position().y != result.getTarget().y) {
+            return false;
+        }
+        if (Double.compare(diff.y, 0.0D) == 0
+                && collidedVertically(result)
+                && Double.compare(afterVerticalCollision(result, collisionMovementY), 0.0D) == 0) {
+            return false;
+        }
+        return restsOnCollider(result, trace);
     }
 
     /** Whether {@code trace} holds Entity#collide's vertical movement: an unshifted move at full vertical speed. */
@@ -361,7 +441,7 @@ public final class VelocityCandidates {
                 ? Math.min(trace.preCollisionMovement().y - trace.position().y, -SimpleCollisionBox.COLLISION_EPSILON)
                 : -SimpleCollisionBox.COLLISION_EPSILON;
         return Collisions.collideWithAdditionalCollisionBoxes(
-                                player, end, 0.0D, probe, 0.0D, player.entityCollisionBoxes())
+                                player, end, 0.0D, probe, 0.0D, player.entityCollisionBoxes(), false)
                         .y
                 > -SimpleCollisionBox.COLLISION_EPSILON;
     }

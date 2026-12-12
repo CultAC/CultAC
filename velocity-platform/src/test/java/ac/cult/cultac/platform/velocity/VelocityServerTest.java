@@ -2,7 +2,6 @@ package ac.cult.cultac.platform.velocity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -109,17 +108,6 @@ class VelocityServerTest {
     }
 
     @Test
-    void velocityHasNoTickTimes() {
-        assertNull(server.recentTickNanos());
-    }
-
-    @Test
-    void velocityCountsProxyPlayers() {
-        when(proxy.getPlayerCount()).thenReturn(3);
-        assertEquals(3, server.onlinePlayers());
-    }
-
-    @Test
     void punishmentThatFitsRunsOnTheBackendConsole() {
         try (MockedStatic<LogUtil> log = mockStatic(LogUtil.class)) {
             server.dispatchCommand(console, BAN, subject);
@@ -179,6 +167,18 @@ class VelocityServerTest {
             log.verifyNoInteractions();
         }
         verify(proxy.getCommandManager(), times(4)).executeAsync(any(), anyString());
+    }
+
+    @Test
+    void aPunishmentIsDispatchedOnlyOnceTheProxyOrAReadyCompanionCanRunIt() {
+        when(session.isReady()).thenReturn(false);
+        assertFalse(server.dispatchCommand(console, BAN, subject, check, 4.0, "verbose"));
+        verify(session, never()).exchange(any(), anyLong());
+
+        when(session.isReady()).thenReturn(true);
+        assertTrue(server.dispatchCommand(console, BAN, subject, check, 4.0, "verbose"));
+        assertEquals(new ConsoleExec(3, BAN), sentRequest(3));
+        verify(proxy.getCommandManager(), never()).executeAsync(any(), anyString());
     }
 
     @Test

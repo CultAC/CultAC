@@ -15,6 +15,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 class CheckPolicyTest {
+    private static final CheckCatalog.Entry SPRINT_B = CheckCatalog.find("SprintB");
     private static final CheckCatalog.Entry SPRINT_D = CheckCatalog.find("SprintD");
     private static final CheckCatalog.Entry KEEP_SPRINT = CheckCatalog.find("KeepSprint");
     private static final CheckCatalog.Entry ANTI_KB = CheckCatalog.find("AntiKB");
@@ -28,6 +29,30 @@ class CheckPolicyTest {
         assertEquals(Handling.ALERTS, handling(policy, SPRINT_D));
         assertEquals(Handling.ALERTS, handling(policy, KEEP_SPRINT));
         assertEquals(Handling.NONE, handling(policy, BAD_PACKETS_A));
+    }
+
+    @Test
+    void aSelectorMatchesTheNamesOfTheVersionPunishmentsYmlIsWrittenIn() {
+        CheckCatalog.Entry attack = CheckCatalog.find("AttackEntityVisibility");
+        CheckCatalog.Entry players = CheckCatalog.find("InteractPlayerVisibility");
+        CheckCatalog.Entry entities = CheckCatalog.find("InteractEntityVisibility");
+        List<Object> written =
+                List.of(group(List.of("AttackMobVisibility", "InteractEntityVisibility"), "5:5 [alert]"));
+        List<Object> rewritten =
+                List.of(group(List.of("AttackEntityVisibility", "InteractEntityVisibility"), "5:5 [alert]"));
+
+        CheckPolicy first = CheckPolicy.parse(written, 1);
+        assertEquals(Handling.ALERTS, handling(first, attack));
+        // One check up to name version 1: its old name still selects both halves.
+        assertEquals(Handling.ALERTS, handling(first, players));
+        assertEquals(Handling.ALERTS, handling(first, entities));
+        assertEquals(Handling.NONE, handling(CheckPolicy.parse(rewritten, 1), attack));
+
+        CheckPolicy second = CheckPolicy.parse(rewritten, 2);
+        assertEquals(Handling.ALERTS, handling(second, attack));
+        assertEquals(Handling.NONE, handling(second, players));
+        assertEquals(Handling.ALERTS, handling(second, entities));
+        assertEquals(Handling.NONE, handling(CheckPolicy.parse(written, 2), attack));
     }
 
     @Test
@@ -106,7 +131,7 @@ class CheckPolicyTest {
     @Test
     void aCheckThatIsNotRunningIsOffEvenWithABan() {
         CheckPolicy policy = policy(group(List.of("Sprint"), "1:0 ban %player%"));
-        assertEquals(Handling.OFF, policy.status(SPRINT_D).handling(false));
+        assertEquals(Handling.OFF, policy.status(SPRINT_B).handling(false));
     }
 
     @ParameterizedTest

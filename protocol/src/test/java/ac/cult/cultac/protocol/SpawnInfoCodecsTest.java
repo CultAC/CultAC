@@ -40,7 +40,8 @@ class SpawnInfoCodecsTest {
                     assertEquals(42, login.playerId());
                     assertTrue(login.showDeathScreen());
                     assertEquals(
-                            new PlayerSpawnInfo(2, "cult:level", GameMode.ADVENTURE, 130, 1234), login.spawnInfo());
+                            new PlayerSpawnInfo(2, "cult:level", GameMode.ADVENTURE, 130, seed(version), 300),
+                            login.spawnInfo());
                     assertEquals(1, bytes.readableBytes());
                     assertTrue(bytes.readBoolean());
                 } finally {
@@ -66,7 +67,8 @@ class SpawnInfoCodecsTest {
                             0);
                     var respawn = new RespawnCodec().read(bytes, context);
                     assertEquals(
-                            new PlayerSpawnInfo(2, "cult:level", GameMode.ADVENTURE, -48, 1234), respawn.spawnInfo());
+                            new PlayerSpawnInfo(2, "cult:level", GameMode.ADVENTURE, -48, seed(version), 300),
+                            respawn.spawnInfo());
                     assertEquals(3, respawn.dataToKeep());
                     assertEquals(0, bytes.readableBytes());
                 } finally {
@@ -75,15 +77,23 @@ class SpawnInfoCodecsTest {
             }
     }
 
+    /** CommonPlayerSpawnInfo carries its seed until 26.4. */
+    private static long seed(ProtocolVersion version) {
+        return version.atLeast(ProtocolVersion.V26_4) ? 0 : 1234;
+    }
+
+    /** CommonPlayerSpawnInfo.STREAM_CODEC: 26.4 dropped the seed after the dimension and the debug flag before flat. */
     private static void spawn(ByteBuf bytes, ProtocolVersion version, boolean deathLocation, int seaLevel) {
+        boolean seeded = !version.atLeast(ProtocolVersion.V26_4);
         Wire.writeVarInt(bytes, 2);
         Wire.writeString(bytes, "cult:level", 32767);
-        bytes.writeLong(1234);
+        if (seeded) bytes.writeLong(1234);
         if (version.atLeast(ProtocolVersion.V26_3)) {
             Wire.writeVarInt(bytes, 2);
             Wire.writeVarInt(bytes, 4); // Previous spectator mode, optional ID + 1
         } else bytes.writeByte(2).writeByte(3);
-        bytes.writeBoolean(true).writeBoolean(false).writeBoolean(deathLocation);
+        if (seeded) bytes.writeBoolean(true); // Debug level
+        bytes.writeBoolean(false).writeBoolean(deathLocation);
         if (deathLocation) {
             Wire.writeString(bytes, "cult:death_level", 32767);
             bytes.writeLong(0x123456789ABCDEFL);

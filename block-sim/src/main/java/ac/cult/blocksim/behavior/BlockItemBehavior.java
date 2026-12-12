@@ -5,12 +5,14 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.ItemRegistry;
 import ac.cult.blocksim.engine.BlockEntityComponentWriter;
 import ac.cult.blocksim.engine.BlockRaycast;
+import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.Direction;
 import ac.cult.blocksim.interaction.BlockHit;
 import ac.cult.blocksim.interaction.PlacementContext;
 import ac.cult.blocksim.interaction.PlacementObstruction;
 import ac.cult.blocksim.interaction.SimInteraction;
 import ac.cult.blocksim.interaction.UseContext;
+import java.util.Objects;
 import java.util.Set;
 
 /** One placement workflow, with the small vanilla item-family differences kept explicit. */
@@ -31,10 +33,10 @@ public final class BlockItemBehavior implements ItemBehavior {
         this(data, kind == Kind.SOLID_BUCKET ? new ItemRegistry(data) : null, generalItem, obstruction, blockEntityComponents, kind);
     }
     public BlockItemBehavior(DataTables data, ItemRegistry items, ItemBehavior generalItem, PlacementObstruction obstruction, BlockEntityComponentWriter blockEntityComponents, Kind kind) {
-        this.kind = java.util.Objects.requireNonNull(kind); water = data.tags().get("fluid:minecraft:water");
+        this.kind = Objects.requireNonNull(kind); water = data.tags().get("fluid:minecraft:water");
         this.items = items;
-        enabledFeatures = data.enabledFeatures(); this.generalItem = java.util.Objects.requireNonNull(generalItem);
-        this.obstruction = java.util.Objects.requireNonNull(obstruction); this.blockEntityComponents = java.util.Objects.requireNonNull(blockEntityComponents);
+        enabledFeatures = data.enabledFeatures(); this.generalItem = Objects.requireNonNull(generalItem);
+        this.obstruction = Objects.requireNonNull(obstruction); this.blockEntityComponents = Objects.requireNonNull(blockEntityComponents);
     }
     private BlockDefinition block(UseContext context) { return context.level().registry().block(context.usedItem().block()); }
 
@@ -57,7 +59,10 @@ public final class BlockItemBehavior implements ItemBehavior {
     }
     @Override public SimInteraction use(UseContext context) {
         if (kind != Kind.WATER_SURFACE) return generalItem.use(context);
-        var hit = BlockRaycast.playerPick(context.level(), context.player(), BlockRaycast.Fluid.SOURCE_ONLY).hit();
+        var pick = BlockRaycast.playerPick(context.level(), context.player(), BlockRaycast.Fluid.SOURCE_ONLY);
+        // PlaceOnFluidBlockItem#use leaves a missed ray to Item#use; PlaceOnWaterBlockItem placed above the ray's end.
+        if (pick.miss() && context.level().clientVersion().atLeast(BlockSimClientVersion.V26_4)) return generalItem.use(context);
+        var hit = pick.hit();
         var above = new BlockHit(hit.pos().relative(Direction.UP), hit.face(), hit.location(), hit.inside());
         return useOnBlock(new UseContext(context.level(), context.player(), context.hand(), context.player().hand(context.hand()), above, context.usedItem()));
     }

@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 /**
  * One player's capture as it goes to the service: packets gathered into frames, a frame cut at each of the client's
@@ -34,6 +35,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>On intake protocol 5 chunk and block-change packets never go out: the terrain is the player's simulation world,
  * its sections in range sent as {@link Sections} decides, into the open frame. Before JOIN they are not kept either.
+ * On a socket that took capture extension 1, while the player is watched, the block updates and forgets the policy asks
+ * for go out as clientbound records, and each chunk or forget packet as a {@code chunk_header} record.
  */
 public final class CaptureStream {
     /** Where records go, and the server's shared budget for every frame retained until it is sent or dropped. */
@@ -191,6 +194,7 @@ public final class CaptureStream {
         long conditions;
         long handled;
         List<IntakeWire.Flag> flags = List.of();
+        List<IntakeWire.Setback> setbacks = List.of();
         IntakeWire.Target target;
         List<IntakeWire.Geometry> geometries = List.of();
         IntakeWire.Engine engine;
@@ -325,6 +329,10 @@ public final class CaptureStream {
 
     /** The client protocol's chunk packets; null until set. */
     private ChunkIds chunkIds;
+    /** Reads chunk packets into capture extension 1's headers; null until set. */
+    private ChunkHeaders headers;
+    /** Whether the player is watched now; read only for chunk and block-change packets. */
+    private BooleanSupplier watched = () -> false;
 
     /** The player's simulation world, which protocol 5 sends its terrain from; null until set. */
     private Sections.Terrain terrain;
@@ -343,6 +351,11 @@ public final class CaptureStream {
     private final Sections.Out terrainOut = new Sections.Out() {
         @Override
         public boolean put(int kind, byte[] body, long section, long nanos) {
+            return putTerrain(kind, body, section, nanos);
+        }
+
+        @Override
+        public boolean put(int kind, Sections.Body body, long section, long nanos) {
             return putTerrain(kind, body, section, nanos);
         }
 
@@ -399,6 +412,16 @@ public final class CaptureStream {
     /** The client protocol's chunk packets, which protocol 5 leaves out as its terrain goes as sections. */
     public void chunks(ChunkIds ids) {
         chunkIds = ids;
+    }
+
+    /** What reads the client protocol's chunk packets into headers. */
+    public void headers(ChunkHeaders headers) {
+        this.headers = headers;
+    }
+
+    /** Whether the player is watched, read on the event loop for chunk and block-change packets only. */
+    public void watched(BooleanSupplier watched) {
+        this.watched = watched;
     }
 
     /** The player's simulation world, read on the event loop: protocol 5's terrain. */
@@ -483,15 +506,17 @@ public final class CaptureStream {
         }
     }
 
-    /** On protocol 5, the ids asked for less the chunk and block packets, whose terrain goes out as sections. */
+    /**
+     * On protocol 5, the ids asked for less the chunk and block packets, whose terrain goes out as sections; capture
+     * extension 1 keeps the block updates and forgets, which go out only while the player is watched.
+     */
     private int[] withoutTerrain(int[] clientbound) {
         ChunkIds ids = chunkIds;
         if (ids == null) return clientbound;
+        boolean extended = terms.extended();
         return Arrays.stream(clientbound)
                 .filter(id -> id != ids.levelChunk()
-                        && id != ids.forget()
-                        && id != ids.blockUpdate()
-                        && id != ids.sectionUpdate())
+                        && (extended || id != ids.forget() && id != ids.blockUpdate() && id != ids.sectionUpdate()))
                 .toArray();
     }
 
@@ -539,7 +564,7 @@ public final class CaptureStream {
     /** Whether a packet would be kept, so its bytes are copied only then. */
     public boolean wants(int kind, int id) {
         if (!capturing() || overflow || id < 0) return false;
-        if (kind == IntakeWire.CLIENTBOUND && terrainPacket(id)) return false;
+        if (kind == IntakeWire.CLIENTBOUND && terrainPacket(id)) return watchedTerrain(id);
         Policy known = policy;
         // Once the service has answered, what it does not want is not even held.
         if (known == null) return true;
@@ -611,7 +636,7 @@ public final class CaptureStream {
             lastServerbound = -1;
         }
         if (!capturing() || overflow) return;
-        if (kind == IntakeWire.CLIENTBOUND && terrainPacket(id)) return;
+        if (kind == IntakeWire.CLIENTBOUND && terrainPacket(id) && !watchedTerrain(id)) return;
         boolean unstripped = false;
         if (text != null) {
             boolean serverbound = kind == IntakeWire.SERVERBOUND;
@@ -680,6 +705,32 @@ public final class CaptureStream {
                         || id == ids.sectionUpdate());
     }
 
+    /**
+     * Whether a block update, section update or forget goes out as it was sent: the policy kept it under capture
+     * extension 1 and the player is watched. A chunk packet never does.
+     */
+    private boolean watchedTerrain(int id) {
+        Policy known = policy;
+        return known != null
+                && id != chunkIds.levelChunk()
+                && Policy.has(known.clientbound(), id)
+                && watched.getAsBoolean();
+    }
+
+    /**
+     * A clientbound packet passed: when it loads or forgets a chunk, the socket took capture extension 1 and the player
+     * is watched, its {@code chunk_header} record goes into the open frame. {@code packet} is read in place and left as
+     * it is.
+     */
+    public void header(int id, ByteBuf packet, long nanos) {
+        ChunkIds ids = chunkIds;
+        if (ids == null || id < 0 || id != ids.levelChunk() && id != ids.forget()) return;
+        if (!joined || overflow || policy == null || headers == null || !terms.extended() || !watched.getAsBoolean())
+            return;
+        byte[] body = headers.read(packet, id == ids.forget());
+        if (body != null) put(IntakeWire.CHUNK_HEADER, -1, body, 0, body.length, nanos, 0, 0, tapped, 0, false);
+    }
+
     /** A record of protocol 5's terrain into the open frame; false when the frame dropped it. */
     private boolean putTerrain(int kind, byte[] body, long section, long nanos) {
         if (!put(kind, framedTerrain.size(), body, 0, body.length, nanos, 0, 0, tapped, 0, false)) return false;
@@ -687,6 +738,37 @@ public final class CaptureStream {
         framedTerrain.add(new TerrainRecord(kind, section));
         if (kind == IntakeWire.SECTION) framedTerrainBytes += body.length;
         return true;
+    }
+
+    /** As {@link #putTerrain(int, byte[], long, long)}, the body written into the open frame's copies. */
+    private boolean putTerrain(int kind, Sections.Body body, long section, long nanos) {
+        if (overflow) return false;
+        int length = body.length();
+        byte[] bytes = terrainCopy(length, nanos);
+        int offset = copiedAt;
+        body.write(bytes, offset);
+        if (!put(kind, framedTerrain.size(), bytes, offset, length, nanos, 0, 0, tapped, 0, false)) {
+            if (copies != null) copies.abandon(bytes, offset, length);
+            return false;
+        }
+        if (framedTerrain == NO_TERRAIN) framedTerrain = new ArrayList<>();
+        framedTerrain.add(new TerrainRecord(kind, section));
+        if (kind == IntakeWire.SECTION) framedTerrainBytes += length;
+        return true;
+    }
+
+    /** Room for a terrain record of {@code length} bytes, from {@link #copiedAt} in the array returned. */
+    private byte[] terrainCopy(int length, long nanos) {
+        copyClock = Math.max(copyClock, nanos);
+        copiedAt = 0;
+        if (copies == null) {
+            copies = spareCopies != null ? spareCopies : CapturePacketCopies.of(copyBudget, nanos);
+            spareCopies = null;
+            if (copies == null) return new byte[length];
+        }
+        byte[] bytes = copies.reserve(length, nanos);
+        copiedAt = copies.offset();
+        return bytes;
     }
 
     /** Terrain records that never reached the service are owed again. */
@@ -868,6 +950,7 @@ public final class CaptureStream {
             frame = spareRecords[--spares];
             spareRecords[spares] = null;
             spareCapacity -= frame.capacity();
+            frame.reserve(Math.min(records.size(), MAX_PRESIZED_RECORDS));
         } else frame = new CaptureRecords(Math.clamp(records.size(), MIN_FRAME_RECORDS, MAX_PRESIZED_RECORDS));
         Tick tick = new Tick(records, frameBytes, nanos, index, overflow);
         tick.reserved = frameReserved;
@@ -904,6 +987,19 @@ public final class CaptureStream {
             IntakeWire.Target target,
             List<IntakeWire.Geometry> geometries,
             IntakeWire.Engine engine) {
+        verdict(tickEnd, handled, conditions, flags, List.of(), target, geometries, engine);
+    }
+
+    /** As the other {@code verdict}, with the setbacks sent during the tick. */
+    public void verdict(
+            long tickEnd,
+            long handled,
+            long conditions,
+            List<IntakeWire.Flag> flags,
+            List<IntakeWire.Setback> setbacks,
+            IntakeWire.Target target,
+            List<IntakeWire.Geometry> geometries,
+            IntakeWire.Engine engine) {
         Tick tick;
         while ((tick = awaiting.peek()) != null && tick.index < tickEnd) leaveQueue(awaiting.poll());
         if (tick == null || tick.index != tickEnd) return;
@@ -912,6 +1008,7 @@ public final class CaptureStream {
         tick.conditions = conditions;
         tick.handled = handled;
         tick.flags = flags;
+        tick.setbacks = setbacks;
         tick.target = target;
         tick.geometries = geometries;
         tick.engine = engine;
@@ -1020,7 +1117,7 @@ public final class CaptureStream {
             if (ping) pingAt++;
             if (kind == IntakeWire.META) {
                 limit = MAX_META_BYTES;
-            } else if (terrainRecord(kind)) {
+            } else if (terrainRecord(kind) || kind == IntakeWire.CHUNK_HEADER) {
                 limit = MAX_CLIENTBOUND_BYTES;
             } else if (kind == IntakeWire.WORLD) {
                 limit = 16;
@@ -1183,7 +1280,8 @@ public final class CaptureStream {
                 last,
                 engine == null || !engine.velocity() ? -1 : velocityOrdinal,
                 seq,
-                carried);
+                carried,
+                tick.setbacks);
     }
 
     /**
@@ -1331,11 +1429,18 @@ public final class CaptureStream {
         lastMicros = atMicros;
     }
 
-    /** Writes the widest VERDICT there is: every flag, geometry and engine field present and at its longest. */
+    /**
+     * Writes the widest VERDICT there is: every flag, geometry, setback and engine field present and at its longest, as
+     * many flags with a verbose as one carries.
+     */
     private static int maxVerdictBytes() {
         String wide = "x".repeat(256);
-        List<IntakeWire.Flag> flags =
-                Collections.nCopies(IntakeWire.MAX_FLAGS, new IntakeWire.Flag(wide, Long.MAX_VALUE));
+        List<IntakeWire.Flag> flags = new ArrayList<>(IntakeWire.MAX_FLAGS);
+        for (int i = 0; i < IntakeWire.MAX_FLAGS; i++) {
+            flags.add(new IntakeWire.Flag(wide, Long.MAX_VALUE, i < IntakeWire.MAX_VERBOSE_FLAGS ? wide : null));
+        }
+        List<IntakeWire.Setback> setbacks = Collections.nCopies(
+                IntakeWire.MAX_SETBACKS, new IntakeWire.Setback(IntakeWire.SETBACK_RESEND, wide, wide));
         double[] box = {-Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE, 0, 0, 0};
         double[] eyes = new double[IntakeWire.MAX_EYES * 3];
         List<IntakeWire.Geometry> geometries = Collections.nCopies(
@@ -1368,7 +1473,8 @@ public final class CaptureStream {
                         null,
                         Long.MAX_VALUE,
                         Long.MAX_VALUE,
-                        List.of(new byte[MAX_OUTCOME_BYTES]));
+                        List.of(new byte[MAX_OUTCOME_BYTES]),
+                        setbacks);
     }
 
     /** Nanoseconds rounded to the nearest microsecond. */

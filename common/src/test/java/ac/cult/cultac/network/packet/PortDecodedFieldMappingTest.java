@@ -32,7 +32,7 @@ public final class PortDecodedFieldMappingTest {
 
     @Test
     public void spectatorSentinelConversionPreservesPacketEventsIntegerContract() {
-        var data = ProtocolData.load(ProtocolVersion.V26_3);
+        var data = ProtocolData.load(ProtocolVersion.MODEL);
         var codec = new CodecFixture(ProtocolRuntime.create(data));
         codec.phase(ConnectionPhase.PLAY);
         int id = data.packets(ConnectionPhase.PLAY, PacketDirection.SERVERBOUND).id("minecraft:spectator_action");

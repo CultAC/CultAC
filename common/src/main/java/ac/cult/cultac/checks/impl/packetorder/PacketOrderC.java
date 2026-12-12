@@ -3,7 +3,6 @@ package ac.cult.cultac.checks.impl.packetorder;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
-import ac.cult.cultac.checks.DeadCheck;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -21,7 +20,6 @@ import ac.grim.grimac.api.storage.verbose.VerboseTags;
         name = "PacketOrderC",
         stableKey = "cult.packetorder.interact_order",
         description = "Sent INTERACT and INTERACT_AT entity packets in the wrong order")
-@DeadCheck(reason = DeadCheck.Reason.VERSION_GATED, detail = "isApplicable() requires a client older than 26.1.")
 public class PacketOrderC extends Check implements CheckListener {
     // Shape index == KIND_* constant value.
     private static final Verbose V = Verbose.of("Skipped Interact-At")
@@ -39,9 +37,17 @@ public class PacketOrderC extends Check implements CheckListener {
     private int requiredEntity;
     private Hand requiredHand;
     private boolean requiredSneaking;
+    // False while the INTERACT_AT before the next INTERACT may have gone by unseen.
+    private boolean orderKnown = true;
 
     public PacketOrderC(final CultPlayer player) {
         super(player);
+    }
+
+    @Override
+    protected void onResume() {
+        sentInteractAt = false;
+        orderKnown = false;
     }
 
     @Override
@@ -74,7 +80,7 @@ public class PacketOrderC extends Check implements CheckListener {
             // INTERACT_AT then INTERACT
             case INTERACT:
                 if (!sentInteractAt) {
-                    if (flag(writeKind(KIND_SKIPPED_INTERACT_AT)) && shouldModifyPackets()) {
+                    if (orderKnown && flag(writeKind(KIND_SKIPPED_INTERACT_AT)) && shouldModifyPackets()) {
                         event.setCancelled(true);
                         player.onPacketCancel();
                     }
@@ -95,6 +101,7 @@ public class PacketOrderC extends Check implements CheckListener {
                 }
 
                 sentInteractAt = false;
+                orderKnown = true;
                 break;
             case INTERACT_AT:
                 if (sentInteractAt) {
@@ -108,6 +115,7 @@ public class PacketOrderC extends Check implements CheckListener {
                 requiredEntity = packet.entityId();
                 requiredSneaking = sneaking;
                 sentInteractAt = true;
+                orderKnown = true;
                 break;
             default:
                 break;
@@ -119,6 +127,7 @@ public class PacketOrderC extends Check implements CheckListener {
             PacketReceiveEvent<ServerboundMovePlayer> event, CultPlayer player, ServerboundMovePlayer packet) {
         if (!isApplicable()) return;
 
+        orderKnown = true;
         if (sentInteractAt) {
             sentInteractAt = false;
             flag(writeKind(KIND_SKIPPED_INTERACT_TICK));

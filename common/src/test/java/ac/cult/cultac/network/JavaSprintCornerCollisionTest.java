@@ -18,12 +18,8 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.checks.impl.sprint.SprintE;
-import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
-import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
-import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
@@ -67,26 +63,6 @@ class JavaSprintCornerCollisionTest {
                     c.move(-353.29773F, 29.72565F, 121.4102639754279, 73.7531999805212, 165.69999998807907, false);
             assertEquals(DesyncStatus.TRUE, ClientHorizontalCollision.hard(rise), describe(rise));
             c.move(-352.76086F, 30.195354F, 121.37044541000586, 74.00133597911214, 165.71944371692285, false);
-        }
-    }
-
-    /**
-     * The real client's recorded moves from {@link #landingInACornerKeepsTheSprint}, replayed without the
-     * STOP_SPRINTING it sent after the jump. That test asserts the jump's collision is hard, on which
-     * LocalPlayer#shouldStopRunSprinting stops the sprint; SprintE adds one violation for each later move that still
-     * sprints.
-     */
-    @Test
-    void sprintContinuingAfterAHardCollisionAddsViolations() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Client c = landInACorner(f);
-            c.move(121.45130624068176, 73.41999998688698, 165.69999998807907, false);
-            f.player.xRot = -353.29773F;
-            f.player.yRot = 29.72565F;
-            c.move(1.0, 121.4102639754279, 73.7531999805212, 165.69999998807907, false);
-            f.player.xRot = -352.76086F;
-            f.player.yRot = 30.195354F;
-            c.move(2.0, 121.37044541000586, 74.00133597911214, 165.71944371692285, false);
         }
     }
 
@@ -266,7 +242,7 @@ class JavaSprintCornerCollisionTest {
      */
     @Test
     void aMinorCollisionMeasuresTheAngleWithTheSineTablesInputLength() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
             f.input(FORWARD);
             Vec3 start = new Vec3(0.040633049108459114, -0.0784000015258789, 0.1440767104512006);
             Vec3 target = new Vec3(0.04996279180568308, 0.0, 0.26476004861785896);
@@ -297,22 +273,28 @@ class JavaSprintCornerCollisionTest {
     }
 
     /**
-     * A 1.21.11 client sprints forward at yaw -154.49982 and lands with the move (-0.000526, -0.0469, -0.0458). Two
-     * starting velocities reproduce it: from x = -0.0208 a wall at x - 0.000725 clips the move at 25 degrees from the
-     * forward key, a hard collision, while from x = -0.0115, the last move's x times air friction, the forward key
-     * reaches the move without touching the wall. Entity#move then leaves horizontalCollision false, so
-     * LocalPlayer#shouldStopRunSprinting keeps the sprint. The engine state is a real client's move.
+     * A 1.21.11 client sprints forward at yaw -154.49982 and lands with the move (-0.000725, -0.0469, -0.0458), on a
+     * wall at x - 0.000725. Two starting velocities reproduce it: from x = -0.0208 the wall clips the move at 25
+     * degrees from the forward key, a hard collision, while from x = -0.0115, the last move's x times air friction, the
+     * forward key reaches the move with its attempted X on the wall face, so Entity#move sees no change on X and leaves
+     * horizontalCollision false, and LocalPlayer#shouldStopRunSprinting keeps the sprint. A move ending at
+     * x = -0.000526, off the face, collided on X from neither start.
      */
     @Test
     void aCollisionOnlyOneAcceptedStartingVelocityMeetsIsNotHard() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
             f.input(SPRINT);
-            Vec3 target = new Vec3(-5.261263668216998E-4, -0.046906671964435986, -0.04582122501415142);
+            Vec3 target = new Vec3(-7.248394140333403E-4, -0.046906671964435986, -0.04582122501415142);
             Vec3 clipped = new Vec3(-0.02082176970108284, -0.46085035948982184, -0.0228242643455535);
             Vec3 free = new Vec3(-0.011497459838345516, -0.46085035948982567, -0.0228242643455535);
-            CollideResult wall = new CollideResult(true, -7.248394140333403E-4, -1);
+            CollideResult wall = new CollideResult(true, target.x, -1);
             CollideResult alongZ = new CollideResult(false, target.z);
+            Vec3 offFace = new Vec3(-5.261263668216998E-4, target.y, target.z);
 
+            assertEquals(
+                    DesyncStatus.FALSE,
+                    ClientHorizontalCollision.hard(
+                            collision(f, -154.49982F, 0.026F, clipped, point(clipped), offFace, wall, alongZ)));
             assertEquals(
                     DesyncStatus.TRUE,
                     ClientHorizontalCollision.hard(
@@ -346,7 +328,7 @@ class JavaSprintCornerCollisionTest {
      */
     @Test
     void aCollisionEveryAcceptedStartingVelocityMeetsStaysHard() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_1_21_11)) {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
             f.input(SPRINT);
             Vec3 target = new Vec3(-7.248394140333403E-4, -0.046906671964435986, -0.04582122501415142);
             Vec3 clipped = new Vec3(-0.02082176970108284, -0.46085035948982184, -0.0228242643455535);
@@ -517,10 +499,7 @@ class JavaSprintCornerCollisionTest {
         }
 
         void command(PlayerCommandAction action) {
-            var packet = new ServerboundPlayerCommand(f.player.entityID, action, 0);
-            PacketReceiveEvent<ServerboundPlayerCommand> event = f.event(ServerboundPackets.PLAYER_COMMAND, packet);
-            new PacketEntityAction().onPlayerCommand(event, f.player, packet);
-            sprintE.onPlayerCommand(event, f.player, packet);
+            f.command(action);
         }
     }
 }

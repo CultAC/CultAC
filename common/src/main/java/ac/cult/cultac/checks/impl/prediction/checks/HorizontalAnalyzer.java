@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 
 import ac.cult.cultac.bedrock.prediction.BedrockPredictionResult;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.impl.prediction.ClientHorizontalCollision;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.ItemUseTickResult;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -26,6 +27,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.SneakEdgeBackoff;
 import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -120,7 +122,7 @@ public class HorizontalAnalyzer implements EngineCheck {
         SimpleCollisionBox oldBox = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         crawlBox, from.x, from.y, from.z, 0.6f, 0.6f)
                 .expand(-SimpleCollisionBox.COLLISION_EPSILON);
-        if (!Collisions.isEmpty(player, oldBox)) {
+        if (!player.checkManager.getSimulationProcessor().getStepCollisionMemo().isEmpty(player, oldBox)) {
             isSlowed = false;
         }
         if (player.inVehicle()) isSlowed = false;
@@ -159,17 +161,34 @@ public class HorizontalAnalyzer implements EngineCheck {
                     playerSpeed,
                     sprintMultiplier,
                     player.compensatedEntities.getSelf().sneakingSpeed.value());
+            MovementTrace trace = result.getValidMovements().getClosestTrace();
+            SneakEdgeBackoff.Shifted backedOff =
+                    trace == null ? null : trace.position().firstInLineage(SneakEdgeBackoff.Shifted.class);
+            if (backedOff != null) {
+                maxDirLength = Math.min(
+                        maxDirLength,
+                        getSneakingMaxInputAxis(
+                                backedOff.inputSpeed(),
+                                1.0D,
+                                player.compensatedEntities.getSelf().sneakingSpeed.value()));
+            }
+            Vec3 clampRemoved = trace == null
+                    ? null
+                    : ClientHorizontalCollision.climbableClampRemoved(result.getSimulationContext(), trace);
+            int climbX = climbClampedSide(clampRemoved, target.x);
+            int climbZ = climbClampedSide(clampRemoved, target.z);
             double requiredAxis = Math.min(
                     Math.max(absInputX, absInputZ),
                     minimumClippedInputAxis(
-                            horizDiffX,
-                            horizDiffZ,
+                            climbX != 0 ? horizDiffX - clampRemoved.x : horizDiffX,
+                            climbZ != 0 ? horizDiffZ - clampRemoved.z : horizDiffZ,
                             result.getSimulationContext().getXRot(),
+                            result.getSimulationContext().getVersion(),
                             result.getCollideAxisData(),
                             target,
                             preCollisionMovement(result),
-                            touchedFaces(player, result, Collisions.Axis.X),
-                            touchedFaces(player, result, Collisions.Axis.Z)));
+                            touchedFaces(player, result, Collisions.Axis.X) | faces(climbX),
+                            touchedFaces(player, result, Collisions.Axis.Z) | faces(climbZ)));
             speedFlagAmount = requiredAxis - maxDirLength;
 
             if (speedFlagAmount > 0.001) {
@@ -427,10 +446,11 @@ public class HorizontalAnalyzer implements EngineCheck {
             double residualX,
             double residualZ,
             float yaw,
+            ClientVersion version,
             CollideAxisData collide,
             Vec3 target,
             Vec3 preCollisionMovement) {
-        return minimumClippedInputAxis(residualX, residualZ, yaw, collide, target, preCollisionMovement, 0, 0);
+        return minimumClippedInputAxis(residualX, residualZ, yaw, version, collide, target, preCollisionMovement, 0, 0);
     }
 
     /** {@code touchedX} and {@code touchedZ} are {@link #touchedFaces} on axes the probe gives no side. */
@@ -438,13 +458,23 @@ public class HorizontalAnalyzer implements EngineCheck {
             double residualX,
             double residualZ,
             float yaw,
+            ClientVersion version,
             CollideAxisData collide,
             Vec3 target,
             Vec3 preCollisionMovement,
             int touchedX,
             int touchedZ) {
         return minimumClippedInput(
-                residualX, residualZ, yaw, collide, target, preCollisionMovement, touchedX, touchedZ, MAX_INPUT_AXIS);
+                residualX,
+                residualZ,
+                yaw,
+                version,
+                collide,
+                target,
+                preCollisionMovement,
+                touchedX,
+                touchedZ,
+                MAX_INPUT_AXIS);
     }
 
     /** {@link #minimumClippedInputAxis} for any input cost, from the result's accepted movement and collisions. */
@@ -456,6 +486,7 @@ public class HorizontalAnalyzer implements EngineCheck {
                 target.x - closest.x,
                 target.z - closest.z,
                 result.getSimulationContext().getXRot(),
+                result.getSimulationContext().getVersion(),
                 result.getCollideAxisData(),
                 target,
                 preCollisionMovement(result),
@@ -507,6 +538,17 @@ public class HorizontalAnalyzer implements EngineCheck {
         return faces;
     }
 
+    /**
+     * The side of an axis whose move ends at LivingEntity#handleOnClimbable's 0.15F bound, which clamps the delta after
+     * LivingEntity#travel adds the input: any further input toward that side is clamped away, so the input there is a
+     * one-sided range from the movement with only the clamp's own step undone. 0 without a clamp or off the bound.
+     */
+    private static int climbClampedSide(Vec3 clampRemoved, double movement) {
+        if (clampRemoved == null
+                || Math.abs(Math.abs(movement) - (double) 0.15F) > SimpleCollisionBox.COLLISION_EPSILON) return 0;
+        return movement > 0 ? 1 : -1;
+    }
+
     /** A convex cost of an input-space vector. */
     interface InputCost {
         double at(double x, double z);
@@ -531,6 +573,7 @@ public class HorizontalAnalyzer implements EngineCheck {
             double residualX,
             double residualZ,
             float yaw,
+            ClientVersion version,
             CollideAxisData collide,
             Vec3 target,
             Vec3 preCollisionMovement,
@@ -551,7 +594,7 @@ public class HorizontalAnalyzer implements EngineCheck {
         double best = Double.MAX_VALUE;
         float radians = yaw * 0.017453292f;
         float[][] tables = {
-            {VanillaMath.sin(radians), VanillaMath.cos(radians)},
+            {VanillaMath.sin(version, radians), VanillaMath.cos(version, radians)},
             {OptifineFastMath.sin(radians), OptifineFastMath.cos(radians)}
         };
         for (float[] table : tables) {

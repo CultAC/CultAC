@@ -4,6 +4,7 @@ import ac.cult.reload.api.RuntimeInstance;
 import ac.cult.reload.host.BuildUpdates;
 import ac.cult.reload.host.CommandRouting;
 import ac.cult.reload.host.GenerationManager;
+import ac.cult.reload.host.UpdateCompletions;
 import ac.cult.reload.host.UpdateSettings;
 import ac.cult.reload.host.UpdateWebhook;
 import ac.grim.grimac.api.GrimAPIProvider;
@@ -72,6 +73,7 @@ public final class CultVelocityPlugin {
     private final UpdateWebhook webhook = new UpdateWebhook();
     private volatile String bundledVersion = "";
     private SimpleCommand command;
+    private UpdateCompletions updateCompletions;
     private final Set<String> registeredRoots = new HashSet<>();
 
     @Inject
@@ -128,6 +130,15 @@ public final class CultVelocityPlugin {
             } catch (IOException | RuntimeException failure) {
                 logger.warn("Starting the bundled CultAC runtime; the update settings are unusable: " + failure);
             }
+            engine.buildInstaller(new GenerationManager.BuildInstaller() {
+                public CompletionStage<String> install(long number, String branch, String requestedBy) {
+                    return networkUpdate(number, branch, requestedBy);
+                }
+
+                public CompletionStage<Long> latest(String branch) {
+                    return new BuildUpdates(updateSettings(), bundledVersion).newest(branch, UPDATE_WORKER);
+                }
+            });
             engine.loadInitial(getClass().getResourceAsStream("/cult-runtime/default.jar"), bootBuild);
             engine.startInitial();
             proxy.getScheduler()
@@ -176,11 +187,26 @@ public final class CultVelocityPlugin {
                 }
 
                 public CompletableFuture<List<String>> suggestAsync(Invocation invocation) {
-                    return engine.suggest(
-                                    invocation.source(), primaryRoot() + " " + String.join(" ", invocation.arguments()))
+                    var source = invocation.source();
+                    var args = invocation.arguments();
+                    boolean mayUpdate = source.hasPermission("cult.update");
+                    if (args.length > 1 && args[0].equalsIgnoreCase("update"))
+                        return CompletableFuture.completedFuture(
+                                mayUpdate ? updateCompletions.suggest(args, true) : List.of());
+                    var suggestions = engine.suggest(source, primaryRoot() + " " + String.join(" ", args))
                             .toCompletableFuture();
+                    if (args.length > 1 || !mayUpdate) return suggestions;
+                    String typed = args.length == 0 ? "" : args[0];
+                    return suggestions
+                            .exceptionally(failure -> List.of())
+                            .thenApply(roots -> UpdateCompletions.withUpdate(roots, typed));
                 }
             };
+            updateCompletions = new UpdateCompletions(
+                    () -> new BuildUpdates(updateSettings(), bundledVersion),
+                    engine.updates(),
+                    CultBuildVersion.BRANCH,
+                    UPDATE_WORKER);
             engine.onActivated(this::registerCommandRoots);
             registerCommandRoots();
         } catch (Throwable failure) {
@@ -327,6 +353,31 @@ public final class CultVelocityPlugin {
                         NamedTextColor.GRAY);
             webhook.post(settings.webhook(), line, logger::warn);
         });
+    }
+
+    /**
+     * A {@code /cult net ... update} of this proxy to build {@code number}: installed, logged and posted to the update
+     * webhook as {@code /cult update <number>} is, the log and webhook lines naming who asked for it. Completes with the
+     * install line.
+     */
+    private CompletionStage<String> networkUpdate(long number, String branch, String requestedBy) {
+        UpdateSettings settings;
+        try {
+            settings = updateSettings();
+        } catch (RuntimeException unusable) {
+            String line = "update refused: " + unusable;
+            logger.warn(line + " (network update by " + requestedBy + ")");
+            return CompletableFuture.completedFuture(line);
+        }
+        return new BuildUpdates(settings, bundledVersion)
+                .install(engine, number, branch, UPDATE_WORKER)
+                .exceptionally(failure -> "update refused: " + failure)
+                .thenApply(line -> {
+                    String recorded = line + " (network update by " + requestedBy + ")";
+                    logger.info(recorded);
+                    webhook.post(settings.webhook(), recorded, logger::warn);
+                    return line;
+                });
     }
 
     private static NamedTextColor updateColor(String line) {

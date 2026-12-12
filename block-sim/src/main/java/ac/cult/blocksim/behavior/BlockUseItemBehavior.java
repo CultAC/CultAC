@@ -35,7 +35,10 @@ final class BlockUseItemBehavior implements ItemBehavior {
             if (!level.registry().facts(level.stateAt(pos)).has(StateFacts.AIR)) return SimInteraction.FAIL;
             var fire = (BaseFireBehavior)level.behavior(level.registry().block("minecraft:fire").defaultState());
             state = fire.fireState(level, pos);
-            if (!level.behavior(state).canSurvive(level, state, pos) && !portals.canIgnite(level, pos, context.horizontalDirection())) return SimInteraction.FAIL;
+            // BaseFireBlock#canBePlacedAt: from 26.4 a fire outside the valid bounds only survives as a portal ignition.
+            boolean survives = (level.clientVersion().before(BlockSimClientVersion.V26_4) || level.isInValidBounds(pos))
+                && level.behavior(state).canSurvive(level, state, pos);
+            if (!survives && !portals.canIgnite(level, pos, context.horizontalDirection())) return SimInteraction.FAIL;
         }
         level.setBlock(pos, state, kind == Kind.FIRE_CHARGE ? 3 : 11);
         // Native hurtAndBreak is server-only; FireChargeItem explicitly shrinks on the client.

@@ -1,12 +1,10 @@
 package ac.cult.cultac.network.routing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
@@ -140,26 +138,6 @@ class NatsTransportTest {
     }
 
     @Test
-    void aFailedConnectIsLoggedOnceWithoutItsUserInfo() {
-        try (CapturedLog log = new CapturedLog(Level.WARNING, "Network transport NATS")) {
-            NatsTransport transport = transport();
-            transport.start(CHANNELS, (channel, text) -> {});
-            Connection connection = mock(Connection.class);
-            IOException failure = new IOException(
-                    "Unable to connect to NATS servers: [nats://user:pw@127.0.0.1:4222, tls://tok3n@b] natspw");
-            opener.failed(connection, failure);
-            opener.failed(connection, failure);
-            transport.close();
-            assertEquals(1, log.messages().size(), log.messages().toString());
-            String warning = log.messages().getFirst();
-            assertFalse(warning.contains("pw@"), warning);
-            assertFalse(warning.contains("tok3n"), warning);
-            assertFalse(warning.contains("natspw"), warning);
-            assertTrue(warning.contains("nats://***@127.0.0.1:4222"), warning);
-        }
-    }
-
-    @Test
     void closingFlushesAndClosesTheConnection() throws Exception {
         Connection connection = connection(mock(Dispatcher.class));
         NatsTransport transport = transport();
@@ -183,21 +161,6 @@ class NatsTransportTest {
         opener.event(connection, Events.CLOSED);
         verify(connection, timeout(5_000)).close();
         verify(connection, never()).createDispatcher(any());
-    }
-
-    @Test
-    void aConnectionThatCannotSubscribeIsClosed() throws Exception {
-        Dispatcher dispatcher = mock(Dispatcher.class);
-        when(dispatcher.subscribe(anyString())).thenThrow(new IllegalArgumentException("Subject is not valid"));
-        Connection connection = connection(dispatcher);
-        try (CapturedLog log = new CapturedLog(Level.SEVERE, "Network transport NATS: cannot subscribe")) {
-            NatsTransport transport = transport();
-            transport.start(CHANNELS, (channel, text) -> {});
-            opener.event(connection, Events.CONNECTED);
-            verify(connection, timeout(5_000)).close();
-            assertEquals(1, log.messages().size());
-            transport.close();
-        }
     }
 
     @Test

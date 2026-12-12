@@ -6,15 +6,19 @@ import ac.cult.cultac.cloud.CaptureFixture.FakeUplink;
 import ac.cult.cultac.cloud.CaptureFixture.Host;
 import ac.cult.cultac.cloud.intake.v3.IntakeMessage;
 import ac.cult.cultac.cloud.intake.v3.Join;
+import ac.cult.cultac.cloud.intake.v3.Profile;
 import ac.cult.cultac.cloud.transport.CloudConnection;
+import ac.cult.cultac.cloud.wire.IntakeWire;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundLogin;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -126,5 +130,81 @@ class CloudCaptureJoinTest {
             assertTrue(
                     joins(fixture.uplinks.socket("a")).get(0).getRegistriesMap().isEmpty());
         }
+    }
+
+    @Test
+    void theClientProfileFollowsTheJoinOnASocketThatTakesIt() {
+        try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {
+            CloudCapture.segmentBinder((player, bind, playing) -> bind.accept("a"));
+            fixture.install();
+            assertFalse(fixture.uplinks.socket("a").kinds().contains(IntakeMessage.KindCase.PROFILE));
+        }
+        try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {
+            CloudCapture.segmentBinder((player, bind, playing) -> bind.accept("a"));
+            fixture.uplinks.profiles = true;
+            fixture.install();
+            FakeUplink socket = fixture.uplinks.socket("a");
+            List<IntakeMessage.KindCase> kinds = socket.kinds();
+            assertTrue(kinds.indexOf(IntakeMessage.KindCase.PROFILE) > kinds.indexOf(IntakeMessage.KindCase.JOIN));
+            Profile profile = socket.of(IntakeMessage.KindCase.PROFILE).get(0).getProfile();
+            assertArrayEquals(
+                    IntakeWire.uuid(fixture.player.getUniqueId()),
+                    profile.getPlayer().toByteArray());
+            assertEquals(fixture.player.getVersionName(), profile.getVersion());
+            assertFalse(profile.hasHorizontalSensitivity());
+        }
+    }
+
+    @Test
+    void theProfileCarriesChannelsOnlyOnCaptureExtension1() {
+        for (int capture : new int[] {0, IntakeWire.CAPTURE_VERSION}) {
+            try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {
+                CloudCapture.segmentBinder((player, bind, playing) -> bind.accept("a"));
+                fixture.uplinks.profiles = true;
+                fixture.uplinks.terms = fixture.uplinks.terms.capture(capture);
+                fixture.player.pluginChannelManager.handleChannelRegistered("example:b");
+                fixture.player.pluginChannelManager.handleChannelRegistered("example:a");
+                fixture.install();
+                Profile profile = fixture.uplinks
+                        .socket("a")
+                        .of(IntakeMessage.KindCase.PROFILE)
+                        .get(0)
+                        .getProfile();
+                assertEquals(capture == 0 ? List.of() : List.of("example:a", "example:b"), profile.getChannelsList());
+                assertEquals(List.of(), profile.getModsList());
+            }
+        }
+    }
+
+    @Test
+    void theProfileChecksStopWhenTheSegmentEndsOrLosesItsSocket() throws ReflectiveOperationException {
+        for (boolean socketLost : new boolean[] {false, true}) {
+            try (CaptureFixture fixture = new CaptureFixture(Host.SERVER, false)) {
+                CloudCapture.segmentBinder((player, bind, playing) -> bind.accept("a"));
+                fixture.uplinks.profiles = true;
+                fixture.install();
+                Future<?> checks = profileChecks(fixture);
+                assertNotNull(checks);
+                assertFalse(checks.isDone());
+                if (socketLost) {
+                    fixture.uplinks.opens = false;
+                    fixture.install();
+                } else {
+                    fixture.capture.configurationStarted();
+                    fixture.channel.runPendingTasks();
+                }
+                assertTrue(checks.isCancelled(), "socket lost: " + socketLost);
+            }
+        }
+    }
+
+    /** The open segment's scheduled profile checks. */
+    private static Future<?> profileChecks(CaptureFixture fixture) throws ReflectiveOperationException {
+        Field segment = CloudCapture.class.getDeclaredField("segment");
+        segment.setAccessible(true);
+        Object open = segment.get(fixture.capture);
+        Field checks = open.getClass().getDeclaredField("profileChecks");
+        checks.setAccessible(true);
+        return (Future<?>) checks.get(open);
     }
 }

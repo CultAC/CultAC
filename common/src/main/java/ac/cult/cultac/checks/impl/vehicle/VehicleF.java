@@ -22,18 +22,27 @@ public class VehicleF extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("sent=({bool}, {bool}), expected=({bool}, {bool})");
 
     private PacketEntity lastTickVehicle;
+    // False until a tick packet records the vehicle, after tick packets went by unseen.
+    private boolean tickVehicleKnown = true;
 
     public VehicleF(CultPlayer player) {
         super(player);
+    }
+
+    @Override
+    protected void onResume() {
+        tickVehicleKnown = false;
     }
 
     @CultPacketHandler
     public void onPaddleBoat(
             PacketReceiveEvent<ServerboundPaddleBoat> event, CultPlayer player, ServerboundPaddleBoat packet) {
         // lastVehicleSwitch isn't updated by this time.
-        if (lastTickVehicle != player.compensatedEntities.getSelf().getRiding()) return;
+        PacketEntity riding = player.compensatedEntities.getSelf().getRiding();
+        if (!tickVehicleKnown || lastTickVehicle != riding) return;
 
-        KnownInput input = player.packetStateData.knownInput;
+        // AbstractBoat#controlBoat paddles by the keys of the boat's last AbstractBoat#setInput.
+        KnownInput input = riding == null ? KnownInput.DEFAULT : riding.boatInput;
         boolean expectedLeft = input.forward() || !input.left() && input.right();
         boolean expectedRight = input.forward() || input.left() && !input.right();
 
@@ -57,6 +66,7 @@ public class VehicleF extends Check implements CheckListener {
             PacketReceiveEvent<ServerboundMovePlayer> event, CultPlayer player, ServerboundMovePlayer packet) {
         if (!event.answersTeleport()) {
             lastTickVehicle = player.compensatedEntities.getSelf().getRiding();
+            tickVehicleKnown = true;
         }
     }
 
@@ -65,6 +75,7 @@ public class VehicleF extends Check implements CheckListener {
     public void onClientTickEnd(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {
         if (!player.packetStateData.receivedMovementThisClientTick) {
             lastTickVehicle = player.compensatedEntities.getSelf().getRiding();
+            tickVehicleKnown = true;
         }
     }
 }

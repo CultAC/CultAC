@@ -1,6 +1,7 @@
 package ac.cult.cultac.command.commands;
 
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.checks.info.CheckCatalog;
 import ac.cult.cultac.checks.info.CheckCategory;
 import ac.cult.cultac.checks.info.CheckPolicy;
@@ -46,9 +47,9 @@ public class CultInfo implements BuildableCommand {
         CheckCatalog.Entry entry = view.find(query);
         CheckCategory category = CheckCategory.byId(query);
         // Elytra and Cloud are both a check and a group; each subcommand prefers its own kind.
-        if (argument.equals("check") && entry != null) send(sender, CheckInfoLines.check(sender, view, entry));
+        if (argument.equals("check") && entry != null) send(sender, CheckInfoLines.check(sender, view, entry, query));
         else if (category != null) send(sender, CheckInfoLines.group(sender, view, category));
-        else if (entry != null) send(sender, CheckInfoLines.check(sender, view, entry));
+        else if (entry != null) send(sender, CheckInfoLines.check(sender, view, entry, query));
         else send(sender, CheckInfoLines.unknown(sender, view, query));
     }
 
@@ -70,10 +71,12 @@ public class CultInfo implements BuildableCommand {
 
     static List<String> checkNames() {
         ConfigManager config = CultAPI.INSTANCE.getConfigManager().getConfig();
+        int nameVersion = CheckNames.version(config, CheckNames.CONFIG_KEY);
         Set<String> names = new LinkedHashSet<>();
         for (CheckCatalog.Entry entry : CheckCatalog.ENTRIES) {
-            names.add(entry.name());
-            names.add(config.getStringElse(entry.configName() + ".displayname", entry.name()));
+            String name = entry.name(nameVersion);
+            names.add(name);
+            names.add(config.getStringElse(entry.configName(nameVersion) + ".displayname", name));
         }
         return new ArrayList<>(names);
     }

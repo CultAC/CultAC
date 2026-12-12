@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.crash;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.RunsUnheld;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -15,6 +16,7 @@ import ac.grim.grimac.api.storage.verbose.VerboseTags;
         name = "CrashF",
         stableKey = "cult.crash.button_crash",
         description = "Sent an inventory click with an invalid button or slot value")
+@RunsUnheld
 public class CrashF extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("clickType={clicktype}, button={sint}[, slot={sint}]");
 

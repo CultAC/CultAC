@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -28,7 +29,7 @@ public class PointThree implements UncertaintyHandler {
             PredictionResult lastResult,
             PredVector start,
             Vec3 end) {
-        double offsetHorizontal = getOffsetHorizontal(player, start, context, lastResult);
+        double offsetHorizontal = carriedOffsetHorizontal(player, result, context, lastResult, start);
         start = UncertaintyHelper.handleCircular(start, end, offsetHorizontal);
 
         if (start.isTickSkip() && player.compensatedEntities.getLevitationAmplifier() != null) {
@@ -102,14 +103,16 @@ public class PointThree implements UncertaintyHandler {
             SimulationContext context,
             PredictionResult lastResult,
             PredVector carrier,
-            Vec3 end) {
-        double offsetHorizontal = getOffsetHorizontal(player, carrier, context, lastResult);
-        UncertaintyHelper.circularInto(xyz, end, offsetHorizontal);
+            double endX,
+            double endY,
+            double endZ) {
+        double offsetHorizontal = carriedOffsetHorizontal(player, result, context, lastResult, carrier);
+        UncertaintyHelper.circularInto(xyz, endX, endZ, offsetHorizontal);
 
         if (carrier.isTickSkip() && player.compensatedEntities.getLevitationAmplifier() != null) {
             double maxY = 0.05 * (player.compensatedEntities.getLevitationAmplifier() + 1) * 0.2;
-            if (end.y > xyz[1]) {
-                UncertaintyHelper.verticalInto(xyz, end, maxY);
+            if (endY > xyz[1]) {
+                UncertaintyHelper.verticalInto(xyz, endY, maxY);
             }
         }
 
@@ -136,7 +139,7 @@ public class PointThree implements UncertaintyHandler {
             result.getValidMovements().setControlsVerticalMovement(true);
         }
 
-        if (canVerticalTickSkip && end.y < xyz[1]) {
+        if (canVerticalTickSkip && endY < xyz[1]) {
             double minY = xyz[1];
             double maxY = xyz[1];
             double gravity = player.compensatedEntities.getEntityInControl().gravity;
@@ -150,23 +153,23 @@ public class PointThree implements UncertaintyHandler {
             double skipped = explosionImpulseY(carrier) + (-gravity - threshold * 2) * verticalDrag;
             if (skipped < minY) minY = skipped;
             if (skipped > maxY) maxY = skipped;
-            double x = CultMath.clamp(end.x, xyz[0], xyz[0]);
-            double y = CultMath.clamp(end.y, minY, maxY);
-            double z = CultMath.clamp(end.z, xyz[2], xyz[2]);
+            double x = CultMath.clamp(endX, xyz[0], xyz[0]);
+            double y = CultMath.clamp(endY, minY, maxY);
+            double z = CultMath.clamp(endZ, xyz[2], xyz[2]);
             xyz[0] = x;
             xyz[1] = y;
             xyz[2] = z;
 
-            if (!valid.isTestingMaxStartingVelExtents(end)) {
+            if (!valid.isTestingMaxStartingVelExtents(endX, endY, endZ)) {
                 result.getValidMovements().setDidTickSkipGravity(true);
             }
         } else if (controlsVerticalMovement) {
-            UncertaintyHelper.verticalInto(xyz, end, threshold);
+            UncertaintyHelper.verticalInto(xyz, endY, threshold);
         } else if (recoveringTickSkip || onGroundFuckery) {
             if (lastControlVertical || lastGravity || onGroundFuckery) {
-                UncertaintyHelper.verticalInto(xyz, end, threshold);
-            } else if (end.y < xyz[1]) {
-                UncertaintyHelper.verticalInto(xyz, end, threshold);
+                UncertaintyHelper.verticalInto(xyz, endY, threshold);
+            } else if (endY < xyz[1]) {
+                UncertaintyHelper.verticalInto(xyz, endY, threshold);
             }
         }
     }
@@ -193,6 +196,22 @@ public class PointThree implements UncertaintyHandler {
                 || player.checkManager.getExplosionHandler().isCanTickSkip();
     }
 
+    /**
+     * {@link #getOffsetHorizontal}, or 0 for a start {@link Sneaking} takes as a carried deltaMovement: SneakEdgeBackoff
+     * carries only a deltaMovement whose backed-off, collided move lands on the accepted position, so a skipped tick
+     * hides nothing in it.
+     */
+    private double carriedOffsetHorizontal(
+            CultPlayer player,
+            PredictionResult result,
+            SimulationContext context,
+            PredictionResult lastResult,
+            PredVector start) {
+        return Sneaking.startsCarried(result, lastResult, start)
+                ? 0
+                : getOffsetHorizontal(player, start, context, lastResult);
+    }
+
     public double getOffsetHorizontal(
             CultPlayer player, PredVector vector, SimulationContext context, PredictionResult lastResult) {
         double normalThreshold = player.getMovementThreshold();
@@ -202,11 +221,6 @@ public class PointThree implements UncertaintyHandler {
             double multiplier = context.getTargetScalarHoriz();
             scaledThreshold *= multiplier;
         }
-
-        // TODO: If we want to be TECHNICALLY correct on ALL edge cases, get the frictions and stuff around the player
-        int onBlock = lastResult == null
-                ? BlockIds.STONE.defaultState()
-                : lastResult.getSimulationContext().getWorldData().getOnBlock();
 
         boolean recoveringFromLastTickSkip = context.getLastTickSkip().getRaw() == 1;
 
@@ -225,15 +239,9 @@ public class PointThree implements UncertaintyHandler {
         // No stupidity to be found here.
         if (!explicit003) return 0;
 
-        float friction = BlockProperties.getMaterialFriction(onBlock);
-
-        // (offset * 2) * 0.6 = max + 0.03 offset
-        double pointThree = friction * (normalThreshold * 2) + scaledThreshold;
-
-        // 0.06 * 0.91 = max + 0.03 offset (horizontal friction is lower in the air)
-        if (player.lastOnGround || player.isFlying) {
-            pointThree = 0.91 * (normalThreshold * 2) + scaledThreshold;
-        }
+        // LivingEntity#travel scales the carried delta at the end of the last committed tick, by its start states.
+        SimulationContext withheld = lastResult == null ? context : lastResult.getSimulationContext();
+        double pointThree = inertia(player, withheld) * (normalThreshold * 2) + scaledThreshold;
 
         // Friction while gliding is 0.99 horizontally, very low
         if (context.usesFallFlyingMovement()
@@ -242,5 +250,43 @@ public class PointThree implements UncertaintyHandler {
         }
 
         return pointThree;
+    }
+
+    /**
+     * The largest share of deltaMovement LivingEntity#travel keeps over a tick that starts in {@code start}'s states:
+     * travelInFluid's slowdown in a fluid, and travelInAir's blockFriction * 0.91 from the ground or 0.91 in the air. A
+     * flying player is not affected by fluids (Player#isAffectedByFluids) and keeps at most 0.91.
+     */
+    private static double inertia(CultPlayer player, SimulationContext start) {
+        float air = Friction.getPlayerFriction(player, null, null, false);
+        if (player.isFlying) return air;
+        WorldData data = start.getWorldData();
+        DesyncStatus onGround = start.getLastOnGround();
+        double inertia = 0.0D;
+        if (data.getInWater().determineOptimistically()) {
+            inertia = swimInertia(player, start, start.getWaterMovementEfficiency());
+            // LivingEntity#travelInWater halves the water movement efficiency off the ground.
+            if (onGround == DesyncStatus.UNKNOWN) {
+                inertia = Math.max(inertia, swimInertia(player, start, start.getWaterMovementEfficiency() * 0.5F));
+            }
+        }
+        if (data.getInLava().determineOptimistically()) inertia = Math.max(inertia, 0.5D);
+        if (data.getInWater().determinePessimistically() || data.getInLava().determinePessimistically()) {
+            return inertia;
+        }
+        if (onGround != DesyncStatus.FALSE) {
+            int onBlock = data.getOnBlock();
+            inertia = Math.max(
+                    inertia, Friction.getGroundFriction(player, BlockProperties.getMaterialFriction(onBlock)));
+        }
+        return onGround == DesyncStatus.TRUE ? inertia : Math.max(inertia, air);
+    }
+
+    private static double swimInertia(CultPlayer player, SimulationContext start, float waterMovementEfficiency) {
+        double inertia = 0.0D;
+        for (double slowDown : Friction.getSwimFriction(player, start, waterMovementEfficiency)) {
+            inertia = Math.max(inertia, slowDown);
+        }
+        return inertia;
     }
 }

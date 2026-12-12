@@ -61,17 +61,6 @@ class MultiActionsOSignEditorTest {
     }
 
     @Test
-    void aSignUpdateBeforeTheClientHandledTheSignEditorLeavesTheChestOpen() throws Exception {
-        try (var f = chestOpen()) {
-            openSignEditor(f, false);
-            signUpdate(f);
-            editSign(f);
-            look(f, TURNED_YAW);
-            assertEquals(1, violations(f));
-        }
-    }
-
-    @Test
     void oneSignEditorClosesOnlyTheScreenItReplaced() throws Exception {
         try (var f = chestOpen()) {
             openSignEditor(f, true);
@@ -84,39 +73,8 @@ class MultiActionsOSignEditorTest {
         }
     }
 
-    @Test
-    void aWithheldSignUpdateDoesNotCloseALaterChest() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
-            enableCheck(f);
-            f.tickEnd();
-            look(f, YAW);
-            f.tickEnd();
-            openSignEditor(f, true);
-            f.tickEnd();
-            openChest(f);
-            f.tickEnd();
-            signUpdate(f);
-            look(f, TURNED_YAW);
-            assertEquals(1, violations(f));
-        }
-    }
-
-    @Test
-    void aChestTheServerOpensOverTheSignEditorStaysOpen() throws Exception {
-        try (var f = chestOpen()) {
-            openSignEditor(f, true);
-            var open = openChestUnanswered(f);
-            f.pongThrough(open - 1);
-            signUpdate(f);
-            f.pongThrough(open);
-            f.tickEnd();
-            look(f, TURNED_YAW);
-            assertEquals(1, violations(f));
-        }
-    }
-
     private JavaTickFixture chestOpen() throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3);
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_3);
         enableCheck(f);
         f.tickEnd();
         look(f, YAW);

@@ -45,8 +45,8 @@ it is installed on.
   CultAC commands as the proxy console (including `/cult reload` and `/cult sendalert`) or as any player connected to
   that backend with that player's proxy permissions, cancel flags and punishments for players on that backend, and
   see the checks and flags of those players. The loader's `/cult update`, `/cult devswap` and `/cult runtimes`, and
-  the cloud upload's `/cult cloud`, `/cult findings`, `/cult top` and `/cult label`, are refused from a backend for
-  every sender. Set a separate `bridge.secret` (step 2) to limit bridging to the
+  the cloud upload's `/cult cloud`, `/cult findings`, `/cult top`, `/cult label` and `/cult capture`, are refused
+  from a backend for every sender. Set a separate `bridge.secret` (step 2) to limit bridging to the
   backends you configure with it. Every backend the proxy connects to receives a handshake it can check guesses
   against offline, so that secret must be long and random; both sides warn when it is shorter than 16 bytes.
 - The proxy limits the rate of command, suggestion and alert-toggle messages from each bridged connection, with
@@ -66,6 +66,7 @@ it is installed on.
 | Grim API for plugins on the backend | no | yes (see below) |
 | `/cult` from the backend console, RCON and plugins dispatching as the console | no | yes |
 | Backend plugins cancelling `FlagEvent` / `CommandExecuteEvent` | no | yes |
+| Staff commands find a player by the name the backend gives them | no | yes |
 
 Block, inventory and item-use resyncs and NoSlow run on the proxy from the client's and backend's packets alone, with
 or without the companion. With it, a definite NoSlow flag also ends the item use on the backend.

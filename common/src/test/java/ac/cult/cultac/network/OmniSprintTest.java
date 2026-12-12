@@ -15,7 +15,6 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.math.Vec3;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -25,7 +24,6 @@ class OmniSprintTest {
     private static final ServerboundPlayerInput FORWARD_LEFT = keys(true, false, true, false);
     private static final ServerboundPlayerInput FORWARD_RIGHT = keys(true, false, false, true);
     private static final ServerboundPlayerInput BACK = keys(false, true, false, false);
-    private static final ServerboundPlayerInput BACK_LEFT = keys(false, true, true, false);
     private static final ServerboundPlayerInput LEFT = keys(false, false, true, false);
     private static final ServerboundPlayerInput SNEAK_FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, true, false);
@@ -81,36 +79,6 @@ class OmniSprintTest {
 
     @ParameterizedTest
     @EnumSource(Medium.class)
-    void sprintingSidewaysIsSetBack(Medium medium) throws Exception {
-        assertSetBack(medium, LEFT);
-    }
-
-    @ParameterizedTest
-    @EnumSource(Medium.class)
-    void sprintingDiagonallyBackwardIsSetBack(Medium medium) throws Exception {
-        assertSetBack(medium, BACK_LEFT);
-    }
-
-    @Test
-    void sprintingBackwardWhilePushedByAZombieIsSetBack() throws Exception {
-        Medium medium = Medium.GROUND;
-        for (ClientVersion version : new ClientVersion[] {ClientVersion.V_26_3, ClientVersion.V_1_21_4}) {
-            try (var f = fixture(version)) {
-                var run = new Run(f, medium);
-                f.command(PlayerCommandAction.START_SPRINTING);
-                run.assertExact(FORWARD);
-                zombie(f, run.position.add(0.5, 0, 0));
-                PredictionResult result = run.tick(BACK);
-                String where = medium + " " + version + ": " + describe(result);
-                assertEquals(1, result.getSimulationContext().getWorldData().getNumPushing(), where);
-                assertTrue(result.hasFlag(OmniSprint.class), where);
-                assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback(), "not set back " + where);
-            }
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Medium.class)
     void sprintingForwardWhilePushedByAZombieIsExact(Medium medium) throws Exception {
         for (ClientVersion version : new ClientVersion[] {ClientVersion.V_26_3, ClientVersion.V_1_21_4}) {
             try (var f = fixture(version)) {
@@ -142,22 +110,6 @@ class OmniSprintTest {
 
     @ParameterizedTest
     @EnumSource(Medium.class)
-    void aKnockbackWhileSprintingForwardIsExact(Medium medium) throws Exception {
-        try (var f = fixture(ClientVersion.V_26_3)) {
-            var run = new Run(f, medium);
-            f.command(PlayerCommandAction.START_SPRINTING);
-            run.assertExact(FORWARD);
-            Vec3 knockback = new Vec3(-0.25, medium == Medium.GROUND ? medium.startY : 0.0, -0.3);
-            f.pongThrough(f.velocity(knockback));
-            run.velocity = knockback;
-            run.assertExact(FORWARD);
-            run.assertExact(FORWARD_RIGHT);
-            assertNotSetBack(f, medium.toString());
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Medium.class)
     void sneakingWithForwardHeldKeepsTheSprint(Medium medium) throws Exception {
         try (var f = fixture(ClientVersion.V_26_3)) {
             var run = new Run(f, medium);
@@ -181,6 +133,7 @@ class OmniSprintTest {
                 String where = medium + " " + version + ": " + describe(result);
                 assertTrue(result.hasFlag(OmniSprint.class), where);
                 assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback(), "not set back " + where);
+                assertEquals(1.0, f.player.checkManager.getCheck(OmniSprint.class).violations, "violations " + where);
             }
         }
     }

@@ -14,7 +14,6 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,75 +31,6 @@ class EntityScanParityTest {
         return ids;
     }
 
-    private static boolean oldPusherType(PacketEntity entity) {
-        boolean hard = EntityTypeUtil.isBoat(entity.type)
-                || EntityTypeUtil.isMinecart(entity.type)
-                || entity.type == EntityTypeIds.STRIDER
-                || EntityTypeUtil.isHappyGhast(entity.type);
-        return !(!EntityTypeUtil.isLiving(entity.type) && !hard || entity.type == EntityTypeIds.ARMOR_STAND);
-    }
-
-    private static boolean referencePoseCollide(CultPlayer player, PacketEntity riding, PacketEntity entity) {
-        if (entity == null || entity.isDead || entity.getEntityId() == player.entityID) return false;
-        if (riding != null && (riding == entity || riding.hasPassenger(entity) || entity.hasPassenger(riding)))
-            return false;
-        return EntityTypeUtil.isBoat(entity.type)
-                || entity.type == EntityTypeIds.SHULKER
-                || EntityTypeUtil.isHappyGhast(entity.type);
-    }
-
-    @Test
-    void pusherTypeTestMatchesForEveryModelType() {
-        int accepted = 0;
-        for (int id : modelTypes()) {
-            PacketEntity entity = new PacketEntity(id, 1);
-            boolean expected = oldPusherType(entity);
-            assertEquals(
-                    expected,
-                    entity.mayPushOrCollide(),
-                    EntityTypeUtil.getKey(id).toString());
-            if (expected) accepted++;
-        }
-        assertTrue(accepted > 0);
-    }
-
-    @Test
-    void poseCollisionTestMatchesForEveryTypeAndRidingState() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            CultPlayer player = f.player;
-            Method canCollide = CultPlayer.class.getDeclaredMethod(
-                    "canCollideWithForPoseCheck", PacketEntity.class, PacketEntity.class);
-            canCollide.setAccessible(true);
-            int accepted = 0;
-            for (int id : modelTypes()) {
-                for (int entityId : new int[] {500, player.entityID}) {
-                    for (boolean dead : new boolean[] {false, true}) {
-                        for (int ridingState = 0; ridingState < 5; ridingState++) {
-                            PacketEntity entity = new PacketEntity(id, entityId);
-                            entity.isDead = dead;
-                            PacketEntity riding = switch (ridingState) {
-                                case 0 -> null;
-                                case 1 -> entity;
-                                default -> new PacketEntity(EntityTypeIds.OAK_BOAT, 600);
-                            };
-                            if (ridingState == 2) entity.mount(riding);
-                            if (ridingState == 3) riding.mount(entity);
-                            boolean expected = referencePoseCollide(player, riding, entity);
-                            assertEquals(
-                                    expected,
-                                    canCollide.invoke(player, riding, entity),
-                                    EntityTypeUtil.getKey(id) + " id=" + entityId + " dead=" + dead + " riding="
-                                            + ridingState);
-                            if (expected) accepted++;
-                        }
-                    }
-                }
-            }
-            assertEquals(false, canCollide.invoke(player, null, null));
-            assertTrue(accepted > 0);
-        }
-    }
-
     @Test
     void recountMatchesTheTickOrderFirstScan() throws Exception {
         Method pusherBox = WorldStageBuilder.class.getDeclaredMethod(
@@ -115,9 +45,15 @@ class EntityScanParityTest {
                 SimpleCollisionBox.class,
                 SimpleCollisionBox.class);
         pusherBox.setAccessible(true);
-        Method sweepBox = WorldStageBuilder.class.getDeclaredMethod("playerSweep", SimulationContext.class);
+        Method sweepBox = WorldStageBuilder.class.getDeclaredMethod(
+                "playerSweep",
+                SimulationContext.class,
+                float.class,
+                SimpleCollisionBox.class,
+                SimpleCollisionBox.class);
         sweepBox.setAccessible(true);
-        Method contactBox = WorldStageBuilder.class.getDeclaredMethod("pusherContactBox", SimpleCollisionBox.class);
+        Method contactBox = WorldStageBuilder.class.getDeclaredMethod(
+                "pusherContactBox", SimpleCollisionBox.class, SimpleCollisionBox.class);
         contactBox.setAccessible(true);
         Method pushes = WorldStageBuilder.class.getDeclaredMethod(
                 "pushesPlayer", PacketEntity.class, SimpleCollisionBox.class, SimpleCollisionBox.class);
@@ -140,8 +76,11 @@ class EntityScanParityTest {
             rider.mount(riddenBoat);
 
             SimulationContext context = prediction.getSimulationContext();
-            SimpleCollisionBox sweep = (SimpleCollisionBox) sweepBox.invoke(null, context);
-            SimpleCollisionBox playerBox = (SimpleCollisionBox) contactBox.invoke(null, sweep);
+            SimpleCollisionBox sweep = (SimpleCollisionBox)
+                    sweepBox.invoke(
+                            null, context, context.getScale(), new SimpleCollisionBox(), new SimpleCollisionBox());
+            SimpleCollisionBox playerBox =
+                    (SimpleCollisionBox) contactBox.invoke(null, sweep, new SimpleCollisionBox());
             long playerTickOrder = entities.getSelf().getClientTickOrder();
             int expected = 0;
             int colliding = 0;

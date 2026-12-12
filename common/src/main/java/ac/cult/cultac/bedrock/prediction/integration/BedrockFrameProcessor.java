@@ -62,8 +62,14 @@ public final class BedrockFrameProcessor {
                 player.getSetbackTeleportUtil().bedrockTeleports().resolveBedrockCoordinates(original);
         if (frame == null) return null;
         var processor = player.checkManager.getSimulationProcessor();
+        processor.observeBedrockClientTick(frame.getClientTick());
         var teleport = player.getSetbackTeleportUtil().bedrockTeleports().acknowledgeBedrockTeleportFrame(frame);
         if (teleport.isTeleport()) {
+            player.checkManager
+                    .getListener(DumbTimer.class)
+                    .onTeleportAccepted(
+                            teleport.isInitialSpawnTeleport(),
+                            new Vec3(player.x, player.y, player.z).distanceTo(frame.getPosition()));
             processor.applyAcceptedBedrockTeleport(teleport);
             player.packetStateData.bedrockTranslatedMovement.markTeleportFrame();
         }

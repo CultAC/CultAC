@@ -59,6 +59,10 @@ public class ReachInterpolationData {
     private float currentStepTicks;
     private float remainingTicks;
     private float interpolationSpeed = 1.0F;
+    // From 26.4 the handler spends its steps' summed weight over remainingTicks, which every new target restarts.
+    private boolean weightedSteps;
+    private int stepWeight;
+    private float totalWeight;
     private CultPlayer interpolationPlayer;
     private SimpleCollisionBox startingLocation;
     private float currentYaw;
@@ -80,8 +84,13 @@ public class ReachInterpolationData {
     private boolean boundsValid;
     private double boundsMinX, boundsMinY, boundsMinZ, boundsMaxX, boundsMaxY, boundsMaxZ;
     private boolean boundsFullBlock;
+    // The entity whose movement bounds memo reads this state's bounds; told on every bounds invalidation.
+    private @Nullable PacketEntity boundsOwner;
+    private long boundsStamp;
 
     private boolean settled;
+    // The entity that mirrors settled; told on every write that clears it.
+    private @Nullable PacketEntity settledOwner;
     private Transform probeCurrent;
     private int probeYaw, probePitch, probeRemaining, probeSpeed;
     private long probeMinX, probeMinY, probeMinZ, probeMaxX, probeMaxY, probeMaxZ;
@@ -99,6 +108,9 @@ public class ReachInterpolationData {
         this.currentStepTicks = other.currentStepTicks;
         this.remainingTicks = other.remainingTicks;
         this.interpolationSpeed = other.interpolationSpeed;
+        this.weightedSteps = other.weightedSteps;
+        this.stepWeight = other.stepWeight;
+        this.totalWeight = other.totalWeight;
         this.interpolationPlayer = other.interpolationPlayer;
         this.startingLocation = other.startingLocation.copy();
         this.currentYaw = other.currentYaw;
@@ -216,14 +228,17 @@ public class ReachInterpolationData {
         currentStepTicks = 0.0F;
         remainingTicks = 0.0F;
         interpolationSpeed = 1.0F;
+        weightedSteps = false;
+        stepWeight = 0;
+        totalWeight = 0.0F;
         interpolationPlayer = null;
         interpolationStepsLowBound = 0;
         interpolationStepsHighBound = 0;
         interpolationSteps = 1;
-        boundsValid = false;
+        invalidateBounds();
         boundsMinX = boundsMinY = boundsMinZ = boundsMaxX = boundsMaxY = boundsMaxZ = 0.0D;
         boundsFullBlock = false;
-        settled = false;
+        clearSettled();
         probeCurrent = null;
         probeYaw = probePitch = probeRemaining = probeSpeed = 0;
         probeMinX = probeMinY = probeMinZ = probeMaxX = probeMaxY = probeMaxZ = 0L;
@@ -276,8 +291,16 @@ public class ReachInterpolationData {
 
         if (!player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)) {
             interpolationPlayer = player;
-            if (EntityTypeUtil.isLiving(entity.type) && entity.type != EntityTypeIds.SHULKER) {
+            if (EntityTypeUtil.isLiving(entity.type)
+                    && entity.type != EntityTypeIds.SHULKER
+                    && !entity.usesLinearInterpolationHandler()) {
                 interpolationSteps = EntityTypeUtil.modelType(entity.type).updateInterval();
+                if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_4)) {
+                    weightedSteps = true;
+                    stepWeight = interpolationSteps;
+                    // Player#createInterpolationHandler takes 3 steps whatever its type's update interval.
+                    if (entity.type == EntityTypeIds.PLAYER) interpolationSteps = 3;
+                }
                 interpolationQueue = new ArrayDeque<>();
                 steppedCurrent = lastStep = new Transform(feet(startingLocation), currentYaw, currentPitch);
                 steppedTarget = new Transform(Vec3.ZERO, 0.0F, 0.0F);
@@ -301,6 +324,11 @@ public class ReachInterpolationData {
         return interpolationQueue != null;
     }
 
+    /** The end of the queued stepped path, with the rotation of the call that queued it. */
+    public Transform steppedTarget() {
+        return steppedTarget;
+    }
+
     /** Whether reach judges this snapshot without the packet-position margin. */
     public boolean hasExactPosition() {
         return positionExact;
@@ -312,9 +340,9 @@ public class ReachInterpolationData {
 
     public void setPhysicalBeforePathAppend(
             EntityPositionPath path, float targetYaw, float targetPitch, Vec3 position, float yaw, float pitch) {
-        settled = false;
+        clearSettled();
         if (interpolationQueue != null && !matchesActiveSteppedTarget(path, targetYaw, targetPitch)) {
-            boundsValid = false;
+            invalidateBounds();
             steppedCurrent = new Transform(position, yaw, pitch);
             currentYaw = yaw;
             currentPitch = pitch;
@@ -322,10 +350,10 @@ public class ReachInterpolationData {
     }
 
     public void appendPath(EntityPositionPath path, float yaw, float pitch) {
-        settled = false;
+        clearSettled();
         if (interpolationQueue == null) throw new IllegalStateException("Not a stepped entity");
         appendSteppedPath(path, yaw, pitch);
-        boundsValid = false;
+        invalidateBounds();
         targetLocation.offset(path.endPosition().subtract(feet(targetLocation)));
         targetFeetKnown = false;
         targetYaw = yaw;
@@ -335,18 +363,19 @@ public class ReachInterpolationData {
     private void appendSteppedPath(EntityPositionPath path, float yaw, float pitch) {
         Transform end = new Transform(path.endPosition(), yaw, pitch);
         if (interpolationSteps == 0) {
-            boundsValid = false;
+            invalidateBounds();
             steppedCurrent = steppedTarget = end;
             cancelSteppedInterpolation();
             return;
         }
         if (matchesActiveSteppedTarget(path, yaw, pitch)) return;
+        if (weightedSteps && path.startImmediately()) cancelSteppedInterpolation();
         if (!hasActiveInterpolationTarget()) {
             lastStep = steppedCurrent;
             currentStepTicks = 1.0F;
         }
         if (path.steps().isEmpty() || path.endPosition().equals(steppedTarget.position())) {
-            addStep(end, interpolationSteps);
+            addStep(end, weightedSteps ? stepWeight : interpolationSteps);
         } else {
             int total = 0;
             for (EntityPositionPath.Step step : path.steps()) total += step.tickOffset();
@@ -367,6 +396,7 @@ public class ReachInterpolationData {
             }
         }
         steppedTarget = end;
+        if (weightedSteps) remainingTicks = interpolationSteps;
     }
 
     private void addStep(Transform transform, int ticks) {
@@ -378,7 +408,8 @@ public class ReachInterpolationData {
             positionExact = false;
         }
         interpolationQueue.addLast(new Step(transform, ticks));
-        remainingTicks += ticks;
+        if (weightedSteps) totalWeight += ticks;
+        else remainingTicks += ticks;
     }
 
     private Transform tickSteppedMovement(float relativeTickSpeed) {
@@ -386,9 +417,10 @@ public class ReachInterpolationData {
             cancelSteppedInterpolation();
             return steppedCurrent;
         }
+        if (weightedSteps) return tickWeightedSteps(relativeTickSpeed);
         // Vanilla samples first, consumes completed steps, then advances tick progress.
         Transform sampled = sampleSteppedMovement();
-        boundsValid = false;
+        invalidateBounds();
         steppedCurrent = sampled;
         float targetSpeed = Math.max(remainingTicks / interpolationSteps, 1.0F);
         interpolationSpeed = CultMath.lerp(1.0F / interpolationSteps, interpolationSpeed, targetSpeed);
@@ -401,6 +433,40 @@ public class ReachInterpolationData {
         }
         currentStepTicks += advance;
         remainingTicks -= advance;
+        return steppedCurrent;
+    }
+
+    /**
+     * SteppedInterpolationHandler#doInterpolate from 26.4: InterpolationData#advance spends this tick's share of the
+     * queued weight, moving the handler's own transform along the steps, and Entity#setRot wraps what the entity
+     * takes from it.
+     */
+    private Transform tickWeightedSteps(float relativeTickSpeed) {
+        float advance = relativeTickSpeed * totalWeight / remainingTicks;
+        totalWeight -= advance;
+        remainingTicks -= relativeTickSpeed;
+        boolean stepLeft = false;
+        while (!interpolationQueue.isEmpty()) {
+            Step step = interpolationQueue.removeFirst();
+            float weight = step.ticks();
+            if (advance < weight) {
+                float a = advance / weight;
+                if (a > 0.0F) {
+                    lastStep = new Transform(
+                            lastStep.position().lerp(step.transform().position(), a),
+                            CultMath.rotLerp(a, lastStep.yaw(), step.transform().yaw()),
+                            CultMath.lerp(a, lastStep.pitch(), step.transform().pitch()));
+                }
+                interpolationQueue.addFirst(new Step(step.transform(), weight - advance));
+                stepLeft = true;
+                break;
+            }
+            advance -= weight;
+            lastStep = step.transform();
+        }
+        if (!stepLeft) cancelSteppedInterpolation();
+        invalidateBounds();
+        steppedCurrent = new Transform(lastStep.position(), lastStep.yaw() % 360.0F, lastStep.pitch() % 360.0F);
         return steppedCurrent;
     }
 
@@ -433,6 +499,7 @@ public class ReachInterpolationData {
         interpolationQueue.clear();
         remainingTicks = 0.0F;
         interpolationSpeed = 1.0F;
+        totalWeight = 0.0F;
     }
 
     /** Call only after the native destination collision test has succeeded. */
@@ -466,7 +533,8 @@ public class ReachInterpolationData {
         }
     }
 
-    private record Step(Transform transform, int ticks) {}
+    /** {@code ticks} is the step's tick offset, and from 26.4 the weight of it the handler has not spent. */
+    private record Step(Transform transform, float ticks) {}
 
     private static Vec3 feet(SimpleCollisionBox box) {
         return new Vec3((box.minX + box.maxX) / 2.0D, box.minY, (box.minZ + box.maxZ) / 2.0D);
@@ -485,14 +553,14 @@ public class ReachInterpolationData {
 
     /** The transform the next stepped tick moves to, without advancing this interpolation. */
     public Transform nextSteppedTransform() {
-        if (interpolationQueue.isEmpty()) return steppedCurrent;
+        if (!hasActiveInterpolationTarget()) return steppedCurrent;
         Transform sampled = peekSteppedSample();
         return new Transform(sampled.position(), sampled.yaw() % 360.0F, sampled.pitch() % 360.0F);
     }
 
     /** {@link #nextSteppedTransform()}'s position. */
     private Vec3 nextSteppedPosition() {
-        if (interpolationQueue.isEmpty()) return steppedCurrent.position();
+        if (!hasActiveInterpolationTarget()) return steppedCurrent.position();
         return locateSteppedSample()
                 ? sampleFrom.position().lerp(sampleTo.position(), sampleAmount)
                 : steppedTarget.position();
@@ -500,7 +568,7 @@ public class ReachInterpolationData {
 
     /** {@link #nextSteppedTransform()}'s yaw. */
     private float nextSteppedYaw() {
-        if (interpolationQueue.isEmpty()) return steppedCurrent.yaw();
+        if (!hasActiveInterpolationTarget()) return steppedCurrent.yaw();
         float yaw = locateSteppedSample()
                 ? CultMath.rotLerp(sampleAmount, sampleFrom.yaw(), sampleTo.yaw())
                 : steppedTarget.yaw();
@@ -509,7 +577,7 @@ public class ReachInterpolationData {
 
     /** {@link #nextSteppedTransform()}'s pitch. */
     private float nextSteppedPitch() {
-        if (interpolationQueue.isEmpty()) return steppedCurrent.pitch();
+        if (!hasActiveInterpolationTarget()) return steppedCurrent.pitch();
         float pitch = locateSteppedSample()
                 ? CultMath.lerp(sampleAmount, sampleFrom.pitch(), sampleTo.pitch())
                 : steppedTarget.pitch();
@@ -521,6 +589,24 @@ public class ReachInterpolationData {
      * target; the fields are read before any other call.
      */
     private boolean locateSteppedSample() {
+        if (weightedSteps) {
+            // The handler ends on its last step, which a shift or a turn past 180 degrees leaves off the target.
+            float advance = relativeTickSpeed() * totalWeight / remainingTicks;
+            Transform from = lastStep;
+            for (Step step : interpolationQueue) {
+                if (advance < step.ticks()) {
+                    sampleFrom = from;
+                    sampleTo = step.transform();
+                    sampleAmount = advance / step.ticks();
+                    return true;
+                }
+                advance -= step.ticks();
+                from = step.transform();
+            }
+            sampleFrom = sampleTo = from;
+            sampleAmount = 0.0F;
+            return true;
+        }
         float stepTicks = currentStepTicks;
         Transform from = lastStep;
         for (Step step : interpolationQueue) {
@@ -538,6 +624,23 @@ public class ReachInterpolationData {
 
     /** {@link #sampleSteppedMovement()} without consuming completed steps or wrapping the rotation. */
     private Transform peekSteppedSample() {
+        if (weightedSteps) {
+            float advance = relativeTickSpeed() * totalWeight / remainingTicks;
+            Transform from = lastStep;
+            for (Step step : interpolationQueue) {
+                if (advance < step.ticks()) {
+                    float a = advance / step.ticks();
+                    if (!(a > 0.0F)) return from;
+                    return new Transform(
+                            from.position().lerp(step.transform().position(), a),
+                            CultMath.rotLerp(a, from.yaw(), step.transform().yaw()),
+                            CultMath.lerp(a, from.pitch(), step.transform().pitch()));
+                }
+                advance -= step.ticks();
+                from = step.transform();
+            }
+            return from;
+        }
         float stepTicks = currentStepTicks;
         Transform from = lastStep;
         for (Step step : interpolationQueue) {
@@ -574,8 +677,11 @@ public class ReachInterpolationData {
         if (EntityTypeUtil.isMinecart(entity.type)) {
             // Without FeatureFlags.MINECART_IMPROVEMENTS, AbstractMinecart uses
             // OldMinecartBehavior, whose InterpolationHandler is constructed with
-            // the default 3 client ticks.
-            return 3;
+            // the default 3 client ticks. Through 1.21.4 its lerpTo (AbstractMinecart#lerpTo before 1.21.2) runs
+            // the packet's 3 steps plus 2.
+            return !player.isBedrockMovement() && player.getClientVersion().isOlderThan(ClientVersion.V_1_21_5)
+                    ? 5
+                    : 3;
         }
         if (entity.type == EntityTypeIds.SHULKER) {
             return 1;
@@ -589,6 +695,11 @@ public class ReachInterpolationData {
         this.targetLocation = finishedLoc.copy();
         this.reachesUsePacketPositionUncertainty = false;
         this.positionExact = true;
+    }
+
+    /** Whether this state was built by {@link #ReachInterpolationData(SimpleCollisionBox)} or copied from one. */
+    public boolean isFinished() {
+        return !reachesUsePacketPositionUncertainty;
     }
 
     /**
@@ -609,6 +720,9 @@ public class ReachInterpolationData {
         currentStepTicks = 0.0F;
         remainingTicks = 0.0F;
         interpolationSpeed = 1.0F;
+        weightedSteps = false;
+        stepWeight = 0;
+        totalWeight = 0.0F;
         interpolationPlayer = null;
         startingLocation.set(finishedLoc);
         heldStep = -1;
@@ -620,10 +734,10 @@ public class ReachInterpolationData {
         interpolationStepsHighBound = 0;
         interpolationSteps = 1;
         positionExact = true;
-        boundsValid = false;
+        invalidateBounds();
         boundsMinX = boundsMinY = boundsMinZ = boundsMaxX = boundsMaxY = boundsMaxZ = 0.0D;
         boundsFullBlock = false;
-        settled = false;
+        clearSettled();
         probeCurrent = null;
         probeYaw = probePitch = probeRemaining = probeSpeed = 0;
         probeMinX = probeMinY = probeMinZ = probeMaxX = probeMaxY = probeMaxZ = 0L;
@@ -668,6 +782,26 @@ public class ReachInterpolationData {
     // Designed around being unsure of minimum interp, maximum interp, and target location on 1.9 clients
     public SimpleCollisionBox getPossibleMovementLocationCombined() {
         return getPossibleMovementLocationCombined(new SimpleCollisionBox());
+    }
+
+    private void invalidateBounds() {
+        boundsValid = false;
+        PacketEntity owner = boundsOwner;
+        if (owner != null) owner.invalidateMovementBounds();
+    }
+
+    /** Makes {@code owner} the entity told when these bounds change, telling the previous one first. */
+    public void claimBoundsOwner(PacketEntity owner) {
+        PacketEntity previous = boundsOwner;
+        if (previous == owner) return;
+        if (previous != null) previous.invalidateMovementBounds();
+        boundsOwner = owner;
+        boundsStamp = owner.nextMovementBoundsStamp();
+    }
+
+    /** The stamp {@code owner} gave these bounds when it claimed them, else -1. */
+    public long boundsStamp(PacketEntity owner) {
+        return boundsOwner == owner ? boundsStamp : -1L;
     }
 
     public SimpleCollisionBox getPossibleMovementLocationCombined(SimpleCollisionBox out) {
@@ -812,13 +946,10 @@ public class ReachInterpolationData {
      */
     public Vec3 exactPositionAfterClientTickFromPhysical(Vec3 physical) {
         double lerpAmount = 1.0D / (getInterpolationSteps() - interpolationStepsLowBound);
-        double targetX = targetFeetKnown ? targetFeetX : targetCenterX();
-        double targetY = targetFeetKnown ? targetFeetY : targetMinY();
-        double targetZ = targetFeetKnown ? targetFeetZ : targetCenterZ();
         return new Vec3(
-                lerp(physical.x, targetX, lerpAmount),
-                lerp(physical.y, targetY, lerpAmount),
-                lerp(physical.z, targetZ, lerpAmount));
+                lerp(physical.x, targetCenterX(), lerpAmount),
+                lerp(physical.y, targetMinY(), lerpAmount),
+                lerp(physical.z, targetCenterZ(), lerpAmount));
     }
 
     public SimpleCollisionBox getExactMovementLocation() {
@@ -851,7 +982,16 @@ public class ReachInterpolationData {
      * consumes at least one tick of the path per client tick.
      */
     public int remainingSteppedTicks() {
-        return interpolationQueue == null || interpolationQueue.isEmpty() ? 0 : (int) Math.ceil(remainingTicks);
+        return interpolationQueue == null || !hasActiveInterpolationTarget() ? 0 : (int) Math.ceil(remainingTicks);
+    }
+
+    /**
+     * Client ticks the path can still take: {@link #remainingSteppedTicks()} for a stepped path, else the most lerp
+     * steps left to the target, as InterpolationHandler#interpolate takes one per client tick.
+     */
+    public int remainingPathTicks() {
+        if (interpolationQueue != null) return remainingSteppedTicks();
+        return hasActiveInterpolationTarget() ? getInterpolationSteps() - interpolationStepsLowBound : 0;
     }
 
     public SimpleCollisionBox getTargetLocation() {
@@ -868,21 +1008,24 @@ public class ReachInterpolationData {
         return getInterpolationSteps() - interpolationStepsLowBound;
     }
 
-    /** The feet position of the target location, as computed from {@link #getTargetLocation()}. */
+    /**
+     * InterpolationHandler#position while the target is active: the packet position itself, kept exact while known,
+     * since the centre of {@link #getTargetLocation()} need not rebuild it bit for bit.
+     */
     public Vec3 targetPosition() {
         return new Vec3(targetCenterX(), targetMinY(), targetCenterZ());
     }
 
     public double targetCenterX() {
-        return (targetLocation.maxX - targetLocation.minX) / 2.0D + targetLocation.minX;
+        return targetFeetKnown ? targetFeetX : (targetLocation.maxX - targetLocation.minX) / 2.0D + targetLocation.minX;
     }
 
     public double targetMinY() {
-        return targetLocation.minY;
+        return targetFeetKnown ? targetFeetY : targetLocation.minY;
     }
 
     public double targetCenterZ() {
-        return (targetLocation.maxZ - targetLocation.minZ) / 2.0D + targetLocation.minZ;
+        return targetFeetKnown ? targetFeetZ : (targetLocation.maxZ - targetLocation.minZ) / 2.0D + targetLocation.minZ;
     }
 
     public float getCurrentYaw() {
@@ -902,8 +1045,8 @@ public class ReachInterpolationData {
     }
 
     public void setExactMovementLocation(SimpleCollisionBox exactLocation) {
-        settled = false;
-        boundsValid = false;
+        clearSettled();
+        invalidateBounds();
         if (interpolationQueue != null) {
             if (!steppedCurrentIs(exactLocation, currentYaw, currentPitch)) {
                 steppedCurrent = new Transform(feet(exactLocation), currentYaw, currentPitch);
@@ -967,7 +1110,7 @@ public class ReachInterpolationData {
 
     /** Moves the start and the target each by the step {@code stepFrom} gives for its own position. */
     public void offset(UnaryOperator<Vec3> stepFrom) {
-        boundsValid = false;
+        invalidateBounds();
         startingLocation.offset(stepFrom.apply(feet(startingLocation)));
         targetLocation.offset(stepFrom.apply(feet(targetLocation)));
         if (targetFeetKnown) {
@@ -981,7 +1124,7 @@ public class ReachInterpolationData {
 
     /** {@code Entity#reapplyPosition}: every box keeps its position and takes the new dimensions. */
     public void resize(float width, float height) {
-        boundsValid = false;
+        invalidateBounds();
         // A pending second transaction leaves the start a union of boxes the target's size; each keeps its feet.
         double widthChange = width - (targetLocation.maxX - targetLocation.minX);
         double heightChange = height - (targetLocation.maxY - targetLocation.minY);
@@ -1015,14 +1158,14 @@ public class ReachInterpolationData {
     }
 
     public void shiftTargetIfCollisionFree(CultPlayer player, Vec3 movement) {
-        settled = false;
+        clearSettled();
         if (movement.lengthSqr() == 0.0D) {
             return;
         }
 
         SimpleCollisionBox shiftedTarget = targetLocation.copy().offset(movement);
         if (Collisions.isEmpty(player, shiftedTarget, shiftedTarget.minY)) {
-            boundsValid = false;
+            invalidateBounds();
             targetLocation.offset(movement);
             if (targetFeetKnown) {
                 targetFeetX += movement.x;
@@ -1034,7 +1177,7 @@ public class ReachInterpolationData {
     }
 
     public void shiftRootVehicleTargetIfCollisionFree(CultPlayer player, PacketEntity entity, Vec3 movement) {
-        settled = false;
+        clearSettled();
         if (movement.lengthSqr() == 0.0D) {
             return;
         }
@@ -1045,7 +1188,7 @@ public class ReachInterpolationData {
                 (targetLocation.minZ + targetLocation.maxZ) / 2.0D);
         if (RootVehicleInterpolationCollision.shouldShiftRootInterpolationTarget(
                 player, entity, targetPosition, movement)) {
-            boundsValid = false;
+            invalidateBounds();
             targetLocation.offset(movement);
             if (targetFeetKnown) {
                 targetFeetX += movement.x;
@@ -1057,7 +1200,7 @@ public class ReachInterpolationData {
     }
 
     public void shiftTargetRotationByPhysical(float physicalYaw, float physicalPitch) {
-        settled = false;
+        clearSettled();
         if (interpolationStepsLowBound != interpolationStepsHighBound || !hasActiveInterpolationTarget()) {
             return;
         }
@@ -1068,7 +1211,10 @@ public class ReachInterpolationData {
         targetPitch += physicalPitch - currentPitch;
     }
 
-    public float getExactYawAfterClientTickFromPhysical(float physicalYaw) {
+    /**
+     * {@code lerpsInDouble} for a 1.21.11 to 26.2 InterpolationHandler, whose interpolate lerps the rotation in double.
+     */
+    public float getExactYawAfterClientTickFromPhysical(float physicalYaw, boolean lerpsInDouble) {
         if (interpolationQueue != null) return nextSteppedYaw();
         int remainingSteps = getInterpolationSteps() - interpolationStepsLowBound;
         if (remainingSteps <= 0) {
@@ -1076,12 +1222,12 @@ public class ReachInterpolationData {
         }
 
         // LinearInterpolationHandler#doInterpolate lerps the yaw in double.
-        if (followsInterpolationHandler() && !usesSteppedInterpolation())
+        if (lerpsInDouble || (followsInterpolationHandler() && !usesSteppedInterpolation()))
             return (float) CultMath.rotLerp(1.0 / remainingSteps, physicalYaw, targetYaw);
         return CultMath.rotLerp(1.0F / remainingSteps, physicalYaw, targetYaw);
     }
 
-    public float getExactPitchAfterClientTickFromPhysical(float physicalPitch) {
+    public float getExactPitchAfterClientTickFromPhysical(float physicalPitch, boolean lerpsInDouble) {
         if (interpolationQueue != null) return nextSteppedPitch();
         int remainingSteps = getInterpolationSteps() - interpolationStepsLowBound;
         if (remainingSteps <= 0) {
@@ -1089,15 +1235,15 @@ public class ReachInterpolationData {
         }
 
         // LinearInterpolationHandler#doInterpolate lerps the pitch in double.
-        if (followsInterpolationHandler())
+        if (lerpsInDouble || followsInterpolationHandler())
             return (float) CultMath.lerp(1.0 / remainingSteps, physicalPitch, targetPitch);
         return lerp(physicalPitch, targetPitch, 1.0F / remainingSteps);
     }
 
     public void setExactRotation(float yaw, float pitch) {
-        settled = false;
+        clearSettled();
         if (interpolationQueue != null) {
-            boundsValid = false;
+            invalidateBounds();
             steppedCurrent = new Transform(steppedCurrent.position(), yaw, pitch);
         }
         this.currentYaw = yaw;
@@ -1105,7 +1251,7 @@ public class ReachInterpolationData {
     }
 
     public void setCurrentAndTargetRotation(float yaw, float pitch) {
-        settled = false;
+        clearSettled();
         this.currentYaw = yaw;
         this.currentPitch = pitch;
         this.targetYaw = yaw;
@@ -1113,14 +1259,15 @@ public class ReachInterpolationData {
     }
 
     public boolean hasActiveInterpolationTarget() {
-        if (interpolationQueue != null) return !interpolationQueue.isEmpty();
+        // SteppedInterpolationHandler#hasActiveInterpolation: steps left, and from 26.4 ticks left.
+        if (interpolationQueue != null) return weightedSteps ? remainingTicks > 0.0F : !interpolationQueue.isEmpty();
         return reachesUsePacketPositionUncertainty && interpolationStepsLowBound < getInterpolationSteps();
     }
 
     public void updatePossibleStartingLocation(SimpleCollisionBox possibleLocationCombined) {
-        settled = false;
+        clearSettled();
         if (interpolationQueue != null) return;
-        boundsValid = false;
+        invalidateBounds();
         // CultACBukkitLoaderPlugin.staticGetLogger().info(ChatColor.BLUE + "Updated new starting location as second
         // trans hasn't arrived " + startingLocation);
         combineCollisionBox(startingLocation, possibleLocationCombined, startingLocation);
@@ -1137,13 +1284,28 @@ public class ReachInterpolationData {
         return settled;
     }
 
+    private void clearSettled() {
+        settled = false;
+        PacketEntity owner = settledOwner;
+        if (owner != null) owner.settledCleared(this);
+    }
+
+    /** Makes {@code owner} the entity told when this state stops being settled, telling the previous one first. */
+    public void claimSettledOwner(PacketEntity owner) {
+        PacketEntity previous = settledOwner;
+        if (previous == owner) return;
+        if (previous != null) previous.settledCleared(this);
+        settledOwner = owner;
+    }
+
     /**
      * Records the fields an idle client tick writes, returning false when the state is not idle: a stepped
      * interpolation with an empty queue, or a legacy one with both step bounds at the final step.
      */
     public boolean beginIdleProbe() {
         if (interpolationQueue != null) {
-            if (!interpolationQueue.isEmpty()) return false;
+            // The idle tick's cancel clears a weight or step left over once the handler's ticks ran out.
+            if (!interpolationQueue.isEmpty() || totalWeight != 0.0F) return false;
             probeCurrent = steppedCurrent;
             probeYaw = Float.floatToRawIntBits(currentYaw);
             probePitch = Float.floatToRawIntBits(currentPitch);
@@ -1184,7 +1346,8 @@ public class ReachInterpolationData {
                     && Double.doubleToRawLongBits(startingLocation.maxZ) == probeMaxZ;
         }
         probeCurrent = null;
-        settled = unchanged;
+        if (unchanged) settled = true;
+        else clearSettled();
         return unchanged;
     }
 
@@ -1215,8 +1378,8 @@ public class ReachInterpolationData {
         if (heldLocation == null) heldLocation = new SimpleCollisionBox();
         heldLocation.set(shown);
         heldStep = interpolationStepsLowBound;
-        boundsValid = false;
-        settled = false;
+        invalidateBounds();
+        clearSettled();
     }
 
     /** The steps left after the last one, when the step count is exact; else -1. */
@@ -1249,17 +1412,21 @@ public class ReachInterpolationData {
         interpolationStepsLowBound = 0;
         interpolationStepsHighBound = 0;
         heldStep = -1;
-        boundsValid = false;
-        settled = false;
+        invalidateBounds();
+        clearSettled();
         return true;
     }
 
+    /** Level#getRelativeTickSpeed, by which a stepped interpolation advances each client tick. */
+    private float relativeTickSpeed() {
+        return Math.max(interpolationPlayer.packetStateData.serverTickRate / 20.0F, 1.0F);
+    }
+
     public void tickMovement(boolean incrementLowBound, boolean tickingReliably) {
-        settled = false;
-        boundsValid = false;
+        clearSettled();
+        invalidateBounds();
         if (interpolationQueue != null) {
-            Transform transform =
-                    tickSteppedMovement(Math.max(interpolationPlayer.packetStateData.serverTickRate / 20.0F, 1.0F));
+            Transform transform = tickSteppedMovement(relativeTickSpeed());
             currentYaw = transform.yaw();
             currentPitch = transform.pitch();
             return;

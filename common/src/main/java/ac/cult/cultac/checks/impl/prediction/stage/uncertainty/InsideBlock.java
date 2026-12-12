@@ -13,7 +13,13 @@ import ac.cult.cultac.utils.math.VectorUtils;
 public class InsideBlock implements UncertaintyHandler {
     @Override
     public boolean skipsContext(CultPlayer player, SimulationContext context, PredictionResult lastResult) {
-        return !context.getWorldData().isMightBeInBlock();
+        return !mightBePushed(context);
+    }
+
+    /** ElytraTransform glides from the pushed velocity, so a certain fall-flying travel is not pushed here. */
+    private static boolean mightBePushed(SimulationContext context) {
+        return context.getWorldData().isMightBeInBlock()
+                && !(context.usesFallFlyingMovement() && !context.getWorldData().maybeInLiquid());
     }
 
     @Override
@@ -27,10 +33,7 @@ public class InsideBlock implements UncertaintyHandler {
             Vec3 end) {
         // LocalPlayer#aiStep pushes out of blocks before LivingEntity#jumpFromGround adds the sprint jump's boost.
         return apply(
-                start,
-                end,
-                context.getWorldData().isMightBeInBlock(),
-                start.additionOfReason(VelocityTransformer.SPRINT_JUMP_REASON));
+                start, end, mightBePushed(context), start.additionOfReason(VelocityTransformer.SPRINT_JUMP_REASON));
     }
 
     @Override
@@ -42,20 +45,22 @@ public class InsideBlock implements UncertaintyHandler {
             SimulationContext context,
             PredictionResult lastContext,
             PredVector carrier,
-            Vec3 end) {
-        boolean mightBePushed = context.getWorldData().isMightBeInBlock();
+            double endX,
+            double endY,
+            double endZ) {
+        boolean mightBePushed = mightBePushed(context);
         // No handler with a position form records the sprint jump's reason, so the lineage since carrier holds none.
         Vec3 addedAfterPush = carrier.additionOfReason(VelocityTransformer.SPRINT_JUMP_REASON);
         if (mightBePushed) {
             double x = xyz[0];
             double y = xyz[1];
             double z = xyz[2];
-            double allowedX = CultMath.clamp(end.x, addedAfterPush.x - 0.1, addedAfterPush.x + 0.1);
-            double allowedY = CultMath.clamp(end.y, y, y);
-            double allowedZ = CultMath.clamp(end.z, addedAfterPush.z - 0.1, addedAfterPush.z + 0.1);
-            xyz[0] = CultMath.clamp(end.x, Math.min(x, allowedX), Math.max(x, allowedX));
-            xyz[1] = CultMath.clamp(end.y, Math.min(y, allowedY), Math.max(y, allowedY));
-            xyz[2] = CultMath.clamp(end.z, Math.min(z, allowedZ), Math.max(z, allowedZ));
+            double allowedX = CultMath.clamp(endX, addedAfterPush.x - 0.1, addedAfterPush.x + 0.1);
+            double allowedY = CultMath.clamp(endY, y, y);
+            double allowedZ = CultMath.clamp(endZ, addedAfterPush.z - 0.1, addedAfterPush.z + 0.1);
+            xyz[0] = CultMath.clamp(endX, Math.min(x, allowedX), Math.max(x, allowedX));
+            xyz[1] = CultMath.clamp(endY, Math.min(y, allowedY), Math.max(y, allowedY));
+            xyz[2] = CultMath.clamp(endZ, Math.min(z, allowedZ), Math.max(z, allowedZ));
         }
     }
 

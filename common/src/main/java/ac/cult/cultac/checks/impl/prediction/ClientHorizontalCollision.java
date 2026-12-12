@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.prediction;
 
 import ac.cult.cultac.checks.impl.prediction.checks.HorizontalAnalyzer;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CollisionModifier;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Ladder;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -36,6 +37,7 @@ import java.util.List;
  */
 public final class ClientHorizontalCollision {
     private static final double TOLERANCE = HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY;
+    private static final double COLLISION_EPSILON = 1.0E-7;
     private static final double MINOR_ANGLE = 0.13962634F;
     private static final double CLIMBABLE_LIMIT = 0.15F;
     private static final int SOFT = 1;
@@ -84,8 +86,9 @@ public final class ClientHorizontalCollision {
 
         Vec3 target = result.getTarget();
         CollideAxisData collide = result.getCollideAxisData();
-        int wallX = wallSide(collide.getX(), target.x);
-        int wallZ = wallSide(collide.getZ(), target.z);
+        Vec3 collided = collidedMovement(trace, target);
+        int wallX = wallSide(collide.getX(), collided.x);
+        int wallZ = wallSide(collide.getZ(), collided.z);
         if (wallX == 0 && wallZ == 0) return DesyncStatus.FALSE;
 
         Move move = Move.attempted(
@@ -153,6 +156,16 @@ public final class ClientHorizontalCollision {
             if (Ladder.CLAMP_REASON.equals(vector.reason)) return vector.lastVector == null ? null : vector;
         }
         return null;
+    }
+
+    /**
+     * What LivingEntity#handleOnClimbable's clamp took off the deltaMovement in the travel of {@code trace} (the delta
+     * before the clamp minus the delta after it), or null when that travel does not clamp before the movement
+     * Entity#move collides. The steps the travel takes after the clamp stay in the trace's movement.
+     */
+    public static Vec3 climbableClampRemoved(SimulationContext context, MovementTrace trace) {
+        PredVector clamp = climbableClamp(context, trace);
+        return clamp == null ? null : clamp.lastVector.subtract(clamp);
     }
 
     /**
@@ -233,10 +246,26 @@ public final class ClientHorizontalCollision {
         };
     }
 
-    /** +1/-1 when the move ends flush against a wall on that side of the axis, else 0. */
-    private static int wallSide(CollideAxisData.CollideResult result, double target) {
+    /**
+     * The movement Entity#collide returned for the move that reported {@code target}, without the stuck multiplier
+     * like the target and the probe: the clipped movement Entity#move's setPos guard kept from moving, which still sets
+     * horizontalCollision, or else the target.
+     */
+    private static Vec3 collidedMovement(MovementTrace trace, Vec3 target) {
+        PredVector position = trace.position();
+        PredVector guard = position.latestWithReason(CollisionModifier.SET_POS_GUARD);
+        if (guard != null && position.x == guard.x && position.z == guard.z) return guard.lastVector;
+        return target;
+    }
+
+    /**
+     * +1/-1 when the collided movement ends flush against a wall on that side of the axis, else 0. Entity#collide
+     * stops a collided axis at the wall's distance within Shapes.EPSILON, so a move that ends anywhere else on the axis
+     * left it free.
+     */
+    private static int wallSide(CollideAxisData.CollideResult result, double collided) {
         if (result == null || !result.isLikelyCollide() || result.getSide() == 0) return 0;
-        return Math.abs(result.getResult() - target) <= TOLERANCE ? result.getSide() : 0;
+        return Math.abs(result.getResult() - collided) <= COLLISION_EPSILON ? result.getSide() : 0;
     }
 
     /**

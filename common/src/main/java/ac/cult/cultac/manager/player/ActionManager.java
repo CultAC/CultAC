@@ -20,7 +20,6 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
-import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.data.KnownInput;
@@ -78,13 +77,14 @@ public class ActionManager extends CultProcessor implements CheckListener, Clien
     }
 
     private void handlePlayerAction(ServerboundPlayerAction packet) {
-        if (packet.action() == PlayerAction.RELEASE_USE_ITEM) {
+        // LocalPlayer#releaseUsingItem and, from 26.4, LocalPlayer#cancelUsingItem both end the local use.
+        if (packet.action().endsItemUse()) {
             releaseItem();
         }
     }
 
     public void releaseItem() {
-        if (player.usesModernJavaItemUse()) player.clientItemUse.release();
+        if (player.usesModernJavaItemUse()) player.clientItemUse.clientReleased();
         player.packetStateData.setSlowedByUsingItem(false);
     }
 
@@ -225,16 +225,23 @@ public class ActionManager extends CultProcessor implements CheckListener, Clien
     public void onRespawn() {
         resetItemUse();
         player.packetStateData.setSlowedByUsingItem(false);
+        // ClientPacketListener#handleRespawn constructs a new LocalPlayer.
+        if (!player.isBedrockMovement()) newLocalPlayerState();
     }
 
     /** The Java client constructed another player; accumulated anti-abuse accounting survives. */
     public void onJavaPlayerReplacement() {
         player.clientItemUse.reset();
-        player.clientItemUse.onNewLocalPlayer();
-        player.checkManager.getCompensatedCooldown().clearPossibleCooldowns();
+        newLocalPlayerState();
         // A LocalPlayer's FoodData starts full.
         player.food = 20;
         player.packetStateData.setSlowedByUsingItem(false);
+    }
+
+    /** A new LocalPlayer starts with fresh FoodData and empty ItemCooldowns. */
+    private void newLocalPlayerState() {
+        player.clientItemUse.onNewLocalPlayer();
+        player.checkManager.getCompensatedCooldown().clearForNewLocalPlayer();
     }
 
     private void clearMainHandUseAfterSlotChange() {

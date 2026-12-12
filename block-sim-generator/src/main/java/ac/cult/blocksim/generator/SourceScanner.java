@@ -71,7 +71,9 @@ public final class SourceScanner {
         "startConsuming", "canConsume", "consumeTicks", "onConsume", "startUsingItem", "getPrototype", "getComponentsPatch",
         "swapWithEquipmentSlot", "canBeEquippedBy", "tryInsertIntoJukebox",
         "applyComponentsFromItemStack", "applyComponents", "applyImplicitComponents", "saveAdditional", "saveWithoutMetadata", "copyInto", "copyOne", "addToTag", "updateBlockEntityComponents",
-        "getMaxStackSize", "isDamageableItem", "getDamageValue", "isDamaged", "isStackable", "isSameItemSameComponents", "grow", "copyWithCount", "copyAndClear", "createFilledResult", "drop");
+        "getMaxStackSize", "isDamageableItem", "getDamageValue", "isDamaged", "isStackable", "isSameItemSameComponents", "grow", "copyWithCount", "copyAndClear", "createFilledResult", "drop",
+        "getClickedBlockState", "getClickedFluidState", "supportsFrogSpawn", "withUpdatedPlaylistMode", "isStalactiteStartPos", "isStalagmiteStartPos",
+        "isFalling", "destroyOnLeave", "onStopSleeping", "stopSleeping");
     private static final Pattern TAG = Pattern.compile("(?:BlockTags|ItemTags|FluidTags|EnchantmentTags)\\.[A-Z][A-Z0-9_]*");
 
     public static void main(String[] args) throws Exception {
@@ -106,12 +108,13 @@ public final class SourceScanner {
                     if (relative.equals("world/entity/EntityType.java") && !Set.of("getSpawnAABB", "canSpawn", "getDimensions", "updateInterval").contains(method.getNameAsString())) continue;
                     if (relative.equals("world/entity/decoration/Cushion.java") && !Set.of("canBePlacedAt", "wouldSurviveAt", "hasAnchorBelow", "isAnchorBuried", "isCoveredBySuffocatingBlocks").contains(method.getNameAsString())) continue;
                     boolean hangingSource = Set.of("world/entity/decoration/HangingEntity.java", "world/entity/decoration/ItemFrame.java", "world/entity/decoration/painting/Painting.java").contains(relative);
-                    if (hangingSource && !Set.of("calculateBoundingBox", "createBoundingBox", "recalculateBoundingBox", "survives", "isSupportingBlock", "calculateSupportBox", "canCoexist", "hasLevelCollision", "getPopBox", "create", "offsetForPaintingSize", "applyImplicitComponents", "applyImplicitComponent").contains(method.getNameAsString())) continue;
+                    if (hangingSource && !Set.of("calculateBoundingBox", "createBoundingBox", "recalculateBoundingBox", "survives", "isSupportingBlock", "calculateSupportBox", "canCoexist", "hasLevelCollision", "getPopBox", "create", "offsetForPaintingSize", "applyImplicitComponents", "applyImplicitComponent", "canBePlaced", "collidesWithBlocks").contains(method.getNameAsString())) continue;
                     boolean entityPlacementHelper = relative.equals("world/entity/decoration/Cushion.java")
                         || hangingSource
                         || relative.equals("world/entity/Entity.java") && method.getNameAsString().startsWith("apply")
                         || relative.equals("world/entity/EntityType.java")
                         || relative.equals("world/item/BoatItem.java") && method.getNameAsString().equals("getBoat")
+                        || relative.equals("world/item/component/TypedEntityData.java") && method.getNameAsString().equals("getType")
                         || Set.of("world/item/HangingEntityItem.java", "world/item/ItemFrameItem.java").contains(relative) && method.getNameAsString().equals("mayPlace")
                         || relative.equals("world/item/CushionItem.java") && method.getNameAsString().equals("recalculateContextForSpecialCollisionShapes")
                         || relative.equals("world/level/BlockCollisions.java") && Set.of("computeNext", "getChunk").contains(method.getNameAsString());
@@ -124,7 +127,8 @@ public final class SourceScanner {
                     boolean jukeboxPlayback = relative.equals("world/item/JukeboxSongPlayer.java")
                         && Set.of("tick", "stop", "setSongWithoutPlaying").contains(method.getNameAsString())
                         || relative.equals("world/item/JukeboxSong.java") && Set.of("lengthInTicks", "hasFinished").contains(method.getNameAsString())
-                        || relative.equals("world/level/block/entity/JukeboxBlockEntity.java") && method.getNameAsString().equals("loadAdditional");
+                        || relative.equals("world/level/block/entity/JukeboxBlockEntity.java")
+                            && Set.of("loadAdditional", "isInPlaylistMode").contains(method.getNameAsString());
                     boolean ignitionHelper = relative.equals("world/level/block/BaseFireBlock.java")
                         && Set.of("getState", "canBePlacedAt", "isPortal", "inPortalDimension").contains(method.getNameAsString())
                         || relative.equals("world/level/portal/PortalShape.java") && Set.of("findEmptyPortalShape", "findPortalShape", "findAnyShape",
@@ -149,7 +153,8 @@ public final class SourceScanner {
                         || relative.equals("world/level/block/SignBlock.java") && method.getNameAsString().equals("getSignHitboxCenterPosition")
                         || relative.equals("util/Mth.java") && Set.of("atan2", "fastInvSqrt", "degreesDifference", "degreesDifferenceAbs", "wrapDegrees").contains(method.getNameAsString());
                     boolean stackHelper = relative.equals("world/item/ItemStack.java")
-                        && Set.of("validateStrict", "validateComponents", "validateContainedItemSizes", "getItem", "typeHolder").contains(method.getNameAsString());
+                        && Set.of("validateStrict", "validateComponents", "validateContainedItemSizes", "getItem", "typeHolder", "isBroken",
+                            "transformAfterSuccessfulInteraction").contains(method.getNameAsString());
                     boolean bundleHelper = relative.equals("world/item/component/BundleContents.java")
                         && Set.of("computeContentWeight", "getWeight").contains(method.getNameAsString());
                     boolean predicateHelper = (relative.equals("world/item/AdventureModePredicate.java") && Set.of("test", "areSameBlocks").contains(method.getNameAsString()))
@@ -164,15 +169,19 @@ public final class SourceScanner {
                     boolean predicateWorldHelper = relative.equals("world/level/biome/BiomeManager.java")
                             && Set.of("getBiome", "getFiddledDistance", "getFiddle").contains(method.getNameAsString())
                         || relative.equals("util/LinearCongruentialGenerator.java") && method.getNameAsString().equals("next")
-                        || relative.equals("world/level/chunk/ChunkAccess.java") && method.getNameAsString().equals("getNoiseBiome")
+                        || relative.equals("world/level/chunk/ChunkAccess.java") && Set.of("getNoiseBiome", "getBiome").contains(method.getNameAsString())
                         || relative.equals("world/level/LevelReader.java") && Set.of("getBiome", "getNoiseBiome").contains(method.getNameAsString())
-                        || relative.equals("client/multiplayer/ClientLevel.java") && method.getNameAsString().equals("getUncachedNoiseBiome")
-                        || relative.equals("world/level/levelgen/VerticalAnchor.java") && method.getNameAsString().equals("resolveY")
+                        || relative.equals("client/multiplayer/ClientLevel.java")
+                            && Set.of("getUncachedNoiseBiome", "getUncachedBiome").contains(method.getNameAsString())
+                        || relative.equals("world/level/levelgen/VerticalAnchor.java") && Set.of("resolveY", "from", "maxY").contains(method.getNameAsString())
                         || relative.equals("world/level/levelgen/WorldGenerationContext.java")
                             && Set.of("of", "getMinGenY", "getGenDepth", "seaLevel").contains(method.getNameAsString());
+                    boolean localInput = relative.equals("client/Minecraft.java")
+                            && Set.of("pauseGame", "startAttack", "continueAttack", "startUseItem").contains(method.getNameAsString())
+                        || relative.equals("world/entity/player/Player.java") && method.getNameAsString().equals("interactOn");
                     boolean inventoryHelper = relative.equals("world/entity/player/Inventory.java")
                         && Set.of("getItem", "setItem", "hasRemainingSpaceForItem", "getFreeSlot", "getSlotWithRemainingSpace", "addResource", "add", "contains").contains(method.getNameAsString());
-                    if ((!METHODS.contains(method.getNameAsString()) && !entityPlacementHelper && !clockHelper && !cooldownHelper && !stackHelper && !bundleHelper && !predicateHelper && !foodHelper && !enchantmentPresence && !componentHelper && !inventoryHelper && !transformHelper && !predicateWorldHelper && !shulkerAnimation && !jukeboxPlayback && !ignitionHelper && !cauldronHelper && !slotHelper && !signHelper && !recipeHelper) || method.getBody().isEmpty()) continue;
+                    if ((!METHODS.contains(method.getNameAsString()) && !entityPlacementHelper && !clockHelper && !cooldownHelper && !stackHelper && !bundleHelper && !predicateHelper && !foodHelper && !enchantmentPresence && !componentHelper && !inventoryHelper && !transformHelper && !predicateWorldHelper && !shulkerAnimation && !jukeboxPlayback && !ignitionHelper && !cauldronHelper && !slotHelper && !signHelper && !recipeHelper && !localInput) || method.getBody().isEmpty()) continue;
                     List<String> owners = new ArrayList<>();
                     var node = method.getParentNode();
                     while (node.isPresent()) {
@@ -208,7 +217,7 @@ public final class SourceScanner {
             || path.startsWith("world/phys/shapes/") || path.equals("world/phys/AABB.java") || path.equals("world/entity/Entity.java")
             || path.equals("util/Mth.java") || path.equals("util/SegmentedAnglePrecision.java")
             || path.equals("util/LinearCongruentialGenerator.java")
-            || path.startsWith("client/multiplayer/") || path.equals("client/ClientClockManager.java") || path.equals("core/Direction.java") || path.equals("world/entity/monster/Shulker.java")
+            || path.startsWith("client/multiplayer/") || path.equals("client/ClientClockManager.java") || path.equals("client/Minecraft.java") || path.equals("core/Direction.java") || path.equals("world/entity/monster/Shulker.java")
             || path.equals("world/entity/player/Player.java") || path.equals("world/entity/player/Inventory.java") || path.equals("world/Container.java") || path.equals("world/entity/LivingEntity.java") || path.startsWith("world/food/")
             || path.equals("nbt/NbtUtils.java") || path.equals("core/component/PatchedDataComponentMap.java") || path.equals("world/LockCode.java") || path.equals("advancements/predicates/BlockPredicate.java")
             || path.equals("advancements/predicates/StatePropertiesPredicate.java") || path.equals("client/player/LocalPlayer.java")

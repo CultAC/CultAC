@@ -1,7 +1,6 @@
 package ac.cult.cultac.network.routing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -49,33 +48,12 @@ class RosterCacheTest {
                 .brand();
     }
 
-    @Test
-    void fullAndDeltaBodiesCarryTheKnownBrandsApart() {
-        JsonObject first = full(List.of(new OnlinePlayer(ALICE, "Alice", "lobby", "lunarclient"), BOB_ONLINE), 1L);
-        JsonObject brands = first.getAsJsonObject("brands");
-        assertEquals(1, brands.size());
-        assertEquals(
-                List.of(ALICE.toString()),
-                brands.getAsJsonArray("lunarclient").asList().stream()
-                        .map(JsonElement::getAsString)
-                        .toList());
-        assertEquals(
-                "Bob",
-                first.getAsJsonObject("servers")
-                        .getAsJsonObject("")
-                        .get(BOB.toString())
-                        .getAsString());
-        cache.apply("p3", first, 0);
-        assertEquals("lunarclient", brand(ALICE, 0));
-        assertNull(brand(BOB, 0));
-
-        cache.apply("p3", delta(List.of(new OnlinePlayer(BOB, "Bob", null, "fabric")), List.of(), 2L), 0);
-        assertEquals("fabric", brand(BOB, 0));
-        assertEquals("lunarclient", brand(ALICE, 0));
-        JsonObject unknownAgain = delta(List.of(ALICE_ONLINE), List.of(), 3L);
-        assertFalse(unknownAgain.has("brands"));
-        cache.apply("p3", unknownAgain, 0);
-        assertNull(brand(ALICE, 0));
+    private @Nullable String shown(UUID uuid) {
+        return cache.players(0).stream()
+                .filter(player -> player.uuid().equals(uuid))
+                .findFirst()
+                .orElseThrow()
+                .shown();
     }
 
     @Test
@@ -104,6 +82,25 @@ class RosterCacheTest {
     }
 
     @Test
+    void shownNamesRoundTripAndABodyWithoutThemLeavesThemUnknown() {
+        JsonObject body = full(
+                List.of(
+                        new OnlinePlayer(ALICE, "Alice", "lobby", null, "Nick"),
+                        new OnlinePlayer(BOB, "Bob", null, null, "BOB")),
+                1L);
+        assertEquals(1, body.getAsJsonObject("shown").size());
+        cache.apply("p3", body, 0);
+        assertEquals("Nick", shown(ALICE));
+        assertNull(shown(BOB));
+
+        JsonObject older = full(List.of(new OnlinePlayer(ALICE, "Alice", "lobby", null, "Nick")), 2L);
+        older.remove("shown");
+        cache.apply("p3", older, 0);
+        assertEquals(List.of("Alice"), names(0));
+        assertNull(shown(ALICE));
+    }
+
+    @Test
     void aBodyWithoutBrandsParsesAsBeforeWithTheBrandsUnknown() {
         JsonObject body = full(List.of(new OnlinePlayer(ALICE, "Alice", "lobby", "vanilla"), BOB_ONLINE), 1L);
         body.remove("brands");
@@ -117,6 +114,32 @@ class RosterCacheTest {
                         .findFirst()
                         .orElseThrow()
                         .server());
+    }
+
+    @Test
+    void anOlderBuildsBodyParsesAsBeforeAndTheInstanceFieldsRoundTrip() {
+        cache.apply("old", full(List.of(ALICE_ONLINE), 1L), 0);
+        assertEquals(List.of("Alice"), names(0));
+        assertEquals(List.of(new RosterCache.Instance("old", null, null, null, true)), cache.instances(0));
+
+        RosterCache.State state =
+                new RosterCache.State(false, true, List.of("simulation"), 3, 2, 1, List.of("BRG_1", "lobby"));
+        JsonObject body = full(List.of(BOB_ONLINE), 1L);
+        body.addProperty(RosterCache.ROLE, RosterCache.PROXY);
+        body.addProperty(RosterCache.BUILD, "b310@0123456789ab");
+        JsonObject json = state.toJson();
+        json.getAsJsonArray("backends").add("not a name");
+        JsonArray pins = new JsonArray();
+        pins.add("AN_OLDER_BUILDS_FIELD");
+        json.add("pins", pins);
+        body.add(RosterCache.STATE, json);
+        cache.apply("p3", body, 0);
+        cache.apply("p3", delta(List.of(), List.of(BOB), 2L), 0);
+
+        assertEquals(List.of("Alice"), names(0));
+        assertEquals(
+                new RosterCache.Instance("p3", RosterCache.PROXY, "b310@0123456789ab", state, false),
+                cache.instances(0).get(1));
     }
 
     @Test
@@ -187,21 +210,6 @@ class RosterCacheTest {
         cache.apply("p3", full(List.of(BOB_ONLINE), 1L), 40_000);
         assertEquals(0, cache.heardAt("p3", 40_000));
         assertEquals(List.of(), names(RosterCache.EXPIRY_MILLIS + 1));
-    }
-
-    @Test
-    void eachInstanceIsOrderedOnItsOwn() {
-        cache.apply("p3", full(List.of(BOB_ONLINE), 10L), 0);
-        cache.apply("p7", full(List.of(ALICE_ONLINE), 1L), 0);
-        assertEquals(List.of("Alice", "Bob"), names(0));
-    }
-
-    @Test
-    void aForgottenInstanceStartsOver() {
-        cache.apply("p3", full(List.of(BOB_ONLINE), 10L), 0);
-        cache.expire(RosterCache.EXPIRY_MILLIS + 1);
-        cache.apply("p3", full(List.of(ALICE_ONLINE), 1L), RosterCache.EXPIRY_MILLIS + 1);
-        assertEquals(List.of("Alice"), names(RosterCache.EXPIRY_MILLIS + 1));
     }
 
     @Test

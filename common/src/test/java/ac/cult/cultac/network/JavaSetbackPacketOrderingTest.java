@@ -42,7 +42,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void aMismatchedAcceptTeleportationReachesTheServerOnlyInObserveOnly(boolean observeOnly) throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3);
+        try (var setup = new Setup(ProtocolVersion.MODEL);
                 var ignored = RecordReceiveFixture.observeOnly(observeOnly)) {
             setup.fixture.registrar.register(routes -> routes.receive(
                     ServerboundPackets.ACCEPT_TELEPORTATION,
@@ -76,7 +76,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3"})
+            names = {"V26_2", "V26_3", "V26_4"})
     void aProvenTeleportResponseCompletesTheSetbackWithoutBeingBlocked(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             var teleports = setup.player.getSetbackTeleportUtil();
@@ -86,6 +86,10 @@ class JavaSetbackPacketOrderingTest {
             setup.player.lastTransactionReceived.set(20);
             assertTrue(teleports.isPendingSetback());
             if (version == ProtocolVersion.V26_2) {
+                var ack = new ServerboundAcceptTeleportation(1, null, 0, 0);
+                var ackEvent = new PacketReceiveEvent<>(
+                        setup.fixture.user, ConnectionPhase.PLAY, ServerboundPackets.ACCEPT_TELEPORTATION, ack);
+                new PacketServerTeleport().onAcceptTeleportation(ackEvent, setup.player, ack);
                 var packet = new ServerboundMovePlayer(2, 64, 2, 0, 0, false, false, true, true);
                 var event = new PacketReceiveEvent<>(
                         setup.fixture.user, ConnectionPhase.PLAY, ServerboundPackets.MOVE_PLAYER, packet);
@@ -107,7 +111,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3"})
+            names = {"V26_2", "V26_3", "V26_4"})
     void everyRelativeTeleportOfABurstSentBeforeTheFirstResponseIsAccepted(ProtocolVersion version)
             throws Exception {
         try (var setup = new Setup(version)) {
@@ -148,7 +152,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3"})
+            names = {"V26_2", "V26_3", "V26_4"})
     void aTeleportProcessedWithoutItsResponseIsWithheld(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             var teleports = setup.player.getSetbackTeleportUtil();
@@ -200,7 +204,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @EnumSource(
             value = ProtocolVersion.class,
-            names = {"V26_2", "V26_3"})
+            names = {"V26_2", "V26_3", "V26_4"})
     void blockedReminderIsPredictedAndResetsTheCounter(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             setup.pendingSetback();
@@ -228,7 +232,7 @@ class JavaSetbackPacketOrderingTest {
 
     @Test
     void deadMovementIsPredictedButNeverForwarded() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             setup.player.compensatedEntities.getSelf().isDead = true;
             assertTrue(setup.move(true, .5, 0).isCancelled());
             assertFalse(setup.player
@@ -241,7 +245,7 @@ class JavaSetbackPacketOrderingTest {
 
     @Test
     void invalidBedMovementCannotChangeThePredictionAnchor() throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             setup.player.isInBed = true;
             setup.player.bedPosition = new Vec3(5, 64, 5);
             var reminder = setup.player.checkManager.getCheck(BadPacketsE.class);
@@ -260,7 +264,7 @@ class JavaSetbackPacketOrderingTest {
     @ParameterizedTest
     @ValueSource(strings = {"Timer", "TickTimer", "DumbTimer"})
     void timerRejectedPositionNeverReachesPrediction(String timer) throws Exception {
-        try (var setup = new Setup(ProtocolVersion.V26_3)) {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
             if (timer.equals("DumbTimer")) {
                 var dumb = setup.player.checkManager.getListener(DumbTimer.class);
                 setField(DumbTimer.class, dumb, "balance", (double) System.nanoTime() + 1_000_000_000L);

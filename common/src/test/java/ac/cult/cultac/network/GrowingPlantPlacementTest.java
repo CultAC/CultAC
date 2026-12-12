@@ -96,7 +96,7 @@ class GrowingPlantPlacementTest {
     }
 
     private static RecordReceiveFixture fixture(boolean upward) {
-        var fixture = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL);
         var player = fixture.player;
         player.x = .5;
         player.y = 64;

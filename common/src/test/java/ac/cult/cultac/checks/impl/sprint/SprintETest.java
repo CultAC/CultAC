@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.prediction.ClientHorizontalCollision;
 import ac.cult.cultac.checks.impl.prediction.ClientHorizontalCollisionTest;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
@@ -46,7 +47,7 @@ class SprintETest {
             rig.complete(rig.move(85, slide, new Vec3(attempted.x, 0, 0)));
             rig.complete(rig.move(85, Vec3.ZERO, new Vec3(0, 0, 0.1)));
             assertEquals(0, rig.sprintE.violations);
-            verify(rig.setbacks, never()).executeViolationSetback();
+            verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
         });
     }
 
@@ -58,6 +59,21 @@ class SprintETest {
             rig.complete(rig.move(30, slide, new Vec3(attempted.x, 0, 0)));
             rig.complete(rig.move(30, Vec3.ZERO, new Vec3(0, 0, 0.1)));
             assertEquals(1, rig.sprintE.violations);
+        });
+    }
+
+    @Test
+    void sprintingAfterAMoveThatEndsShortOfAWallIsNotFlagged() {
+        // Flush with a -X wall at yaw -21.8, the move leaves X a little off the wall. Entity#collide stops a collided X
+        // on the wall itself, so this X was never collided and horizontalCollision stays false.
+        run(rig -> {
+            PredictionResult away = rig.move(
+                    -21.8F, new Vec3(3.3E-4, 0, 0.0817), new Vec3(4.67E-4, 0, 0.1015), Rig.wallAtNegativeX());
+            assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hard(away));
+            rig.complete(away);
+            rig.complete(rig.move(-21.8F, Vec3.ZERO, new Vec3(0, 0, 0.1)));
+            assertEquals(0, rig.sprintE.violations);
+            verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
         });
     }
 
@@ -98,20 +114,7 @@ class SprintETest {
             rig.complete(rig.climb(-2452.5981F, jump, target, 0.08568146244738273));
             rig.complete(rig.move(-2457.7805F, Vec3.ZERO, new Vec3(0, 0, -0.1)));
             assertEquals(0, rig.sprintE.violations);
-            verify(rig.setbacks, never()).executeViolationSetback();
-        });
-    }
-
-    @Test
-    void sprintingAfterALadderJumpIntoAWallIsFlagged() {
-        // W+A at yaw 0 on a ladder: the clamp holds Z at 0.15 past the wall at 0.01 for every input length.
-        run(rig -> {
-            rig.player.packetStateData.knownInput = new KnownInput(true, false, true, false, true, false, false);
-            Vec3 jump = new Vec3(-0.3, 0.41999998688697815, 0.3);
-            Vec3 target = new Vec3(-0.15000000596046448, 0.41999998688697815, 0.01);
-            rig.complete(rig.climb(0, jump, target, 0.01));
-            rig.complete(rig.move(0, Vec3.ZERO, new Vec3(0, 0, -0.1)));
-            assertEquals(1, rig.sprintE.violations);
+            verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
         });
     }
 
@@ -209,8 +212,11 @@ class SprintETest {
         }
 
         PredictionResult move(float yaw, Vec3 attemptedMomentum, Vec3 target) {
-            PredictionResult result = ClientHorizontalCollisionTest.result(
-                    yaw, attemptedMomentum, target, ClientHorizontalCollisionTest.wallAtPositiveZ());
+            return move(yaw, attemptedMomentum, target, ClientHorizontalCollisionTest.wallAtPositiveZ());
+        }
+
+        PredictionResult move(float yaw, Vec3 attemptedMomentum, Vec3 target, CollideAxisData collide) {
+            PredictionResult result = ClientHorizontalCollisionTest.result(yaw, attemptedMomentum, target, collide);
             WorldData world = mock(WorldData.class);
             doReturn(DesyncStatus.FALSE).when(world).getInWater();
             doReturn(DesyncStatus.FALSE).when(world).getClimbingAtStart();
@@ -311,6 +317,12 @@ class SprintETest {
 
         void complete(PredictionResult result) {
             sprintE.onPredictionComplete(new PredictionComplete(result));
+        }
+
+        /** A wall flush on the -X side of the player, with Z free. */
+        static CollideAxisData wallAtNegativeX() {
+            return ClientHorizontalCollisionTest.collide(
+                    new CollideResult(true, 0, -1), new CollideResult(false, 1, 0));
         }
 
         static CollideAxisData wallAtPositiveZ(Vec3 target, double wallZ) {

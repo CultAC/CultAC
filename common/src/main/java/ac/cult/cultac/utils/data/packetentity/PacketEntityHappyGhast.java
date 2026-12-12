@@ -16,10 +16,10 @@ public class PacketEntityHappyGhast extends PacketEntityTrackXRot {
 
     public float getRiddenTickYaw(float controllerYaw) {
         float rootYaw = clientPhysicalYaw;
-        return rootYaw + CultMath.wrapDegrees(controllerYaw - rootYaw) * 0.08F;
+        return (rootYaw + CultMath.wrapDegrees(controllerYaw - rootYaw) * 0.08F) % 360.0F;
     }
 
-    public Vec3 getRiddenInput(Vec3 rawInputState, boolean jumping, float controllerPitch) {
+    public Vec3 getRiddenInput(CultPlayer player, Vec3 rawInputState, boolean jumping, float controllerPitch) {
         Vec3 controllerInput = getExactControllerModifiedInput(rawInputState);
         float xxa = (float) controllerInput.x;
         float zza = (float) controllerInput.z;
@@ -28,8 +28,8 @@ public class PacketEntityHappyGhast extends PacketEntityTrackXRot {
 
         if (zza != 0.0F) {
             float pitchRadians = controllerPitch * ((float) Math.PI / 180F);
-            vertical = -CultMath.sin(pitchRadians);
-            forward = CultMath.cos(pitchRadians);
+            vertical = -player.trigHandler.clientSin(pitchRadians);
+            forward = player.trigHandler.clientCos(pitchRadians);
             if (zza < 0.0F) {
                 vertical *= -0.5F;
                 forward *= -0.5F;
@@ -52,8 +52,8 @@ public class PacketEntityHappyGhast extends PacketEntityTrackXRot {
         Vec3 scaled =
                 (lengthSqr > 1.0D ? riddenInput.normalize() : riddenInput).scale(flyingSpeedAttribute * 5.0F / 3.0F);
         float yawRadians = yaw * ((float) Math.PI / 180F);
-        float sin = player.trigHandler.sin(yawRadians);
-        float cos = player.trigHandler.cos(yawRadians);
+        float sin = player.trigHandler.clientSin(yawRadians);
+        float cos = player.trigHandler.clientCos(yawRadians);
         return new Vec3(scaled.x * cos - scaled.z * sin, scaled.y, scaled.z * cos + scaled.x * sin);
     }
 

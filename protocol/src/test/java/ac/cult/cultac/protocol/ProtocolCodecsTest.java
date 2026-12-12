@@ -4,11 +4,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.cultac.protocol.data.ModelRegistryData;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.shaded.vialib.exception.InformativeException;
 import io.netty.buffer.Unpooled;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.Test;
 
 class ProtocolCodecsTest {
@@ -79,7 +82,21 @@ class ProtocolCodecsTest {
                         assertTrue(projected.containsKey("cult:ordered"));
                         for (var values : projected.values())
                             for (String member : values) assertTrue(destination.id(member) >= 0, member);
-                        if (registry.equals("minecraft:fluid")) assertEquals(members, projected.get("cult:ordered"));
+                        if (!registry.equals("minecraft:fluid")) continue;
+                        // 26.4 has one fluid for each liquid: its 26.3 flowing fluid follows it on the way to an
+                        // older version and has no entry on the way back.
+                        boolean flowing = target != ProtocolVersion.V26_4
+                                && (source == ProtocolVersion.V26_4 || client == ProtocolVersion.V26_4);
+                        assertEquals(
+                                flowing
+                                        ? List.of(
+                                                "minecraft:empty",
+                                                "minecraft:lava",
+                                                "minecraft:flowing_lava",
+                                                "minecraft:empty")
+                                        : members,
+                                projected.get("cult:ordered"),
+                                source + " -> " + client + " -> " + target);
                     }
     }
 
@@ -88,7 +105,7 @@ class ProtocolCodecsTest {
         var decoder = ProtocolCodecs.decoder();
         var executor = Executors.newFixedThreadPool(2);
         try {
-            var futures = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            var futures = new ArrayList<Future<?>>();
             for (String member : List.of("minecraft:stone", "minecraft:dirt"))
                 futures.add(executor.submit(() -> {
                     for (int attempt = 0; attempt < 100; attempt++) {
@@ -125,7 +142,7 @@ class ProtocolCodecsTest {
         String marker = System.getProperty("ViaVersion");
         try {
             var codecs = ProtocolCodecs.decoder();
-            var names = new ac.cult.cultac.protocol.WireValueDecoder.Registries() {
+            var names = new WireValueDecoder.Registries() {
                 public String name(String registry, int id) {
                     throw new AssertionError("Empty items need no registry");
                 }
@@ -175,8 +192,6 @@ class ProtocolCodecsTest {
         assertNotEquals(
                 ProtocolCodecs.class.getResource(privateResource),
                 com.viaversion.viaversion.api.Via.class.getResource(externalResource));
-        assertEquals(
-                "ac.cult.shaded.vialib.exception.InformativeException",
-                ac.cult.shaded.vialib.exception.InformativeException.class.getName());
+        assertEquals("ac.cult.shaded.vialib.exception.InformativeException", InformativeException.class.getName());
     }
 }

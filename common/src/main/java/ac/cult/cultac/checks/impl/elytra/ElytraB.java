@@ -25,6 +25,11 @@ public class ElytraB extends Check implements PostPredictionListener {
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        glide = setback = false;
+    }
+
     @CultPacketHandler
     public void onPlayerCommand(
             PacketReceiveEvent<ServerboundPlayerCommand> event, CultPlayer player, ServerboundPlayerCommand packet) {
@@ -64,6 +69,7 @@ public class ElytraB extends Check implements PostPredictionListener {
     // isUpdate: transaction pong
     @CultPacketHandler
     public void onPong(PacketReceiveEvent<ServerboundPong> event, CultPlayer player, ServerboundPong packet) {
+        if (!event.isAcceptedTransactionResponse()) return;
         onUpdate();
     }
 

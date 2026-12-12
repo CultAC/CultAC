@@ -15,6 +15,7 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
+import ac.cult.cultac.events.packets.listeners.PacketPlayerDigging;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerSteer;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.manager.config.BaseConfigManager;
@@ -30,6 +31,7 @@ import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundExplode;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
@@ -41,10 +43,16 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAbilities;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
@@ -63,16 +71,19 @@ import org.mockito.Mockito;
 /** A 26.3 survival client over a stone floor at {@link #FLOOR_Y}, fed packets through the receive listeners. */
 final class JavaTickFixture implements AutoCloseable {
     static final int FLOOR_Y = 64;
+    static final double RESTING_Y = (0.0 - 0.08) * (double) 0.98F;
 
     final RecordConsumerServices services;
     final RecordReceiveFixture fixture;
     final CultPlayer player;
     final CheckManagerListener listener = new CheckManagerListener();
     private final PacketPlayerSteer steer = new PacketPlayerSteer();
+    private final PacketPlayerDigging digging = new PacketPlayerDigging();
     private int teleportId;
+    private int useSequence;
 
     JavaTickFixture() throws Exception {
-        this(ProtocolVersion.V26_3, ClientVersion.V_26_3);
+        this(ProtocolVersion.MODEL, ClientVersion.V_26_3);
     }
 
     JavaTickFixture(ProtocolVersion protocol, ClientVersion client) throws Exception {
@@ -86,12 +97,19 @@ final class JavaTickFixture implements AutoCloseable {
 
     private JavaTickFixture(ProtocolVersion protocol, ClientVersion client, boolean olderHost) throws Exception {
         Class.forName(VerboseCodecs.class.getName());
-        services = new RecordConsumerServices(olderHost ? ProtocolVersion.V26_3 : protocol);
+        services = new RecordConsumerServices(olderHost ? ProtocolVersion.MODEL : protocol);
         fixture = olderHost ? RecordReceiveFixture.olderHost(protocol) : new RecordReceiveFixture(protocol);
         player = fixture.player;
         fixture.user.bind(Mockito.mock(PlatformPlayer.class));
         setField(CultPlayer.class, player, "resolvedClientVersion", client);
         player.gamemode = GameMode.SURVIVAL;
+        floor(player);
+        SetbackFixtures.setLoaded(player.getSetbackTeleportUtil(), true);
+        resetTimerBalances();
+    }
+
+    /** The loaded chunks around the origin and their stone floor, as in a new ClientLevel. */
+    static void floor(CultPlayer player) {
         for (int x = -1; x <= 1; x++) {
             for (int z = -1; z <= 1; z++) player.compensatedWorld.ensureValidationChunkLoaded(x, z);
         }
@@ -102,8 +120,6 @@ final class JavaTickFixture implements AutoCloseable {
         }
         // Let the block-change timing uncertainty expire at client tick boundaries.
         for (int tick = 0; tick < 3; tick++) player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-        SetbackFixtures.setLoaded(player.getSetbackTeleportUtil(), true);
-        resetTimerBalances();
     }
 
     /** Gives the timer checks ten seconds of client ticks ahead of the wall clock. */
@@ -184,9 +200,11 @@ final class JavaTickFixture implements AutoCloseable {
     }
 
     /** A ServerboundMoveVehiclePacket for the root at {@code to}, whether or not the root accepts it. */
-    void moveVehicle(Vec3 to, float yaw, float pitch, boolean onGround) {
+    PacketReceiveEvent<ServerboundMoveVehicle> moveVehicle(Vec3 to, float yaw, float pitch, boolean onGround) {
         var move = new ServerboundMoveVehicle(new Vec3d(to.x, to.y, to.z), yaw, pitch, onGround, true);
-        listener.onMoveVehicle(event(ServerboundPackets.MOVE_VEHICLE, move), player, move);
+        var event = event(ServerboundPackets.MOVE_VEHICLE, move);
+        listener.onMoveVehicle(event, player, move);
+        return event;
     }
 
     /** A passive passenger tick: LocalPlayer sends Rot even when the root is not locally controlled. */
@@ -209,6 +227,14 @@ final class JavaTickFixture implements AutoCloseable {
         var event = new PacketSendEvent<>(
                 fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_PASSENGERS, packet, false);
         player.packetEntityReplication.onSetPassengers(event, player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+    }
+
+    void addEntity(int id, String type, Vec3 position) {
+        var packet = new ClientboundAddEntity(id, type, new Vec3d(position.x, position.y, position.z), 0, 0, 0);
+        var event = new PacketSendEvent<>(
+                fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ADD_ENTITY, packet, false);
+        player.packetEntityReplication.onAddEntity(event, player, packet);
         event.tasksAfter().forEach(Runnable::run);
     }
 
@@ -379,6 +405,31 @@ final class JavaTickFixture implements AutoCloseable {
     void command(PlayerCommandAction action, int data) {
         var packet = new ServerboundPlayerCommand(player.entityID, action, data);
         new PacketEntityAction().onPlayerCommand(event(ServerboundPackets.PLAYER_COMMAND, packet), player, packet);
+    }
+
+    /** ServerboundUseItem through PacketPlayerDigging, then the check listeners, in the production route order. */
+    void useItem(Hand hand, float yaw, float pitch) {
+        var packet = new ServerboundUseItem(hand, ++useSequence, yaw, pitch);
+        var event = event(ServerboundPackets.USE_ITEM, packet);
+        digging.onUseItem(event, player, packet);
+        listener.onUseItem(event, player, packet);
+    }
+
+    /** ServerboundPlayerAction RELEASE_USE_ITEM through PacketPlayerDigging, then the check listeners. */
+    void releaseUsingItem() {
+        var packet =
+                new ServerboundPlayerAction(PlayerAction.RELEASE_USE_ITEM, new BlockPos(0, 0, 0), Direction.DOWN, 0);
+        var event = event(ServerboundPackets.PLAYER_ACTION, packet);
+        digging.onPlayerAction(event, player, packet);
+        listener.onPlayerAction(event, player, packet);
+    }
+
+    /** ServerboundSetCarriedItem through PacketPlayerDigging, then the check listeners. */
+    void selectHotbarSlot(int slot) {
+        var packet = new ServerboundSetCarriedItem(slot);
+        var event = event(ServerboundPackets.SET_CARRIED_ITEM, packet);
+        digging.onSetCarriedItem(event, player, packet);
+        CheckManagerListener.receiveGeneric(event, player);
     }
 
     /** The client answers every ping up to {@code transaction}. */

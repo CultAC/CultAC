@@ -38,6 +38,33 @@ class ClientClassificationTest {
     }
 
     @Test
+    void fabricApiPlayChannelsNameTheFabricFamily() {
+        assertEquals(FABRIC, ClientClassification.channelFamily("fabric-screen-handler-api-v1:open_screen"));
+        assertEquals(FABRIC, ClientClassification.channelFamily("fabric:attachment_sync_v1"));
+        assertEquals(FABRIC, ClientClassification.channelFamily("fabric:registry/sync/direct"));
+        assertEquals(LUNAR, ClientClassification.channelFamily("lunar:apollo"));
+        assertEquals(UNSET, ClientClassification.channelFamily("voicechat:state"));
+        assertEquals(
+                UNSET,
+                ClientClassification.channelType(
+                        List.of("fabric-screen-handler-api-v1:open_screen", "fabric:attachment_sync_v1")));
+    }
+
+    @Test
+    void summaryNamesBrandThenOtherChannelFamiliesAndMod() {
+        assertEquals("Fabric", new ClientClassification(FABRIC, FABRIC, UNSET).summary());
+        assertEquals("Vanilla", new ClientClassification(VANILLA, UNSET, UNSET).summary());
+        assertEquals(
+                "Lunar (channels: Fabric, Lunar)",
+                new ClientClassification(LUNAR, UNKNOWN, LUNAR, List.of(FABRIC, LUNAR)).summary());
+        assertEquals(
+                "Unknown (channels: Fabric; mod: Lunar)",
+                new ClientClassification(UNKNOWN, FABRIC, LUNAR).summary());
+        assertEquals("None", new ClientClassification(VANILLA, UNSET, UNSET).channelLabel());
+        assertEquals("NeoForge", NEOFORGE.label());
+    }
+
+    @Test
     void missingAndSharedChannelsDoNotContradictBrands() {
         for (var type : List.of(VANILLA, FABRIC, FORGE, NEOFORGE, QUILT, LUNAR, BADLION, FEATHER, BEDROCK)) {
             assertFalse(new ClientClassification(type, UNSET, UNSET).contradictsVanilla());

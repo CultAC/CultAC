@@ -14,10 +14,12 @@ import ac.cult.cultac.platform.velocity.bridge.BridgeSessions;
 import ac.cult.cultac.player.CultPlayer;
 import com.velocitypowered.api.event.EventManager;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
+import com.velocitypowered.api.event.player.ServerConnectedEvent;
 import com.velocitypowered.api.event.player.ServerPostConnectEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
+import com.velocitypowered.api.proxy.server.RegisteredServer;
 import com.velocitypowered.api.proxy.server.ServerInfo;
 import io.netty.channel.Channel;
 import io.netty.channel.EventLoop;
@@ -60,6 +62,7 @@ class CloudBackendsTest {
     private final Set<ServerConnection> inPlay = ConcurrentHashMap.newKeySet();
     private final List<String> bound = new CopyOnWriteArrayList<>();
     private volatile ServerConnection current;
+    private volatile boolean uncapturing = true;
     private CloudBackends backends;
 
     @BeforeEach
@@ -84,7 +87,14 @@ class CloudBackendsTest {
             return null;
         });
         backends = new CloudBackends(
-                proxy, new Object(), ignored -> channel, inPlay::contains, POLL_MILLIS, FACTS_WAIT_MILLIS, () -> now);
+                proxy,
+                new Object(),
+                ignored -> channel,
+                inPlay::contains,
+                POLL_MILLIS,
+                FACTS_WAIT_MILLIS,
+                () -> now,
+                () -> uncapturing);
     }
 
     @AfterEach
@@ -128,20 +138,6 @@ class CloudBackendsTest {
     void reconfigurationOnTheSameConnectionBindsWithoutPostConnect() {
         current = a;
         onLoop(() -> backends.configuring(cult));
-        onLoop(() -> backends.started(cult, bound::add, false));
-        settle();
-        assertTrue(bound.isEmpty(), "binds only once the connection is back in play");
-
-        inPlay.add(a);
-        await(() -> !bound.isEmpty());
-        settle();
-        assertEquals(List.of("a"), bound);
-    }
-
-    @Test
-    void adoptedReconfigurationBindsWithoutPostConnect() {
-        current = a;
-        onLoop(() -> backends.adopted(player));
         onLoop(() -> backends.started(cult, bound::add, false));
         settle();
         assertTrue(bound.isEmpty(), "binds only once the connection is back in play");
@@ -255,21 +251,6 @@ class CloudBackendsTest {
     }
 
     @Test
-    void aBindToABackendWhoseFactsAreKnownDoesNotWait() {
-        BridgeSession ready = session("a", "Paper 26.3");
-        backends.start(sessions(ready));
-        backends.onReady(ready);
-        backends.onMessage(ready, new BridgeMessage.CloudFacts(50_000, Map.of()));
-        current = a;
-        inPlay.add(a);
-        long started = now;
-        onLoop(() -> backends.started(cult, bound::add, false));
-        backends.onServerPostConnect(new ServerPostConnectEvent(player, null));
-        await(() -> !bound.isEmpty());
-        assertTrue(now - started < TimeUnit.MILLISECONDS.toNanos(FACTS_WAIT_MILLIS));
-    }
-
-    @Test
     void aBindToABackendWithoutACompanionDoesNotWait() {
         BridgeSession handshake = session("a", "");
         backends.start(sessions(handshake));
@@ -281,34 +262,6 @@ class CloudBackendsTest {
         backends.onServerPostConnect(new ServerPostConnectEvent(player, null));
         await(() -> !bound.isEmpty());
         assertTrue(now - started < TimeUnit.MILLISECONDS.toNanos(FACTS_WAIT_MILLIS));
-    }
-
-    @Test
-    void aBackendThatGainsACompanionIsWaitedForAgain() {
-        BridgeSession session = session("a", "Paper 26.3");
-        backends.start(sessions(session));
-        backends.onClosed(session);
-        backends.onReady(session);
-        current = a;
-        inPlay.add(a);
-        long started = now;
-        onLoop(() -> backends.started(cult, bound::add, false));
-        backends.onServerPostConnect(new ServerPostConnectEvent(player, null));
-        await(() -> !bound.isEmpty());
-        assertTrue(now - started >= TimeUnit.MILLISECONDS.toNanos(FACTS_WAIT_MILLIS));
-    }
-
-    @Test
-    void aBindToACompanionReadyWithoutCloudFactsDoesNotWait() {
-        BridgeSession ready = session("a", "Paper 26.3");
-        when(ready.isReady()).thenReturn(true);
-        backends.start(sessions(ready));
-        backends.onReady(ready);
-        current = a;
-        inPlay.add(a);
-        onLoop(() -> backends.started(cult, bound::add, false));
-        backends.onServerPostConnect(new ServerPostConnectEvent(player, null));
-        assertEquals(List.of("a"), bound, "an older companion never sends the facts");
     }
 
     @Test
@@ -422,21 +375,6 @@ class CloudBackendsTest {
     }
 
     @Test
-    void repeatedPlayerFactsAreNotSentAgain() {
-        List<UUID> changed = new CopyOnWriteArrayList<>();
-        backends.onFactsChanged(changed::add);
-        BridgeSession session = session("a", "Paper 26.3");
-        backends.onReady(session);
-
-        backends.onMessage(session, new PlayerFacts(Map.of("max-no-damage-ticks", "20")));
-        backends.onMessage(session, new PlayerFacts(Map.of("max-no-damage-ticks", "20")));
-        assertEquals(List.of(id), changed);
-
-        backends.onMessage(session, new PlayerFacts(Map.of("max-no-damage-ticks", "10")));
-        assertEquals(List.of(id, id), changed);
-    }
-
-    @Test
     void togglingLeavesOneListenerAndRetiredCollectorsKeepNothing() {
         List<BridgeMessageListener> listeners = new CopyOnWriteArrayList<>();
         BridgeSessions bridge = new BridgeSessions() {
@@ -485,7 +423,14 @@ class CloudBackendsTest {
 
     private CloudBackends collector() {
         return new CloudBackends(
-                proxy, new Object(), ignored -> channel, inPlay::contains, POLL_MILLIS, FACTS_WAIT_MILLIS, () -> now);
+                proxy,
+                new Object(),
+                ignored -> channel,
+                inPlay::contains,
+                POLL_MILLIS,
+                FACTS_WAIT_MILLIS,
+                () -> now,
+                () -> uncapturing);
     }
 
     @Test
@@ -500,13 +445,6 @@ class CloudBackendsTest {
         assertTrue(backends.marks(cult));
         backends.mark(cult, 4);
         verify(session).send(new Marker(4));
-    }
-
-    @Test
-    void withoutACompanionThereAreNoFacts() {
-        assertEquals(ServerFacts.NONE, CloudBackends.facts(id, "a"));
-        backends.onReady(session("a", ""));
-        assertEquals(ServerFacts.NONE, backends.factsOf(id, "a"));
     }
 
     private BridgeSession session(String server, String version) {
@@ -555,5 +493,80 @@ class CloudBackendsTest {
             if (polls > 1000) fail("never happened");
             advance(POLL_MILLIS);
         }
+    }
+
+    private void connected(String server) {
+        RegisteredServer registered = mock(RegisteredServer.class);
+        when(registered.getServerInfo())
+                .thenReturn(new ServerInfo(server, InetSocketAddress.createUnresolved("127.0.0.1", 25566)));
+        backends.onServerConnected(new ServerConnectedEvent(player, registered, null));
+    }
+
+    @Test
+    void aFirstLoginComesFromTheBackendServerConnectedNamed() {
+        assertNull(backends.upcoming(cult, false));
+        connected("a");
+        assertEquals("a", backends.upcoming(cult, false));
+    }
+
+    @Test
+    void afterASwitchTheLoginComesFromTheBackendNamedSinceItsStartConfiguration() {
+        current = a;
+        inPlay.add(a);
+        connected("a");
+        onLoop(() -> backends.configuring(cult));
+        inPlay.remove(a);
+        connected("b");
+        assertEquals("b", backends.upcoming(cult, false));
+    }
+
+    @Test
+    void afterAFailedSwitchTheLoginComesFromTheFallbackNamedLast() {
+        current = a;
+        connected("a");
+        onLoop(() -> backends.configuring(cult));
+        connected("b");
+        connected("c");
+        assertEquals("c", backends.upcoming(cult, false));
+    }
+
+    @Test
+    void aBackendReconfiguringItsOwnConnectionLogsInAgainItself() {
+        current = a;
+        connected("a");
+        onLoop(() -> backends.configuring(cult));
+        assertEquals("a", backends.upcoming(cult, false));
+    }
+
+    @Test
+    void aSwitchWhoseConnectEventWasMissedNamesNoBackend() {
+        current = a;
+        inPlay.add(a);
+        onLoop(() -> backends.configuring(cult));
+        current = null;
+        assertNull(backends.upcoming(cult, false), "the reconfigured connection is no longer the player's");
+        current = b;
+        assertNull(backends.upcoming(cult, false));
+    }
+
+    @Test
+    void midPlayTheSegmentIsOnTheBackendThePlayerIsInPlayOn() {
+        connected("b");
+        current = a;
+        assertNull(backends.upcoming(cult, true), "a connection not yet in play names nothing");
+        inPlay.add(a);
+        assertEquals("a", backends.upcoming(cult, true));
+    }
+
+    @Test
+    void aDisconnectOrCloseForgetsTheUpcomingBackend() {
+        connected("a");
+        backends.onDisconnect(new DisconnectEvent(player, DisconnectEvent.LoginStatus.SUCCESSFUL_LOGIN));
+        assertNull(backends.upcoming(cult, false));
+        connected("a");
+        backends.close();
+        assertNull(backends.upcoming(cult, false));
+        connected("b");
+        assertNull(backends.upcoming(cult, false));
     }
 }

@@ -130,7 +130,7 @@ public final class MovementGate {
         if (teleports.isDebug()) {
             LogUtil.info(player.getName() + " : T1 : dist= " + distance);
         }
-        return distance > 4.0D; // this could probably be reduced further now that it's only checking x and z
+        return distance > 4.0D;
     }
 
     /**
@@ -144,6 +144,6 @@ public final class MovementGate {
 
         // If true, the player is in an unloaded chunk
         return !player.isDisabled()
-                && (column == null || column.getTransaction() >= player.lastTransactionReceived.get());
+                && (column == null || column.getLoadedTransaction() >= player.lastTransactionReceived.get());
     }
 }

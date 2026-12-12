@@ -56,6 +56,8 @@ public final class PassengerRideTick {
     private final FluidCurrent lavaCurrent = new FluidCurrent();
     private boolean hasWaterCurrent;
     private boolean hasLavaCurrent;
+    /** From 26.4 LivingEntity#jumpOutOfFluid hops only a jumping, swimming or ridden entity: a passenger jumps. */
+    private boolean hops;
     /** The lowest top the ridden boat's possible boxes allow, from {@link #boatMayBeUnderWater}. */
     private double boatTop;
     /** The boat the previous ride tick recorded on and its possible boxes, which this tick's boat moves from. */
@@ -103,18 +105,27 @@ public final class PassengerRideTick {
             lava = this.touchesFluid(player, FluidTags.LAVA);
         }
         this.inFluid = water || lava;
+        boolean summed = WaterCurrent.sumsImpulses(player);
+        this.hops = !summed || jump;
         // Entity#baseTick pushes the zeroed delta by the fluid's current.
-        this.hasWaterCurrent =
-                water && this.waterCurrent.compute(player, this.box, true, 0.0D, 0.0D, FluidTags.WATER, 0.014D);
-        this.hasLavaCurrent = lava
-                && this.lavaCurrent.compute(
-                        player,
-                        this.box,
-                        true,
-                        0.0D,
-                        0.0D,
-                        FluidTags.LAVA,
-                        player.compensatedWorld.hasFastLava() ? 0.007D : 0.0023333333333333335D);
+        if (summed) {
+            // EntityFluidInteraction#applyCurrentsTo pushes it once, by the sum of the fluids' impulses.
+            Vec3 impulse = this.inFluid ? WaterCurrent.calculateImpulse(this.waterCurrent, player, this.box, true) : null;
+            if (impulse != null) impulse = FluidCurrent.pushedImpulse(0.0D, 0.0D, impulse);
+            this.hasWaterCurrent = impulse != null && water;
+            this.hasLavaCurrent = impulse != null && lava;
+            if (impulse != null) {
+                this.waterCurrent.x = this.lavaCurrent.x = impulse.x;
+                this.waterCurrent.y = this.lavaCurrent.y = impulse.y;
+                this.waterCurrent.z = this.lavaCurrent.z = impulse.z;
+            }
+        } else {
+            this.hasWaterCurrent =
+                    water && this.waterCurrent.compute(player, this.box, true, 0.0D, 0.0D, FluidTags.WATER, 0.014D);
+            this.hasLavaCurrent = lava
+                    && this.lavaCurrent.compute(
+                            player, this.box, true, 0.0D, 0.0D, FluidTags.LAVA, WaterCurrent.lavaCurrentScale(player));
+        }
         int blockX = CultMath.floor(x);
         int blockZ = CultMath.floor(z);
         int feetState = player.compensatedWorld.getBlockStateIdAt(blockX, CultMath.floor(y), blockZ);
@@ -131,8 +142,8 @@ public final class PassengerRideTick {
                 + jumpBoostPower(self);
 
         float yawRadians = player.xRot * ((float) Math.PI / 180F);
-        float sin = player.trigHandler.sin(yawRadians);
-        float cos = player.trigHandler.cos(yawRadians);
+        float sin = player.trigHandler.clientSin(yawRadians);
+        float cos = player.trigHandler.clientCos(yawRadians);
         int index = inputIndex(
                 (keys.left() ? 1 : 0) - (keys.right() ? 1 : 0), (keys.forward() ? 1 : 0) - (keys.backward() ? 1 : 0));
         double inputX = INPUTS[index];
@@ -164,8 +175,8 @@ public final class PassengerRideTick {
                         aboveMinY);
                 // LivingEntity#jumpFromGround, which a noJumpDelay left by an earlier jump can hold back.
                 if (onGround && jump && jumpPower > 1.0E-5F) {
-                    double boostX = sprinting ? -sin * 0.2F : 0.0D;
-                    double boostZ = sprinting ? cos * 0.2F : 0.0D;
+                    double boostX = sprinting ? -sin * 0.2D : 0.0D;
+                    double boostZ = sprinting ? cos * 0.2D : 0.0D;
                     this.air(
                             player,
                             self,
@@ -348,8 +359,8 @@ public final class PassengerRideTick {
                     // LivingEntity#jumpFromGround in shallow water
                     y = Math.max(jumpPower, y);
                     if (sprinting) {
-                        x += -sin * 0.2F;
-                        z += cos * 0.2F;
+                        x += -sin * 0.2D;
+                        z += cos * 0.2D;
                     }
                 }
                 double gravity = effectiveGravity(self, y);
@@ -367,7 +378,7 @@ public final class PassengerRideTick {
         double dragged = y * 0.8F;
         this.add(x * slowDown, fluidFallingAdjusted(dragged, gravity, falling, sprinting), z * slowDown);
         // LivingEntity#jumpOutOfFluid
-        this.add(x * slowDown, 0.3F, z * slowDown);
+        if (this.hops) this.add(x * slowDown, 0.3F, z * slowDown);
     }
 
     /** LivingEntity#travelInLava after LivingEntity#aiStep's lava current and jump. */
@@ -398,8 +409,8 @@ public final class PassengerRideTick {
                 } else if (jumpCase == 2) {
                     y = Math.max(jumpPower, y);
                     if (sprinting) {
-                        x += -sin * 0.2F;
-                        z += cos * 0.2F;
+                        x += -sin * 0.2D;
+                        z += cos * 0.2D;
                     }
                 }
                 double gravity = effectiveGravity(self, y);
@@ -410,7 +421,7 @@ public final class PassengerRideTick {
                 // Shallow lava drags each axis apart; deep lava halves the whole delta.
                 this.add(x * 0.5D, fluidFallingAdjusted(y * 0.8F, gravity, falling, sprinting) + sink, z * 0.5D);
                 this.add(x * 0.5D, y * 0.5D + sink, z * 0.5D);
-                this.add(x * 0.5D, 0.3F, z * 0.5D);
+                if (this.hops) this.add(x * 0.5D, 0.3F, z * 0.5D);
             }
         }
     }

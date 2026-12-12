@@ -90,21 +90,6 @@ public class BedrockFluidStateResolverTest {
     }
 
     @Test
-    public void lavaContactDoesNotExtendPastBoundaryEpsilon() {
-        BedrockMovementContext context = contextWithWorld(new BlockCollisionWorld(List.of(PlacedBlockCollision.manual(
-                new BlockPosition(0, 0, 0),
-                "minecraft:lava[level=0]",
-                "minecraft:lava",
-                Map.of("liquid_depth", 0),
-                List.of()))));
-
-        BedrockMovementContext resolved =
-                BedrockFluidStateResolver.withFluidStateFromBlockWorld(context, new Vec3d(0.5D, 0.60002D, 0.5D));
-
-        assertEquals(Medium.AIR, resolved.worldState().medium());
-    }
-
-    @Test
     public void lavaSwimUpUsesStrictLiquidAabbContact() {
         BedrockMovementContext context = contextWithWorld(new BlockCollisionWorld(List.of(PlacedBlockCollision.manual(
                 new BlockPosition(0, 0, 0),

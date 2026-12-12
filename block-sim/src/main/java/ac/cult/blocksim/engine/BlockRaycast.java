@@ -20,7 +20,7 @@ public final class BlockRaycast {
         var hit = clip(level, player, from, to, fluids);
         if (hit != null) return new Pick(hit, false);
         return new Pick(new BlockHit(new BlockPos((int) Math.floor(to.x()), (int) Math.floor(to.y()), (int) Math.floor(to.z())),
-            Direction.approximateNearest(from.subtract(to)), to, false), true);
+            Direction.approximateNearest(level.clientVersion(), from.subtract(to)), to, false), true);
     }
 
     private static Vec3 viewEnd(SimLevel level, SimPlayer player) {
@@ -32,13 +32,13 @@ public final class BlockRaycast {
     }
     public static Vec3 viewVector(SimPlayer player, BlockSimClientVersion version) {
         float pitch = player.state().pitch() * (float) (Math.PI / 180.0);
-        float yaw = -player.state().yaw() * (float) (Math.PI / 180.0);
+        float yaw = -player.yaw() * (float) (Math.PI / 180.0);
         float yawCos = VanillaMath.cos(version, yaw), yawSin = VanillaMath.sin(version, yaw),
             pitchCos = VanillaMath.cos(version, pitch), pitchSin = VanillaMath.sin(version, pitch);
         return new Vec3(yawSin * pitchCos, -pitchSin, yawCos * pitchCos);
     }
 
-    /** BrushItem.calculateHitResult / ProjectileUtil.getHitResultOnViewVector, model 26.3. */
+    /** BrushItem.calculateHitResult / ProjectileUtil.getHitResultOnViewVector. */
     public static boolean brushPicksBlock(SimLevel level, SimPlayer player) {
         Vec3 from = player.sight().eyePosition(), to = viewEnd(level, player);
         BlockHit hit = traverse(from, to, pos -> {

@@ -8,10 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.cultac.checks.impl.prediction.SuperDebug;
 import ac.cult.cultac.cloud.intake.v3.DiagCoverage;
 import ac.cult.cultac.cloud.intake.v3.DiagPart;
 import ac.cult.cultac.cloud.intake.v3.DiagTick;
 import ac.cult.cultac.cloud.intake.v3.Intake;
+import ac.cult.cultac.utils.debug.DebugText;
 import com.github.luben.zstd.ZstdInputStream;
 import com.google.protobuf.ByteString;
 import java.io.ByteArrayInputStream;
@@ -246,6 +248,32 @@ class DiagnosticsTest {
     }
 
     @Test
+    void aWatchStartsWithTheTracesOfTheTicksBeforeIt() {
+        AtomicInteger detached = new AtomicInteger();
+        Diagnostics diagnostics = diagnostics(ON);
+        List<SuperDebug.HistoryTick> before = new ArrayList<>();
+        for (int seq = 80; seq < 100; seq++) before.add(new SuperDebug.HistoryTick(seq, "h" + seq));
+        DiagWatch watch = diagnostics.watch(
+                PLAYER, 1, 60, () -> 0, () -> "history", () -> before, ended -> detached.incrementAndGet());
+        for (int seq = 100; seq <= 110; seq++) watch.capture(seq, 0, "t" + seq, "s", null, System.nanoTime());
+        diagnostics.cut(PLAYER, cut(90, 105, 95, 100), "header");
+        List<DiagPart> parts = awaitParts();
+        DiagPart last = parts.get(parts.size() - 1);
+        assertEquals(DiagCoverage.DIAG_COVERAGE_PARTIAL, last.getCoverage());
+        assertEquals("late-start", last.getReason());
+        assertEquals("history", parts.get(0).getHistory());
+        List<DiagTick> ticks = new ArrayList<>();
+        for (DiagPart part : parts) ticks.addAll(part.getTicksList());
+        assertEquals(16, ticks.size());
+        for (DiagTick tick : ticks) {
+            long seq = tick.getSeq();
+            assertEquals(seq < 100 ? "h" + seq : "t" + seq, tick.getTrace());
+            assertEquals(seq >= 100, tick.hasOffset(), "offset at " + seq);
+            assertEquals(seq == 100, !tick.getFull().isEmpty(), "full at " + seq);
+        }
+    }
+
+    @Test
     void aCutWaitsForItsLastSeqThenForAtMostFifteenSeconds() {
         AtomicInteger detached = new AtomicInteger();
         Diagnostics diagnostics = diagnostics(ON);
@@ -462,6 +490,128 @@ class DiagnosticsTest {
         assertEquals(9, ring.newest());
         ring.flags(5, List.of("Reach"));
         assertEquals(List.of("Reach"), ring.range(5, 5).get(0).flags);
+    }
+
+    @Test
+    void theRingDropsHeldStatesBeforeFullTextsAndKeepsItsByteBound() {
+        long bound = 6 * DiagRing.TICK_OVERHEAD + 2 * 1000 + 2 * 1500 + 700;
+        DiagRing ring = new DiagRing(100, bound);
+        ring.add(0, 0, "", new byte[1000]);
+        for (int seq = 1; seq <= 4; seq++) ring.add(seq, 0, "", null, held(seq), 1500);
+        ring.add(5, 0, "", new byte[1000]);
+        List<DiagRing.Tick> ticks = ring.range(0, 100);
+        assertEquals(6, ticks.size(), "no tick goes while a held state can");
+        assertNotNull(ticks.get(0).full, "a full text outlives the newer states of ended ticks");
+        assertNull(ticks.get(1).state);
+        assertNull(ticks.get(2).state);
+        assertNotNull(ticks.get(3).state);
+        assertNotNull(ticks.get(4).state);
+        assertNotNull(ticks.get(5).full);
+        assertTrue(ring.bytes() <= bound, ring.bytes() + " bytes");
+        assertEquals(6 * DiagRing.TICK_OVERHEAD + 2 * 1000 + 2 * 1500, ring.bytes());
+
+        ring.rendered(ticks.get(3), new byte[200]);
+        ring.rendered(ticks.get(4), null);
+        assertNull(ticks.get(3).state);
+        assertEquals(200, ticks.get(3).full.length);
+        assertNull(ticks.get(4).full);
+        assertEquals(6 * DiagRing.TICK_OVERHEAD + 2 * 1000 + 200, ring.bytes());
+
+        ring.add(6, 0, "", null, held(6), 1500);
+        ring.add(6, 0, "", new byte[300]);
+        DiagRing.Tick joined = ring.find(6);
+        assertNull(joined.state, "the newest prediction of a tick is the one kept");
+        assertEquals(300, joined.full.length);
+        assertEquals(7 * DiagRing.TICK_OVERHEAD + 2 * 1000 + 200 + 300, ring.bytes());
+    }
+
+    @Test
+    void aRecordedStateIsPrintedOnceAFlagOrACutAsksForItsTick() throws IOException {
+        AtomicInteger detached = new AtomicInteger();
+        Diagnostics diagnostics = diagnostics(ON);
+        DiagWatch watch = watch(diagnostics, PLAYER, 60, detached);
+        for (int seq = 10; seq <= 30; seq++) {
+            watch.captureText(seq, 0, "trace " + seq, text("state " + seq), null, System.nanoTime());
+            if (seq == 12) {
+                watch.tickEnd(seq, List.of("Simulation"));
+                watch.captureText(seq, 0, "again", text("state 12 again"), null, System.nanoTime());
+            }
+            if (seq == 15) watch.tickEnd(seq, List.of("Timer"));
+        }
+        watch.tickEnd(40, List.of("Timer"));
+        watch.captureText(40, 0, "trace 40", text("state 40"), null, System.nanoTime());
+        await(() -> watch.ring != null && watch.ring.newest() == 40);
+        awaitPasses();
+        for (DiagRing.Tick tick : watch.ring.range(10, 40)) {
+            boolean flagged = tick.seq == 12 || tick.seq == 15 || tick.seq == 40;
+            assertEquals(flagged, tick.full != null, "full at " + tick.seq);
+            assertEquals(!flagged, tick.state != null, "held at " + tick.seq);
+        }
+        assertEquals("state 12 again", unzstd(watch.ring.find(12).full));
+        assertEquals("state 40", unzstd(watch.ring.find(40).full));
+
+        diagnostics.cut(PLAYER, cut(11, 44, 20, 42), "header");
+        awaitPasses();
+        for (DiagRing.Tick tick : watch.ring.range(13, 30)) {
+            boolean asked = tick.seq >= 20 || tick.seq == 15;
+            assertEquals(asked, tick.full != null, "full at " + tick.seq);
+            assertEquals(!asked, tick.state != null, "held at " + tick.seq);
+        }
+        for (int seq = 41; seq <= 44; seq++) {
+            watch.captureText(seq, 0, "trace " + seq, text("state " + seq), null, System.nanoTime());
+        }
+        List<DiagPart> parts = awaitParts();
+        assertEquals(
+                DiagCoverage.DIAG_COVERAGE_FULL, parts.get(parts.size() - 1).getCoverage());
+        List<Long> fulls = new ArrayList<>();
+        for (DiagPart part : parts) {
+            for (DiagTick tick : part.getTicksList()) {
+                if (tick.getFull().isEmpty()) continue;
+                fulls.add(tick.getSeq());
+                String state = tick.getSeq() == 12 ? "state 12 again" : "state " + tick.getSeq();
+                assertEquals(state, unzstd(tick.getFull().toByteArray()));
+            }
+        }
+        List<Long> expected = new ArrayList<>(List.of(12L, 15L));
+        for (long seq = 20; seq <= 30; seq++) expected.add(seq);
+        expected.addAll(List.of(40L, 41L, 42L));
+        assertEquals(expected, fulls);
+        assertNotNull(watch.ring.find(43).state, "past the full range a state waits");
+    }
+
+    @Test
+    void aTickThatFlagsInARingFullOfFullTextsKeepsItsFullText() throws IOException {
+        Diagnostics diagnostics =
+                diagnostics(Limits.of(true, 400, 64 * 1024, 0, 0, 0, Limits.MAX_UPLOAD_BYTES_PER_SECOND, 0, 0));
+        DiagWatch watch = watch(diagnostics, PLAYER, 60, new AtomicInteger());
+        Random random = new Random(11);
+        for (int seq = 0; seq < 60; seq++) {
+            watch.tickEnd(seq, List.of("Simulation"));
+            watch.captureText(seq, 0, "trace " + seq, text(noise(random, 4000)), null, System.nanoTime());
+        }
+        String flagged = noise(random, 4000);
+        watch.captureText(100, 0, "trace 100", text(flagged), null, System.nanoTime());
+        watch.tickEnd(100, List.of("Timer"));
+        await(() -> watch.ring != null && watch.ring.newest() == 100);
+        awaitPasses();
+        assertNull(watch.ring.find(0).full, "the ring is full of full texts");
+        assertNotNull(watch.ring.find(100).full, "full at 100");
+        assertEquals(text(flagged).toString(), unzstd(watch.ring.find(100).full));
+        assertTrue(watch.ring.bytes() <= 64 * 1024, watch.ring.bytes() + " bytes");
+    }
+
+    private static String noise(Random random, int length) {
+        char[] chars = new char[length];
+        for (int i = 0; i < length; i++) chars[i] = (char) ('0' + random.nextInt(64));
+        return new String(chars);
+    }
+
+    private static DebugText text(String state) {
+        return new DebugText.Builder().append(state).toText();
+    }
+
+    private static DiagWatch.Raw held(long seq) {
+        return new DiagWatch.Raw(null, seq, 0, "", text("state " + seq), null, 0, true);
     }
 
     @Test

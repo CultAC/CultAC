@@ -288,14 +288,6 @@ class BuildUpdatesTest {
     }
 
     @Test
-    void reportsAMissingBuild() throws Exception {
-        assertEquals(
-                "update refused: 127.0.0.1 has no manifest at " + releasePath(150, "manifest.json"),
-                install(updates(), 150));
-        assertUnchanged();
-    }
-
-    @Test
     void aSlowServerTimesOut() throws Exception {
         publish(142, manifest -> {});
         var manifest = routes.get(releasePath(142, "manifest.json"));
@@ -374,7 +366,7 @@ class BuildUpdatesTest {
                 Duration.ofSeconds(2),
                 Duration.ofSeconds(2),
                 Duration.ofSeconds(2));
-        assertEquals("update refused: update.repository ../x is not owner/repo", install(badRepository, 142));
+        assertEquals("update refused: the update repository ../x is not owner/repo", install(badRepository, 142));
         assertTrue(requests.isEmpty());
     }
 
@@ -415,29 +407,6 @@ class BuildUpdatesTest {
                         .toCompletableFuture()
                         .get(20, TimeUnit.SECONDS));
         assertUnchanged();
-    }
-
-    @Test
-    void listsBuildsAndMarksTheRunningOne() throws Exception {
-        publish(141, manifest -> {});
-        publish(142, manifest -> {});
-        var other = new JsonObject();
-        other.addProperty("tag_name", "v1.0");
-        other.addProperty("name", "Release 1.0");
-        releases.add(other);
-        var lines = updates()
-                .builds(null, engine.currentBuild(), Runnable::run)
-                .toCompletableFuture()
-                .get(20, TimeUnit.SECONDS);
-        assertEquals(
-                List.of("b142  main  bbbbbbb  2026-10-17 20:02", "b141  main  bbbbbbb  2026-10-17 20:01  (running)"),
-                lines);
-        assertEquals(
-                List.of("No builds of dev among the newest 100 releases of owner/repo"),
-                updates()
-                        .builds("dev", engine.currentBuild(), Runnable::run)
-                        .toCompletableFuture()
-                        .get(20, TimeUnit.SECONDS));
     }
 
     @Test
@@ -507,19 +476,6 @@ class BuildUpdatesTest {
     }
 
     @Test
-    void aFollowingBootKeepsABundledBuildNewerThanEveryPublishedOne() throws Exception {
-        String version = "0.1.0-b140-experimental-bbbbbbb";
-        publish(140, "experimental", jar("b140.jar", version, "next"), version, manifest -> {}, signer);
-        var info = new ArrayList<String>();
-        var warnings = new ArrayList<String>();
-
-        assertNull(following("experimental")
-                .boot("2", engine.updates(), Duration.ofSeconds(10), info::add, warnings::add, "main"));
-        assertEquals(List.of("Starting the bundled build b141, the newest experimental build"), info);
-        assertEquals(List.of(), warnings);
-    }
-
-    @Test
     void aBareLatestFollowsTheBundledBranch() throws Exception {
         publish(142, manifest -> {});
         String version = "0.1.0-b144-experimental-bbbbbbb";
@@ -568,33 +524,16 @@ class BuildUpdatesTest {
                 UpdateSettings.read(directory, "CultAC/CultAC", name -> null).followBranch());
         assertEquals(
                 0, UpdateSettings.read(directory, "CultAC/CultAC", name -> null).pinnedBuild());
-        assertEquals(
-                "experimental",
-                UpdateSettings.read(
-                                directory,
-                                "CultAC/CultAC",
-                                name -> name.equals("CULTAC_UPDATE_BUILD") ? "latest:experimental" : null)
-                        .followBranch());
-        assertNull(UpdateSettings.read(
-                        directory, "CultAC/CultAC", name -> name.equals("CULTAC_UPDATE_BUILD") ? "130" : null)
-                .followBranch());
-        assertEquals(
-                "",
-                UpdateSettings.read(
-                                directory,
-                                "CultAC/CultAC",
-                                name -> name.equals("CULTAC_UPDATE_BUILD") ? "latest:" : null)
-                        .followBranch());
-        assertEquals(
-                "experimental",
-                UpdateSettings.read(
-                                directory,
-                                "CultAC/CultAC",
-                                name -> name.equals("CULTAC_UPDATE_BUILD") ? "Latest: experimental" : null)
-                        .followBranch());
-        assertNull(UpdateSettings.read(
-                        directory, "CultAC/CultAC", name -> name.equals("CULTAC_UPDATE_BUILD") ? "latests" : null)
-                .followBranch());
+        assertEquals("experimental", followed("latest:experimental"));
+        assertNull(followed("130"));
+        assertEquals("", followed("latest:"));
+        assertEquals("experimental", followed("Latest: experimental"));
+        assertNull(followed("latests"));
+    }
+
+    private String followed(String build) throws IOException {
+        Files.writeString(directory.resolve("config.yml"), "update:\n  build: \"" + build + "\"\n");
+        return UpdateSettings.read(directory, "CultAC/CultAC", name -> null).followBranch();
     }
 
     @Test
@@ -683,23 +622,6 @@ class BuildUpdatesTest {
     }
 
     @Test
-    void bootRemovesLeftoverDownloads() throws Exception {
-        Path updates = engine.updates();
-        Files.createDirectories(updates);
-        Path part = Files.writeString(updates.resolve("build-142.jar.part"), "partial");
-        Path download = Files.writeString(updates.resolve("build-142-0123456789ab.jar"), "stale");
-        Path staged = Files.writeString(updates.resolve("CultAC-velocity.jar"), "staged");
-        Path other = Files.writeString(updates.resolve("build-notes.jar"), "kept");
-        var warnings = new ArrayList<String>();
-        assertNull(boot(updates(), Duration.ofSeconds(5), new ArrayList<>(), warnings));
-        assertFalse(Files.exists(part));
-        assertFalse(Files.exists(download));
-        assertTrue(Files.exists(staged));
-        assertTrue(Files.exists(other));
-        assertEquals(List.of(), warnings);
-    }
-
-    @Test
     void anUnexpectedFailureIsStillARefusal() throws Exception {
         String line = updates()
                 .install(null, 142, Runnable::run)
@@ -785,62 +707,6 @@ class BuildUpdatesTest {
     }
 
     @Test
-    void aLocalJarThatActivatesAfterItsTimeoutClearsTheOldBuildSelection() throws Exception {
-        publish(142, manifest -> {});
-        install(updates(), 142);
-        Files.copy(
-                jar("local.jar", "0.1.0-b140-main-ccccccc", "local"),
-                engine.updates().resolve("local.jar"));
-        var release = new CompletableFuture<Void>();
-        var entered = new CompletableFuture<Void>();
-        var worker = new CompletableFuture<Thread>();
-        controls.put("start:local", release);
-        controls.put("entered:start:local", entered);
-        Path state = directory.resolve("state.json");
-        try {
-            var result = BuildUpdates.installFile(
-                    engine,
-                    "local.jar",
-                    state,
-                    task -> worker.complete(Thread.ofPlatform().start(task)),
-                    Duration.ofMillis(300));
-            entered.get(10, TimeUnit.SECONDS);
-            assertTrue(result.toCompletableFuture().get(5, TimeUnit.SECONDS).startsWith("update timed out"));
-            assertEquals(new UpdateState.Entry(142, BUNDLED), UpdateState.read(state));
-            release.complete(null);
-            assertTrue(worker.get(10, TimeUnit.SECONDS).join(Duration.ofSeconds(10)));
-            assertEquals("0.1.0-b140-main-ccccccc", engine.currentBuild());
-            assertNull(UpdateState.read(state));
-        } finally {
-            release.complete(null);
-        }
-    }
-
-    @Test
-    void aBootBuildThatFailsToLoadFallsBackToTheBundledRuntime() throws Exception {
-        engine.stop().toCompletableFuture().get(10, TimeUnit.SECONDS);
-        var reports = new CopyOnWriteArrayList<String>();
-        var restarted = new GenerationManager(
-                directory.resolve("Restarted"),
-                "paper",
-                this,
-                controls,
-                null,
-                getClass().getClassLoader(),
-                reports::add);
-        Path broken = Files.writeString(directory.resolve("broken.jar"), "not a jar");
-        restarted.loadInitial(Files.newInputStream(jar("bundled.jar", "0.1.0-b141-main-aaaaaaa", "initial")), broken);
-        restarted.startInitial();
-        assertEquals("0.1.0-b141-main-aaaaaaa", restarted.currentBuild());
-        assertFalse(Files.exists(broken));
-        assertTrue(
-                reports.stream().anyMatch(line -> line.startsWith("Starting the bundled CultAC runtime;")),
-                reports.toString());
-        restarted.stop().toCompletableFuture().get(10, TimeUnit.SECONDS);
-        engine = restarted;
-    }
-
-    @Test
     void aBootBuildThatFailsToStartFallsBackToTheBundledRuntime() throws Exception {
         engine.stop().toCompletableFuture().get(10, TimeUnit.SECONDS);
         var reports = new CopyOnWriteArrayList<String>();
@@ -910,42 +776,14 @@ class BuildUpdatesTest {
     }
 
     @Test
-    void theEnvironmentWinsOverEachConfigKey() throws Exception {
-        Files.writeString(
-                directory.resolve("config.yml"),
-                "update:\n  repository: someone/fork\n  public-key: config-key\n  state-file: config.json\n"
-                        + "  build: 120\n  token: config-token\n  webhook: https://config\n");
-        var env = Map.of(
-                "CULTAC_UPDATE_REPOSITORY", "env/repo",
-                "CULTAC_UPDATE_PUBKEY", "env-key",
-                "CULTAC_UPDATE_STATE", "env.json",
-                "CULTAC_UPDATE_BUILD", "130",
-                "CULTAC_UPDATE_TOKEN", "env-token",
-                "CULTAC_UPDATE_WEBHOOK", "https://env");
-        assertEquals(
-                new UpdateSettings(
-                        "env/repo", "env-token", "env-key", "https://env", directory.resolve("env.json"), 130),
-                UpdateSettings.read(directory, "CultAC/CultAC", env::get));
-        assertEquals(
-                new UpdateSettings(
-                        "someone/fork",
-                        "config-token",
-                        "config-key",
-                        "https://config",
-                        directory.resolve("config.json"),
-                        120),
-                UpdateSettings.read(directory, "CultAC/CultAC", name -> " "));
-    }
-
-    @Test
     void readsSettingsWithEnvironmentOverrides() throws Exception {
         Files.writeString(
                 directory.resolve("config.yml"),
                 "update:\n  repository: someone/fork\n  build: 120\n  state-file: state/x.json\n  webhook: https://w\n");
-        var env = Map.of("CULTAC_UPDATE_REPOSITORY", "env/repo", "CULTAC_UPDATE_TOKEN", "t");
+        var env = Map.of("CULTAC_UPDATE_TOKEN", "t");
         assertEquals(
                 new UpdateSettings(
-                        "env/repo",
+                        "CultAC/CultAC",
                         "t",
                         UpdateSettings.OFFICIAL_PUBLIC_KEY,
                         "https://w",

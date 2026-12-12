@@ -5,12 +5,15 @@ import ac.cult.cultac.bedrock.prediction.integration.BedrockVehiclePredictionSta
 import ac.cult.cultac.bedrock.prediction.state.BedrockHorseProperties;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
 import ac.cult.cultac.utils.anticheat.StringReturner;
+import ac.cult.cultac.utils.data.RidingJumpCharge;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
@@ -60,6 +63,8 @@ public final class CompensatedVehicleState implements Debuggable {
     @Nullable
     private Vec3 saddleHandOverPhysicalEnd;
 
+    private float saddleHandOverBoatYaw = Float.NaN;
+
     @Nullable
     public Integer serverPlayerVehicle;
 
@@ -68,6 +73,9 @@ public final class CompensatedVehicleState implements Debuggable {
 
     @Nullable
     public Integer serverPlayerVehicleTransaction;
+
+    /** Counts the sent mounts and dismounts of the local player; see {@link #serverVehicleSends()}. */
+    private int serverVehicleSends;
 
     @Nullable
     private Integer dismountedMountTransaction;
@@ -100,24 +108,31 @@ public final class CompensatedVehicleState implements Debuggable {
                 && !hasActiveInterpolationTarget(root)) {
             snapToTrackedServerPosition(root);
         }
-        if (!player.isBedrockMovement()
-                && root != null
-                && root.isLivingEntity()
-                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
-                && !canClientAuthoritativelyMoveVisibleRoot(root)) {
+        if (decaysAsUncontrolledRoot(root)) {
             decayUncontrolledRootVelocity(root);
         }
 
         entities.updatePassengerPositions();
     }
 
+    /** Whether {@link #onClientTickEnd} takes this root's LivingEntity#aiStep damping. */
+    private boolean decaysAsUncontrolledRoot(@Nullable PacketEntity root) {
+        return !player.isBedrockMovement()
+                && root != null
+                && root.isLivingEntity()
+                && !canClientAuthoritativelyMoveVisibleRoot(root);
+    }
+
     /**
      * LivingEntity#aiStep of a living root the client does not move: it scales the delta movement by 0.98 while the
-     * root is not interpolating, then zeroes each component below 0.003.
+     * root is not interpolating, then zeroes each component below 0.003. Every release does this for every living
+     * type: through 1.21.4 behind !isEffectiveAi, then behind !canSimulateMovement.
      */
     private void decayUncontrolledRootVelocity(PacketEntity root) {
-        boolean interpolating = hasActiveInterpolationTarget(root);
+        boolean interpolating = aiStepInterpolates(root);
         root.deltaMovement = uncontrolledLivingAiStep(root.deltaMovement, interpolating);
+        // Until the client handles the mount, its tick is LocalPlayer's own travel, not a passenger's.
+        if (root != entities.playerEntity.getRiding()) return;
         List<Vec3> velocities = new ArrayList<>();
         for (Vec3 velocity : player.checkManager.getSimulationProcessor().getValidPlayerStartingVels()) {
             Vec3 decayed = uncontrolledLivingAiStep(velocity, interpolating);
@@ -126,12 +141,43 @@ public final class CompensatedVehicleState implements Debuggable {
         player.checkManager.getSimulationProcessor().seedStartingVelocities(velocities);
     }
 
+    /**
+     * The same LivingEntity#aiStep damping for a remote living entity outside any riding tree, after its interpolation
+     * step this client tick. Its delta movement is what a later mount inherits until the server sends another. Riders
+     * and vehicles keep their own rules: Entity#rideTick zeroes a rider, and travelRidden zeroes a root a player steers.
+     * A root the client is not yet seated on takes its single aiStep from {@link #onClientTickEnd}.
+     */
+    public void tickRemoteLivingVelocity(PacketEntity entity, @Nullable PacketEntity velocityVehicle) {
+        if (entity.deltaMovement.equals(Vec3.ZERO)
+                || player.isBedrockMovement()
+                || !entity.isLivingEntity()
+                || entity.type == EntityTypeIds.PLAYER
+                || entity.getRiding() != null
+                || !entity.passengers.isEmpty()
+                || (entity == velocityVehicle && decaysAsUncontrolledRoot(entity))) return;
+        entity.deltaMovement = uncontrolledLivingAiStep(entity.deltaMovement, aiStepInterpolates(entity));
+    }
+
+    /** Through 26.2 aiStep tests the active path BEFORE stepping it; 26.3 tests AFTER Entity#commonTick. */
+    private boolean aiStepInterpolates(PacketEntity entity) {
+        return player.getClientVersion().isOlderThan(ClientVersion.V_26_3)
+                ? entity.aiStepInterpolatedBeforeStep()
+                : hasActiveInterpolationTarget(entity);
+    }
+
     private static Vec3 uncontrolledLivingAiStep(Vec3 velocity, boolean interpolating) {
-        Vec3 scaled = interpolating ? velocity : velocity.multiply(0.98D, 0.98D, 0.98D);
-        return new Vec3(
-                Math.abs(scaled.x) < 0.003D ? 0.0D : scaled.x,
-                Math.abs(scaled.y) < 0.003D ? 0.0D : scaled.y,
-                Math.abs(scaled.z) < 0.003D ? 0.0D : scaled.z);
+        double scale = interpolating ? 1.0D : 0.98D;
+        double x = velocity.x * scale;
+        double y = velocity.y * scale;
+        double z = velocity.z * scale;
+        if (Math.abs(x) < 0.003D) x = 0.0D;
+        if (Math.abs(y) < 0.003D) y = 0.0D;
+        if (Math.abs(z) < 0.003D) z = 0.0D;
+        return Double.compare(x, velocity.x) == 0
+                        && Double.compare(y, velocity.y) == 0
+                        && Double.compare(z, velocity.z) == 0
+                ? velocity
+                : new Vec3(x, y, z);
     }
 
     public void updateServerControlledSafeSetbackPositionOnTickEnd() {
@@ -182,6 +228,18 @@ public final class CompensatedVehicleState implements Debuggable {
                 .map(candidate -> candidate.add(push))
                 .toList();
         applyClientboundVehicleVelocity(vehicle, vehicle.deltaMovement.add(push), startingVelocities);
+    }
+
+    /**
+     * ClientPacketListener#handleAddEntityMotion on the vehicle the player moves: each delta movement it can hold gains
+     * the impulse.
+     */
+    public boolean addClientboundVehicleVelocity(@Nullable PacketEntity vehicle, Vec3 impulse) {
+        if (vehicle == null || vehicle != getVelocityMovementVehicle()) return false;
+        var startingVelocities = player.checkManager.getSimulationProcessor().getValidPlayerStartingVels().stream()
+                .map(candidate -> candidate.add(impulse))
+                .toList();
+        return applyClientboundVehicleVelocity(vehicle, vehicle.deltaMovement.add(impulse), startingVelocities);
     }
 
     /** Apply at the acknowledged event boundary, after earlier passenger updates. */
@@ -258,6 +316,41 @@ public final class CompensatedVehicleState implements Debuggable {
         }
     }
 
+    /**
+     * Whether this client's ClientPacketListener#handleMoveVehicle compares the target with Entity#getClientPosition,
+     * as the 1.21.11 to 26.3 handlers do. Geyser places the vehicle itself.
+     */
+    public boolean comparesMoveVehicleWithClientPosition() {
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
+    }
+
+    /**
+     * Whether ClientPacketListener#handleMoveVehicle moves {@code root} to {@code target}: where
+     * {@link #comparesMoveVehicleWithClientPosition()}, it cancels the interpolation and snaps only to a target more
+     * than 1.0E-5 from Entity#getClientPosition, the interpolation target while one runs.
+     */
+    public boolean moveVehicleSnaps(PacketEntity root, Vec3 target) {
+        if (!comparesMoveVehicleWithClientPosition()) return true;
+        Vec3 clientPosition = hasActiveInterpolationTarget(root)
+                ? root.newPacketLocation.targetPosition()
+                : root.clientPhysicalPosition;
+        return clientPosition == null || target.distanceTo(clientPosition) > 1.0E-5F;
+    }
+
+    /** {@link #applyAcceptedVehicleTeleportEntityState} for a ClientboundMoveVehicle the client handled. */
+    public void applyAcceptedMoveVehicleEntityState(
+            int entityId, Vec3 position, float yaw, float pitch, @Nullable Boolean onGround, Vec3 deltaMovement) {
+        PacketEntity entity = entities.getEntity(entityId);
+        if (entity == null || moveVehicleSnaps(entity, position)) {
+            applyAcceptedVehicleTeleportEntityState(entityId, position, yaw, pitch, onGround, deltaMovement, false);
+            return;
+        }
+        if (entity == getVelocityMovementVehicle()) {
+            entity.deltaMovement = deltaMovement;
+            player.checkManager.getSimulationProcessor().seedVehicleStartingVelocity(deltaMovement);
+        }
+    }
+
     public void applyAcceptedVehiclePositionState(
             int entityId, Vec3 position, float yaw, float pitch, Vec3 deltaMovement) {
         PacketEntity entity = entities.getEntity(entityId);
@@ -303,15 +396,26 @@ public final class CompensatedVehicleState implements Debuggable {
             return;
         }
 
-        Vec3 physical = isSaddleHandOverTravelFor(vehicle) ? saddleHandOverPhysicalEnd : to;
+        boolean handOver = isSaddleHandOverTravelFor(vehicle);
+        Vec3 physical = handOver ? saddleHandOverPhysicalEnd : to;
+        float yaw = handOver && !Float.isNaN(saddleHandOverBoatYaw) ? saddleHandOverBoatYaw : physicalYaw;
         vehicle.moveLocallyControlledRoot(
                 GetBoundingBox.getPacketEntityBoundingBox(player, physical.x, physical.y, physical.z, vehicle),
-                physicalYaw,
+                yaw,
                 physicalPitch);
         vehicle.onGround = onGround;
     }
 
+    /**
+     * The number of mounts and dismounts of the local player sent so far. A receipt-time clear compares it with the
+     * count at its own send to tell whether a later mount or dismount has replaced the state it was sent against.
+     */
+    public int serverVehicleSends() {
+        return serverVehicleSends;
+    }
+
     public void setServerVehicle(int vehicleId, int[] passengers, int transaction) {
+        serverVehicleSends++;
         PacketEntity vehicle = entities.getEntity(vehicleId);
         if (serverPlayerVehicle == null || serverPlayerVehicle != vehicleId) {
             player.getSetbackTeleportUtil().vehicleTeleports().clearVehicleTeleports();
@@ -337,6 +441,7 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     public void setServerVehicleDismount(int vehicleId, int transaction) {
+        serverVehicleSends++;
         PacketEntity vehicle = entities.getEntity(vehicleId);
         if (canClientAuthoritativelyMoveVisibleRoot(vehicle)) {
             markVehicleSwitchBufferWindow(vehicle);
@@ -402,15 +507,15 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     /**
-     * Control passes to the client while the root still follows a stepped server path. The client stops reading server
+     * Control passes to the client while the root still follows a server path. The client stops reading server
      * moves for a root it controls (ClientPacketListener#handleMoveEntity), so that path ends after its queued ticks.
      */
     private void startSaddleHandOver(PacketEntity vehicle) {
-        if (!hasActiveSteppedInterpolation(vehicle)) {
+        if (!hasActiveServerPath(vehicle)) {
             return;
         }
         int lastClientTick =
-                player.packetStateData.acceptedClientTick + vehicle.newPacketLocation.remainingSteppedTicks();
+                player.packetStateData.acceptedClientTick + vehicle.newPacketLocation.remainingPathTicks();
         if (isSaddleHandOverActiveFor(vehicle) && saddleHandOverLastClientTick >= lastClientTick) {
             return;
         }
@@ -419,11 +524,22 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     /**
-     * The yaw the root travels at: its tickRidden turns it to the controller's yaw before LivingEntity#travel, while a
-     * move sent during the hand-over carries the interpolation target's rotation.
+     * The yaw the root travels at: a living root's tickRidden turns it to the controller's yaw before
+     * LivingEntity#travel, while a move sent during the hand-over carries the interpolation target's rotation. A boat
+     * has no tickRidden.
      */
     public float saddleHandOverTravelYaw(@Nullable PacketEntity vehicle, float reportedYaw) {
-        return isSaddleHandOverActiveFor(vehicle) && hasActiveSteppedInterpolation(vehicle) ? player.xRot : reportedYaw;
+        return isSaddleHandOverActiveFor(vehicle) && !isAiStepBoat(vehicle) && hasActiveServerPath(vehicle)
+                ? player.xRot
+                : reportedYaw;
+    }
+
+    /** The pitch a living root's tickRidden turns it to before travel: getRiddenRotation's half of the rider's. */
+    public float riddenPitch(PacketEntity vehicle) {
+        return vehicle instanceof PacketEntityCamel camel
+                        && camel.refuseToMove(player.compensatedWorld.clientGameTime())
+                ? vehicle.clientPhysicalPitch
+                : player.yRot * 0.5F;
     }
 
     private boolean isSaddleHandOverActiveFor(@Nullable PacketEntity vehicle) {
@@ -441,7 +557,7 @@ public final class CompensatedVehicleState implements Debuggable {
      */
     private void acceptSaddleHandOverMove(PredictionResult result, @Nullable PacketEntity vehicle) {
         if (!isSaddleHandOverActiveFor(vehicle)
-                || !hasActiveSteppedInterpolation(vehicle)
+                || !hasActiveServerPath(vehicle)
                 || result.getSimulationContext().getStart() == null) {
             return;
         }
@@ -456,6 +572,16 @@ public final class CompensatedVehicleState implements Debuggable {
         saddleHandOverTravelClientTick = player.packetStateData.acceptedClientTick;
         saddleHandOverTravel = new Vec3(travel.x, travel.y, travel.z);
         saddleHandOverPhysicalEnd = start.add(saddleHandOverTravel);
+        saddleHandOverBoatYaw =
+                isAiStepBoat(vehicle) ? BoatTransform.predictedBoatYaw(player, result) : Float.NaN;
+    }
+
+    /**
+     * A 1.21.11 to 26.2 boat: AbstractBoat#tick steps its InterpolationHandler before floatBoat, and controlBoat turns
+     * the interpolated yaw by deltaRotation while the move reports the target's.
+     */
+    private static boolean isAiStepBoat(PacketEntity vehicle) {
+        return vehicle.isBoat() && vehicle.usesAiStepInterpolationHandler();
     }
 
     private boolean isSaddleHandOverTravelFor(PacketEntity vehicle) {
@@ -567,6 +693,29 @@ public final class CompensatedVehicleState implements Debuggable {
         }
 
         result.exempt();
+    }
+
+    /**
+     * LocalPlayer#jumpableVehicle with a getJumpCooldown of 0 for the client's tick: a saddled AbstractHorse the player
+     * controls. Unknown while a mount, dismount or control switch may be in flight, and for a camel or nautilus.
+     */
+    public RidingJumpCharge.Jumpable ridingJumpable() {
+        PacketEntity vehicle = entities.playerEntity.getRiding();
+        PacketEntity serverVehicle = serverVehicleEntity();
+        if (vehicle == null) {
+            return serverVehicle == null ? RidingJumpCharge.Jumpable.NO : RidingJumpCharge.Jumpable.UNKNOWN;
+        }
+        if (serverVehicle != vehicle
+                || !hasClientObservedServerVehicle()
+                || hasPendingServerDismount()
+                || isVehicleSwitchBufferActiveFor(vehicle)
+                || vehicle instanceof PacketEntityCamel
+                || vehicle instanceof PacketEntityNautilus) {
+            return RidingJumpCharge.Jumpable.UNKNOWN;
+        }
+        return vehicle instanceof PacketEntityHorse && mayLocalPlayerControl(vehicle)
+                ? RidingJumpCharge.Jumpable.YES
+                : RidingJumpCharge.Jumpable.NO;
     }
 
     @Nullable
@@ -699,6 +848,16 @@ public final class CompensatedVehicleState implements Debuggable {
                 && serverPlayerVehicleTransaction != null;
     }
 
+    /** Whether the last set_passengers of {@code vehicleId} the server sent already took the player off it. */
+    public boolean hasPendingServerDismountOf(int vehicleId) {
+        return hasPendingServerDismount() && serverPlayerVehicle == vehicleId;
+    }
+
+    /** Whether {@code passengers} is the list the server last seated the player in on {@code vehicleId}. */
+    public boolean isServerPassengerListOf(int vehicleId, int[] passengers) {
+        return isServerPlayerPassengerOf(vehicleId) && Arrays.equals(serverPlayerVehiclePassengers, passengers);
+    }
+
     public boolean isServerPlayerPassengerOf(int vehicleId) {
         return serverPlayerVehicle != null
                 && serverPlayerVehicle == vehicleId
@@ -777,7 +936,7 @@ public final class CompensatedVehicleState implements Debuggable {
         PacketEntity vehicle = entities.getEntity(vehicleId);
         if (vehicle == null) return false;
         for (PacketEntity passenger : vehicle.passengers) {
-            if (!containsId(passengerIds, passenger.getEntityId())) entities.settleIfUntrackedRider(passenger);
+            if (!containsId(passengerIds, passenger.getEntityId())) entities.settleDroppedRider(passenger);
         }
         List<PacketEntity> previousPassengers = List.copyOf(vehicle.passengers);
         for (PacketEntity passenger : previousPassengers) passenger.eject();
@@ -794,6 +953,14 @@ public final class CompensatedVehicleState implements Debuggable {
         }
         entities.updatePassengerPositions();
         seedStartingVelocityIfRootChanged(previousRoot);
+        // ServerboundMoveVehiclePacket#fromEntity reports a newly controlled root's interpolation target while it runs.
+        PacketEntity root = entities.playerEntity.getRiding();
+        if (!player.isBedrockMovement()
+                && root != null
+                && root != previousRoot
+                && canClientAuthoritativelyMoveVisibleRoot(root)) {
+            startSaddleHandOver(root);
+        }
         if (player.isBedrockMovement() && previousRoot == null && !containsLocalPlayer(passengerIds)) {
             player.getSetbackTeleportUtil().vehicleTeleports().transferBedrockVehicleSetback(vehicleId);
         }
@@ -951,7 +1118,12 @@ public final class CompensatedVehicleState implements Debuggable {
         return vehicle.newPacketLocation != null && vehicle.newPacketLocation.hasActiveInterpolationTarget();
     }
 
-    private boolean hasActiveSteppedInterpolation(PacketEntity vehicle) {
-        return hasActiveInterpolationTarget(vehicle) && vehicle.newPacketLocation.usesSteppedInterpolation();
+    /** Whether the root still follows a server path that its handler keeps stepping under a rider. */
+    private boolean hasActiveServerPath(PacketEntity vehicle) {
+        return hasActiveInterpolationTarget(vehicle)
+                && (vehicle.newPacketLocation.usesSteppedInterpolation()
+                        || (vehicle.usesLinearInterpolationHandler()
+                                && vehicle.newPacketLocation.followsInterpolationHandler())
+                        || vehicle.hasActiveAiStepInterpolation());
     }
 }

@@ -5,6 +5,7 @@ import ac.cult.blocksim.data.ItemTemplates;
 import ac.cult.blocksim.data.nbt.NbtJson;
 import ac.cult.blocksim.data.nbt.NbtValue;
 import ac.cult.blocksim.engine.BlockEntityComponentWriter;
+import ac.cult.blocksim.engine.BlockEntityData;
 import ac.cult.blocksim.interaction.PlacementContext;
 import java.util.List;
 
@@ -25,7 +26,7 @@ public final class BlockEntityComponentApplication implements BlockEntityCompone
         boolean pot = entity.type().equals("minecraft:decorated_pot");
         if (!container && !pot && !entity.isSign()) return;
         var stack = context.stack();
-        var input = new ComponentInput(stack.components(), entity.savedData());
+        var input = new ComponentInput(stack.components(), entity.savedData(), level.clientVersion());
         for (String key : entity.data().keys()) if (!entity.savedData().values().containsKey(key)) input.internalFields.put(key, entity.data().get(key));
         if (container) {
             int size = Integer.parseInt(bindings.get("blockEntity.containerSize"));
@@ -37,6 +38,6 @@ public final class BlockEntityComponentApplication implements BlockEntityCompone
         var saved = new NbtValue.Compound(input.fields);
         var modeled = NbtJson.encode(saved).getAsJsonObject();
         input.internalFields.forEach(modeled::add);
-        level.blockEntityAt(context.clickedPos(), new ac.cult.blocksim.engine.BlockEntityData(entity.type(), new Components(modeled.asMap()), saved));
+        level.blockEntityAt(context.clickedPos(), new BlockEntityData(entity.type(), new Components(modeled.asMap()), saved));
     }
 }

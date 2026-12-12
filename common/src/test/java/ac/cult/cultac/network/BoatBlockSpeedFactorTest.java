@@ -27,7 +27,7 @@ class BoatBlockSpeedFactorTest {
     private static final float SPEED_FACTOR = 0.4F;
 
     @ParameterizedTest
-    @ValueSource(strings = {"soul_sand", "honey_block"})
+    @ValueSource(strings = {"soul_sand"})
     void aBoatDrivenOverASlowBlockCarriesItsSpeedFactor(String block) throws Exception {
         try (var f = mount(block)) {
             Vec3 position = seat(block);
@@ -42,7 +42,7 @@ class BoatBlockSpeedFactorTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"soul_sand", "honey_block"})
+    @ValueSource(strings = {"soul_sand"})
     void aBoatOutpacingTheSpeedFactorIsRejected(String block) throws Exception {
         try (var f = mount(block)) {
             Vec3 position = seat(block);

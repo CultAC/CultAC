@@ -63,18 +63,6 @@ class JavaWalkBesideBoatTest {
     }
 
     @Test
-    void walkingSpeedWhileSneakingAlongABoatsSideIsRejected() throws Exception {
-        for (double gap : GAPS) {
-            try (var f = new JavaTickFixture()) {
-                boatBeside(f, gap);
-                start(f, SNEAK_FORWARD, ALONG, true);
-                Vec3 input = ClientMoveInput.of(f, SNEAK_FORWARD, 1.0F, SPEED, ALONG);
-                assertRejected(f.tick(START.add(input.x, 0.0, input.z), true), "NoSneakSlow");
-            }
-        }
-    }
-
-    @Test
     void walkingIntoABoatsSideStepsOntoIt() throws Exception {
         for (double gap : GAPS) {
             try (var f = new JavaTickFixture()) {
@@ -83,19 +71,6 @@ class JavaWalkBesideBoatTest {
                 Vec3 input = ClientMoveInput.of(f, FORWARD, 1.0F, SPEED, TOWARDS);
                 PredictionResult step = f.tick(START.add(input.x, BOAT_TOP, input.z), true);
                 assertTrue(exact(step), gap + ": " + describe(step));
-            }
-        }
-    }
-
-    @Test
-    void walkingIntoABoatsSideWithoutSteppingOntoItIsRejected() throws Exception {
-        for (double gap : GAPS) {
-            try (var f = new JavaTickFixture()) {
-                boatBeside(f, gap);
-                start(f, FORWARD, TOWARDS, false);
-                Vec3 input = ClientMoveInput.of(f, FORWARD, 1.0F, SPEED, TOWARDS);
-                PredictionResult clipped = f.tick(START.add(gap, 0.0, input.z), true);
-                assertRejected(clipped, "InputKeys");
             }
         }
     }

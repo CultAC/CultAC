@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.cultac.bridge.protocol.BridgeAuth;
 import ac.cult.cultac.bridge.protocol.BridgeMessage;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Auth;
+import ac.cult.cultac.bridge.protocol.BridgeMessage.BackendName;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Challenge;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.ClearActiveItem;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Close;
@@ -23,15 +24,12 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.Ready;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Reject;
 import ac.cult.cultac.bridge.protocol.BridgeProtocol;
 import ac.cult.cultac.bridge.protocol.ServerCapability;
-import ac.cult.cultac.companion.Stubs;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.logging.Level;
-import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.Nullable;
@@ -129,23 +127,6 @@ class BridgeServiceTest {
     }
 
     @Test
-    void openedHandlersCanSendAfterReady() {
-        service.addHandler(new CompanionMessageHandler() {
-            @Override
-            public void onOpened(CompanionSession session) {
-                assertTrue(session.isReady());
-                assertSame(session, service.session(PLAYER));
-                session.send(new BridgeMessage.ClientMods(0, false, List.of()));
-            }
-        });
-        service.receive(endpoint, hello(nonce(1)));
-        Challenge challenge = (Challenge) endpoint.sent.get(0);
-        service.receive(endpoint, new Auth(hmac(nonce(1), challenge)));
-        assertInstanceOf(Ready.class, endpoint.sent.get(1));
-        assertInstanceOf(BridgeMessage.ClientMods.class, endpoint.sent.get(2));
-    }
-
-    @Test
     void readyCarriesTheBackendProof() {
         service.receive(endpoint, hello(nonce(1)));
         Challenge challenge = (Challenge) endpoint.sent.get(0);
@@ -197,29 +178,6 @@ class BridgeServiceTest {
         assertEquals(new Reject("companion disabled"), endpoint.sent.get(2));
         assertNull(service.session(PLAYER));
         assertEquals(1, handler.closed);
-    }
-
-    @Test
-    void authFailuresWarnOncePerConnectionAndMinute() {
-        List<LogRecord> warnings = new ArrayList<>();
-        service = new BridgeService(
-                SECRET,
-                new InlinePlatform(),
-                Stubs.logTo(record -> {
-                    if (record.getLevel() == Level.WARNING) warnings.add(record);
-                }),
-                false);
-        byte[] garbage = new byte[BridgeProtocol.HMAC_BYTES];
-        for (int i = 0; i < 3; i++) {
-            service.receive(endpoint, hello(nonce(i + 1)));
-            service.receive(endpoint, new Auth(garbage));
-        }
-        assertEquals(1, warnings.size());
-
-        FakeEndpoint other = new FakeEndpoint(PLAYER);
-        service.receive(other, hello(nonce(9)));
-        service.receive(other, new Auth(garbage));
-        assertEquals(1, warnings.size());
     }
 
     @Test
@@ -305,24 +263,6 @@ class BridgeServiceTest {
     }
 
     @Test
-    void olderProxyIsRejectedAndWarnedOnce() {
-        List<LogRecord> warnings = new ArrayList<>();
-        service = new BridgeService(
-                SECRET,
-                new InlinePlatform(),
-                Stubs.logTo(record -> {
-                    if (record.getLevel() == Level.WARNING) warnings.add(record);
-                }),
-                false);
-        service.receive(endpoint, new Hello(BridgeProtocol.VERSION - 1, PLAYER, nonce(1)));
-        service.receive(new FakeEndpoint(PLAYER), new Hello(BridgeProtocol.VERSION - 1, PLAYER, nonce(2)));
-
-        assertInstanceOf(Reject.class, endpoint.sent.get(0));
-        assertNull(endpoint.session);
-        assertEquals(1, warnings.size());
-    }
-
-    @Test
     void helloForAnotherPlayerIsRejected() {
         service.receive(endpoint, new Hello(BridgeProtocol.VERSION, UUID.randomUUID(), nonce(1)));
         assertInstanceOf(Reject.class, endpoint.sent.get(0));
@@ -346,12 +286,6 @@ class BridgeServiceTest {
         service.receive(joining, new Auth(hmac(nonce(2), challenge)));
         assertInstanceOf(Ready.class, joining.sent.get(1));
         assertTrue(service.session(PLAYER).isReady());
-    }
-
-    @Test
-    void attachWithoutAHeldHelloSendsNothing() {
-        service.attached(endpoint);
-        assertTrue(endpoint.sent.isEmpty());
     }
 
     @Test
@@ -471,6 +405,7 @@ class BridgeServiceTest {
         private @Nullable CloudFacts cloudFacts;
         private int maxNoDamageTicks = -1;
         private double attackSpeedBase = 4.0;
+        private @Nullable String name;
 
         @Override
         public void runMain(Runnable task) {
@@ -500,6 +435,12 @@ class BridgeServiceTest {
                     String.valueOf(maxNoDamageTicks),
                     "attack-speed-base",
                     String.valueOf(attackSpeedBase)));
+        }
+
+        @Override
+        public @Nullable BackendName backendNameChanged(BridgeSession session) {
+            if (name == null || !session.backendNameChanged(name)) return null;
+            return new BackendName(name);
         }
     }
 

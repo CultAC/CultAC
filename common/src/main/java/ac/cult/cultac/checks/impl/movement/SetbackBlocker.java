@@ -5,8 +5,12 @@ import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
+import ac.cult.cultac.protocol.value.InteractAction;
+import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.CultMath;
@@ -219,6 +223,32 @@ public class SetbackBlocker extends CultProcessor implements CheckListener {
      */
     public void onTranslatedBedrockMove(PacketReceiveEvent<ServerboundMovePlayer> event, ServerboundMovePlayer packet) {
         handleMovePlayer(event, packet, true);
+    }
+
+    // ServerPlayerGameMode#handleBlockBreakAction judges a dig from the position the server holds for the player.
+    // BedrockBlockBreakActions withholds a Bedrock dig before Geyser translates it.
+    @CultPacketHandler
+    public void onPlayerAction(
+            PacketReceiveEvent<ServerboundPlayerAction> event, CultPlayer player, ServerboundPlayerAction packet) {
+        PlayerAction action = packet.action();
+        if ((action == PlayerAction.START_DESTROY_BLOCK || action == PlayerAction.STOP_DESTROY_BLOCK)
+                && !player.isBedrockMovement()
+                && player.getSetbackTeleportUtil().withholdsClientActions()) {
+            event.setCancelled(true);
+        }
+    }
+
+    // ServerGamePacketListenerImpl#handleInteract judges an interaction from the position the server holds.
+    @CultPacketHandler
+    public void onInteract(
+            PacketReceiveEvent<ServerboundInteract> event, CultPlayer player, ServerboundInteract packet) {
+        if (packet.action() == InteractAction.ATTACK || !player.getSetbackTeleportUtil().withholdsClientActions()) {
+            return;
+        }
+        event.setCancelled(true);
+        // MultiPlayerGameMode#interact applies the interaction's item result on the client before the server judges it.
+        if (!player.isObserveOnly())
+            player.blockActionReconciler.rejectInteract(player.getInventory().interactionSlots(packet.hand()));
     }
 
     @CultPacketHandler

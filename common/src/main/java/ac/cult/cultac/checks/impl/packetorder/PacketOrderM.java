@@ -24,6 +24,13 @@ public class PacketOrderM extends Check implements CheckListener {
 
     private boolean usingWithoutInteract, interacting;
 
+    // The interact before the next use_item may have gone by unseen.
+    @Override
+    protected void onResume() {
+        usingWithoutInteract = false;
+        interacting = true;
+    }
+
     @CultPacketHandler
     public void onInteract(
             PacketReceiveEvent<ServerboundInteract> event, CultPlayer player, ServerboundInteract packet) {

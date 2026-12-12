@@ -6,7 +6,10 @@ import ac.cult.cultac.checks.EyePositions;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.checks.type.BlockBreakListener;
 import ac.cult.cultac.checks.type.PostFlyingBlockBreakListener;
+import ac.cult.cultac.network.ForwardHold;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -26,9 +29,8 @@ import java.util.List;
 public class RotationBreak extends Check implements BlockBreakListener, PostFlyingBlockBreakListener {
     private static final Verbose V = Verbose.of("[pre-flying|post-flying], action={digging}");
 
-    private double flagBuffer =
-            0; // If the player flags once, force them to play legit, or we will cancel the tick before.
-    private boolean ignorePost = false;
+    // Once the player has flagged, its digs wait for the look they were made with and reach the server only if it hits.
+    private double flagBuffer = 0;
     private final ClientVisibilityProcessor visibility;
 
     public RotationBreak(CultPlayer player, ClientVisibilityProcessor visibility) {
@@ -36,38 +38,53 @@ public class RotationBreak extends Check implements BlockBreakListener, PostFlyi
         this.visibility = visibility;
     }
 
+    @Override
+    protected void onResume() {
+        flagBuffer = 0;
+    }
+
+    // Minecraft#tick sends a dig from handleKeybinds, before LocalPlayer#sendPosition sends the look Minecraft#pick
+    // made it with: no look held when the dig arrives can judge it.
     public void onBlockBreak(BlockBreak blockBreak) {
         if (!player.cameraEntity.isSelf()) return; // you don't send flying packets when spectating entities
         if (player.inVehicle()) return; // falses
         if (blockBreak.action == PlayerAction.ABORT_DESTROY_BLOCK) return; // falses
 
-        if (flagBuffer > 0 && !didRayTraceHit(blockBreak)) {
-            ignorePost = true;
-            // If the player hit and has flagged this check recently
-            if (flag(V.write(verbose()).bool(true).uint(VerboseCodecs.digging(blockBreak.action)))
-                    && shouldModifyPackets()) {
-                blockBreak.cancel();
-            }
-        }
+        if (flagBuffer > 0 && holdsDigs()) hold().gate(blockBreak);
     }
 
     public void onPostFlyingBlockBreak(BlockBreak blockBreak) {
-        if (!player.cameraEntity.isSelf()) return; // you don't send flying packets when spectating entities
-        if (player.inVehicle()) return; // falses
-        if (blockBreak.action == PlayerAction.ABORT_DESTROY_BLOCK) return; // falses
-
-        // Don't flag twice
-        if (ignorePost) {
-            ignorePost = false;
+        boolean held = hold().gating(blockBreak);
+        if (!player.cameraEntity.isSelf() // you don't send flying packets when spectating entities
+                || player.inVehicle() // falses
+                || blockBreak.action == PlayerAction.ABORT_DESTROY_BLOCK) {
+            if (held) hold().settle(blockBreak, true);
             return;
         }
 
         if (didRayTraceHit(blockBreak)) {
             flagBuffer = Math.max(0, flagBuffer - 0.1);
-        } else {
-            flagBuffer = 1;
-            flag(V.write(verbose()).bool(false).uint(VerboseCodecs.digging(blockBreak.action)));
+            hold().settle(blockBreak, true);
+            return;
         }
+        flagBuffer = 1;
+        boolean drop = flag(V.write(verbose()).bool(held).uint(VerboseCodecs.digging(blockBreak.action)))
+                && shouldModifyPackets();
+        if (!held) return;
+        hold().settle(blockBreak, !drop);
+        if (drop) player.onPacketCancel();
+    }
+
+    // Minecraft#tick ends every client tick with ServerboundClientTickEndPacket, which bounds the hold
+    private boolean holdsDigs() {
+        return shouldModifyPackets()
+                && !player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)
+                && player.user.getCultConnection().packets().observed().supports(ServerboundPackets.CLIENT_TICK_END);
+    }
+
+    private ForwardHold hold() {
+        return player.user.getCultConnection().forwardHold();
     }
 
     private boolean didRayTraceHit(BlockBreak blockBreak) {

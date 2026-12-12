@@ -1,5 +1,7 @@
 package ac.cult.cultac.network.protocol;
 
+import ac.cult.cultac.protocol.ProtocolVersion;
+
 public enum ClientVersion {
     V_1_7_10(5, "1.7.10"),
     V_1_8(47, "1.8"),
@@ -34,7 +36,8 @@ public enum ClientVersion {
     V_26_1(775, "26.1"),
     V_26_2(776, "26.2"),
     V_26_3(777, "26.3"),
-    HIGHER_THAN_SUPPORTED_VERSIONS(777, "HIGHER_THAN_SUPPORTED");
+    V_26_4(778, "26.4"),
+    HIGHER_THAN_SUPPORTED_VERSIONS(778, "HIGHER_THAN_SUPPORTED");
 
     private final int protocolVersion;
     private final String releaseName;
@@ -52,10 +55,6 @@ public enum ClientVersion {
         return protocolVersion <= version.protocolVersion;
     }
 
-    public boolean isNewerThan(ClientVersion version) {
-        return protocolVersion > version.protocolVersion;
-    }
-
     public boolean isNewerThanOrEquals(ClientVersion version) {
         return protocolVersion >= version.protocolVersion;
     }
@@ -69,6 +68,8 @@ public enum ClientVersion {
     }
 
     public static ClientVersion fromProtocolVersion(int protocolVersion) {
+        // 26.4's second number sorts above every other without being newer than the versions that follow 26.4.
+        protocolVersion = ProtocolVersion.canonical(protocolVersion);
         ClientVersion selected = V_1_7_10;
         ClientVersion newestSupported = V_1_7_10;
         for (ClientVersion version : values()) {

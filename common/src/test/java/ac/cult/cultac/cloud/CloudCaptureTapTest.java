@@ -243,7 +243,9 @@ class CloudCaptureTapTest {
             fixture.serverbound("player_loaded");
             fixture.serverbound(
                     "player_action",
-                    (byte) 7,
+                    // ServerboundPlayerActionPacket.Action.SWAP_ITEM_WITH_OFFHAND, which follows 26.4's
+                    // CANCEL_USE_ITEM.
+                    (byte) 8,
                     (byte) 0,
                     (byte) 0,
                     (byte) 0,
@@ -410,23 +412,6 @@ class CloudCaptureTapTest {
             assertEquals(List.of("after tick end"), ran);
             fixture.tickEnd();
             assertEquals(List.of("after tick end"), ran);
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(Host.class)
-    void aHeldSlotTheServerSetsBackRejectsTheChangeWithoutAMarker(Host host) {
-        MarkingBinder binder = new MarkingBinder(true);
-        try (CaptureFixture fixture = joined(host, HELD, binder)) {
-            fixture.serverbound("set_carried_item", (byte) 0, (byte) 3);
-            fixture.clientbound("set_held_slot", (byte) 0);
-            fixture.tickEnd();
-            fixture.tickEnd();
-
-            assertEquals(List.of(), binder.marked);
-            List<Outcome> outcomes = outcomes(fixture);
-            assertEquals(1, outcomes.size());
-            assertEquals(Outcome.Status.STATUS_REJECTED, outcomes.get(0).getStatus());
         }
     }
 

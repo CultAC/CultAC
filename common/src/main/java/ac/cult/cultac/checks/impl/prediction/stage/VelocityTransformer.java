@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.prediction.stage;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Riptide;
@@ -13,10 +14,12 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.math.CultMath;
+import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
+import ac.cult.cultac.utils.nmsutil.FluidCurrent;
 import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,6 +35,7 @@ public class VelocityTransformer {
 
     /** The reason of the step that adds LivingEntity#jumpFromGround's sprint boost to the jump before it. */
     public static final String SPRINT_JUMP_REASON = "Jumping sprinting";
+    private static final String LIQUID_JUMP_REASON = "LivingEntity#jumpInLiquid";
 
     public List<PredVector> generateMovementVectors(CultPlayer player, List<PredVector> input) {
         if (simulationContext.getVehicle() != null
@@ -97,7 +101,38 @@ public class VelocityTransformer {
                 ? applyPushedMovementThreshold(player, input, abilityFlying)
                 : applyMovementThreshold(input, simulationContext.getVersion(), false);
         // Player#isAffectedByFluids is false in flight, so LivingEntity#aiStep runs neither jump.
-        return abilityFlying ? input : applyJumps(player, input);
+        return abilityFlying ? input : applyJumps(player, applyLiquidJump(player, input));
+    }
+
+    /**
+     * LivingEntity#aiStep adds jumpInLiquid's 0.04F to the delta movement while jump is held in water or lava off the
+     * ground, after its movement threshold and before travel moves the entity, so the collision sees the jump.
+     */
+    private List<PredVector> applyLiquidJump(CultPlayer player, List<PredVector> velocities) {
+        if (!jumpsInLiquid(player, simulationContext)) return velocities;
+        List<PredVector> outputs = new ArrayList<>(velocities.size());
+        for (int i = 0, size = velocities.size(); i < size; i++) {
+            PredVector velocity = velocities.get(i);
+            outputs.add(
+                    Riptide.pushed(simulationContext, velocity)
+                            ? velocity
+                            : velocity.add(0, 0.04F, 0, LIQUID_JUMP_REASON));
+        }
+        return outputs;
+    }
+
+    /**
+     * Whether LivingEntity#aiStep runs jumpInLiquid this tick: jump is held in the keys LocalPlayer#sendChanges reports
+     * in the player_input preceding this tick's move, the player was off the ground and is in water or lava.
+     */
+    public static boolean jumpsInLiquid(CultPlayer player, SimulationContext context) {
+        return !player.isBedrockMovement()
+                && context.getVehicle() == null
+                && !player.isFlying
+                && context.getVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)
+                && player.packetStateData.knownInput.jump()
+                && context.getLastOnGround() == DesyncStatus.FALSE
+                && context.getWorldData().mustBeInLiquid();
     }
 
     /**
@@ -195,9 +230,25 @@ public class VelocityTransformer {
             return input;
         }
 
+        if (WaterCurrent.sumsImpulses(player)) return applySummedFluidCurrents(player, input);
+
         List<PredVector> transformed = new ArrayList<>(input.size());
         for (PredVector vector : input) {
             transformed.add(addFluidCurrents(player, vector));
+        }
+        return transformed;
+    }
+
+    /**
+     * EntityFluidInteraction#applyCurrentsTo from 26.4: the impulses of every touched fluid as one sum, which grows to
+     * the minimum push only for a velocity it leaves under 0.003.
+     */
+    private List<PredVector> applySummedFluidCurrents(CultPlayer player, List<PredVector> input) {
+        Vec3 impulse = WaterCurrent.calculateImpulse(player, simulationContext, simulationContext.getStart());
+        if (impulse == null || !isFinite(impulse)) return input;
+        List<PredVector> transformed = new ArrayList<>(input.size());
+        for (PredVector vector : input) {
+            transformed.add(vector.add(FluidCurrent.pushedImpulse(vector.x, vector.z, impulse), "fluid current"));
         }
         return transformed;
     }
@@ -247,7 +298,10 @@ public class VelocityTransformer {
                 || !vehicle.actionAlive
                 || !player.packetStateData.isVehicleMovementFromClientTick()
                 || !canUseItemControlledMovement(player, vehicle)
-                || EntityTypeUtil.isBoat(vehicle.type)) {
+                || EntityTypeUtil.isBoat(vehicle.type)
+                // LivingEntity#travelFallFlying never calls moveRelative.
+                || simulationContext.usesFallFlyingMovement()
+                        && !simulationContext.getWorldData().maybeInLiquid()) {
             return input;
         }
 
@@ -309,11 +363,11 @@ public class VelocityTransformer {
 
         if (vehicle instanceof PacketEntityHappyGhast happyGhast) {
             return getExactHappyGhastRiddenInput(
-                    simulationContext.getHorseInputs(), player.boatData.vehicleJump, player.yRot, happyGhast);
+                    player, simulationContext.getHorseInputs(), player.boatData.vehicleJump, player.yRot, happyGhast);
         }
 
         if (vehicle instanceof PacketEntityNautilus) {
-            return getExactNautilusRiddenInput(simulationContext.getHorseInputs(), player.yRot);
+            return getExactNautilusRiddenInput(simulationContext.getHorseInputs(), player.yRot, player.trigHandler.roundsMth());
         }
 
         return null;
@@ -322,8 +376,8 @@ public class VelocityTransformer {
     private List<Vec3> exactRideableInputVectors(CultPlayer player, Vec3 riddenInput) {
         List<Vec3> vectors = new ArrayList<>(6);
         if (simulationContext.getVehicle() instanceof PacketEntityHappyGhast happyGhast) {
-            // HappyGhast#tickRidden turns the root 8% toward the controller before LivingEntity#travel.
-            float travelYaw = happyGhast.getRiddenTickYaw(simulationContext.getXRot());
+            // HappyGhast#tickRidden turns the root 8% toward the controlling player's yaw before LivingEntity#travel.
+            float travelYaw = happyGhast.getRiddenTickYaw(player.xRot);
             addDistinctInputVector(vectors, happyGhast.getTravelInputVector(player, riddenInput, travelYaw));
             return vectors;
         }
@@ -446,19 +500,25 @@ public class VelocityTransformer {
     }
 
     private Vec3 getExactHappyGhastRiddenInput(
-            Vec3 rawInputState, boolean jumping, float controllerPitch, PacketEntityHappyGhast happyGhast) {
-        return happyGhast.getRiddenInput(rawInputState, jumping, controllerPitch);
+            CultPlayer player,
+            Vec3 rawInputState,
+            boolean jumping,
+            float controllerPitch,
+            PacketEntityHappyGhast happyGhast) {
+        return happyGhast.getRiddenInput(player, rawInputState, jumping, controllerPitch);
     }
 
-    static Vec3 getExactNautilusRiddenInput(Vec3 rawInputState, float controllerPitch) {
+    /** AbstractNautilus reads Mth directly; a Java client's table rounds its index from 26.4. */
+    static Vec3 getExactNautilusRiddenInput(Vec3 rawInputState, float controllerPitch, boolean roundedMth) {
         Vec3 modified = getExactControllerModifiedInputStatic(rawInputState);
         float sideways = (float) modified.x;
         float forwardKey = (float) modified.z;
         float forward = 0.0F;
         float vertical = 0.0F;
         if (forwardKey != 0.0F) {
-            forward = CultMath.cos(controllerPitch * ((float) Math.PI / 180.0F));
-            vertical = -CultMath.sin(controllerPitch * ((float) Math.PI / 180.0F));
+            float pitchRadians = controllerPitch * ((float) Math.PI / 180.0F);
+            forward = roundedMth ? VanillaMath.roundedCos(pitchRadians) : CultMath.cos(pitchRadians);
+            vertical = -(roundedMth ? VanillaMath.roundedSin(pitchRadians) : CultMath.sin(pitchRadians));
             if (forwardKey < 0.0F) {
                 forward *= -0.5F;
                 vertical *= -0.5F;
@@ -568,8 +628,8 @@ public class VelocityTransformer {
 
         Vec3 scaled = (lengthSqr > 1.0D ? riddenInput.normalize() : riddenInput).scale(speed);
         float yawRadians = simulationContext.getXRot() * ((float) Math.PI / 180F);
-        float sin = player.trigHandler.sin(yawRadians);
-        float cos = player.trigHandler.cos(yawRadians);
+        float sin = player.trigHandler.clientSin(yawRadians);
+        float cos = player.trigHandler.clientCos(yawRadians);
         return new Vec3(scaled.x * cos - scaled.z * sin, scaled.y, scaled.z * cos + scaled.x * sin);
     }
 
@@ -667,7 +727,8 @@ public class VelocityTransformer {
 
         List<PredVector> outputs = new ArrayList<>(input.size());
         boolean noCurrent = false;
-        for (PredVector vector : input) {
+        for (int i = 0; i < input.size(); i++) {
+            PredVector vector = input.get(i);
             if (!mayFallUnderMovementThreshold(vector, version)) {
                 outputs.add(vector);
                 continue;
@@ -743,13 +804,13 @@ public class VelocityTransformer {
             }
 
             final float xRotRadians = simulationContext.getXRot() * ((float) Math.PI / 180F);
-            final float f2 = simulationContext.getTrig().sin(xRotRadians);
-            final float f3 = simulationContext.getTrig().cos(xRotRadians);
+            final float f2 = simulationContext.getTrig().clientSin(xRotRadians);
+            final float f3 = simulationContext.getTrig().clientCos(xRotRadians);
 
             input = input.withY(d1, "Horse jump");
             if (simulationContext.getHorseInputs().z > 0.0F) {
                 input = input.add(
-                        new Vec3(-0.4F * f2 * horse.horseJump, 0.0D, 0.4F * f3 * horse.horseJump),
+                        new Vec3(-0.4F * f2 * (float) horse.horseJump, 0.0D, 0.4F * f3 * (float) horse.horseJump),
                         "Horse horizontal jump");
             }
         }
@@ -768,9 +829,12 @@ public class VelocityTransformer {
 
             final double f = horse.horseJump;
 
-            final float xRotRadians = simulationContext.getXRot() * ((float) Math.PI / 180F);
-            final float f2 = simulationContext.getTrig().sin(xRotRadians);
-            final float f3 = simulationContext.getTrig().cos(xRotRadians);
+            // Entity#calculateViewVector of the camel's own rotation.
+            final float yawRadians = -simulationContext.getXRot() * ((float) Math.PI / 180F);
+            final float pitchCos =
+                    simulationContext.getTrig().clientCos(simulationContext.getYRot() * ((float) Math.PI / 180F));
+            final float f2 = simulationContext.getTrig().clientSin(yawRadians) * pitchCos;
+            final float f3 = simulationContext.getTrig().clientCos(yawRadians) * pitchCos;
 
             final double blockSpeedFactor = CultMath.lerp(
                     (float) horse.movementEfficiency,
@@ -781,7 +845,7 @@ public class VelocityTransformer {
                     1.0F);
 
             final double scale = 22.2222F * f * horse.movementSpeedAttribute * blockSpeedFactor;
-            Vec3 dashVec = new Vec3(-f2, 0.0, f3)
+            Vec3 dashVec = new Vec3(f2, 0.0, f3)
                     .multiply(1.0, 0.0, 1.0)
                     .normalize()
                     .multiply(scale, scale, scale)
@@ -831,9 +895,9 @@ public class VelocityTransformer {
                     for (int shitMath = 0; shitMath < 2; shitMath++) {
                         float f2 = simulationContext.getXRot() * ((float) Math.PI / 180F);
                         Vec3 jumpBonus = new Vec3(
-                                -simulationContext.getTrig().sin(f2) * 0.2f,
+                                -simulationContext.getTrig().clientSin(f2) * 0.2D,
                                 0.0,
-                                simulationContext.getTrig().cos(f2) * 0.2f);
+                                simulationContext.getTrig().clientCos(f2) * 0.2D);
                         // ensure to not change the original vector
                         outputs.add(modified.add(jumpBonus, SPRINT_JUMP_REASON));
                         // By doing this twice, we brute-force FastMath
@@ -854,7 +918,7 @@ public class VelocityTransformer {
         // The passenger Rot packet immediately preceding MoveVehicle retains the
         // controller look in CultPlayer; the vehicle packet carries the root's
         // separately smoothed rotation in SimulationContext.
-        Vec3 look = getExactNautilusDashLook(player.xRot, player.yRot);
+        Vec3 look = getExactNautilusDashLook(player.xRot, player.yRot, player.trigHandler.roundsMth());
         float blockSpeedFactor = CultMath.lerp(
                 (float) nautilus.movementEfficiency,
                 BlockProperties.getEntityBlockSpeedFactor(
@@ -866,10 +930,17 @@ public class VelocityTransformer {
         return input.add(look.scale(magnitude), "Nautilus dash");
     }
 
-    static Vec3 getExactNautilusDashLook(float controllerYaw, float controllerPitch) {
+    static Vec3 getExactNautilusDashLook(float controllerYaw, float controllerPitch, boolean roundedMth) {
         // MCP-Reborn 26.1/26.2 Entity#calculateViewVector(xRot, yRot).
         float pitchRadians = controllerPitch * ((float) Math.PI / 180.0F);
         float yawRadians = -controllerYaw * ((float) Math.PI / 180.0F);
+        if (roundedMth) {
+            float cosPitch = VanillaMath.roundedCos(pitchRadians);
+            return new Vec3(
+                    VanillaMath.roundedSin(yawRadians) * cosPitch,
+                    -VanillaMath.roundedSin(pitchRadians),
+                    VanillaMath.roundedCos(yawRadians) * cosPitch);
+        }
         float cosPitch = CultMath.cos(pitchRadians);
         return new Vec3(
                 CultMath.sin(yawRadians) * cosPitch, -CultMath.sin(pitchRadians), CultMath.cos(yawRadians) * cosPitch);

@@ -25,9 +25,11 @@ public class PacketEntityStrider extends PacketEntityRideable {
         walkAnimationSpeed = 1.5F;
     }
 
-    public double getPassengerAttachmentYOffset() {
+    /** {@code roundedMth}: Mth rounds its table index for a Java client from 26.4. */
+    public double getPassengerAttachmentYOffset(boolean roundedMth) {
         float speed = Math.min(0.25F, walkAnimationSpeed);
         float position = walkAnimationPosition * (isBaby ? 3.0F : 1.0F);
-        return 0.12F * VanillaMath.cos(position * 1.5F) * 2.0F * speed;
+        float cos = roundedMth ? VanillaMath.roundedCos(position * 1.5F) : VanillaMath.cos(position * 1.5F);
+        return 0.12F * cos * 2.0F * speed;
     }
 }

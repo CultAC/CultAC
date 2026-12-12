@@ -39,33 +39,27 @@ class BadPacketsMDeathScreenTest {
         }
     }
 
+    /** The respawn button leaves the screen up; "Title Screen" then "Respawn" sends the one that closes it. */
     @Test
-    void respawnBeforeTheLethalMetadataIsProvenStillFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            int proof = metadataHealth(f, 0.0F);
-            respawn(f);
-            assertEquals(1, flags(f));
-            f.pongThrough(proof);
-        }
-    }
-
-    @Test
-    void aSecondRespawnFromTheSameDeathScreenStillFlags() throws Exception {
+    void aSecondRespawnFromTheSameDeathScreenIsAccepted() throws Exception {
         try (var f = new JavaTickFixture()) {
             f.pongThrough(metadataHealth(f, 0.0F));
             f.pongThrough(setHealth(f, 20.0F));
             respawn(f);
             respawn(f);
-            assertEquals(1, flags(f));
+            assertEquals(0, flags(f));
         }
     }
 
     @Test
-    void respawnAfterMetadataRestoresHealthStillFlags() throws Exception {
+    void respawnAfterTheServerRespawnClosedTheDeathScreenFlags() throws Exception {
         try (var f = new JavaTickFixture()) {
-            f.player.packetStateData.showsDeathScreen = false;
             f.pongThrough(metadataHealth(f, 0.0F));
-            f.pongThrough(metadataHealth(f, 20.0F));
+            f.pongThrough(setHealth(f, 20.0F));
+            respawn(f);
+            DeadPlayerSetbackTest.respawn(
+                    f, 0, f.player.compensatedWorld.getLastClientboundDimension().dimension());
+            f.pongThrough(f.player.lastTransactionSent.get());
             respawn(f);
             assertEquals(1, flags(f));
         }

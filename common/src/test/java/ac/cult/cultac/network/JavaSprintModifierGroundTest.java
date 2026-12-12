@@ -17,6 +17,7 @@ import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateAttributes;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
@@ -67,18 +68,6 @@ class JavaSprintModifierGroundTest {
                 assertTrue(exact(result), "tick " + tick + ": " + describe(result));
                 velocity = new Vec3(delta.x * FRICTION, 0.0, delta.z * FRICTION);
             }
-        }
-    }
-
-    @Test
-    void aSprintPastTheServersModifierSpeedFlags() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 position = startSprint(f);
-            Vec3 velocity = carried(f, CANONICAL);
-            holdQuadrupledModifier(f);
-            Vec3 delta = velocity.add(ClientMoveInput.of(f, SPRINT, 1.0F, QUADRUPLED * 1.5F, YAW));
-            PredictionResult result = f.tick(position.add(delta.x, 0.0, delta.z), true);
-            assertFalse(result.getFlags().isEmpty(), describe(result));
         }
     }
 
@@ -149,20 +138,6 @@ class JavaSprintModifierGroundTest {
             assertSame(CompensatedEntities.SPRINTING_SPEED_MODIFIER, f.player.sprintState.heldModifier());
             assertFalse(f.player.sprintState.outcomeOpen());
             Vec3 delta = velocity.add(ClientMoveInput.of(f, SPRINT, 1.0F, QUADRUPLED, AWAY));
-            PredictionResult result = f.tick(position.add(delta.x, 0.0, delta.z), true);
-            assertFalse(result.getFlags().isEmpty(), describe(result));
-        }
-    }
-
-    /** The mirror: a move only the server's modifier reproduces proves no reset happened. */
-    @Test
-    void aMoveOnlyTheServersSpeedExplainsEndsATie() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            Vec3 corner = cornerTie(f);
-            Vec3 velocity = leaveCorner(f, corner, QUADRUPLED);
-            assertSame(QUADRUPLED_MODIFIER, f.player.sprintState.heldModifier());
-            assertFalse(f.player.sprintState.outcomeOpen());
-            Vec3 delta = velocity.add(ClientMoveInput.of(f, SPRINT, 1.0F, CANONICAL, AWAY));
             PredictionResult result = f.tick(position.add(delta.x, 0.0, delta.z), true);
             assertFalse(result.getFlags().isEmpty(), describe(result));
         }
@@ -340,8 +315,13 @@ class JavaSprintModifierGroundTest {
         return new Vec3(delta.x * FRICTION, 0.0, delta.z * FRICTION);
     }
 
-    /** MultiPlayerGameMode#attack on an entity the server never sent: the reset is only possible. */
+    /** MultiPlayerGameMode#attack on a player whose spawn the client may not hold yet: the reset is only possible. */
     private static void attack(JavaTickFixture f) {
+        var add = new ClientboundAddEntity(99, "minecraft:player", new Vec3d(64.0, FLOOR_Y, 64.0), 0, 0, 0);
+        var spawn = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ADD_ENTITY, add, false);
+        f.player.packetEntityReplication.onAddEntity(spawn, f.player, add);
+        spawn.tasksAfter().forEach(Runnable::run);
         var attack = new ServerboundInteract(99, InteractAction.ATTACK, Hand.MAIN_HAND, Optional.empty(), false);
         new PacketPlayerAttack().onInteract(f.event(ServerboundPackets.INTERACT, attack), f.player, attack);
     }

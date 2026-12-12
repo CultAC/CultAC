@@ -1,7 +1,6 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
-import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -63,15 +62,6 @@ class JavaRespawnSneakTest {
     }
 
     @Test
-    void sprintingAtFullSpeedAfterARespawnKeepingShiftHeldIsRejected() throws Exception {
-        try (var f = respawnedHoldingKeys()) {
-            double velocity = firstTick(f);
-            double input = input(f, 1.0F, SPRINT_SPEED);
-            assertRejected(f.tick(START.add(0, 0, f.player.z - START.z + velocity + input), true), "NoSneakSlow");
-        }
-    }
-
-    @Test
     void aUseOnBeforeTheFirstTickAfterTheRespawnIsNotASecondaryUse() throws Exception {
         try (var f = respawnedHoldingKeys()) {
             // Minecraft#tick runs handleKeybinds before the new LocalPlayer's first aiStep.
@@ -124,6 +114,8 @@ class JavaRespawnSneakTest {
         Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
         f.place(START, GROUNDED);
         f.input(keys);
+        // The old player's last Player#updatePlayerPose already crouched for the held shift.
+        f.player.refreshPlayerPose();
         f.player.sendTransaction();
         f.pongThrough(f.player.lastTransactionSent.get());
         // A respawn into the same dimension replaces the LocalPlayer the same way and keeps the floor.

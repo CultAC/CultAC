@@ -1,35 +1,18 @@
 package ac.cult.blocksim;
 
+import static org.junit.jupiter.api.Assertions.*;
+
 import ac.cult.blocksim.data.ComponentPatch;
 import ac.cult.blocksim.data.ComponentWireEncoding;
-import ac.cult.blocksim.data.Components;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.ItemRegistry;
 import ac.cult.blocksim.engine.SimItemStack;
 import com.google.gson.JsonParser;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
-import static org.junit.jupiter.api.Assertions.*;
 
 class ComponentSharingTest {
-    @Test void ownedAssemblyKeepsPublicJsonBoundariesIndependent() {
-        var input = JsonParser.parseString("{\"nested\":{\"value\":1}}");
-        var original = new Components(Map.of("test:value", input));
-        var external = JsonParser.parseString("{\"changed\":2}");
-        var changed = original.with("test:other", external);
-        var subset = changed.subset(Set.of("test:value"));
-        var overlay = original.overlay(changed, Set.of());
-        input.getAsJsonObject().getAsJsonObject("nested").addProperty("value", 99);
-        external.getAsJsonObject().addProperty("changed", 99);
-        subset.get("test:value").getAsJsonObject().getAsJsonObject("nested").addProperty("value", 99);
-        for (var value : java.util.List.of(original, changed, subset, overlay))
-            assertEquals(1, value.get("test:value").getAsJsonObject().getAsJsonObject("nested").get("value").getAsInt());
-        assertEquals(2, changed.get("test:other").getAsJsonObject().get("changed").getAsInt());
-        assertSame(original, ComponentPatch.EMPTY.apply(original));
-        assertSame(ComponentPatch.EMPTY, ComponentPatch.between(original, original));
-    }
 
     @Test void stackCopiesKeepLivePrototypesAndIndependentMutations() {
         var data = DataTables.defaults(); var items = new ItemRegistry(data);

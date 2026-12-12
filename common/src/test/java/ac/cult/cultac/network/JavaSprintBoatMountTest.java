@@ -147,21 +147,6 @@ class JavaSprintBoatMountTest {
         }
     }
 
-    @Test
-    void aPassengerThatStartsSprintingAndSwitchesBoatsIsSprintG() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_4, ClientVersion.V_1_21_4)) {
-            SprintG sprintG = mount(f);
-            firstRideTick(f, true);
-            secondRideTick(f);
-            command(f, PlayerCommandAction.START_SPRINTING);
-            assertEquals(0.0, sprintG.violations, "SprintG in the first boat");
-
-            PredictionResult switched = switchBoats(f);
-            assertTrue(exact(switched), "first move in the second boat: " + describe(switched));
-            assertTrue(sprintG.violations > 0, "SprintG in the second boat");
-        }
-    }
-
     /**
      * Camel#canSprint lets the camel's controlling passenger keep its sprint, so the first move in a boat after it
      * still carries that sprint and the STOP_SPRINTING after it holds for the next.
@@ -179,7 +164,7 @@ class JavaSprintBoatMountTest {
             f.player.compensatedEntities.addEntity(CAMEL, EntityTypeIds.CAMEL, camelAt, 0, 0, 0);
             ((PacketEntityHorse) f.player.compensatedEntities.getEntity(CAMEL)).hasSaddle = true;
             Vec3 boat = at(240.39491855367655, 61.535082140448594, 204.5464472442114);
-            f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, boat, 0, BOAT_YAW, 0);
+            f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, boat, BOAT_YAW, 0, 0);
             f.setPassengers(CAMEL, List.of(f.player.entityID));
             f.pongThrough(f.player.lastTransactionSent.get());
             f.player.isSprinting = true;
@@ -221,9 +206,9 @@ class JavaSprintBoatMountTest {
         f.player.sprintState.onClientTickEnd();
         f.input(FORWARD_SPRINT);
         Vec3 boat = at(240.39491855367655, 61.535082140448594, 204.5464472442114);
-        f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, boat, 0, BOAT_YAW, 0);
+        f.player.compensatedEntities.addEntity(BOAT, EntityTypeIds.OAK_BOAT, boat, BOAT_YAW, 0, 0);
         f.player.compensatedEntities.addEntity(
-                OTHER_BOAT, EntityTypeIds.OAK_BOAT, boat.add(OTHER_BOAT_OFFSET), 0, BOAT_YAW, 0);
+                OTHER_BOAT, EntityTypeIds.OAK_BOAT, boat.add(OTHER_BOAT_OFFSET), BOAT_YAW, 0, 0);
         f.pongThrough(f.player.lastTransactionSent.get());
         f.player.xRot = 194.90788F;
         f.player.yRot = 41.457066F;

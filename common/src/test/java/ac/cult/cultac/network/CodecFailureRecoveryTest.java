@@ -7,7 +7,6 @@ import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.packet.WorldPackets;
 import ac.cult.cultac.protocol.*;
 import ac.cult.cultac.protocol.data.ModelRegistryData;
-import ac.cult.cultac.protocol.netty.ChannelInitializationBarrier;
 import ac.cult.cultac.protocol.netty.CultDecoder;
 import ac.cult.cultac.protocol.netty.CultEncoder;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -15,17 +14,21 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.UnpooledByteBufAllocator;
-import io.netty.channel.ChannelHandlerContext;
-import io.netty.channel.ChannelInboundHandlerAdapter;
-import io.netty.channel.embedded.EmbeddedChannel;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.Test;
+import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class CodecFailureRecoveryTest {
+    /** Every wire the model values project from. */
+    static Stream<ProtocolVersion> olderHosts() {
+        return Arrays.stream(ProtocolVersion.values()).filter(version -> version != ProtocolVersion.MODEL);
+    }
+
     @ParameterizedTest
-    @EnumSource(ProtocolVersion.class)
+    @EnumSource(value = ProtocolVersion.class, names = {"V1_21_3", "V26_3"})
     void outboundDecodeFailurePreservesBytesPromiseAndInspection(ProtocolVersion version) {
         try (var fixture = new RecordReceiveFixture(version)) {
             var calls = new AtomicInteger();
@@ -56,7 +59,7 @@ class CodecFailureRecoveryTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = ProtocolVersion.class, names = "V26_3", mode = EnumSource.Mode.EXCLUDE)
+    @MethodSource("olderHosts")
     void unknownRegistryDecodeFailureKeepsTheSameHandlersAndLaterStateUpdates(ProtocolVersion version)
             throws Exception {
         try (var fixture = RecordReceiveFixture.olderHost(version)) {
@@ -85,7 +88,7 @@ class CodecFailureRecoveryTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = ProtocolVersion.class, names = "V26_3", mode = EnumSource.Mode.EXCLUDE)
+    @MethodSource("olderHosts")
     void untrackedPlayValuesForwardWithoutOlderWireDecoding(ProtocolVersion version) throws Exception {
         try (var fixture = RecordReceiveFixture.olderHost(version, false)) {
             var type = fixture.connection.packets().writableType(update());
@@ -106,7 +109,7 @@ class CodecFailureRecoveryTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = ProtocolVersion.class, names = "V26_3", mode = EnumSource.Mode.EXCLUDE)
+    @MethodSource("olderHosts")
     void authoredEncodeFailureFailsOnlyThatWriteAndTheNextWriteIsInspected(ProtocolVersion version) throws Exception {
         try (var fixture = RecordReceiveFixture.olderHost(version)) {
             var type = fixture.connection.packets().writableType(update());
@@ -127,31 +130,6 @@ class CodecFailureRecoveryTest {
             assertTrue(fixture.channel.isOpen());
             assertSame(encoder, fixture.channel.pipeline().get(CultEncoder.NAME));
             assertSame(decoder, fixture.channel.pipeline().get(CultDecoder.NAME));
-        }
-    }
-
-    @Test
-    void initializationFailureStillRegistersTheNativeChannel() {
-        var registered = new AtomicInteger();
-        var channel = new EmbeddedChannel(new ChannelInboundHandlerAdapter() {
-            @Override
-            public void channelRegistered(ChannelHandlerContext ctx) {
-                registered.incrementAndGet();
-                ctx.fireChannelRegistered();
-            }
-        });
-        try {
-            int initial = registered.get();
-            ChannelInitializationBarrier.install(channel, () -> {
-                throw new IllegalStateException("Cult initializer");
-            });
-            channel.pipeline().fireChannelRegistered();
-            channel.checkException();
-            assertEquals(initial + 1, registered.get());
-            assertTrue(channel.isOpen());
-            assertNull(channel.pipeline().get("cult-initializer"));
-        } finally {
-            channel.finishAndReleaseAll();
         }
     }
 

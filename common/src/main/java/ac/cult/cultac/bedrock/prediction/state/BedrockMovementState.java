@@ -441,6 +441,33 @@ public record BedrockMovementState(
         return new BedrockMovementState(motion, actor, memory.withCameraWater(value), hasTeleported, attributes);
     }
 
+    /**
+     * Ages the timers that keep running over ticks the client sent no input for, as a dead player's do. The actor
+     * still swims on the first of them, so the scan for dolphins counts that one; a dolphin's boost wears off on each.
+     */
+    public BedrockMovementState afterUnsentTicks(long ticks, boolean dolphinNearby) {
+        boolean swims = swimming();
+        double swimAmount = swimAmount();
+        BedrockDolphinBoost boost = dolphinBoost();
+        for (long tick = 0L;
+                tick < ticks && (swims || swimAmount > 0.0D || boost.effectTicks() > 0 || boost.boosted());
+                tick++) {
+            swimAmount = BedrockSwimmingPoseProgress.nextSwimAmount(swimAmount, swims);
+            boost = boost.tick(swims, dolphinNearby).endTick();
+            swims = false;
+        }
+        if (swimAmount == swimAmount() && boost.equals(dolphinBoost())) return this;
+        return new BedrockMovementState(
+                motion, actor, memory.withSwimAmount(swimAmount).withDolphinBoost(boost), hasTeleported, attributes);
+    }
+
+    public BedrockMovementState withRiptideChargeTicks(long ticks) {
+        return ticks == riptideChargeTicks()
+                ? this
+                : new BedrockMovementState(
+                        motion, actor, memory.withRiptideChargeTicks(ticks), hasTeleported, attributes);
+    }
+
     public BedrockMovementState withTeleportPending() {
         return hasTeleported ? this : new BedrockMovementState(motion, actor, memory, true, attributes);
     }
@@ -1068,6 +1095,38 @@ public record BedrockMovementState(
                     fallDistance,
                     swimAmount,
                     riptideChargeTicks,
+                    riptideSpinActive,
+                    riptideSpinTicks,
+                    sneakingTicks,
+                    itemUseSlowdownTicks,
+                    dolphinBoost,
+                    cameraWater);
+        }
+
+        TickMemory withSwimAmount(double value) {
+            return new TickMemory(
+                    simulationTick,
+                    powderSnowTicks,
+                    fallFlyTicks,
+                    fallDistance,
+                    value,
+                    riptideChargeTicks,
+                    riptideSpinActive,
+                    riptideSpinTicks,
+                    sneakingTicks,
+                    itemUseSlowdownTicks,
+                    dolphinBoost,
+                    cameraWater);
+        }
+
+        TickMemory withRiptideChargeTicks(long value) {
+            return new TickMemory(
+                    simulationTick,
+                    powderSnowTicks,
+                    fallFlyTicks,
+                    fallDistance,
+                    swimAmount,
+                    value,
                     riptideSpinActive,
                     riptideSpinTicks,
                     sneakingTicks,

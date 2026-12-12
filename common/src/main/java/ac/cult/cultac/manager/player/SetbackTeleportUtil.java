@@ -1,5 +1,6 @@
 package ac.cult.cultac.manager.player;
 
+import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -16,6 +17,7 @@ import ac.cult.cultac.manager.player.setback.SafePositionTracker;
 import ac.cult.cultac.manager.player.setback.SafeProof;
 import ac.cult.cultac.manager.player.setback.SetbackEntity;
 import ac.cult.cultac.manager.player.setback.SetbackPolicy;
+import ac.cult.cultac.manager.player.setback.SetbackReason;
 import ac.cult.cultac.manager.player.setback.TeleportAnswers;
 import ac.cult.cultac.manager.player.setback.VehicleTeleportTracker;
 import ac.cult.cultac.player.CultPlayer;
@@ -31,7 +33,7 @@ public class SetbackTeleportUtil extends CultProcessor
     // Sync to netty
     public final ConcurrentLinkedDeque<TeleportData> pendingTeleports = new ConcurrentLinkedDeque<>();
 
-    private final CorrectionState corrections = new CorrectionState();
+    private final CorrectionState corrections = new CorrectionState(pendingTeleports);
     private final SafePositionTracker safePositions = new SafePositionTracker(player, this);
     private final MovementGate gate = new MovementGate(player, corrections, this);
     private final CorrectionBuilder builder = new CorrectionBuilder(player);
@@ -49,6 +51,9 @@ public class SetbackTeleportUtil extends CultProcessor
 
     @Getter
     private boolean debug = false;
+
+    /** The last answered ping when a revocation bound last set the player back. */
+    private int revocationStall = Integer.MIN_VALUE;
 
     /** The packets a correction is sent with. */
     public CorrectionSender sender() {
@@ -162,6 +167,11 @@ public class SetbackTeleportUtil extends CultProcessor
         policy.executeForceResync(cause);
     }
 
+    /** Whether {@link #executeForceResync} leaves a setback pending: it sends one unless one already is. */
+    public boolean resyncsClient() {
+        return policy.resyncs();
+    }
+
     public void executeNonSimulatingSetback() {
         policy.executeNonSimulatingSetback();
     }
@@ -170,13 +180,42 @@ public class SetbackTeleportUtil extends CultProcessor
         return policy.executeViolationSetback();
     }
 
+    /** A setback for a violation of {@code check}, null when no check of the caller raised it. */
+    public boolean executeViolationSetback(Check check) {
+        return policy.executeViolationSetback(check);
+    }
+
     /** A setback for the rejected {@code flagged} movement; a ridden vehicle takes the tick simulated for it. */
     public boolean executeViolationSetback(PredictionResult flagged) {
         return policy.executeViolationSetback(flagged);
     }
 
+    /** As {@link #executeViolationSetback(PredictionResult)}, for a violation of {@code check}, or null. */
+    public boolean executeViolationSetback(PredictionResult flagged, Check check) {
+        return policy.executeViolationSetback(flagged, check);
+    }
+
     public boolean executeTooHighLatencySetback(String cause) {
         return policy.executeTooHighLatencySetback(cause);
+    }
+
+    public boolean executeTooHighLatencySetback(String cause, boolean ignoreUnchanged) {
+        return policy.executeTooHighLatencySetback(cause, ignoreUnchanged);
+    }
+
+    /**
+     * A revocation the client has not proven by {@code transaction} sets it back once per stall: revocations that
+     * expire while the client still has answered the same last ping share the one setback.
+     */
+    public void revocationExpired(int transaction, String cause) {
+        int received = player.lastTransactionReceived.get();
+        if (received >= transaction || received == revocationStall) return;
+        if (executeTooHighLatencySetback(cause)) revocationStall = received;
+    }
+
+    /** Movements stage no safe position until the client answers {@code transaction}. */
+    public void holdSafePositionsUntil(int transaction) {
+        capture.holdUntil(transaction);
     }
 
     /**
@@ -228,7 +267,7 @@ public class SetbackTeleportUtil extends CultProcessor
 
     @Override
     public void sendDismounted(SetBackData data) {
-        sender.sendSetback(data, false, true);
+        sender.sendSetback(data, false, true, SetbackReason.RESEND, "dismounted", null);
     }
 
     /**
@@ -269,6 +308,15 @@ public class SetbackTeleportUtil extends CultProcessor
     @Override
     public boolean isPendingSetback() {
         return corrections.isPending();
+    }
+
+    /** Whether the server holds none of the positions the client sent since its movement was first withheld. */
+    public boolean withholdsClientActions() {
+        boolean enforced = !player.isDisabled() && player.shouldEnforceMovementSetbacks();
+        if (player.isBedrockMovement()) {
+            return blocksBedrockTranslatedMovement() || enforced && shouldBlockMovement(true);
+        }
+        return isPendingSetback() || enforced && shouldBlockMovement();
     }
 
     /** Whether the player is in an unloaded chunk far enough from the correction that it cannot be the reason. */

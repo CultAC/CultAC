@@ -7,6 +7,7 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.BlockEntityData;
 import ac.cult.blocksim.engine.BlockPos;
 import ac.cult.blocksim.engine.BlockRaycast;
+import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.EntityCollisionContext;
 import ac.cult.blocksim.engine.MovingPistonShape;
 import ac.cult.blocksim.engine.SimLevel;
@@ -17,6 +18,7 @@ import ac.cult.blocksim.engine.shapes.VoxelShape;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.blocksim.entity.PaintingSize;
 import ac.cult.blocksim.interaction.BlockHit;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.ClientBlockShapes;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
@@ -48,12 +50,33 @@ public final class ClientBlockGeometry {
         }
     }
 
-    private final SimLevel level;
     private final CompensatedWorld world;
+    private final View view;
+    // The level of the client the last query was for: a block's sturdy faces and support shape depend on it.
+    private SimLevel level;
+    private ClientVersion levelClient;
 
     public ClientBlockGeometry(CompensatedWorld world) {
         this.world = world;
-        level = new SimLevel(new View(world), Rules.DATA.registry(), Rules.BEHAVIORS);
+        view = new View(world);
+    }
+
+    /**
+     * Shapes by the rules of the player's client. The 26.3 rules serve every client before 26.4, the ones the block
+     * rules do not reach and a Bedrock session included.
+     */
+    private SimLevel level() {
+        CultPlayer player = world.player;
+        ClientVersion client = player.isBedrockMovement() ? null : player.getClientVersion();
+        SimLevel current = level;
+        if (current == null || client != levelClient) {
+            BlockSimClientVersion rules = client == null || client.isOlderThan(ClientVersion.V_26_4)
+                    ? BlockSimClientVersion.V26_3
+                    : BlockSimClientVersion.of(client.getProtocolVersion());
+            levelClient = client;
+            level = current = new SimLevel(view, Rules.DATA.registry(), Rules.BEHAVIORS, rules);
+        }
+        return current;
     }
 
     public VoxelShape collision(int state, ac.cult.cultac.protocol.value.BlockPos pos, EntityCollisionContext context) {
@@ -61,6 +84,7 @@ public final class ClientBlockGeometry {
     }
 
     public VoxelShape collision(int state, BlockPos pos, EntityCollisionContext context) {
+        SimLevel level = level();
         return level.behavior(state).collisionShape(level, state, pos, context);
     }
 
@@ -93,6 +117,7 @@ public final class ClientBlockGeometry {
     public VoxelShape collision(int state, ac.cult.cultac.protocol.value.BlockPos pos) {
         // PistonMovingBlockEntity queries both moved collision and shove geometry with
         // CollisionContext.empty(), using that client's block implementation.
+        SimLevel level = level();
         return ClientBlockShapes.versionedMovementShape(
                 world.player, state, level.behavior(state).collisionShape(level, state, position(pos)));
     }
@@ -115,15 +140,17 @@ public final class ClientBlockGeometry {
     }
 
     public VoxelShape outline(int state, BlockPos pos, EntityCollisionContext context) {
+        SimLevel level = level();
         return level.behavior(state).outlineShape(level, state, pos, context);
     }
 
     public boolean isFaceSturdy(
             int state, ac.cult.cultac.protocol.value.BlockPos pos, ac.cult.cultac.protocol.value.Direction face) {
-        return level.isFaceSturdy(state, position(pos), Rules.DIRECTIONS[face.ordinal()]);
+        return level().isFaceSturdy(state, position(pos), Rules.DIRECTIONS[face.ordinal()]);
     }
 
     public VoxelShape interaction(int state, ac.cult.cultac.protocol.value.BlockPos pos) {
+        SimLevel level = level();
         return level.behavior(state).interactionShape(level, state, position(pos));
     }
 
@@ -159,7 +186,7 @@ public final class ClientBlockGeometry {
             BlockRaycast.ShapeQuery blocks,
             IntPredicate pickFluid) {
         return BlockRaycast.clip(
-                level,
+                level(),
                 new ac.cult.blocksim.engine.Vec3(from.x, from.y, from.z),
                 new ac.cult.blocksim.engine.Vec3(to.x, to.y, to.z),
                 blocks,

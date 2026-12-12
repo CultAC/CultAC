@@ -11,7 +11,7 @@ import java.util.List;
 public final class ItemTypes {
     private static final List<ItemDefinition> ITEMS = DataTables.defaults().items();
     private static final IdTable NAMES =
-            ModelRegistryData.load(ProtocolVersion.V26_3).registry("minecraft:item");
+            ModelRegistryData.load(ProtocolVersion.MODEL).registry("minecraft:item");
 
     private ItemTypes() {}
 

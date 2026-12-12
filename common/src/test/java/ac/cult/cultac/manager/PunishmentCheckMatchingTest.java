@@ -59,12 +59,14 @@ class PunishmentCheckMatchingTest {
 
         new PunishmentManager(player).reload(config);
 
-        for (AbstractCheck check : List.of(simulation, antiKb, badPacketsA, badPacketsN, unnamed, timer))
-            verify(check).setEnabled(false);
-        for (AbstractCheck check : List.of(simulation, antiKb, badPacketsA, timer))
+        for (AbstractCheck check : List.of(simulation, antiKb, badPacketsA, timer)) {
             verify(check, times(1)).setEnabled(true);
-        verify(badPacketsN, never()).setEnabled(true);
-        verify(unnamed, never()).setEnabled(true);
+            verify(check, never()).setEnabled(false);
+        }
+        for (AbstractCheck check : List.of(badPacketsN, unnamed)) {
+            verify(check).setEnabled(false);
+            verify(check, never()).setEnabled(true);
+        }
     }
 
     @Test

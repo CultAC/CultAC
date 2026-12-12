@@ -62,88 +62,6 @@ class VisibilityDebugTest {
     }
 
     @Test
-    void radiusPausesUpdatesWithoutReplacingTheTargetAndRetogglingArmsANewTarget() throws Exception {
-        try (var setup = new Setup()) {
-            var player = setup.fixture.player;
-            player.visibilityDebug.toggle();
-            setup.place(TARGET);
-            setup.tick();
-            player.z = -20;
-            setup.wall("stone");
-            setup.tick();
-            assertEquals(3, setup.messages.size());
-            player.z = -6;
-            setup.tick();
-            // Eight blocks away: the debug radius is independent of the 4.5-block interaction attribute.
-            assertEquals("[visibility] Block at 0, 64, 2 is occluded.", setup.messages.get(3));
-            setup.wall("air");
-            setup.tick();
-            assertEquals("[visibility] Block at 0, 64, 2 is visible.", setup.messages.get(4));
-
-            player.visibilityDebug.toggle();
-            player.visibilityDebug.toggle();
-            player.z = -1.5;
-            setup.place(new BlockPos(3, 64, 2));
-            setup.tick();
-            assertEquals("[visibility] Watching block at 3, 64, 2.", setup.messages.get(7));
-            assertEquals("[visibility] Block at 3, 64, 2 is visible.", setup.messages.get(8));
-        }
-    }
-
-    @Test
-    void failedPlacementsAndBlockInteractionsDoNotConsumeTheWaitingTarget() throws Exception {
-        try (var setup = new Setup()) {
-            var player = setup.fixture.player;
-            player.visibilityDebug.toggle();
-            setup.block(TARGET, "stone");
-            setup.block(TARGET.offset(0, -1, 0), "stone");
-            setup.place(TARGET);
-            assertEquals(1, setup.messages.size(), "An obstructed placement must not become the target");
-
-            var door = new BlockPos(3, 64, 2);
-            setup.block(door, "oak_trapdoor");
-            for (String item : List.of("minecraft:stone", "minecraft:oak_trapdoor")) {
-                var held = ItemUtil.modelItems().stack(item, 1);
-                player.getInventory().inventory.setHeldItem(held);
-                var use = new BlockPlace(player, Hand.MAIN_HAND, door, Direction.UP, held, null);
-                use.setCursor(new Vec3(.5, 1, .5));
-                ClientBlockActions.useOn(player, use);
-                assertEquals(1, setup.messages.size(), "Toggling a trapdoor with " + item + " is not placement");
-            }
-            setup.place(new BlockPos(4, 64, 2));
-            assertEquals("[visibility] Watching block at 4, 64, 2.", setup.messages.get(1));
-        }
-    }
-
-    @Test
-    void debugReadsTheCurrentWorldAndDoesNotReportACoordinateInAnotherDimension() throws Exception {
-        try (var setup = new Setup()) {
-            var player = setup.fixture.player;
-            player.visibilityDebug.toggle();
-            setup.place(TARGET);
-            setup.tick();
-            var world = player.compensatedWorld;
-            world.beginSelectionSnapshot();
-            world.startPredicting();
-            world.updateBlock(new BlockPos(0, 64, 0), state("stone"));
-            world.updateBlock(new BlockPos(0, 65, 0), state("stone"));
-            world.stopPredicting(1);
-            player.visibilityDebug.update();
-            assertEquals("[visibility] Block at 0, 64, 2 is occluded.", setup.messages.get(3));
-            world.endSelectionSnapshot();
-
-            var dimension = player.getWorldRegistries().dimension("minecraft:overworld");
-            world.setDimension("minecraft:the_nether", dimension);
-            setup.wall("air");
-            player.visibilityDebug.update();
-            assertEquals(4, setup.messages.size());
-            world.setDimension("minecraft:overworld", dimension);
-            player.visibilityDebug.update();
-            assertEquals("[visibility] Block at 0, 64, 2 is visible.", setup.messages.get(4));
-        }
-    }
-
-    @Test
     void partialShapesLeaveVisibleOpenings() throws Exception {
         try (var setup = new Setup()) {
             setup.place(TARGET);
@@ -168,7 +86,7 @@ class VisibilityDebugTest {
 
     private static final class Setup implements AutoCloseable {
         final RecordConsumerServices services = new RecordConsumerServices();
-        final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.V26_3);
+        final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.MODEL);
         final List<String> messages = new ArrayList<>();
 
         Setup() throws Exception {

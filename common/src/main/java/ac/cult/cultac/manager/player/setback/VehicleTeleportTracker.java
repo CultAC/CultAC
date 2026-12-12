@@ -1,6 +1,5 @@
 package ac.cult.cultac.manager.player.setback;
 
-import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.protocol.BedrockCoordinateFrame;
 import ac.cult.cultac.bedrock.protocol.BedrockMovementCorrection;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
@@ -160,6 +159,8 @@ public final class VehicleTeleportTracker {
             data = required.getTeleportData();
         }
         accepted.setTeleportData(data);
+        // The answer is forwarded at the queued target, never at the client's coordinates near it.
+        accepted.setForwardedPosition(teleport.position());
         accepted.setVehicleTeleportData(teleport.state());
         accepted.setTeleport(true);
         return accepted;
@@ -286,7 +287,7 @@ public final class VehicleTeleportTracker {
                 || dropped.isComplete()
                 || dropped.isPlugin()
                 || safePositions.current() == null) return;
-        if (CultAPI.INSTANCE.getConfigManager().isObserveOnly()) {
+        if (player.isObserveOnly()) {
             reissue.release(new Vec3(player.x, player.y, player.z));
             return;
         }

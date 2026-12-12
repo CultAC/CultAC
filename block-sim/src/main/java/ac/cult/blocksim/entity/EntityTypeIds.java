@@ -1,6 +1,6 @@
 package ac.cult.blocksim.entity;
 
-/** Pre-resolved handles in the bundled 26.3 model; independent of host registry IDs. */
+/** Pre-resolved handles in the bundled model; independent of host registry IDs. */
 public final class EntityTypeIds {
     public static final int ARMOR_STAND = id("armor_stand");
     public static final int AXOLOTL = id("axolotl");
@@ -36,6 +36,7 @@ public final class EntityTypeIds {
     public static final int ITEM_DISPLAY = id("item_display");
     public static final int LLAMA = id("llama");
     public static final int MAGMA_CUBE = id("magma_cube");
+    public static final int MINECART = id("minecart");
     public static final int MOOSHROOM = id("mooshroom");
     public static final int MULE = id("mule");
     public static final int OAK_BOAT = id("oak_boat");
@@ -49,6 +50,7 @@ public final class EntityTypeIds {
     public static final int RAVAGER = id("ravager");
     public static final int SALMON = id("salmon");
     public static final int SHULKER = id("shulker");
+    public static final int SHULKER_BULLET = id("shulker_bullet");
     public static final int SILVERFISH = id("silverfish");
     public static final int SKELETON = id("skeleton");
     public static final int SKELETON_HORSE = id("skeleton_horse");

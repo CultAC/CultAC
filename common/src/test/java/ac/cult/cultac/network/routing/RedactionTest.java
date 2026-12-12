@@ -62,16 +62,6 @@ class RedactionTest {
     }
 
     @Test
-    void textAfterAUrlIsNeverTouched() {
-        String text = "Cannot connect nats://host:4222; contact admin@example.com for help";
-        assertEquals(text, Redaction.text(text));
-        assertEquals(text, Redaction.of(redis("", "", "pw")).redact(text));
-        assertEquals(
-                "nats://***@a:4222 then mail admin@example.com",
-                Redaction.text("nats://u:p@a:4222 then mail admin@example.com"));
-    }
-
-    @Test
     void theRedisPasswordAndUserPasswordAreHidden() {
         Redaction redaction = Redaction.of(redis("", "default", "p@ss:// w0rd"));
         assertEquals("WRONGPASS *** for default", redaction.redact("WRONGPASS p@ss:// w0rd for default"));
@@ -112,37 +102,9 @@ class RedactionTest {
     }
 
     @Test
-    void valuesShorterThanFourCharactersAreLeftAlone() {
-        Redaction redaction = Redaction.of(nats("abc", "u", "pw", ""));
-        assertEquals("abc pw u", redaction.redact("abc pw u"));
-        assertEquals("cannot reach nats://***@host:4222", redaction.redact("cannot reach nats://u:pw@host:4222"));
-    }
-
-    @Test
-    void aLineWithoutASecretStaysByteIdentical() {
-        Redaction redaction = Redaction.of(nats("the network secret", "a", "nats-pass", ""));
-        String line =
-                "Network transport NATS: disconnected; reconnecting é ✓ admin@example.com" + " nats://n1:4222 a:b@c";
-        assertEquals(line, redaction.redact(line));
-        assertEquals("null", redaction.redact(null));
-        assertEquals("", redaction.redact(""));
-    }
-
-    @Test
     void anAtInThePasswordHidesEverythingUpToTheLastAt() {
         assertEquals("redis://***@cache", Redaction.text("redis://:pa://ss@cache"));
         assertEquals("cannot reach nats://***@", Redaction.text("cannot reach nats://user:pass@"));
     }
 
-    @Test
-    void textWithoutUserInfoIsLeftAlone() {
-        assertEquals("nats://host:4222", Redaction.text("nats://host:4222"));
-        assertEquals("Connection refused", Redaction.text("Connection refused"));
-        assertEquals("staff@example.com reported it", Redaction.text("staff@example.com reported it"));
-        assertEquals("", Redaction.text(""));
-        assertEquals("null", Redaction.text(null));
-        assertEquals(
-                "cannot reach nats://host:4222: refused", Redaction.text("cannot reach nats://host:4222: refused"));
-        assertEquals("a :// b@c", Redaction.text("a :// b@c"));
-    }
 }

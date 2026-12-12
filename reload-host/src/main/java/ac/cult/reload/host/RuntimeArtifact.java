@@ -1,10 +1,16 @@
 package ac.cult.reload.host;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.jar.JarFile;
 
 public record RuntimeArtifact(String build, String entrypoint, String digest) {
+    /** The package the loader's data store classes share with the engine's. */
+    static final String STORE_PACKAGE = "ac.cult.cultac.manager.datastore.";
+
     public String identity() {
         return build + "@" + digest;
     }
@@ -19,12 +25,7 @@ public record RuntimeArtifact(String build, String entrypoint, String digest) {
             var fields = archive.getManifest().getMainAttributes();
             String minimum = fields.getValue("Cult-Runtime-Host-Min");
             String maximum = fields.getValue("Cult-Runtime-Host-Max");
-            if (minimum == null || maximum == null) {
-                String required = fields.getValue("Cult-Runtime-Host-Version");
-                if (required == null || !required.equals(hostVersion))
-                    throw new IOException("Runtime host version " + required + " does not match " + hostVersion);
-                return;
-            }
+            if (minimum == null || maximum == null) throw new IOException("Runtime names no supported host versions");
             if (!supports(minimum, maximum, hostVersion))
                 throw new IOException(
                         "Runtime supports host versions " + minimum + " to " + maximum + ", not " + hostVersion);
@@ -86,17 +87,21 @@ public record RuntimeArtifact(String build, String entrypoint, String digest) {
             var entries = archive.entries();
             while (entries.hasMoreElements()) {
                 var name = entries.nextElement().getName();
-                if (name.startsWith("ac/cult/reload/") || name.startsWith("ac/grim/grimac/api/")) {
+                if (name.startsWith("ac/cult/reload/")
+                        || name.startsWith("ac/grim/grimac/api/")
+                        || name.startsWith(STORE_PACKAGE.replace('.', '/'))
+                                && name.endsWith(".class")
+                                && RuntimeArtifact.class.getClassLoader().getResource(name) != null) {
                     throw new IOException("Runtime bundles shared ABI: " + name);
                 }
             }
-            var digest = java.security.MessageDigest.getInstance("SHA-256");
-            try (var input = java.nio.file.Files.newInputStream(jar)) {
+            var digest = MessageDigest.getInstance("SHA-256");
+            try (var input = Files.newInputStream(jar)) {
                 var buffer = new byte[65536];
                 int read;
                 while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
             }
-            return new RuntimeArtifact(build, entry, java.util.HexFormat.of().formatHex(digest.digest()));
+            return new RuntimeArtifact(build, entry, HexFormat.of().formatHex(digest.digest()));
         }
     }
 }

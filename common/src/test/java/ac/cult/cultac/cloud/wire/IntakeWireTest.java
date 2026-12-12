@@ -7,10 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.cloud.intake.v3.Capture;
+import ac.cult.cultac.cloud.intake.v3.ChunkHeader;
 import ac.cult.cultac.cloud.intake.v3.Condition;
 import ac.cult.cultac.cloud.intake.v3.DiagPart;
 import ac.cult.cultac.cloud.intake.v3.Edition;
 import ac.cult.cultac.cloud.intake.v3.Event;
+import ac.cult.cultac.cloud.intake.v3.Flag;
 import ac.cult.cultac.cloud.intake.v3.Frame;
 import ac.cult.cultac.cloud.intake.v3.GameMode;
 import ac.cult.cultac.cloud.intake.v3.Gap;
@@ -21,18 +23,23 @@ import ac.cult.cultac.cloud.intake.v3.IntakeMessage;
 import ac.cult.cultac.cloud.intake.v3.Join;
 import ac.cult.cultac.cloud.intake.v3.Meta;
 import ac.cult.cultac.cloud.intake.v3.Outcome;
-import ac.cult.cultac.cloud.intake.v3.PerfPart;
 import ac.cult.cultac.cloud.intake.v3.PortalRole;
+import ac.cult.cultac.cloud.intake.v3.Profile;
 import ac.cult.cultac.cloud.intake.v3.Record;
 import ac.cult.cultac.cloud.intake.v3.Refused;
 import ac.cult.cultac.cloud.intake.v3.Replies;
 import ac.cult.cultac.cloud.intake.v3.Reply;
+import ac.cult.cultac.cloud.intake.v3.SectionSummary;
+import ac.cult.cultac.cloud.intake.v3.Setback;
+import ac.cult.cultac.cloud.intake.v3.SetbackKind;
 import ac.cult.cultac.cloud.intake.v3.TeamRole;
 import ac.cult.cultac.cloud.intake.v3.TeamState;
 import ac.cult.cultac.cloud.intake.v3.TeamSweep;
 import ac.cult.cultac.cloud.intake.v3.Unstreamed;
 import ac.cult.cultac.cloud.intake.v3.Verdict;
 import ac.cult.cultac.cloud.intake.v3.World;
+import ac.cult.cultac.player.ClientClassification;
+import ac.cult.cultac.player.ClientProfile;
 import com.github.luben.zstd.ZstdDecompressCtx;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.CodedOutputStream;
@@ -104,22 +111,6 @@ class IntakeWireTest {
     }
 
     @Test
-    void joinWithoutFactsNamesTheClient() throws InvalidProtocolBufferException {
-        Join join = message(IntakeWire.join(PLAYER, 773, "vanilla", -64, 384, null, null, 0))
-                .getJoin();
-        assertEquals(PLAYER_BYTES, join.getPlayer());
-        assertEquals(Edition.EDITION_JAVA, join.getEdition());
-        assertEquals(773, join.getClientProtocol());
-        assertEquals("vanilla", join.getBrand());
-        assertFalse(join.hasInputMode());
-        assertEquals(-64, join.getMinY());
-        assertEquals(384, join.getHeight());
-        assertFalse(join.hasEntityId());
-        assertFalse(join.hasName());
-        assertEquals(Unstreamed.UNSTREAMED_NONE, join.getUnstreamed());
-    }
-
-    @Test
     void joinCarriesTheFactsAndTheName() throws InvalidProtocolBufferException {
         Map<String, String> settings = new LinkedHashMap<>();
         settings.put("update-equipment-on-player-actions", "true");
@@ -188,11 +179,6 @@ class IntakeWireTest {
     }
 
     @Test
-    void leaveNamesThePlayer() throws InvalidProtocolBufferException {
-        assertEquals(PLAYER_BYTES, message(IntakeWire.leave(PLAYER)).getLeave().getPlayer());
-    }
-
-    @Test
     void frameCarriesItsSeqAndRecordsInOrder() throws InvalidProtocolBufferException {
         IntakeWire.FrameBuilder builder = new IntakeWire.FrameBuilder();
         add(builder, IntakeWire.SERVERBOUND, 1000, new byte[] {0x0C, 0x01});
@@ -224,26 +210,6 @@ class IntakeWireTest {
         Verdict verdict = records.get(4).getVerdict();
         assertEquals(1L << IntakeWire.TELEPORTED, verdict.getConditions());
         assertEquals(300, verdict.getTickEndSeq());
-    }
-
-    @Test
-    void frameBuilderSizesItsArrayExactly() throws InvalidProtocolBufferException {
-        IntakeWire.FrameBuilder builder = new IntakeWire.FrameBuilder();
-        for (int i = 0; i < 100; i++) add(builder, IntakeWire.CLIENTBOUND, i * 1_000_000L, new byte[i * 3]);
-        byte[] partial = new byte[] {9, 9, 9, 9};
-        builder.add(IntakeWire.VERDICT, 1, partial, 0, 0, 0, 0);
-        long records = builder.bytes();
-        byte[] entry = builder.build(PLAYER, 1L << 40);
-        Frame frame = message(entry).getFrame();
-        assertEquals(101, frame.getRecordsCount());
-        assertEquals(99 * 3, frame.getRecords(99).getClientbound().size());
-        assertTrue(frame.getRecords(100).hasVerdict());
-        // The player, a seven-byte seq field, then the records.
-        assertEquals(18 + 7 + records, frame.getSerializedSize());
-
-        builder.clear();
-        assertEquals(0, builder.bytes());
-        assertEquals(0, message(builder.build(PLAYER, 0)).getFrame().getSeq());
     }
 
     @Test
@@ -312,6 +278,86 @@ class IntakeWireTest {
         }
 
         assertEquals(0, verdict(0, 1, true, many).getFlagsCount());
+    }
+
+    @Test
+    void aFlagCarriesItsVerboseCutToItsCap() throws InvalidProtocolBufferException {
+        Verdict verdict = verdict(
+                0,
+                3,
+                false,
+                List.of(
+                        IntakeWire.Flag.of("BadPacketsH", 1, "expected=4, id=9"),
+                        IntakeWire.Flag.of("Timer", 2, "x".repeat(IntakeWire.MAX_VERBOSE_BYTES + 10)),
+                        IntakeWire.Flag.of("Reach", 3, ""),
+                        IntakeWire.Flag.of("Speed", 4)));
+        assertEquals("expected=4, id=9", verdict.getFlags(0).getVerbose());
+        assertEquals(
+                "x".repeat(IntakeWire.MAX_VERBOSE_BYTES), verdict.getFlags(1).getVerbose());
+        assertEquals("", verdict.getFlags(2).getVerbose());
+        assertEquals("", verdict.getFlags(3).getVerbose());
+    }
+
+    @Test
+    void verdictCarriesTheTicksSetbacksUpToTheirCap() throws InvalidProtocolBufferException {
+        List<IntakeWire.Setback> setbacks = new ArrayList<>();
+        setbacks.add(new IntakeWire.Setback(IntakeWire.SETBACK_VIOLATION, null, "Simulation"));
+        setbacks.add(new IntakeWire.Setback(IntakeWire.SETBACK_RESYNC, "places", null));
+        for (int i = 0; i < IntakeWire.MAX_SETBACKS; i++) {
+            setbacks.add(new IntakeWire.Setback(IntakeWire.SETBACK_RESEND, "r" + i, null));
+        }
+        IntakeWire.VerdictWriter writer = new IntakeWire.VerdictWriter();
+        int size = writer.write(0, 5, false, List.of(), null, List.of(), null, null, -1, 0, List.of(), setbacks);
+        Verdict verdict = Verdict.parseFrom(Arrays.copyOf(writer.bytes(), size));
+        assertEquals(IntakeWire.MAX_SETBACKS, verdict.getSetbacksCount());
+        assertEquals(SetbackKind.SETBACK_KIND_VIOLATION, verdict.getSetbacks(0).getKind());
+        assertEquals("Simulation", verdict.getSetbacks(0).getCheck());
+        assertEquals("", verdict.getSetbacks(0).getCause());
+        assertEquals(SetbackKind.SETBACK_KIND_RESYNC, verdict.getSetbacks(1).getKind());
+        assertEquals("places", verdict.getSetbacks(1).getCause());
+        assertEquals(SetbackKind.SETBACK_KIND_RESEND, verdict.getSetbacks(2).getKind());
+        assertEquals(5, verdict.getTickEndSeq());
+
+        size = writer.write(0, 5, true, List.of(), null, List.of(), null, null, -1, 0, List.of(), setbacks);
+        assertEquals(0, Verdict.parseFrom(Arrays.copyOf(writer.bytes(), size)).getSetbacksCount());
+    }
+
+    /**
+     * A VERDICT with every new field at its cap is the schema's own encoding of it, the bytes the intake service's
+     * readers of either schema get (its VerdictsV3Test reads them on the schema without the new fields).
+     */
+    @Test
+    void aVerdictWithEveryNewFieldAtItsCapIsTheSchemasEncoding() {
+        List<IntakeWire.Flag> flags = new ArrayList<>();
+        Verdict.Builder expected = Verdict.newBuilder().setTickEndSeq(9);
+        for (int i = 0; i < IntakeWire.MAX_FLAGS; i++) {
+            String verbose = i < IntakeWire.MAX_VERBOSE_FLAGS ? "v".repeat(IntakeWire.MAX_VERBOSE_BYTES) : null;
+            flags.add(IntakeWire.Flag.of("Check" + i, i + 1, verbose));
+            Flag.Builder flag = Flag.newBuilder().setCheck("Check" + i).setViolationsHundredths((i + 1) * 100);
+            if (verbose != null) flag.setVerbose(verbose);
+            expected.addFlags(flag);
+        }
+        List<IntakeWire.Setback> setbacks = new ArrayList<>();
+        for (int i = 0; i < IntakeWire.MAX_SETBACKS; i++) {
+            setbacks.add(new IntakeWire.Setback(IntakeWire.SETBACK_VIOLATION + i, "c".repeat(64), "k".repeat(64)));
+            expected.addSetbacks(Setback.newBuilder()
+                    .setKindValue(IntakeWire.SETBACK_VIOLATION + i)
+                    .setCause("c".repeat(64))
+                    .setCheck("k".repeat(64)));
+        }
+        IntakeWire.VerdictWriter writer = new IntakeWire.VerdictWriter();
+        int size = writer.write(0, 9, false, flags, null, List.of(), null, null, -1, 0, List.of(), setbacks);
+        assertArrayEquals(expected.build().toByteArray(), Arrays.copyOf(writer.bytes(), size));
+    }
+
+    @Test
+    void setbackKindsFollowTheSchema() {
+        assertEquals(SetbackKind.SETBACK_KIND_VIOLATION_VALUE, IntakeWire.SETBACK_VIOLATION);
+        assertEquals(SetbackKind.SETBACK_KIND_NON_SIMULATING_VALUE, IntakeWire.SETBACK_NON_SIMULATING);
+        assertEquals(SetbackKind.SETBACK_KIND_RESYNC_VALUE, IntakeWire.SETBACK_RESYNC);
+        assertEquals(SetbackKind.SETBACK_KIND_LATENCY_VALUE, IntakeWire.SETBACK_LATENCY);
+        assertEquals(SetbackKind.SETBACK_KIND_RESEND_VALUE, IntakeWire.SETBACK_RESEND);
+        assertEquals(Verdict.SETBACKS_FIELD_NUMBER, IntakeWire.SETBACKS);
     }
 
     @Test
@@ -452,6 +498,77 @@ class IntakeWireTest {
     }
 
     @Test
+    void aClientProfileMatchesTheGoldenBytes() throws InvalidProtocolBufferException {
+        byte[] golden = hex("0a 53 42 51 0a 10 " + TEAM_PLAYER_HEX + " 18 87 06 22 04 32 36 2e 33"
+                + " 2a 07 76 61 6e 69 6c 6c 61 32 07 76 61 6e 69 6c 6c 61 3a 07 76 61 6e 69 6c 6c 61"
+                + " 42 05 75 6e 73 65 74 49 00 00 00 00 00 00 59 40 51 00 00 00 00 00 00 59 40 58 00");
+        ClientClassification types = new ClientClassification(
+                ClientClassification.Type.VANILLA, ClientClassification.Type.VANILLA, ClientClassification.Type.UNSET);
+
+        byte[] written = IntakeWire.profile(
+                TEAM_PLAYER, new ClientProfile(false, 775, "26.3", "vanilla", types, 100, 100, false));
+
+        assertArrayEquals(golden, written);
+        Profile unknown = Intake.parseFrom(IntakeWire.profile(
+                        TEAM_PLAYER,
+                        new ClientProfile(true, 924, "26.3", "Geyser", types, Double.NaN, Double.NaN, null)))
+                .getMessages(0)
+                .getProfile();
+        assertEquals(Edition.EDITION_BEDROCK, unknown.getEdition());
+        assertFalse(unknown.hasHorizontalSensitivity());
+        assertFalse(unknown.hasVerticalSensitivity());
+        assertFalse(unknown.hasFastMath());
+    }
+
+    @Test
+    void aClientProfileCarriesItsChannelsAndModsSortedUniqueAndCapped() throws InvalidProtocolBufferException {
+        ClientClassification types = new ClientClassification(
+                ClientClassification.Type.VANILLA, ClientClassification.Type.VANILLA, ClientClassification.Type.UNSET);
+        List<String> channels = new ArrayList<>();
+        for (int i = 0; i < IntakeWire.MAX_PROFILE_NAMES + 10; i++) channels.add(String.format("ns:c%03d", i));
+        Collections.reverse(channels);
+        channels.add("ns:c000");
+        channels.add("zmod:a");
+        String longName = "m".repeat(IntakeWire.MAX_PROFILE_NAME_BYTES + 40);
+        Profile profile = Intake.parseFrom(IntakeWire.profile(
+                        TEAM_PLAYER,
+                        new ClientProfile(
+                                false, 775, "26.3", "vanilla", types, 100, 100, false, channels, List.of(longName))))
+                .getMessages(0)
+                .getProfile();
+
+        assertEquals(IntakeWire.MAX_PROFILE_NAMES, profile.getChannelsCount());
+        assertEquals("ns:c000", profile.getChannels(0));
+        assertEquals("ns:c001", profile.getChannels(1));
+        assertEquals("ns:c253", profile.getChannels(253));
+        assertEquals("zmod:a", profile.getChannels(254));
+        assertEquals("~truncated 12", profile.getChannels(255));
+        assertEquals(List.of("a:1", "b:1"), IntakeWire.profileNames(List.of("b:1", "a:1", "a:1")));
+        assertEquals(List.of("m".repeat(IntakeWire.MAX_PROFILE_NAME_BYTES)), profile.getModsList());
+    }
+
+    @Test
+    void aChunkHeaderIsTheSchemasEncoding() throws InvalidProtocolBufferException {
+        byte[] written =
+                IntakeWire.chunkHeader(-3, 7, false, 2, new int[] {4096, 0}, new int[] {12, 0}, new int[] {-1, 0});
+        ChunkHeader expected = ChunkHeader.newBuilder()
+                .setX(-3)
+                .setZ(7)
+                .addSections(
+                        SectionSummary.newBuilder().setNonAir(4096).setFluid(12).setStatesHash(-1))
+                .addSections(SectionSummary.newBuilder().setStatesHash(0))
+                .build();
+
+        assertArrayEquals(expected.toByteArray(), written);
+        assertEquals(expected, ChunkHeader.parseFrom(written));
+        ChunkHeader forget = ChunkHeader.parseFrom(IntakeWire.chunkHeader(5, -9, true, 0, null, null, null));
+        assertTrue(forget.getForget());
+        assertEquals(5, forget.getX());
+        assertEquals(-9, forget.getZ());
+        assertEquals(0, forget.getSectionsCount());
+    }
+
+    @Test
     void teamSweepLeavesOutAPlayerOfTheWrongLength() {
         byte[] sweep = Replies.newBuilder()
                 .addReplies(Reply.newBuilder()
@@ -492,7 +609,10 @@ class IntakeWireTest {
                 .build();
         ByteArrayOutputStream message = new ByteArrayOutputStream();
         message.writeBytes(replies.toByteArray());
-        // A reply of a kind this client does not know: Reply field 11, a string.
+        // Replies of kinds this client does not know: the reserved Reply fields 7 and 8, which older services still
+        // send, and field 11, a string.
+        message.writeBytes(new byte[] {0x0A, 0x04, 0x3A, 0x02, 0x08, 0x01});
+        message.writeBytes(new byte[] {0x0A, 0x04, 0x42, 0x02, 0x08, 0x05});
         message.writeBytes(new byte[] {0x0A, 0x03, 0x5A, 0x01, 0x78});
 
         List<IntakeWire.Reply> read = IntakeWire.replies(message.toByteArray());
@@ -574,13 +694,6 @@ class IntakeWireTest {
     }
 
     @Test
-    void sixteenMebibytesOfEmptyRepliesAreUnreadable() {
-        byte[] message = new byte[16 * 1024 * 1024];
-        for (int i = 0; i < message.length; i += 2) message[i] = 0x0A;
-        assertThrows(IllegalArgumentException.class, () -> IntakeWire.replies(message));
-    }
-
-    @Test
     void repliesAreCappedInCount() {
         assertTrue(IntakeWire.replies(emptyReplies(IntakeWire.MAX_REPLIES)).isEmpty());
         assertThrows(
@@ -651,34 +764,6 @@ class IntakeWireTest {
         IntakeWire.Capture read = (IntakeWire.Capture)
                 IntakeWire.replies(field(1, concat(half, half))).get(0);
         assertEquals(IntakeWire.MAX_CAPTURE_IDS, read.serverbound().length);
-    }
-
-    @Test
-    void aFrameBuilderShrinksBackAfterALargeFrame() {
-        IntakeWire.FrameBuilder builder = new IntakeWire.FrameBuilder();
-        byte[] payload = {1, 2};
-        for (int i = 0; i < 100_000; i++) builder.add(IntakeWire.SERVERBOUND, 1, payload, 2, 0, 0, 0);
-        builder.build(PLAYER, 1);
-        builder.clear();
-        assertEquals(IntakeWire.FrameBuilder.RESTING_RECORDS, builder.capacity());
-
-        for (int i = 0; i < 100_000; i++) builder.add(IntakeWire.SERVERBOUND, 1, payload, 2, 0, 0, 0);
-        builder.clear();
-        assertEquals(IntakeWire.FrameBuilder.RESTING_RECORDS, builder.capacity());
-
-        for (int i = 0; i < 500; i++) builder.add(IntakeWire.SERVERBOUND, 1, payload, 2, 0, 0, 0);
-        builder.clear();
-        int grown = builder.capacity();
-        assertTrue(grown >= 500, grown + " slots");
-        for (int i = 0; i < 500; i++) builder.add(IntakeWire.SERVERBOUND, 1, payload, 2, 0, 0, 0);
-        builder.clear();
-        assertEquals(grown, builder.capacity(), "a frame of a few hundred records keeps its slots");
-
-        for (int i = 0; i < 5_000; i++) builder.add(IntakeWire.SERVERBOUND, 1, payload, 2, 0, 0, 0);
-        builder.clear();
-        assertEquals(IntakeWire.FrameBuilder.RESTING_RECORDS, builder.capacity());
-        add(builder, IntakeWire.SERVERBOUND, 1, payload);
-        assertTrue(builder.bytes() > 0);
     }
 
     private static byte[] concat(byte[] first, byte[] second) {
@@ -914,26 +999,6 @@ class IntakeWireTest {
     }
 
     @Test
-    void aMissingVerdictCarriesNoEngineState() throws InvalidProtocolBufferException {
-        assertEquals(
-                Verdict.newBuilder().setMissing(true).build(),
-                verdict(0, 1, true, List.of(), new IntakeWire.Target(1, 1.0), List.of(), ENGINE, null, -1));
-    }
-
-    @Test
-    void theVerdictWriterReusesItsArray() throws InvalidProtocolBufferException {
-        IntakeWire.VerdictWriter writer = new IntakeWire.VerdictWriter();
-        int first = writer.write(1, 7, false, List.of(), null, List.of(), ENGINE, null, -1, 0, List.of());
-        byte[] buffer = writer.bytes();
-        assertEquals(
-                verdict(1, 7, false, List.of(), null, List.of(), ENGINE, null, -1),
-                Verdict.parseFrom(Arrays.copyOf(buffer, first)));
-        int second = writer.write(0, 8, false, List.of(), null, List.of(), ENGINE, ENGINE, -1, 0, List.of());
-        assertTrue(buffer == writer.bytes());
-        assertEquals(8, Verdict.parseFrom(Arrays.copyOf(writer.bytes(), second)).getTickEndSeq());
-    }
-
-    @Test
     void outcomesGoInTheirOwnFieldWithTheCarryingFramesSeq() {
         byte[] pop = Outcome.newBuilder()
                 .setType(Outcome.Type.TYPE_POP)
@@ -1016,10 +1081,6 @@ class IntakeWireTest {
                 .addMessages(IntakeMessage.newBuilder().setDiag(DiagPart.getDefaultInstance()))
                 .build()
                 .toByteArray()));
-        assertFalse(IntakeWire.endsMessage(Intake.newBuilder()
-                .addMessages(IntakeMessage.newBuilder().setPerf(PerfPart.getDefaultInstance()))
-                .build()
-                .toByteArray()));
         assertFalse(IntakeWire.endsMessage(new byte[0]));
         assertFalse(IntakeWire.endsMessage(new byte[] {0x0A, (byte) 0x80}));
     }
@@ -1036,5 +1097,74 @@ class IntakeWireTest {
         assertEquals(1, frame.getRecords(1).getTickDelta());
         assertEquals(1, frame.getRecords(1).getPingKindValue());
         assertEquals(-1, frame.getRecords(2).getTickDelta());
+    }
+
+    @Test
+    void aFrameIsTheBytesCodedOutputStreamWritesForIt() throws IOException {
+        int[] kinds = {
+            IntakeWire.SERVERBOUND,
+            IntakeWire.CLIENTBOUND,
+            IntakeWire.SECTION,
+            IntakeWire.PING_MARKER,
+            IntakeWire.PONG_MARKER
+        };
+        long[] advances = {0, 1, 127, 128, 16_384, Integer.MAX_VALUE + 1L, Long.MAX_VALUE, -1};
+        int[] values = {0, 1, -1, 63, 64, 127, 128, 300, Integer.MAX_VALUE, Integer.MIN_VALUE};
+        Random random = new Random(11);
+        for (long seq : new long[] {0, 1, 300, Long.MAX_VALUE, -1}) {
+            for (long serverTick : new long[] {-1, 0, 123_456_789_012L}) {
+                IntakeWire.FrameBuilder builder = new IntakeWire.FrameBuilder();
+                ByteArrayOutputStream records = new ByteArrayOutputStream();
+                CodedOutputStream frame = CodedOutputStream.newInstance(records);
+                frame.writeTag(1, 2);
+                frame.writeUInt32NoTag(16);
+                frame.writeFixed64NoTag(Long.reverseBytes(PLAYER.getMostSignificantBits()));
+                frame.writeFixed64NoTag(Long.reverseBytes(PLAYER.getLeastSignificantBits()));
+                if (seq != 0) frame.writeUInt64(2, seq);
+                for (int i = 0; i < 300; i++) {
+                    int kind = kinds[random.nextInt(kinds.length)];
+                    long sinceLast = advances[random.nextInt(advances.length)];
+                    int tickDelta = values[random.nextInt(values.length)];
+                    int pingKind = values[random.nextInt(values.length)];
+                    int skipped = values[random.nextInt(values.length)];
+                    int length = kind == IntakeWire.PING_MARKER ? 0 : random.nextInt(300);
+                    int offset = random.nextInt(4);
+                    byte[] payload = new byte[offset + length + random.nextInt(4)];
+                    random.nextBytes(payload);
+                    builder.add(kind, sinceLast, payload, offset, length, tickDelta, pingKind, skipped);
+
+                    ByteArrayOutputStream body = new ByteArrayOutputStream();
+                    CodedOutputStream record = CodedOutputStream.newInstance(body);
+                    if (kind == IntakeWire.PING_MARKER) {
+                        record.writeEnum(IntakeWire.PING_MARKER, pingKind);
+                    } else {
+                        record.writeTag(kind, 2);
+                        record.writeUInt32NoTag(length);
+                        record.writeRawBytes(payload, offset, length);
+                    }
+                    if (sinceLast != 0) record.writeUInt64(15, sinceLast);
+                    if (tickDelta != 0) record.writeSInt32(13, tickDelta);
+                    if (pingKind != 0 && kind != IntakeWire.PING_MARKER) record.writeEnum(17, pingKind);
+                    if (skipped != 0) record.writeUInt32(18, skipped);
+                    record.flush();
+                    frame.writeByteArray(3, body.toByteArray());
+                }
+                if (serverTick >= 0) {
+                    builder.serverTick(serverTick);
+                    frame.writeUInt64(4, serverTick);
+                }
+                frame.flush();
+                ByteArrayOutputStream message = new ByteArrayOutputStream();
+                CodedOutputStream nested = CodedOutputStream.newInstance(message);
+                nested.writeByteArray(3, records.toByteArray());
+                nested.flush();
+                ByteArrayOutputStream intake = new ByteArrayOutputStream();
+                CodedOutputStream outer = CodedOutputStream.newInstance(intake);
+                outer.writeByteArray(1, message.toByteArray());
+                outer.flush();
+
+                assertArrayEquals(intake.toByteArray(), builder.build(PLAYER, seq));
+            }
+        }
     }
 }

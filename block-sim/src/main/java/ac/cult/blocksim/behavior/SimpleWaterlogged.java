@@ -12,7 +12,7 @@ final class SimpleWaterlogged {
 
     static boolean placeLiquid(SimLevel level, int state, SimFluidState fluid) {
         // setBlockAndUpdate and scheduling are entirely guarded by !isClientSide.
-        return !BlockBehavior.bool(level, state, "waterlogged") && fluid.is("minecraft:water");
+        return !BlockBehavior.bool(level, state, "waterlogged") && fluid.isSourceOfType("minecraft:water");
     }
 
     static String pickupBlock(SimLevel level, int state, BlockPos pos) {

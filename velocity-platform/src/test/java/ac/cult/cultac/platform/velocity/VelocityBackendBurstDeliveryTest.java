@@ -41,7 +41,7 @@ import org.junit.jupiter.api.Test;
  * ended it; the estimator ends in the state the same burst ends give it when each is its own task.
  */
 class VelocityBackendBurstDeliveryTest {
-    private static final ProtocolRuntime RUNTIME = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.V26_3));
+    private static final ProtocolRuntime RUNTIME = ProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL));
     /** Complete frames, a read that stops inside a frame, and the read that completes it. */
     private static final byte[][] READS = {
         {2, 0, 0}, {2, 0, 0, 1, 0}, {3, 0}, {0, 0}, {(byte) 0xAC}, {0x02}, new byte[300], {1, 7}, {4, 1, 2, 3, 4}

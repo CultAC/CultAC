@@ -4,7 +4,10 @@ import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.EyePositions;
 import ac.cult.cultac.checks.type.BlockPlaceCheck;
+import ac.cult.cultac.network.ForwardHold;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
@@ -24,9 +27,9 @@ import org.joml.Vector3f;
 public class RotationPlace extends BlockPlaceCheck {
     private static final Verbose V = Verbose.of("[pre-flying|post-flying]");
 
-    private double flagBuffer =
-            0; // If the player flags once, force them to play legit, or we will cancel the tick before.
-    private boolean ignorePost = false;
+    // Once the player has flagged, its use-ons wait for the look they were made with and reach the server only if it
+    // hits.
+    private double flagBuffer = 0;
     private final ClientVisibilityProcessor visibility;
 
     public RotationPlace(CultPlayer player, ClientVisibilityProcessor visibility) {
@@ -35,41 +38,55 @@ public class RotationPlace extends BlockPlaceCheck {
     }
 
     @Override
+    protected void onResume() {
+        flagBuffer = 0;
+    }
+
+    // Minecraft#tick sends a use-on from handleKeybinds, before LocalPlayer#sendPosition sends the look Minecraft#pick
+    // made it with: no look held when the use-on arrives can judge it.
+    @Override
     public void onBlockPlace(final BlockPlace place) {
         if (place.getMaterial() == BlockIds.SCAFFOLDING) return;
         if (!player.cameraEntity.isSelf()) return; // you don't send flying packets when spectating entities
         if (player.inVehicle()) return;
-        if (flagBuffer > 0 && !didRayTraceHit(place)) {
-            ignorePost = true;
-            // If the player hit and has flagged this check recently
-            if (flag(V.write(verbose()).bool(true)) && shouldModifyPackets() && shouldCancel()) {
-                place.resync(); // Deny the block placement.
-            }
-        }
+        if (flagBuffer > 0 && holdsPlaces()) hold().gate(place);
     }
 
     // Use post flying because it has the correct rotation, and can't false easily.
     @Override
     public void onPostFlyingBlockPlace(BlockPlace place) {
-        if (place.getMaterial() == BlockIds.SCAFFOLDING) return;
-        if (!player.cameraEntity.isSelf()) return; // you don't send flying packets when spectating entities
-        if (player.inVehicle()) return;
-
-        // Don't flag twice
-        if (ignorePost) {
-            ignorePost = false;
+        boolean held = hold().gating(place);
+        if (place.getMaterial() == BlockIds.SCAFFOLDING
+                || !player.cameraEntity.isSelf() // you don't send flying packets when spectating entities
+                || player.inVehicle()) {
+            if (held) hold().settle(place, true);
             return;
         }
 
         // Ray trace to try and hit the target block.
-        boolean hit = didRayTraceHit(place);
-        // This can false with rapidly moving yaw in 1.8+ clients
-        if (!hit) {
-            flagBuffer = 1;
-            flag(V.write(verbose()).bool(false));
-        } else {
+        if (didRayTraceHit(place)) {
             flagBuffer = Math.max(0, flagBuffer - 0.1);
+            hold().settle(place, true);
+            return;
         }
+        flagBuffer = 1;
+        boolean drop = flag(V.write(verbose()).bool(held)) && shouldModifyPackets() && shouldCancel();
+        if (!held) return;
+        hold().settle(place, !drop);
+        if (drop) player.onPacketCancel();
+    }
+
+    // Minecraft#tick ends every client tick with ServerboundClientTickEndPacket, which bounds the hold
+    private boolean holdsPlaces() {
+        return shouldModifyPackets()
+                && cancelVL >= 0
+                && !player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)
+                && player.user.getCultConnection().packets().observed().supports(ServerboundPackets.CLIENT_TICK_END);
+    }
+
+    private ForwardHold hold() {
+        return player.user.getCultConnection().forwardHold();
     }
 
     private boolean didRayTraceHit(BlockPlace place) {

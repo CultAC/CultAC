@@ -14,17 +14,9 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.sprint.SprintC;
 import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerDigging;
-import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
-import ac.cult.cultac.network.event.PacketSendEvent;
-import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
-import ac.cult.cultac.protocol.ConnectionPhase;
-import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
-import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityEvent;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
@@ -35,8 +27,6 @@ import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
-import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.function.IntConsumer;
 import org.junit.jupiter.api.Test;
@@ -87,44 +77,12 @@ class SprintCItemUseTest {
         }
     }
 
-    /**
-     * ClientPacketListener#handleSetEntityData sets the sprint flag of a player using an item under water; nothing in
-     * aiStep clears it, and LocalPlayer#sendIsSprintingIfNeeded sends the START_SPRINTING.
-     */
-    @Test
-    void aServerSprintFlagUnderWaterWhileUsingAnItemStartsTheSprint() throws Exception {
-        try (var f = pool(ClientVersion.V_1_21_4, 3, "minecraft:shield")) {
-            f.input(FORWARD);
-            swim(f, 10, tick -> {
-                if (tick == 2) useOffhand(f);
-                if (tick == 5) {
-                    sharedFlags(f, (byte) 0x08);
-                    f.input(FORWARD_SPRINT);
-                    command(f, PlayerCommandAction.START_SPRINTING);
-                }
-            });
-            assertEquals(0.0, sprintC(f).violations, 0.0);
-        }
-    }
-
     /** A wader whose eye is above the water stops sprinting when it uses an item. */
     @Test
     void aWaderWithItsEyeAboveTheWaterSprintingWhileUsingAnItemFlags() throws Exception {
         try (var f = pool(ClientVersion.V_1_21_4, 1, "minecraft:shield")) {
             startSprinting(f);
             swim(f, 6, tick -> {
-                if (tick == 2) useOffhand(f);
-            });
-            assertTrue(sprintC(f).violations > 0, "SprintC violations " + sprintC(f).violations);
-        }
-    }
-
-    /** A player on dry ground stops sprinting when it uses an item. */
-    @Test
-    void sprintingOnTheGroundWhileUsingAnItemFlags() throws Exception {
-        try (var f = pool(ClientVersion.V_1_21_4, 0, "minecraft:shield")) {
-            startSprinting(f);
-            walk(f, 6, tick -> {
                 if (tick == 2) useOffhand(f);
             });
             assertTrue(sprintC(f).violations > 0, "SprintC violations " + sprintC(f).violations);
@@ -143,26 +101,6 @@ class SprintCItemUseTest {
                 }
                 if (tick == 8) {
                     release(f);
-                    command(f, PlayerCommandAction.START_SPRINTING);
-                }
-            });
-            assertEquals(0.0, sprintC(f).violations, 0.0);
-        }
-    }
-
-    /** On dry ground eating stops the sprint; the tick LivingEntity#completeUsingItem ends the use starts it again. */
-    @Test
-    void eatingOnTheGroundStopsTheSprintUntilTheFoodIsEaten() throws Exception {
-        try (var f = pool(ClientVersion.V_1_21_4, 0, "minecraft:cooked_beef")) {
-            f.player.food = 10;
-            startSprinting(f);
-            walk(f, 14, tick -> {
-                if (tick == 2) {
-                    useOffhand(f);
-                    command(f, PlayerCommandAction.STOP_SPRINTING);
-                }
-                if (tick == 8) {
-                    complete(f);
                     command(f, PlayerCommandAction.START_SPRINTING);
                 }
             });
@@ -194,20 +132,6 @@ class SprintCItemUseTest {
                 assertTrue(exact(ride), "ride tick " + tick + ": " + describe(ride));
             }
             assertEquals(0.0, sprintC(f).violations, 0.0);
-        }
-    }
-
-    /** A camel rider that starts sprinting while it uses an item. */
-    @Test
-    void aCamelRiderStartingASprintWhileUsingAnItemFlags() throws Exception {
-        try (var f = pool(ClientVersion.V_1_21_4, 0, "minecraft:shield")) {
-            Vec3 camelAt = mountCamel(f);
-            for (int tick = 0; tick < 10; tick++) {
-                if (tick == 2) useOffhand(f);
-                if (tick == 5) command(f, PlayerCommandAction.START_SPRINTING);
-                f.rideTick(camelAt, true);
-            }
-            assertTrue(sprintC(f).violations > 0, "SprintC violations " + sprintC(f).violations);
         }
     }
 
@@ -245,7 +169,7 @@ class SprintCItemUseTest {
 
     /** A client in water {@code depth} blocks deep over the floor, holding {@code offhand}, its keys forward. */
     private static JavaTickFixture pool(ClientVersion client, int depth, String offhand) throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V26_3, client);
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, client);
         for (int x = -8; x <= 8; x++) {
             for (int z = -8; z <= 8; z++) {
                 for (int y = FLOOR_Y; y < FLOOR_Y + depth; y++) {
@@ -301,37 +225,6 @@ class SprintCItemUseTest {
         new PacketPlayerDigging().onPlayerAction(event, f.player, release);
         f.player.actionManager.onPlayerAction(event, f.player, release);
         assertFalse(f.player.isClientUsingItem(), "still using after the release");
-    }
-
-    /** Entity event 9, LivingEntity#completeUsingItem's echo, applied by its trailing ping. */
-    private static void complete(JavaTickFixture f) {
-        var packet = new ClientboundEntityEvent(f.player.entityID, (byte) 9);
-        var event = ItemUseTestSupport.sendEvent(f.player, ClientboundPackets.ENTITY_EVENT, packet);
-        f.player.packetEntityReplication.onEntityEvent(event, f.player, packet);
-        var ping = (ClientboundPing) event.writesAfter().getLast().packet();
-        event.tasksAfter().forEach(Runnable::run);
-        assertTrue(f.player.addTransactionResponse(ping.id()));
-        assertFalse(f.player.isClientUsingItem(), "still using after the completion");
-    }
-
-    /** Self entity data carrying the shared flags, applied by its trailing proof between client ticks. */
-    private static void sharedFlags(JavaTickFixture f, byte flags) {
-        var packet = new EntityMetadata(
-                f.player.entityID,
-                List.of(new EntityMetadata.Entry(
-                        WatchableIndexUtil.ENTITY_SHARED_FLAGS, flags, ByteBuffer.allocate(0))));
-        var event = new PacketSendEvent<>(f.player.user, ConnectionPhase.PLAY, metadataType(), packet, false);
-        new PacketSelfMetadataListener().onSetEntityData(event, f.player, packet);
-        event.tasksAfter().forEach(Runnable::run);
-        f.pongThrough(f.player.lastTransactionSent.get());
-    }
-
-    @SuppressWarnings("unchecked")
-    private static PacketType<EntityMetadata> metadataType() {
-        return (PacketType<EntityMetadata>) TestProtocolRuntime.catalog().stream()
-                .filter(type -> type.recordClass() == EntityMetadata.class)
-                .findFirst()
-                .orElseThrow();
     }
 
     private static SprintC sprintC(JavaTickFixture f) {

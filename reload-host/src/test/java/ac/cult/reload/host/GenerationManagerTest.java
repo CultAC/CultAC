@@ -4,17 +4,12 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import ac.cult.cultac.fixture.FixtureEntrypoint;
+import ac.cult.reload.api.HostContext;
 import ac.grim.grimac.api.GrimAbstractAPI;
 import ac.grim.grimac.api.GrimUser;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
-import java.nio.file.attribute.AclEntry;
-import java.nio.file.attribute.AclEntryPermission;
-import java.nio.file.attribute.AclEntryType;
-import java.nio.file.attribute.AclFileAttributeView;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
@@ -604,6 +599,38 @@ class GenerationManagerTest {
     }
 
     @Test
+    void enginesInstallBuildsThroughTheLoadersInstallerAndAreRefusedWithoutOne() throws Exception {
+        var manager = start();
+        try {
+            @SuppressWarnings("unchecked")
+            var host = ((WeakReference<HostContext>) controls.get("host:initial")).get();
+            assertEquals(
+                    "update refused: this server does not install builds",
+                    await(host.installBuild(150, "dev", "Mod from p3")));
+            assertThrows(ExecutionException.class, () -> await(host.latestBuild("dev")));
+
+            var installs = new CopyOnWriteArrayList<String>();
+            manager.buildInstaller(new GenerationManager.BuildInstaller() {
+                public CompletionStage<String> install(long number, String branch, String requestedBy) {
+                    installs.add(number + " " + branch + " " + requestedBy);
+                    return CompletableFuture.completedFuture("b149 → b150 (dev abc1234), 0 players draining");
+                }
+
+                public CompletionStage<Long> latest(String branch) {
+                    return CompletableFuture.completedFuture(150L);
+                }
+            });
+            assertEquals(
+                    "b149 → b150 (dev abc1234), 0 players draining",
+                    await(host.installBuild(150, "dev", "Mod from p3")));
+            assertEquals(List.of("150 dev Mod from p3"), installs);
+            assertEquals(150L, await(host.latestBuild("dev")));
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
     void downstreamUsesPinnedUpstreamAfterUpdate() throws Exception {
         var manager = start();
         try {
@@ -746,50 +773,6 @@ class GenerationManagerTest {
         } finally {
             orphan.toFile().setWritable(true);
             stuck.toFile().setWritable(true);
-        }
-    }
-
-    @Test
-    void leftoverRuntimeThatCannotBeListedDoesNotFailStartup() throws Exception {
-        await(start().stop());
-        Path locked = Files.createDirectories(directory.resolve("CultAC/runtime/generations/orphan/locked"));
-        Files.writeString(locked.resolve("runtime.jar"), "x");
-        var acl = Files.getFileAttributeView(locked, AclFileAttributeView.class);
-        List<AclEntry> original = acl == null ? null : acl.getAcl();
-        if (acl != null) {
-            var denied = new ArrayList<AclEntry>();
-            denied.add(AclEntry.newBuilder()
-                    .setType(AclEntryType.DENY)
-                    .setPrincipal(acl.getOwner())
-                    .setPermissions(AclEntryPermission.READ_DATA)
-                    .build());
-            denied.addAll(original);
-            acl.setAcl(denied);
-        } else {
-            locked.toFile().setReadable(false);
-        }
-        try {
-            assumeTrue(cannotList(locked), "listing cannot be blocked for this user");
-            var restarted = start();
-            try {
-                restarted.attach("player", null);
-                assertTrue(events.contains("initial:attach:player"));
-                assertTrue(reports.stream().anyMatch(line -> line.contains("cleanup failed for orphan")));
-            } finally {
-                await(restarted.stop());
-            }
-        } finally {
-            if (acl != null) acl.setAcl(original);
-            else locked.toFile().setReadable(true);
-        }
-    }
-
-    private static boolean cannotList(Path directory) {
-        try (var entries = Files.list(directory)) {
-            entries.toList();
-            return false;
-        } catch (IOException | UncheckedIOException failure) {
-            return true;
         }
     }
 

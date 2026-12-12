@@ -1,11 +1,15 @@
 package ac.cult.cultac.events.packets.listeners;
 
+import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerLookAt;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerPosition;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerRotation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
@@ -14,12 +18,17 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
+import ac.cult.cultac.utils.math.CultMath;
+import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 
 public class PacketServerTeleport {
     private static final double MOVE_VEHICLE_SNAP_EPSILON = 1.0E-5D;
+    // Mth#RAD_TO_DEG: Entity#lookAt multiplies the double arctangent by this float.
+    private static final float RAD_TO_DEG = 180.0F / (float) Math.PI;
 
     // LOW
 
@@ -75,10 +84,115 @@ public class PacketServerTeleport {
     }
 
     @CultPacketHandler
+    public void onPlayerLookAt(
+            PacketSendEvent<ClientboundPlayerLookAt> event, CultPlayer player, ClientboundPlayerLookAt packet) {
+        if (player.isBedrockMovement()) return;
+        CultPlayer.TrackedTransaction proof = player.appendTrailingProofTransaction(event);
+        int transaction = proof == null ? player.lastTransactionSent.get() : proof.transaction();
+        // The next Rot carries the look only if no client tick runs between the packet and its proof.
+        if (proof != null && !event.isInsideBundle()) event.bundle();
+        player.latencyUtils.addRealTimeTask(transaction, () -> applyLookAt(player, packet));
+    }
+
+    /**
+     * ClientPacketListener#handleLookAt turns the player with Entity#lookAt from where it stands, and sends nothing:
+     * LocalPlayer#sendPosition reports the new look on the next tick. A look at an entity aims at the client's own copy
+     * of it, and at the sent point when the client has none.
+     */
+    private static void applyLookAt(CultPlayer player, ClientboundPlayerLookAt packet) {
+        player.horseMountLook.clear();
+        double targetX = packet.x();
+        double targetY = packet.y();
+        double targetZ = packet.z();
+        if (packet.atEntity()) {
+            if (packet.entityId() == player.entityID) {
+                targetX = player.x;
+                targetY = player.y + (packet.toEyes() ? player.getEyeHeight() : 0.0);
+                targetZ = player.z;
+            } else {
+                PacketEntity entity = player.compensatedEntities.getEntity(packet.entityId());
+                if (entity != null) {
+                    // EntityAnchorArgument.Anchor#apply takes the copy's Entity#position().
+                    Vec3 feet = entity.clientPhysicalPosition;
+                    // A rider's Entity#lookAt measures from its seat, not the vehicle position player.x/y/z holds.
+                    if (player.compensatedEntities.getSelf().getRiding() != null
+                            || player.getClientVersion().isOlderThan(ClientVersion.V_26_3)
+                            || packet.toEyes()
+                            || !placedOnlyByServer(entity)
+                            || entity.getRiding() != null
+                            || feet == null
+                            || !entity.clientPhysicalPositionExact) return;
+                    targetX = feet.x;
+                    targetY = feet.y;
+                    targetZ = feet.z;
+                }
+            }
+        }
+        double xd = targetX - player.x;
+        double yd = targetY - (player.y + (packet.fromEyes() ? player.getEyeHeight() : 0.0));
+        double zd = targetZ - player.z;
+        double sd = Math.sqrt(xd * xd + zd * zd);
+        float pitch = CultMath.wrapDegrees((float) (-(VanillaMath.atan2(yd, sd) * RAD_TO_DEG)));
+        float yaw = CultMath.wrapDegrees((float) (VanillaMath.atan2(zd, xd) * RAD_TO_DEG) - 90.0F);
+        // Entity#setYRot and Entity#setXRot discard a rotation that is not finite.
+        if (Float.isFinite(yaw)) {
+            player.xRot = yaw;
+            player.lastTickXRot = yaw;
+            player.headYaw = yaw;
+            player.unclampedHeadYaw = Float.NaN;
+            player.headArcFrom = Float.NaN;
+            player.mountYaw = Float.NaN;
+        }
+        if (Float.isFinite(pitch)) {
+            player.yRot = clamp(pitch % 360.0F, -90.0F, 90.0F);
+            player.lastTickYRot = player.yRot;
+        }
+    }
+
+    /** Kinds whose client copy moves only on the server's packets. */
+    private static boolean placedOnlyByServer(PacketEntity entity) {
+        if (entity instanceof PacketEntityPlayer remote && !remote.actionPresent) return false;
+        return entity.isLivingEntity()
+                || entity.isBoat()
+                || entity.isDisplay()
+                || entity.type == EntityTypeIds.INTERACTION
+                || entity.type == EntityTypeIds.END_CRYSTAL;
+    }
+
+    @CultPacketHandler
     public void onMoveVehicle(
             PacketSendEvent<ClientboundMoveVehicle> event, CultPlayer player, ClientboundMoveVehicle packet) {
-        if (player.isBedrockMovement()) return;
+        if (player.isBedrockMovement()) {
+            handleBedrockMoveVehicle(event, player, packet);
+            return;
+        }
         handleMoveVehicle(event, player, packet);
+    }
+
+    /**
+     * ServerGamePacketListenerImpl#handleMoveVehicle keeps the vehicle where it was when it rejects a move, and answers
+     * with that position. Geyser relays the answer as a teleporting actor move, which a Bedrock client does not snap
+     * its predicted vehicle to: a capture shows it close a third of the distance on each tick an answer arrives. A
+     * prediction correction places a predicted vehicle, as for a teleport of it, so the answer becomes one.
+     */
+    private void handleBedrockMoveVehicle(
+            PacketSendEvent<ClientboundMoveVehicle> event, CultPlayer player, ClientboundMoveVehicle vehicleMove) {
+        PacketEntity vehicle = BedrockVehicleControl.controlledVehicle(player);
+        Integer serverVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
+        if (vehicle == null || serverVehicle == null || serverVehicle != vehicle.getEntityId() || event.isCancelled())
+            return;
+        // Observing sends no correction of its own, so the server's answer goes to the client as it is.
+        if (player.isObserveOnly()) return;
+        event.setCancelled(true);
+        int vehicleId = vehicle.getEntityId();
+        Vec3 position = new Vec3(
+                vehicleMove.position().x(),
+                vehicleMove.position().y(),
+                vehicleMove.position().z());
+        // Only the position is the server's: it took its rotation from the move it rejected.
+        int transaction = player.lastTransactionSent.get();
+        player.runSafely(() -> player.bedrockState.movementCorrections.requestServerPosition(
+                player, vehicleId, position, transaction));
     }
 
     private void handlePlayerPosition(
@@ -90,6 +204,7 @@ public class PacketServerTeleport {
         Vec3 deltaMovement = new Vec3(
                 teleport.delta().x(), teleport.delta().y(), teleport.delta().z());
         RelativeFlag flags = new RelativeFlag(Relative.pack(teleport.relatives()));
+        // The rotation reported so far; the acceptance resolves the one the client handles the packet with.
         float sourceYaw = player.xRot;
         float sourcePitch = player.yRot;
         float finalYaw = calculateRotation(sourceYaw, teleport.yaw(), flags, RelativeFlag.Y_ROT);
@@ -138,7 +253,9 @@ public class PacketServerTeleport {
                         sourceYaw,
                         sourcePitch,
                         finalYaw,
-                        finalPitch);
+                        finalPitch,
+                        teleport.yaw(),
+                        teleport.pitch());
     }
 
     private void handlePlayerRotation(
@@ -227,7 +344,10 @@ public class PacketServerTeleport {
 
             PacketEntity controlledRoot = player.compensatedEntities.getEntity(rootVehicleId);
             if (controlledRoot != null) {
-                if (snaps) {
+                // The handler compares with the root as every earlier packet left it, which its proof shows.
+                if (player.compensatedEntities.vehicles.comparesMoveVehicleWithClientPosition()
+                        ? player.compensatedEntities.vehicles.moveVehicleSnaps(controlledRoot, finalPos)
+                        : snaps) {
                     controlledRoot.setPositionRaw(
                             GetBoundingBox.getPacketEntityBoundingBox(
                                     player, finalPos.x, finalPos.y, finalPos.z, controlledRoot),

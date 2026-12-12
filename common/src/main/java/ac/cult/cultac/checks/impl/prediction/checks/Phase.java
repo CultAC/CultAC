@@ -38,6 +38,15 @@ public class Phase extends Check implements PostPredictionListener {
         super(cultPlayer, INFO);
     }
 
+    // The moves in between went by unchecked: the next one starts from the position the server last accepted.
+    @Override
+    protected void onResume() {
+        boolean bedrock = player.isBedrockMovement();
+        oldBox = bedrock ? null : boxAt(new Vec3(player.x, player.y, player.z), 1.8f, false);
+        travelScale = Float.NaN;
+        if (!bedrock) seatTaken = player.compensatedEntities.lastRideTickSeat();
+    }
+
     SimpleCollisionBox oldBox = null;
     // Read only within one checkMovement call; never stored.
     private final SimpleCollisionBox newBoxScratch = new SimpleCollisionBox();
@@ -123,7 +132,8 @@ public class Phase extends Check implements PostPredictionListener {
         Map<BlockPos, GhostBlockMitigator.GhostData> ghostDataMap = player.getGhostBlockMitigator().unknownStuff;
         boolean hasGhostBlocks = !ghostDataMap.isEmpty();
 
-        for (SimpleCollisionBox box : boxes) {
+        for (int i = 0, size = boxes.size(); i < size; i++) {
+            SimpleCollisionBox box = boxes.get(i);
             if (intersects(newBox, box, bedrock) && !intersects(oldBox, box, bedrock)) {
                 BlockPos blockPos = BlockPos.containing(
                         (box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2, (box.minZ + box.maxZ) / 2);

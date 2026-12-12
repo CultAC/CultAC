@@ -62,6 +62,8 @@ public class BlockPlace {
     private final boolean block;
 
     public final int sequence;
+    /** The position the client claimed before this use; Minecraft#pick casts the use's ray from its eye. */
+    public final Vec3 clientPosition;
 
     public BlockPlace(
             CultPlayer player,
@@ -87,6 +89,7 @@ public class BlockPlace {
         this.itemStack = itemStack;
         this.blockPosition = blockPosition == null ? null : blockPosition.immutable();
         this.sequence = sequence;
+        this.clientPosition = player.packetStateData.clientSidePosition;
 
         BlockDefinition placedType = resolvePlacedType(itemStack.getItem());
         this.material = placedType == null ? BlockIds.FIRE : placedType;
@@ -202,7 +205,7 @@ public class BlockPlace {
 
     // I believe this is correct, although I'm using a method here just in case it's a tick off... I don't trust Mojang
     public boolean isSecondaryUse() {
-        return player.isSneaking;
+        return player.isServerShiftKeyDown();
     }
 
     public Direction getDirection() {

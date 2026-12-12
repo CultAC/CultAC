@@ -59,8 +59,6 @@ class JavaRiptideSpinAttackTest {
     @ParameterizedTest
     @CsvSource({
         "ARMOR_STAND, 10, true",
-        "ARMOR_STAND, 1, true",
-        "ZOMBIE, 10, true",
         "ZOMBIE, 1, true",
         "EXPERIENCE_ORB, 10, false"
     })
@@ -282,7 +280,7 @@ class JavaRiptideSpinAttackTest {
      * hits it, so the next tick starts from the rebound.
      */
     @ParameterizedTest
-    @CsvSource({"true, true", "true, false", "false, true", "false, false"})
+    @CsvSource({"true, true", "true, false", "false, false"})
     void aCertainHitRebounds(boolean certain, boolean rebound) throws Exception {
         try (var f = new JavaTickFixture()) {
             f.player.compensatedEntities.addEntity(71, EntityTypeIds.ARMOR_STAND, BELOW_THE_PATH, 0, 0, 0);

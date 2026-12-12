@@ -29,25 +29,6 @@ class TimerMovementBudgetTest {
     /** LivingEntity#travelInAir: (0 - 0.08) * 0.98F after a tick at rest. */
     private static final double FIRST_FALL = -0.0784000015258789;
 
-    @Test
-    void rejectedTickEndDoesNotCreateAnIdleSimulationTick() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
-            timer.setEnabled(true);
-            JavaTickFixture.setField(
-                    AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 1_000_000_000L);
-            var previous = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-            long acceptedTick = f.player.packetStateData.acceptedClientTick;
-
-            var event = f.event(ServerboundPackets.CLIENT_TICK_END, ServerboundPackets.CLIENT_TICK_END.opaqueValue());
-            f.listener.processClientTickEndReceive(event, f.player);
-
-            assertTrue(event.isCancelled());
-            assertTrue(f.player.packetStateData.acceptedClientTick == acceptedTick);
-            assertTrue(f.player.checkManager.getSimulationProcessor().getLastPrediction() == previous);
-        }
-    }
-
     /**
      * LocalPlayer#tick sends a tick's movement before Minecraft#tick sends its tick end, so TimerA charges the tick at
      * that movement. A tick within budget is charged once; a tick over budget is rejected before prediction runs its

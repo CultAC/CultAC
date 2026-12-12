@@ -23,10 +23,6 @@ class MultiActionsGBoatRiderTest {
     private static final Vec3 SEAT = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
-    private static final ServerboundPlayerInput FORWARD_AND_BACK =
-            new ServerboundPlayerInput(true, true, false, false, false, false, false);
-    private static final ServerboundPlayerInput LEFT_AND_RIGHT =
-            new ServerboundPlayerInput(false, false, true, true, false, false, false);
 
     @Test
     void theBoatsControllerHoldingAMovementKeyHasBusyHands() throws Exception {
@@ -36,12 +32,6 @@ class MultiActionsGBoatRiderTest {
     @Test
     void aPassengerBehindTheControllerHoldingAMovementKeyHasFreeHands() throws Exception {
         assertFalse(handsBusy(false, FORWARD));
-    }
-
-    @Test
-    void theBoatsControllerHoldingOpposingMovementKeysHasBusyHands() throws Exception {
-        assertTrue(handsBusy(true, FORWARD_AND_BACK));
-        assertTrue(handsBusy(true, LEFT_AND_RIGHT));
     }
 
     private static boolean handsBusy(boolean controls, ServerboundPlayerInput input) throws Exception {

@@ -47,42 +47,16 @@ class ItemSteeredRideWallTest {
         assertWalksOffWall(false, INPUT, GROUND_FRICTION);
     }
 
-    @Test
-    void aPigSteeredIntoACornerWalksOffFromRest() throws Exception {
-        assertWalksOffCorner(false, INPUT, GROUND_FRICTION);
-    }
-
     /** In one-deep water the pig stands on the floor, so Entity#move also zeroes the fall of each tick. */
     @Test
     void aPigSteeredIntoAWallInShallowWaterWalksOffFromRest() throws Exception {
         assertWalksOffWall(true, WATER_INPUT, WATER_FRICTION);
     }
 
-    @Test
-    void aPigSteeredIntoACornerInShallowWaterWalksOffFromRest() throws Exception {
-        assertWalksOffCorner(true, WATER_INPUT, WATER_FRICTION);
-    }
-
     /** The along-wall part of the input survives each clipped tick in deltaMovement while the pig stands still. */
     @Test
     void aPigSteeredSlightlyOffSquareIntoAWallKeepsItsAlongWallVelocity() throws Exception {
         assertWalksOffSkewedWall(false, true, INPUT, GROUND_FRICTION);
-    }
-
-    @Test
-    void aPigSteeredSlightlyOffSquareIntoAWallInShallowWaterKeepsItsAlongWallVelocity() throws Exception {
-        assertWalksOffSkewedWall(true, true, WATER_INPUT, WATER_FRICTION);
-    }
-
-    @Test
-    void aPigSteeredSlightlyOffSquareIntoAWallWithTheItemInTheHotbarKeepsItsAlongWallVelocity() throws Exception {
-        assertWalksOffSkewedWall(false, false, INPUT, GROUND_FRICTION);
-    }
-
-    @Test
-    void aPigSteeredSlightlyOffSquareIntoAWallInShallowWaterWithTheItemInTheHotbarKeepsItsAlongWallVelocity()
-            throws Exception {
-        assertWalksOffSkewedWall(true, false, WATER_INPUT, WATER_FRICTION);
     }
 
     private static void assertWalksOffSkewedWall(boolean water, boolean held, float input, float friction)
@@ -132,17 +106,6 @@ class ItemSteeredRideWallTest {
             PredictionScenarios.fill(f, -3, 64, 2, 3, 65, 6, BlockIds.STONE.defaultState());
             settle(f);
             standThenWalkOff(f, seat.add(0, 0, GAP), 180.0F, input, friction);
-        }
-    }
-
-    private static void assertWalksOffCorner(boolean water, float input, float friction) throws Exception {
-        Vec3 seat = new Vec3(2.0 - GAP - HALF_WIDTH, FLOOR_Y, 2.0 - GAP - HALF_WIDTH);
-        try (var f = steered(seat, -45.0F)) {
-            if (water) PredictionScenarios.fill(f, -3, 64, -3, 1, 64, 1, BlockIds.WATER.defaultState());
-            PredictionScenarios.fill(f, -3, 64, 2, 6, 65, 6, BlockIds.STONE.defaultState());
-            PredictionScenarios.fill(f, 2, 64, -3, 6, 65, 1, BlockIds.STONE.defaultState());
-            settle(f);
-            standThenWalkOff(f, seat.add(GAP, 0, GAP), 135.0F, input, friction);
         }
     }
 

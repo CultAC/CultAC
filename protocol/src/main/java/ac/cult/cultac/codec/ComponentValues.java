@@ -77,12 +77,15 @@ final class ComponentValues {
         private final ValueContext context;
         private final CompoundTag patch = new CompoundTag(), layouts = new CompoundTag();
         private final ArrayList<ValueContext> forks;
+        /** The namespaced key of each present component, in the order of {@link #forks}. */
+        private final ArrayList<String> keys;
 
         private ItemComponents(Item item, ValueContext context) {
             this.item = item;
             this.context = context;
             var values = item.dataContainer().data().values();
             forks = new ArrayList<>(values.size());
+            keys = new ArrayList<>(values.size());
             for (var data : values) {
                 String name = Key.stripMinecraftNamespace(data.key().identifier());
                 if (data.isEmpty()) {
@@ -90,13 +93,15 @@ final class ComponentValues {
                     continue;
                 }
                 var fork = context.fork();
-                patch.put(Key.namespaced(name), component(data, fork));
+                String key = Key.namespaced(name);
+                patch.put(key, component(data, fork));
                 forks.add(fork);
+                keys.add(key);
             }
             int next = 0;
             for (var data : values) {
                 if (data.isEmpty()) continue;
-                String key = Key.namespaced(data.key().identifier());
+                String key = keys.get(next);
                 var detail = valueLayout(data, patch.get(key), forks.get(next++));
                 if (!detail.isEmpty()) layouts.put(key, detail);
             }
@@ -111,17 +116,21 @@ final class ComponentValues {
             return layouts;
         }
 
-        /** The present components' encodings, keyed by namespaced component name. */
-        Map<String, WireValueDecoder.ComponentEncoding> encodings() {
+        /**
+         * The present components' encodings, keyed by namespaced component name; {@code capacity} sizes the scratch
+         * buffer, which grows past it as needed.
+         */
+        Map<String, WireValueDecoder.ComponentEncoding> encodings(int capacity) {
             var encodings = new HashMap<String, WireValueDecoder.ComponentEncoding>();
-            ByteBuf scratch = Unpooled.buffer();
+            if (keys.isEmpty()) return encodings;
+            ByteBuf scratch = Unpooled.buffer(capacity);
             try {
                 int next = 0;
                 for (var data : item.dataContainer().data().values()) {
-                    if (!data.isEmpty())
-                        encodings.put(
-                                Key.namespaced(data.key().identifier()),
-                                wireEncoding(data, context, forks.get(next++), scratch));
+                    if (!data.isEmpty()) {
+                        String key = keys.get(next);
+                        encodings.put(key, wireEncoding(data, context, forks.get(next++), scratch));
+                    }
                 }
             } finally {
                 scratch.release();
@@ -345,15 +354,20 @@ final class ComponentValues {
                             potion.customName()));
         }
         if (value instanceof Consumable1_21_2 consumable) {
-            return NbtOps.serialize(
+            var sound = context instanceof ValueContext source
+                    ? ModelSounds.modelled(consumable.sound(), source)
+                    : consumable.sound();
+            Tag result = NbtOps.serialize(
                     context,
-                    Consumable1_21_2.TYPE26_3,
+                    modelType(name),
                     new Consumable1_21_2(
                             consumable.consumeSeconds(),
                             consumable.animationType(),
-                            consumable.sound(),
+                            sound,
                             consumable.hasConsumeParticles(),
                             ComponentConsumeValues.normalized(consumable.consumeEffects())));
+            ModelSounds.silence(result, "sound", sound);
+            return result;
         }
         if (value instanceof DeathProtection protection) {
             return NbtOps.serialize(
@@ -376,21 +390,48 @@ final class ComponentValues {
             return new StringTag(context.registryAccess()
                     .registryKey("block_transformer", (Integer) value)
                     .toString());
-        if (value instanceof Equippable equipment
-                && context instanceof ValueContext source
-                && !source.version().atLeast(ac.cult.cultac.protocol.ProtocolVersion.V1_21_6)) {
-            return NbtOps.serialize(context, Equippable.TYPE1_21_5, equipment);
+        if (value instanceof Equippable equipment && context instanceof ValueContext source) {
+            // Wire schemas before 1.21.6 have no shearing fields; their record's shearing sound is a placeholder.
+            boolean shears = source.version().atLeast(ac.cult.cultac.protocol.ProtocolVersion.V1_21_6);
+            var equip = ModelSounds.modelled(equipment.soundEvent(), source);
+            var shearing = shears ? ModelSounds.modelled(equipment.shearingSound(), source) : null;
+            Tag result = NbtOps.serialize(
+                    context,
+                    shears || ModelSounds.optional() ? modelType(name) : Equippable.TYPE1_21_5,
+                    new Equippable(
+                            equipment.equipmentSlot(),
+                            equip,
+                            equipment.model(),
+                            equipment.cameraOverlay(),
+                            equipment.allowedEntities(),
+                            equipment.dispensable(),
+                            equipment.swappable(),
+                            equipment.damageOnHurt(),
+                            equipment.equipOnInteract(),
+                            equipment.canBeSheared(),
+                            shearing));
+            ModelSounds.silence(result, "equip_sound", equip);
+            if (shears) ModelSounds.silence(result, "shearing_sound", shearing);
+            return result;
         }
         // Opaque values must not be cast to a newer version's record type. Their
         // source reader/writer owns that schema, including components since removed.
         if (!WireValueDecoder.PROJECTED_COMPONENTS.contains(name))
             return TextValues.component(
                     name, NbtOps.serialize(context, (Type) data.key().type(), value));
-        int id = ac.cult.cultac.protocol.data.ModelRegistryData.load(ac.cult.cultac.protocol.ProtocolVersion.V26_3)
+        return NbtOps.serialize(context, modelType(name), value);
+    }
+
+    /** The model's type of component {@code name}, whose persistent form a projected value takes. */
+    @SuppressWarnings("rawtypes")
+    private static Type modelType(String name) {
+        int id = ac.cult.cultac.protocol.data.ModelRegistryData.load(ac.cult.cultac.protocol.ProtocolVersion.MODEL)
                 .registry("minecraft:data_component_type")
                 .id(Key.namespaced(name));
-        var key = VersionedTypes.V26_3.structuredData().key(id);
+        var key = PrivateCodecService.types(ac.cult.cultac.protocol.ProtocolVersion.MODEL)
+                .structuredData()
+                .key(id);
         if (key == null) throw new IllegalArgumentException("Missing model component " + name);
-        return NbtOps.serialize(context, (Type) key.type(), value);
+        return key.type();
     }
 }

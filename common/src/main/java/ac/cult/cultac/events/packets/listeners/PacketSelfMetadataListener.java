@@ -1,6 +1,6 @@
 package ac.cult.cultac.events.packets.listeners;
 
-import ac.cult.cultac.CultAPI;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
@@ -10,11 +10,14 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundAnimate;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSwingAnimation;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.EntityPose;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.data.SprintingState;
 import ac.cult.cultac.utils.data.TrackerData;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityUtil;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.ClientSleepingPosition;
 import ac.cult.cultac.utils.nmsutil.RiptideUtil;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.util.ArrayList;
@@ -53,6 +56,7 @@ public class PacketSelfMetadataListener {
         List<EntityMetadata.Entry> packedItems = entityMetadataPacket.packedItems();
         final boolean spoofHealth = player.spoofHealth;
         final int observedEntityId = entityMetadataPacket.id();
+        if (observedEntityId != player.entityID) trackRemoteSleeper(player, observedEntityId, packedItems);
 
         if (observedEntityId == player.entityID) {
             // If we send multiple transactions, we are very likely to split them
@@ -155,7 +159,10 @@ public class PacketSelfMetadataListener {
                     }
                     player.refreshPlayerPose();
                 };
-                addTaskAfterPacketProof(event, player, applyBedMetadata);
+                // LivingEntity#onSyncedDataUpdated runs setPosToBed as the data is handled, before the next aiStep. The
+                // Bedrock bridge delivers its own sleep state later and keeps the ping after the packet's group.
+                if (player.isBedrockMovement()) addTaskAfterPacketProof(event, player, applyBedMetadata);
+                else addTaskBeforeNextTick(event, player, applyBedMetadata);
             }
 
             EntityMetadata.Entry handState =
@@ -165,10 +172,13 @@ public class PacketSelfMetadataListener {
             if (handState != null && handState.value() instanceof Byte) {
                 Object handValue = handState.value();
                 boolean isRiptiding = (((byte) handValue) & 0x04) > 0;
+                // resyncItemUse repeats the server's byte: the client reacts to it, the server view does not change.
+                boolean resent = player.resendingSelfLivingFlags;
+                if (!resent) player.serverSentSelfLivingFlags = handState.detach();
 
                 if (player.usesModernJavaItemUse()) {
                     var proof = player.appendTrailingProofTransaction(event);
-                    player.itemUseBurst.serverFlags((byte) handValue, proof);
+                    if (!resent) player.itemUseBurst.serverFlags((byte) handValue, proof);
                     if (proof != null) {
                         if (!event.isInsideBundle()) event.bundle();
                         player.latencyUtils.addRealTimeTask(proof.transaction(), () -> {
@@ -218,7 +228,7 @@ public class PacketSelfMetadataListener {
                     }
                     // don't spoof health of entities we're riding
                     if (player.getRidingVehicleId() == observedEntityId) break;
-                    if (CultAPI.INSTANCE.getConfigManager().isObserveOnly()) break;
+                    if (player.isObserveOnly()) break;
 
                     if (!changed) packedItems = new ArrayList<>(packedItems);
                     packedItems.set(i, EntityMetadata.Entry.health(packedItem.id(), event.getDecodedProtocol(), 1.0f));
@@ -254,11 +264,45 @@ public class PacketSelfMetadataListener {
             if (player.isBedrockMovement()) {
                 return;
             }
-            addTaskAfterPacketProof(event, player, () -> {
+            addTaskBeforeNextTick(event, player, () -> {
+                if (player.isInBed && player.bedPosition != null) {
+                    ClientSleepingPosition.stopSleeping(
+                            player,
+                            BlockPos.containing(player.bedPosition.x, player.bedPosition.y, player.bedPosition.z));
+                }
                 player.isInBed = false;
                 player.refreshPlayerPose();
             });
+        } else if (action == wakeUp && !player.isBedrockMovement()) {
+            int sleeperId = animation.entityId();
+            TrackerData tracked = player.compensatedEntities.getTrackedEntity(sleeperId);
+            // ClientPacketListener#handleAnimate casts the entity it wakes to Player.
+            if (tracked == null || tracked.getEntityType() != EntityTypeIds.PLAYER) return;
+            BlockPos bed = tracked.getSleepingPos();
+            // LivingEntity#stopSleeping ends in clearSleepingPos, whatever its synced data is sent next.
+            tracked.setSleepingPos(null);
+            addTaskBeforeNextTick(event, player, () -> {
+                PacketEntity sleeper = player.compensatedEntities.getEntity(sleeperId);
+                if (sleeper == null) return;
+                // LivingEntity#stopSleeping sets Pose.STANDING whether or not it finds a bed, and the pose data the
+                // server sends for the wake-up comes after this packet.
+                int handled = player.lastTransactionReceived.get();
+                sleeper.onPose(EntityPose.STANDING, handled);
+                sleeper.onSizeHandled(handled);
+                if (bed != null) ClientSleepingPosition.stopSleeping(player, bed);
+            });
         }
+    }
+
+    /** The sleeping position another player's synced data holds once the client has handled this packet. */
+    private static void trackRemoteSleeper(CultPlayer player, int entityId, List<EntityMetadata.Entry> packedItems) {
+        EntityMetadata.Entry bed = WatchableIndexUtil.getIndex(packedItems, WatchableIndexUtil.LIVING_SLEEPING_POS);
+        if (bed == null || !(bed.value() instanceof Optional<?> position)) return;
+        // Only AbstractBedBlock#onStopSleeping of a 26.3+ client changes the world a remote sleeper wakes in.
+        if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_26_3)) return;
+        TrackerData tracked = player.compensatedEntities.getTrackedEntity(entityId);
+        if (tracked == null || tracked.getEntityType() != EntityTypeIds.PLAYER) return;
+        tracked.setSleepingPos((BlockPos) position.orElse(null));
     }
 
     // Before 26.3, LocalPlayer#swing sends ServerboundSwingPacket from ClientPacketListener#handleAnimate.
@@ -285,6 +329,21 @@ public class PacketSelfMetadataListener {
             player.latencyUtils.addRealTimeTaskNow(task);
             return;
         }
+        player.latencyUtils.addRealTimeTask(proof.transaction(), task);
+    }
+
+    /**
+     * Runs {@code task} once the client has handled the event's packet and before its next tick: the client handles
+     * a bundle in one task, so a ping bundled after the packet is answered with no tick in between. With no ping to
+     * bundle, the next one sent after the packet proves it, without that bound.
+     */
+    private static void addTaskBeforeNextTick(PacketSendEvent<?> event, CultPlayer player, Runnable task) {
+        CultPlayer.TrackedTransaction proof = player.appendTrailingProofTransaction(event);
+        if (proof == null) {
+            addTaskAfterPacketProof(event, player, task);
+            return;
+        }
+        if (!event.isInsideBundle()) event.bundle();
         player.latencyUtils.addRealTimeTask(proof.transaction(), task);
     }
 

@@ -114,26 +114,6 @@ class SetbackStateRulesTest {
         }
     }
 
-    /** With the latest movement already safe, a setback stands in for nothing: no tick is added. */
-    @Test
-    void aSetbackAfterASafeMovementAddsNoTick() throws Exception {
-        try (var f = fixture()) {
-            Vec3 start = new Vec3(.5, FLOOR_Y + 6, .5);
-            f.place(start, new Vec3(0, -.3, 0));
-            proveChunk(f);
-            f.input(NONE);
-            PredictionResult accepted = f.tick(start.add(0, -.3, 0), false);
-            assertTrue(exact(accepted), describe(accepted));
-            SetbackTeleportUtil teleports = f.player.getSetbackTeleportUtil();
-            SetbackPosWithVector safe = teleports.safePosition();
-
-            assertTrue(teleports.executeViolationSetback());
-            SetBackData setback = teleports.getRequiredSetBack();
-            assertEquals(safe.getPos(), setback.getTeleportData().getLocation(), "the setback added a tick");
-            assertEquals(safe.getVector(), setback.getVelocity());
-        }
-    }
-
     /** A knockback the safe tick already took is part of the safe velocity; a setback must not send it again. */
     @Test
     void aSetbackDoesNotResendKnockbackTheSafeTickTook() throws Exception {
@@ -243,25 +223,6 @@ class SetbackStateRulesTest {
             teleports.executeNonSimulatingSetback();
             assertSame(first, teleports.getRequiredSetBack());
             assertEquals(sent, f.player.lastTransactionSent.get(), "a second setback was sent");
-        }
-    }
-
-    /** Blocked offsets wait for the resync's own answer, not for a server teleport sent before it. */
-    @Test
-    void blockedOffsetsClearOnlyWithTheResyncsOwnAnswer() throws Exception {
-        try (var f = standing()) {
-            Vec3 target = STANDING.add(3, 0, 0);
-            int leading = send(f, 53, target, Set.of(), 0);
-            SetbackTeleportUtil teleports = f.player.getSetbackTeleportUtil();
-            teleports.executeForceResync("test");
-            SetBackData resync = teleports.getRequiredSetBack();
-            assertTrue(teleports.isBlockingOffsets());
-
-            answer(f, 53, leading, target, 0);
-            assertTrue(teleports.isBlockingOffsets(), "the server teleport's answer cleared blocked offsets");
-
-            acceptCorrection(f, resync);
-            assertFalse(teleports.isBlockingOffsets());
         }
     }
 

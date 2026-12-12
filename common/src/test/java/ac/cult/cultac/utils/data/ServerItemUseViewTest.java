@@ -2,8 +2,12 @@ package ac.cult.cultac.utils.data;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.cultac.utils.inventory.ItemUtil;
+import com.google.gson.JsonParser;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 class ServerItemUseViewTest {
@@ -41,6 +45,16 @@ class ServerItemUseViewTest {
             for (int i = 0; i < count; i++) {
                 now += TICK;
                 if (clockFollows) clock = now - TICK / 2;
+                view.tickEnd(evidence, clock, now);
+            }
+        }
+
+        /** ItemUseBurst#onPlayerTickEnd: whether the client-view hand holds the used item, then the tick. */
+        void holding(int count, boolean holds, ServerItemUseView.Evidence evidence) {
+            for (int i = 0; i < count; i++) {
+                now += TICK;
+                clock = now - TICK / 2;
+                if (view.activeItem(false) != null) view.clientHolds(holds);
                 view.tickEnd(evidence, clock, now);
             }
         }
@@ -152,9 +166,102 @@ class ServerItemUseViewTest {
         // A later plugin start is bounded by its own observation, not the rejected packet.
         h.now += 10 * TICK;
         h.view.serverFlags(true, false, 1, h.now);
+        h.view.acknowledge(1, h.now);
         h.view.serverFlags(false, false, ServerItemUseView.NO_PROOF, h.now + 4 * TICK);
-        assertEquals(4, h.last().expected(), 1e-9);
+        // Four periods, less the one a server-started use is not charged.
+        assertEquals(3, h.last().expected(), 1e-9);
         assertEquals(0, h.last().ticks());
+    }
+
+    /**
+     * A use the server started in the offhand that the player is not holding, in microseconds: the clear and
+     * the flag at their sends, the two tick ends the client sent before it handled them, their pongs, and the
+     * release Minecraft#handleKeybinds sends at the next tick, before that tick travels.
+     */
+    private static ServerItemUseView.Outcome serverStartedTap(
+            long clear, long flag, long end1, long end2, long clearPong, long flagPong, long release) {
+        var h = new Harness();
+        h.view.charge(0.95);
+        h.view.serverFlags(false, true, 1, clear * 1000);
+        h.view.serverFlags(true, true, 2, flag * 1000);
+        // Every ping acknowledged by these tick ends was sent before the flag.
+        h.view.tickEnd(SLOWED, clear * 1000, end1 * 1000);
+        h.view.tickEnd(SLOWED, clear * 1000, end2 * 1000);
+        h.view.acknowledge(1, clearPong * 1000);
+        h.view.acknowledge(2, flagPong * 1000);
+        h.view.release(release * 1000);
+        assertEquals(1, h.finished.size());
+        assertTrue(h.traced("without a use packet"));
+        return h.last();
+    }
+
+    @Test
+    void aServerStartedUseTheClientReleasesAtItsNextTickOwesNothing() {
+        // hoplite capture 01a1f48c (26.3): an Interaction click makes the server start a golden carrot in
+        // the offhand, three times; each release arrives 2.8 to 2.9 periods after its flag with two tick
+        // ends between, which was charged as 0.685, 0.732 and 0.793 ticks of debt.
+        long[][] taps = {
+            {3_985_582, 3_986_271, 4_035_822, 4_079_275, 4_110_636, 4_110_674, 4_127_606},
+            {7_035_780, 7_036_044, 7_079_903, 7_128_610, 7_160_755, 7_160_774, 7_179_832},
+            {9_879_546, 9_880_557, 9_928_911, 9_979_353, 10_010_910, 10_010_934, 10_027_534},
+        };
+        for (long[] t : taps) {
+            var outcome = serverStartedTap(t[0], t[1], t[2], t[3], t[4], t[5], t[6]);
+            // Both tick ends precede the client's processing of the flag, so it was not using in either.
+            assertEquals(0, outcome.ticks());
+            assertEquals(0, outcome.debt(), 1e-9);
+        }
+    }
+
+    @Test
+    void aServerStartedUseIsStillChargedPastItsOneUnalignedPeriod() {
+        // Stalled through the whole consumption: only the period between two ticks is not charged.
+        var stalled = new Harness();
+        stalled.view.serverFlags(true, false, 1, stalled.now);
+        stalled.view.acknowledge(1, stalled.now);
+        stalled.now += 32 * TICK;
+        stalled.view.serverComplete(2, stalled.now, TICK);
+        stalled.view.acknowledge(2, stalled.now);
+        assertEquals(31, stalled.last().debt(), 1e-9);
+
+        // Moving unslowed through it pays nothing either.
+        var unslowed = new Harness();
+        unslowed.view.serverFlags(true, false, 1, unslowed.now);
+        unslowed.view.acknowledge(1, unslowed.now);
+        unslowed.ticks(32, UNSLOWED, true);
+        unslowed.view.serverComplete(2, unslowed.now, TICK);
+        unslowed.view.acknowledge(2, unslowed.now);
+        assertEquals(32, unslowed.last().unslowed());
+        assertEquals(31, unslowed.last().debt(), 1e-9);
+    }
+
+    @Test
+    void theUnalignedPeriodOfAServerStartedUseIsNeverCredit() {
+        // 2.3 periods against two slowed ticks: the 0.3 is not charged, and nothing is left over.
+        var partial = new Harness();
+        partial.view.serverFlags(true, false, 1, partial.now);
+        partial.ticks(2, SLOWED, true);
+        partial.view.release(partial.now + 3 * TICK / 10);
+        assertEquals(0, partial.last().debt(), 1e-9);
+
+        // Three slowed ticks in 2.5 periods were already half a tick of credit, and stay that.
+        var paid = new Harness();
+        paid.view.serverFlags(true, false, 1, paid.now);
+        paid.now -= TICK / 2;
+        paid.ticks(3, SLOWED, true);
+        paid.view.release(paid.now);
+        assertEquals(2.5, paid.last().expected(), 1e-9);
+        assertEquals(-0.5, paid.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aUseTheClientStartedIsChargedToItsReleaseInFull() {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(2, SLOWED, true);
+        h.view.release(h.now + 9 * TICK / 10);
+        assertEquals(2.9, h.last().expected(), 1e-9);
+        assertEquals(0.9, h.last().debt(), 1e-9);
     }
 
     @Test
@@ -313,6 +420,57 @@ class ServerItemUseViewTest {
         assertTrue(h.traced("t=6 client view lost minecraft:golden_apple: tentative local stop at +300.0ms"));
         assertTrue(h.traced("server sent slot: server keeps minecraft:golden_apple, local stop refuted"));
         assertTrue(h.traced("proof 2 acknowledged"));
+    }
+
+    @Test
+    void theItemReturnedToAHandTheServerEmptiedAsksForTheUseFlagsOnce() {
+        var h = new Harness();
+        h.start(1);
+        ticks(h, 2, true, SLOWED);
+        // A kit reload: the hand is emptied and refilled between two server entity ticks.
+        h.view.serverTookItem("server sent slot");
+        assertTrue(h.view.serverReturnedItem("server sent slot"));
+        assertFalse(h.view.serverReturnedItem("server sent slot"));
+        h.view.serverTookItem("server sent slot");
+        assertTrue(h.view.serverReturnedItem("server sent slot"));
+        assertTrue(h.traced("server sent slot: the used hand no longer holds minecraft:golden_apple"));
+    }
+
+    @Test
+    void theItemReturnedAfterALocalStopAsksForTheUseFlags() {
+        var h = new Harness();
+        h.start(1);
+        ticks(h, 2, true, SLOWED);
+        ticks(h, 1, false, UNSLOWED);
+        assertTrue(h.view.serverReturnedItem("server sent slot"));
+        assertTrue(h.traced("server sent slot: server keeps minecraft:golden_apple, local stop refuted"));
+    }
+
+    @Test
+    void anUndisturbedHandNeedsNoUseFlags() {
+        var h = new Harness();
+        // Without a use, and for a slot that only repeats the held item.
+        assertFalse(h.view.serverReturnedItem("server sent slot"));
+        h.view.serverTookItem("server sent slot");
+        h.start(1);
+        ticks(h, 2, true, SLOWED);
+        assertFalse(h.view.serverReturnedItem("server sent slot"));
+    }
+
+    @Test
+    void aUseTheServerKeptThroughAnEmptiedHandStaysCharged() {
+        var h = new Harness();
+        h.start(1);
+        ticks(h, 2, true, SLOWED);
+        h.view.serverTookItem("server sent slot");
+        assertTrue(h.view.serverReturnedItem("server sent slot"));
+        // The client stopped on the emptied hand and ignores the resent flags.
+        ticks(h, 30, false, UNSLOWED);
+        h.view.serverComplete(2, h.now, TICK);
+        h.view.acknowledge(2, h.now);
+        assertEquals(32, h.last().ticks());
+        assertEquals(30, h.last().unslowed());
+        assertEquals(30, h.last().debt(), 1e-9);
     }
 
     @Test
@@ -573,5 +731,340 @@ class ServerItemUseViewTest {
         }
         assertEquals(List.of(), flagged);
         assertTrue(balance.balance() <= 0, "balance " + balance.balance());
+    }
+
+    /** A press the client's own stack starts no use at, confirmed by the server's flag at proof 7. */
+    private static Harness unstartedPress(ServerItemUseView.Profile profile) {
+        var h = new Harness();
+        h.profile = profile;
+        h.view.use(false, 1, h.now, List.of(), false);
+        h.view.serverFlags(true, false, 7, h.now + 1_000_000L);
+        return h;
+    }
+
+    @Test
+    void aPressTheClientsStackCannotStartIsChargedFromTheConfirmingFlagsProof() {
+        var h = unstartedPress(FOOD);
+        h.ticks(3, UNSLOWED, true);
+        h.view.acknowledge(7, h.now);
+        h.ticks(10, SLOWED, true);
+        h.view.release(h.now);
+        assertEquals(10, h.last().expected(), 1e-9);
+        assertEquals(10, h.last().ticks());
+        assertEquals(0, h.last().unslowed());
+        assertEquals(0, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aTapTheClientsStackCannotStartOwesNothing() {
+        var h = unstartedPress(FOOD);
+        h.ticks(4, UNSLOWED, true);
+        h.view.acknowledge(7, h.now);
+        h.view.release(h.now + TICK / 3);
+        assertEquals(0, h.last().ticks());
+        assertEquals(0, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void theNextPressOfAStackThatStartsRestartsTheUnstartedUse() {
+        // A crossbow the client still sees charged shoots at the press; the server starts charging.
+        var h = unstartedPress(CROSSBOW);
+        h.ticks(4, UNSLOWED, true);
+        // The next press, ignored by the server, starts the now uncharged crossbow on the client.
+        h.view.use(false, 2, h.now, List.of(), true);
+        h.ticks(20, SLOWED, true);
+        h.view.acknowledge(7, h.now);
+        h.ticks(5, SLOWED, true);
+        h.view.release(h.now);
+        assertEquals(25, h.last().expected(), 1e-9);
+        assertEquals(25, h.last().ticks());
+        assertEquals(0, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aPressThatStillCannotStartLeavesTheUseUnstarted() {
+        var h = unstartedPress(CROSSBOW);
+        h.ticks(4, UNSLOWED, true);
+        h.view.use(false, 2, h.now, List.of(), false);
+        h.ticks(2, UNSLOWED, true);
+        h.view.acknowledge(7, h.now);
+        h.ticks(10, SLOWED, true);
+        h.view.release(h.now);
+        assertEquals(10, h.last().ticks());
+        assertEquals(0, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aStackThatStartsAtThePressIsChargedFromThePress() {
+        var h = new Harness();
+        h.view.use(false, 1, h.now, List.of(), true);
+        h.view.serverFlags(true, false, 7, h.now + 1_000_000L);
+        h.ticks(3, UNSLOWED, true);
+        h.view.acknowledge(7, h.now);
+        h.ticks(10, SLOWED, true);
+        h.view.release(h.now);
+        assertEquals(13, h.last().ticks());
+        assertEquals(3, h.last().unslowed());
+        assertEquals(3, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aClientThatProcessesTheFlagAndMovesUnslowedOwesTheUse() {
+        var h = unstartedPress(FOOD);
+        h.ticks(3, UNSLOWED, true);
+        h.view.acknowledge(7, h.now);
+        h.ticks(10, UNSLOWED, true);
+        h.view.release(h.now);
+        assertEquals(10, h.last().ticks());
+        assertEquals(10, h.last().unslowed());
+        // Less the one period a flag-started use is not charged.
+        assertEquals(9, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aReleaseBeforeTheProofRefutesTheUnstartedPress() {
+        // A vanilla client that has not started sends no release, so the use is charged from the press.
+        var h = unstartedPress(FOOD);
+        h.ticks(3, UNSLOWED, true);
+        h.view.release(h.now);
+        assertEquals(3, h.last().ticks());
+        assertEquals(3, h.last().unslowed());
+        assertEquals(3, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aPluginStartIsChargedFromItsProof() {
+        var h = new Harness();
+        h.view.serverFlags(true, false, 7, h.now);
+        h.ticks(3, UNSLOWED, true);
+        h.view.acknowledge(7, h.now);
+        h.ticks(10, UNSLOWED, true);
+        h.view.release(h.now);
+        assertEquals(10, h.last().ticks());
+        assertEquals(9, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void theClientsOwnUseStartFollowsItsStack() {
+        var models = ItemUtil.modelItems();
+        var sword = models.stack("minecraft:stone_sword", 1);
+        assertFalse(ServerItemUseView.clientCanStart(sword));
+        assertFalse(ServerItemUseView.clientCanStart(null));
+        var consumableSword = sword.copy();
+        consumableSword.components(consumableSword
+                .components()
+                .with("minecraft:consumable", JsonParser.parseString("{\"consume_seconds\":1.6}")));
+        assertTrue(ServerItemUseView.clientCanStart(consumableSword));
+        assertTrue(ServerItemUseView.clientCanStart(models.stack("minecraft:golden_apple", 1)));
+        var crossbow = models.stack("minecraft:crossbow", 1);
+        assertTrue(ServerItemUseView.clientCanStart(crossbow));
+        var charged = crossbow.copy();
+        charged.components(charged.components()
+                .with(
+                        "minecraft:charged_projectiles",
+                        JsonParser.parseString("[{\"id\":\"minecraft:arrow\",\"count\":1}]")));
+        assertFalse(ServerItemUseView.clientCanStart(charged));
+    }
+
+    @Test
+    void everyStackWhoseOwnUseStartsStartsAtThePress() {
+        var models = ItemUtil.modelItems();
+        for (String item : List.of(
+                "minecraft:golden_apple",
+                "minecraft:potion",
+                "minecraft:milk_bucket",
+                "minecraft:shield",
+                "minecraft:bow",
+                "minecraft:crossbow",
+                "minecraft:trident",
+                "minecraft:spyglass",
+                "minecraft:goat_horn",
+                "minecraft:brush",
+                "minecraft:bundle",
+                "minecraft:ender_eye")) {
+            assertTrue(ServerItemUseView.clientCanStart(models.stack(item, 1)), item);
+        }
+        // EnderEyeItem#use starts a use whose duration is 0.
+        assertEquals(0, ClientItemUseState.duration(models.stack("minecraft:ender_eye", 1)));
+    }
+
+    private static final ServerItemUseView.Profile SHIELD =
+            new ServerItemUseView.Profile(0.2F, 72000, "minecraft:shield");
+
+    /**
+     * A press confirmed by the flag at proof 7, {@code ticks} unslowed ticks, then {@code end} ends the use with
+     * proof 11 before the client acknowledges 7.
+     */
+    private static ServerItemUseView.Outcome endedBeforeTheStart(
+            ServerItemUseView.Profile profile, boolean clientCanStart, int ticks, Consumer<Harness> end) {
+        var h = new Harness();
+        h.profile = profile;
+        h.view.use(false, 1, h.now, List.of(), clientCanStart);
+        h.view.serverFlags(true, false, 7, h.now + 1_000_000L);
+        h.ticks(ticks, UNSLOWED, true);
+        end.accept(h);
+        h.view.acknowledge(7, h.now);
+        h.view.acknowledge(11, h.now);
+        assertEquals(1, h.finished.size());
+        assertFalse(h.view.tracking());
+        return h.last();
+    }
+
+    @Test
+    void aUseTheServerEndsBeforeTheClientStartedIsChargedAtItsStart() {
+        Consumer<Harness> complete = h -> h.view.serverComplete(11, h.now, TICK);
+        Consumer<Harness> select = h -> {
+            h.view.selectSlot(3, 0, h.now);
+            h.view.serverFlags(false, false, 11, h.now);
+        };
+        Consumer<Harness> swap = h -> {
+            h.view.swapHands(h.now);
+            h.view.serverFlags(false, false, 11, h.now);
+        };
+        Consumer<Harness> clear = h -> h.view.serverFlags(false, false, 11, h.now);
+        // From the flag's send, a millisecond after the press, less the one period a flag-started use is not charged.
+        assertEquals(32, endedBeforeTheStart(FOOD, true, 32, complete).debt(), 1e-9);
+        assertEquals(30.98, endedBeforeTheStart(FOOD, false, 32, complete).debt(), 1e-9);
+        assertEquals(24, endedBeforeTheStart(CROSSBOW, true, 25, select).debt(), 1e-9);
+        assertEquals(23.98, endedBeforeTheStart(CROSSBOW, false, 25, select).debt(), 1e-9);
+        assertEquals(40, endedBeforeTheStart(SHIELD, true, 40, swap).debt(), 1e-9);
+        assertEquals(38.98, endedBeforeTheStart(SHIELD, false, 40, swap).debt(), 1e-9);
+        assertEquals(40, endedBeforeTheStart(SHIELD, true, 40, clear).debt(), 1e-9);
+        assertEquals(38.98, endedBeforeTheStart(SHIELD, false, 40, clear).debt(), 1e-9);
+    }
+
+    @Test
+    void aClientThatStartsAfterTheServerEndedPaysBetweenTheTwoProofs() {
+        // The client processes the flag two ticks after the server's clear was sent, then the clear.
+        var h = unstartedPress(SHIELD);
+        h.ticks(6, UNSLOWED, true);
+        h.view.serverFlags(false, false, 11, h.now);
+        h.ticks(2, UNSLOWED, true);
+        assertTrue(h.finished.isEmpty());
+        h.view.acknowledge(7, h.now);
+        h.ticks(6, SLOWED, true);
+        h.view.acknowledge(11, h.now);
+        assertEquals(6, h.last().ticks());
+        assertEquals(0, h.last().unslowed());
+        assertTrue(h.last().debt() <= 0, "debt " + h.last().debt());
+    }
+
+    @Test
+    void aStartAcknowledgedLateIsChargedFromTheFlagWhenTheServerEndsTheUse() {
+        var late = unstartedPress(FOOD);
+        late.ticks(28, UNSLOWED, true);
+        late.view.acknowledge(7, late.now);
+        late.ticks(4, SLOWED, true);
+        late.view.serverComplete(11, late.now, TICK);
+        late.view.acknowledge(11, late.now);
+        assertEquals(4, late.last().ticks());
+        assertEquals(26.98, late.last().debt(), 1e-9);
+        // Acknowledged one round trip after the press, and slowed until the completion is processed.
+        var prompt = unstartedPress(FOOD);
+        prompt.ticks(3, UNSLOWED, true);
+        prompt.view.acknowledge(7, prompt.now);
+        prompt.ticks(29, SLOWED, true);
+        prompt.view.serverComplete(11, prompt.now, TICK);
+        prompt.ticks(3, SLOWED, true);
+        prompt.view.acknowledge(11, prompt.now);
+        assertEquals(0, prompt.last().unslowed());
+        assertTrue(prompt.last().debt() <= 0, "debt " + prompt.last().debt());
+    }
+
+    @Test
+    void aPressThatCannotStartLeavesAStaleClearPauseBoundedByTheSendGap() {
+        // Item#use of a stack without a use does not restart the client's use.
+        var h = pausedThreeTicksAfterTheClear(CROSSBOW);
+        h.view.use(false, 3, h.now, List.of(), false);
+        h.ticks(20, UNSLOWED, true);
+        h.view.selectSlot(1, 0, h.now);
+        assertEquals(18, h.last().expected(), 1e-9);
+        assertEquals(17, h.last().debt(), 1e-9);
+    }
+
+    /**
+     * A press confirmed by the flag at proof 7 and {@code ticks} unslowed ticks with the used item in the
+     * client-view hand, then a tick after a click or drop takes it out of that hand.
+     */
+    private static Harness takenOutOfTheHand(ServerItemUseView.Profile profile, boolean clientCanStart, int ticks) {
+        var h = new Harness();
+        h.profile = profile;
+        h.view.use(false, 1, h.now, List.of(), clientCanStart);
+        h.view.serverFlags(true, false, 7, h.now + 1_000_000L);
+        h.holding(ticks, true, UNSLOWED);
+        h.holding(1, false, UNSLOWED);
+        return h;
+    }
+
+    @Test
+    void aClickOutOfTheHandBeforeTheClientStartedStopsNothingItStarted() {
+        // The start's proof is acknowledged, then the server's flag clear follows the click.
+        Consumer<Harness> ackThenClear = h -> {
+            h.view.acknowledge(7, h.now);
+            h.view.serverFlags(false, false, 11, h.now + 1_000_000L);
+            h.view.acknowledge(11, h.now + 2_000_000L);
+        };
+        // The server's flag clear is sent before the start's proof is acknowledged.
+        Consumer<Harness> clearThenAck = h -> {
+            h.view.serverFlags(false, false, 11, h.now + 1_000_000L);
+            h.view.acknowledge(7, h.now + 2_000_000L);
+            h.view.acknowledge(11, h.now + 2_000_000L);
+        };
+        for (var order : List.of(ackThenClear, clearThenAck)) {
+            for (var profile : List.of(SHIELD, CROSSBOW, FOOD)) {
+                int ticks = profile == SHIELD ? 40 : profile == CROSSBOW ? 25 : 20;
+                var pressStart = takenOutOfTheHand(profile, true, ticks);
+                order.accept(pressStart);
+                assertEquals(1, pressStart.finished.size());
+                assertEquals(ticks, pressStart.last().debt(), 1e-9);
+                var flagStart = takenOutOfTheHand(profile, false, ticks);
+                order.accept(flagStart);
+                assertEquals(1, flagStart.finished.size());
+                assertFalse(flagStart.view.tracking());
+                // From the flag's send to the clear, less the one period a flag-started use is not charged.
+                assertEquals(ticks, flagStart.last().debt(), 1e-9, profile.itemKey());
+            }
+        }
+    }
+
+    @Test
+    void aClickOutOfTheHandAfterTheClientStartedEndsTheUseAtItsLastHeldTick() {
+        var h = unstartedPress(SHIELD);
+        h.holding(3, true, UNSLOWED);
+        h.view.acknowledge(7, h.now);
+        h.holding(20, true, SLOWED);
+        h.holding(1, false, UNSLOWED);
+        h.view.serverFlags(false, false, 11, h.now + 1_000_000L);
+        h.view.acknowledge(11, h.now + 30_000_000L);
+        assertEquals(20, h.last().ticks());
+        assertEquals(0, h.last().unslowed());
+        assertEquals(0, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aSlotSelectBeforeTheFirstTickOfAFlagStartedUseExcusesNoTick() {
+        // The client starts at the flag, then a scroll is sent before its next tick end.
+        var h = unstartedPress(CROSSBOW);
+        h.ticks(3, UNSLOWED, true);
+        h.view.acknowledge(7, h.now);
+        h.view.selectSlot(3, 0, h.now + 1_000_000L);
+        h.view.serverFlags(false, false, 11, h.now + 2_000_000L);
+        h.view.acknowledge(11, h.now + 3_000_000L);
+        assertEquals(1, h.finished.size());
+        assertEquals(0, h.last().ticks());
+        assertEquals(0, h.last().unslowed());
+        assertEquals(0, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void anEmptyHandViewAtAUseItemIsNotTheStackTheClientPressed() {
+        // Minecraft#startUseItem sends ServerboundUseItem only for a non-empty hand, ServerboundUseItemOn for any.
+        var models = ItemUtil.modelItems();
+        assertTrue(ServerItemUseView.clientCanStart(SimItemStack.EMPTY, true));
+        assertTrue(ServerItemUseView.clientCanStart(null, true));
+        assertFalse(ServerItemUseView.clientCanStart(SimItemStack.EMPTY, false));
+        assertFalse(ServerItemUseView.clientCanStart(models.stack("minecraft:stick", 1), true));
+        assertFalse(ServerItemUseView.clientCanStart(models.stack("minecraft:stone_sword", 1), true));
+        assertTrue(ServerItemUseView.clientCanStart(models.stack("minecraft:golden_apple", 1), false));
     }
 }

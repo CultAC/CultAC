@@ -49,6 +49,61 @@ public final class ClientKeyInput {
     }
 
     /**
+     * {@link #travelInput} for a player neither flying, swimming nor riding. Where the standing pose does not fit and
+     * the crouching pose fits blocks and entities, LocalPlayer#aiStep crouches it whatever the keys, so
+     * LocalPlayer#modifyInput scales the input by sneaking_speed. Null where neither pose fits.
+     */
+    public static Vec3 onFootTravelInput(
+            CultPlayer player,
+            SimulationContext context,
+            KnownInput keys,
+            float itemUseMultiplier,
+            float movingSlowlyFactor,
+            float speed) {
+        Vec3 input = travelInput(player, context, keys, itemUseMultiplier, movingSlowlyFactor, speed);
+        if (input != null) return input;
+        Vec3 start = context.getStart();
+        if (!player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, start.x, start.y, start.z)) return null;
+        float sneakingSpeed = (float) player.compensatedEntities.getSelf().sneakingSpeed.value();
+        Vec3 modified = VelocityTransformer.getExactControllerModifiedInputStatic(
+                new Vec3(keys.strafeImpulse(), 0.0D, keys.forwardImpulse()), itemUseMultiplier, sneakingSpeed);
+        return inputVector(context, modified, speed);
+    }
+
+    /**
+     * {@link #onFootTravelInput} for a player in water that Entity#updateSwimming left not swimming. Where neither the
+     * standing nor the crouching pose fits, LocalPlayer#aiStep does not crouch it and Entity#isVisuallyCrawling is
+     * false in water, so LocalPlayer#modifyInput leaves the keys unslowed. Null where the crouching pose may fit.
+     */
+    public static Vec3 wadingTravelInput(
+            CultPlayer player,
+            SimulationContext context,
+            KnownInput keys,
+            float itemUseMultiplier,
+            float movingSlowlyFactor,
+            float speed) {
+        Vec3 input = onFootTravelInput(player, context, keys, itemUseMultiplier, movingSlowlyFactor, speed);
+        if (input != null) return input;
+        Vec3 start = context.getStart();
+        if (player.mayPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, start.x, start.y, start.z)) return null;
+        Vec3 modified = VelocityTransformer.getExactControllerModifiedInputStatic(
+                new Vec3(keys.strafeImpulse(), 0.0D, keys.forwardImpulse()), itemUseMultiplier, 1.0F);
+        return inputVector(context, modified, speed);
+    }
+
+    /**
+     * {@link #travelInput} for a player Entity#updateSwimming left swimming in water, where no pose slows the input:
+     * LocalPlayer#aiStep never crouches a swimming player, and Entity#isVisuallyCrawling is false in water.
+     */
+    public static Vec3 swimmingTravelInput(
+            CultPlayer player, SimulationContext context, KnownInput keys, float itemUseMultiplier, float speed) {
+        if (!player.compensatedEntities.getSelf().actionAlive) return Vec3.ZERO;
+        Vec3 modified = VelocityTransformer.getExactControllerModifiedInputStatic(
+                new Vec3(keys.strafeImpulse(), 0.0D, keys.forwardImpulse()), itemUseMultiplier, 1.0F);
+        return inputVector(context, modified, speed);
+    }
+
+    /**
      * Whether {@link #travelInput} gives an input rather than null in this context, whatever the keys, multipliers and
      * speed. {@code standing} is working space.
      */
@@ -108,8 +163,8 @@ public final class ClientKeyInput {
         double movementX = x * speed;
         double movementZ = z * speed;
         float yawRadians = context.getXRot() * ((float) Math.PI / 180F);
-        float sin = context.getTrig().sin(yawRadians);
-        float cos = context.getTrig().cos(yawRadians);
+        float sin = context.getTrig().clientSin(yawRadians);
+        float cos = context.getTrig().clientCos(yawRadians);
         out[at] = movementX * cos - movementZ * sin;
         out[at + 1] = movementZ * cos + movementX * sin;
     }
@@ -120,8 +175,8 @@ public final class ClientKeyInput {
         if (lengthSqr < 1.0E-7D) return Vec3.ZERO;
         Vec3 movement = (lengthSqr > 1.0D ? input.normalize() : input).scale(speed);
         float yawRadians = context.getXRot() * ((float) Math.PI / 180F);
-        float sin = context.getTrig().sin(yawRadians);
-        float cos = context.getTrig().cos(yawRadians);
+        float sin = context.getTrig().clientSin(yawRadians);
+        float cos = context.getTrig().clientCos(yawRadians);
         return new Vec3(movement.x * cos - movement.z * sin, movement.y, movement.z * cos + movement.x * sin);
     }
 }

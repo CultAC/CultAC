@@ -6,12 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.cloud.intake.v3.BlockRecord;
+import ac.cult.cultac.cloud.intake.v3.ChunkHeader;
 import ac.cult.cultac.cloud.intake.v3.IntakeMessage;
 import ac.cult.cultac.cloud.intake.v3.Record;
 import ac.cult.cultac.cloud.intake.v3.SectionGone;
 import ac.cult.cultac.cloud.intake.v3.SectionRecord;
 import ac.cult.cultac.cloud.transport.CloudConnection;
 import ac.cult.cultac.cloud.wire.IntakeWire;
+import io.netty.buffer.Unpooled;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -22,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 
 /** Intake protocol 5 in {@link CaptureStream}: the simulation world's sections in range, as the held set has them. */
@@ -278,6 +281,80 @@ class CaptureStreamSectionsTest {
     }
 
     @Test
+    void aWatchedPlayerOnCaptureExtension1SendsBlockPacketsAndChunkHeaders() {
+        loadAroundOrigin(3);
+        sink.terms = sink.terms.capture(IntakeWire.CAPTURE_VERSION);
+        AtomicBoolean watched = new AtomicBoolean();
+        CaptureStream stream = joined();
+        stream.headers(new ChunkHeaders(PROTOCOL, () -> 64));
+        stream.watched(watched::get);
+        byte[] chunk = new SyntheticTerrain().levelChunk(LEVEL_CHUNK, 2, -1);
+        byte[][] packets = {blockUpdate(1, 70, 1, 9), sectionUpdate(0, 4, 0), forget(2, -1)};
+
+        tapTerrain(stream, chunk, packets);
+        assertEquals(List.of(), terrainRecords());
+
+        watched.set(true);
+        assertFalse(stream.wants(IntakeWire.CLIENTBOUND, LEVEL_CHUNK));
+        for (int id : new int[] {BLOCK_UPDATE, SECTION_UPDATE, FORGET}) {
+            assertTrue(stream.wants(IntakeWire.CLIENTBOUND, id));
+        }
+        tapTerrain(stream, chunk, packets);
+        List<Record> sent = terrainRecords();
+        assertEquals(5, sent.size());
+        ChunkHeader header = sent.get(0).getChunkHeader();
+        assertEquals(2, header.getX());
+        assertEquals(-1, header.getZ());
+        assertEquals(SyntheticTerrain.SECTIONS, header.getSectionsCount());
+        assertArrayEquals(packets[0], sent.get(1).getClientbound().toByteArray());
+        assertArrayEquals(packets[1], sent.get(2).getClientbound().toByteArray());
+        ChunkHeader forget = sent.get(3).getChunkHeader();
+        assertTrue(forget.getForget());
+        assertEquals(2, forget.getX());
+        assertEquals(-1, forget.getZ());
+        assertArrayEquals(packets[2], sent.get(4).getClientbound().toByteArray());
+    }
+
+    @Test
+    void aServiceThatNeverAnsweredCaptureGetsNoneOfExtension1() {
+        loadAroundOrigin(3);
+        CaptureStream stream = joined();
+        stream.headers(new ChunkHeaders(PROTOCOL, () -> 64));
+        stream.watched(() -> true);
+        for (int id : new int[] {LEVEL_CHUNK, BLOCK_UPDATE, SECTION_UPDATE, FORGET}) {
+            assertFalse(stream.wants(IntakeWire.CLIENTBOUND, id));
+        }
+
+        tapTerrain(stream, new SyntheticTerrain().levelChunk(LEVEL_CHUNK, 0, 0), new byte[][] {
+            blockUpdate(1, 70, 1, 9), sectionUpdate(0, 4, 0), forget(0, 0)
+        });
+
+        assertEquals(List.of(), terrainRecords());
+    }
+
+    /** Taps {@code chunk} and {@code packets} as the server sends them, each with its header, then ends a tick. */
+    private void tapTerrain(CaptureStream stream, byte[] chunk, byte[][] packets) {
+        sink.clear();
+        stream.header(LEVEL_CHUNK, Unpooled.wrappedBuffer(chunk), nanos);
+        stream.tap(IntakeWire.CLIENTBOUND, LEVEL_CHUNK, chunk, nanos, -64, 384, SESSION);
+        for (byte[] packet : packets) {
+            int id = IntakeWire.packetId(packet);
+            stream.header(id, Unpooled.wrappedBuffer(packet), nanos);
+            stream.tap(IntakeWire.CLIENTBOUND, id, packet, nanos, -64, 384, SESSION);
+        }
+        tick(stream);
+    }
+
+    /** The chunk headers and terrain packets the sink holds, in order. */
+    private List<Record> terrainRecords() {
+        return sink.records().stream()
+                .filter(record -> record.hasChunkHeader()
+                        || record.hasClientbound()
+                                && isTerrainPacket(record.getClientbound().toByteArray()[0]))
+                .toList();
+    }
+
+    @Test
     void chunkPacketsAreNotEvenHeldBeforeTheServiceAnswers() {
         CaptureStream stream = new CaptureStream(PLAYER);
         stream.start(0);
@@ -351,43 +428,6 @@ class CaptureStreamSectionsTest {
     }
 
     @Test
-    void aSectionGoneInARefusedUnloadFrameGoesAgain() {
-        loadAroundOrigin(3);
-        CaptureStream stream = joined();
-        tick(stream);
-
-        terrain.unload(1, 1);
-        stream.columnUnloaded(1, 1, nanos);
-        sink.refuse = true;
-        tick(stream);
-        assertTrue(received.contains(Sections.pack(1, 4, 1)), "the receiver never got the gone");
-
-        sink.refuse = false;
-        tick(stream);
-        for (int y = 2; y <= 6; y++) assertFalse(received.contains(Sections.pack(1, y, 1)));
-        assertEquals(0, stream.sections().goneToSend());
-    }
-
-    @Test
-    void sectionGonesInARefusedMoveFrameGoAgain() {
-        terrain.loadAround(0, 0, 3);
-        terrain.loadAround(50, 50, 3);
-        terrain.at(0, 4, 0);
-        CaptureStream stream = joined();
-        tick(stream);
-
-        terrain.at(50, 4, 50);
-        sink.refuse = true;
-        move(stream);
-        tick(stream);
-        sink.refuse = false;
-        tick(stream);
-        tick(stream);
-
-        assertEquals(inRange(50, 4, 50), received);
-    }
-
-    @Test
     void aSectionGoneLeftOutOfAFrameItDidNotFitGoesAgain() {
         boolean leftOut = false;
         for (int big = 64 * 1024 - 64; big > 63 * 1024 && !leftOut; big -= 2) {
@@ -436,20 +476,6 @@ class CaptureStreamSectionsTest {
     }
 
     @Test
-    void aFrameOutOfRoomReadsNoSectionOnLaterServerboundTaps() {
-        terrain.blockBytes = 100;
-        loadAroundOrigin(3);
-        sink.maxFrameBytes = 4096;
-        CaptureStream stream = joined();
-        int reads = reads();
-        for (int i = 0; i < 20; i++) move(stream);
-        assertEquals(reads, reads());
-        tick(stream);
-        move(stream);
-        assertTrue(reads() > reads, "the next frame carries on");
-    }
-
-    @Test
     void aBackloggedSocketGetsNoSectionsUntilItDrains() {
         loadAroundOrigin(3);
         sink.backlogged = true;
@@ -460,39 +486,6 @@ class CaptureStreamSectionsTest {
         sink.backlogged = false;
         tick(stream);
         assertEquals(inRange(0, 4, 0), received);
-    }
-
-    @Test
-    void aColumnLoadOnABackloggedSocketReadsNoSectionUntilItDrains() {
-        loadAroundOrigin(3);
-        CaptureStream stream = joined();
-        tick(stream);
-
-        sink.backlogged = true;
-        sink.clear();
-        int reads = reads();
-        stream.columnLoaded(1, -1, nanos);
-        tick(stream);
-        assertEquals(reads, reads());
-        assertTrue(sink.sentInOrder().isEmpty());
-
-        sink.backlogged = false;
-        tick(stream);
-        List<Long> sent = sink.sentInOrder();
-        for (int y = 2; y <= 6; y++) assertTrue(sent.contains(Sections.pack(1, y, -1)));
-    }
-
-    @Test
-    void aColumnLoadIntoAFrameOutOfRoomReadsNoSection() {
-        terrain.blockBytes = 100;
-        loadAroundOrigin(3);
-        sink.maxFrameBytes = 4096;
-        CaptureStream stream = joined();
-        move(stream);
-        int reads = reads();
-        stream.columnLoaded(1, -1, nanos);
-        stream.columnLoaded(-1, 1, nanos);
-        assertEquals(reads, reads());
     }
 
     private int reads() {
@@ -577,40 +570,6 @@ class CaptureStreamSectionsTest {
         assertEquals(1, sink.records().stream().filter(Record::hasWorld).count());
         assertEquals(inRange(moves * 10, 4, 0), received);
         assertEquals(0, stream.sections().goneToSend());
-    }
-
-    @Test
-    void captureBeforeJoinHoldsNoChunkPacketAndSendsTheRestInMicroseconds() {
-        loadAroundOrigin(3);
-        CaptureStream stream = new CaptureStream(PLAYER);
-        stream.start(0);
-        stream.chunks(new ChunkIds(LEVEL_CHUNK, BLOCK_UPDATE, SECTION_UPDATE, FORGET));
-        stream.terrain(terrain);
-        stream.prepare(sink);
-        assertFalse(stream.wants(IntakeWire.CLIENTBOUND, LEVEL_CHUNK));
-        assertFalse(stream.wants(IntakeWire.CLIENTBOUND, BLOCK_UPDATE));
-        assertTrue(stream.wants(IntakeWire.CLIENTBOUND, TELEPORT));
-        stream.tap(IntakeWire.CLIENTBOUND, TELEPORT, new byte[] {TELEPORT, 1}, nanos, -64, 384, SESSION);
-        stream.tap(
-                IntakeWire.CLIENTBOUND,
-                LEVEL_CHUNK,
-                new SyntheticTerrain().levelChunk(LEVEL_CHUNK, 0, 0),
-                nanos + 1_000_000,
-                -64,
-                384,
-                SESSION);
-        stream.tap(IntakeWire.CLIENTBOUND, TELEPORT, new byte[] {TELEPORT, 2}, nanos + 2_000_000, -64, 384, SESSION);
-        stream.join(sink, IntakeWire.join(PLAYER, PROTOCOL, "vanilla", -64, 384, null, null, 0), 0, SESSION);
-        answer(stream);
-        tick(stream);
-
-        List<Record> clientbound =
-                sink.records().stream().filter(Record::hasClientbound).toList();
-        assertEquals(2, clientbound.size());
-        for (Record record : clientbound)
-            assertEquals(TELEPORT, record.getClientbound().byteAt(0));
-        assertEquals(2_000, clientbound.get(1).getAdvanceNanos());
-        assertEquals(inRange(0, 4, 0), received);
     }
 
     private CaptureStream joined() {

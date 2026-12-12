@@ -19,6 +19,8 @@ public enum MenuType {
     GENERIC_9x6,
     GENERIC_3x3,
     CRAFTER_3x3,
+    /** JukeboxMenu, from 26.4: a three-row ChestMenu. */
+    JUKEBOX,
     ANVIL,
     BEACON,
     BLAST_FURNACE,
@@ -57,7 +59,7 @@ public enum MenuType {
             return -1;
         }
 
-        return ModelRegistryData.load(ProtocolVersion.V26_3)
+        return ModelRegistryData.load(ProtocolVersion.MODEL)
                 .registry("minecraft:menu")
                 .id(registryKey);
     }

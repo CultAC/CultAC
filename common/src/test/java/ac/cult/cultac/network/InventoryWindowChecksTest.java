@@ -4,8 +4,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.cultac.checks.StampedConfig;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsP;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsWindow;
+import ac.cult.cultac.checks.impl.chat.ChatD;
+import ac.cult.cultac.checks.impl.chat.ChatE;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsH;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsS;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
@@ -19,12 +22,20 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundShowDialog;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundChat;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundChatCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSwing;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.ChatVisibility;
+import ac.cult.cultac.protocol.value.ClientInformation;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.protocol.value.MainHand;
+import ac.cult.cultac.protocol.value.ParticleStatus;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.data.KnownInput;
@@ -42,7 +53,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 class InventoryWindowChecksTest {
     @Test
     void acknowledgedServerOpenReplacesClosedAndPreviousWindowPossibilities() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var state = f.player.openWindow;
             assertFalse(state.mustBeOpen());
             serverOpen(f, 7);
@@ -61,7 +72,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void clientCloseCannotDiscardAServerWindowItHasNotProcessedYet() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             serverOpen(f, 7);
             acknowledge(f, 2);
             serverOpen(f, 8);
@@ -78,7 +89,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void serverCloseIsPossibleBeforeItsProofAndCertainAfterward() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             serverOpen(f, 7);
             acknowledge(f, 2);
             var packet = new ac.cult.cultac.protocol.packet.clientbound.ClientboundContainerClose(7);
@@ -99,7 +110,7 @@ class InventoryWindowChecksTest {
     @Test
     void closedPlayerInventoryCanOpenThroughAFirstClickButAnotherWindowCannot() throws Exception {
         try (var services = new RecordConsumerServices();
-                var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var state = f.player.openWindow;
             var click = click(0, 36, WindowClickType.PICKUP);
@@ -120,7 +131,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void inventoryInputChecksUseKeysRatherThanMomentum() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.player.openWindow.onClientOpenOrCloseWindow(true);
             var check = spy(new MultiActionsH(f.player));
             doReturn(true).when(check).flag();
@@ -136,7 +147,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void aVanillaInventoryDropSwingMustBeFollowedByADropClick() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.player.openWindow.onClientOpenOrCloseWindow(true);
             var check = spy(new MultiActionsS(f.player));
             doReturn(true).when(check).flag();
@@ -153,7 +164,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void rateLimitedClickStillCarriesValidatedClientPrediction() {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var inventory = f.player.getInventory();
             var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
             inventory.inventory.getInventoryStorage().setItem(36, stone.copy());
@@ -182,7 +193,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void cancelledWireClicksResendTheServerViewAndKeepPredictionUntilTheCorrectionProof() throws Exception {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             // No server authority: the correction is built only from packets the server sent.
             var platform = mock(PlatformPlayer.class);
             f.user.bind(platform);
@@ -243,7 +254,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void aCancelledClickNeverResendsSlotsTheServerHasNotDescribed() throws Exception {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var inventory = f.player.getInventory();
             var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
@@ -260,7 +271,7 @@ class InventoryWindowChecksTest {
 
     @Test
     void aRejectedLocalPredictionIsCorrectedFromTheSettledServerView() throws Exception {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var inventory = f.player.getInventory();
             var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
@@ -299,7 +310,7 @@ class InventoryWindowChecksTest {
             value = PlayerAction.class,
             names = {"DROP_ITEM", "DROP_ALL_ITEMS"})
     void aHotbarDropIsNeverResentFromTheServerView(PlayerAction action) throws Exception {
-        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_3)) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var inventory = f.player.getInventory();
             var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
@@ -355,10 +366,157 @@ class InventoryWindowChecksTest {
     }
 
     private static void serverOpen(RecordReceiveFixture f, int id) {
+        serverOpen(f, id, "minecraft:generic_9x1", MenuType.GENERIC_9x1);
+    }
+
+    private static void serverOpen(RecordReceiveFixture f, int id, String menuType, MenuType type) {
         if (f.user.getPlayer() == null) f.user.bind(mock(PlatformPlayer.class));
-        var packet = new ClientboundOpenScreen(id, "minecraft:generic_9x1");
+        var packet = new ClientboundOpenScreen(id, menuType);
         var event = new PacketSendEvent<>(f.user, ConnectionPhase.PLAY, ClientboundPackets.OPEN_SCREEN, packet, false);
-        f.player.openWindow.onServerWindow(event, id, MenuType.GENERIC_9x1);
+        f.player.openWindow.onServerWindow(event, id, type);
+    }
+
+    @Test
+    void aDialogOpenedFromALecternBookRunsItsCommandWithTheLecternStillOpen() {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
+            serverOpen(f, 1, "minecraft:lectern", MenuType.LECTERN);
+            acknowledge(f, 2);
+            assertTrue(f.player.openWindow.mustBeOpen());
+            var check = spy(new ChatE(f.player));
+            doReturn(true).when(check).flag();
+            doReturn(true).when(check).shouldModifyPackets();
+            var command = new ServerboundChatCommand("list");
+            var commandEvent =
+                    new PacketReceiveEvent<>(f.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND, command);
+            check.onCommand(commandEvent, f.player, command);
+            assertFalse(commandEvent.isCancelled());
+            var chat = new ServerboundChat("list");
+            var chatEvent = new PacketReceiveEvent<>(f.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT, chat);
+            check.onChat(chatEvent, f.player, chat);
+            assertTrue(chatEvent.isCancelled());
+
+            serverOpen(f, 2);
+            acknowledge(f, 4);
+            var chestCommandEvent =
+                    new PacketReceiveEvent<>(f.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND, command);
+            check.onCommand(chestCommandEvent, f.player, command);
+            assertTrue(chestCommandEvent.isCancelled());
+        }
+    }
+
+    @Test
+    void aServerDialogOverAnOpenChestRunsItsCommandUntilTheChestScreenIsBackOnTop() {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
+            serverOpen(f, 1);
+            acknowledge(f, 2);
+            var check = spy(new ChatE(f.player));
+            doReturn(true).when(check).flag();
+            doReturn(true).when(check).shouldModifyPackets();
+            assertTrue(sendCommand(f, check));
+
+            showDialog(f);
+            assertFalse(sendCommand(f, check));
+            // The client sent this click before it handled the dialog.
+            clickChest(f);
+            assertFalse(sendCommand(f, check));
+
+            assertEquals(
+                    3, f.player.createTrackedTransactionPacketForDeferredSend().transaction());
+            acknowledge(f, 3);
+            clickChest(f);
+            assertTrue(sendCommand(f, check));
+
+            showDialog(f);
+            assertFalse(sendCommand(f, check));
+            assertEquals(1, clearDialog(f).getWritesAfterSend().size());
+            acknowledge(f, 4);
+            assertTrue(sendCommand(f, check));
+        }
+    }
+
+    @Test
+    void aDialogCoversAContainerScreenOnlyWhenOneMayBeShown() {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
+            f.user.bind(mock(PlatformPlayer.class));
+            var idle = showDialog(f);
+            var idleClear = clearDialog(f);
+            assertTrue(idle.getWritesBeforeSend().isEmpty());
+            assertTrue(idle.getWritesAfterSend().isEmpty());
+            assertTrue(idle.getTasksAfterSend().isEmpty());
+            assertTrue(idleClear.getWritesAfterSend().isEmpty());
+            assertFalse(f.player.openWindow.mayShowServerDialog());
+
+            serverOpen(f, 1);
+            showDialog(f);
+            acknowledge(f, 2);
+            assertTrue(f.player.openWindow.mustBeOpen());
+            var check = spy(new ChatE(f.player));
+            doReturn(true).when(check).flag();
+            doReturn(true).when(check).shouldModifyPackets();
+            assertFalse(sendCommand(f, check));
+        }
+    }
+
+    private static PacketSendEvent<ClientboundShowDialog> showDialog(RecordReceiveFixture f) {
+        var packet = ClientboundShowDialog.inline(new byte[] {10, 0});
+        var event = new PacketSendEvent<>(f.user, ConnectionPhase.PLAY, ClientboundPackets.SHOW_DIALOG, packet, false);
+        new PacketPlayerWindow().onShowDialog(event, f.player, packet);
+        return event;
+    }
+
+    private static PacketSendEvent<Opaque> clearDialog(RecordReceiveFixture f) {
+        var packet = ClientboundPackets.CLEAR_DIALOG.opaqueValue();
+        var event = new PacketSendEvent<>(f.user, ConnectionPhase.PLAY, ClientboundPackets.CLEAR_DIALOG, packet, false);
+        new PacketPlayerWindow().onClearDialog(event, f.player, packet);
+        return event;
+    }
+
+    private static void clickChest(RecordReceiveFixture f) {
+        var click = click(1, 0, WindowClickType.PICKUP);
+        new PacketPlayerWindow().onContainerClick(clickEvent(f, click), f.player, click);
+    }
+
+    @Test
+    void aCommandTheConfiguredRegexMatchesPassesAnOpenChestOrHiddenChatWhileAnotherIsCancelled() {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
+            serverOpen(f, 1);
+            acknowledge(f, 2);
+            var check = spy(new ChatE(f.player));
+            doReturn(true).when(check).flag();
+            doReturn(true).when(check).shouldModifyPackets();
+            check.reload(StampedConfig.of(Map.of("ChatE.exempt-regex", "/pl")));
+            assertFalse(sendCommand(f, check, "pl"));
+            assertTrue(sendCommand(f, check, "pl 2"));
+            assertTrue(sendCommand(f, check));
+
+            var hidden = spy(new ChatD(f.player));
+            doReturn(true).when(hidden).flag();
+            doReturn(true).when(hidden).shouldModifyPackets();
+            hidden.reload(StampedConfig.of(Map.of("ChatD.exempt-regex", "/pl")));
+            hidden.observe(new ClientInformation(
+                    "en_us", 2, ChatVisibility.HIDDEN, true, 0, MainHand.RIGHT, false, false, ParticleStatus.ALL));
+            assertFalse(sendCommand(f, hidden, "pl"));
+            assertTrue(sendCommand(f, hidden, "pl 2"));
+        }
+    }
+
+    /** Whether ChatE cancels a command over the open window. */
+    private static boolean sendCommand(RecordReceiveFixture f, ChatE check) {
+        return sendCommand(f, check, "shop buy");
+    }
+
+    private static boolean sendCommand(RecordReceiveFixture f, ChatE check, String text) {
+        var command = new ServerboundChatCommand(text);
+        var event = new PacketReceiveEvent<>(f.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND, command);
+        check.onCommand(event, f.player, command);
+        return event.isCancelled();
+    }
+
+    private static boolean sendCommand(RecordReceiveFixture f, ChatD check, String text) {
+        var command = new ServerboundChatCommand(text);
+        var event = new PacketReceiveEvent<>(f.user, ConnectionPhase.PLAY, ServerboundPackets.CHAT_COMMAND, command);
+        check.onChatCommand(event, f.player, command);
+        return event.isCancelled();
     }
 
     @Test

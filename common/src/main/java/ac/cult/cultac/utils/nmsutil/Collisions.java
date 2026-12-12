@@ -19,6 +19,7 @@ import ac.cult.cultac.utils.collisions.datatypes.CollisionBoxPool;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.collisions.datatypes.VoxelShapeCollisionBox;
 import ac.cult.cultac.utils.debug.DebugText;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedChunk;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedSection;
 import ac.cult.cultac.utils.math.CultMath;
@@ -45,13 +46,10 @@ public class Collisions {
 
     private static final boolean IS_FOURTEEN = true; // Current runtime is newer than 1.14.
 
-    public static Vec3 collide(CultPlayer player, double desiredX, double desiredY, double desiredZ) {
-        return collide(player, player.boundingBox, desiredX, desiredY, desiredZ);
-    }
-
+    /** {@link #collide(CultPlayer, SimpleCollisionBox, double, double, double, boolean)} from the player's box. */
     public static Vec3 collide(
-            CultPlayer player, SimpleCollisionBox box, double desiredX, double desiredY, double desiredZ) {
-        return collide(player, box, desiredX, desiredY, desiredZ, getAxisStepOrder(desiredX, desiredZ), true);
+            CultPlayer player, double desiredX, double desiredY, double desiredZ, boolean onGroundForStep) {
+        return collide(player, player.boundingBox, desiredX, desiredY, desiredZ, onGroundForStep);
     }
 
     /** {@code onGroundForStep} is Entity#onGround at the move's start, which lets Entity#collide step upwards. */
@@ -97,25 +95,6 @@ public class Collisions {
                 additionalCollisionBoxes,
                 onGroundForStep,
                 null);
-    }
-
-    public static Vec3 collideWithAdditionalCollisionBoxes(
-            CultPlayer player,
-            SimpleCollisionBox box,
-            double desiredX,
-            double desiredY,
-            double desiredZ,
-            List<SimpleCollisionBox> additionalCollisionBoxes) {
-        return collide(
-                player,
-                box,
-                desiredX,
-                desiredY,
-                desiredZ,
-                getAxisStepOrder(desiredX, desiredZ),
-                true,
-                box.minY,
-                additionalCollisionBoxes);
     }
 
     public static Vec3 collideWithAdditionalCollisionBoxes(
@@ -178,44 +157,10 @@ public class Collisions {
             double desiredY,
             double desiredZ,
             List<Axis> order,
-            boolean allowStepping) {
-        return collide(player, box, desiredX, desiredY, desiredZ, order, allowStepping, box.minY);
-    }
-
-    private static Vec3 collide(
-            CultPlayer player,
-            SimpleCollisionBox box,
-            double desiredX,
-            double desiredY,
-            double desiredZ,
-            List<Axis> order,
             boolean allowStepping,
-            double entityBottom) {
-        return collide(player, box, desiredX, desiredY, desiredZ, order, allowStepping, entityBottom, null);
-    }
-
-    private static Vec3 collide(
-            CultPlayer player,
-            SimpleCollisionBox box,
-            double desiredX,
-            double desiredY,
-            double desiredZ,
-            List<Axis> order,
-            boolean allowStepping,
-            double entityBottom,
-            List<SimpleCollisionBox> additionalCollisionBoxes) {
+            boolean onGroundForStep) {
         return collide(
-                player,
-                box,
-                desiredX,
-                desiredY,
-                desiredZ,
-                order,
-                allowStepping,
-                entityBottom,
-                additionalCollisionBoxes,
-                player.lastOnGround,
-                null);
+                player, box, desiredX, desiredY, desiredZ, order, allowStepping, box.minY, null, onGroundForStep, null);
     }
 
     private static Vec3 collide(
@@ -237,6 +182,7 @@ public class Collisions {
 
         CollisionBoxPool pool = CollisionBoxPool.current();
         int mark = pool.mark();
+        int boxMark = pool.markBoxes();
         try {
             return collide(
                     player,
@@ -253,10 +199,11 @@ public class Collisions {
                     pool);
         } finally {
             pool.release(mark);
+            pool.releaseBoxes(boxMark);
         }
     }
 
-    /** Native colliders come from {@code pool}; none of them outlives this call. */
+    /** Native colliders and working boxes come from {@code pool}; none of them outlives this call. */
     private static Vec3 collide(
             CultPlayer player,
             SimpleCollisionBox box,
@@ -270,7 +217,7 @@ public class Collisions {
             boolean onGroundForStep,
             Vec3[] withoutStep,
             CollisionBoxPool pool) {
-        SimpleCollisionBox grabBoxesBB = box.copy();
+        SimpleCollisionBox grabBoxesBB = pool.copyOf(box);
         double stepUpHeight = player.getMaxUpStep();
         boolean separateStepQuery = !player.isBedrockMovement();
 
@@ -298,7 +245,7 @@ public class Collisions {
         getCollisionBoxes(player, grabBoxesBB, desiredMovementCollisionBoxes, false, entityBottom, CURRENT_ACTOR, pool);
         addAdditionalCollisionBoxes(grabBoxesBB, desiredMovementCollisionBoxes, additionalCollisionBoxes);
 
-        SimpleCollisionBox moved = new SimpleCollisionBox();
+        SimpleCollisionBox moved = pool.box();
         Vec3 collisionResult = collideBoundingBoxLegacy(
                 desiredX,
                 desiredY,
@@ -307,7 +254,8 @@ public class Collisions {
                 desiredMovementCollisionBoxes,
                 order,
                 SimpleCollisionBox.AxisEpsilon.JAVA,
-                moved);
+                moved,
+                separateStepQuery);
         if (withoutStep != null) withoutStep[0] = collisionResult;
 
         // While running up stairs and holding space, the player activates the "lastOnGround" part without otherwise
@@ -328,8 +276,9 @@ public class Collisions {
             // first candidate that improves horizontal movement.
             boolean collidedDown = collisionResult.y != desiredY && desiredY < 0.0D;
             SimpleCollisionBox stepStartBox =
-                    collidedDown ? box.copy().offset(0.0D, collisionResult.y, 0.0D) : box.copy();
-            SimpleCollisionBox stepSearchBox = stepStartBox.copy().expandToCoordinate(desiredX, stepUpHeight, desiredZ);
+                    collidedDown ? pool.copyOf(box).offset(0.0D, collisionResult.y, 0.0D) : pool.copyOf(box);
+            SimpleCollisionBox stepSearchBox =
+                    pool.copyOf(stepStartBox).expandToCoordinate(desiredX, stepUpHeight, desiredZ);
             if (!collidedDown) {
                 stepSearchBox.expandToCoordinate(0.0D, separateStepQuery ? -(double) 1.0E-5F : -1.0E-5D, 0.0D);
             }
@@ -347,7 +296,8 @@ public class Collisions {
                         stepCollisionBoxes,
                         order,
                         SimpleCollisionBox.AxisEpsilon.JAVA,
-                        moved);
+                        moved,
+                        separateStepQuery);
                 if (getHorizontalDistanceSqr(stepResult) > getHorizontalDistanceSqr(collisionResult)) {
                     double alreadyMovedDown = box.minY - stepStartBox.minY;
                     return stepResult.subtract(0.0D, alreadyMovedDown, 0.0D);
@@ -429,7 +379,18 @@ public class Collisions {
             List<SimpleCollisionBox> colliders,
             Axis axis,
             SimpleCollisionBox.AxisEpsilon epsilon) {
+        return collideAxis(distance, actor, colliders, axis, epsilon, false);
+    }
+
+    private static double collideAxis(
+            double distance,
+            SimpleCollisionBox actor,
+            List<SimpleCollisionBox> colliders,
+            Axis axis,
+            SimpleCollisionBox.AxisEpsilon epsilon,
+            boolean vanillaShapeIteration) {
         for (int i = 0; i < colliders.size(); i++) {
+            if (vanillaShapeIteration && Math.abs(distance) < COLLISION_EPSILON) return 0.0D;
             var collider = colliders.get(i);
             distance = switch (axis) {
                 case X -> collider.collideX(actor, distance, epsilon);
@@ -440,11 +401,63 @@ public class Collisions {
         return distance;
     }
 
+    /**
+     * The nearest of each collider's own clip of {@code distance} along {@code axis}: VoxelShape#collide for every shape
+     * the move may meet, before Shapes#collide's shape order decides whether a clip within 1.0E-7 of the box survives.
+     */
+    public static double collideAxisEachShape(
+            double distance,
+            SimpleCollisionBox actor,
+            List<SimpleCollisionBox> colliders,
+            Axis axis,
+            SimpleCollisionBox.AxisEpsilon epsilon) {
+        double result = distance;
+        for (int i = 0; i < colliders.size(); i++) {
+            var collider = colliders.get(i);
+            double clipped = switch (axis) {
+                case X -> collider.collideX(actor, distance, epsilon);
+                case Y -> collider.collideY(actor, distance, epsilon);
+                case Z -> collider.collideZ(actor, distance, epsilon);
+            };
+            if (distance < 0.0D ? clipped > result : clipped < result) result = clipped;
+        }
+        return result;
+    }
+
     public static boolean addWorldBorder(
             CultPlayer player,
             SimpleCollisionBox wantedBB,
             List<SimpleCollisionBox> listOfBlocks,
             boolean onlyCheckCollide) {
+        return addWorldBorder(player, wantedBB, listOfBlocks, onlyCheckCollide, player.lastX, player.lastZ);
+    }
+
+    /**
+     * Whether {@link #addWorldBorder} adds the border's planes for Bedrock movement and a border the client may still
+     * lerp on its clock, to a query from {@code entityX}, {@code entityZ} against a border of {@code diameter}: the
+     * entity is strictly inside the planes and within 16 blocks of one.
+     */
+    public static boolean gathersBorderWithinSixteen(
+            PacketWorldBorder border, double diameter, double entityX, double entityZ) {
+        double size = diameter / 2;
+        double absoluteMaxSize = border.getAbsoluteMaxSize();
+        double minX = Math.floor(CultMath.clamp(border.getCenterX() - size, -absoluteMaxSize, absoluteMaxSize));
+        double minZ = Math.floor(CultMath.clamp(border.getCenterZ() - size, -absoluteMaxSize, absoluteMaxSize));
+        double maxX = Math.ceil(CultMath.clamp(border.getCenterX() + size, -absoluteMaxSize, absoluteMaxSize));
+        double maxZ = Math.ceil(CultMath.clamp(border.getCenterZ() + size, -absoluteMaxSize, absoluteMaxSize));
+        double distanceToBorder =
+                Math.min(Math.min(entityX - minX, maxX - entityX), Math.min(entityZ - minZ, maxZ - entityZ));
+        return entityX > minX && entityX < maxX && entityZ > minZ && entityZ < maxZ && distanceToBorder < 16;
+    }
+
+    /** The same border shape queried by an autonomously moving entity at its own feet. */
+    public static boolean addWorldBorder(
+            CultPlayer player,
+            SimpleCollisionBox wantedBB,
+            List<SimpleCollisionBox> listOfBlocks,
+            boolean onlyCheckCollide,
+            double entityX,
+            double entityZ) {
         // Both 26.2 and 26.3 still add the border in the Entity overload of
         // collectCollidersIgnoringWorldBorder. Only its CollisionContext
         // overload omits it; ordinary entity travel uses the former.
@@ -453,7 +466,8 @@ public class Collisions {
         double centerZ = border.getCenterZ();
 
         // For some reason, the game limits the border to 29999984 blocks wide
-        double size = border.getCurrentDiameter() / 2;
+        double diameter = border.getCurrentDiameter();
+        double size = diameter / 2;
         double absoluteMaxSize = border.getAbsoluteMaxSize();
 
         double minX = Math.floor(CultMath.clamp(centerX - size, -absoluteMaxSize, absoluteMaxSize));
@@ -461,23 +475,20 @@ public class Collisions {
         double maxX = Math.ceil(CultMath.clamp(centerX + size, -absoluteMaxSize, absoluteMaxSize));
         double maxZ = Math.ceil(CultMath.clamp(centerZ + size, -absoluteMaxSize, absoluteMaxSize));
 
-        // If the player is fully within the worldborder
-        double toMinX = player.lastX - minX;
-        double toMaxX = maxX - player.lastX;
-        double minimumInXDirection = Math.min(toMinX, toMaxX);
-
-        double toMinZ = player.lastZ - minZ;
-        double toMaxZ = maxZ - player.lastZ;
-        double minimumInZDirection = Math.min(toMinZ, toMaxZ);
-
-        double distanceToBorder = Math.min(minimumInXDirection, minimumInZDirection);
-
-        // If the player's is within 16 blocks of the worldborder, add the worldborder to the collisions (optimization)
-        if (distanceToBorder < 16
-                && player.lastX > minX
-                && player.lastX < maxX
-                && player.lastZ > minZ
-                && player.lastZ < maxZ) {
+        boolean inside = entityX > minX && entityX < maxX && entityZ > minZ && entityZ < maxZ;
+        // Entity#collectCollidersIgnoringWorldBorder gathers the border by the queried box; Bedrock, and a border the
+        // client may still lerp on its clock, reach 16 blocks. WorldBorder#isInsideCloseToBorder admits an entity up
+        // to bbMax outside the edge, which collides with the shape outside the border box; a collision check still
+        // reads the planes only from inside.
+        if (player.isBedrockMovement() || border.holdsClockLerp()
+                ? gathersBorderWithinSixteen(border, diameter, entityX, entityZ)
+                : (inside
+                                || !onlyCheckCollide
+                                        && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11))
+                        && border.gathers(
+                                entityX,
+                                entityZ,
+                                Math.max(wantedBB.maxX - wantedBB.minX, wantedBB.maxZ - wantedBB.minZ))) {
             if (listOfBlocks == null) {
                 return onlyCheckCollide
                         && (isIntersected(
@@ -514,18 +525,15 @@ public class Collisions {
                                         wantedBB));
             }
 
+            // From beyond a line, the cell past it is filled only outside the border's range on the other axis.
             // South border
-            listOfBlocks.add(new SimpleCollisionBox(
-                    minX - 10, Double.NEGATIVE_INFINITY, maxZ, maxX + 10, Double.POSITIVE_INFINITY, maxZ, false));
+            addBorderLine(listOfBlocks, false, maxZ, minX, maxX, entityZ > maxZ);
             // North border
-            listOfBlocks.add(new SimpleCollisionBox(
-                    minX - 10, Double.NEGATIVE_INFINITY, minZ, maxX + 10, Double.POSITIVE_INFINITY, minZ, false));
+            addBorderLine(listOfBlocks, false, minZ, minX, maxX, entityZ < minZ);
             // East border
-            listOfBlocks.add(new SimpleCollisionBox(
-                    maxX, Double.NEGATIVE_INFINITY, minZ - 10, maxX, Double.POSITIVE_INFINITY, maxZ + 10, false));
+            addBorderLine(listOfBlocks, true, maxX, minZ, maxZ, entityX > maxX);
             // West border
-            listOfBlocks.add(new SimpleCollisionBox(
-                    minX, Double.NEGATIVE_INFINITY, minZ - 10, minX, Double.POSITIVE_INFINITY, maxZ + 10, false));
+            addBorderLine(listOfBlocks, true, minX, minZ, maxZ, entityX < minX);
 
             if (onlyCheckCollide) {
                 for (SimpleCollisionBox box : listOfBlocks) {
@@ -534,6 +542,31 @@ public class Collisions {
             }
         }
         return false;
+    }
+
+    /**
+     * A plane of the border at {@code at} on the X axis ({@code xLine}) or the Z axis, spanning {@code from} to
+     * {@code to} on the other axis and 10 past each end; {@code beyond} leaves out the span from {@code from} to
+     * {@code to}.
+     */
+    private static void addBorderLine(
+            List<SimpleCollisionBox> listOfBlocks, boolean xLine, double at, double from, double to, boolean beyond) {
+        if (beyond) {
+            addBorderLineSpan(listOfBlocks, xLine, at, from - 10, from);
+            addBorderLineSpan(listOfBlocks, xLine, at, to, to + 10);
+        } else {
+            addBorderLineSpan(listOfBlocks, xLine, at, from - 10, to + 10);
+        }
+    }
+
+    private static void addBorderLineSpan(
+            List<SimpleCollisionBox> listOfBlocks, boolean xLine, double at, double from, double to) {
+        listOfBlocks.add(
+                xLine
+                        ? new SimpleCollisionBox(
+                                at, Double.NEGATIVE_INFINITY, from, at, Double.POSITIVE_INFINITY, to, false)
+                        : new SimpleCollisionBox(
+                                from, Double.NEGATIVE_INFINITY, at, to, Double.POSITIVE_INFINITY, at, false));
     }
 
     /** {@link SimpleCollisionBox#isIntersected} for a box with these bounds against {@code other}. */
@@ -591,6 +624,29 @@ public class Collisions {
             double entityBottom,
             JavaCollisionState actor,
             CollisionBoxPool pool) {
+        return getCollisionBoxes(
+                player,
+                wantedBB,
+                listOfBlocks,
+                onlyCheckCollide,
+                entityBottom,
+                actor,
+                pool,
+                player.lastX,
+                player.lastZ);
+    }
+
+    /** The same colliders queried by an autonomously moving entity at {@code entityX}, {@code entityZ}. */
+    public static boolean getCollisionBoxes(
+            CultPlayer player,
+            SimpleCollisionBox wantedBB,
+            List<SimpleCollisionBox> listOfBlocks,
+            boolean onlyCheckCollide,
+            double entityBottom,
+            JavaCollisionState actor,
+            CollisionBoxPool pool,
+            double entityX,
+            double entityZ) {
         boolean modernJava = !player.isBedrockMovement();
         if (modernJava)
             ac.cult.blocksim.data.Box.validateBounds(
@@ -599,7 +655,7 @@ public class Collisions {
         boolean direct = false;
         var registry = DataTables.defaults().registry();
 
-        boolean collided = addWorldBorder(player, wantedBB, listOfBlocks, onlyCheckCollide);
+        boolean collided = addWorldBorder(player, wantedBB, listOfBlocks, onlyCheckCollide, entityX, entityZ);
         if (onlyCheckCollide && collided) return true;
 
         int minBlockX = (int) Math.floor(wantedBB.minX - COLLISION_EPSILON) - 1;
@@ -622,11 +678,23 @@ public class Collisions {
         int minYIterate = Math.max(minBlock, minBlockY);
         int maxYIterate = Math.min(maxBlock, maxBlockY);
 
-        for (int currChunkZ = minChunkZ; currChunkZ <= maxChunkZ; ++currChunkZ) {
+        int firstChunkX = minChunkX;
+        int lastChunkX = maxChunkX;
+        int firstChunkZ = minChunkZ;
+        int lastChunkZ = maxChunkZ;
+        if (CompensatedWorld.isWideColumnWalk(firstChunkX, lastChunkX, firstChunkZ, lastChunkZ)) {
+            int[] stored = player.compensatedWorld.storedChunkBounds();
+            firstChunkX = Math.max(firstChunkX, stored[0]);
+            lastChunkX = Math.min(lastChunkX, stored[1]);
+            firstChunkZ = Math.max(firstChunkZ, stored[2]);
+            lastChunkZ = Math.min(lastChunkZ, stored[3]);
+        }
+
+        for (int currChunkZ = firstChunkZ; currChunkZ <= lastChunkZ; ++currChunkZ) {
             int minZ = currChunkZ == minChunkZ ? minBlockZ & 15 : 0; // coordinate in chunk
             int maxZ = currChunkZ == maxChunkZ ? maxBlockZ & 15 : 15; // coordinate in chunk
 
-            for (int currChunkX = minChunkX; currChunkX <= maxChunkX; ++currChunkX) {
+            for (int currChunkX = firstChunkX; currChunkX <= lastChunkX; ++currChunkX) {
                 int minX = currChunkX == minChunkX ? minBlockX & 15 : 0; // coordinate in chunk
                 int maxX = currChunkX == maxChunkX ? maxBlockX & 15 : 15; // coordinate in chunk
 
@@ -782,7 +850,8 @@ public class Collisions {
                 desiredMovementCollisionBoxes,
                 order,
                 epsilon,
-                new SimpleCollisionBox());
+                new SimpleCollisionBox(),
+                false);
     }
 
     /** Collides {@code (x, y, z)} from {@code box}, moving {@code setBB} as its working copy of {@code box}. */
@@ -794,24 +863,19 @@ public class Collisions {
             List<SimpleCollisionBox> desiredMovementCollisionBoxes,
             List<Axis> order,
             SimpleCollisionBox.AxisEpsilon epsilon,
-            SimpleCollisionBox setBB) {
+            SimpleCollisionBox setBB,
+            boolean vanillaShapeIteration) {
         setBB.set(box);
 
         for (Axis axis : order) {
             if (axis == Axis.X) {
-                for (SimpleCollisionBox bb : desiredMovementCollisionBoxes) {
-                    x = bb.collideX(setBB, x, epsilon);
-                }
+                x = collideAxis(x, setBB, desiredMovementCollisionBoxes, axis, epsilon, vanillaShapeIteration);
                 setBB.offset(x, 0.0D, 0.0D);
             } else if (axis == Axis.Y) {
-                for (SimpleCollisionBox bb : desiredMovementCollisionBoxes) {
-                    y = bb.collideY(setBB, y, epsilon);
-                }
+                y = collideAxis(y, setBB, desiredMovementCollisionBoxes, axis, epsilon, vanillaShapeIteration);
                 setBB.offset(0.0D, y, 0.0D);
             } else if (axis == Axis.Z) {
-                for (SimpleCollisionBox bb : desiredMovementCollisionBoxes) {
-                    z = bb.collideZ(setBB, z, epsilon);
-                }
+                z = collideAxis(z, setBB, desiredMovementCollisionBoxes, axis, epsilon, vanillaShapeIteration);
                 setBB.offset(0.0D, 0.0D, z);
             }
         }
@@ -1188,6 +1252,21 @@ public class Collisions {
                 axisOrderMovement,
                 (x, y, z) -> getStuckSpeedForBlock(
                         player, player.compensatedWorld.getBlockStateIdAt(x, y, z), powderSnowCanApply));
+    }
+
+    /**
+     * {@code Entity#checkInsideBlocks}' stuck speed for an entity that is not a {@code LivingEntity}: a cobweb slows it
+     * unwoven and powder snow always, and a sweet berry bush not at all. A null {@code originalMovement} sweeps the move
+     * directly, as {@code Entity#applyEffectsFromBlocks} does for a move {@code Entity#move} did not record.
+     */
+    public static Vec3 checkNonLivingStuckSpeedAlongMovement(
+            CultPlayer player, SimpleCollisionBox fromAabb, SimpleCollisionBox toAabb, Vec3 originalMovement) {
+        if (!InsideBlockEffectScan.mayHaveEffects(player, fromAabb, toAabb, true)) return null;
+        return resolveOrderedStuckSpeed26Dot2(fromAabb, toAabb, originalMovement, (x, y, z) -> {
+            int state = player.compensatedWorld.getBlockStateIdAt(x, y, z);
+            if (BlockFamilies.WEB.test(state)) return getCobwebStuckSpeed(false, false);
+            return BlockFamilies.POWDER_SNOW.test(state) ? POWDER_SNOW_STUCK_SPEED : null;
+        });
     }
 
     static Vec3 resolveOrderedStuckSpeed26Dot2(
@@ -1853,9 +1932,13 @@ public class Collisions {
 
     public static boolean doesBlockSuffocate(CultPlayer player, int x, int y, int z) {
         int state = player.compensatedWorld.getBlockStateIdAt(x, y, z);
-        // BlockBehaviour's predicate uses generated state/full-shape facts. The
-        // shulker predicate sees no block entity in CompensatedWorld, as before.
-        return DataTables.defaults().registry().facts(state).has(StateFacts.SUFFOCATING);
+        // BlockBehaviour's predicate uses generated state/full-shape facts.
+        if (!DataTables.defaults().registry().facts(state).has(StateFacts.SUFFOCATING)) return false;
+        if (!ClientBlockProperties.isShulkerBox(state)) return true;
+        // ShulkerBoxBlock suffocates only while its ShulkerBoxBlockEntity#isClosed.
+        var shulker = player.compensatedWorld.getClientBlockEntityData(new BlockPos(x, y, z));
+        var status = shulker == null ? null : shulker.data().get("animation_status");
+        return status == null || status.getAsString().equals("CLOSED");
     }
 
     @FunctionalInterface
@@ -1910,11 +1993,23 @@ public class Collisions {
         int minYIterate = Math.max(minBlock, minBlockY);
         int maxYIterate = Math.min(maxBlock, maxBlockY);
 
-        for (int currChunkZ = minChunkZ; currChunkZ <= maxChunkZ; ++currChunkZ) {
+        int firstChunkX = minChunkX;
+        int lastChunkX = maxChunkX;
+        int firstChunkZ = minChunkZ;
+        int lastChunkZ = maxChunkZ;
+        if (CompensatedWorld.isWideColumnWalk(firstChunkX, lastChunkX, firstChunkZ, lastChunkZ)) {
+            int[] stored = player.compensatedWorld.storedChunkBounds();
+            firstChunkX = Math.max(firstChunkX, stored[0]);
+            lastChunkX = Math.min(lastChunkX, stored[1]);
+            firstChunkZ = Math.max(firstChunkZ, stored[2]);
+            lastChunkZ = Math.min(lastChunkZ, stored[3]);
+        }
+
+        for (int currChunkZ = firstChunkZ; currChunkZ <= lastChunkZ; ++currChunkZ) {
             int minZ = currChunkZ == minChunkZ ? minBlockZ & 15 : 0; // coordinate in chunk
             int maxZ = currChunkZ == maxChunkZ ? maxBlockZ & 15 : 15; // coordinate in chunk
 
-            for (int currChunkX = minChunkX; currChunkX <= maxChunkX; ++currChunkX) {
+            for (int currChunkX = firstChunkX; currChunkX <= lastChunkX; ++currChunkX) {
                 int minX = currChunkX == minChunkX ? minBlockX & 15 : 0; // coordinate in chunk
                 int maxX = currChunkX == maxChunkX ? maxBlockX & 15 : 15; // coordinate in chunk
 

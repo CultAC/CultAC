@@ -30,6 +30,12 @@ public class BadPacketsP extends Check implements CheckListener {
         super(player);
     }
 
+    @Override
+    protected void onResume() {
+        containerType = -1;
+        containerId = -1;
+    }
+
     @CultPacketHandler
     public void onOpenScreen(
             final PacketSendEvent<ClientboundOpenScreen> event, CultPlayer player, ClientboundOpenScreen packet) {

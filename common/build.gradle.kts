@@ -220,6 +220,8 @@ tasks.test {
     useJUnitPlatform()
     // The combined transport/replay fixtures share the offline worker heap.
     maxHeapSize = "2g"
+    // One JVM for the whole suite runs out of compressed class space part-way and silently skips the rest.
+    forkEvery = 200
     jvmArgs("--add-opens", "java.base/java.lang=ALL-UNNAMED")
     System.getProperty("exportBedrockFixtures")?.let {
         systemProperty("exportBedrockFixtures", it)
@@ -242,12 +244,6 @@ tasks.register<Test>("offlineBedrockReplayTest") {
     System.getProperty("exportBedrockFixtures")?.let {
         systemProperty("exportBedrockFixtures", it)
     }
-    System.getProperty("bedrockReplayScenarios")?.let {
-        systemProperty("bedrockReplayScenarios", it)
-    }
-    System.getProperty("bedrockReplayCheats")?.let {
-        systemProperty("bedrockReplayCheats", it)
-    }
     include("**/bedrock/replay/offline/**/*Test.class")
     exclude("**/*$*")
 }
@@ -264,3 +260,6 @@ for (variant in listOf("apiElements", "runtimeElements")) {
         attributes.attribute(org.gradle.api.attributes.java.TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 21)
     }
 }
+
+// Run with -PgeyserLinkageJars=<jars> to check this module against another Geyser build.
+checkGeyserLinkage()

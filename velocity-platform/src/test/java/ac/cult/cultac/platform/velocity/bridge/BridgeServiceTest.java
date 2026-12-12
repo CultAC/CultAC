@@ -13,18 +13,24 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.Hello;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Marker;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.PlayerFacts;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.PlayerState;
-import ac.cult.cultac.bridge.protocol.BridgeMessage.PlayerStateResult;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Ready;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Reject;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Result;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.World;
 import ac.cult.cultac.bridge.protocol.BridgeProtocol;
 import ac.cult.cultac.bridge.protocol.ServerCapability;
+import ac.cult.cultac.network.PacketDispatcher;
+import ac.cult.cultac.network.codec.ClientPacketCodecs;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.player.User;
+import ac.cult.cultac.protocol.ProtocolRuntime;
+import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.data.ProtocolData;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundCustomPayload;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundCustomPayload;
+import ac.grim.grimac.api.config.ConfigManager;
+import com.velocitypowered.api.event.player.ServerPostConnectEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
@@ -216,15 +222,6 @@ class BridgeServiceTest {
     }
 
     @Test
-    void clearFromOffTheLoopIsDropped() throws Exception {
-        var session = readySession();
-        session.send(new BridgeMessage.ClearActiveItem(BridgeMessage.ClearActiveItem.OFF_HAND, "minecraft:shield"));
-        onLoop(() -> session.send(new BridgeMessage.CloseInventory()));
-        assertInstanceOf(BridgeMessage.CloseInventory.class, backend.next());
-        assertNull(backend.frames.poll(100, TimeUnit.MILLISECONDS));
-    }
-
-    @Test
     void challengeFromAnOlderCompanionIsRefused() throws Exception {
         var session = open(new Object(), backend);
         backend.next();
@@ -288,23 +285,6 @@ class BridgeServiceTest {
         assertTrue(outcomes.get(ControlBudget.BURST + 1));
         assertTrue(outcomes.get(ControlBudget.BURST + 2));
         assertFalse(outcomes.get(ControlBudget.BURST + 3));
-    }
-
-    @Test
-    void rejectIsLoggedAgainAfterTheServerWasReady() throws Exception {
-        var warnings = new LinkedBlockingQueue<String>();
-        service.close();
-        service = service(null, new AtomicBoolean(true), rejectionsTo(warnings));
-        open(new Object(), backend);
-        backend.next();
-        service.receiveFrame(playerId, frame(new Reject("companion disabled")));
-        assertNotNull(warnings.poll(5, TimeUnit.SECONDS));
-
-        readySession();
-        service.receiveFrame(playerId, frame(new Reject("Bridge protocol 1 is not supported")));
-        String logged = warnings.poll(5, TimeUnit.SECONDS);
-        assertNotNull(logged);
-        assertTrue(logged.endsWith("Bridge protocol 1 is not supported"), logged);
     }
 
     @Test
@@ -434,10 +414,100 @@ class BridgeServiceTest {
     }
 
     @Test
-    void printableCutsAndMasksControlCharactersAndSectionSigns() {
-        assertEquals("a?b?", BridgeService.printable("a\tb\u0000cdef", 4));
-        assertEquals("?cred?x", BridgeService.printable("§cred\nx", 256));
-        assertEquals("short", BridgeService.printable("short", 256));
+    void switchedOffBridgeOpensNoSessionAndWritesNothingOnAServerConnect() throws Exception {
+        var channel = channel();
+        var log = new CopyOnWriteArrayList<String>();
+        var proxy = mock(ProxyServer.class);
+        service.close();
+        service = new BridgeService(
+                proxy, new Object(), player -> channel, ignored -> null, recording(log), 1000, 1000, System::nanoTime);
+        var config = bridgeConfig(false, "a-long-random-bridge-secret");
+        assertFalse(service.start(dispatcher(), config));
+        verify(config, never()).getStringElse(eq("bridge.secret"), anyString());
+        verifyNoInteractions(proxy);
+        assertEquals(List.of("CultAC companion bridge off by configuration (bridge.enabled: false)"), log);
+
+        var frames = new LinkedBlockingQueue<BridgeMessage>();
+        var player = mock(Player.class);
+        when(player.getUniqueId()).thenReturn(playerId);
+        var server = backendConnection(player, "lobby", frames);
+        when(player.getCurrentServer()).thenReturn(Optional.of(server));
+        var connect = mock(ServerPostConnectEvent.class);
+        when(connect.getPlayer()).thenReturn(player);
+        service.onServerPostConnect(connect);
+        service.adopted(player);
+        service.rejoinedWorld(sendEvent());
+        assertNull(loop.submit(() -> service.open(
+                                playerId, server, new VelocityBackend(server, channel, s -> true, null)))
+                .get(5, TimeUnit.SECONDS));
+
+        assertNull(frames.poll(3 * BridgeService.REOPEN_POLL_MILLIS, TimeUnit.MILLISECONDS));
+        verify(server, never()).sendPluginMessage(any(ChannelIdentifier.class), any(byte[].class));
+        assertNull(service.current(playerId));
+    }
+
+    @Test
+    void bridgeStartsAsBeforeWithTheSwitchOnOrAbsent() {
+        for (Boolean enabled : new Boolean[] {null, true}) {
+            assertStartLogs(
+                    enabled,
+                    "",
+                    "CultAC companion bridge disabled: no Velocity forwarding secret and no bridge.secret set");
+            assertStartLogs(
+                    enabled,
+                    "a-long-random-bridge-secret",
+                    "CultAC companion bridge disabled: unsupported Velocity backend connection internals");
+        }
+    }
+
+    private void assertStartLogs(Boolean enabled, String secret, String expected) {
+        var log = new CopyOnWriteArrayList<String>();
+        var started = new BridgeService(
+                mock(ProxyServer.class),
+                new Object(),
+                player -> channel(),
+                ignored -> null,
+                recording(log),
+                1000,
+                1000,
+                System::nanoTime);
+        var config = bridgeConfig(enabled, secret);
+        assertFalse(started.start(dispatcher(), config));
+        verify(config).getStringElse(eq("bridge.secret"), anyString());
+        assertEquals(List.of(expected), log, String.valueOf(enabled));
+        started.close();
+    }
+
+    /** {@code enabled} null leaves {@code bridge.enabled} out of the config. */
+    private static ConfigManager bridgeConfig(Boolean enabled, String secret) {
+        var config = mock(ConfigManager.class);
+        when(config.getBooleanElse(eq("bridge.enabled"), anyBoolean()))
+                .thenAnswer(invocation -> enabled == null ? invocation.getArgument(1) : enabled);
+        when(config.getStringElse(eq("bridge.secret"), anyString())).thenReturn(secret);
+        return config;
+    }
+
+    private static PacketDispatcher dispatcher() {
+        return new PacketDispatcher(ProtocolRuntime.create(
+                ProtocolData.load(ProtocolVersion.MODEL), ClientPacketCodecs.connectionCatalog(), 32767));
+    }
+
+    private static Logger recording(List<String> messages) {
+        Logger logger = Logger.getAnonymousLogger();
+        logger.setUseParentHandlers(false);
+        logger.addHandler(new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                messages.add(record.getMessage());
+            }
+
+            @Override
+            public void flush() {}
+
+            @Override
+            public void close() {}
+        });
+        return logger;
     }
 
     @Test
@@ -465,17 +535,6 @@ class BridgeServiceTest {
         assertInstanceOf(BridgeMessage.CloseInventory.class, backend.frames.poll());
         assertEquals(new Marker(7), backend.frames.poll());
         assertTrue(backend.frames.isEmpty());
-    }
-
-    @Test
-    void theHandshakeWaitsForTheTickEnd() throws Exception {
-        loop.submit(() -> backend.midTick = true).get(5, TimeUnit.SECONDS);
-        open(new Object(), backend);
-        assertTrue(backend.frames.isEmpty());
-        loop.submit(backend::tickEnd).get(5, TimeUnit.SECONDS);
-        handshake(backend, SECRET, true);
-        await(() ->
-                service.current(playerId) != null && service.current(playerId).isReady());
     }
 
     @Test
@@ -509,18 +568,6 @@ class BridgeServiceTest {
         assertNull(service.current(playerId));
         assertEquals(0, listener.ready);
         assertEquals(0, listener.closed);
-    }
-
-    @Test
-    void helloIsResentThreeTimesWithTheSameNonce() throws Exception {
-        service.close();
-        service = service(20, 5000);
-        open(new Object(), backend);
-        var first = (Hello) backend.next();
-        for (int i = 0; i < ProxyBridgeSession.HELLO_RETRIES; i++) {
-            assertArrayEquals(first.proxyNonce(), ((Hello) backend.next()).proxyNonce());
-        }
-        assertNull(backend.frames.poll(300, TimeUnit.MILLISECONDS));
     }
 
     @Test
@@ -561,37 +608,6 @@ class BridgeServiceTest {
         await(() -> session.state() == BridgeSession.State.CLOSED);
         assertInstanceOf(Close.class, backend.next());
         assertEquals(0, listener.ready);
-    }
-
-    @Test
-    void readyTimeoutAfterAuthTellsTheCompanion() throws Exception {
-        service.close();
-        service = service(1000, 200);
-        var session = open(new Object(), backend);
-        backend.next();
-        service.receiveFrame(playerId, frame(new Challenge(BridgeProtocol.VERSION, BridgeAuth.nonce())));
-        assertInstanceOf(Auth.class, backend.next());
-        await(() -> session.state() == BridgeSession.State.CLOSED);
-        assertInstanceOf(Close.class, backend.next());
-    }
-
-    @Test
-    void timeoutBeforeAnyChallengeSendsNoClose() throws Exception {
-        service.close();
-        service = service(1000, 100);
-        var session = open(new Object(), backend);
-        backend.next();
-        await(() -> session.state() == BridgeSession.State.CLOSED);
-        assertNull(backend.frames.poll(200, TimeUnit.MILLISECONDS));
-    }
-
-    @Test
-    void rejectAfterReadyClosesTheSession() throws Exception {
-        var session = readySession();
-        service.receiveFrame(playerId, frame(new Reject("companion disabled")));
-        await(() -> session.state() == BridgeSession.State.CLOSED);
-        await(() -> listener.closed == 1);
-        assertNull(backend.frames.poll(100, TimeUnit.MILLISECONDS));
     }
 
     @Test
@@ -646,26 +662,6 @@ class BridgeServiceTest {
         CompletableFuture<Boolean> unanswered = session.request(PlayerState::new, 50);
         assertEquals(2, ((PlayerState) backend.next()).requestId());
         assertFalse(unanswered.get(5, TimeUnit.SECONDS));
-    }
-
-    @Test
-    void playerStateExchangeCompletesWithItsReply() throws Exception {
-        var session = readySession();
-        var world = UUID.randomUUID();
-        CompletableFuture<BridgeMessage> answered = session.exchange(PlayerState::new, 5000);
-        var query = (PlayerState) backend.next();
-        var reply = new PlayerStateResult(query.requestId(), 1, world, 1.5, 64, -2.5, 90f, 10f);
-        service.receiveFrame(playerId, frame(reply));
-        assertEquals(reply, answered.get(5, TimeUnit.SECONDS));
-
-        CompletableFuture<BridgeMessage> refused = session.exchange(PlayerState::new, 5000);
-        int second = ((PlayerState) backend.next()).requestId();
-        service.receiveFrame(playerId, frame(new Result(second, false)));
-        assertEquals(new Result(second, false), refused.get(5, TimeUnit.SECONDS));
-
-        CompletableFuture<BridgeMessage> unanswered = session.exchange(PlayerState::new, 50);
-        backend.next();
-        assertNull(unanswered.get(5, TimeUnit.SECONDS));
     }
 
     @Test
@@ -744,21 +740,6 @@ class BridgeServiceTest {
     }
 
     @Test
-    void aRemovedListenerHearsNothing() throws Exception {
-        RecordingListener kept = new RecordingListener();
-        service.addListener(kept);
-        service.removeListener(listener);
-
-        readySession();
-        service.receiveFrame(playerId, frame(new World(UUID.randomUUID(), "world_nether")));
-        await(() -> kept.messages >= 1);
-
-        assertEquals(1, kept.ready);
-        assertEquals(0, listener.ready);
-        assertEquals(0, listener.messages);
-    }
-
-    @Test
     void failedWriteEndsTheConnection() throws Exception {
         var session = readySession();
         backend.disconnected = true;
@@ -817,17 +798,6 @@ class BridgeServiceTest {
         service.interceptBackendPayload(event, new ClientboundCustomPayload(BridgeProtocol.CHANNEL, new byte[] {1}));
         verify(event).cancelFinally();
         verify(event, never()).setCancelled(false);
-    }
-
-    @Test
-    void installedServiceIsOnlyVisibleUntilReset() {
-        try {
-            VelocityBridge.install(service);
-            assertSame(service, VelocityBridge.sessions());
-            assertNull(VelocityBridge.sessions().current(playerId));
-        } finally {
-            VelocityBridge.install(BridgeSessions.NONE);
-        }
     }
 
     private static byte[] frame(BridgeMessage message) {

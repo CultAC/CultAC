@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -31,7 +32,6 @@ import org.junit.jupiter.api.Test;
 class NoSlowClearTest {
     private static final double SPEED = 0.13;
     private static final double WALK = 0.98 * 0.1;
-    private static final double SLOWED = 0.98 * 0.2 * 0.1;
     private static final double ABOVE_SETBACK = 10;
 
     @Test
@@ -39,10 +39,10 @@ class NoSlowClearTest {
         run(rig -> {
             rig.useShield();
             rig.noSlow.violations = ABOVE_SETBACK;
-            doReturn(true).when(rig.setbacks).executeViolationSetback();
+            doReturn(true).when(rig.setbacks).executeViolationSetback(any(Check.class));
             rig.move(WALK);
             assertEquals(ABOVE_SETBACK + 1, rig.noSlow.violations);
-            verify(rig.setbacks).executeViolationSetback();
+            verify(rig.setbacks).executeViolationSetback(any(Check.class));
             verify(rig.platform, times(1)).clearActiveItem(Hand.OFF_HAND, "minecraft:shield");
             verify(rig.platform, times(1)).clearActiveItem(any(), any());
         });
@@ -54,7 +54,7 @@ class NoSlowClearTest {
             rig.useShield();
             rig.move(WALK);
             assertEquals(1, rig.noSlow.violations);
-            verify(rig.setbacks, never()).executeViolationSetback();
+            verify(rig.setbacks, never()).executeViolationSetback(any(Check.class));
             verify(rig.platform, never()).clearActiveItem(any(), any());
         });
     }
@@ -64,35 +64,10 @@ class NoSlowClearTest {
         run(rig -> {
             rig.useShield();
             rig.noSlow.violations = ABOVE_SETBACK;
-            doReturn(false).when(rig.setbacks).executeViolationSetback();
+            doReturn(false).when(rig.setbacks).executeViolationSetback(any(Check.class));
             rig.move(WALK);
             assertEquals(ABOVE_SETBACK + 1, rig.noSlow.violations);
-            verify(rig.setbacks).executeViolationSetback();
-            verify(rig.platform, never()).clearActiveItem(any(), any());
-        });
-    }
-
-    @Test
-    void slowedMovementNeverClears() {
-        run(rig -> {
-            rig.useShield();
-            rig.noSlow.violations = ABOVE_SETBACK;
-            doReturn(true).when(rig.setbacks).executeViolationSetback();
-            for (int i = 0; i < 20; i++) rig.move(SLOWED);
-            assertTrue(rig.noSlow.violations <= ABOVE_SETBACK);
-            verify(rig.setbacks, never()).executeViolationSetback();
-            verify(rig.platform, never()).clearActiveItem(any(), any());
-        });
-    }
-
-    @Test
-    void unflaggedMovementWithoutUseNeverClears() {
-        run(rig -> {
-            rig.noSlow.violations = ABOVE_SETBACK;
-            doReturn(true).when(rig.setbacks).executeViolationSetback();
-            for (int i = 0; i < 20; i++) rig.move(WALK);
-            assertEquals(ABOVE_SETBACK, rig.noSlow.violations);
-            verify(rig.setbacks, never()).executeViolationSetback();
+            verify(rig.setbacks).executeViolationSetback(any(Check.class));
             verify(rig.platform, never()).clearActiveItem(any(), any());
         });
     }

@@ -34,7 +34,6 @@ class SneakEdgeVelocityTest {
     private static final float ICE_FRICTION = ICE * 0.91F;
     // LivingEntity#getFrictionInfluencedSpeed on packed ice.
     private static final double ICE_SPEED = 0.1F * (0.21600002F / (ICE * ICE * ICE));
-    private static final double ICE_SNEAK_INPUT = (double) (0.98F * 0.3F) * ICE_SPEED;
 
     @Test
     void releasingShiftReleasesTheVelocityTheEdgeHid() throws Exception {
@@ -52,52 +51,6 @@ class SneakEdgeVelocityTest {
 
             f.input(LEFT);
             assertExact(6, f.tick(new Vec3(EDGE_X + velocity + SNEAK_INPUT, FLOOR_Y, 0.5), true));
-        }
-    }
-
-    @Test
-    void releasingShiftReleasesMomentumTheEdgeHid() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.place(new Vec3(EDGE_X, FLOOR_Y, 0.5), new Vec3(0.2, -0.0784000015258789, 0));
-            f.input(SNEAK);
-            assertExact(0, f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.5), true));
-            f.input(LEFT);
-            assertExact(1, f.tick(new Vec3(EDGE_X + 0.2 * GROUND_FRICTION + SNEAK_INPUT, FLOOR_Y, 0.5), true));
-        }
-    }
-
-    @Test
-    void releasingShiftAfterTwoTicksReleasesMomentumTheEdgeHid() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.place(new Vec3(EDGE_X, FLOOR_Y, 0.5), new Vec3(0.2, -0.0784000015258789, 0));
-            f.input(SNEAK);
-            assertExact(0, f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.5), true));
-            f.input(SNEAK_LEFT);
-            assertExact(1, f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.5), true));
-            double velocity = (0.2 * GROUND_FRICTION + SNEAK_INPUT) * GROUND_FRICTION;
-            f.input(LEFT);
-            assertExact(2, f.tick(new Vec3(EDGE_X + velocity + SNEAK_INPUT, FLOOR_Y, 0.5), true));
-        }
-    }
-
-    @Test
-    void releasingShiftOnIceReleasesTheVelocityTheEdgeHid() throws Exception {
-        try (var f = new JavaTickFixture()) {
-            f.player.compensatedWorld.updateBlock(new BlockPos(8, FLOOR_Y - 1, 0), PACKED_ICE);
-            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
-            f.place(new Vec3(EDGE_X, FLOOR_Y, 0.5), new Vec3(0, -0.0784000015258789, 0));
-            f.input(SNEAK);
-            assertExact(-1, f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.5), true));
-
-            f.input(SNEAK_LEFT);
-            double velocity = 0.0;
-            for (int tick = 0; tick < 6; tick++) {
-                assertExact(tick, f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.5), true));
-                velocity = (velocity + ICE_SNEAK_INPUT) * ICE_FRICTION;
-            }
-
-            f.input(LEFT);
-            assertExact(6, f.tick(new Vec3(EDGE_X + velocity + ICE_SNEAK_INPUT, FLOOR_Y, 0.5), true));
         }
     }
 

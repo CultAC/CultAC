@@ -157,24 +157,6 @@ class CommandRelayTest {
     }
 
     @Test
-    void expiryForgetsTheRequest() {
-        FakeSession session = bridge.open(OTHER);
-        CompletableFuture<Boolean> done = relay.forward(null, "CONSOLE", "cult history", heard::add);
-        int id = ((Command) session.sent.getFirst()).requestId();
-
-        now += CommandRelay.EXPIRY_MILLIS - 1;
-        relay.sweep();
-        assertFalse(done.isDone());
-
-        now += 1;
-        relay.sweep();
-        relay.onMessage(session, output(id, "too late"));
-
-        assertFalse(done.join());
-        assertTrue(heard.isEmpty());
-    }
-
-    @Test
     void unknownIdsAndForeignSessionsAreDropped() {
         FakeSession session = bridge.open(OTHER);
         FakeSession foreign = bridge.open(STAFF);

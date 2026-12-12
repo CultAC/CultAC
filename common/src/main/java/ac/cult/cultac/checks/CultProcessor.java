@@ -24,7 +24,7 @@ public abstract class CultProcessor implements AbstractProcessor, ConfigReloadab
     }
 
     protected final boolean canCancelInventoryAction(PlayerAction action) {
-        return action != PlayerAction.RELEASE_USE_ITEM && !isDrop(action);
+        return !action.endsItemUse() && !isDrop(action);
     }
 
     public CultPlayer getPlayer() {
