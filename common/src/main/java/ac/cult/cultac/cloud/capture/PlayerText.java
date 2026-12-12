@@ -674,7 +674,7 @@ public final class PlayerText {
             } catch (RuntimeException | StackOverflowError unreadable) {
                 return null;
             }
-            byte[] kept = walk.edits == null ? packet : walk.edits.apply(walk.in, 0, length);
+            byte[] kept = walk.edits == null || walk.edits.isEmpty() ? packet : walk.edits.apply(walk.in, 0, length);
             if (walk.change == null) return kept;
             boolean sends = kept != packet
                     ? teams.scoreboard.sends(walk.change, walk.board, walk.holder, walk.slot, kept, 0, kept.length)
@@ -742,7 +742,7 @@ public final class PlayerText {
         void start(ByteBuf in, TeamNames teams) {
             this.in = in;
             this.teams = teams;
-            edits = null;
+            if (edits != null) edits.reset();
             change = null;
             board = null;
             holder = null;

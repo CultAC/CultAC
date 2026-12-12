@@ -56,9 +56,27 @@ public final class Wire {
     }
 
     public static int readVarInt(ByteBuf buffer) {
-        int value = 0;
+        int readable = buffer.readableBytes();
+        if (readable > 0) {
+            byte b0 = buffer.readByte();
+            if (b0 >= 0) {
+                return b0;
+            }
+            int value = b0 & 0x7f;
+            if (readable > 1) {
+                byte b1 = buffer.readByte();
+                if (b1 >= 0) {
+                    return value | (b1 << 7);
+                }
+                return readVarIntSlow(buffer, value | ((b1 & 0x7f) << 7));
+            }
+        }
+        throw new MalformedPacketException("Expected 1 bytes, available 0");
+    }
+
+    private static int readVarIntSlow(ByteBuf buffer, int value) {
         // Vanilla accepts non-minimal encodings and unused high bits in byte five.
-        for (int index = 0; index < 5; index++) {
+        for (int index = 2; index < 5; index++) {
             requireBytes(buffer, 1);
             int next = buffer.readUnsignedByte();
             value |= (next & 0x7f) << (index * 7);
