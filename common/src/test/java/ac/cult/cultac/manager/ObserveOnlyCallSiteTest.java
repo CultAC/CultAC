@@ -275,6 +275,7 @@ class ObserveOnlyCallSiteTest {
             utils/latency/InteractionPause.java#start(long) resync x2
             [] README: clicks on CultAC's own menus
             dialog/DialogClickListener.java#onClick(PacketReceiveEvent,CultPlayer,ServerboundCustomClickAction) setCancelled
+            dialog/DialogClickListener.java#onUncheckedClick(PacketReceiveEvent,ServerboundCustomClickAction) setCancelled
             [] the model and CultAC's own pings
             bedrock/bridge/GeyserBedrockBridgeRuntime.java#writeClientChunks(ChannelHandlerContext,Object,ChannelPromise,BedrockPacketWrapper,BedrockPacket,Emission) replace
             bedrock/bridge/GeyserEntityAttributes.java#capture(GeyserSession,CultPlayer,GeyserReplayUpdate) replace

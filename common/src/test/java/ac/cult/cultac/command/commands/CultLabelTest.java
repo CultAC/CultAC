@@ -74,12 +74,13 @@ class CultLabelTest {
     }
 
     @Test
-    void aStaffMemberTheMenuCannotBeShownIsPointedAtTheCommand() {
+    void aStaffMemberTheMenuCannotBeShownIsToldWhyAndPointedAtTheCommand() {
         manager()
                 .commandExecutor()
                 .executeCommand(sender(true), "cult label Steve")
                 .join();
-        assertEquals(List.of(LabelLines.javaOnly()), sent);
+        assertEquals(List.of(LabelLines.unavailable(LabelLines.Unavailable.NOT_HERE)), sent);
+        assertFalse(sent.get(0).contains("1.21.6"), sent.get(0));
     }
 
     @Test

@@ -180,8 +180,8 @@ public class PlayerDataManager {
         CultPlayer tracked = user.getCultPlayer();
         if (remove(user)) {
             Channels.QUIT.fire(RuntimeEnvironment.outwardUser(tracked));
-            Dialogs.forget(user.getUUID(), tracked);
         }
+        Dialogs.forget(user.getUUID(), user);
         if (loginNotified && user.getUUID() != null && CultAPI.INSTANCE.getDataStoreLifecycle() != null) {
             CultAPI.INSTANCE
                     .getDataStoreLifecycle()
@@ -288,7 +288,7 @@ public class PlayerDataManager {
         PlatformPlayer quittingPlayer = user.getPlayer();
         if (!transferred) {
             CultAPI.INSTANCE.getAlertManager().handlePlayerQuit(quittingPlayer);
-            Dialogs.forget(uuid, tracked);
+            Dialogs.forget(uuid, user);
         }
         boolean currentPlayer = !transferred
                 && quittingPlayer != null
