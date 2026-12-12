@@ -2649,15 +2649,6 @@ public class PacketEntity {
         return clientTickOrder;
     }
 
-    /** Reads the header and one field of each line an entity tick reads first, changing nothing. */
-    public int touchTickLines() {
-        return (getClass() == PacketEntity.class ? 1 : 0)
-                + (clientPhysicalPositionExact ? 2 : 0)
-                + (riding == null ? 4 : 0)
-                + (clientPhysicalPosition == null ? 8 : 0)
-                + (newPacketLocation == null ? 16 : 0);
-    }
-
     /** Whether {@code world} holds the chunk column containing {@code position}. */
     public boolean isInLoadedChunk(CompensatedWorld world, Vec3 position) {
         long epoch = world.chunkEpoch();

@@ -76,8 +76,6 @@ public class CompensatedEntities {
     // entityMap value at its id; every addOrder write unsets addOrderMapped.
     private boolean addOrderMapped;
     private int addOrderMappedAt;
-    // Keeps the reads of preloadTickLines live.
-    private int tickLineDigest;
     // The sum of passengers.size() over entityMap values.
     private int trackedPassengers;
     // Working space for committed passenger seat updates.
@@ -2092,25 +2090,17 @@ public class CompensatedEntities {
 
     /** Runs legacy client entity state ticks in entity-map order; Java remote riders retain lazy position storage. */
     public void forEachTrackedEntity(Consumer<PacketEntity> tick) {
-        preloadTickLines();
-        PacketEntity selfRoot = selfRidingRoot();
-        PacketEntity serverRoot = serverVehicleRoot();
-        for (PacketEntity entity : entityMap.values()) {
-            if (player.isBedrockMovement() && isUntrackedRider(entity, selfRoot, serverRoot)) {
-                // Remote passengers keep lazy seats, but their shell still advances each client tick.
-                if (entity instanceof PacketEntityShulker shulker) shulker.onMovement(player);
-                continue;
-            }
-            if (!player.isBedrockMovement() && isUntrackedRider(entity, selfRoot, serverRoot)) tickLazyRider(entity, tick);
-            else tick.accept(entity);
-        }
+        if (entityMap.isEmpty()) return;
+        entityMap.forEachTracked(this, tick, player.isBedrockMovement());
     }
 
-    /** Reads the first tick lines of each add-order entry in one pass of independent loads, changing nothing. */
-    private void preloadTickLines() {
-        int digest = 0;
-        for (int i = 0, size = addOrder.size(); i < size; i++) digest += addOrder.get(i).touchTickLines();
-        tickLineDigest = digest;
+    private void tickUntrackedRider(PacketEntity entity, Consumer<PacketEntity> tick, boolean bedrock) {
+        if (bedrock) {
+            // Remote passengers keep lazy seats, but their shell still advances each client tick.
+            if (entity instanceof PacketEntityShulker shulker) shulker.onMovement(player);
+        } else {
+            tickLazyRider(entity, tick);
+        }
     }
 
     /**
@@ -2296,6 +2286,46 @@ public class CompensatedEntities {
 
         int viewCount(int view) {
             return viewCounts[view];
+        }
+
+        // Walks Int2ObjectOpenHashMap's backing table in values() order without allocating an iterator.
+        void forEachTracked(CompensatedEntities owner, Consumer<PacketEntity> tick, boolean bedrock) {
+            final int[] keys = this.key;
+            final Object[] values = this.value;
+            PacketEntity selfRoot = null;
+            PacketEntity serverRoot = null;
+            boolean rootsResolved = false;
+            if (this.containsNullKey) {
+                PacketEntity entity = (PacketEntity) values[this.n];
+                if (entity.getRiding() != null) {
+                    selfRoot = owner.selfRidingRoot();
+                    serverRoot = owner.serverVehicleRoot();
+                    rootsResolved = true;
+                    if (owner.isUntrackedRider(entity, selfRoot, serverRoot)) {
+                        owner.tickUntrackedRider(entity, tick, bedrock);
+                    } else {
+                        tick.accept(entity);
+                    }
+                } else {
+                    tick.accept(entity);
+                }
+            }
+            for (int pos = this.n; pos-- != 0; ) {
+                if (keys[pos] == 0) continue;
+                PacketEntity entity = (PacketEntity) values[pos];
+                if (entity.getRiding() != null) {
+                    if (!rootsResolved) {
+                        selfRoot = owner.selfRidingRoot();
+                        serverRoot = owner.serverVehicleRoot();
+                        rootsResolved = true;
+                    }
+                    if (owner.isUntrackedRider(entity, selfRoot, serverRoot)) {
+                        owner.tickUntrackedRider(entity, tick, bedrock);
+                        continue;
+                    }
+                }
+                tick.accept(entity);
+            }
         }
 
         private void count(@Nullable PacketEntity entity, int delta) {
