@@ -2047,6 +2047,9 @@ public class CultPlayer implements GrimUser {
         return user.getCultConnection().getClientProtocol();
     }
 
+    private static final ClientVersion MODEL_CLIENT_VERSION =
+            ClientVersion.fromProtocolVersion(ProtocolVersion.MODEL.protocol());
+
     public ClientVersion getClientVersion() {
         ClientVersion resolved = resolvedClientVersion;
         return resolved != null ? resolved : resolveClientVersion();
@@ -2064,7 +2067,7 @@ public class CultPlayer implements GrimUser {
         }
         // Offline fixtures and pre-authentication callers may have no identity.
         // Never cache this fallback or resolve a different session by account UUID.
-        return ClientVersion.fromProtocolVersion(ProtocolVersion.MODEL.protocol());
+        return MODEL_CLIENT_VERSION;
     }
 
     @Override
