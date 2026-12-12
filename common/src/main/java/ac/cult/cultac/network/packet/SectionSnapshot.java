@@ -72,7 +72,7 @@ public final class SectionSnapshot {
                 fluids,
                 wireFluids ? fluids : blocks.pooledFluidCount(),
                 blocks.states(),
-                PalettedSection.readCanonicalBiomes(input, version, sourceBiomes, biomes, modelBiomes));
+                PalettedSection.readSharedBiomes(input, version, sourceBiomes, biomes, modelBiomes));
     }
 
     public static SectionSnapshot readBiomes(
@@ -82,7 +82,7 @@ public final class SectionSnapshot {
                 (short) 0,
                 -1,
                 null,
-                PalettedSection.readCanonicalBiomes(input, version, sourceBiomes, biomes, modelBiomes));
+                PalettedSection.readSharedBiomes(input, version, sourceBiomes, biomes, modelBiomes));
     }
 
     /**
@@ -97,7 +97,7 @@ public final class SectionSnapshot {
         short fluids = input.readShort();
         var blocks = PalettedSection.readCanonicalBlocks(input, pool, counts);
         var snapshot = new SectionSnapshot(
-                nonEmpty, fluids, fluids, blocks, PalettedSection.readCanonicalBiomes(input, biomeRegistrySize));
+                nonEmpty, fluids, fluids, blocks, PalettedSection.readSharedBiomes(input, biomeRegistrySize));
         snapshot.heldCounts = counts.take();
         return snapshot;
     }
@@ -133,6 +133,12 @@ public final class SectionSnapshot {
     /** The biome of every cell when the palette holds a single entry; -1 otherwise. */
     public int uniformBiome() {
         return biomes.singleValue();
+    }
+
+    /** The decoded biome palette for read-only consumers; callers must never mutate it. */
+    @ApiStatus.Internal
+    public PalettedSection biomeSection() {
+        return biomes;
     }
 
     /** The biome of every cell in {@link PalettedSection#sharedValues}' array, which no caller may write. */

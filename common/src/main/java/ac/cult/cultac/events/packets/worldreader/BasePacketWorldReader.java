@@ -22,6 +22,7 @@ import ac.cult.cultac.utils.collisions.ViaClientBlockShapeMappings;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedChunk;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedSection;
+import ac.cult.cultac.utils.latency.PalettedSection;
 import java.util.List;
 
 public class BasePacketWorldReader {
@@ -139,6 +140,58 @@ public class BasePacketWorldReader {
             List<BlockEntityUpdate> blockEntities,
             int[][] biomes,
             long[] motionBlocking) {
+        addChunkToCache(
+                event,
+                player,
+                chunks,
+                dimension,
+                chunkX,
+                chunkZ,
+                geyserTickers,
+                blockEntities,
+                biomes,
+                null,
+                motionBlocking);
+    }
+
+    /** The column keeps {@code chunks} and {@code biomes}; no caller writes them afterwards. */
+    public void addChunkToCache(
+            PacketSendEvent<?> event,
+            CultPlayer player,
+            CachedSection[] chunks,
+            String dimension,
+            int chunkX,
+            int chunkZ,
+            List<BlockPos> geyserTickers,
+            List<BlockEntityUpdate> blockEntities,
+            PalettedSection[] biomes,
+            long[] motionBlocking) {
+        addChunkToCache(
+                event,
+                player,
+                chunks,
+                dimension,
+                chunkX,
+                chunkZ,
+                geyserTickers,
+                blockEntities,
+                null,
+                biomes,
+                motionBlocking);
+    }
+
+    private void addChunkToCache(
+            PacketSendEvent<?> event,
+            CultPlayer player,
+            CachedSection[] chunks,
+            String dimension,
+            int chunkX,
+            int chunkZ,
+            List<BlockPos> geyserTickers,
+            List<BlockEntityUpdate> blockEntities,
+            int[][] biomes,
+            PalettedSection[] biomeSections,
+            long[] motionBlocking) {
         // The compensated world stores what this connection sees. Translate
         // before pooling so clients with different palettes cannot share wrong states.
         boolean replacesStates = ViaClientBlockShapeMappings.replacesBlockStates(player);
@@ -169,7 +222,9 @@ public class BasePacketWorldReader {
         if (player.chunkDebug) {
             player.sendMessage("Chunk " + chunkX + " " + chunkZ + " was added.");
         }
-        CachedChunk column = CachedChunk.received(chunks, applyTransaction, blockEntities, biomes);
+        CachedChunk column = biomeSections != null
+                ? CachedChunk.received(chunks, applyTransaction, blockEntities, biomeSections)
+                : CachedChunk.received(chunks, applyTransaction, blockEntities, biomes);
         player.compensatedWorld.addToCache(
                 column, dimension, applyTransaction, chunkX, chunkZ, geyserTickers, motionBlocking);
     }
