@@ -1966,7 +1966,7 @@ public class Collisions {
     }
 
     public static boolean hasState(CultPlayer player, SimpleCollisionBox checkBox, StatePredicate searchingFor) {
-        return hasState(player, checkBox, state -> true, searchingFor);
+        return hasState(player, checkBox, null, searchingFor, null);
     }
 
     /** {@code searchingFor} sees only states passing {@code stateFilter} and must be false for every other state. */
@@ -1976,7 +1976,13 @@ public class Collisions {
     }
 
     public static boolean hasState(CultPlayer player, SimpleCollisionBox checkBox, StateAtPredicate searchingFor) {
-        return hasState(player, checkBox, state -> true, null, searchingFor);
+        return hasState(player, checkBox, null, null, searchingFor);
+    }
+
+    /** {@code searchingFor} sees only states passing {@code stateFilter} and must be false for every other state. */
+    public static boolean hasState(
+            CultPlayer player, SimpleCollisionBox checkBox, IntPredicate stateFilter, StateAtPredicate searchingFor) {
+        return hasState(player, checkBox, stateFilter, null, searchingFor);
     }
 
     /** Exactly one of {@code positioned} and {@code at} is non-null. */
@@ -1997,14 +2003,18 @@ public class Collisions {
         final int minBlock = minSection << 4;
         final int maxBlock = player.compensatedWorld.getMaxHeight() - 1;
 
+        int minYIterate = Math.max(minBlock, minBlockY);
+        int maxYIterate = Math.min(maxBlock, maxBlockY);
+        if (minYIterate > maxYIterate) return false;
+
         int minChunkX = minBlockX >> 4;
         int maxChunkX = maxBlockX >> 4;
 
         int minChunkZ = minBlockZ >> 4;
         int maxChunkZ = maxBlockZ >> 4;
 
-        int minYIterate = Math.max(minBlock, minBlockY);
-        int maxYIterate = Math.min(maxBlock, maxBlockY);
+        int minSectionY = minYIterate >> 4;
+        int maxSectionY = maxYIterate >> 4;
 
         int firstChunkX = minChunkX;
         int lastChunkX = maxChunkX;
@@ -2032,25 +2042,26 @@ public class Collisions {
                 CachedChunk chunk = player.compensatedWorld.getChunk(currChunkX, currChunkZ);
 
                 if (chunk == null) continue;
-                for (int y = minYIterate; y <= maxYIterate; ++y) {
-                    CachedSection section = chunk.getSection((y >> 4) - minSection);
+                for (int sectionY = minSectionY; sectionY <= maxSectionY; ++sectionY) {
+                    CachedSection section = chunk.getSection(sectionY - minSection);
 
-                    if (section == null || (IS_FOURTEEN && section.isEmpty())) { // Check for empty on 1.13+ servers
-                        // empty
-                        // skip to next section
-                        y = (y & ~(15)) + 15; // increment by 15: iterator loop increments by the extra one
-                        continue;
-                    }
+                    if (section == null || (IS_FOURTEEN && section.isEmpty())) continue;
+                    if (stateFilter != null && !section.maybeHas(stateFilter)) continue;
 
-                    for (int currZ = minZ; currZ <= maxZ; ++currZ) {
-                        for (int currX = minX; currX <= maxX; ++currX) {
-                            int x = currX | chunkXGlobalPos;
+                    int startY = sectionY == minSectionY ? minYIterate : sectionY << 4;
+                    int endY = sectionY == maxSectionY ? maxYIterate : (sectionY << 4) + 15;
+                    for (int y = startY; y <= endY; ++y) {
+                        int localY = y & 0xF;
+                        for (int currZ = minZ; currZ <= maxZ; ++currZ) {
                             int z = currZ | chunkZGlobalPos;
+                            for (int currX = minX; currX <= maxX; ++currX) {
+                                int x = currX | chunkXGlobalPos;
 
-                            int data = section.getStateId(CachedChunk.index(x & 0xF, y & 0xF, z & 0xF));
-                            if (!stateFilter.test(data)) continue;
-                            if (at != null ? at.test(data, x, y, z) : positioned.test(data, new BlockPos(x, y, z)))
-                                return true;
+                                int data = section.getStateId(CachedChunk.index(currX, localY, currZ));
+                                if (stateFilter != null && !stateFilter.test(data)) continue;
+                                if (at != null ? at.test(data, x, y, z) : positioned.test(data, new BlockPos(x, y, z)))
+                                    return true;
+                            }
                         }
                     }
                 }

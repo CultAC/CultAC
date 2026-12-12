@@ -65,8 +65,6 @@ public class CompensatedEntities {
     // entityMap value at its id; every addOrder write unsets addOrderMapped.
     private boolean addOrderMapped;
     private int addOrderMappedAt;
-    // Keeps the reads of preloadTickLines live.
-    private int tickLineDigest;
     // The sum of passengers.size() over entityMap values.
     private int trackedPassengers;
     // Working space of one positionPassenger or recordRideTickSeat call.
@@ -1477,19 +1475,8 @@ public class CompensatedEntities {
 
     /** Runs {@code tick} for every entity this player tracks except untracked riders, in entity map order. */
     public void forEachTrackedEntity(Consumer<PacketEntity> tick) {
-        preloadTickLines();
-        PacketEntity selfRoot = selfRidingRoot();
-        PacketEntity serverRoot = serverVehicleRoot();
-        for (PacketEntity entity : entityMap.values()) {
-            if (!isUntrackedRider(entity, selfRoot, serverRoot)) tick.accept(entity);
-        }
-    }
-
-    /** Reads the first tick lines of each add-order entry in one pass of independent loads, changing nothing. */
-    private void preloadTickLines() {
-        int digest = 0;
-        for (int i = 0, size = addOrder.size(); i < size; i++) digest += addOrder.get(i).touchTickLines();
-        tickLineDigest = digest;
+        if (entityMap.isEmpty()) return;
+        entityMap.forEachTracked(this, tick);
     }
 
     /**
@@ -1583,6 +1570,41 @@ public class CompensatedEntities {
 
         int viewCount(int view) {
             return viewCounts[view];
+        }
+
+        // Walks Int2ObjectOpenHashMap's backing table in values() order without allocating an iterator.
+        void forEachTracked(CompensatedEntities owner, Consumer<PacketEntity> tick) {
+            final int[] keys = this.key;
+            final Object[] values = this.value;
+            PacketEntity selfRoot = null;
+            PacketEntity serverRoot = null;
+            boolean rootsResolved = false;
+            if (this.containsNullKey) {
+                PacketEntity entity = (PacketEntity) values[this.n];
+                if (entity.getRiding() != null) {
+                    selfRoot = owner.selfRidingRoot();
+                    serverRoot = owner.serverVehicleRoot();
+                    rootsResolved = true;
+                    if (!owner.isUntrackedRider(entity, selfRoot, serverRoot)) {
+                        tick.accept(entity);
+                    }
+                } else {
+                    tick.accept(entity);
+                }
+            }
+            for (int pos = this.n; pos-- != 0; ) {
+                if (keys[pos] == 0) continue;
+                PacketEntity entity = (PacketEntity) values[pos];
+                if (entity.getRiding() != null) {
+                    if (!rootsResolved) {
+                        selfRoot = owner.selfRidingRoot();
+                        serverRoot = owner.serverVehicleRoot();
+                        rootsResolved = true;
+                    }
+                    if (owner.isUntrackedRider(entity, selfRoot, serverRoot)) continue;
+                }
+                tick.accept(entity);
+            }
         }
 
         /** {@code entity}'s view mask, after adding {@code delta} to the count of each view in it. */
