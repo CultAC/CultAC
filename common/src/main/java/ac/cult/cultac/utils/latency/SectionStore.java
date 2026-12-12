@@ -20,6 +20,8 @@ public final class SectionStore {
     private static final AtomicReferenceArray<Entry> ENTRIES = new AtomicReferenceArray<>(SETS * WAYS);
     static final int VALUE_SETS = 2048;
     private static final AtomicReferenceArray<Values> VALUES = new AtomicReferenceArray<>(VALUE_SETS * WAYS);
+    static final int BIOME_SETS = 2048;
+    private static final AtomicReferenceArray<Entry> BIOMES = new AtomicReferenceArray<>(BIOME_SETS * WAYS);
 
     /** Containers whose fingerprint was looked up. */
     public static final LongAdder lookupCounter = new LongAdder();
@@ -35,6 +37,12 @@ public final class SectionStore {
     public static final LongAdder valueLookupCounter = new LongAdder();
     /** Looked-up sections given a stored array. */
     public static final LongAdder valueHitCounter = new LongAdder();
+    /** Local multi-entry biome containers whose fingerprint was looked up. */
+    public static final LongAdder biomeLookupCounter = new LongAdder();
+    /** Looked-up biome containers that reuse a stored section. */
+    public static final LongAdder biomeHitCounter = new LongAdder();
+    /** Full biome reads that became stored entries. */
+    public static final LongAdder biomeOfferCounter = new LongAdder();
 
     private SectionStore() {}
 
@@ -50,25 +58,41 @@ public final class SectionStore {
      * would leave zeroed. The reader index is unchanged.
      */
     static long fingerprint(ByteBuf input, boolean lengthPrefixed) {
+        return fingerprint(input, 4096, 4, 8, lengthPrefixed);
+    }
+
+    static long biomeFingerprint(ByteBuf input, int size, int maximumLocalBits, boolean lengthPrefixed) {
+        return fingerprint(input, size, 1, maximumLocalBits, lengthPrefixed);
+    }
+
+    private static long fingerprint(
+            ByteBuf input, int size, int minimumBits, int maximumLocalBits, boolean lengthPrefixed) {
         int start = input.readerIndex();
         if (!input.isReadable()) return NOT_STORED;
         int wireBits = input.getByte(start);
-        if (wireBits < 1 || wireBits > 8) return NOT_STORED;
+        if (wireBits < 1 || wireBits > maximumLocalBits) return NOT_STORED;
         try {
             input.skipBytes(1);
-            int bits = Math.max(4, wireBits);
+            int bits = Math.max(minimumBits, wireBits);
             int entries = Wire.readLength(input, bits <= 4 ? 1 << bits : input.readableBytes());
-            if (entries == 0) return NOT_STORED;
-            long hash = mix(wireBits | (lengthPrefixed ? 1L << 8 : 0) | (long) entries << 16);
+            if (entries == 0 || entries > 1 << bits) return NOT_STORED;
+            long header = wireBits | (lengthPrefixed ? 1L << 8 : 0) | (long) entries << 16;
+            if (size != 4096) header |= 1L << 9;
+            long hash = mix(header);
             for (int i = 0; i < entries; i++) hash = mix(hash ^ (Wire.readVarInt(input) & 0xFFFFFFFFL));
-            int perWord = 64 / bits, length = (4096 + perWord - 1) / perWord;
+            int perWord = 64 / bits, length = (size + perWord - 1) / perWord;
             if (lengthPrefixed && Wire.readLength(input, input.readableBytes() / Long.BYTES) != length)
                 return NOT_STORED;
             if (input.readableBytes() < length * Long.BYTES) return NOT_STORED;
             int words = input.readerIndex();
-            for (int i = 0; i < FINGERPRINT_WORDS; i++) {
-                int word = i * (length - 1) / (FINGERPRINT_WORDS - 1);
-                hash = mix(hash ^ input.getLong(words + word * Long.BYTES));
+            int samples = Math.min(FINGERPRINT_WORDS, length);
+            if (samples == 1) {
+                hash = mix(hash ^ input.getLong(words));
+            } else {
+                for (int i = 0; i < samples; i++) {
+                    int word = i * (length - 1) / (samples - 1);
+                    hash = mix(hash ^ input.getLong(words + word * Long.BYTES));
+                }
             }
             return hash == NOT_STORED ? 1 : hash;
         } catch (RuntimeException malformed) {
@@ -137,6 +161,62 @@ public final class SectionStore {
         return (int) (fingerprint >>> 40 & SETS - 1) * WAYS;
     }
 
+    private static int biomeSet(long fingerprint) {
+        return (int) (fingerprint >>> 40 & BIOME_SETS - 1) * WAYS;
+    }
+
+    /**
+     * An immutable stored biome section matching the container at the reader index, read past that container; null,
+     * with the reader index unchanged, when no entry matches.
+     */
+    static PalettedSection sharedBiome(
+            ByteBuf input,
+            int size,
+            int maximumLocalBits,
+            boolean lengthPrefixed,
+            long fingerprint,
+            int sourceRegistrySize,
+            IntUnaryOperator mapper,
+            int targetRegistrySize) {
+        if (fingerprint == NOT_STORED) return null;
+        biomeLookupCounter.increment();
+        int set = biomeSet(fingerprint);
+        for (int way = 0; way < WAYS; way++) {
+            Entry entry = BIOMES.get(set + way);
+            if (entry == null || entry.fingerprint() != fingerprint) continue;
+            var section = entry.section();
+            int result = section.skipIfEncodesBiome(
+                    input,
+                    size,
+                    maximumLocalBits,
+                    lengthPrefixed,
+                    sourceRegistrySize,
+                    mapper,
+                    targetRegistrySize,
+                    PalettedSection.NO_WORD_COPY);
+            if (result == PalettedSection.MATCHED) {
+                biomeHitCounter.increment();
+                return section;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Stores {@code read} as an immutable biome entry when it qualifies and returns it; null when not stored.
+     */
+    static PalettedSection offerBiome(long fingerprint, PalettedSection read) {
+        if (fingerprint == NOT_STORED) return null;
+        var entry = read.biomeStoreEntry();
+        if (entry == null) return null;
+        int set = biomeSet(fingerprint);
+        Entry newest = BIOMES.get(set);
+        if (newest != null) BIOMES.set(set + 1, newest);
+        BIOMES.set(set, new Entry(fingerprint, entry));
+        biomeOfferCounter.increment();
+        return entry;
+    }
+
     /**
      * The stored array that holds exactly {@code section}'s values, compared index by index; otherwise a new array of
      * them, which then becomes the newest entry of its set. {@code fingerprint} only picks the set and the candidates.
@@ -162,12 +242,20 @@ public final class SectionStore {
     public static void clear() {
         for (int i = 0; i < ENTRIES.length(); i++) ENTRIES.set(i, null);
         for (int i = 0; i < VALUES.length(); i++) VALUES.set(i, null);
+        for (int i = 0; i < BIOMES.length(); i++) BIOMES.set(i, null);
     }
 
     /** Entries held now. */
     public static int size() {
         int held = 0;
         for (int i = 0; i < ENTRIES.length(); i++) if (ENTRIES.get(i) != null) held++;
+        return held;
+    }
+
+    /** Biome section entries held now. */
+    public static int biomeSize() {
+        int held = 0;
+        for (int i = 0; i < BIOMES.length(); i++) if (BIOMES.get(i) != null) held++;
         return held;
     }
 }

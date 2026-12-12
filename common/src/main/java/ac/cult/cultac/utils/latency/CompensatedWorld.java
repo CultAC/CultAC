@@ -54,6 +54,7 @@ import java.util.function.IntUnaryOperator;
 import java.util.function.Supplier;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import org.jetbrains.annotations.ApiStatus;
 
 // Inspired by
 // https://github.com/GeyserMC/Geyser/blob/master/connector/src/main/java/org/geysermc/connector/network/session/cache/ChunkCache.java
@@ -241,9 +242,11 @@ public class CompensatedWorld {
         private static final AtomicReferenceArray<int[]> UNIFORM_BLOCK_BIOMES = new AtomicReferenceArray<>(1024);
         /** Per section, the 4x4x4 noise cells a wire before 26.4 sends, or 26.4's cell per block. */
         private int[][] biomes;
+        /** Per section, read-only paletted biome containers; mutually exclusive with {@link #biomes}. */
+        private PalettedSection[] biomeSections;
 
         public CachedChunk(CachedSection[] sections, int transaction) {
-            this(sections, transaction, List.of(), null);
+            this(sections, transaction, List.of(), (int[][]) null);
         }
 
         public CachedChunk(
@@ -263,6 +266,12 @@ public class CompensatedWorld {
          * per-block section is not known until ViaBackwards publishes its 26.4 data.
          */
         public int biomeAt(int section, int quartX, int quartY, int quartZ) {
+            if (biomeSections != null) {
+                PalettedSection cells = biomeSections[Math.clamp(section, 0, sections.length - 1)];
+                return cells.size() == 4096
+                        ? cells.get((quartY << 10) | (quartZ << 6) | (quartX << 2))
+                        : cells.get((quartY << 4) | (quartZ << 2) | quartX);
+            }
             if (biomes == null) throw new IllegalStateException("Chunk has no received biome palette");
             int[] cells = biomes[Math.clamp(section, 0, sections.length - 1)];
             return cells.length == 4096
@@ -272,6 +281,7 @@ public class CompensatedWorld {
 
         /** Whether the sections hold a biome cell per block, as LevelChunkSection does from 26.4. */
         public boolean holdsBlockBiomes() {
+            if (biomeSections != null) return biomeSections.length != 0 && biomeSections[0].size() == 4096;
             return biomes != null && biomes.length != 0 && biomes[0].length == 4096;
         }
 
@@ -280,6 +290,7 @@ public class CompensatedWorld {
          * {@code z}. Only for a chunk that {@link #holdsBlockBiomes}.
          */
         public int blockBiomeAt(int section, int x, int y, int z) {
+            if (biomeSections != null) return biomeSections[section].get((y << 8) | (z << 4) | x);
             if (biomes == null) throw new IllegalStateException("Chunk has no received biome palette");
             return biomes[section][(y << 8) | (z << 4) | x];
         }
@@ -287,8 +298,19 @@ public class CompensatedWorld {
         /** As the constructor, but takes ownership of {@code biomes} and every array in it. */
         public static CachedChunk received(
                 CachedSection[] sections, int transaction, List<BlockEntityUpdate> blockEntities, int[][] biomes) {
-            var chunk = new CachedChunk(sections, transaction, blockEntities, null);
+            var chunk = new CachedChunk(sections, transaction, blockEntities, (int[][]) null);
             chunk.retainBiomes(biomes, true);
+            return chunk;
+        }
+
+        /** As {@link #received(CachedSection[], int, List, int[][])}, storing paletted biome sections directly. */
+        public static CachedChunk received(
+                CachedSection[] sections,
+                int transaction,
+                List<BlockEntityUpdate> blockEntities,
+                PalettedSection[] biomeSections) {
+            var chunk = new CachedChunk(sections, transaction, blockEntities, (int[][]) null);
+            chunk.retainBiomeSections(biomeSections, true);
             return chunk;
         }
 
@@ -296,9 +318,18 @@ public class CompensatedWorld {
             retainBiomes(biomes, false);
         }
 
+        public void replaceBiomes(PalettedSection[] biomeSections) {
+            retainBiomeSections(biomeSections, false);
+        }
+
+        void replaceReceivedBiomes(PalettedSection[] biomeSections) {
+            retainBiomeSections(biomeSections, true);
+        }
+
         private void retainBiomes(int[][] biomes, boolean owned) {
             if (biomes == null) {
                 this.biomes = null;
+                this.biomeSections = null;
                 return;
             }
             if (biomes.length != sections.length) throw new IllegalArgumentException("Biome section count mismatch");
@@ -311,7 +342,29 @@ public class CompensatedWorld {
                     throw new IllegalArgumentException("Biome section must contain " + cells + " values");
                 retained[i] = isUniform(values) ? uniformBiomes(values[0], cells) : owned ? values : values.clone();
             }
+            this.biomeSections = null;
             this.biomes = retained;
+        }
+
+        private void retainBiomeSections(PalettedSection[] biomeSections, boolean owned) {
+            if (biomeSections == null) {
+                this.biomes = null;
+                this.biomeSections = null;
+                return;
+            }
+            if (biomeSections.length != sections.length)
+                throw new IllegalArgumentException("Biome section count mismatch");
+            PalettedSection[] retained = owned ? biomeSections : new PalettedSection[biomeSections.length];
+            int cells = biomeSections.length != 0 && biomeSections[0].size() == 4096 ? 4096 : 64;
+            for (int i = 0; i < biomeSections.length; i++) {
+                PalettedSection section = biomeSections[i];
+                if (section.size() != cells)
+                    throw new IllegalArgumentException("Biome section must contain " + cells + " values");
+                section.validateCodes();
+                retained[i] = section.isImmutableBiome() ? section : owned ? section : section.copy();
+            }
+            this.biomes = null;
+            this.biomeSections = retained;
         }
 
         /** 64 copies of {@code biome}; arrays are shared between chunks, so no caller may write to them. */
@@ -2635,6 +2688,19 @@ public class CompensatedWorld {
         if (!dimension.equals(visibleDimension) || !dimension.equals(dimensionForChunk(x, z))) return;
         var chunk = getChunk(x, z);
         if (chunk != null) chunk.replaceBiomes(biomes);
+    }
+
+    public void applyClientBiomes(String dimension, int x, int z, PalettedSection[] biomes) {
+        if (!dimension.equals(visibleDimension) || !dimension.equals(dimensionForChunk(x, z))) return;
+        var chunk = getChunk(x, z);
+        if (chunk != null) chunk.replaceBiomes(biomes);
+    }
+
+    @ApiStatus.Internal
+    public void applyReceivedClientBiomes(String dimension, int x, int z, PalettedSection[] biomes) {
+        if (!dimension.equals(visibleDimension) || !dimension.equals(dimensionForChunk(x, z))) return;
+        var chunk = getChunk(x, z);
+        if (chunk != null) chunk.replaceReceivedBiomes(biomes);
     }
 
     public void applyClientBlockEntityData(String dimension, WorldPackets.BlockEntityUpdate packet) {
