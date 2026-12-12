@@ -958,7 +958,94 @@ class CaptureStreamTest {
         assertEquals(List.of(1, 1, 0), scores(sink));
     }
 
+    /**
+     * A score of an objective created and shown in the list alone is not sent, in this capture or the next. Once the
+     * client gets an objective or display packet the stream does not read, between captures or outside play, the
+     * stream knows no objective's slots, a display alone does not teach it them, and scores are sent until the
+     * objective is created again.
+     */
+    @Test
+    void aDisplayPacketTheStreamDidNotReadSendsTheScoresItHid() {
+        TestSink sink = new TestSink();
+        CaptureStream stream = joined(sink);
+        stream.text(new PlayerText(
+                777,
+                ProtocolCodecs.decoder().playerText(ProtocolVersion.V26_3),
+                name -> switch (name) {
+                    case "set_score" -> SCORE_ID;
+                    case "set_display_objective" -> DISPLAY_ID;
+                    case "set_objective" -> OBJECTIVE_ID;
+                    default -> -1;
+                },
+                name -> name.equals("client_tick_end") ? SERVERBOUND_ID : -1));
+        showing(stream);
+        long seq = 0;
+        seq = written(stream, OBJECTIVE_ID, created(), seq);
+        seq = written(stream, DISPLAY_ID, display(0), seq);
+        seq = written(stream, SCORE_ID, score("Steve", 3), seq);
+        stream.reset();
+        stream.join(sink, join(), 0, SESSION);
+        showing(stream);
+        seq = written(stream, SCORE_ID, score("Steve", 4), seq);
+        stream.reset();
+        stream.written(DISPLAY_ID);
+        stream.join(sink, join(), 0, SESSION);
+        showing(stream);
+        seq = written(stream, SCORE_ID, score("Steve", 5), seq);
+        seq = written(stream, DISPLAY_ID, display(0), seq);
+        seq = written(stream, SCORE_ID, score("Steve", 6), seq);
+        seq = written(stream, OBJECTIVE_ID, created(), seq);
+        seq = written(stream, DISPLAY_ID, display(0), seq);
+        seq = written(stream, SCORE_ID, score("Steve", 7), seq);
+        stream.written(-1);
+        written(stream, SCORE_ID, score("Steve", 8), seq);
+
+        assertEquals(List.of(1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 1), scores(sink));
+    }
+
     private static final int SCORE_ID = CLIENTBOUND_ID;
+    private static final int DISPLAY_ID = 5;
+    private static final int OBJECTIVE_ID = 6;
+
+    /** Captures with a policy that asks for {@link #SCORE_ID}, {@link #DISPLAY_ID} and {@link #OBJECTIVE_ID}. */
+    private static void showing(CaptureStream stream) {
+        stream.capture(
+                new int[] {SERVERBOUND_ID}, new int[] {SCORE_ID, DISPLAY_ID, OBJECTIVE_ID}, new int[] {DIMENSION_ID});
+    }
+
+    /**
+     * {@code packet}, as {@code id}, written to the client and tapped into a frame of its own, which the service
+     * answers; the frame's sequence number, one past {@code seq}.
+     */
+    private static long written(CaptureStream stream, int id, byte[] packet, long seq) {
+        long next = seq + 1;
+        stream.written(id);
+        stream.tap(IntakeWire.CLIENTBOUND, id, packet, next * 10, -64, 384, SESSION);
+        tick(stream, next * 10);
+        verdict(stream, next, next, 0);
+        return next;
+    }
+
+    /** A {@code set_objective} creating objective {@code sidebar}, as {@link #OBJECTIVE_ID}. */
+    private static byte[] created() {
+        ByteBuf out = Unpooled.buffer();
+        Wire.writeVarInt(out, OBJECTIVE_ID);
+        Wire.writeString(out, "sidebar", Wire.MAX_STRING_LENGTH);
+        out.writeByte(0);
+        nbtString(out, "Health");
+        Wire.writeVarInt(out, 0);
+        out.writeBoolean(false);
+        return ByteBufUtil.getBytes(out);
+    }
+
+    /** A {@code set_display_objective} showing objective {@code sidebar} in {@code slot}, as {@link #DISPLAY_ID}. */
+    private static byte[] display(int slot) {
+        ByteBuf out = Unpooled.buffer();
+        Wire.writeVarInt(out, DISPLAY_ID);
+        Wire.writeVarInt(out, slot);
+        Wire.writeString(out, "sidebar", Wire.MAX_STRING_LENGTH);
+        return ByteBufUtil.getBytes(out);
+    }
 
     /** Joined and answered, its {@link PlayerText} knowing {@code set_score} as {@link #SCORE_ID}. */
     private static CaptureStream scoring(TestSink sink) {

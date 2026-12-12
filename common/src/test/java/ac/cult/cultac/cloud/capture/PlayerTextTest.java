@@ -598,9 +598,12 @@ class PlayerTextTest {
         assertEquals(unreadable, PlayerText.unreadable.sum());
     }
 
-    /** Scores go out wherever their objective is shown, the tab list and below names included, and a reset with them. */
+    /**
+     * Scores of an objective shown in the list or below names and in no sidebar slot are not sent; those of one shown
+     * nowhere, in the sidebar or in a team's sidebar are, and a cleared slot or removed objective shows nothing.
+     */
     @Test
-    void scoresOfAnObjectiveShownInTheListOrBelowNamesAreSent() {
+    void scoresOfAnObjectiveShownOnlyInTheListOrBelowNamesAreNotSent() {
         PlayerText.TeamNames teams = new PlayerText.TeamNames();
         teams.scoreboard.sent(0);
         int objective = id(PROTOCOL, true, "set_objective");
@@ -609,16 +612,22 @@ class PlayerTextTest {
         int reset = id(PROTOCOL, true, "reset_score");
 
         assertNotNull(text.clientbound(objective, objective(objective, "health", 0, -1), true, teams));
+        assertNotNull(text.clientbound(setScore, score(setScore, "Steve", "health", 1, false, -1), true, teams));
         for (int slot : new int[] {2, 0}) {
             assertNotNull(text.clientbound(display, display(display, slot, "health"), true, teams));
             byte[] health = score(setScore, "Steve", "health", 20 - slot, false, -1);
-            assertNotNull(text.clientbound(setScore, health, true, teams), "slot " + slot);
             assertNull(text.clientbound(setScore, health, true, teams), "slot " + slot);
             assertNotNull(text.clientbound(reset, reset(reset, "Steve", "health"), true, teams), "slot " + slot);
-            assertNotNull(text.clientbound(setScore, health, true, teams), "slot " + slot);
         }
         assertNotNull(text.clientbound(display, display(display, 1, "health"), true, teams));
-        assertNull(text.clientbound(setScore, score(setScore, "Steve", "health", 20, false, -1), true, teams));
+        assertNotNull(text.clientbound(setScore, score(setScore, "Steve", "health", 20, false, -1), true, teams));
+        assertNotNull(text.clientbound(display, display(display, 1, ""), true, teams));
+        assertNull(text.clientbound(setScore, score(setScore, "Steve", "health", 19, false, -1), true, teams));
+        assertNotNull(text.clientbound(display, display(display, 5, "health"), true, teams));
+        assertNotNull(text.clientbound(setScore, score(setScore, "Steve", "health", 18, false, -1), true, teams));
+
+        assertNotNull(text.clientbound(objective, objective(objective, "health", 1, -1), true, teams));
+        assertNotNull(text.clientbound(setScore, score(setScore, "Steve", "health", 17, false, -1), true, teams));
     }
 
     /**

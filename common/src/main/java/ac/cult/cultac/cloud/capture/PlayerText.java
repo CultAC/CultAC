@@ -73,8 +73,9 @@ import javax.crypto.spec.SecretKeySpec;
  *
  * <p>Nor is a score or team update the service already holds ({@link Scoreboard}): a {@code set_score} byte for byte
  * the last the stream sent for its objective and holder, or an update ({@code set_player_team} mode 2) byte for byte
- * the last the stream sent for its team, once the frame that carried that one has gone out. These are counted apart
- * from packets that do not read.
+ * the last the stream sent for its team, once the frame that carried that one has gone out. Nor is a score of an
+ * objective the player sees in the list or below names and in no sidebar. These are counted apart from packets that
+ * do not read.
  *
  * <p>Each packet's fields are walked as the client protocol frames them; the values inside (stacks, entity data,
  * particles) by the protocol's {@link PlayerTextCodec}. What goes is cut out of the packet's own bytes, and the rest is
@@ -364,6 +365,8 @@ public final class PlayerText {
     private final PlayerTextCodec values;
     /** By packet id: each clientbound packet's identifier, null for one not known here; null when no id is known. */
     private final String[] clientbound;
+    /** The ids of {@code set_display_objective} and {@code set_objective}; -1 when not known. */
+    private final int displayObjectiveId, objectiveId;
     /** By packet id: {@link #STRIP}, {@link #TEXT_FREE}, or withheld; null when no id is known. */
     private final byte[] clientboundKinds;
     /** By packet id: each serverbound packet's identifier, null for one not known here; null when no id is known. */
@@ -396,6 +399,8 @@ public final class PlayerText {
         clientboundNames.addAll(TEXT_FREE_CLIENTBOUND);
         clientboundNames.addAll(WITHHELD_CLIENTBOUND);
         this.clientbound = clientboundIds == null ? null : byId(clientboundNames, clientboundIds);
+        this.displayObjectiveId = indexOf(clientbound, "set_display_objective");
+        this.objectiveId = indexOf(clientbound, "set_objective");
         this.clientboundKinds = clientbound == null ? null : new byte[clientbound.length];
         for (int id = 0; clientbound != null && id < clientbound.length; id++) {
             String name = clientbound[id];
@@ -597,6 +602,16 @@ public final class PlayerText {
                 && SERVERBOUND.contains(serverbound[id]);
     }
 
+    /** Whether clientbound packet {@code id} can change what a display slot shows. */
+    boolean showsObjectives(int id) {
+        return id >= 0 && (id == displayObjectiveId || id == objectiveId);
+    }
+
+    private static int indexOf(String[] names, String name) {
+        for (int id = 0; names != null && id < names.length; id++) if (name.equals(names[id])) return id;
+        return -1;
+    }
+
     private static byte[] unstripped(byte[] packet) {
         unstripped.increment();
         return packet;
@@ -662,8 +677,8 @@ public final class PlayerText {
             byte[] kept = walk.edits == null ? packet : walk.edits.apply(walk.in, 0, length);
             if (walk.change == null) return kept;
             boolean sends = kept != packet
-                    ? teams.scoreboard.sends(walk.change, walk.board, walk.holder, kept, 0, kept.length)
-                    : teams.scoreboard.sends(walk.change, walk.board, walk.holder, packet, offset, length);
+                    ? teams.scoreboard.sends(walk.change, walk.board, walk.holder, walk.slot, kept, 0, kept.length)
+                    : teams.scoreboard.sends(walk.change, walk.board, walk.holder, walk.slot, packet, offset, length);
             return sends ? kept : UNSENT;
         } finally {
             if (reader != null) walk.start(null, null);
@@ -718,6 +733,8 @@ public final class PlayerText {
         String board;
         /** The score holder {@link #change} names. */
         String holder;
+        /** The display slot {@link #change} names. */
+        int slot;
 
         private int spent;
 
@@ -729,6 +746,7 @@ public final class PlayerText {
             change = null;
             board = null;
             holder = null;
+            slot = 0;
             spent = 0;
         }
 
@@ -814,7 +832,11 @@ public final class PlayerText {
                         Wire.readVarInt(in); // Render type.
                         numberFormat();
                     }
-                    if (method == 1) change = Change.REMOVED;
+                    change = switch (method) {
+                        case 0 -> Change.CREATED;
+                        case 1 -> Change.REMOVED;
+                        default -> Change.OBJECTIVE;
+                    };
                 }
                 case "set_score" -> {
                     holder = Wire.readString(in, Wire.MAX_STRING_LENGTH);
@@ -830,8 +852,9 @@ public final class PlayerText {
                     change = Change.RESET;
                 }
                 case "set_display_objective" -> {
-                    Wire.readVarInt(in); // Slot.
-                    objective();
+                    slot = Wire.readVarInt(in);
+                    board = objective();
+                    change = Change.DISPLAY;
                 }
                 case "explode" -> {
                     ClientboundPackets.EXPLODE.codec().read(in, explode);
@@ -1188,7 +1211,13 @@ public final class PlayerText {
         /** A team updated (mode 2). */
         TEAM_UPDATE,
         /** A team created or removed (mode 0 or 1). */
-        TEAM_RESET
+        TEAM_RESET,
+        /** An objective shown in a display slot, or the slot cleared. */
+        DISPLAY,
+        /** An objective created (method 0). */
+        CREATED,
+        /** An objective updated (method 2). */
+        OBJECTIVE
     }
 
     /**
@@ -1199,6 +1228,11 @@ public final class PlayerText {
      * packet's size, and each objective with scores held {@link #OBJECTIVE_BYTES}; what is held comes to at most
      * {@link #MAX_HELD_BYTES}, and past it a packet is sent each time. Objectives and teams are known by the stream's
      * names for them.
+     *
+     * <p>It also knows which objective each display slot shows. A score of an objective shown in the list or below
+     * names and in no sidebar slot is not sent; one of an objective shown nowhere is. Slots are known only for
+     * objectives whose creation was read here with every objective and display packet the client got since; scores of
+     * any other objective are sent.
      */
     static final class Scoreboard {
         static final int MAX_HELD_BYTES = 256 * 1024;
@@ -1206,6 +1240,10 @@ public final class PlayerText {
         static final int ENTRY_BYTES = 112;
         /** What an objective with scores held costs: its map node, name and map of holders. */
         static final int OBJECTIVE_BYTES = 200;
+        /** The display slot of the sidebar; slots from {@link #TEAM_SIDEBARS} on are the sidebars of each team color. */
+        private static final int SIDEBAR = 1;
+        private static final int TEAM_SIDEBARS = 3;
+        static final int MAX_KNOWN = 64;
 
         private record Held(long hash, int length, long frame) {}
 
@@ -1213,6 +1251,13 @@ public final class PlayerText {
         private final Map<String, Map<String, Held>> scores = new HashMap<>();
 
         private final Map<String, Held> teams = new HashMap<>();
+        /** By display slot, the objective it shows, of those in {@link #known}. */
+        private final Map<Integer, String> shown = new HashMap<>();
+        /** Objectives whose every display slot is known, at most {@link #MAX_KNOWN}. */
+        private final Set<String> known = new HashSet<>();
+        /** Objective and display packets written to the client, and those of them read here. */
+        private long expected, read;
+
         private long heldBytes;
         /** The frame packets are tapped into. */
         private long frame;
@@ -1246,6 +1291,27 @@ public final class PlayerText {
             teams.entrySet().removeIf(team -> team.getValue().frame >= frame && released(cost(team.getKey(), "")));
         }
 
+        /** An objective or display packet is written to the client. */
+        void expect() {
+            expected++;
+        }
+
+        /** An objective or display packet written to the client is read; one written before it and not read clears. */
+        private void readObjectives() {
+            if (read + 1 < expected) {
+                shown.clear();
+                known.clear();
+            }
+            read = expected;
+        }
+
+        /** What each display slot shows is not known: scores are sent until their objective is created again. */
+        void unshown() {
+            shown.clear();
+            known.clear();
+            read = expected;
+        }
+
         /** Nothing the stream sent is known: the next update of each score and team is sent. */
         void clear() {
             scores.clear();
@@ -1256,11 +1322,26 @@ public final class PlayerText {
 
         /**
          * Whether the {@code length} bytes of {@code packet} from {@code offset}, read whole, are sent; {@code board} is
-         * its objective or team and {@code holder} its score holder, as {@link Walk} reads them.
+         * its objective or team, {@code holder} its score holder and {@code slot} its display slot, as {@link Walk}
+         * reads them.
          */
-        boolean sends(Change change, String board, String holder, byte[] packet, int offset, int length) {
+        boolean sends(Change change, String board, String holder, int slot, byte[] packet, int offset, int length) {
             switch (change) {
+                case OBJECTIVE -> readObjectives();
+                case CREATED -> {
+                    readObjectives();
+                    shown.values().removeIf(board::equals);
+                    if (!known.remove(board) && known.size() < MAX_KNOWN) known.add(board);
+                }
+                case DISPLAY -> {
+                    readObjectives();
+                    if (known.contains(board)) shown.put(slot, board);
+                    else shown.remove(slot);
+                }
                 case REMOVED -> {
+                    readObjectives();
+                    shown.values().removeIf(board::equals);
+                    known.remove(board);
                     Map<String, Held> removed = scores.remove(board);
                     if (removed != null) {
                         for (String score : removed.keySet()) released(cost(board, score));
@@ -1268,6 +1349,7 @@ public final class PlayerText {
                     }
                 }
                 case SCORE -> {
+                    if (offSidebar(board)) return false;
                     Map<String, Held> holders = scores.get(board);
                     if (holders == null) {
                         holders = new HashMap<>();
@@ -1315,6 +1397,19 @@ public final class PlayerText {
                 heldBytes += cost;
             }
             return false;
+        }
+
+        /** Whether {@code objective} is shown in the list or below names and in no sidebar slot. */
+        private boolean offSidebar(String objective) {
+            if (read < expected) unshown();
+            if (!known.contains(objective)) return false;
+            boolean shownElsewhere = false;
+            for (Map.Entry<Integer, String> slot : shown.entrySet()) {
+                if (!slot.getValue().equals(objective)) continue;
+                if (slot.getKey() == SIDEBAR || slot.getKey() >= TEAM_SIDEBARS) return false;
+                shownElsewhere = true;
+            }
+            return shownElsewhere;
         }
 
         /** Removes {@code holder}'s score from {@code objective}'s; whether it emptied them, their cost released. */
