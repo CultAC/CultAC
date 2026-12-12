@@ -334,8 +334,8 @@ public final class ClientHorizontalCollision {
             double length = Math.sqrt(strafe * strafe + forward * forward);
             double dirX = length == 0 ? 0 : (strafe * cos - forward * sin) / length;
             double dirZ = length == 0 ? 0 : (forward * cos + strafe * sin) / length;
-            Axis x = new Axis(base.x, dirX * stuckX, target.x, wallX, limitX, afterX);
-            Axis z = new Axis(base.z, dirZ * stuckZ, target.z, wallZ, limitZ, afterZ);
+            Axis x = new Axis(base.x, dirX * stuckX, target.x * stuckX, TOLERANCE * stuckX, wallX, limitX, afterX);
+            Axis z = new Axis(base.z, dirZ * stuckZ, target.z * stuckZ, TOLERANCE * stuckZ, wallZ, limitZ, afterZ);
 
             double[] consistent = {0, length == 0 ? 0 : maxInput};
             if (!x.consistent(consistent) || !z.consistent(consistent)) return 0;
@@ -365,8 +365,8 @@ public final class ClientHorizontalCollision {
             double dirX = (strafe * cos - forward * sin) / length;
             double dirZ = (forward * cos + strafe * sin) / length;
             double[] consistent = {0, maxInput};
-            Axis x = new Axis(base.x, dirX * stuckX, target.x, wallX, limitX, afterX);
-            Axis z = new Axis(base.z, dirZ * stuckZ, target.z, wallZ, limitZ, afterZ);
+            Axis x = new Axis(base.x, dirX * stuckX, target.x * stuckX, TOLERANCE * stuckX, wallX, limitX, afterX);
+            Axis z = new Axis(base.z, dirZ * stuckZ, target.z * stuckZ, TOLERANCE * stuckZ, wallZ, limitZ, afterZ);
             if (starts == null) return x.consistent(consistent) && z.consistent(consistent);
             return x.consistentFrom(consistent, starts.minX * stuckX, starts.maxX * stuckX)
                     && z.consistentFrom(consistent, starts.minZ * stuckZ, starts.maxZ * stuckZ);
@@ -374,10 +374,10 @@ public final class ClientHorizontalCollision {
 
         /**
          * Whether a collision with the key direction (strafe, forward) is minor. The angle is measured on the collided
-         * movement, which the reported delta fixes.
+         * movement, the reported delta scaled by the stuck multiplier as Entity#move collides it.
          */
         boolean minor(int strafe, int forward) {
-            return ClientHorizontalCollision.minor(strafe, forward, sin, cos, target.x, target.z);
+            return ClientHorizontalCollision.minor(strafe, forward, sin, cos, target.x * stuckX, target.z * stuckZ);
         }
     }
 
@@ -400,9 +400,10 @@ public final class ClientHorizontalCollision {
 
     /**
      * One horizontal axis of the attempted movement {@code base + input * t}, clamped to {@code [-limit, limit]}, plus
-     * {@code after}, against the reported delta.
+     * {@code after}, against the collided delta, all stuck-scaled as Entity#move collides them.
      */
-    private record Axis(double base, double input, double target, int wall, double limit, double after) {
+    private record Axis(
+            double base, double input, double target, double tolerance, int wall, double limit, double after) {
         double at(double t) {
             return Math.max(-limit, Math.min(limit, base + input * t)) + after;
         }
@@ -410,8 +411,8 @@ public final class ClientHorizontalCollision {
         /** Narrows {@code range} to the input lengths that reach the reported delta, false if none do. */
         boolean consistent(double[] range) {
             // A free axis must match the delta; a wall axis must reach it and may push further into the wall.
-            double min = wall == 0 ? target - TOLERANCE : wall > 0 ? target - TOLERANCE : Double.NEGATIVE_INFINITY;
-            double max = wall == 0 ? target + TOLERANCE : wall > 0 ? Double.POSITIVE_INFINITY : target + TOLERANCE;
+            double min = wall == 0 ? target - tolerance : wall > 0 ? target - tolerance : Double.NEGATIVE_INFINITY;
+            double max = wall == 0 ? target + tolerance : wall > 0 ? Double.POSITIVE_INFINITY : target + tolerance;
             return clamp(range, min, max);
         }
 
@@ -423,9 +424,9 @@ public final class ClientHorizontalCollision {
             double from = Math.min(base, Math.min(low, high));
             double to = Math.max(base, Math.max(low, high));
             double min = unclampedMin(
-                    wall == 0 ? target - TOLERANCE : wall > 0 ? target - TOLERANCE : Double.NEGATIVE_INFINITY);
+                    wall == 0 ? target - tolerance : wall > 0 ? target - tolerance : Double.NEGATIVE_INFINITY);
             double max = unclampedMax(
-                    wall == 0 ? target + TOLERANCE : wall > 0 ? Double.POSITIVE_INFINITY : target + TOLERANCE);
+                    wall == 0 ? target + tolerance : wall > 0 ? Double.POSITIVE_INFINITY : target + tolerance);
             if (min > max) return false;
             if (input == 0) return to >= min && from <= max && range[0] <= range[1];
             double first = (min - to) / input;
@@ -437,14 +438,14 @@ public final class ClientHorizontalCollision {
 
         /** Narrows {@code range} to the input lengths that stay within the tolerance of a wall, false if none do. */
         boolean reachesWithin(double[] range) {
-            return wall == 0 || clamp(range, target - TOLERANCE, target + TOLERANCE);
+            return wall == 0 || clamp(range, target - tolerance, target + tolerance);
         }
 
         /** Narrows {@code range} to the input lengths that push past the wall by more than the tolerance. */
         boolean overshoots(double[] range) {
             if (wall == 0) return false;
-            double min = wall > 0 ? Math.nextUp(target + TOLERANCE) : Double.NEGATIVE_INFINITY;
-            double max = wall > 0 ? Double.POSITIVE_INFINITY : Math.nextDown(target - TOLERANCE);
+            double min = wall > 0 ? Math.nextUp(target + tolerance) : Double.NEGATIVE_INFINITY;
+            double max = wall > 0 ? Double.POSITIVE_INFINITY : Math.nextDown(target - tolerance);
             return clamp(range, min, max);
         }
 
