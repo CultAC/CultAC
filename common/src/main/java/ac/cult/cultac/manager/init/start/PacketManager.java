@@ -60,6 +60,10 @@ public class PacketManager implements StartableInitable {
                 ServerboundPackets.PONG, PacketListenerPriority.LOWEST, pingListener::onRetiredPong);
 
         registrar.registerReceiveListener(PacketListenerPriority.NORMAL, new DialogClickListener());
+        registrar.receiveConnection(
+                ServerboundPackets.CUSTOM_CLICK_ACTION,
+                PacketListenerPriority.NORMAL,
+                DialogClickListener::onUncheckedClick);
 
         PacketPlayerWindow windowListener = new PacketPlayerWindow();
         registrar.registerListener(PacketListenerPriority.LOW, windowListener);

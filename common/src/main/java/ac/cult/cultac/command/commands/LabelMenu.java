@@ -12,6 +12,7 @@ import ac.cult.cultac.dialog.DialogViewer;
 import ac.cult.cultac.dialog.Dialogs;
 import ac.cult.cultac.dialog.Response;
 import ac.cult.cultac.network.NetworkRouting;
+import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.platform.api.sender.Sender;
 import ac.cult.cultac.player.CultPlayer;
 import com.google.gson.JsonObject;
@@ -67,10 +68,22 @@ final class LabelMenu {
         this.labelsOnFile = client.list(wizard.target.id()).exceptionally(error -> NO_LABELS);
     }
 
-    /** {@code staffId} as the menu can be shown to them; null when they are not here or their client cannot draw it. */
+    /**
+     * {@code staffId} as the menu can be shown to them, checked by CultAC or exempt; null when CultAC holds no connection
+     * of theirs here or their client cannot draw it.
+     */
     static @Nullable DialogViewer viewer(UUID staffId) {
-        CultPlayer staff = CultAPI.INSTANCE.getPlayerDataManager().getPlayer(staffId);
+        User staff = Dialogs.connection(staffId);
         return staff != null && Dialogs.canShow(staff) ? Dialogs.viewer(staff) : null;
+    }
+
+    /** Why {@link #viewer} gives null for {@code staffId}. */
+    static LabelLines.Unavailable unavailable(UUID staffId) {
+        User staff = Dialogs.connection(staffId);
+        if (staff == null) return LabelLines.Unavailable.NOT_HERE;
+        return CultAPI.INSTANCE.getPlayerDataManager().isKnownBedrockPlayer(staffId)
+                ? LabelLines.Unavailable.BEDROCK
+                : LabelLines.Unavailable.NO_DIALOGS;
     }
 
     /** Opens a fresh menu on {@code target} for {@code staff}, in place of any dialog they have open. */

@@ -33,7 +33,8 @@ import org.jetbrains.annotations.Nullable;
  *   <li>{@code /cult label <player> clean <high|extreme> [note…]}: every check, negative, with no span: the player's
  *   stored play and all play from now on, until revoked
  *   <li>{@code /cult label list <player>} and {@code /cult label revoke <id> [reason…]}
- *   <li>{@code /cult label <player>}: the label menu ({@link LabelMenu}), for a player whose client draws dialogs
+ *   <li>{@code /cult label <player>}: the label menu ({@link LabelMenu}), for a player whose client draws dialogs,
+ *   checked by CultAC or exempt
  * </ul>
  * A cheat label's span ends when it is sent. Calls go out with the server's key, off the calling thread, once each, naming
  * the sending player's UUID: the service takes them only from a moderator (or above) of the key's organization with
@@ -109,7 +110,8 @@ public class CultLabel implements BuildableCommand {
             if (labellerId == null) return;
             DialogViewer staff = LabelMenu.viewer(labellerId);
             if (staff == null) {
-                sender.sendMessage(Component.text(LabelLines.javaOnly(), NamedTextColor.RED));
+                sender.sendMessage(Component.text(
+                        LabelLines.unavailable(LabelMenu.unavailable(labellerId)), NamedTextColor.RED));
                 return;
             }
             if (!CloudArguments.labelingAllowed(sender)) return;
