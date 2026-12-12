@@ -181,6 +181,34 @@ class GenerationManagerTest {
     }
 
     @Test
+    void aSenderWithoutACheckedUserRunsCommandsWhereTheirConnectionLives() throws Exception {
+        var manager = start();
+        try {
+            Object staff = "unchecked-staff";
+            manager.attach("staff-connection", staff);
+            assertNull(manager.user(staff));
+            artifact("v2.jar", "2", "v2", "paper");
+            await(manager.update("v2.jar"));
+            await(manager.execute(staff, "label self", staff, false));
+            assertTrue(events.contains("initial:command:label self"));
+            assertFalse(events.contains("v2:command:label self"));
+            assertTrue(manager.handoff("staff-connection", staff));
+            artifact("v3.jar", "3", "v3", "paper");
+            await(manager.update("v3.jar"));
+            await(manager.execute(staff, "label handed", staff, false));
+            assertTrue(events.contains("v2:command:label handed"));
+            await(manager.disconnect("staff-connection"));
+            await(manager.execute(staff, "label again", staff, false));
+            assertTrue(events.contains("v3:command:label again"));
+            var tracked = GenerationManager.class.getDeclaredField("connectionsByPlayer");
+            tracked.setAccessible(true);
+            assertTrue(((Map<?, ?>) tracked.get(manager)).isEmpty());
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
     void runtimesAreSelectedByNumberOrIdAndListTheirPlayers() throws Exception {
         var manager = start();
         try {

@@ -37,6 +37,7 @@ public final class GenerationManager implements AutoCloseable {
     private final IdentityHashMap<Object, UserBinding> users = new IdentityHashMap<>();
     private final Map<UUID, List<UserBinding>> usersByUuid = new HashMap<>();
     private final IdentityHashMap<Object, UserBinding> nativeUsers = new IdentityHashMap<>();
+    private final IdentityHashMap<Object, Object> connectionsByPlayer = new IdentityHashMap<>();
     private java.util.function.Function<Object, Object> upstream = ignored -> null;
     private Function<Object, CompletionStage<?>> closures = GeyserConnections::closed;
     private volatile Runnable activated = () -> {};
@@ -455,7 +456,8 @@ public final class GenerationManager implements AutoCloseable {
             owner = pinned == null ? Objects.requireNonNull(current, "No active runtime") : pinned.owner;
             if (owner.state != State.CURRENT && owner.state != State.DRAINING)
                 throw new IllegalStateException("Runtime cannot accept a session");
-            sessions.put(connection, new Session(owner, physicalUpstream));
+            sessions.put(connection, new Session(owner, physicalUpstream, nativePlayer));
+            if (nativePlayer != null) connectionsByPlayer.put(nativePlayer, connection);
             owner.leases++;
         }
         try {
@@ -509,7 +511,7 @@ public final class GenerationManager implements AutoCloseable {
                     from.leases--;
                     to.leases++;
                 }
-                sessions.put(connection, new Session(to, physicalUpstream));
+                sessions.put(connection, new Session(to, physicalUpstream, session.player));
                 from.leases--;
                 to.leases++;
             }
@@ -560,6 +562,7 @@ public final class GenerationManager implements AutoCloseable {
                 session = sessions.get(connection);
                 if (session == null || session.owner != owner) return;
                 sessions.remove(connection);
+                if (session.player != null) connectionsByPlayer.remove(session.player, connection);
                 owner.leases--;
                 failedWhileClosing = failure != null && closing;
                 // Shutdown retires a generation at zero leases, so its failure is recorded under the same lock.
@@ -788,7 +791,7 @@ public final class GenerationManager implements AutoCloseable {
                             operation(g, () -> g.runtime.execute(sender, input)).toCompletableFuture())
                     .toArray(CompletableFuture[]::new));
         UserBinding user = user(target);
-        var owner = generation(user == null ? currentId() : user.owner());
+        var owner = generation(user == null ? sessionOwner(target) : user.owner());
         return operation(owner, () -> owner.runtime.execute(sender, input));
     }
 
@@ -845,6 +848,13 @@ public final class GenerationManager implements AutoCloseable {
 
     private <T> CompletionStage<T> operation(Generation owner, Supplier<CompletionStage<T>> action) {
         return owner.resources.callAsync(action::get);
+    }
+
+    /** The generation holding {@code player}'s connection, which CultAC may not check; the current one without it. */
+    private synchronized String sessionOwner(Object player) {
+        var connection = player == null ? null : connectionsByPlayer.get(player);
+        var session = connection == null ? null : sessions.get(connection);
+        return session == null ? currentId() : session.owner.id;
     }
 
     synchronized String ownerOf(Object connection) {
@@ -1296,15 +1306,17 @@ public final class GenerationManager implements AutoCloseable {
     private static final class Session {
         final Generation owner;
         final Object upstream;
+        final Object player;
         CompletableFuture<Void> disconnect;
 
         Session(Generation owner) {
-            this(owner, null);
+            this(owner, null, null);
         }
 
-        Session(Generation owner, Object upstream) {
+        Session(Generation owner, Object upstream, Object player) {
             this.owner = owner;
             this.upstream = upstream;
+            this.player = player;
         }
     }
 
