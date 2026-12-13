@@ -37,7 +37,7 @@ final class ConvexRegion {
             if (low > 0) return 1;
             if (high < 0) return -1;
             // Rounded bounds straddle the plane, including exact edge/corner hits.
-            return value(point).signum();
+            return ExactFraction.signumOfSum(a, point.x, b, point.y, c);
         }
 
         HalfPlane complement() {
