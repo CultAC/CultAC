@@ -191,10 +191,12 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
             maxDiameter = newDiameter;
         }
         // The distance to the border and the bounds both grow with the diameter.
-        if (distanceToBorder(x, z, maxDiameter) < bbMaxLow * 2.0D && isWithinBounds(x, z, minDiameter, bbMaxLow)) {
+        double maxDistance = distanceToBorder(x, z, maxDiameter);
+        if (maxDistance < bbMaxLow * 2.0D && isWithinBounds(x, z, minDiameter, bbMaxLow)) {
             return DesyncStatus.TRUE;
         }
-        if (distanceToBorder(x, z, minDiameter) >= bbMaxHigh * 2.0D || !isWithinBounds(x, z, maxDiameter, bbMaxHigh)) {
+        double minDistance = minDiameter == maxDiameter ? maxDistance : distanceToBorder(x, z, minDiameter);
+        if (minDistance >= bbMaxHigh * 2.0D || !isWithinBounds(x, z, maxDiameter, bbMaxHigh)) {
             return DesyncStatus.FALSE;
         }
         return DesyncStatus.UNKNOWN;

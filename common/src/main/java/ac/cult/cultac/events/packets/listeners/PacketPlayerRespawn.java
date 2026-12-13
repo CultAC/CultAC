@@ -152,7 +152,7 @@ public class PacketPlayerRespawn {
         // speed (SessionPlayerEntity#resetAttributes). The first LOGIN precedes the actor's creation.
         if (player.isBedrockMovement()) freshSelf.keepBedrockActorFrom(player.compensatedEntities.playerEntity);
         player.compensatedEntities.loginsSent++;
-        player.compensatedEntities.playerEntity = freshSelf;
+        player.compensatedEntities.setSelf(freshSelf);
         // ClientPacketListener#handleLogin clears clientLoaded until ServerboundPlayerLoadedPacket.
         player.packetStateData.playerLoadedIntoLevel = false;
         player.packetStateData.lastSentTickPosition = null;
@@ -436,7 +436,7 @@ public class PacketPlayerRespawn {
             } else if (keepEntityData) {
                 respawnedSelf.keepEntityDataFrom(oldSelf);
             }
-            player.compensatedEntities.playerEntity = respawnedSelf;
+            player.compensatedEntities.setSelf(respawnedSelf);
             // Same self-instance replacement as login: re-seed the identity-compared camera
             // deque from the new self or isSelf() is permanently false after respawn.
             player.cameraEntity.reset();

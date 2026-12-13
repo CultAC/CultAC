@@ -1494,6 +1494,12 @@ public class CompensatedEntities {
         return playerEntity;
     }
 
+    /** Replaces the player's own entity, as a login or respawn does. */
+    public void setSelf(PacketEntitySelf self) {
+        playerEntity = self;
+        player.cameraEntity.selfReplaced();
+    }
+
     public TrackerData getTrackedEntity(int id) {
         if (id == player.entityID) {
             return selfTrackedEntity;
