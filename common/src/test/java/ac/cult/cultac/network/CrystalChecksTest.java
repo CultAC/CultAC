@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
@@ -18,6 +20,8 @@ import ac.cult.cultac.checks.impl.multiactions.MultiActionsF;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderI;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderJ;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
+import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -26,6 +30,7 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.value.Vec3d;
+import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.grim.grimac.api.config.ConfigManager;
 import java.lang.reflect.Proxy;
@@ -39,6 +44,8 @@ import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 // Each tick starts with an end crystal attack followed by placement, digging, item use or another interaction.
@@ -145,6 +152,201 @@ class CrystalChecksTest {
         });
         assertEquals(0, counts.of(CrystalA.class));
         assertEquals(1, counts.of(MultiActionsF.class));
+    }
+
+    /** Minecraft#startUseItem's interact packets on one entity for the main hand, per wire version. */
+    enum MainHandInteract {
+        /** 1.21.x: interactAt, then interact when the entity passed. */
+        V1_21_11 {
+            @Override
+            JavaTickFixture fixture() throws Exception {
+                return JavaTickFixture.olderHost(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
+            }
+
+            @Override
+            void send(JavaTickFixture f, int target) {
+                interactAt(f, target);
+                receive(
+                        f,
+                        new ServerboundInteract(
+                                target, InteractAction.INTERACT, Hand.MAIN_HAND, Optional.empty(), false));
+            }
+        },
+        /** 26.x: one interact carrying the hit location. */
+        V26 {
+            @Override
+            JavaTickFixture fixture() throws Exception {
+                return new JavaTickFixture();
+            }
+
+            @Override
+            void send(JavaTickFixture f, int target) {
+                interactAt(f, target);
+            }
+        };
+
+        abstract JavaTickFixture fixture() throws Exception;
+
+        abstract void send(JavaTickFixture f, int target);
+    }
+
+    /**
+     * Marlow's crystal optimizer with end crystals in the off hand: the crosshair stays on a crystal it hides, so the main
+     * hand interacts with that crystal and, when it holds an item, uses it; the off hand then places an end crystal on the
+     * obsidian behind.
+     */
+    @ParameterizedTest
+    @MethodSource("offHandShapes")
+    void anOffHandCrystalPlaceAfterTheMainHandUsedACrystalFlagsCrystalAOnly(MainHandInteract wire, boolean mainHandItem)
+            throws Exception {
+        var counts = offHandTick(wire, List.of(CRYSTAL), mainHandItem ? "minecraft:diamond_sword" : null, f -> {
+            wire.send(f, FIRST);
+            if (mainHandItem) f.useItem(Hand.MAIN_HAND, 0, 0);
+            offHandPlace(f);
+        });
+        assertEquals(0, counts.of(MultiActionsF.class));
+        assertEquals(1, counts.of(CrystalA.class));
+    }
+
+    static Stream<Arguments> offHandShapes() {
+        return Stream.of(MainHandInteract.values())
+                .flatMap(wire -> Stream.of(true, false).map(item -> Arguments.of(wire, item)));
+    }
+
+    @ParameterizedTest
+    @EnumSource(MainHandInteract.class)
+    void anOffHandCrystalPlaceAfterAttackingAndUsingACrystalFlagsCrystalAOnly(MainHandInteract wire) throws Exception {
+        var counts = offHandTick(wire, List.of(CRYSTAL, CRYSTAL), SWORD, f -> {
+            attack(f, FIRST);
+            wire.send(f, SECOND);
+            offHandPlace(f);
+        });
+        assertEquals(0, counts.of(MultiActionsF.class));
+        assertEquals(1, counts.of(CrystalA.class));
+    }
+
+    @ParameterizedTest
+    @EnumSource(MainHandInteract.class)
+    void anOffHandCrystalPlaceAfterUsingAPigStillFlagsMultiActionsD(MainHandInteract wire) throws Exception {
+        var counts = offHandTick(wire, List.of(PIG), SWORD, f -> {
+            wire.send(f, FIRST);
+            offHandPlace(f);
+        });
+        assertEquals(0, counts.of(CrystalA.class));
+        assertEquals(1, counts.of(MultiActionsF.class));
+    }
+
+    @ParameterizedTest
+    @EnumSource(MainHandInteract.class)
+    void anOffHandCrystalPlaceAfterUsingAnEntityTheServerNeverSentStillFlagsMultiActionsD(MainHandInteract wire)
+            throws Exception {
+        var counts = offHandTick(wire, List.of(), SWORD, f -> {
+            wire.send(f, UNSEEN);
+            offHandPlace(f);
+        });
+        assertEquals(0, counts.of(CrystalA.class));
+        assertEquals(1, counts.of(MultiActionsF.class));
+    }
+
+    @ParameterizedTest
+    @EnumSource(MainHandInteract.class)
+    void anOffHandCrystalPlaceAfterUsingTwoCrystalsStillFlagsMultiActionsD(MainHandInteract wire) throws Exception {
+        var counts = offHandTick(wire, List.of(CRYSTAL, CRYSTAL), SWORD, f -> {
+            wire.send(f, FIRST);
+            wire.send(f, SECOND);
+            offHandPlace(f);
+        });
+        assertEquals(0, counts.of(CrystalA.class));
+        assertEquals(1, counts.of(MultiActionsF.class));
+    }
+
+    @ParameterizedTest
+    @EnumSource(MainHandInteract.class)
+    void aMainHandPlaceAfterUsingACrystalStillFlagsMultiActionsD(MainHandInteract wire) throws Exception {
+        var counts = offHandTick(wire, List.of(CRYSTAL), "minecraft:obsidian", f -> {
+            wire.send(f, FIRST);
+            place(f);
+        });
+        assertEquals(0, counts.of(CrystalA.class));
+        assertEquals(1, counts.of(MultiActionsF.class));
+    }
+
+    @ParameterizedTest
+    @EnumSource(MainHandInteract.class)
+    void anOffHandCrystalPlaceWithCrystalsInBothHandsStillFlagsMultiActionsD(MainHandInteract wire) throws Exception {
+        var counts = offHandTick(wire, List.of(CRYSTAL), "minecraft:end_crystal", f -> {
+            wire.send(f, FIRST);
+            offHandPlace(f);
+        });
+        assertEquals(0, counts.of(CrystalA.class));
+        assertEquals(1, counts.of(MultiActionsF.class));
+    }
+
+    @Test
+    void anOffHandCrystalPlaceAfterAnOffHandInteractStillFlagsMultiActionsD() throws Exception {
+        var counts = offHandTick(MainHandInteract.V26, List.of(CRYSTAL), SWORD, f -> {
+            receive(
+                    f,
+                    new ServerboundInteract(
+                            FIRST,
+                            InteractAction.INTERACT_AT,
+                            Hand.OFF_HAND,
+                            Optional.of(new Vec3d(0, 0.5, -0.3)),
+                            false));
+            offHandPlace(f);
+        });
+        assertEquals(0, counts.of(CrystalA.class));
+        assertEquals(1, counts.of(MultiActionsF.class));
+    }
+
+    @ParameterizedTest
+    @EnumSource(MainHandInteract.class)
+    void anOffHandCrystalPlaceOnStoneAfterUsingACrystalStillFlagsMultiActionsD(MainHandInteract wire) throws Exception {
+        var counts = offHandTick(wire, List.of(CRYSTAL), SWORD, f -> {
+            f.player.compensatedWorld.updateBlock(UNDER_TARGET, BlockIds.STONE.defaultState());
+            wire.send(f, FIRST);
+            offHandPlace(f);
+        });
+        assertEquals(0, counts.of(CrystalA.class));
+        assertEquals(1, counts.of(MultiActionsF.class));
+    }
+
+    @ParameterizedTest
+    @EnumSource(MainHandInteract.class)
+    void anOffHandBlockPlaceAfterUsingACrystalStillFlagsMultiActionsD(MainHandInteract wire) throws Exception {
+        var counts = offHandTick(wire, List.of(CRYSTAL), SWORD, f -> {
+            f.player
+                    .getInventory()
+                    .inventory
+                    .getInventoryStorage()
+                    .setItem(Inventory.SLOT_OFFHAND, OfflineCultTestBootstrap.item("minecraft:obsidian"));
+            wire.send(f, FIRST);
+            offHandPlace(f);
+        });
+        assertEquals(0, counts.of(CrystalA.class));
+        assertEquals(1, counts.of(MultiActionsF.class));
+    }
+
+    @ParameterizedTest
+    @EnumSource(MainHandInteract.class)
+    void aDigAfterUsingACrystalStillFlagsMultiActionsD(MainHandInteract wire) throws Exception {
+        var counts = offHandTick(wire, List.of(CRYSTAL), SWORD, f -> {
+            wire.send(f, FIRST);
+            dig(f);
+        });
+        assertEquals(0, counts.of(CrystalA.class));
+        assertEquals(1, counts.of(MultiActionsF.class));
+    }
+
+    @ParameterizedTest
+    @EnumSource(MainHandInteract.class)
+    void anOffHandCrystalPlaceBeforeUsingACrystalStillFlagsMultiActionsD(MainHandInteract wire) throws Exception {
+        var counts = offHandTick(wire, List.of(CRYSTAL), SWORD, f -> {
+            offHandPlace(f);
+            wire.send(f, FIRST);
+        });
+        assertEquals(0, counts.of(CrystalA.class));
+        assertEquals(wire == MainHandInteract.V1_21_11 ? 2 : 1, counts.of(MultiActionsF.class), "each interact");
     }
 
     /** Order of 01a25cbc-ade2 seq 5971: attack on an end crystal, use_item_on with no interact between. */
@@ -493,6 +695,36 @@ class CrystalChecksTest {
                 });
     }
 
+    private static final String SWORD = "minecraft:diamond_sword";
+
+    /**
+     * One client tick on {@code wire} with {@code mainHand} (empty when null) in the main hand, end crystals in the off
+     * hand and obsidian under the entities of {@code types}.
+     */
+    private static Counts offHandTick(
+            MainHandInteract wire, List<Integer> types, String mainHand, Consumer<JavaTickFixture> body)
+            throws Exception {
+        try (var f = wire.fixture()) {
+            setUp(f, types);
+            var storage = f.player.getInventory().inventory;
+            storage.setHeldItem(mainHand == null ? SimItemStack.EMPTY : OfflineCultTestBootstrap.item(mainHand));
+            storage.getInventoryStorage()
+                    .setItem(Inventory.SLOT_OFFHAND, OfflineCultTestBootstrap.item("minecraft:end_crystal"));
+            f.player.compensatedWorld.updateBlock(UNDER_TARGET, BlockIds.OBSIDIAN.defaultState());
+            body.accept(f);
+            f.tickEnd();
+            return Counts.of(f);
+        }
+    }
+
+    private static void offHandPlace(JavaTickFixture f) {
+        f.useItemOn(Hand.OFF_HAND, UNDER_TARGET, Direction.UP);
+    }
+
+    private static void receive(JavaTickFixture f, ServerboundInteract packet) {
+        CheckManagerListener.receiveGeneric(f.event(ServerboundPackets.INTERACT, packet), f.player);
+    }
+
     private static void place(JavaTickFixture f) {
         f.useItemOn(UNDER_TARGET, Direction.UP);
     }
@@ -536,6 +768,11 @@ class CrystalChecksTest {
 
     private static JavaTickFixture fixture(List<Integer> types) throws Exception {
         var f = new JavaTickFixture();
+        setUp(f, types);
+        return f;
+    }
+
+    private static void setUp(JavaTickFixture f, List<Integer> types) throws Exception {
         f.player.setExperimentalChecks(true);
         f.player.getInventory().inventory.setHeldItem(OfflineCultTestBootstrap.item("minecraft:end_crystal"));
         f.place(STAND, Vec3.ZERO);
@@ -544,7 +781,6 @@ class CrystalChecksTest {
         }
         f.pongThrough(f.player.lastTransactionSent.get());
         f.tickEnd();
-        return f;
     }
 
     private record Counts(Map<Class<? extends Check>, Double> violations) {
