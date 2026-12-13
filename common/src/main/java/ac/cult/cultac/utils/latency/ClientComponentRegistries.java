@@ -327,16 +327,27 @@ public final class ClientComponentRegistries {
 
     static boolean projectedPayloadIsEmpty(
             String registry, RegistryTags.Payload payload, ProtocolVersion source, ProtocolVersion client) {
-        Map<String, List<String>> named;
-        if (registry.equals("minecraft:block")) named = exportTags("minecraft:block", payload);
-        else if (registry.equals("minecraft:item")) named = exportTags("minecraft:item", payload);
-        else if (registry.equals("minecraft:fluid")) named = exportTags("minecraft:fluid", payload);
-        else if (registry.equals("minecraft:entity_type")) named = exportTags("minecraft:entity_type", payload);
-        else return payload.isEmpty();
+        if (!isStaticTagRegistry(registry)) return payload.isEmpty();
+        if (source == client) {
+            return payload != null
+                    ? payload.isEmpty()
+                    : exportTags(registry, null).isEmpty();
+        }
+        if (payload != null && (payload.isEmpty() || source == ProtocolVersion.MODEL)) {
+            return ProtocolCodecs.projectedTagsEmpty(registry, payload.entries().keySet(), source, client);
+        }
+        Map<String, List<String>> named = exportTags(registry, payload);
         // Via can add a tag even to a whole-empty native payload. The original
         // client's collector observes that projected map, not native emptiness.
         return ProtocolCodecs.projectTags(registry, named, source, client, client)
                 .isEmpty();
+    }
+
+    private static boolean isStaticTagRegistry(String registry) {
+        return registry.equals("minecraft:block")
+                || registry.equals("minecraft:item")
+                || registry.equals("minecraft:fluid")
+                || registry.equals("minecraft:entity_type");
     }
 
     public void appendTags(RegistryTags packet) {
@@ -445,14 +456,23 @@ public final class ClientComponentRegistries {
     }
 
     private static Map<String, List<String>> exportTags(List<String> names, RegistryTags.Payload payload) {
-        var result = new LinkedHashMap<String, List<String>>();
-        payload.entries()
-                .forEach((name, ids) -> result.put(
-                        name,
-                        ids.stream()
-                                .filter(id -> id >= 0 && id < names.size())
-                                .map(names::get)
-                                .toList()));
+        var entries = payload.entries();
+        var result = LinkedHashMap.<String, List<String>>newLinkedHashMap(entries.size());
+        int nameCount = names.size();
+        for (var entry : entries.entrySet()) {
+            var ids = entry.getValue();
+            int count = ids.size();
+            if (count == 0) {
+                result.put(entry.getKey(), List.of());
+                continue;
+            }
+            var resolved = new ArrayList<String>(count);
+            for (int i = 0; i < count; i++) {
+                int id = ids.get(i);
+                if (id >= 0 && id < nameCount) resolved.add(names.get(id));
+            }
+            result.put(entry.getKey(), resolved.isEmpty() ? List.of() : List.copyOf(resolved));
+        }
         return Collections.unmodifiableMap(result);
     }
 
@@ -477,7 +497,7 @@ public final class ClientComponentRegistries {
         }
 
         private static Map<String, List<String>> copy(Map<String, List<String>> source) {
-            var copy = new LinkedHashMap<String, List<String>>();
+            var copy = LinkedHashMap.<String, List<String>>newLinkedHashMap(source.size());
             source.forEach((key, members) -> copy.put(key, List.copyOf(members)));
             return Collections.unmodifiableMap(copy);
         }
