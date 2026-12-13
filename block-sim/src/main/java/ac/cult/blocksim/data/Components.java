@@ -1,5 +1,6 @@
 package ac.cult.blocksim.data;
 
+import ac.cult.blocksim.data.nbt.NbtJson;
 import ac.cult.blocksim.data.nbt.NbtValue;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -14,7 +15,9 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 /** Portable codec values. Copies at the boundary keep mutable JSON out of shared data. */
 public final class Components {
@@ -46,10 +49,32 @@ public final class Components {
                        Map<String, ComponentWireEncoding> wireEncodings) {
         this(values, encodedNbt, layouts, bundle, wireEncodings, true);
     }
-    /** As the public constructor, adopting {@code values}' trees, which nothing else may hold or change. */
-    static Components adopt(Map<String, JsonElement> values, Map<String, NbtValue> encodedNbt,
-                            Map<String, NbtValue.Compound> layouts) {
-        return new Components(values, encodedNbt, layouts, null, Map.of(), true, false);
+    /** Backed by typed NBT; JSON trees are encoded per key only when queried. */
+    static Components fromNbt(Map<String, NbtValue> encodedNbt, Map<String, NbtValue.Compound> layouts,
+                              Map<String, ComponentWireEncoding> wireEncodings) {
+        return fromNbt(encodedNbt, layouts, null, wireEncodings);
+    }
+    private static Components fromNbt(Map<String, NbtValue> encodedNbt, Map<String, NbtValue.Compound> layouts,
+                                      BundleContents bundle, Map<String, ComponentWireEncoding> wireEncodings) {
+        if (encodedNbt.isEmpty()) return EMPTY;
+        return new Components(encodedNbt, layouts, bundle, wireEncodings);
+    }
+    private Components(Map<String, NbtValue> encodedNbt, Map<String, NbtValue.Compound> layouts,
+                       BundleContents bundle, Map<String, ComponentWireEncoding> wireEncodings) {
+        this.encodedNbt = Map.copyOf(encodedNbt);
+        this.layouts = layouts.isEmpty() ? Map.of() : Map.copyOf(layouts);
+        this.wireEncodings = wireEncodings.isEmpty() ? Map.of() : Map.copyOf(wireEncodings);
+        this.values = new LazyValues(this.encodedNbt, this.layouts);
+        this.encodedComplete = 1;
+        if (!this.encodedNbt.containsKey(BundleContents.COMPONENT)) {
+            this.bundle = null;
+        } else if (bundle != null) {
+            this.bundle = bundle;
+        } else {
+            var contents = new BundleContents(ItemComponents.itemTemplates(this, BundleContents.COMPONENT));
+            var encoding = this.wireEncodings.get(BundleContents.COMPONENT);
+            this.bundle = encoding != null ? contents.withItemEncodings(encoding) : contents;
+        }
     }
     /** Only this class can assemble trees it already owns; public boundaries always copy. */
     private Components(Map<String, JsonElement> values, Map<String, NbtValue> encodedNbt,
@@ -67,7 +92,7 @@ public final class Components {
                 copy.put(key, ComponentNumbers.restore(deepCopy ? value.deepCopy() : value, layout == null ? null : layout.values().get("negative_zero")));
             });
             this.values = Map.copyOf(copy);
-        } else this.values = Map.copyOf(values);
+        } else this.values = values instanceof LazyValues ? values : Map.copyOf(values);
         this.encodedNbt = Map.copyOf(encodedNbt);
         this.layouts = Map.copyOf(layouts);
         this.wireEncodings = Map.copyOf(wireEncodings);
@@ -76,6 +101,7 @@ public final class Components {
     }
     public ComponentWireEncoding wireEncoding(String key) { return wireEncodings.get(key); }
     public Components withWireEncodings(Map<String, ComponentWireEncoding> encodings) {
+        if (encodings.isEmpty() && wireEncodings.isEmpty()) return this;
         var retained = new HashMap<String, ComponentWireEncoding>();
         encodings.forEach((key, value) -> { if (has(key)) retained.put(key, value); });
         var encoding = retained.get(BundleContents.COMPONENT);
@@ -95,6 +121,7 @@ public final class Components {
     public boolean hasEncodedNbt(String key) { return encodedNbt.containsKey(key); }
     /** A full subset would preserve every metadata entry as well as every value. */
     boolean hasOnlyValueMetadata() {
+        if (values instanceof LazyValues) return true;
         return values.keySet().containsAll(encodedNbt.keySet())
                 && values.keySet().containsAll(layouts.keySet())
                 && values.keySet().containsAll(wireEncodings.keySet());
@@ -120,6 +147,22 @@ public final class Components {
     }
     public Components subset(Set<String> keys) {
         if (keys.isEmpty()) return EMPTY;
+        if (values instanceof LazyValues) {
+            var nbt = new HashMap<String, NbtValue>();
+            var details = new HashMap<String, NbtValue.Compound>();
+            var wire = new HashMap<String, ComponentWireEncoding>();
+            for (String key : keys) {
+                NbtValue value = encodedNbt.get(key);
+                if (value != null) {
+                    nbt.put(key, value);
+                    var layout = layouts.get(key);
+                    if (layout != null) details.put(key, layout);
+                    var encoding = wireEncodings.get(key);
+                    if (encoding != null) wire.put(key, encoding);
+                }
+            }
+            return fromNbt(nbt, details, nbt.containsKey(BundleContents.COMPONENT) ? bundle : null, wire);
+        }
         var selected = new HashMap<String, JsonElement>();
         var nbt = new HashMap<String, NbtValue>();
         var details = new HashMap<String, NbtValue.Compound>();
@@ -208,7 +251,10 @@ public final class Components {
             return overridden.contains(key) ? added.get(key) : removed.contains(key) ? null : prototype.get(key);
         }
 
-        @Override public boolean containsKey(Object key) { return get(key) != null; }
+        @Override public boolean containsKey(Object key) {
+            Objects.requireNonNull(key);
+            return overridden.contains(key) ? added.containsKey(key) : !removed.contains(key) && prototype.containsKey(key);
+        }
         @Override public int size() {
             int known = size;
             if (known < 0) {
@@ -220,6 +266,11 @@ public final class Components {
             return known;
         }
         @Override public Set<String> keySet() { return Collections.unmodifiableSet(super.keySet()); }
+
+        void forEachKey(Consumer<String> action) {
+            Components.forEachKey(prototype, key -> { if (retains(key)) action.accept(key); });
+            Components.forEachKey(added, key -> { if (overridden.contains(key)) action.accept(key); });
+        }
 
         @Override public void forEach(BiConsumer<? super String, ? super V> action) {
             Objects.requireNonNull(action);
@@ -258,6 +309,114 @@ public final class Components {
         }
     }
 
+    /** Immutable view encoding each NBT component to JSON on first read. */
+    private static final class LazyValues extends AbstractMap<String, JsonElement> {
+        private final Map<String, NbtValue> encodedNbt;
+        private final Map<String, NbtValue.Compound> layouts;
+        private volatile Object cache;
+
+        private LazyValues(Map<String, NbtValue> encodedNbt, Map<String, NbtValue.Compound> layouts) {
+            this.encodedNbt = encodedNbt;
+            this.layouts = layouts;
+        }
+
+        @Override public int size() { return encodedNbt.size(); }
+        @Override public boolean isEmpty() { return encodedNbt.isEmpty(); }
+        @Override public boolean containsKey(Object key) {
+            Objects.requireNonNull(key);
+            return encodedNbt.containsKey(key);
+        }
+        @Override public Set<String> keySet() { return encodedNbt.keySet(); }
+
+        @Override public JsonElement get(Object key) {
+            Objects.requireNonNull(key);
+            NbtValue nbt = encodedNbt.get(key);
+            if (nbt == null) return null;
+            String name = (String) key;
+            if (encodedNbt.size() == 1) {
+                JsonElement cached = (JsonElement) cache;
+                if (cached != null) return cached;
+                JsonElement encoded = encode(name, nbt);
+                cache = encoded;
+                return encoded;
+            }
+            ConcurrentHashMap<String, JsonElement> map = cacheMap();
+            JsonElement cached = map.get(name);
+            if (cached != null) return cached;
+            JsonElement encoded = encode(name, nbt);
+            JsonElement existing = map.putIfAbsent(name, encoded);
+            return existing != null ? existing : encoded;
+        }
+
+        int integer(String key, int fallback) {
+            Objects.requireNonNull(key);
+            NbtValue nbt = encodedNbt.get(key);
+            if (nbt == null) return fallback;
+            if (nbt instanceof NbtValue.Numeric numeric) return numeric.value().intValue();
+            return get(key).getAsInt();
+        }
+
+        private JsonElement encode(String key, NbtValue nbt) {
+            var layout = layouts.get(key);
+            return ComponentNumbers.restore(
+                    NbtJson.encode(nbt),
+                    layout == null ? null : layout.values().get("negative_zero"));
+        }
+
+        @SuppressWarnings("unchecked")
+        private ConcurrentHashMap<String, JsonElement> cacheMap() {
+            Object current = cache;
+            if (current != null) return (ConcurrentHashMap<String, JsonElement>) current;
+            synchronized (this) {
+                current = cache;
+                if (current == null) {
+                    current = new ConcurrentHashMap<>(Math.min(encodedNbt.size(), 16));
+                    cache = current;
+                }
+                return (ConcurrentHashMap<String, JsonElement>) current;
+            }
+        }
+
+        @Override public void forEach(BiConsumer<? super String, ? super JsonElement> action) {
+            Objects.requireNonNull(action);
+            encodedNbt.forEach((key, nbt) -> action.accept(key, get(key)));
+        }
+
+        @Override public Set<Entry<String, JsonElement>> entrySet() {
+            return Collections.unmodifiableSet(new AbstractSet<>() {
+                @Override public int size() { return encodedNbt.size(); }
+                @Override public boolean contains(Object o) {
+                    if (!(o instanceof Entry<?, ?> entry)) return false;
+                    Object key = entry.getKey();
+                    if (key == null || !encodedNbt.containsKey(key)) return false;
+                    return Objects.equals(LazyValues.this.get(key), entry.getValue());
+                }
+                @Override public Iterator<Entry<String, JsonElement>> iterator() {
+                    return new Iterator<>() {
+                        private final Iterator<String> keys = encodedNbt.keySet().iterator();
+                        @Override public boolean hasNext() { return keys.hasNext(); }
+                        @Override public Entry<String, JsonElement> next() {
+                            String key = keys.next();
+                            return new Entry<>() {
+                                @Override public String getKey() { return key; }
+                                @Override public JsonElement getValue() { return LazyValues.this.get(key); }
+                                @Override public JsonElement setValue(JsonElement value) { throw new UnsupportedOperationException(); }
+                                @Override public boolean equals(Object o) {
+                                    return o instanceof Entry<?, ?> other
+                                            && Objects.equals(key, other.getKey())
+                                            && Objects.equals(getValue(), other.getValue());
+                                }
+                                @Override public int hashCode() {
+                                    return Objects.hashCode(key) ^ Objects.hashCode(getValue());
+                                }
+                            };
+                        }
+                    };
+                }
+            });
+        }
+    }
+
     public static Components parse(String json) {
         var object = JsonParser.parseString(json).getAsJsonObject();
         return new Components(object.asMap());
@@ -270,6 +429,9 @@ public final class Components {
         if (key.equals(BundleContents.COMPONENT)) return Objects.equals(bundle, other.bundle);
         if (key.equals(ComponentIdentity.TOOLTIP_DISPLAY)) return Objects.equals(identity(key), other.identity(key));
         if (!Objects.equals(layouts.get(key), other.layouts.get(key))) return false;
+        boolean present = has(key);
+        if (present != other.has(key)) return false;
+        if (!present) return true;
         if (RAW_NBT.contains(key)) return Objects.equals(identity(key), other.identity(key));
         if (encodedNbt.containsKey(key) && other.encodedNbt.containsKey(key))
             return Objects.equals(encodedNbt.get(key), other.encodedNbt.get(key));
@@ -289,7 +451,17 @@ public final class Components {
     /** The stored tree itself, for read-only views in this package. */
     JsonElement view(String key) { return values.get(key); }
     public int integer(String key, int fallback) {
-        JsonElement value = values.get(key);
+        return integerFrom(values, key, fallback);
+    }
+    private static int integerFrom(Map<String, JsonElement> map, String key, int fallback) {
+        if (map instanceof LazyValues lazy) return lazy.integer(key, fallback);
+        if (map instanceof OverlayMap<JsonElement> overlay) {
+            Objects.requireNonNull(key);
+            if (overlay.overridden.contains(key)) return integerFrom(overlay.added, key, fallback);
+            if (overlay.removed.contains(key)) return fallback;
+            return integerFrom(overlay.prototype, key, fallback);
+        }
+        JsonElement value = map.get(key);
         return value == null ? fallback : value.getAsInt();
     }
     public Components with(String key, JsonElement value) {
@@ -345,7 +517,10 @@ public final class Components {
         if (key.equals(BundleContents.COMPONENT)) return bundle;
         // Generated JSON and received NBT expose floats/booleans differently. Their typed
         // codec value is the common identity; source-defined omitted details remain below.
-        Object value = key.equals(ComponentIdentity.TOOLTIP_DISPLAY) ? ComponentIdentity.tooltipDisplay(values.get(key))
+        Object value = key.equals(ComponentIdentity.TOOLTIP_DISPLAY)
+                ? (!has(key) ? null
+                        : encodedNbt.containsKey(key) ? ComponentIdentity.tooltipDisplay(encodedNbt.get(key))
+                        : ComponentIdentity.tooltipDisplay(values.get(key)))
                 : encodedNbt.containsKey(key) ? encodedNbt.get(key) : values.get(key);
         return layouts.containsKey(key) ? new LayoutIdentity(value, layouts.get(key)) : value;
     }
@@ -358,12 +533,17 @@ public final class Components {
     }
     @Override public int hashCode() {
         var hash = new IdentityHash();
-        values.forEach(hash);
+        forEachKey(values, hash);
         return hash.value;
     }
-    private final class IdentityHash implements BiConsumer<String, JsonElement> {
+    private static void forEachKey(Map<String, ?> map, Consumer<String> action) {
+        if (map instanceof LazyValues lazy) lazy.encodedNbt.forEach((key, ignored) -> action.accept(key));
+        else if (map instanceof OverlayMap<?> overlay) overlay.forEachKey(action);
+        else map.forEach((key, ignored) -> action.accept(key));
+    }
+    private final class IdentityHash implements Consumer<String> {
         private int value;
-        @Override public void accept(String key, JsonElement ignored) {
+        @Override public void accept(String key) {
             value += key.hashCode() ^ identity(key).hashCode();
         }
     }
