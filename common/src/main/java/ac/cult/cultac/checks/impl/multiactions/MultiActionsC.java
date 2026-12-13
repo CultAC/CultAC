@@ -35,8 +35,10 @@ public class MultiActionsC extends Check implements CheckListener {
         if (last == null || last.getSimulationContext() == null) return true;
 
         WorldData world = last.getSimulationContext().getWorldData();
+        // LocalPlayer#shouldStopSwimSprinting keeps a swimmer's sprint without forward impulse while shift is held.
         return !(world.getInWater().determineOptimistically()
-                && world.getLastOnGround().determineOptimistically());
+                && (world.getLastOnGround().determineOptimistically()
+                        || !player.isBedrockMovement() && world.isSwimming() && player.isSneaking));
     }
 
     @Contract(pure = true)
