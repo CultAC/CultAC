@@ -25,6 +25,7 @@ import ac.cult.cultac.utils.latency.CompensatedWorld;
 import com.google.gson.JsonElement;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.IntPredicate;
 
@@ -55,10 +56,23 @@ public final class ClientBlockGeometry {
     // The level of the client the last query was for: a block's sturdy faces and support shape depend on it.
     private SimLevel level;
     private ClientVersion levelClient;
+    // The last moving-entity context; an immutable record, compared by its own fields, so any reader sees it whole.
+    private EntityCollisionContext entityContext;
 
     public ClientBlockGeometry(CompensatedWorld world) {
         this.world = world;
         view = new View(world);
+    }
+
+    /** A context equal to the moving entity's {@code new EntityCollisionContext(bottom, descending, 0, ...)}. */
+    public EntityCollisionContext entityContext(double bottom, boolean descending, String heldItem) {
+        EntityCollisionContext last = entityContext;
+        if (last != null
+                && Double.doubleToRawLongBits(last.bottom()) == Double.doubleToRawLongBits(bottom)
+                && last.descending() == descending
+                && Objects.equals(last.heldItem(), heldItem)) return last;
+        return entityContext =
+                new EntityCollisionContext(bottom, descending, 0, false, false, heldItem, false, false, false);
     }
 
     /**

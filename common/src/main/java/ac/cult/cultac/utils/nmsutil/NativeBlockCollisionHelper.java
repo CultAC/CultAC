@@ -217,11 +217,19 @@ public final class NativeBlockCollisionHelper {
 
     /** VoxelShape.toAabbs uses this same ordered callback, without needing native box objects. */
     public static List<SimpleCollisionBox> toBoxes(VoxelShape shape) {
+        var cached = ClientShapeBoxes.cached(shape);
+        if (cached != null) {
+            List<SimpleCollisionBox> boxes = new ArrayList<>(cached.size());
+            for (int i = 0; i < cached.size(); i++) {
+                var box = cached.get(i);
+                boxes.add(SimpleCollisionBox.between(
+                        box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ()));
+            }
+            return boxes;
+        }
         List<SimpleCollisionBox> boxes = new ArrayList<>();
-        ClientShapeBoxes.forEach(
-                shape,
-                (minX, minY, minZ, maxX, maxY, maxZ) ->
-                        boxes.add(SimpleCollisionBox.between(minX, minY, minZ, maxX, maxY, maxZ)));
+        shape.forEachBox((minX, minY, minZ, maxX, maxY, maxZ) ->
+                boxes.add(SimpleCollisionBox.between(minX, minY, minZ, maxX, maxY, maxZ)));
         return boxes;
     }
 
@@ -280,8 +288,7 @@ public final class NativeBlockCollisionHelper {
     }
 
     private static EntityCollisionContext entityContext(CultPlayer player, double entityBottom, boolean descending) {
-        String key = heldItem(player);
-        return new EntityCollisionContext(entityBottom, descending, 0, false, false, key, false, false, false);
+        return player.compensatedWorld.geometry().entityContext(entityBottom, descending, heldItem(player));
     }
 
     private static String heldItem(CultPlayer player) {
