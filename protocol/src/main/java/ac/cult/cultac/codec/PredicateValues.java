@@ -29,7 +29,7 @@ final class PredicateValues {
                     var encoding = ComponentValues.component(component, context);
                     entry.put("value", encoding);
                     var details = ComponentValues.valueLayout(component, encoding, context);
-                    if (!details.isEmpty()) entry.put("layout", details);
+                    if (details != null) entry.put("layout", details);
                     components.add(entry);
                 }
                 exactComponents.put(Integer.toString(index), new ListTag<>(components));

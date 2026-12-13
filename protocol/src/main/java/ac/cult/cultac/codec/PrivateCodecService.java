@@ -286,9 +286,10 @@ public final class PrivateCodecService implements WireValueDecoder {
             Types.COMPOUND_TAG.write(output, values.patch());
             byte[] components = ByteBufUtil.getBytes(output);
             byte[] layoutBytes = null;
-            if (!values.layouts().isEmpty()) {
+            var layouts = values.layouts();
+            if (layouts != null && !layouts.isEmpty()) {
                 output.clear();
-                Types.COMPOUND_TAG.write(output, values.layouts());
+                Types.COMPOUND_TAG.write(output, layouts);
                 layoutBytes = ByteBufUtil.getBytes(output);
             }
             // Via's component writers preserve fields that the persistent NBT codec omits.
@@ -301,7 +302,8 @@ public final class PrivateCodecService implements WireValueDecoder {
                     encodings,
                     wirePatch == null
                             ? null
-                            : new ComponentEncoding(version.protocol(), wirePatch, context.references()));
+                            : ComponentEncoding.adopting(
+                                    version.protocol(), wirePatch, context.references(), Map.of()));
         } finally {
             output.release();
         }
@@ -313,13 +315,16 @@ public final class PrivateCodecService implements WireValueDecoder {
         var context = new ValueContext(registries, version, mappings(version, ProtocolVersion.MODEL));
         var values = ComponentValues.components(item, context);
         var encodings = values.encodings(scratchCapacity(wirePatch));
+        var layouts = values.layouts();
         return new DecodedItem<>(
                 item.identifier(),
                 item.amount(),
                 PortableNbt.read(values.patch(), factory),
-                values.layouts().isEmpty() ? null : PortableNbt.read(values.layouts(), factory),
+                layouts == null || layouts.isEmpty() ? null : PortableNbt.read(layouts, factory),
                 encodings,
-                wirePatch == null ? null : new ComponentEncoding(version.protocol(), wirePatch, context.references()));
+                wirePatch == null
+                        ? null
+                        : ComponentEncoding.adopting(version.protocol(), wirePatch, context.references(), Map.of()));
     }
 
     /** A capacity hint for the encodings scratch: the patch length when known, else netty's default. */

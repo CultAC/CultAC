@@ -2,9 +2,11 @@ package ac.cult.cultac.protocol;
 
 import ac.cult.cultac.protocol.data.ModelIdMappings;
 import io.netty.buffer.ByteBuf;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /** Stateless value codecs. No private Via or vanilla objects cross this boundary. */
@@ -60,29 +62,129 @@ public interface WireValueDecoder extends AutoCloseable {
     }
 
     /** Detached component bytes and the source registry references used by their codec. */
-    record ComponentEncoding(
-            int protocol,
-            byte[] bytes,
-            Map<String, Map<Integer, String>> references,
-            Map<String, Map<String, ComponentEncoding>> items) {
-        public ComponentEncoding {
-            bytes = bytes.clone();
-            references = immutable(references);
-            items = immutable(items);
+    final class ComponentEncoding {
+        private static final Class<?> MAP_0 = Map.of().getClass();
+        private static final Class<?> MAP_1 = Map.of("a", "b").getClass();
+        private static final Class<?> MAP_N = Map.of("a", "b", "c", "d").getClass();
+
+        private final int protocol;
+        private final byte[] bytes;
+        private final Map<String, Map<Integer, String>> references;
+        private final Map<String, Map<String, ComponentEncoding>> items;
+
+        public ComponentEncoding(
+                int protocol,
+                byte[] bytes,
+                Map<String, Map<Integer, String>> references,
+                Map<String, Map<String, ComponentEncoding>> items) {
+            this(protocol, bytes.clone(), immutable(references), immutable(items), true);
         }
 
         public ComponentEncoding(int protocol, byte[] bytes, Map<String, Map<Integer, String>> references) {
-            this(protocol, bytes, references, Map.of());
+            this(protocol, bytes.clone(), immutable(references), Map.of(), true);
         }
 
-        @Override
+        private ComponentEncoding(
+                int protocol,
+                byte[] bytes,
+                Map<String, Map<Integer, String>> references,
+                Map<String, Map<String, ComponentEncoding>> items,
+                boolean trusted) {
+            this.protocol = protocol;
+            this.bytes = bytes;
+            this.references = references;
+            this.items = items;
+        }
+
+        /** As the constructor, keeping {@code bytes} itself: the caller hands the array over and never uses it again. */
+        public static ComponentEncoding adopting(
+                int protocol,
+                byte[] bytes,
+                Map<String, Map<Integer, String>> references,
+                Map<String, Map<String, ComponentEncoding>> items) {
+            return new ComponentEncoding(
+                    protocol,
+                    Objects.requireNonNull(bytes),
+                    immutable(references),
+                    immutable(items),
+                    true);
+        }
+
+        public int protocol() {
+            return protocol;
+        }
+
         public byte[] bytes() {
             return bytes.clone();
         }
 
+        /** The owned backing array for read-only handoff; callers must never mutate it. */
+        public byte[] sharedBytes() {
+            return bytes;
+        }
+
+        public Map<String, Map<Integer, String>> references() {
+            return references;
+        }
+
+        public Map<String, Map<String, ComponentEncoding>> items() {
+            return items;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            return other instanceof ComponentEncoding encoding
+                    && protocol == encoding.protocol
+                    && Arrays.equals(bytes, encoding.bytes)
+                    && references.equals(encoding.references)
+                    && items.equals(encoding.items);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Integer.hashCode(protocol);
+            result = 31 * result + Arrays.hashCode(bytes);
+            result = 31 * result + references.hashCode();
+            result = 31 * result + items.hashCode();
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "ComponentEncoding[protocol="
+                    + protocol
+                    + ", bytes="
+                    + Arrays.toString(bytes)
+                    + ", references="
+                    + references
+                    + ", items="
+                    + items
+                    + "]";
+        }
+
+        private static boolean isImmutable(Map<?, ?> map) {
+            Class<?> type = map.getClass();
+            return type == MAP_N || type == MAP_1 || type == MAP_0;
+        }
+
         private static <K, V> Map<String, Map<K, V>> immutable(Map<String, Map<K, V>> source) {
             if (source.isEmpty()) return Map.of();
-            var copy = new HashMap<String, Map<K, V>>();
+            if (isImmutable(source)) {
+                boolean allImmutable = true;
+                for (var value : source.values()) {
+                    if (!isImmutable(value)) {
+                        allImmutable = false;
+                        break;
+                    }
+                }
+                if (allImmutable) return source;
+            }
+            if (source.size() == 1) {
+                var entry = source.entrySet().iterator().next();
+                return Map.of(entry.getKey(), Map.copyOf(entry.getValue()));
+            }
+            var copy = HashMap.<String, Map<K, V>>newHashMap(source.size());
             source.forEach((key, value) -> copy.put(key, Map.copyOf(value)));
             return Map.copyOf(copy);
         }

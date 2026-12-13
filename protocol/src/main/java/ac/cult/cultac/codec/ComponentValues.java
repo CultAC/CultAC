@@ -14,14 +14,18 @@ import ac.cult.shaded.vialib.util.Key;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 /** Complete component patches; uninspected values retain their version-specific codec encoding. */
 final class ComponentValues {
+    private static final int MAX_SCRATCH_CAPACITY = 65536;
+    private static final ThreadLocal<WeakReference<ByteBuf>> SCRATCH = new ThreadLocal<>();
     // Reviewed client records and their nested numeric records, rather than arbitrary NBT payloads.
-    private static final java.util.Set<String> RECORD_NUMBERS = java.util.Set.of(
+    private static final Set<String> RECORD_NUMBERS = Set.of(
             "minimum_attack_charge",
             "potion_duration_scale",
             "food",
@@ -75,7 +79,8 @@ final class ComponentValues {
     static final class ItemComponents {
         private final Item item;
         private final ValueContext context;
-        private final CompoundTag patch = new CompoundTag(), layouts = new CompoundTag();
+        private final CompoundTag patch = new CompoundTag();
+        private CompoundTag layouts;
         private final ArrayList<ValueContext> forks;
         /** The namespaced key of each present component, in the order of {@link #forks}. */
         private final ArrayList<String> keys;
@@ -103,7 +108,10 @@ final class ComponentValues {
                 if (data.isEmpty()) continue;
                 String key = keys.get(next);
                 var detail = valueLayout(data, patch.get(key), forks.get(next++));
-                if (!detail.isEmpty()) layouts.put(key, detail);
+                if (detail != null) {
+                    if (layouts == null) layouts = new CompoundTag();
+                    layouts.put(key, detail);
+                }
             }
             for (var fork : forks) context.include(fork);
         }
@@ -121,9 +129,18 @@ final class ComponentValues {
          * buffer, which grows past it as needed.
          */
         Map<String, WireValueDecoder.ComponentEncoding> encodings(int capacity) {
-            var encodings = new HashMap<String, WireValueDecoder.ComponentEncoding>();
-            if (keys.isEmpty()) return encodings;
-            ByteBuf scratch = Unpooled.buffer(capacity);
+            if (keys.isEmpty()) return Map.of();
+            var encodings = HashMap.<String, WireValueDecoder.ComponentEncoding>newHashMap(keys.size());
+            WeakReference<ByteBuf> ref = SCRATCH.get();
+            ByteBuf scratch = ref == null ? null : ref.get();
+            if (scratch != null && scratch.refCnt() > 0) {
+                SCRATCH.remove();
+                scratch.clear();
+            } else {
+                if (ref != null) SCRATCH.remove();
+                scratch = Unpooled.buffer(Math.max(256, Math.min(capacity, MAX_SCRATCH_CAPACITY)));
+                ref = new WeakReference<>(scratch);
+            }
             try {
                 int next = 0;
                 for (var data : item.dataContainer().data().values()) {
@@ -133,7 +150,12 @@ final class ComponentValues {
                     }
                 }
             } finally {
-                scratch.release();
+                if (scratch.refCnt() > 0 && scratch.capacity() <= MAX_SCRATCH_CAPACITY) {
+                    scratch.clear();
+                    SCRATCH.set(ref);
+                } else if (scratch.refCnt() > 0) {
+                    scratch.release();
+                }
             }
             return encodings;
         }
@@ -157,7 +179,7 @@ final class ComponentValues {
         scratch.clear();
         data.write(scratch);
         byte[] bytes = ByteBufUtil.getBytes(scratch);
-        return new WireValueDecoder.ComponentEncoding(
+        return WireValueDecoder.ComponentEncoding.adopting(
                 parent.version().protocol(), bytes, context.references(), itemEncodings(data.value(), parent, scratch));
     }
 
@@ -195,49 +217,64 @@ final class ComponentValues {
 
     /** ItemContainerContents equality includes optional slots omitted by its persistent asSlots codec. */
     static CompoundTag layouts(Item item, CompoundTag patch, CodecContext context) {
-        var result = new CompoundTag();
+        CompoundTag result = null;
         for (var data : item.dataContainer().data().values()) {
             if (data.isEmpty()) continue;
             String key = Key.namespaced(data.key().identifier());
-            var detail = valueLayout(data, patch.get(key), context);
-            if (!detail.isEmpty()) result.put(key, detail);
+            var detail = valueLayout(data, patch == null ? null : patch.get(key), context);
+            if (detail != null) {
+                if (result == null) result = new CompoundTag();
+                result.put(key, detail);
+            }
         }
         return result;
     }
 
-    /** The same source-defined details apply inside an exact component matcher. */
+    /** The same source-defined details apply inside an exact component matcher. Returns null when empty. */
     static CompoundTag valueLayout(StructuredData<?> data, Tag encoding, CodecContext context) {
         String name = Key.stripMinecraftNamespace(data.key().identifier());
         Object value = data.value();
-        var detail = value instanceof AdventureModePredicate predicate
+        CompoundTag detail = value instanceof AdventureModePredicate predicate
                 ? PredicateValues.layout(predicate, context)
-                : new CompoundTag();
-        var children = new CompoundTag();
+                : null;
+        if (detail != null && detail.isEmpty()) detail = null;
         if (RECORD_NUMBERS.contains(name)) {
             Tag signs = negativeZero(encoding);
-            if (signs != null) detail.put("negative_zero", signs);
+            if (signs != null) {
+                if (detail == null) detail = new CompoundTag();
+                detail.put("negative_zero", signs);
+            }
         }
-        if (value instanceof Item child) childLayout(children, "0", child, encoding, context);
-        else if (value instanceof Item[] items) {
+        CompoundTag children = null;
+        if (value instanceof Item child) {
+            children = childLayout(children, "0", child, encoding, context);
+        } else if (value instanceof Item[] items) {
             int last = -1;
             int encodedIndex = 0;
+            boolean container = name.equals("container");
             for (int index = 0; index < items.length; index++) {
                 if (present(items[index])) {
                     last = index;
-                    Tag encodedItem = ((ListTag<?>) encoding).get(name.equals("container") ? encodedIndex++ : index);
-                    if (name.equals("container")) encodedItem = ((CompoundTag) encodedItem).get("item");
-                    childLayout(children, Integer.toString(index), items[index], encodedItem, context);
+                    Tag encodedItem = ((ListTag<?>) encoding).get(container ? encodedIndex++ : index);
+                    if (container) encodedItem = ((CompoundTag) encodedItem).get("item");
+                    children = childLayout(children, Integer.toString(index), items[index], encodedItem, context);
                 }
             }
-            if (name.equals("container") && items.length != last + 1) detail.putInt("slots", items.length);
+            if (container && items.length != last + 1) {
+                if (detail == null) detail = new CompoundTag();
+                detail.putInt("slots", items.length);
+            }
         } else if (value instanceof PotDecorations26_3 pot) {
             var sides = (CompoundTag) encoding;
-            childLayout(children, "back", pot.back(), sides.get("back"), context);
-            childLayout(children, "left", pot.left(), sides.get("left"), context);
-            childLayout(children, "right", pot.right(), sides.get("right"), context);
-            childLayout(children, "front", pot.front(), sides.get("front"), context);
+            children = childLayout(children, "back", pot.back(), sides.get("back"), context);
+            children = childLayout(children, "left", pot.left(), sides.get("left"), context);
+            children = childLayout(children, "right", pot.right(), sides.get("right"), context);
+            children = childLayout(children, "front", pot.front(), sides.get("front"), context);
         }
-        if (!children.isEmpty()) detail.put("items", children);
+        if (children != null) {
+            if (detail == null) detail = new CompoundTag();
+            detail.put("items", children);
+        }
         return detail;
     }
 
@@ -245,11 +282,16 @@ final class ComponentValues {
         return item != null && (item.isTemplate() || !item.isEmpty());
     }
 
-    private static void childLayout(CompoundTag target, String key, Item item, Tag encoding, CodecContext context) {
-        if (!present(item)) return;
+    private static CompoundTag childLayout(
+            CompoundTag target, String key, Item item, Tag encoding, CodecContext context) {
+        if (!present(item)) return target;
         var patch = ((CompoundTag) encoding).getCompoundTag("components");
-        var layout = layouts(item, patch == null ? new CompoundTag() : patch, context);
-        if (!layout.isEmpty()) target.put(key, layout);
+        var layout = layouts(item, patch, context);
+        if (layout != null) {
+            if (target == null) target = new CompoundTag();
+            target.put(key, layout);
+        }
+        return target;
     }
 
     /** Record/boxed-number equality retains the zero sign that FloatTag/DoubleTag.valueOf loses. */
@@ -258,19 +300,29 @@ final class ComponentValues {
             return Float.floatToRawIntBits(number.asFloat()) == Integer.MIN_VALUE ? new IntTag(5) : null;
         if (value instanceof DoubleTag number)
             return Double.doubleToRawLongBits(number.asDouble()) == Long.MIN_VALUE ? new IntTag(6) : null;
-        if (!(value instanceof CompoundTag) && !(value instanceof ListTag<?>)) return null;
-        var signs = new CompoundTag();
-        if (value instanceof CompoundTag object)
-            object.getValue().forEach((key, child) -> {
-                Tag sign = negativeZero(child);
-                if (sign != null) signs.put(key, sign);
-            });
-        else if (value instanceof ListTag<?> list)
+        if (value instanceof CompoundTag object) {
+            CompoundTag signs = null;
+            for (var entry : object.getValue().entrySet()) {
+                Tag sign = negativeZero(entry.getValue());
+                if (sign != null) {
+                    if (signs == null) signs = new CompoundTag();
+                    signs.put(entry.getKey(), sign);
+                }
+            }
+            return signs;
+        }
+        if (value instanceof ListTag<?> list) {
+            CompoundTag signs = null;
             for (int index = 0; index < list.size(); index++) {
                 Tag sign = negativeZero(list.get(index));
-                if (sign != null) signs.put(Integer.toString(index), sign);
+                if (sign != null) {
+                    if (signs == null) signs = new CompoundTag();
+                    signs.put(Integer.toString(index), sign);
+                }
             }
-        return signs.isEmpty() ? null : signs;
+            return signs;
+        }
+        return null;
     }
 
     private static CompoundTag typedEntity(CompoundTag payload, String type) {

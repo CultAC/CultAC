@@ -8,6 +8,9 @@ import java.util.function.ToIntBiFunction;
 
 /** Transport metadata, independent of component equality and the simulation's values. */
 public final class ComponentWireEncoding {
+    private static final Class<?> MAP_0 = Map.of().getClass();
+    private static final Class<?> MAP_1 = Map.of("a", "b").getClass();
+    private static final Class<?> MAP_N = Map.of("a", "b", "c", "d").getClass();
     private final int protocol;
     private final byte[] bytes;
     private final Map<String, Map<Integer, String>> references;
@@ -37,9 +40,28 @@ public final class ComponentWireEncoding {
         return new ComponentWireEncoding(Objects.requireNonNull(bytes), protocol, references, items);
     }
 
+    private static boolean isImmutable(Map<?, ?> map) {
+        Class<?> type = map.getClass();
+        return type == MAP_N || type == MAP_1 || type == MAP_0;
+    }
+
     private static <K, V> Map<String, Map<K, V>> immutable(Map<String, Map<K, V>> source) {
         if (source.isEmpty()) return Map.of();
-        var copy = new HashMap<String, Map<K, V>>();
+        if (isImmutable(source)) {
+            boolean allImmutable = true;
+            for (var value : source.values()) {
+                if (!isImmutable(value)) {
+                    allImmutable = false;
+                    break;
+                }
+            }
+            if (allImmutable) return source;
+        }
+        if (source.size() == 1) {
+            var entry = source.entrySet().iterator().next();
+            return Map.of(entry.getKey(), Map.copyOf(entry.getValue()));
+        }
+        var copy = HashMap.<String, Map<K, V>>newHashMap(source.size());
         source.forEach((key, value) -> copy.put(key, Map.copyOf(value)));
         return Map.copyOf(copy);
     }
