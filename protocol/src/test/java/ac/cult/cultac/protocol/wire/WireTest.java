@@ -11,8 +11,11 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 class WireTest {
@@ -215,6 +218,103 @@ class WireTest {
         } finally {
             buffer.release();
         }
+    }
+
+    @Test
+    void identifiersMatchTheNormalizingParser() {
+        List<String> values = new ArrayList<>(List.of(
+                "minecraft:stone",
+                "stone",
+                "",
+                ":",
+                ":stone",
+                "minecraft:",
+                "a:b/c.d-e_f",
+                "realms:block/chest/0",
+                "a::b",
+                "a:b:c",
+                "Minecraft:stone",
+                "minecraft:Stone",
+                "a/b:c",
+                "path/only",
+                "with space",
+                "minecraft:\u00e9",
+                "\u00e9:stone",
+                "\u00e9",
+                "minecraft:\ud83d\ude00",
+                "minecraft:\ud800",
+                "\u0000:a",
+                "a:\u0000"));
+        for (int length : new int[] {21835, 21836, 21837, 21845, 21846, 32767}) {
+            values.add("a".repeat(length));
+            values.add(":" + "a".repeat(length - 1));
+            values.add("a:" + "a".repeat(length - 2));
+            values.add("a".repeat(length - 2) + ":a");
+        }
+        ByteBuf buffer = Unpooled.buffer();
+        try {
+            for (String value : values) {
+                Wire.writeString(buffer.clear(), value, Wire.MAX_STRING_LENGTH);
+                assertSameIdentifier(buffer, value);
+            }
+            byte[][] raw = {{(byte) 0xc3, 0x28}, {'a', ':', (byte) 0xff}, {(byte) 0xe2, (byte) 0x82}, {'a', 'b'}};
+            for (byte[] bytes : raw) {
+                buffer.clear();
+                Wire.writeVarInt(buffer, bytes.length);
+                buffer.writeBytes(bytes);
+                assertSameIdentifier(buffer, ByteBufUtil.hexDump(bytes));
+            }
+            buffer.clear();
+            Wire.writeVarInt(buffer, 65535 * 3);
+            assertSameIdentifier(buffer, "oversized length prefix");
+        } finally {
+            buffer.release();
+        }
+    }
+
+    private static void assertSameIdentifier(ByteBuf buffer, String label) {
+        int start = buffer.readerIndex();
+        Object expected = identifierOutcome(() -> normalizingReadIdentifier(buffer));
+        int expectedEnd = buffer.readerIndex();
+        buffer.readerIndex(start);
+        Object actual = identifierOutcome(() -> Wire.readIdentifier(buffer));
+        assertEquals(expected, actual, label);
+        assertEquals(expectedEnd, buffer.readerIndex(), label);
+    }
+
+    private static Object identifierOutcome(Supplier<String> read) {
+        try {
+            return read.get();
+        } catch (RuntimeException e) {
+            return List.of(e.getClass(), String.valueOf(e.getMessage()));
+        }
+    }
+
+    private static String normalizingReadIdentifier(ByteBuf buffer) {
+        String value = Wire.readString(buffer, 32767);
+        int separator = value.indexOf(':');
+        String namespace = separator > 0 ? value.substring(0, separator) : "minecraft";
+        String path = separator >= 0 ? value.substring(separator + 1) : value;
+        int length = namespace.length() + 1 + path.length();
+        if (length > 32767 || ByteBufUtil.utf8MaxBytes(length) > 65535) {
+            throw new MalformedPacketException("Identifier exceeds Paper's length bound");
+        }
+        for (int i = 0; i < namespace.length(); i++) {
+            if (!normalizingIdentifierCharacter(namespace.charAt(i))) {
+                throw new MalformedPacketException("Invalid identifier namespace");
+            }
+        }
+        for (int i = 0; i < path.length(); i++) {
+            char c = path.charAt(i);
+            if (c != '/' && !normalizingIdentifierCharacter(c)) {
+                throw new MalformedPacketException("Invalid identifier path");
+            }
+        }
+        return namespace + ':' + path;
+    }
+
+    private static boolean normalizingIdentifierCharacter(char c) {
+        return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.';
     }
 
     @Test

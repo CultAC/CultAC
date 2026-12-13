@@ -15,6 +15,8 @@ public class CompensatedCameraEntity extends Check {
     private int serverCamera = NO_SERVER_CAMERA;
     // The one possibility while entities holds exactly one, else null; every write to entities ends in refreshOnly.
     private PacketEntity only;
+    // Whether only is the player's own entity; refreshed whenever only or the own entity changes.
+    private boolean onlySelf;
 
     public CompensatedCameraEntity(CultPlayer player) {
         super(player);
@@ -46,8 +48,8 @@ public class CompensatedCameraEntity extends Check {
     }
 
     public boolean isSelf() {
+        if (only != null) return onlySelf;
         PacketEntity self = player.compensatedEntities.getSelf();
-        if (only != null) return only == self;
         for (PacketEntity entity : entities) {
             if (entity != self) {
                 return false;
@@ -77,7 +79,13 @@ public class CompensatedCameraEntity extends Check {
         refreshOnly();
     }
 
+    /** CompensatedEntities replaced the player's own entity. */
+    public void selfReplaced() {
+        refreshOnly();
+    }
+
     private void refreshOnly() {
         only = entities.size() == 1 ? entities.peekFirst() : null;
+        onlySelf = only != null && only == player.compensatedEntities.getSelf();
     }
 }
