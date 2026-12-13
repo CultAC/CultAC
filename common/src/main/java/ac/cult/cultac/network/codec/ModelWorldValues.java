@@ -89,8 +89,8 @@ final class ModelWorldValues {
         if (dimension == null)
             return finishChunk(
                     input, ProtocolVersion.MODEL, types, x, z, motionBlocking, ByteBufUtil.getBytes(sections), null);
-        var tickers = new ArrayList<BlockPos>();
-        var entities = blockEntities(input, types, x, z, tickers);
+        var entities = blockEntities(input, types, x, z);
+        var tickers = tickerCandidates(entities);
         LightValueCodec.skip(input, ProtocolVersion.MODEL);
         var decoded = input.isReadable()
                 ? null
@@ -117,26 +117,37 @@ final class ModelWorldValues {
             long[] motionBlocking,
             byte[] model,
             List<SectionSnapshot> decoded) {
-        var tickers = new ArrayList<BlockPos>();
-        var entities = blockEntities(input, types, x, z, tickers);
+        var entities = blockEntities(input, types, x, z);
+        var tickers = tickerCandidates(entities);
         LightValueCodec.skip(input, version);
         return new WorldPackets.Chunk(
                 x, z, model == null ? null : ByteBuffer.wrap(model), tickers, entities, motionBlocking, decoded);
     }
 
-    /** The column's block entities; each ticker candidate's position is added to {@code tickers}. */
+    /** The column's block entities, as an immutable list the chunk keeps without copying. */
     private static List<WorldPackets.BlockEntityUpdate> blockEntities(
-            ByteBuf input, IntFunction<String> types, int x, int z, List<BlockPos> tickers) {
+            ByteBuf input, IntFunction<String> types, int x, int z) {
         int count = Wire.readLength(input, input.readableBytes());
-        var entities = new ArrayList<WorldPackets.BlockEntityUpdate>(count);
+        if (count == 0) return List.of();
+        var entities = new WorldPackets.BlockEntityUpdate[count];
         for (int i = 0; i < count; i++) {
             int xz = input.readUnsignedByte(), y = input.readShort();
             String type = types.apply(Wire.readVarInt(input));
             var pos = new BlockPos((x << 4) + (xz >> 4), y, (z << 4) + (xz & 15));
-            if (type.equals("minecraft:potent_sulfur")) tickers.add(pos);
-            entities.add(new WorldPackets.BlockEntityUpdate(pos, type, NbtValueCodec.readBlockEntity(input, type)));
+            entities[i] = new WorldPackets.BlockEntityUpdate(pos, type, NbtValueCodec.readBlockEntity(input, type));
         }
-        return entities;
+        return List.of(entities);
+    }
+
+    /** The positions of the column's ticker candidates, in block entity order. */
+    private static List<BlockPos> tickerCandidates(List<WorldPackets.BlockEntityUpdate> entities) {
+        List<BlockPos> tickers = null;
+        for (var entity : entities) {
+            if (!entity.type().equals("minecraft:potent_sulfur")) continue;
+            if (tickers == null) tickers = new ArrayList<>();
+            tickers.add(entity.position());
+        }
+        return tickers == null ? List.of() : tickers;
     }
 
     static WorldPackets.ChunkBiomes biomes(ByteBuf input) {
