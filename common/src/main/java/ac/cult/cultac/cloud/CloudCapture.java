@@ -246,6 +246,8 @@ public final class CloudCapture implements PlayerObserver {
     // Touched only on the player's packet thread.
     private int sightTarget = -1;
     private ReachCheck sightCheck;
+    /** {@link #REACH_CHECKS}' instances of the player; null until the first tick end looks them up. */
+    private ReachCheck[] reachChecks;
     private int sinceAttack;
     /** Where the client stood at the end of its previous tick, which its pick this tick starts from. */
     private Vec3 sightOrigin;
@@ -1400,8 +1402,7 @@ public final class CloudCapture implements PlayerObserver {
     private List<IntakeWire.Geometry> geometries() {
         List<IntakeWire.Geometry> geometries = List.of();
         int last = -1;
-        for (int c = 0; c < REACH_CHECKS.size(); c++) {
-            ReachCheck check = player.checkManager.getCheck(REACH_CHECKS.get(c));
+        for (ReachCheck check : reachChecks()) {
             List<ReachCheck.MeasuredAttack> attacks = check.measuredAttacks();
             for (int a = 0; a < attacks.size(); a++) {
                 ReachCheck.MeasuredAttack attack = attacks.get(a);
@@ -1416,6 +1417,17 @@ public final class CloudCapture implements PlayerObserver {
             }
         }
         return geometries;
+    }
+
+    /** The player's {@link #REACH_CHECKS}, in that order; a player keeps its checks. */
+    private ReachCheck[] reachChecks() {
+        ReachCheck[] checks = reachChecks;
+        if (checks == null) {
+            checks = new ReachCheck[REACH_CHECKS.size()];
+            for (int c = 0; c < checks.length; c++) checks[c] = player.checkManager.getCheck(REACH_CHECKS.get(c));
+            reachChecks = checks;
+        }
+        return checks;
     }
 
     /**
