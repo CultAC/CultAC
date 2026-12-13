@@ -67,6 +67,9 @@ public class CollisionModifier implements UncertaintyHandler {
     private final List<SimpleCollisionBox> probeShortFallShapes = new ArrayList<>();
     private final AxisResult positiveResult = new AxisResult(0, false);
     private final AxisResult negativeResult = new AxisResult(0, false);
+    // The Y step's two direction tests grow the same pose box against the same colliders.
+    private boolean stepHeadroomKnown;
+    private double stepHeadroom;
     // An axis step's tests and move depend only on its axis, position and movements within one probe.
     private final ResolvedSteps resolvedSteps = new ResolvedSteps();
     private final CollideAxisData.Reusable reusableResult = new CollideAxisData.Reusable();
@@ -1034,6 +1037,7 @@ public class CollisionModifier implements UncertaintyHandler {
                     moved = step.moved;
                 } else {
                     double requested = movement;
+                    stepHeadroomKnown = false;
                     pos = testInAxisAndDirection(
                             context,
                             collisions,
@@ -1552,7 +1556,17 @@ public class CollisionModifier implements UncertaintyHandler {
         // TODO: Define minimum bounding box extent (for 1.8 players and such to not by 0.6)
         // Expand the player box upwards by their unknown hitbox amount
         double axisAmount = axis == Collisions.Axis.Y ? amount : 0;
-        double result = Collisions.collideAxis(axisAmount, playerBox, collisions, axis, collisionEpsilon);
+        double result;
+        if (axis != Collisions.Axis.Y) {
+            // Every collider clips a zero move to +0.0.
+            result = 0.0D;
+        } else if (stepHeadroomKnown) {
+            result = stepHeadroom;
+        } else {
+            result = Collisions.collideAxis(axisAmount, playerBox, collisions, axis, collisionEpsilon);
+            stepHeadroom = result;
+            stepHeadroomKnown = true;
+        }
         boolean collided = Double.compare(result, axisAmount) != 0;
         double x = axis == Collisions.Axis.X ? result : 0;
         double y = axis == Collisions.Axis.Y ? result : amount;
