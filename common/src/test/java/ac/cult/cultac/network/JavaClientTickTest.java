@@ -418,6 +418,9 @@ class JavaClientTickTest {
                 }
             };
             listeners.set(f.player.checkManager, probed);
+            Field running = CheckManager.class.getDeclaredField("runningPositionUpdateListeners");
+            running.setAccessible(true);
+            running.set(f.player.checkManager, null);
 
             // 26.3 sends no PosRot after the acceptance; position listeners still see the teleport.
             Vec3 far = new Vec3(1_000.5, FLOOR_Y, 1_000.5);
