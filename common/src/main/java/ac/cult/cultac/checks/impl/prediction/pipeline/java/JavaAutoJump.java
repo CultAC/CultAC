@@ -134,13 +134,13 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
                 Math.max(from.maxX, end.maxX) + reach,
                 end.maxY + margin + 1.0E-3,
                 Math.max(from.maxZ, end.maxZ) + reach);
-        if (!JavaAutoJumpGeometry.loaded(player, region) || JavaAutoJumpGeometry.hasEntityCollision(player, region))
-            return false;
-        return !JavaAutoJumpGeometry.anyBlockCollision(
-                player,
-                region,
-                (minY, maxY) ->
-                        grounds(minY, low, high, end.maxY, margin) || grounds(maxY, low, high, end.maxY, margin));
+        if (!JavaAutoJumpGeometry.loaded(player, region)
+                || JavaAutoJumpGeometry.anyBlockCollision(
+                        player,
+                        region,
+                        (minY, maxY) -> grounds(minY, low, high, end.maxY, margin)
+                                || grounds(maxY, low, high, end.maxY, margin))) return false;
+        return !JavaAutoJumpGeometry.hasEntityCollision(player, region);
     }
 
     private static double reach(PredictionResult candidate, double reach) {
@@ -205,10 +205,10 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
                 height + margin + 1.0E-3,
                 player.z + reach);
         if (!JavaAutoJumpGeometry.loaded(player, region)
-                || JavaAutoJumpGeometry.hasEntityCollision(
-                        player, entityScratch.set(region).expand(0, 1, 0))) return false;
-        return !JavaAutoJumpGeometry.anyBlockCollision(
-                player, region, (minY, maxY) -> minY < height + margin && maxY > height - margin);
+                || JavaAutoJumpGeometry.anyBlockCollision(
+                        player, region, (minY, maxY) -> minY < height + margin && maxY > height - margin))
+            return false;
+        return !JavaAutoJumpGeometry.hasEntityCollision(player, entityScratch.set(region).expand(0, 1, 0));
     }
 
     private static ClientSprintState.Outcome sprintOutcome(PredictionResult result) {
