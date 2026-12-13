@@ -467,8 +467,12 @@ final class JavaTickFixture implements AutoCloseable {
 
     /** ServerboundUseItemOn on {@code position}'s {@code face} through the check listeners. */
     void useItemOn(BlockPos position, Direction face) {
-        var packet = new ServerboundUseItemOn(
-                Hand.MAIN_HAND, position, face, new Vec3d(0.5, 1.0, 0.5), false, false, ++useSequence);
+        useItemOn(Hand.MAIN_HAND, position, face);
+    }
+
+    void useItemOn(Hand hand, BlockPos position, Direction face) {
+        var packet =
+                new ServerboundUseItemOn(hand, position, face, new Vec3d(0.5, 1.0, 0.5), false, false, ++useSequence);
         listener.onUseItemOn(event(ServerboundPackets.USE_ITEM_ON, packet), player, packet);
     }
 
