@@ -2,7 +2,9 @@ package ac.cult.cultac.utils.visibility;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 class ConvexRegionTest {
@@ -46,6 +48,78 @@ class ConvexRegionTest {
         var point = line.clip(plane(0, 1, 0, false)).clip(plane(0, -1, 0, false));
         assertTrue(point.subtract(List.of(plane(1, 0, 0, false))).isEmpty());
         assertTrue(contains(point.subtract(List.of(plane(1, 0, 0, true))).getFirst(), 0, 0));
+    }
+
+    @Test
+    void halfPlaneSignsMatchReducedArithmeticOnEdgeValues() {
+        double limit = Math.scalb(1.0, 62);
+        List<ExactFraction> values = new ArrayList<>();
+        for (int sign : new int[] {1, -1}) {
+            for (ExactFraction value : List.of(
+                    ExactFraction.ONE,
+                    q(.1),
+                    q(1).divide(q(3)),
+                    q(Math.scalb(1.0, 61)).add(q(Math.scalb(1.0, 61) - 1024)).add(q(1023)),
+                    q(limit),
+                    q(1).divide(q(limit)),
+                    q(.1).multiply(q(.7)),
+                    q(.3).divide(q(.7)).multiply(q(65.62).subtract(q(64))),
+                    q(Double.MAX_VALUE),
+                    q(Double.MIN_VALUE))) values.add(sign > 0 ? value : value.negate());
+        }
+        values.add(ExactFraction.ZERO);
+        for (var a : values)
+            for (var x : values)
+                for (var b : values)
+                    for (var y : values) {
+                        var sum = a.multiply(x).add(b.multiply(y));
+                        for (var c : List.of(sum.negate(), sum.negate().add(values.get(5)), values.get(3)))
+                            assertSameSign(a, x, b, y, c);
+                    }
+        for (var a : values)
+            for (var x : values)
+                for (var c : values) {
+                    assertSameSign(a, x, values.get(2), values.get(6), c);
+                    assertSameSign(a, x, ExactFraction.ZERO, values.get(0), c);
+                }
+    }
+
+    @Test
+    void halfPlaneSignsMatchReducedArithmeticOnRandomGeometry() {
+        var random = new Random(0x51647);
+        for (int i = 0; i < 200_000; i++) {
+            var a = coordinate(random);
+            var x = random.nextBoolean()
+                    ? coordinate(random)
+                    : coordinate(random).divide(coordinate(random));
+            var b = random.nextInt(4) == 0 ? ExactFraction.ZERO : coordinate(random);
+            var y = random.nextBoolean()
+                    ? coordinate(random)
+                    : coordinate(random).multiply(coordinate(random));
+            var c = a.multiply(x).add(b.multiply(y)).negate();
+            switch (random.nextInt(4)) {
+                case 0 -> {}
+                case 1 -> c = c.add(q(Math.scalb(random.nextGaussian(), -random.nextInt(120))));
+                case 2 -> c = coordinate(random).multiply(coordinate(random));
+                default -> c = c.multiply(q(1 + Math.scalb(random.nextGaussian(), -50)));
+            }
+            assertSameSign(a, x, b, y, c);
+        }
+    }
+
+    /** A box coordinate relative to an eye, as the occlusion geometry derives them. */
+    private static ExactFraction coordinate(Random random) {
+        double eye = (random.nextDouble() - .5) * Math.scalb(1.0, random.nextInt(26));
+        double box = Math.floor(eye) + random.nextInt(9) - 4 + random.nextInt(17) / 16.0;
+        var value = q(box).subtract(q(eye));
+        return random.nextInt(8) == 0 ? value.negate() : value;
+    }
+
+    private static void assertSameSign(
+            ExactFraction a, ExactFraction x, ExactFraction b, ExactFraction y, ExactFraction c) {
+        int expected = a.multiply(x).add(b.multiply(y)).add(c).signum();
+        assertEquals(expected, ExactFraction.signumOfSum(a, x, b, y, c));
+        assertEquals(expected, new ConvexRegion.HalfPlane(a, b, c, false).signum(new ConvexRegion.Point(x, y)));
     }
 
     private static ConvexRegion square() {
