@@ -66,6 +66,9 @@ public class SuperDebug extends CultProcessor implements PostPredictionListener 
     private final SimpleCollisionBox entityBox = new SimpleCollisionBox();
     private final SimpleCollisionBox entityScratch = new SimpleCollisionBox();
 
+    /** Scratch for {@link #trace(Vec3, Vec3, boolean, boolean)}; on the packet thread. */
+    private final StringBuilder traceScratch = new StringBuilder(256);
+
     public SuperDebug(CultPlayer player) {
         super(player);
     }
@@ -308,7 +311,9 @@ public class SuperDebug extends CultProcessor implements PostPredictionListener 
 
     /** One line: predicted and actual movement, position, rotation, ground, exempt or teleport. */
     private String trace(Vec3 predicted, Vec3 actual, boolean exempt, boolean teleport) {
+        traceScratch.setLength(0);
         return trace(
+                traceScratch,
                 predicted,
                 actual,
                 player.x,
@@ -321,7 +326,9 @@ public class SuperDebug extends CultProcessor implements PostPredictionListener 
                 teleport);
     }
 
-    private static String trace(
+    /** The trace appended to the empty {@code sb}. */
+    static String trace(
+            StringBuilder sb,
             Vec3 predicted,
             Vec3 actual,
             double x,
@@ -332,7 +339,6 @@ public class SuperDebug extends CultProcessor implements PostPredictionListener 
             boolean ground,
             boolean exempt,
             boolean teleport) {
-        StringBuilder sb = new StringBuilder(192);
         if (predicted != null) {
             sb.append("pred ")
                     .append(predicted.x)
@@ -548,6 +554,7 @@ public class SuperDebug extends CultProcessor implements PostPredictionListener 
         String trace() {
             boolean teleport = teleport();
             return SuperDebug.trace(
+                    new StringBuilder(192),
                     teleport ? null : predicted,
                     teleport ? null : actual,
                     location.x(),
