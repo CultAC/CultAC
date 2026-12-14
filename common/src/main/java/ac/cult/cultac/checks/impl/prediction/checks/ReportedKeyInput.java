@@ -260,9 +260,12 @@ public final class ReportedKeyInput {
             System.arraycopy(scratch.fitSlows, 2 * fit, slows, 0, slowCount);
             decides = scratch.fitDecides[fit];
         } else {
+            int clockReads = player.checkManager.getWorldBorder().clockDependentReads();
             slowCount = slows(player, context, slows);
             decides = ClientKeyInput.decidesTravelInput(player, context, scratch.standing);
-            scratch.rememberFit(slows, slowCount, decides);
+            if (player.checkManager.getWorldBorder().clockDependentReads() == clockReads) {
+                scratch.rememberFit(slows, slowCount, decides);
+            }
         }
         float[] speeds = scratch.speeds;
         float[] itemUses = scratch.itemUses;
