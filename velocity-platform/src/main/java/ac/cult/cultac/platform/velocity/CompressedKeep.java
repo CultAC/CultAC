@@ -81,10 +81,17 @@ final class CompressedKeep extends ChannelInboundHandlerAdapter {
     private static final int ZLIB_WRAPPER = 6;
 
     /**
-     * The backend decoder's threshold and limiter getters and its compressor's {@code inflate(ByteBuf, ByteBuf, int)},
-     * each bound, and the decoder's failure handles; {@code address} when the compressor reads through a memory address.
+     * The backend {@code decoder}'s threshold and limiter getters and its compressor's
+     * {@code inflate(ByteBuf, ByteBuf, int)}, each bound, and the decoder's failure handles; {@code address} when the
+     * compressor reads through a memory address.
      */
-    record Codec(MethodHandle threshold, MethodHandle limiter, MethodHandle inflate, boolean address, Decode decode) {}
+    record Codec(
+            Object decoder,
+            MethodHandle threshold,
+            MethodHandle limiter,
+            MethodHandle inflate,
+            boolean address,
+            Decode decode) {}
 
     /**
      * Velocity's handles a decode completes with: {@code account} is the limiter's {@code (Object, int)boolean},
@@ -234,7 +241,7 @@ final class CompressedKeep extends ChannelInboundHandlerAdapter {
     /** Whether {@code n} is at or above the backend decoder's current threshold, as {@code codec} reads it. */
     private static boolean atThreshold(Codec codec, int n) {
         try {
-            return n >= (int) codec.threshold().invokeExact();
+            return n >= VelocityCompressedForward.decoderThreshold(codec.decoder(), codec.threshold());
         } catch (Throwable failure) {
             return false;
         }
