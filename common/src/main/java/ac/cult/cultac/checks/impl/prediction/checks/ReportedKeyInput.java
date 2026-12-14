@@ -33,6 +33,7 @@ import java.util.List;
 public final class ReportedKeyInput {
     private static final Vec3 NO_STUCK_SPEED = new Vec3(1, 1, 1);
     private static final int ENDED_USE = 3;
+    private static final int FIT_KEY = 8;
 
     private ReportedKeyInput() {}
 
@@ -50,6 +51,63 @@ public final class ReportedKeyInput {
         private final SimpleCollisionBox entityBox = new SimpleCollisionBox();
         private final SimpleCollisionBox entityScratch = new SimpleCollisionBox();
         private final List<SimpleCollisionBox> unknown = new ArrayList<>();
+        private long fitWindow = -1L;
+        private int fits;
+        private final double[] fitKey = new double[FIT_KEY];
+        private double[] fitKeys = new double[FIT_KEY * 8];
+        private float[] fitSlows = new float[2 * 8];
+        private int[] fitSlowCounts = new int[8];
+        private boolean[] fitDecides = new boolean[8];
+
+        /**
+         * The index of the remembered {@link ReportedKeyInput#slows} and {@link ClientKeyInput#decidesTravelInput} of this context's
+         * start within the step collision memo's {@code window}, or -1. They read the world, border and entities, which
+         * stay fixed within one window, and the player state keyed here.
+         */
+        private int findFit(long window, CultPlayer player, SimulationContext context) {
+            if (window != fitWindow) {
+                fitWindow = window;
+                fits = 0;
+            }
+            if (window < 0) return -1;
+            Vec3 start = context.getStart();
+            double[] key = fitKey;
+            key[0] = start.x;
+            key[1] = start.y;
+            key[2] = start.z;
+            key[3] = context.getScale();
+            key[4] = context.getPose().ordinal();
+            key[5] = context.isLastSneaking() ? 1 : 0;
+            key[6] = player.y;
+            key[7] = player.compensatedEntities.getSelf().sneakingSpeed.value();
+            for (int i = 0; i < fits; i++) {
+                if (sameKey(fitKeys, i * FIT_KEY, key)) return i;
+            }
+            return -1;
+        }
+
+        /** Remembers the results for the key the last {@link #findFit} missed, within its window. */
+        private void rememberFit(float[] slows, int slowCount, boolean decides) {
+            if (fitWindow < 0) return;
+            if (fits == fitDecides.length) {
+                fitKeys = Arrays.copyOf(fitKeys, 2 * fitKeys.length);
+                fitSlows = Arrays.copyOf(fitSlows, 2 * fitSlows.length);
+                fitSlowCounts = Arrays.copyOf(fitSlowCounts, 2 * fitSlowCounts.length);
+                fitDecides = Arrays.copyOf(fitDecides, 2 * fitDecides.length);
+            }
+            System.arraycopy(fitKey, 0, fitKeys, fits * FIT_KEY, FIT_KEY);
+            System.arraycopy(slows, 0, fitSlows, 2 * fits, slowCount);
+            fitSlowCounts[fits] = slowCount;
+            fitDecides[fits] = decides;
+            fits++;
+        }
+
+        private static boolean sameKey(double[] keys, int at, double[] key) {
+            for (int i = 0; i < FIT_KEY; i++) {
+                if (Double.doubleToRawLongBits(keys[at + i]) != Double.doubleToRawLongBits(key[i])) return false;
+            }
+            return true;
+        }
     }
 
     /**
@@ -190,7 +248,22 @@ public final class ReportedKeyInput {
         KnownInput keys = player.packetStateData.knownInput;
         ClientItemUseState.Snapshot use = context.getItemUse();
         float[] slows = scratch.slows;
-        int slowCount = slows(player, context, slows);
+        // A clock-read border diameter moves between two reads of one window.
+        long window = player.checkManager.getWorldBorder().hasClockIndependentDiameterNow()
+                ? player.checkManager.getSimulationProcessor().getStepCollisionMemo().window()
+                : -1L;
+        int fit = scratch.findFit(window, player, context);
+        int slowCount;
+        boolean decides;
+        if (fit >= 0) {
+            slowCount = scratch.fitSlowCounts[fit];
+            System.arraycopy(scratch.fitSlows, 2 * fit, slows, 0, slowCount);
+            decides = scratch.fitDecides[fit];
+        } else {
+            slowCount = slows(player, context, slows);
+            decides = ClientKeyInput.decidesTravelInput(player, context, scratch.standing);
+            scratch.rememberFit(slows, slowCount, decides);
+        }
         float[] speeds = scratch.speeds;
         float[] itemUses = scratch.itemUses;
         itemUses[0] = use.legalMultiplier();
@@ -199,7 +272,7 @@ public final class ReportedKeyInput {
         // The multiplier of a use that has ended moves the keys at the walking speed only.
         itemUses[ENDED_USE] = use.endedMultiplier();
         // The loop below runs at least once, and ClientKeyInput's pose test is the same for every combination.
-        if (!ClientKeyInput.decidesTravelInput(player, context, scratch.standing)) return -1;
+        if (!decides) return -1;
         if (scratch.inputs.length < 2 * slowCount * speedCount * itemUses.length) {
             scratch.inputs = new double[2 * slowCount * speedCount * itemUses.length];
             scratch.endedInputs = new boolean[slowCount * speedCount * itemUses.length];

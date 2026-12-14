@@ -29,15 +29,23 @@ public final class StepCollisionMemo {
     private int[] table = new int[64];
     private int size;
     private boolean open;
+    private long window;
 
     public void open(boolean enabled) {
         clear();
         open = enabled;
+        window++;
     }
 
     public void close() {
         clear();
         open = false;
+        window++;
+    }
+
+    /** A value that changes each time the memo opens or closes, or -1 while it is closed. */
+    long window() {
+        return open ? window : -1L;
     }
 
     Collisions.SteppedCollision steppedCollision(
