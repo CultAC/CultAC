@@ -1297,6 +1297,23 @@ class VelocityCompressedForwardTest {
     }
 
     @Test
+    void thresholdsChangedMidConnectionAreReadOnTheNextFrame() {
+        byte[] first = packet(4000, 119);
+        byte[] second = packet(4000, 120);
+        try (var f = new Fixture(Options.forwarding())) {
+            f.read(frame(body(first, THRESHOLD)));
+            assertEquals(1, f.forwarder.forwarded());
+            f.encoder.setThreshold(THRESHOLD * 2);
+            f.read(frame(body(second, THRESHOLD)));
+            assertEquals(1, f.forwarder.forwarded());
+            assertEquals("threshold", f.forwarder.status());
+            assertPackets(List.of(first, second), read(f.wire(), THRESHOLD));
+        }
+        byte[] body = body(packet(300, 121), THRESHOLD);
+        checkSameFailure("claimed 300 of 512", Options.forwarding(), f -> f.decoder.threshold = 512, frame(body));
+    }
+
+    @Test
     void autoReadOffGetsTheSameReadRequestsAsWithTheSwitchOff() {
         byte[] good = frame(body(packet(3000, 120), THRESHOLD));
         byte[] body = body(packet(3000, 121), THRESHOLD);
