@@ -57,6 +57,11 @@ public final class SectionPool {
         return SectionPoolRegistry.forChunk(dimension, chunkX, sectionIndex, chunkZ);
     }
 
+    /** The pools of a column by section index, as {@link #forChunk} gives them, for each non-null section; else null. */
+    static SectionPool[] forSections(String dimension, int chunkX, int chunkZ, CachedSection[] sections) {
+        return SectionPoolRegistry.forSections(dimension, chunkX, chunkZ, sections);
+    }
+
     /** The pool at a section position if one exists; null otherwise and for a null dimension. Creates nothing. */
     public static SectionPool existing(String dimension, int chunkX, int sectionIndex, int chunkZ) {
         return SectionPoolRegistry.existing(dimension, chunkX, sectionIndex, chunkZ);

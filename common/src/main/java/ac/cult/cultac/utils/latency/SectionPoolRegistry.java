@@ -28,6 +28,23 @@ final class SectionPoolRegistry {
         }
     }
 
+    static SectionPool[] forSections(
+            String dimension, int chunkX, int chunkZ, CompensatedWorld.CachedSection[] sections) {
+        SectionPool[] found = new SectionPool[sections.length];
+        while (true) {
+            Dimension pools = poolsByDimension.computeIfAbsent(dimension, name -> new Dimension());
+            synchronized (pools) {
+                if (pools.retired) continue;
+                for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
+                    if (sections[sectionIndex] != null) {
+                        found[sectionIndex] = pools.entry(chunkX, sectionIndex, chunkZ).pool;
+                    }
+                }
+                return found;
+            }
+        }
+    }
+
     static void retainChunk(String dimension, int chunkX, int chunkZ, int sectionCount) {
         while (true) {
             Dimension pools = poolsByDimension.computeIfAbsent(dimension, name -> new Dimension());

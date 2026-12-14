@@ -1159,12 +1159,27 @@ public final class PalettedSection {
 
     int contentHash() {
         int hash = 31 * (31 + bits) + size;
-        hash = 31 * hash + Arrays.hashCode(words);
+        hash = 31 * hash + wordsHash(words);
         hash = 31 * hash + (isGlobal() ? 3 : bits == 0 ? 0 : bits <= 4 ? 1 : 2);
         if (!isGlobal()) {
             hash = 31 * hash + paletteSize;
             for (int i = 0; i < paletteSize; i++) hash = 31 * hash + palette[i];
         }
+        return hash;
+    }
+
+    /** {@link Arrays#hashCode(long[])} of {@code words}, summed in four independent lanes of 31^4 steps. */
+    static int wordsHash(long[] words) {
+        int lane0 = 0, lane1 = 0, lane2 = 0, lane3 = 1;
+        int full = words.length & ~3;
+        for (int i = 0; i < full; i += 4) {
+            lane0 = 923521 * lane0 + Long.hashCode(words[i]);
+            lane1 = 923521 * lane1 + Long.hashCode(words[i + 1]);
+            lane2 = 923521 * lane2 + Long.hashCode(words[i + 2]);
+            lane3 = 923521 * lane3 + Long.hashCode(words[i + 3]);
+        }
+        int hash = 31 * (31 * (31 * lane0 + lane1) + lane2) + lane3;
+        for (int i = full; i < words.length; i++) hash = 31 * hash + Long.hashCode(words[i]);
         return hash;
     }
 

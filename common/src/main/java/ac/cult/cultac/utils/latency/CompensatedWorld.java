@@ -144,6 +144,8 @@ public class CompensatedWorld {
     // While known, no pending section was written before this: none is stable earlier than it plus the delay.
     private long earliestPendingMutatedNanos;
     private boolean earliestPendingMutatedKnown;
+    // Every pending section's index lies in this range, which queuing widens and queuing into an empty map resets.
+    private int lowestPendingSectionIndex, highestPendingSectionIndex;
 
     private final SectionPoolLeaseTracker sectionPoolLeases = new SectionPoolLeaseTracker();
     // 1.17 with datapacks, and 1.18, have negative world offset values
@@ -2181,6 +2183,13 @@ public class CompensatedWorld {
         if (earliestPendingMutatedKnown && section.getLastMutatedNanos() - earliestPendingMutatedNanos < 0)
             earliestPendingMutatedNanos = section.getLastMutatedNanos();
         var key = new PendingReinternSection(chunkX, sectionIndex, chunkZ);
+        if (pendingReinternSections.isEmpty()) {
+            lowestPendingSectionIndex = highestPendingSectionIndex = sectionIndex;
+        } else if (sectionIndex < lowestPendingSectionIndex) {
+            lowestPendingSectionIndex = sectionIndex;
+        } else if (sectionIndex > highestPendingSectionIndex) {
+            highestPendingSectionIndex = sectionIndex;
+        }
         var pending = pendingReinternSections.get(key);
         if (pending == null) pendingReinternSections.put(key, new PendingReinternState(section, 0));
         else {
@@ -2220,7 +2229,13 @@ public class CompensatedWorld {
 
     private void removePendingReinternSections(int chunkX, int chunkZ) {
         if (pendingReinternSections.isEmpty()) return;
-        pendingReinternSections.keySet().removeIf(key -> key.chunkX == chunkX && key.chunkZ == chunkZ);
+        if (highestPendingSectionIndex - lowestPendingSectionIndex >= pendingReinternSections.size()) {
+            pendingReinternSections.keySet().removeIf(key -> key.chunkX == chunkX && key.chunkZ == chunkZ);
+            return;
+        }
+        for (int sectionIndex = lowestPendingSectionIndex; sectionIndex <= highestPendingSectionIndex; sectionIndex++) {
+            removePendingReinternSection(chunkX, sectionIndex, chunkZ);
+        }
     }
 
     private void removePendingReinternSection(int chunkX, int sectionIndex, int chunkZ) {
@@ -3092,11 +3107,11 @@ public class CompensatedWorld {
 
     private void internChunkSections(CachedSection[] sections, String dimension, int chunkX, int chunkZ) {
         boolean emptyHoldOnlyAir = emptySectionsHoldOnlyAir();
+        SectionPool[] pools = SectionPool.forSections(dimension, chunkX, chunkZ, sections);
         for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
             CachedSection section = sections[sectionIndex];
             if (section != null) {
-                sections[sectionIndex] = SectionPool.forChunk(dimension, chunkX, sectionIndex, chunkZ)
-                        .internRetained(section, emptyHoldOnlyAir);
+                sections[sectionIndex] = pools[sectionIndex].internRetained(section, emptyHoldOnlyAir);
             }
         }
     }
