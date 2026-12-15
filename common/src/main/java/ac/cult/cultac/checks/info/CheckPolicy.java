@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.info;
 
 import ac.cult.cultac.checks.CheckNames;
+import ac.cult.cultac.manager.BanCommand;
 import ac.cult.cultac.manager.PunishmentRules;
 import ac.grim.grimac.api.config.ConfigManager;
 import java.util.ArrayList;
@@ -94,7 +95,8 @@ public final class CheckPolicy {
                     }
                     case "[log]" -> recorded = true;
                     case "[webhook]" -> webhook = true;
-                    default -> actions.add(new Action(commandWord(command.command()), threshold));
+                    default -> actions.add(new Action(
+                            commandWord(BanCommand.parse(command.command()).command()), threshold));
                 }
             }
             groups.add(new Group(rule.selectors(), alertAt, recorded, webhook, List.copyOf(actions)));
