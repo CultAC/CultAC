@@ -23,9 +23,14 @@ public class MultiActionsH extends Check implements CheckListener, ClientTickEnd
         return player.checkManager.getListener(JavaAutoJump.class);
     }
 
+    // The known input is what LocalPlayer#tick last sent, and it moves the player only in a tick that runs.
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
-        if (player.openWindow.mustBeOpen() && autoJump().hasManualMovementInput() && flag() && shouldModifyPackets()) {
+        if (player.localPlayerTicks()
+                && player.openWindow.mustBeOpen()
+                && autoJump().hasManualMovementInput()
+                && flag()
+                && shouldModifyPackets()) {
             player.closeInventorySafely();
         }
     }
