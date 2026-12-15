@@ -21,6 +21,9 @@ public final class GenerationManager implements AutoCloseable {
         CLOSED
     }
 
+    /** The unloaded runtimes an update checks are gone; older ones are no longer watched. */
+    private static final int MAX_UNLOADED = 32;
+
     private final Path directory;
     private final String platform;
     private final String hostVersion;
@@ -48,6 +51,9 @@ public final class GenerationManager implements AutoCloseable {
     private final CompletableFuture<Void> shutdown = new CompletableFuture<>();
     private final java.util.concurrent.atomic.AtomicInteger ticks = new java.util.concurrent.atomic.AtomicInteger();
     private volatile java.time.Duration lifecycleTimeout = java.time.Duration.ofMinutes(2);
+    private volatile MemoryGate memoryGate;
+    /** Unloaded runtimes, held weakly until an update finds a collection freed their classes; guarded by this. */
+    private final List<MemoryGate.Unloaded> unloaded = new ArrayList<>();
 
     public void tick() {
         ticks.incrementAndGet();
@@ -99,6 +105,7 @@ public final class GenerationManager implements AutoCloseable {
         this.logger = logger;
         this.parent = parent;
         this.report = report;
+        memoryGate = new MemoryGate(report);
         management = Executors.newSingleThreadExecutor(task -> {
             var thread = new Thread(task, "cult-runtime-manager");
             thread.setDaemon(true);
@@ -119,6 +126,11 @@ public final class GenerationManager implements AutoCloseable {
     /** Bounds hot load, start, supersede and stop calls; a call past it is fenced, never interrupted. */
     void lifecycleTimeout(java.time.Duration timeout) {
         lifecycleTimeout = Objects.requireNonNull(timeout);
+    }
+
+    /** Replaces the check a hot update passes before it loads another runtime. */
+    void memoryGate(MemoryGate gate) {
+        memoryGate = Objects.requireNonNull(gate);
     }
 
     /** Paper calls this during load, before Geyser snapshots its connection initializer. */
@@ -265,9 +277,16 @@ public final class GenerationManager implements AutoCloseable {
                         // prepare() snapshots it before publication; cleanup never follows symlinks.
                         Path input = root.resolve(name).toRealPath();
                         if (!Files.isRegularFile(input)) throw new IOException("Invalid update artifact");
+                        int loaded;
+                        List<MemoryGate.Unloaded> earlier;
                         synchronized (this) {
                             if (closing) throw new IllegalStateException("Host is stopping");
+                            loaded = generations.size();
+                            unloaded.removeIf(MemoryGate.Unloaded::collected);
+                            earlier = List.copyOf(unloaded);
                         }
+                        // Collect first, so the runtimes earlier updates unloaded are gone before another loads.
+                        memoryGate.admit(loaded, earlier);
                         var next = prepare(input, true);
                         boolean duplicate;
                         synchronized (this) {
@@ -634,6 +653,12 @@ public final class GenerationManager implements AutoCloseable {
                 generation.runtime = null;
                 generation.state = State.CLOSED;
                 generations.remove(generation.id);
+                if (unloaded.size() >= MAX_UNLOADED) unloaded.removeFirst();
+                unloaded.add(new MemoryGate.Unloaded(
+                        generation.id,
+                        generation.artifact.display(),
+                        System.currentTimeMillis(),
+                        new java.lang.ref.WeakReference<>(generation.loader)));
             }
             report.accept("Unloaded CultAC runtime " + generation.id);
             generation.closed.complete(null);
