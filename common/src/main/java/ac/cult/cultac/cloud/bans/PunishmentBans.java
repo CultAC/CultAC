@@ -42,7 +42,7 @@ public final class PunishmentBans {
     private PunishmentBans() {}
 
     /**
-     * Reports that {@code group} ran a {@code type} ban command on {@code player} for a flag of {@code check};
+     * Reports that {@code group} ran a ban command on {@code player} for a flag of {@code check};
      * {@code causes} are the group's flags by check when it ran, which the service splits the ban across.
      */
     public static void report(
@@ -51,7 +51,6 @@ public final class PunishmentBans {
             @Nullable String check,
             String key,
             String group,
-            String type,
             List<BanCause> causes) {
         UUID id = player.getUniqueId();
         if (id == null || !settings.enabled()) return;
@@ -59,7 +58,7 @@ public final class PunishmentBans {
         String backend = subject == null ? null : subject.serverName();
         String server = CloudServerIds.resolve(
                 settings.serverIdTemplate(), settings.proxyId(), backend == null ? settings.proxyId() : backend);
-        JsonObject body = body(id, server, check, key, group, type, System.currentTimeMillis(), causes);
+        JsonObject body = body(id, server, check, key, group, System.currentTimeMillis(), causes);
         if (!POSTS.tryAcquire()) {
             LOG.warn("busy", "Too many pending ban reports", null);
             return;
@@ -78,7 +77,6 @@ public final class PunishmentBans {
             @Nullable String check,
             String key,
             String group,
-            String type,
             long at,
             List<BanCause> causes) {
         JsonObject row = new JsonObject();
@@ -86,7 +84,7 @@ public final class PunishmentBans {
         row.addProperty("player", id.toString());
         row.addProperty("at", at);
         row.addProperty("by", "auto");
-        row.addProperty("type", type);
+        row.addProperty("type", "ban");
         row.addProperty("check", check != null && CHECK.matcher(check).matches() ? check : "");
         row.addProperty("checkKey", CHECK_KEY.matcher(key).matches() ? key : "");
         String name = group.replaceAll("[\\p{C}\\p{Zl}\\p{Zp}]", " ").strip();

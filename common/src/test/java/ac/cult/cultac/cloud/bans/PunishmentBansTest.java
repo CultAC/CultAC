@@ -32,7 +32,7 @@ class PunishmentBansTest {
             CloudSettings settings = new CloudSettings(
                     "http://127.0.0.1:" + http.getAddress().getPort(), "test", "{server}", "test", List.of(5), false);
             String body = PunishmentBans.body(
-                            UUID.randomUUID(), null, "Example", "example.id", "Group", "ban", 42, List.of())
+                            UUID.randomUUID(), null, "Example", "example.id", "Group", 42, List.of())
                     .toString();
             assertEquals(
                     202, PunishmentBans.post(settings, body, () -> true, true).get(10, TimeUnit.SECONDS));
@@ -47,18 +47,18 @@ class PunishmentBansTest {
     @Test
     void reportsTheBanWithItsGroupAndCheck() {
         UUID player = UUID.randomUUID();
-        var row = PunishmentBans.body(player, "smp", "Example", "example.id", "First group", "tempban", 42, List.of());
+        var row = PunishmentBans.body(player, "smp", "Example", "example.id", "First group", 42, List.of());
         assertEquals("First group", row.get("group").getAsString());
         assertEquals("example.id", row.get("checkKey").getAsString());
         assertEquals("Example", row.get("check").getAsString());
-        assertEquals("tempban", row.get("type").getAsString());
+        assertEquals("ban", row.get("type").getAsString());
         assertEquals("auto", row.get("by").getAsString());
         assertEquals("smp", row.get("server").getAsString());
         assertTrue(row.get("ref").getAsString().startsWith("cultac:"));
         assertEquals(player.toString(), row.get("player").getAsString());
         assertFalse(row.has("command"));
         assertFalse(row.has("checks"));
-        var unknown = PunishmentBans.body(player, null, null, "", "Second", "ban", 42, List.of());
+        var unknown = PunishmentBans.body(player, null, null, "", "Second", 42, List.of());
         assertEquals("", unknown.get("check").getAsString());
         assertEquals("ban", unknown.get("type").getAsString());
         assertFalse(unknown.has("server"));
@@ -72,7 +72,6 @@ class PunishmentBansTest {
                 "Timer",
                 "timer",
                 "Movement",
-                "ban",
                 42,
                 List.of(
                         new BanCause("Timer", "timer", 4),

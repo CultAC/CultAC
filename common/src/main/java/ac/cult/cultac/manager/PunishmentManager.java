@@ -536,7 +536,7 @@ public class PunishmentManager implements ConfigReloadable {
     /** Hands {@code delivery} to the platform on the thread its commands need. */
     private void dispatch(PunishGroup group, ParsedCommand command, Delivery delivery, Check check) {
         // A ban is caused by every check whose flags brought the group to it, as the window holds them now.
-        List<BanCause> causes = command.banType == null ? List.of() : causes(group);
+        List<BanCause> causes = command.bans ? causes(group) : List.of();
         try {
             CultAPI.INSTANCE.getScheduler().getGlobalRegionScheduler().run(CultAPI.INSTANCE.getGrimPlugin(), () -> {
                 boolean delivered = true;
@@ -549,9 +549,8 @@ public class PunishmentManager implements ConfigReloadable {
                             check,
                             delivery.violations(),
                             delivery.verbose());
-                    if (delivered && command.banType != null) {
-                        CloudModule.banRan(
-                                player, check.getCheckName(), delivery.checkKey(), group.name, command.banType, causes);
+                    if (delivered && command.bans) {
+                        CloudModule.banRan(player, check.getCheckName(), delivery.checkKey(), group.name, causes);
                     }
                 } catch (RuntimeException | LinkageError e) {
                     logDeliveryFailure(command, check, e);
@@ -684,7 +683,7 @@ class ParsedCommand {
     public final int threshold;
     public final int interval;
     public final String command;
-    public final @Nullable String banType;
+    public final boolean bans;
     // The text an [alert] or [alert:<key>] sends; null for every other command.
     public final @Nullable String alertFormat;
     // For M=0, a non-zero count keeps the command from running again in this loaded state.
@@ -705,7 +704,7 @@ class ParsedCommand {
         this.interval = interval;
         BanCommand ban = BanCommand.parse(command);
         this.command = ban.command();
-        this.banType = ban.type();
+        this.bans = ban.ban();
         this.alertFormat = alertFormat;
         this.nextBoundary = threshold;
     }

@@ -6,9 +6,8 @@
 # %player% - player name
 # A command whose name contains "ban" (ban, tempban, ipban, litebans:ban ...) is a ban; unban never is,
 # and a message that mentions a ban (say, broadcast, kick ... banned) is none.
-# "temp" in the name, or a length such as 30d, makes it a tempban.
 # With the cloud upload on, each ban is reported with the group's flags by check.
-# For any other command that bans (cmi ban ...), put [ban] or [tempban] before it; the marker is removed before it runs.
+# For any other command that bans (cmi ban ...), put [ban] before it; the marker is removed before it runs.
 # [alert] - special command to alert
 # [alert:<key>] - [alert] with the message <key> from messages.yml instead of alerts-format,
 #                 e.g. [alert:alerts-format-suspected]

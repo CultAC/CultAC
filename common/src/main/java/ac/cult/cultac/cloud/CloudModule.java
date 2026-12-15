@@ -144,10 +144,10 @@ public final class CloudModule {
      * never stop the command, so a failure here is dropped.
      */
     public static void banRan(
-            CultPlayer player, @Nullable String check, String key, String group, String type, List<BanCause> causes) {
+            CultPlayer player, @Nullable String check, String key, String group, List<BanCause> causes) {
         if (!loaded || !CloudService.enabled()) return;
         try {
-            PunishmentBans.report(CloudService.settings(), player, check, key, group, type, causes);
+            PunishmentBans.report(CloudService.settings(), player, check, key, group, causes);
         } catch (RuntimeException | LinkageError unavailable) {
             // The ban still ran; only its metric is lost.
         }

@@ -1,7 +1,7 @@
 package ac.cult.cultac.manager;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.util.List;
 import java.util.Map;
@@ -20,9 +20,11 @@ class BanCommandTest {
                 "ipban %player%",
                 "banip %player%",
                 "gban %player% Cheating",
+                "TempBan %player% 1d",
+                "essentials:tempban %player% 7d",
                 "ban another %player%",
                 "dbanraw %player% blacklisted_modifications 30 60 %group_flags%")) {
-            assertEquals(new BanCommand(command, "ban"), BanCommand.parse(command));
+            assertEquals(new BanCommand(command, true), BanCommand.parse(command));
         }
         for (String command : List.of(
                 "unban %player%",
@@ -39,32 +41,7 @@ class BanCommandTest {
                 "[alert]",
                 "[proxy] %player% was banned",
                 "")) {
-            assertNull(BanCommand.parse(command).type(), command);
-        }
-    }
-
-    @Test
-    void aTempNameOrALengthMakesATemporaryBan() {
-        for (String command : List.of(
-                "TempBan %player% 1d",
-                "essentials:tempban %player% 7d",
-                "gtempban %player% reason",
-                "ban -t 7d %player%",
-                "ban %player% 30d Cheating",
-                "litebans:ban -s %player% -s 12h",
-                "ban %player% 1mo",
-                "ban %player% 1d12h")) {
-            assertEquals("tempban", BanCommand.parse(command).type(), command);
-        }
-        for (String command :
-                List.of(
-                        "ban %player% Cheating",
-                        "ban %player% 30",
-                        "ban %player%",
-                        "ban %player% perm",
-                        "ban %player% 3rd offense",
-                        "ban %player% 1st")) {
-            assertEquals("ban", BanCommand.parse(command).type(), command);
+            assertEquals(new BanCommand(command, false), BanCommand.parse(command), command);
         }
     }
 
@@ -78,19 +55,16 @@ class BanCommandTest {
     }
 
     @Test
-    void markersCannotTurnBuiltInActionsIntoBanReceipts() {
+    void theMarkerCannotTurnBuiltInActionsIntoBans() {
         for (String action : List.of("[alert]", "[alert:custom]", "[proxy]", "[log]", "[webhook]")) {
-            assertNull(BanCommand.parse("[ban] " + action).type());
-            assertNull(BanCommand.parse("[tempban] " + action).type());
+            assertFalse(BanCommand.parse("[ban] " + action).ban());
         }
+        assertFalse(BanCommand.parse("[ban]").ban());
     }
 
     @Test
-    void markersAreNeverExecutedAndWorkWithSubcommands() {
-        assertEquals(
-                new BanCommand("moderate remove %player%", "ban"), BanCommand.parse("[ban] moderate remove %player%"));
-        assertEquals(
-                new BanCommand("network block %player% 1d", "tempban"),
-                BanCommand.parse("[tempban] network block %player% 1d"));
+    void theMarkerIsNeverExecutedAndWorksWithSubcommands() {
+        assertEquals(new BanCommand("moderate remove %player%", true), BanCommand.parse("[ban] moderate remove %player%"));
+        assertEquals(new BanCommand("cmi ban %player%", true), BanCommand.parse("[BAN] cmi ban %player%"));
     }
 }
