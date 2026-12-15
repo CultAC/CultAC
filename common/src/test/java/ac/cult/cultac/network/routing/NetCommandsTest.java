@@ -60,6 +60,8 @@ class NetCommandsTest {
     private static final class Net implements NetCommands.Local {
         volatile NetCommands.Options options = NetCommands.Options.DEFAULT;
         volatile int dormant;
+        /** How many status lines this instance made. */
+        final java.util.concurrent.atomic.AtomicInteger statuses = new java.util.concurrent.atomic.AtomicInteger();
 
         @Override
         public String build() {
@@ -79,6 +81,7 @@ class NetCommandsTest {
 
         @Override
         public Map<String, String> details() {
+            statuses.incrementAndGet();
             return Map.of("generations", "1", "prediction", "0.100", "uptime", "5m", "engine_uptime", "4m");
         }
 
@@ -366,6 +369,58 @@ class NetCommandsTest {
         assertEquals(1, heard.size());
     }
 
+    /** Whether {@code text} carries a message of {@code type}. */
+    private static java.util.function.Predicate<String> ofType(String type) {
+        return text -> text.contains("\"type\":\"" + type + "\"");
+    }
+
+    @Test
+    void aLostCommandIsSentAgainToTheInstanceNotHeardFrom() throws Exception {
+        FakeBroker.FakeTransport issuer = broker.transport();
+        NetworkService a = networks.service("p3")
+                .platform(new Players())
+                .net(new Net())
+                .transport(issuer)
+                .start();
+        Net there = new Net();
+        NetworkService b = started("p7", new Players(), there);
+        List<JsonObject> atB = received(b, NetCommands.CMD);
+        issuer.lose(1, ofType(NetCommands.CMD));
+
+        a.netCommands().issue(staff, "p7", "status", List.of()).get(5, TimeUnit.SECONDS);
+
+        assertEquals(1, atB.size());
+        assertEquals(2, atB.getFirst().get(NetCommands.ATTEMPT).getAsInt());
+        assertEquals(1, there.statuses.get());
+        assertTrue(heard("1 of 1 answered"), staff.plain().toString());
+    }
+
+    @Test
+    void aRetryOfACommandWhoseAnswerWasLostGetsTheAnswerWithoutRunningItAgain() throws Exception {
+        NetworkService a = started("p3", new Players(), new Net());
+        FakeBroker.FakeTransport target = broker.transport();
+        Net there = new Net();
+        NetworkService b = networks.service("p7")
+                .platform(new Players())
+                .net(there)
+                .transport(target)
+                .start();
+        List<JsonObject> atB = received(b, NetCommands.CMD);
+        target.lose(1, ofType(NetCommands.REPLY));
+
+        a.netCommands().issue(staff, "p7", "status", List.of()).get(5, TimeUnit.SECONDS);
+
+        assertEquals(2, atB.size());
+        assertEquals(1, there.statuses.get());
+        assertEquals(
+                1,
+                staff.plain().stream()
+                        .filter(line -> line.startsWith("p7 » b1"))
+                        .count(),
+                staff.plain().toString());
+        assertTrue(heard("1 of 1 answered"), staff.plain().toString());
+    }
+
     @Test
     void anInstanceHeardFromBeforeItsRosterIsAskedAndAwaited() {
         started("p7", new Players(), new Net());
@@ -378,5 +433,4 @@ class NetCommandsTest {
                 staff.plain().toString());
         assertTrue(heard("1 of 1 answered"), staff.plain().toString());
     }
-
 }

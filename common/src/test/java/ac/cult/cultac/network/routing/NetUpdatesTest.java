@@ -32,7 +32,8 @@ class NetUpdatesTest {
             build -> "b149 → b" + build + " (dev abc1234), 0 players draining";
 
     private final AtomicLong clock = new AtomicLong(1_793_140_000_000L);
-    private final TestNetworks networks = new TestNetworks(new FakeBroker(), clock);
+    private final FakeBroker broker = new FakeBroker();
+    private final TestNetworks networks = new TestNetworks(broker, clock);
     private final Console console = new Console();
     private final List<String> installs = new CopyOnWriteArrayList<>();
     private final AtomicInteger lookups = new AtomicInteger();
@@ -164,9 +165,14 @@ class NetUpdatesTest {
     }
 
     private NetworkService proxy(String id, LongFunction<String> line) {
+        return proxy(id, line, broker.transport());
+    }
+
+    private NetworkService proxy(String id, LongFunction<String> line, FakeBroker.FakeTransport transport) {
         return networks.service(id)
                 .platform(new Players().proxy(null))
                 .net(new Proxy(id, line))
+                .transport(transport)
                 .start();
     }
 
@@ -198,6 +204,27 @@ class NetUpdatesTest {
         assertTrue(othersDone >= 0 && issuerStarts > othersDone, lines.toString());
         assertTrue(lines.subList(othersDone, issuerStarts).stream().anyMatch(line -> line.endsWith("1 of 1 answered")));
         assertEquals("p3 » b149 → b150 (dev abc1234), 0 players draining", lines.get(lines.size() - 1));
+    }
+
+    @Test
+    void anUpdateLostOnTheWayIsSentAgainAndInstalledOnce() throws Exception {
+        FakeBroker.FakeTransport issuer = broker.transport();
+        NetworkService p3 = proxy("p3", ACTIVATES, issuer);
+        proxy("p5", ACTIVATES);
+        proxy("p7", ACTIVATES);
+        issuer.lose(1, text -> text.contains("\"type\":\"" + NetCommands.CMD + "\""));
+
+        update(p3, "p5,p7", "150");
+
+        assertEquals(2, installs.size(), installs.toString());
+        assertTrue(installs.containsAll(List.of("p5 b150 null Console from p3", "p7 b150 null Console from p3")));
+        assertEquals(
+                2,
+                console.plain().stream()
+                        .filter(line -> line.endsWith("updating to b150: downloading and verifying..."))
+                        .count(),
+                console.plain().toString());
+        assertTrue(heard("2 of 2 answered"), console.plain().toString());
     }
 
     @Test
