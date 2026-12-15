@@ -4,6 +4,7 @@ import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.checks.Feeds;
+import ac.cult.cultac.cloud.CloudModule;
 import ac.cult.cultac.manager.AlertManagerImpl.Recipients;
 import ac.cult.cultac.manager.PunishmentLedger.GroupState;
 import ac.cult.cultac.manager.config.EnglishDefaults;
@@ -83,7 +84,7 @@ public class PunishmentManager implements ConfigReloadable {
 
     @Override
     public void reload(ConfigManager config) {
-        List<String> punish = config.getStringListElse("Punishments", new ArrayList<>());
+        List<?> punish = config.getStringListElse("Punishments", new ArrayList<>());
         experimentalSymbol = config.getStringElse("experimental-symbol", "*");
 
         alertString = config.getStringElse("alerts-format", EnglishDefaults.string("messages", "alerts-format"));
@@ -123,6 +124,10 @@ public class PunishmentManager implements ConfigReloadable {
                 fresh.add(new GroupState(parsed, new ViolationWindow(), rule.removeViolationsAfter() * 1000));
             }
             List<GroupState> states = counted(rules.groups(), fresh);
+            Object configured = CheckNames.written(config, "Punishments");
+            var entries = configured instanceof Map<?, ?> named
+                    ? new ArrayList<>(named.entrySet())
+                    : List.<Map.Entry<?, ?>>of();
             for (int g = 0; g < states.size(); g++) {
                 PunishmentRules.Group rule = rules.groups().get(g);
                 Set<AbstractCheck> checks = new HashSet<>();
@@ -132,7 +137,8 @@ public class PunishmentManager implements ConfigReloadable {
                         held[i] = true;
                     }
                 }
-                groups.add(new PunishGroup(checks, states.get(g)));
+                String groupName = PunishGroup.name(entries, g, punish.get(g));
+                groups.add(new PunishGroup(checks, states.get(g), groupName));
             }
             for (int i = 0; i < known.length; i++) {
                 if (PunishmentRules.holds(rules.unreadGroupSelectors(), names[i], alternativeNames[i])) held[i] = true;
@@ -204,7 +210,7 @@ public class PunishmentManager implements ConfigReloadable {
      */
     public static List<String> unknownAlertFormats(ConfigManager config) {
         List<String> warnings = new ArrayList<>();
-        List<String> punish = config.getStringListElse("Punishments", new ArrayList<>());
+        List<?> punish = config.getStringListElse("Punishments", new ArrayList<>());
         for (PunishmentRules.Group group : PunishmentRules.parse(punish).groups()) {
             Set<String> warned = new HashSet<>();
             for (PunishmentRules.Command command : group.commands()) {
@@ -443,6 +449,23 @@ public class PunishmentManager implements ConfigReloadable {
         }
     }
 
+    /**
+     * The flags in {@code group}'s window by the check it holds that raised them, by name and stable key. A check the
+     * group no longer holds is left out.
+     */
+    static List<BanCause> causes(PunishGroup group) {
+        Map<String, Integer> byKey = new HashMap<>();
+        synchronized (group.violations) {
+            group.violations.forEachCount(byKey::put);
+        }
+        List<BanCause> causes = new ArrayList<>(byKey.size());
+        for (Map.Entry<String, Integer> entry : byKey.entrySet()) {
+            Check check = heldCheck(group, entry.getKey());
+            if (check != null) causes.add(new BanCause(check.getCheckName(), entry.getKey(), entry.getValue()));
+        }
+        return causes;
+    }
+
     private static @Nullable Check heldCheck(PunishGroup group, String checkKey) {
         for (AbstractCheck held : group.checks) {
             if (held instanceof Check check && check.getStableKey().equals(checkKey)) return check;
@@ -512,6 +535,8 @@ public class PunishmentManager implements ConfigReloadable {
 
     /** Hands {@code delivery} to the platform on the thread its commands need. */
     private void dispatch(PunishGroup group, ParsedCommand command, Delivery delivery, Check check) {
+        // A ban is caused by every check whose flags brought the group to it, as the window holds them now.
+        List<BanCause> causes = command.banType == null ? List.of() : causes(group);
         try {
             CultAPI.INSTANCE.getScheduler().getGlobalRegionScheduler().run(CultAPI.INSTANCE.getGrimPlugin(), () -> {
                 boolean delivered = true;
@@ -524,6 +549,10 @@ public class PunishmentManager implements ConfigReloadable {
                             check,
                             delivery.violations(),
                             delivery.verbose());
+                    if (delivered && command.banType != null) {
+                        CloudModule.banRan(
+                                player, check.getCheckName(), delivery.checkKey(), group.name, command.banType, causes);
+                    }
                 } catch (RuntimeException | LinkageError e) {
                     logDeliveryFailure(command, check, e);
                 }
@@ -626,12 +655,24 @@ public class PunishmentManager implements ConfigReloadable {
 }
 
 class PunishGroup {
+    public final String name;
     public final Set<AbstractCheck> checks;
     public final List<ParsedCommand> commands;
     public final ViolationWindow violations;
     public final int removeViolationsAfter; // time to remove violations after in milliseconds
 
-    PunishGroup(Set<AbstractCheck> checks, GroupState state) {
+    // Some providers expose only a list. Never borrow a name from a different group.
+    static String name(List<? extends Map.Entry<?, ?>> entries, int index, Object rule) {
+        if (index < entries.size()
+                && entries.get(index).getKey() instanceof String name
+                && Objects.equals(entries.get(index).getValue(), rule)) {
+            return name;
+        }
+        return "Group " + (index + 1);
+    }
+
+    PunishGroup(Set<AbstractCheck> checks, GroupState state, String name) {
+        this.name = name;
         this.checks = checks;
         this.commands = state.commands();
         this.violations = state.violations();
@@ -643,6 +684,7 @@ class ParsedCommand {
     public final int threshold;
     public final int interval;
     public final String command;
+    public final @Nullable String banType;
     // The text an [alert] or [alert:<key>] sends; null for every other command.
     public final @Nullable String alertFormat;
     // For M=0, a non-zero count keeps the command from running again in this loaded state.
@@ -661,7 +703,9 @@ class ParsedCommand {
     public ParsedCommand(int threshold, int interval, String command, @Nullable String alertFormat) {
         this.threshold = threshold;
         this.interval = interval;
-        this.command = command;
+        BanCommand ban = BanCommand.parse(command);
+        this.command = ban.command();
+        this.banType = ban.type();
         this.alertFormat = alertFormat;
         this.nextBoundary = threshold;
     }

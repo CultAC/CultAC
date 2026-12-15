@@ -16,6 +16,7 @@ import ac.grim.grimac.api.config.ConfigManager;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -95,6 +96,26 @@ class PunishmentGroupFlagsTest {
 
             assertEquals(List.of("ban probe SprintD x2"), ran);
         }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aBanIsCausedByEveryHeldCheckWithFlagsInTheWindow() throws Exception {
+        PunishmentManager punishments = punishments("100:0 [alert]");
+        flag(punishments, timer);
+        now += 301_000;
+        flag(punishments, sprint);
+        flag(punishments, reach);
+        flag(punishments, sprint);
+
+        Field groups = PunishmentManager.class.getDeclaredField("groups");
+        groups.setAccessible(true);
+        List<BanCause> causes =
+                new ArrayList<>(PunishmentManager.causes(((List<PunishGroup>) groups.get(punishments)).get(0)));
+        causes.sort(Comparator.comparing(BanCause::check));
+        assertEquals(
+                List.of(new BanCause("Reach", "cult.test.reach", 1), new BanCause("SprintD", "cult.test.sprint_d", 2)),
+                causes);
     }
 
     private Check check(String name, String stableKey) {

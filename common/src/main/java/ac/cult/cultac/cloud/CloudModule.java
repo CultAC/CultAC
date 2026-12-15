@@ -1,8 +1,10 @@
 package ac.cult.cultac.cloud;
 
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.cloud.bans.PunishmentBans;
 import ac.cult.cultac.cloud.diag.PredictionDiagnostics;
 import ac.cult.cultac.cloud.settings.CloudStaffSettings;
+import ac.cult.cultac.manager.BanCause;
 import ac.cult.cultac.manager.datastore.PlayerToggleStore;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
@@ -135,6 +137,20 @@ public final class CloudModule {
     public static void superseded(String drainSuffix) {
         superseded = true;
         if (loaded) CloudService.superseded(drainSuffix);
+    }
+
+    /**
+     * Reports to the cloud service that a punishment group ran a ban command, while the upload is on. Reporting must
+     * never stop the command, so a failure here is dropped.
+     */
+    public static void banRan(
+            CultPlayer player, @Nullable String check, String key, String group, String type, List<BanCause> causes) {
+        if (!loaded || !CloudService.enabled()) return;
+        try {
+            PunishmentBans.report(CloudService.settings(), player, check, key, group, type, causes);
+        } catch (RuntimeException | LinkageError unavailable) {
+            // The ban still ran; only its metric is lost.
+        }
     }
 
     /** The upload's current settings; null until a config names the upload. Any thread. */
