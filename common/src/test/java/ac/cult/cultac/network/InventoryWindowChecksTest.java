@@ -11,6 +11,7 @@ import ac.cult.cultac.checks.impl.chat.ChatD;
 import ac.cult.cultac.checks.impl.chat.ChatE;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsH;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsS;
+import ac.cult.cultac.checks.impl.sprint.SprintH;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerWindow;
 import ac.cult.cultac.network.event.PacketListenerPriority;
@@ -142,6 +143,33 @@ class InventoryWindowChecksTest {
             f.player.packetStateData.knownInput = new KnownInput(true, false, false, false, false, false, false);
             check.onPlayerTickEnd(null);
             verify(check).flag();
+        }
+    }
+
+    @Test
+    void inventoryMovementChecksSkipTicksWhoseLocalPlayerDoesNotRun() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var inventory = spy(new MultiActionsH(f.player));
+            doReturn(true).when(inventory).flag();
+            doReturn(true).when(inventory).shouldModifyPackets();
+            f.player.setExperimentalChecks(true);
+            SprintH sprint = f.player.checkManager.getCheck(SprintH.class);
+            sprint.setEnabled(true);
+            sprint.reload();
+            sprint.violations = 0;
+            f.player.packetStateData.knownInput = new KnownInput(true, false, false, false, false, false, true);
+            f.player.packetStateData.playerLoadedIntoLevel = false;
+            inventory.onPlayerTickEnd(null);
+            sprint.onPlayerTickEnd(null);
+            verify(inventory, never()).flag();
+            assertEquals(0, sprint.violations);
+            f.player.packetStateData.playerLoadedIntoLevel = true;
+            inventory.onPlayerTickEnd(null);
+            sprint.onPlayerTickEnd(null);
+            verify(inventory).flag();
+            assertEquals(1, sprint.violations);
         }
     }
 
