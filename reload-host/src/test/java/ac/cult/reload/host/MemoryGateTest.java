@@ -13,7 +13,7 @@ class MemoryGateTest {
     static final long GIB = 1L << 30;
 
     /** A JVM whose requested collections free {@code freed} bytes each, and its own {@code freedOnItsOwn}. */
-    static final class FakeJvm implements MemoryGate.Jvm {
+    static class FakeJvm implements MemoryGate.Jvm {
         long used, max = 12 * GIB, metaspaceUsed, metaspaceMax = -1, freed, freedOnItsOwn, collections;
         boolean explicit = true, concurrent = true;
         /** Whether every pause sees a collection the JVM ran on its own finish. */
@@ -46,11 +46,12 @@ class MemoryGateTest {
         }
 
         @Override
-        public void collect(Duration limit) {
+        public boolean collect(Duration limit) {
             calls.add("collect");
-            if (!explicit) return;
+            if (!explicit) return true;
             collections++;
             used = Math.max(0, used - freed);
+            return true;
         }
 
         @Override
@@ -156,6 +157,42 @@ class MemoryGateTest {
         assertTrue(refused.getMessage().contains(" s; 3 runtimes are loaded."), refused.getMessage());
         assertTrue(reports.getFirst().startsWith("CultAC update waiting up to"), reports.toString());
         assertTrue(reports.getLast().startsWith("CultAC update refused for memory after "), reports.toString());
+    }
+
+    @Test
+    void aStoppingHostEndsTheWait() {
+        var jvm = new FakeJvm();
+        jvm.used = 11 * GIB;
+        var stopping = new java.util.concurrent.atomic.AtomicBoolean();
+        var gate = new MemoryGate(jvm, reports::add, Duration.ofSeconds(1), Duration.ofSeconds(30));
+        long started = System.nanoTime();
+        Thread.ofPlatform().start(() -> {
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException interrupted) {
+                return;
+            }
+            stopping.set(true);
+        });
+        var refused = assertThrows(MemoryGate.Refused.class, () -> gate.admit(2, List.of(), stopping::get));
+        assertEquals("the host is stopping", refused.getMessage());
+        assertTrue(System.nanoTime() - started < Duration.ofSeconds(5).toNanos());
+        // No last collection once the host stops.
+        assertEquals(List.of("collect", "usage"), jvm.calls);
+    }
+
+    @Test
+    void aRequestedCollectionThatDoesNotReturnInTimeIsNotAFullOne() throws Exception {
+        var jvm = new FakeJvm() {
+            @Override
+            public boolean collect(Duration limit) {
+                super.collect(limit);
+                return false;
+            }
+        };
+        jvm.used = 3 * GIB;
+        gate(jvm).admit(1, List.of());
+        assertTrue(reports.getLast().contains("after the last collection"), reports.toString());
     }
 
     @Test

@@ -52,6 +52,10 @@ public final class GenerationManager implements AutoCloseable {
     private final java.util.concurrent.atomic.AtomicInteger ticks = new java.util.concurrent.atomic.AtomicInteger();
     private volatile java.time.Duration lifecycleTimeout = java.time.Duration.ofMinutes(2);
     private volatile MemoryGate memoryGate;
+    /** Runs the memory check of one update at a time, off the manager thread; its thread ends when idle. */
+    private final ExecutorService checking;
+    /** The last update started; the next one begins once it has finished. Guarded by this. */
+    private CompletableFuture<?> updating = CompletableFuture.completedFuture(null);
     /** Unloaded runtimes, held weakly until an update finds a collection freed their classes; guarded by this. */
     private final List<MemoryGate.Unloaded> unloaded = new ArrayList<>();
 
@@ -106,6 +110,12 @@ public final class GenerationManager implements AutoCloseable {
         this.parent = parent;
         this.report = report;
         memoryGate = new MemoryGate(report);
+        checking = new ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), task -> {
+            var thread = new Thread(task, "cult-update-memory");
+            thread.setDaemon(true);
+            thread.setContextClassLoader(parent);
+            return thread;
+        });
         management = Executors.newSingleThreadExecutor(task -> {
             var thread = new Thread(task, "cult-runtime-manager");
             thread.setDaemon(true);
@@ -265,99 +275,124 @@ public final class GenerationManager implements AutoCloseable {
 
     /** Records the boot selection with publication, even if the operator's request has already timed out. */
     CompletionStage<String> update(String filename, Supplier<String> recordSelection) {
-        return CompletableFuture.supplyAsync(
-                () -> {
-                    try {
-                        Path name = Path.of(filename);
-                        if (name.isAbsolute() || name.getNameCount() != 1 || !filename.endsWith(".jar")) {
-                            throw new IOException("Specify a jar filename in the updates directory");
-                        }
-                        Path root = directory.resolve("updates").toRealPath();
-                        // A named staging entry may link to a development build outside this directory.
-                        // prepare() snapshots it before publication; cleanup never follows symlinks.
-                        Path input = root.resolve(name).toRealPath();
-                        if (!Files.isRegularFile(input)) throw new IOException("Invalid update artifact");
-                        int loaded;
-                        List<MemoryGate.Unloaded> earlier;
-                        synchronized (this) {
-                            if (closing) throw new IllegalStateException("Host is stopping");
-                            loaded = generations.size();
-                            unloaded.removeIf(MemoryGate.Unloaded::collected);
-                            earlier = List.copyOf(unloaded);
-                        }
-                        // Collect first, so the runtimes earlier updates unloaded are gone before another loads.
-                        memoryGate.admit(loaded, earlier);
-                        var next = prepare(input, true);
-                        boolean duplicate;
-                        synchronized (this) {
-                            duplicate = current != null
-                                    && current.artifact.identity().equals(next.artifact.identity());
-                        }
-                        if (duplicate) {
-                            if (Files.exists(next.home.resolve("distribution.jar"))) {
-                                Files.copy(
-                                        next.home.resolve("distribution.jar"),
-                                        current.home.resolve("distribution.jar"),
-                                        StandardCopyOption.REPLACE_EXISTING);
-                            }
-                            String selectionNote;
-                            synchronized (this) {
-                                next.state = State.DRAINING;
-                                selectionNote = selectionNote(recordSelection);
-                            }
-                            retire(next);
-                            return "Already running " + next.artifact.display() + selectionNote;
-                        }
-                        try {
-                            lifecycle(next, "start", () -> {
-                                next.runtime.start();
-                                return null;
-                            });
-                        } catch (Throwable failure) {
-                            synchronized (this) {
-                                next.state = State.DRAINING;
-                            }
-                            retire(next);
-                            throw failure;
-                        }
-                        Generation previous;
-                        String selectionNote;
-                        try {
-                            try (var settings = new ConfigFiles(directory, next.runtime.configurationFiles())) {
-                                synchronized (this) {
-                                    if (closing) throw new IllegalStateException("Host is stopping");
-                                    persist(next);
-                                    selectionNote = selectionNote(recordSelection);
-                                    previous = current;
-                                    current = next;
-                                    next.state = State.CURRENT;
-                                    if (previous != null) previous.state = State.DRAINING;
-                                }
-                                settings.commit();
-                            }
-                        } catch (Throwable failure) {
-                            synchronized (this) {
-                                next.state = State.DRAINING;
-                            }
-                            retire(next);
-                            throw failure;
-                        }
-                        report.accept("Activated CultAC runtime " + next.artifact.display() + " (" + next.id + ")");
-                        try {
-                            activated.run();
-                        } catch (RuntimeException failure) {
-                            report.accept("Activation listener failed: " + failure);
-                        }
-                        if (previous != null) {
-                            superseded(previous);
-                            retire(previous);
-                        }
-                        return "Activated " + next.artifact.display() + selectionNote;
-                    } catch (Throwable failure) {
-                        throw new CompletionException(RuntimeFailures.detached(failure));
+        CompletableFuture<String> update;
+        synchronized (this) {
+            // One update at a time, each after the last has finished. The memory check may wait for collections, so it
+            // runs off the manager thread, which stays free to retire and unload the runtimes the check waits on.
+            update = updating.handle((ignored, failure) -> null)
+                    .thenApplyAsync(ignored -> admit(filename), checking)
+                    .thenApplyAsync(input -> install(input, recordSelection), management);
+            updating = update;
+        }
+        return update;
+    }
+
+    /** The staged update {@code filename}, once there is memory to load it beside the loaded runtimes. */
+    private Path admit(String filename) {
+        try {
+            Path name = Path.of(filename);
+            if (name.isAbsolute() || name.getNameCount() != 1 || !filename.endsWith(".jar")) {
+                throw new IOException("Specify a jar filename in the updates directory");
+            }
+            Path root = directory.resolve("updates").toRealPath();
+            // A named staging entry may link to a development build outside this directory.
+            // prepare() snapshots it before publication; cleanup never follows symlinks.
+            Path input = root.resolve(name).toRealPath();
+            if (!Files.isRegularFile(input)) throw new IOException("Invalid update artifact");
+            int loaded;
+            List<MemoryGate.Unloaded> earlier;
+            synchronized (this) {
+                if (closing) throw new IllegalStateException("Host is stopping");
+                loaded = generations.size();
+                unloaded.removeIf(MemoryGate.Unloaded::collected);
+                earlier = List.copyOf(unloaded);
+            }
+            // Collect first, so the runtimes earlier updates unloaded are gone before another loads.
+            memoryGate.admit(loaded, earlier, this::closing);
+            return input;
+        } catch (Throwable failure) {
+            throw new CompletionException(RuntimeFailures.detached(failure));
+        }
+    }
+
+    private synchronized boolean closing() {
+        return closing;
+    }
+
+    /** Loads, starts and activates the admitted update {@code input}; on the manager thread. */
+    private String install(Path input, Supplier<String> recordSelection) {
+        try {
+            synchronized (this) {
+                if (closing) throw new IllegalStateException("Host is stopping");
+            }
+            var next = prepare(input, true);
+            boolean duplicate;
+            synchronized (this) {
+                duplicate = current != null && current.artifact.identity().equals(next.artifact.identity());
+            }
+            if (duplicate) {
+                if (Files.exists(next.home.resolve("distribution.jar"))) {
+                    Files.copy(
+                            next.home.resolve("distribution.jar"),
+                            current.home.resolve("distribution.jar"),
+                            StandardCopyOption.REPLACE_EXISTING);
+                }
+                String selectionNote;
+                synchronized (this) {
+                    next.state = State.DRAINING;
+                    selectionNote = selectionNote(recordSelection);
+                }
+                retire(next);
+                return "Already running " + next.artifact.display() + selectionNote;
+            }
+            try {
+                lifecycle(next, "start", () -> {
+                    next.runtime.start();
+                    return null;
+                });
+            } catch (Throwable failure) {
+                synchronized (this) {
+                    next.state = State.DRAINING;
+                }
+                retire(next);
+                throw failure;
+            }
+            Generation previous;
+            String selectionNote;
+            try {
+                try (var settings = new ConfigFiles(directory, next.runtime.configurationFiles())) {
+                    synchronized (this) {
+                        if (closing) throw new IllegalStateException("Host is stopping");
+                        persist(next);
+                        selectionNote = selectionNote(recordSelection);
+                        previous = current;
+                        current = next;
+                        next.state = State.CURRENT;
+                        if (previous != null) previous.state = State.DRAINING;
                     }
-                },
-                management);
+                    settings.commit();
+                }
+            } catch (Throwable failure) {
+                synchronized (this) {
+                    next.state = State.DRAINING;
+                }
+                retire(next);
+                throw failure;
+            }
+            report.accept("Activated CultAC runtime " + next.artifact.display() + " (" + next.id + ")");
+            try {
+                activated.run();
+            } catch (RuntimeException failure) {
+                report.accept("Activation listener failed: " + failure);
+            }
+            if (previous != null) {
+                superseded(previous);
+                retire(previous);
+            }
+            return "Activated " + next.artifact.display() + selectionNote;
+        } catch (Throwable failure) {
+            throw new CompletionException(RuntimeFailures.detached(failure));
+        }
     }
 
     /** An already-running retry may repair its selection only while that build is still current. */
