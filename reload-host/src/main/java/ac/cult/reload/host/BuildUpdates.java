@@ -49,7 +49,9 @@ import java.util.regex.Pattern;
  * {@code /cult update <build>}, {@code latest} and {@code builds}: installs the numbered builds published as GitHub
  * releases {@code build-<N>}. Each release carries {@code manifest.json} and its Ed25519 signature; nothing is installed
  * unless the signature, the jar's size and sha256 and the loader version all hold. Every request has a deadline and a
- * size cap, and downloads only follow redirects to GitHub's release-asset hosts.
+ * size cap, and downloads only follow redirects to GitHub's release-asset hosts. A request that fails in a way that may
+ * pass (no answer in time, a dropped connection, HTTP 5xx, 408 or 429) is made again, {@value #ATTEMPTS} times in all,
+ * after {@link #RETRY_BACKOFF} and then three times that, or after a shorter {@code Retry-After}.
  */
 public final class BuildUpdates {
     static final int MAX_MANIFEST_BYTES = 64 * 1024;
@@ -61,6 +63,13 @@ public final class BuildUpdates {
 
     static final int LISTED_LINES = 15;
     private static final int MAX_REDIRECTS = 3;
+    /** How many times one request is made before its failure is the answer. */
+    static final int ATTEMPTS = 3;
+    /** The wait before the first retry; each later one waits three times longer. */
+    static final Duration RETRY_BACKOFF = Duration.ofSeconds(1);
+    /** A {@code Retry-After} longer than this is not waited for. */
+    static final Duration MAX_RETRY_AFTER = Duration.ofSeconds(30);
+
     private static final Pattern BUILD_NUMBER = Pattern.compile("-b([0-9]{1,18})-");
     private static final Pattern REPOSITORY =
             Pattern.compile("[A-Za-z0-9][A-Za-z0-9-]{0,38}/(?!\\.\\.?$)[A-Za-z0-9_.-]{1,100}");
@@ -111,9 +120,29 @@ public final class BuildUpdates {
 
     /** A refusal, with the one line an operator sees. */
     static final class Refused extends Exception {
+        /** Whether making the request again may succeed. */
+        final boolean retryable;
+        /** How long the server asked to wait before the next request; 0 when it did not say. */
+        final long retryAfterMillis;
+
         Refused(String message) {
-            super(message, null, false, false);
+            this(message, false, 0);
         }
+
+        Refused(String message, boolean retryable, long retryAfterMillis) {
+            super(message, null, false, false);
+            this.retryable = retryable;
+            this.retryAfterMillis = retryAfterMillis;
+        }
+
+        static Refused retryable(String message) {
+            return new Refused(message, true, 0);
+        }
+    }
+
+    /** One try of a request, made again while it fails with a retryable refusal. */
+    private interface Attempt<T> {
+        T run() throws Refused, InterruptedException, IOException;
     }
 
     private final UpdateSettings settings;
@@ -122,6 +151,8 @@ public final class BuildUpdates {
     private final HttpClient http;
     private final Duration requestTimeout, downloadTimeout;
     private Duration updateLimit = UPDATE_LIMIT;
+    private int attempts = ATTEMPTS;
+    private Duration retryBackoff = RETRY_BACKOFF;
 
     /** @param bundledVersion the version of the runtime the installed plugin jar bundles */
     public BuildUpdates(UpdateSettings settings, String bundledVersion) {
@@ -151,6 +182,11 @@ public final class BuildUpdates {
 
     void updateLimit(Duration limit) {
         updateLimit = limit;
+    }
+
+    void retries(int attempts, Duration backoff) {
+        this.attempts = attempts;
+        retryBackoff = backoff;
     }
 
     /** The build number a version names, {@code 0.1.0-b142-stable-abc1234}; 0 for an unnumbered version. */
@@ -250,7 +286,8 @@ public final class BuildUpdates {
                                 .toCompletableFuture()
                                 .join();
                     } catch (CompletionException | CancellationException failure) {
-                        return "update refused: " + cause(failure).getMessage();
+                        return "update refused: "
+                                + activationFailure(cause(failure).getMessage());
                     }
                 },
                 executor,
@@ -491,7 +528,9 @@ public final class BuildUpdates {
                         .join();
             } catch (CompletionException | CancellationException failure) {
                 Throwable cause = failure.getCause() == null ? failure : failure.getCause();
-                return "update refused: the runtime did not activate: " + cause.getMessage();
+                String reason = activationFailure(cause.getMessage());
+                return "update refused: "
+                        + (reason.equals(cause.getMessage()) ? "the runtime did not activate: " + reason : reason);
             }
             String line = result.startsWith("Already running")
                     ? "already on b" + number
@@ -522,6 +561,12 @@ public final class BuildUpdates {
         } catch (IOException | RuntimeException failure) {
             return "; the next boot does not know it: " + failure;
         }
+    }
+
+    /** A failed activation's message; the memory check's refusal without the type the manager prefixes it with. */
+    static String activationFailure(String message) {
+        String refused = MemoryGate.Refused.class.getName() + ": ";
+        return message != null && message.startsWith(refused) ? message.substring(refused.length()) : message;
     }
 
     private static Throwable cause(Throwable failure) {
@@ -556,16 +601,17 @@ public final class BuildUpdates {
         Path jar = directory.resolve(
                 "build-" + build.number() + "-" + build.sha256().substring(0, 12) + ".jar");
         try {
-            MessageDigest digest = sha256();
-            long received;
-            try (var out = Files.newOutputStream(partial)) {
-                received = get(
-                        download(build.number(), build.jar()),
-                        build.size(),
-                        new DigestingStream(out, digest),
-                        downloadTimeout,
-                        "jar");
-            }
+            URI uri = download(build.number(), build.jar());
+            var digested = new AtomicReference<MessageDigest>();
+            // Each try starts the file over with its own digest, which a cancelled try's late buffers cannot reach.
+            long received = retrying(() -> {
+                MessageDigest attempt = sha256();
+                digested.set(attempt);
+                try (var out = Files.newOutputStream(partial)) {
+                    return get(uri, build.size(), new DigestingStream(out, attempt), downloadTimeout, "jar");
+                }
+            });
+            MessageDigest digest = digested.get();
             if (received != build.size())
                 throw new Refused(
                         received > build.size()
@@ -692,10 +738,34 @@ public final class BuildUpdates {
     }
 
     private byte[] fetch(URI uri, int maxBytes, String what) throws Refused, InterruptedException {
-        var out = new ByteArrayOutputStream();
-        long received = get(uri, maxBytes, out, requestTimeout, what);
-        if (received > maxBytes) throw new Refused("the " + what + " is larger than " + maxBytes + " bytes");
-        return out.toByteArray();
+        try {
+            return retrying(() -> {
+                var out = new ByteArrayOutputStream();
+                long received = get(uri, maxBytes, out, requestTimeout, what);
+                if (received > maxBytes) throw new Refused("the " + what + " is larger than " + maxBytes + " bytes");
+                return out.toByteArray();
+            });
+        } catch (IOException impossible) {
+            throw new Refused("cannot fetch the " + what + ": " + impossible);
+        }
+    }
+
+    /**
+     * Runs {@code attempt} until it succeeds, fails with a refusal that is not retryable, or has run {@link #attempts}
+     * times; the last refusal then names how many tries it took.
+     */
+    private <T> T retrying(Attempt<T> attempt) throws Refused, InterruptedException, IOException {
+        for (int tried = 1; ; tried++) {
+            try {
+                return attempt.run();
+            } catch (Refused refused) {
+                if (!refused.retryable) throw refused;
+                long wait = retryBackoff.toMillis() * (long) Math.pow(3, tried - 1);
+                if (refused.retryAfterMillis > MAX_RETRY_AFTER.toMillis() || tried >= attempts)
+                    throw new Refused(refused.getMessage() + (tried > 1 ? " (" + tried + " attempts)" : ""));
+                Thread.sleep(Math.max(wait, refused.retryAfterMillis));
+            }
+        }
     }
 
     /** Whether a download may be fetched from {@code uri}: a release-asset host, on the download scheme and port. */
@@ -738,12 +808,18 @@ public final class BuildUpdates {
                 throw interrupted;
             } catch (TimeoutException late) {
                 exchange.cancel(true);
-                throw new Refused(
+                throw Refused.retryable(
                         "the " + what + " did not arrive within " + timeout.toSeconds() + " s from " + at.getHost());
             } catch (ExecutionException failure) {
                 if (body.received > maxBytes) return body.received;
-                throw new Refused(
-                        "cannot fetch the " + what + " from " + at.getHost() + ": " + describe(failure.getCause()));
+                String line =
+                        "cannot fetch the " + what + " from " + at.getHost() + ": " + describe(failure.getCause());
+                // A dropped connection, a reset or a request timeout may pass; a local write failure does not.
+                throw failure.getCause() instanceof IOException
+                                && !(failure.getCause() instanceof Overflow)
+                                && !body.writeFailed
+                        ? Refused.retryable(line)
+                        : new Refused(line);
             }
             int status = response.statusCode();
             if (status == 200) return body.received;
@@ -759,7 +835,22 @@ public final class BuildUpdates {
                 continue;
             }
             if (status == 404) throw new Refused(at.getHost() + " has no " + what + " at " + uri.getPath());
-            throw new Refused(at.getHost() + " answered HTTP " + status + " for the " + what);
+            String line = at.getHost() + " answered HTTP " + status + " for the " + what;
+            if (status >= 500 || status == 408 || status == 429)
+                throw new Refused(
+                        line,
+                        true,
+                        retryAfter(response.headers().firstValue("retry-after").orElse("")));
+            throw new Refused(line);
+        }
+    }
+
+    /** A {@code Retry-After} of delta seconds in milliseconds; 0 for none or an HTTP date. */
+    static long retryAfter(String header) {
+        try {
+            return Math.max(0, TimeUnit.SECONDS.toMillis(Long.parseLong(header.strip())));
+        } catch (NumberFormatException | ArithmeticException unparsed) {
+            return 0;
         }
     }
 
@@ -803,6 +894,8 @@ public final class BuildUpdates {
         private final CompletableFuture<Void> done = new CompletableFuture<>();
         private Flow.Subscription subscription;
         volatile long received;
+        /** Whether writing the body out failed, which another try would not fix. */
+        volatile boolean writeFailed;
 
         CappedBody(OutputStream out, long maxBytes) {
             this.out = out;
@@ -838,6 +931,7 @@ public final class BuildUpdates {
                 }
                 subscription.request(1);
             } catch (IOException failure) {
+                writeFailed = true;
                 subscription.cancel();
                 done.completeExceptionally(failure);
             }
