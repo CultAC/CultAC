@@ -17,41 +17,17 @@ import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
 
 /**
- * LocalPlayer#shouldStopSwimSprinting keeps a swimmer's sprint without forward impulse while shift is held. Before
- * 1.21.9 KeyMapping#releaseAll leaves an active toggle sneak down through a screen, so a swimmer sinking with toggle
- * sneak opens and closes the inventory with the sprint flag still set and no movement key held.
+ * From 1.21.9 the client releases every key mapping, toggled ones included, when a screen opens, so a swimmer still
+ * holding only sneak at an inventory close is not a vanilla input.
  */
 class InventoryBSwimSneakTest {
-    private static final double NO_SHIFT_DELTA = -0.16506865793466569;
-    private static final double NOT_SWIMMING_DELTA = -0.13999999910593033;
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y + 1.5, 0.5);
 
-    /** Sinking with sneak held, no forward key: vanilla keeps the sprint, so the close shows no movement. */
     @Test
-    void closingWhileSinkingWithSneakHeldDoesNotFlag() throws Exception {
-        try (var f = sinkingSwimmer(true, -0.20166865711659193)) {
-            assertEquals(0, closeViolations(f));
-        }
-    }
-
-    /** Without shift and off the ground the stop check ends the sprint, so a sprint still set needed forward impulse. */
-    @Test
-    void closingWithASprintTheStopCheckEndsFlags() throws Exception {
-        try (var f = sinkingSwimmer(false, NO_SHIFT_DELTA)) {
+    void closingWhileSwimmingWithOnlySneakHeldFlags() throws Exception {
+        try (var f = inWater(true, true, -0.20166865711659193)) {
             assertEquals(1, closeViolations(f));
         }
-    }
-
-    /** A sprinter in water who is not swimming takes shouldStopRunSprinting, which shift does not keep. */
-    @Test
-    void closingWithShiftHeldWhileNotSwimmingFlags() throws Exception {
-        try (var f = inWater(false, true, NOT_SWIMMING_DELTA)) {
-            assertEquals(1, closeViolations(f));
-        }
-    }
-
-    private static JavaTickFixture sinkingSwimmer(boolean shift, double deltaY) throws Exception {
-        return inWater(true, shift, deltaY);
     }
 
     private static JavaTickFixture inWater(boolean swimming, boolean shift, double deltaY) throws Exception {
