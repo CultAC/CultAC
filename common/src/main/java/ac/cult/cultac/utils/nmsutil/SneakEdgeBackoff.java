@@ -587,7 +587,6 @@ public final class SneakEdgeBackoff {
                 && start != null
                 && !start.isTickSkip()
                 && !start.isJump()
-                && !start.isKnockback()
                 // In water the delta's y holds goDownInWater and the movement threshold; risingDeltaY reads it per state.
                 && (!(deltaY(start) > 0.0D) || world.getInWater() != DesyncStatus.FALSE)
                 && isAboveGround(player, start, context)
