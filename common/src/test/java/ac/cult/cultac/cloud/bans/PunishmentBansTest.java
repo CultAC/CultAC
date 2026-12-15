@@ -37,7 +37,7 @@ class PunishmentBansTest {
             assertEquals(
                     202, PunishmentBans.post(settings, body, () -> true, true).get(10, TimeUnit.SECONDS));
             assertEquals(
-                    0, PunishmentBans.post(settings, body, () -> false, true).join());
+                    PunishmentBans.NOT_SENT, PunishmentBans.post(settings, body, () -> false, true).join());
             assertEquals(List.of(body, body), bodies);
         } finally {
             http.stop(0);

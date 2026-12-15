@@ -20,10 +20,8 @@ class BanCommandTest {
                 "ipban %player%",
                 "banip %player%",
                 "gban %player% Cheating",
-                "cmi ban %player% Cheating",
-                "say ban %player%",
                 "ban another %player%",
-                "network ban")) {
+                "dbanraw %player% blacklisted_modifications 30 60 %group_flags%")) {
             assertEquals(new BanCommand(command, "ban"), BanCommand.parse(command));
         }
         for (String command : List.of(
@@ -34,6 +32,10 @@ class BanCommandTest {
                 "kick %player% You are banned",
                 "kick %player% ban evasion",
                 "warn %player% [ban]",
+                "cmi ban %player% Cheating",
+                "say banned %player%",
+                "broadcast Cult banned %player%",
+                "network ban",
                 "[alert]",
                 "[proxy] %player% was banned",
                 "")) {
@@ -42,12 +44,12 @@ class BanCommandTest {
     }
 
     @Test
-    void aTempWordOrALengthAfterThePlayerMakesATemporaryBan() {
+    void aTempNameOrALengthMakesATemporaryBan() {
         for (String command : List.of(
                 "TempBan %player% 1d",
                 "essentials:tempban %player% 7d",
-                "cmi tempban %player%",
                 "gtempban %player% reason",
+                "ban -t 7d %player%",
                 "ban %player% 30d Cheating",
                 "litebans:ban -s %player% -s 12h",
                 "ban %player% 1mo",
@@ -55,7 +57,13 @@ class BanCommandTest {
             assertEquals("tempban", BanCommand.parse(command).type(), command);
         }
         for (String command :
-                List.of("ban %player% Cheating", "ban %player% 30", "ban %player%", "ban %player% perm")) {
+                List.of(
+                        "ban %player% Cheating",
+                        "ban %player% 30",
+                        "ban %player%",
+                        "ban %player% perm",
+                        "ban %player% 3rd offense",
+                        "ban %player% 1st")) {
             assertEquals("ban", BanCommand.parse(command).type(), command);
         }
     }

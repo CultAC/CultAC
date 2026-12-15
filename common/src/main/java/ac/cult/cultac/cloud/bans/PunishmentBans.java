@@ -33,6 +33,8 @@ public final class PunishmentBans {
     private static final Semaphore POSTS = new Semaphore(64);
     /** The most checks a report names; the service takes no more. */
     static final int MAX_CAUSES = 32;
+    /** What {@link #post} completes with when the upload was turned off or reconfigured before the report went out. */
+    static final int NOT_SENT = -1;
 
     private static final Pattern CHECK = Pattern.compile("[A-Za-z0-9._-]{1,64}");
     private static final Pattern CHECK_KEY = Pattern.compile("[A-Za-z0-9._-]{1,128}");
@@ -64,7 +66,9 @@ public final class PunishmentBans {
         }
         post(settings, body.toString(), () -> current(settings), true).whenComplete((status, failure) -> {
             POSTS.release();
-            if (failure != null || status != 202) LOG.warn("send", "Could not report a ban", null);
+            if (failure != null || (status != NOT_SENT && status / 100 != 2)) {
+                LOG.warn("send", "Could not report a ban", null);
+            }
         });
     }
 
@@ -132,7 +136,7 @@ public final class PunishmentBans {
 
     static CompletableFuture<Integer> post(CloudSettings settings, String body, BooleanSupplier active, boolean retry) {
         try {
-            if (!active.getAsBoolean()) return CompletableFuture.completedFuture(0);
+            if (!active.getAsBoolean()) return CompletableFuture.completedFuture(NOT_SENT);
             var request = CloudHttp.request(settings.url(), "/api/v1/actions", settings.apiKey())
                     .POST(HttpRequest.BodyPublishers.ofString(body));
             return CloudHttp.send(CloudHttp.HTTP, CloudHttp.CALLS, request, 4096)
@@ -144,7 +148,7 @@ public final class PunishmentBans {
                                         sameBody -> post(settings, sameBody, active, false),
                                         CompletableFuture.delayedExecutor(1, TimeUnit.SECONDS));
                     });
-        } catch (RuntimeException failure) {
+        } catch (RuntimeException | LinkageError failure) {
             return CompletableFuture.failedFuture(failure);
         }
     }
