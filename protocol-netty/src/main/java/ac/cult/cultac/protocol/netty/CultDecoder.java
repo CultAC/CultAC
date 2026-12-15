@@ -280,12 +280,54 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             connection.observePacket(PacketDirection.SERVERBOUND, phase, frame);
             PacketType<?> forwardedType = null;
             ServerboundPacket forwardedPacket = null;
-            var value = unknownPacket(phase, frame)
-                    ? null
-                    : connection.packets().readOne(phase, PacketDirection.SERVERBOUND, frame, connection, routed);
+            var packets = connection.packets();
+            PacketDispatcher.Route route = null;
+            PacketType<?> valueType = null;
+            Object value = null;
+            if (!packets.translated() && packets.observed() == connection.dispatcher().runtime()) {
+                int readerIndex = frame.readerIndex();
+                boolean fallback = false;
+                try {
+                    int id = 0;
+                    boolean readable = true;
+                    try {
+                        id = Wire.readVarInt(frame);
+                    } catch (MalformedPacketException unreadable) {
+                        reportUnknownPacket(phase, "unreadable ID");
+                        readable = false;
+                    }
+                    if (readable) {
+                        var bound = packets.observed().binding(phase, PacketDirection.SERVERBOUND, id);
+                        if (bound != null) {
+                            if (packets.closed()) throw new IllegalStateException("Packet values are closed");
+                            route = connection.dispatcher().get(bound);
+                            if (route != null) {
+                                valueType = bound.type();
+                                value = packets.decodeBound(bound, frame, connection);
+                            }
+                        } else if (id < 0
+                                || id >= packets.observed().data().packets(phase, PacketDirection.SERVERBOUND).size()) {
+                            reportUnknownPacket(phase, "unknown ID " + id);
+                        } else {
+                            if (packets.closed()) throw new IllegalStateException("Packet values are closed");
+                            PacketType<?> unbound = packets.type(phase, PacketDirection.SERVERBOUND, id);
+                            if (unbound != null && connection.dispatcher().get(unbound) != null) fallback = true;
+                        }
+                    }
+                } finally {
+                    frame.readerIndex(readerIndex);
+                }
+                if (fallback) {
+                    value = packets.readOne(phase, PacketDirection.SERVERBOUND, frame, connection, routed);
+                    route = probed;
+                    valueType = probedType;
+                }
+            } else if (!unknownPacket(phase, frame)) {
+                value = packets.readOne(phase, PacketDirection.SERVERBOUND, frame, connection, routed);
+                route = probed;
+                valueType = probedType;
+            }
             if (value != null) {
-                var route = probed;
-                var valueType = probedType;
                 var type = (PacketType<ServerboundPacket>) route.type();
                 var original = (ServerboundPacket) value;
                 originalType = type;
@@ -403,6 +445,11 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
         } catch (MalformedPacketException unreadable) {
             id = "unreadable ID";
         }
+        reportUnknownPacket(phase, id);
+        return true;
+    }
+
+    private void reportUnknownPacket(ConnectionPhase phase, String id) {
         if (phase == ConnectionPhase.CONFIGURATION || phase == ConnectionPhase.PLAY) {
             var user = connection.user();
             String sender = user == null
@@ -410,7 +457,6 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                     : LogThrottle.clip(user.getName());
             CultNetworkManager.reportUnknownPacket("Not reading a " + phase + " packet from " + sender + ": " + id);
         }
-        return true;
     }
 
     /** CultAC's own listeners hold no receive event past its dispatch. */

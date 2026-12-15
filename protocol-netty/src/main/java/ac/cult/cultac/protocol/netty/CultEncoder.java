@@ -12,6 +12,7 @@ import ac.cult.cultac.protocol.PacketBundlePolicy;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProjectedPackets;
+import ac.cult.cultac.protocol.ProtocolRuntime;
 import ac.cult.cultac.protocol.UnsupportedOnVersionException;
 import ac.cult.cultac.protocol.codec.entity.EntityPositionSyncCodec;
 import ac.cult.cultac.protocol.codec.entity.MoveEntityCodec;
@@ -107,13 +108,6 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
         if (pipeline.get(NAME) != null) pipeline.remove(NAME);
     }
 
-    /** The index after the packet ID VarInt, which {@link Wire#peekVarInt} has read in full. */
-    private static int afterPacketId(ByteBuf frame) {
-        int index = frame.readerIndex();
-        while ((frame.getByte(index++) & 0x80) != 0) {}
-        return index;
-    }
-
     private static boolean packetMessage(Object message) {
         return message instanceof ByteBuf
                 || message instanceof CultWrite
@@ -143,36 +137,58 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
             ctx.write(message, promise);
             return;
         }
+        ProtocolRuntime.ResolvedPacket<?> resolvedBound = null;
+        ConnectionPhase resolvedPhase = null;
+        int resolvedPayloadIndex = -1;
         if (emission == null && !connection.isPreparingWrites() && message instanceof ByteBuf frame) {
-            long id = peekId(frame);
-            Object resolved = id == UNREADABLE_ID ? UNRESOLVED : resolve((int) id);
-            PacketType<?> type = resolved == UNRESOLVED ? null : (PacketType<?>) resolved;
-            if (!PacketBundlePolicy.requiresStandalone(type)) {
-                if (!connection.packets().translated()) {
-                    try {
-                        var phase = connection.phase(PacketDirection.CLIENTBOUND);
-                        // An unreadable ID is peeked again so the lookup reports its own failure.
-                        int packetId = id == UNREADABLE_ID ? Wire.peekVarInt(frame) : (int) id;
-                        var route = connection.dispatcher().get(PacketDirection.CLIENTBOUND, phase, packetId);
-                        if (route == null || route.type().codec().forwardsUndecoded(frame, afterPacketId(frame))) {
+            var packets = connection.packets();
+            var phase = connection.phase(PacketDirection.CLIENTBOUND);
+            if (!packets.translated()) {
+                try {
+                    long idAndEnd = Wire.peekVarIntWithEnd(frame);
+                    int packetId = (int) idAndEnd;
+                    int payloadIndex = (int) (idAndEnd >>> 32);
+                    var bound = packets.observed().binding(phase, PacketDirection.CLIENTBOUND, packetId);
+                    boolean knownByHost = bound != null || hostHas(phase, packetId);
+                    PacketType<?> type = bound != null
+                            ? bound.type()
+                            : (knownByHost ? resolveUnbound(phase, packetId) : null);
+                    if (!PacketBundlePolicy.requiresStandalone(type)) {
+                        var route = !knownByHost
+                                ? null
+                                : (bound != null && packets.observed() == connection.dispatcher().runtime()
+                                        ? connection.dispatcher().get(bound)
+                                        : connection.dispatcher().get(PacketDirection.CLIENTBOUND, phase, packetId));
+                        if (route == null
+                                || (route.type().checksForwardsUndecoded()
+                                        && route.type().codec().forwardsUndecoded(frame, payloadIndex))) {
                             if (connection.packetLoggingActive()) {
                                 connection.runInModel(
                                         () -> connection.observePacket(PacketDirection.CLIENTBOUND, phase, frame));
-                                writeRaw(ctx, frame, promise);
-                            } else writeRaw(ctx, frame, promise, type);
+                            }
+                            writeRaw(ctx, frame, promise, type);
                             return;
                         }
-                    } catch (Throwable failure) {
-                        CultNetworkManager.reportFailure("outbound packet lookup", failure);
-                        writeRaw(ctx, frame, promise);
-                        return;
                     }
-                } else if (unroutedTranslated(resolved)) {
+                    if (bound != null) {
+                        resolvedBound = bound;
+                        resolvedPhase = phase;
+                        resolvedPayloadIndex = payloadIndex;
+                    }
+                } catch (Throwable failure) {
+                    CultNetworkManager.reportFailure("outbound packet lookup", failure);
+                    writeRaw(ctx, frame, promise);
+                    return;
+                }
+            } else {
+                long id = peekId(frame);
+                Object resolved = id == UNREADABLE_ID ? UNRESOLVED : resolve(phase, (int) id);
+                PacketType<?> type = resolved == UNRESOLVED ? null : (PacketType<?>) resolved;
+                if (!PacketBundlePolicy.requiresStandalone(type) && unroutedTranslated(resolved)) {
                     if (removed || !ctx.channel().isActive()) {
                         new Pending(frame, promise).discard(new ClosedChannelException());
                     } else {
-                        connection.observePacket(
-                                PacketDirection.CLIENTBOUND, connection.phase(PacketDirection.CLIENTBOUND), frame);
+                        connection.observePacket(PacketDirection.CLIENTBOUND, phase, frame);
                         writeRaw(ctx, frame, promise, type);
                     }
                     return;
@@ -185,6 +201,9 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
         task.ctx = ctx;
         task.message = message;
         task.promise = promise;
+        task.bound = resolvedBound;
+        task.boundPhase = resolvedPhase;
+        task.payloadIndex = resolvedPayloadIndex;
         task.consumed = false;
         try {
             connection.runInModel(task);
@@ -199,19 +218,28 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
                 task.ctx = null;
                 task.message = null;
                 task.promise = null;
+                task.bound = null;
+                task.boundPhase = null;
+                task.payloadIndex = -1;
                 idleWrite = task;
             }
         }
     }
 
-    private void processInModel(ChannelHandlerContext ctx, Object message, ChannelPromise promise) {
+    private void processInModel(
+            ChannelHandlerContext ctx,
+            Object message,
+            ChannelPromise promise,
+            ProtocolRuntime.ResolvedPacket<?> preBound,
+            ConnectionPhase preBoundPhase,
+            int prePayloadIndex) {
         Output output = null;
         try {
             if (removed || !ctx.channel().isActive()) {
                 new Pending(message, promise).discard(new ClosedChannelException());
                 return;
             }
-            output = process(ctx, message, promise);
+            output = process(ctx, message, promise, preBound, preBoundPhase, prePayloadIndex);
             if (emission == null) emit(ctx, output);
             else emission.append(output);
             recycle(output);
@@ -227,12 +255,15 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
         ChannelHandlerContext ctx;
         Object message;
         ChannelPromise promise;
+        ProtocolRuntime.ResolvedPacket<?> bound;
+        ConnectionPhase boundPhase;
+        int payloadIndex;
         boolean consumed;
 
         @Override
         public void run() {
             consumed = true;
-            processInModel(ctx, message, promise);
+            processInModel(ctx, message, promise, bound, boundPhase, payloadIndex);
         }
     }
 
@@ -261,7 +292,13 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
         write(ctx, new CultConnection.WriteTask(Objects.requireNonNull(task)), ctx.newPromise());
     }
 
-    private Output process(ChannelHandlerContext ctx, Object message, ChannelPromise promise) {
+    private Output process(
+            ChannelHandlerContext ctx,
+            Object message,
+            ChannelPromise promise,
+            ProtocolRuntime.ResolvedPacket<?> preBound,
+            ConnectionPhase preBoundPhase,
+            int prePayloadIndex) {
         Output output = idleOutput;
         if (output == null) output = new Output();
         else idleOutput = null;
@@ -282,7 +319,7 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
         connection.reentrantWriter(reentrantWrites);
         connection.flushPingSource(provingPingSource);
         try {
-            prepare(ctx, message, promise, activeFamilies, output);
+            prepare(ctx, message, promise, activeFamilies, output, preBound, preBoundPhase, prePayloadIndex);
             return output;
         } catch (Throwable failure) {
             output.discard(failure);
@@ -301,6 +338,18 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
 
     private void prepare(
             ChannelHandlerContext ctx, Object message, ChannelPromise promise, Families activeFamilies, Output output) {
+        prepare(ctx, message, promise, activeFamilies, output, null, null, -1);
+    }
+
+    private void prepare(
+            ChannelHandlerContext ctx,
+            Object message,
+            ChannelPromise promise,
+            Families activeFamilies,
+            Output output,
+            ProtocolRuntime.ResolvedPacket<?> preBound,
+            ConnectionPhase preBoundPhase,
+            int prePayloadIndex) {
         // Reentrant writes observe the emitted wire state, not an enclosing
         // group's planned delimiters. I/O cannot emit while this dispatch runs.
         Batch batch = idleBatch;
@@ -321,7 +370,8 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
             } else if (message instanceof CultConnection.WriteGroup group) {
                 prepareGroup(ctx, group, promise, activeFamilies, batch);
             } else {
-                boolean requested = expandPacket(ctx, message, promise, activeFamilies, batch);
+                boolean requested = expandPacket(
+                        ctx, message, promise, activeFamilies, batch, 0, preBound, preBoundPhase, prePayloadIndex);
                 // A leading ping opens the flush bundle at emission, which then holds this packet.
                 if (!insideBundle && !batch.lead && (requested || batch.size() > 1) && connection.clientHasLevel())
                     wrap(ctx, batch);
@@ -407,7 +457,17 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
 
     private boolean expandPacket(
             ChannelHandlerContext ctx, Object message, ChannelPromise promise, Families activeFamilies, Batch batch) {
-        return expandPacket(ctx, message, promise, activeFamilies, batch, 0);
+        return expandPacket(ctx, message, promise, activeFamilies, batch, 0, null, null, -1);
+    }
+
+    private boolean expandPacket(
+            ChannelHandlerContext ctx,
+            Object message,
+            ChannelPromise promise,
+            Families activeFamilies,
+            Batch batch,
+            int leadPing) {
+        return expandPacket(ctx, message, promise, activeFamilies, batch, leadPing, null, null, -1);
     }
 
     /**
@@ -420,9 +480,23 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
             ChannelPromise promise,
             Families activeFamilies,
             Batch batch,
-            int leadPing) {
+            int leadPing,
+            ProtocolRuntime.ResolvedPacket<?> preBound,
+            ConnectionPhase preBoundPhase,
+            int prePayloadIndex) {
         if (!(message instanceof CultWrite write)) {
-            return expandFrame(ctx, (ByteBuf) message, promise, false, false, activeFamilies, batch, 0);
+            return expandFrame(
+                    ctx,
+                    (ByteBuf) message,
+                    promise,
+                    false,
+                    false,
+                    activeFamilies,
+                    batch,
+                    0,
+                    preBound,
+                    preBoundPhase,
+                    prePayloadIndex);
         }
         var phase = connection.phase(PacketDirection.CLIENTBOUND);
         ProjectedPackets.Encoded encoded;
@@ -458,7 +532,8 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
                 var part = encoded.frames().size() == 1 ? promise : ctx.newPromise();
                 if (parts != null) parts.add(part);
                 transferred++;
-                requested |= expandFrame(ctx, frame, part, write.silent(), true, activeFamilies, batch, leadPing);
+                requested |= expandFrame(
+                        ctx, frame, part, write.silent(), true, activeFamilies, batch, leadPing, null, null, -1);
             }
             if (encoded.frames().size() > 1) batch.addGroup(new GroupCompletion(List.copyOf(parts), promise));
             return requested;
@@ -480,7 +555,10 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
             boolean authored,
             Families activeFamilies,
             Batch batch,
-            int leadPing) {
+            int leadPing,
+            ProtocolRuntime.ResolvedPacket<?> preBound,
+            ConnectionPhase preBoundPhase,
+            int prePayloadIndex) {
         var phase = connection.phase(PacketDirection.CLIENTBOUND);
         boolean requested = false;
         PacketType<?> forwardedType = null;
@@ -490,29 +568,62 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
         var sunkSync = connection.sunkPositionSync();
         boolean sunk = false, syncSunk = false;
         try {
-            routeProbe.phase = phase;
-            routeProbe.found = null;
-            routeProbe.skipped = null;
             lease = lender.open(bytes);
             boolean heldBefore = sunkMove.held(), syncHeldBefore = sunkSync.held();
+            var packets = connection.packets();
+            PacketDispatcher.Route route = null;
             Object value = null;
-            try {
-                // A frame of no packet in this phase holds no value. An unreadable ID is left to the read to report.
-                long id = peekId(bytes);
-                if (id == UNREADABLE_ID || hostHas(phase, (int) id))
-                    value = connection
-                            .packets()
-                            .readOne(phase, PacketDirection.CLIENTBOUND, bytes, connection, routeProbe);
-            } finally {
-                connection.sinkMoves(false);
-                lender.close(lease);
-                if (!heldBefore && value != MoveEntityCodec.SUNK && sunkMove.held()) sunkMove.release();
-                if (!syncHeldBefore && value != EntityPositionSyncCodec.SUNK && sunkSync.held()) sunkSync.release();
+            if (preBound != null && preBoundPhase == phase && !packets.translated()) {
+                int readerIndex = bytes.readerIndex();
+                try {
+                    if (packets.closed()) throw new IllegalStateException("Packet values are closed");
+                    var type = preBound.type();
+                    route = packets.observed() == connection.dispatcher().runtime()
+                            ? connection.dispatcher().get(preBound)
+                            : connection.dispatcher().get(type);
+                    if (route != null) {
+                        boolean consumed = phase != ConnectionPhase.PLAY
+                                || tracked()
+                                || route.send() != null && route.send().hasConnectionHandlers();
+                        if (!consumed) forwardedType = route.type();
+                        else {
+                            connection.sinkMoves((type == ClientboundPackets.MOVE_ENTITY
+                                            || type == ClientboundPackets.ENTITY_POSITION_SYNC)
+                                    && route.own()
+                                    && route.send() != null
+                                    && !route.send().hasConnectionHandlers());
+                            bytes.readerIndex(prePayloadIndex);
+                            value = packets.decodeBound(preBound, bytes, connection);
+                        }
+                    }
+                } finally {
+                    bytes.readerIndex(readerIndex);
+                    connection.sinkMoves(false);
+                    lender.close(lease);
+                    if (!heldBefore && value != MoveEntityCodec.SUNK && sunkMove.held()) sunkMove.release();
+                    if (!syncHeldBefore && value != EntityPositionSyncCodec.SUNK && sunkSync.held()) sunkSync.release();
+                }
+            } else {
+                routeProbe.phase = phase;
+                routeProbe.found = null;
+                routeProbe.skipped = null;
+                try {
+                    // A frame of no packet in this phase holds no value. An unreadable ID is left to the read to report.
+                    long id = peekId(bytes);
+                    if (id == UNREADABLE_ID || hostHas(phase, (int) id)) {
+                        value = packets.readOne(phase, PacketDirection.CLIENTBOUND, bytes, connection, routeProbe);
+                    }
+                } finally {
+                    connection.sinkMoves(false);
+                    lender.close(lease);
+                    if (!heldBefore && value != MoveEntityCodec.SUNK && sunkMove.held()) sunkMove.release();
+                    if (!syncHeldBefore && value != EntityPositionSyncCodec.SUNK && sunkSync.held()) sunkSync.release();
+                }
+                route = routeProbe.found;
+                if (routeProbe.skipped != null) forwardedType = routeProbe.skipped.type();
             }
             sunk = value == MoveEntityCodec.SUNK;
             syncSunk = value == EntityPositionSyncCodec.SUNK;
-            var route = routeProbe.found;
-            if (routeProbe.skipped != null) forwardedType = routeProbe.skipped.type();
             if (value != null) {
                 forwardedType = route.type();
                 connection.prepare();
@@ -590,7 +701,11 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
             }
             // Unknown/cancelled model packets still retain their physical representation.
             if (bytes != null) {
-                PacketType<?> placed = forwardedType != null ? forwardedType : fallbackType(bytes);
+                PacketType<?> placed = forwardedType != null
+                        ? forwardedType
+                        : preBound != null && preBoundPhase == phase
+                                ? (route == null ? null : route.type())
+                                : fallbackType(bytes);
                 batch.add(frame(bytes, promise, forwardedType, leadPing, leadPing != 0));
                 bytes = null;
                 connection.placedClientbound(placed);
@@ -814,11 +929,19 @@ public final class CultEncoder extends ChannelOutboundHandlerAdapter {
     }
 
     /** {@link #wireType} of a frame with packet ID {@code id}: a type or null, else {@link #UNRESOLVED} when it throws. */
-    private Object resolve(int id) {
+    private Object resolve(ConnectionPhase phase, int id) {
         try {
-            return type(connection.phase(PacketDirection.CLIENTBOUND), id);
+            return type(phase, id);
         } catch (RuntimeException failure) {
             return UNRESOLVED;
+        }
+    }
+
+    private PacketType<?> resolveUnbound(ConnectionPhase phase, int id) {
+        try {
+            return type(phase, id);
+        } catch (RuntimeException failure) {
+            return null;
         }
     }
 
