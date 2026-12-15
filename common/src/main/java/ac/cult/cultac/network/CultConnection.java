@@ -39,8 +39,6 @@ import org.jetbrains.annotations.Nullable;
 /** Authoritative identity, player attachment and transport state for one channel. */
 public final class CultConnection
         implements CodecState, FrameLease.Source, MoveEntityCodec.Sink, EntityPositionSyncCodec.Sink {
-    private static final int CONTEXT_SLOTS = 256;
-
     private final Channel channel;
     private final PlatformConnection platform;
     /** The platform keeps {@link PlatformConnection#runInModel}'s default, which runs the task on the caller. */
@@ -174,8 +172,8 @@ public final class CultConnection
     private io.netty.util.concurrent.GenericFutureListener<io.netty.util.concurrent.Future<? super Void>> closeListener;
     private volatile ConnectionContinuation continuation;
     private volatile @Nullable Map<String, Object> dormant;
-    /** Codec contexts bound to this connection, by base identity; a slot holds one immutable context or none. */
-    private final ProtocolContext[] contexts = new ProtocolContext[CONTEXT_SLOTS];
+    /** Codec contexts bound to this connection, indexed by {@link ProtocolContext#bindingIndex()}. */
+    private final ProtocolContext[] contexts;
 
     private final FrameLease.Lender frameLender = new FrameLease.Lender();
     private final SunkMove sunkMove = new SunkMove();
@@ -244,6 +242,7 @@ public final class CultConnection
                 ? model
                 : model.forData(ac.cult.cultac.protocol.data.ProtocolData.load(version));
         packets = new ProjectedPackets(observed, model, () -> platform.packetValues(this));
+        contexts = new ProtocolContext[observed.bindingCount()];
         ownerResolver = Objects.requireNonNull(resolver);
         owner = channel.eventLoop();
     }
@@ -378,10 +377,13 @@ public final class CultConnection
 
     @Override
     public ProtocolContext bind(ProtocolContext base) {
-        int slot = System.identityHashCode(base) & (CONTEXT_SLOTS - 1);
-        ProtocolContext bound = contexts[slot];
-        if (bound == null || !bound.binds(base, this)) contexts[slot] = bound = base.withState(this);
-        return bound;
+        int index = base.bindingIndex();
+        if (index >= 0 && index < contexts.length) {
+            ProtocolContext bound = contexts[index];
+            if (bound != null && bound.base() == base) return bound;
+            return contexts[index] = base.withState(this);
+        }
+        return base.withState(this);
     }
 
     /**

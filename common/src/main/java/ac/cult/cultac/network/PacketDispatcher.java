@@ -92,6 +92,11 @@ public class PacketDispatcher {
         return snapshot.get(type);
     }
 
+    /** Route for a canonical binding from {@link #runtime()}. */
+    public Route get(ProtocolRuntime.ResolvedPacket<?> binding) {
+        return getClass() == PacketDispatcher.class ? snapshot.get(binding.slot()) : get(binding.type());
+    }
+
     /**
      * {@code own} is true when every handler on the route is CultAC's own; the transport reuses events only on such
      * a route.
@@ -109,10 +114,10 @@ public class PacketDispatcher {
             PacketReceiveRoute<? super R> connection) {
         public <P extends R> void dispatch(PacketReceiveEvent<P> event, CultPlayer player) {
             var original = event.getOriginalPacket();
-            early.dispatch(event, player, original);
+            if (!early.isEmpty()) early.dispatch(event, player, original);
             if (event.isCancelled()) return;
-            ordinary.dispatch(event, player, original);
-            connection.dispatch(event, player, event.getPacket());
+            if (!ordinary.isEmpty()) ordinary.dispatch(event, player, original);
+            if (!connection.isEmpty()) connection.dispatch(event, player, event.getPacket());
         }
     }
 
@@ -128,8 +133,10 @@ public class PacketDispatcher {
             if (player != null
                     && event.getPacketType() == ServerboundPackets.CLIENT_TICK_END
                     && player.observer != null) player.clientTickEnds.incrementAndGet();
-            if (player == null) routes.connection().dispatch(event, null, event.getOriginalPacket());
-            else {
+            if (player == null) {
+                if (!routes.connection().isEmpty())
+                    routes.connection().dispatch(event, null, event.getOriginalPacket());
+            } else {
                 routes.dispatch(event, player);
                 PlayerObserver observer = player.observer;
                 if (observer != null) observer.received(event.getOriginalPacket(), event.isCancelled());

@@ -89,13 +89,35 @@ public final class Wire {
 
     /** Inspect a packet ID without changing indices or creating a buffer view. */
     public static int peekVarInt(ByteBuf buffer) {
-        int value = 0;
+        return (int) peekVarIntWithEnd(buffer);
+    }
+
+    /**
+     * Inspect a VarInt without changing indices. The low 32 bits carry the decoded value and the high 32 bits carry
+     * the buffer index immediately following the VarInt.
+     */
+    public static long peekVarIntWithEnd(ByteBuf buffer) {
         int start = buffer.readerIndex();
-        for (int index = 0; index < 5; index++) {
-            if (start + index >= buffer.writerIndex()) throw new MalformedPacketException("Truncated VarInt");
+        int end = buffer.writerIndex();
+        if (start < end) {
+            byte b0 = buffer.getByte(start);
+            if (b0 >= 0) return (((long) (start + 1)) << 32) | b0;
+            int value = b0 & 0x7f;
+            if (start + 1 < end) {
+                byte b1 = buffer.getByte(start + 1);
+                if (b1 >= 0) return (((long) (start + 2)) << 32) | (value | (b1 << 7));
+                return peekVarIntWithEndSlow(buffer, start, end, value | ((b1 & 0x7f) << 7));
+            }
+        }
+        throw new MalformedPacketException("Truncated VarInt");
+    }
+
+    private static long peekVarIntWithEndSlow(ByteBuf buffer, int start, int end, int value) {
+        for (int index = 2; index < 5; index++) {
+            if (start + index >= end) throw new MalformedPacketException("Truncated VarInt");
             int next = buffer.getUnsignedByte(start + index);
             value |= (next & 0x7f) << (index * 7);
-            if ((next & 0x80) == 0) return value;
+            if ((next & 0x80) == 0) return (((long) (start + index + 1)) << 32) | (value & 0xffffffffL);
         }
         throw new MalformedPacketException("VarInt exceeds five bytes");
     }

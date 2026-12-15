@@ -29,6 +29,11 @@ final class PacketRoutes {
     }
 
     PacketDispatcher.Route get(PacketType<?> type) {
-        return runtime.contains(type) ? entries[runtime.slot(type)] : null;
+        int slot = runtime.slotOrAbsent(type);
+        return slot >= 0 ? entries[slot] : null;
+    }
+
+    PacketDispatcher.Route get(int slot) {
+        return entries[slot];
     }
 }
