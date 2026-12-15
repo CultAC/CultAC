@@ -55,6 +55,8 @@ final class NetUpdates {
     static final String CANARY = "--canary";
     static final long ACCEPT_MILLIS = 10_000;
     static final long STAGE_MILLIS = 11 * 60_000;
+    /** How long an install keeps its engine after answering, so the repeats of its answer are sent. */
+    static final long HOLD_AFTER_ANSWER_MILLIS = NetCommands.REPEAT_MILLIS.getLast() + 1_000;
 
     static final String ACCEPTED = "update-accepted";
     static final String DONE = "update-done";
@@ -460,7 +462,7 @@ final class NetUpdates {
                         try {
                             result.complete(failure == null ? reply : refused(failure));
                         } finally {
-                            release.run();
+                            releaseAfterRepeats(release);
                         }
                     });
         } catch (RuntimeException | LinkageError failure) {
@@ -468,6 +470,19 @@ final class NetUpdates {
             result.complete(refused(failure));
         }
         return result;
+    }
+
+    /**
+     * Runs {@code release} once the repeats of the final answer have gone: they are sent from this engine, which stops
+     * once an update that activated another releases it.
+     */
+    private static void releaseAfterRepeats(Runnable release) {
+        try {
+            CompletableFuture.delayedExecutor(HOLD_AFTER_ANSWER_MILLIS, TimeUnit.MILLISECONDS)
+                    .execute(release);
+        } catch (RuntimeException rejected) {
+            release.run();
+        }
     }
 
     /** The answer for the loader's install {@code line} of build {@code number}. */

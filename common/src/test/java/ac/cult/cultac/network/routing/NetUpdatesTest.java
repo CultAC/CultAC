@@ -1,6 +1,7 @@
 package ac.cult.cultac.network.routing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
@@ -12,6 +13,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -37,6 +39,8 @@ class NetUpdatesTest {
     private final Console console = new Console();
     private final List<String> installs = new CopyOnWriteArrayList<>();
     private final AtomicInteger lookups = new AtomicInteger();
+    /** When each proxy's loader was last let stop its engine, in nanoseconds. */
+    private final Map<String, CompletableFuture<Long>> released = new ConcurrentHashMap<>();
 
     private PlainPlaceholders placeholders;
 
@@ -101,6 +105,12 @@ class NetUpdatesTest {
         public CompletionStage<Long> latest(String channel) {
             lookups.incrementAndGet();
             return CompletableFuture.completedFuture(150L);
+        }
+
+        @Override
+        public Runnable hold() {
+            var release = released.computeIfAbsent(id, ignored -> new CompletableFuture<>());
+            return () -> release.complete(System.nanoTime());
         }
     }
 
@@ -225,6 +235,25 @@ class NetUpdatesTest {
                         .count(),
                 console.plain().toString());
         assertTrue(heard("2 of 2 answered"), console.plain().toString());
+    }
+
+    @Test
+    void anInstanceKeepsItsEngineUntilTheRepeatsOfItsAnswerHaveGone() throws Exception {
+        NetworkService p3 = proxy("p3", ACTIVATES);
+        proxy("p5", ACTIVATES);
+
+        update(p3, "p5", "150");
+        long answered = System.nanoTime();
+
+        assertTrue(
+                heard("p5 » b149 → b150 (dev abc1234), 0 players draining"),
+                console.plain().toString());
+        // An activated build stops this engine once released, which would drop the repeats still to be sent.
+        assertFalse(released.get("p5").isDone());
+        long releasedAt = released.get("p5").get(10, TimeUnit.SECONDS);
+        assertTrue(
+                releasedAt - answered >= TimeUnit.MILLISECONDS.toNanos(NetCommands.REPEAT_MILLIS.getLast()),
+                (releasedAt - answered) / 1_000_000 + " ms");
     }
 
     @Test
