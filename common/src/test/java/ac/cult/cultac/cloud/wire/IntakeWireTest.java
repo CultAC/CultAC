@@ -47,6 +47,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -1168,5 +1169,296 @@ class IntakeWireTest {
                 assertArrayEquals(intake.toByteArray(), builder.build(PLAYER, seq));
             }
         }
+    }
+
+    @Test
+    void aVerdictIsTheBytesCodedOutputStreamWritesForIt() throws IOException {
+        Random random = new Random(17);
+        long[] longs = {0, 1, 127, 128, 16_384, Long.MAX_VALUE, -1L};
+        int[] ints = {0, 1, -1, 63, 64, 127, 128, 300, Integer.MAX_VALUE, Integer.MIN_VALUE};
+        String[] texts = {
+            "",
+            "Reach",
+            "minecraft:player",
+            "é".repeat(40),
+            "a\uD83D\uDE00b\u4E2Dc",
+            "x".repeat(160),
+            "\uD800tail"
+        };
+        Double[] reaches = {null, 0.0, -0.0, 2.75, Double.MAX_VALUE, -1.0, Double.NaN, Double.POSITIVE_INFINITY};
+
+        IntakeWire.VerdictWriter writer = new IntakeWire.VerdictWriter();
+        for (int trial = 0; trial < 500; trial++) {
+            boolean missing = trial % 11 == 0;
+            long bits = longs[random.nextInt(longs.length)];
+            long tickEndSeq = longs[random.nextInt(longs.length)];
+            IntakeWire.Target target = random.nextBoolean()
+                    ? null
+                    : new IntakeWire.Target(
+                            ints[random.nextInt(ints.length)], reaches[random.nextInt(reaches.length)]);
+
+            int geomCount = random.nextInt(8);
+            List<IntakeWire.Geometry> geometries = new ArrayList<>(geomCount);
+            for (int i = 0; i < geomCount; i++) {
+                double[] box = random.nextInt(8) == 0
+                        ? new double[] {2, 0, 0, 1, 1, 1}
+                        : new double[] {-1.5, -2.0, -3.5, 1.5, 2.0, 3.5};
+                int eyeCount = random.nextInt(11);
+                double[] eyes = new double[eyeCount * 3];
+                for (int j = 0; j < eyes.length; j++) eyes[j] = (random.nextDouble() - 0.5) * 100.0;
+                geometries.add(new IntakeWire.Geometry(
+                        random.nextInt(8) == 0 ? -1 : ints[random.nextInt(ints.length)],
+                        texts[random.nextInt(texts.length)],
+                        box,
+                        eyes,
+                        reaches[random.nextInt(reaches.length)]));
+            }
+
+            int flagCount = random.nextInt(IntakeWire.MAX_FLAGS + 4);
+            List<IntakeWire.Flag> flags = new ArrayList<>(flagCount);
+            for (int i = 0; i < flagCount; i++) {
+                String verbose = random.nextBoolean() ? null : texts[random.nextInt(texts.length)];
+                flags.add(new IntakeWire.Flag(
+                        texts[random.nextInt(texts.length)], longs[random.nextInt(longs.length)], verbose));
+            }
+
+            int outcomeCount = random.nextInt(4);
+            List<byte[]> outcomes = new ArrayList<>(outcomeCount);
+            for (int i = 0; i < outcomeCount; i++) {
+                outcomes.add(Outcome.newBuilder()
+                        .setType(Outcome.Type.TYPE_CLICK)
+                        .setStatus(Outcome.Status.STATUS_APPLIED)
+                        .setActionFrame(trial)
+                        .setActionIndex(i)
+                        .setNanos(longs[random.nextInt(longs.length)])
+                        .build()
+                        .toByteArray());
+            }
+            long frameSeq = longs[random.nextInt(longs.length)];
+
+            IntakeWire.Engine engine = random.nextInt(5) == 0 ? null : randomEngine(random, ints);
+            IntakeWire.Engine last = random.nextInt(3) == 0 ? null : randomEngine(random, ints);
+            long velocityPing = longs[random.nextInt(longs.length)];
+
+            int setbackCount = random.nextInt(IntakeWire.MAX_SETBACKS + 3);
+            List<IntakeWire.Setback> setbacks = new ArrayList<>(setbackCount);
+            for (int i = 0; i < setbackCount; i++) {
+                setbacks.add(new IntakeWire.Setback(
+                        ints[random.nextInt(ints.length)],
+                        random.nextBoolean() ? null : texts[random.nextInt(texts.length)],
+                        random.nextBoolean() ? null : texts[random.nextInt(texts.length)]));
+            }
+
+            int size = writer.write(
+                    bits,
+                    tickEndSeq,
+                    missing,
+                    flags,
+                    target,
+                    geometries,
+                    engine,
+                    last,
+                    velocityPing,
+                    frameSeq,
+                    outcomes,
+                    setbacks);
+            byte[] actual = Arrays.copyOf(writer.bytes(), size);
+            byte[] expected = referenceVerdict(
+                    bits,
+                    tickEndSeq,
+                    missing,
+                    flags,
+                    target,
+                    geometries,
+                    engine,
+                    last,
+                    velocityPing,
+                    frameSeq,
+                    outcomes,
+                    setbacks);
+            assertArrayEquals(expected, actual, "trial " + trial);
+            Verdict.parseFrom(actual);
+        }
+    }
+
+    private static IntakeWire.Engine randomEngine(Random random, int[] ints) {
+        int ground = switch (random.nextInt(5)) {
+            case 0 -> -1;
+            case 1 -> 0;
+            case 2 -> 1;
+            case 3 -> 2;
+            default -> Integer.MAX_VALUE;
+        };
+        return new IntakeWire.Engine(
+                ints[random.nextInt(ints.length)],
+                ground,
+                ints[random.nextInt(ints.length)],
+                ints[random.nextInt(ints.length)],
+                ints[random.nextInt(ints.length)],
+                ints[random.nextInt(ints.length)],
+                ints[random.nextInt(ints.length)],
+                ints[random.nextInt(ints.length)],
+                random.nextBoolean(),
+                ints[random.nextInt(ints.length)],
+                ints[random.nextInt(ints.length)],
+                random.nextBoolean(),
+                random.nextBoolean(),
+                null);
+    }
+
+    private static byte[] referenceVerdict(
+            long bits,
+            long tickEndSeq,
+            boolean missing,
+            List<IntakeWire.Flag> flags,
+            IntakeWire.Target target,
+            List<IntakeWire.Geometry> geometries,
+            IntakeWire.Engine engine,
+            IntakeWire.Engine last,
+            long velocityPing,
+            long frameSeq,
+            List<byte[]> outcomes,
+            List<IntakeWire.Setback> setbacks)
+            throws IOException {
+        ByteArrayOutputStream outBytes = new ByteArrayOutputStream();
+        CodedOutputStream out = CodedOutputStream.newInstance(outBytes);
+        if (missing) {
+            out.writeBool(IntakeWire.VERDICT_MISSING, true);
+            writeReferenceOutcomes(out, frameSeq, outcomes);
+        } else {
+            if (bits != 0) out.writeUInt64(IntakeWire.CONDITIONS, bits);
+            if (target != null) {
+                ByteArrayOutputStream body = new ByteArrayOutputStream();
+                CodedOutputStream sub = CodedOutputStream.newInstance(body);
+                if (target.entityId() != 0) sub.writeUInt32(1, target.entityId());
+                if (target.reach() != null && Double.isFinite(target.reach()) && target.reach() >= 0) {
+                    sub.writeDouble(2, target.reach());
+                }
+                sub.flush();
+                out.writeByteArray(IntakeWire.TARGET, body.toByteArray());
+            }
+            for (int i = 0; i < Math.min(geometries.size(), IntakeWire.MAX_GEOMETRIES); i++) {
+                IntakeWire.Geometry g = geometries.get(i);
+                int eyes = Math.min(g.eyes().length / 3, IntakeWire.MAX_EYES);
+                if (g.attack() < 0 || g.box().length != 6 || eyes == 0) continue;
+                boolean ok = true;
+                for (double b : g.box()) if (!Double.isFinite(b)) ok = false;
+                for (int axis = 0; axis < 3; axis++) if (g.box()[axis] > g.box()[axis + 3]) ok = false;
+                for (int j = 0; j < eyes * 3; j++) if (!Double.isFinite(g.eyes()[j])) ok = false;
+                if (!ok) continue;
+                ByteArrayOutputStream body = new ByteArrayOutputStream();
+                CodedOutputStream sub = CodedOutputStream.newInstance(body);
+                if (g.attack() != 0) sub.writeUInt32(1, g.attack());
+                sub.writeString(2, referenceTruncate(g.type(), 128));
+                sub.writeTag(3, 2);
+                sub.writeUInt32NoTag(6 * 8);
+                for (double b : g.box()) sub.writeDoubleNoTag(b);
+                sub.writeTag(4, 2);
+                sub.writeUInt32NoTag(eyes * 3 * 8);
+                for (int j = 0; j < eyes * 3; j++) sub.writeDoubleNoTag(g.eyes()[j]);
+                if (g.reach() != null && Double.isFinite(g.reach()) && g.reach() >= 0) sub.writeDouble(5, g.reach());
+                sub.flush();
+                out.writeByteArray(IntakeWire.GEOMETRY, body.toByteArray());
+            }
+            out.writeUInt64(IntakeWire.TICK_END_SEQ, tickEndSeq);
+            for (int i = 0; i < Math.min(flags.size(), IntakeWire.MAX_FLAGS); i++) {
+                IntakeWire.Flag f = flags.get(i);
+                ByteArrayOutputStream body = new ByteArrayOutputStream();
+                CodedOutputStream sub = CodedOutputStream.newInstance(body);
+                sub.writeString(1, referenceTruncate(f.check(), 64));
+                int h = (int) Math.min(Math.max(0, f.hundredths()), Integer.MAX_VALUE);
+                if (h != 0) sub.writeUInt32(2, h);
+                if (f.verbose() != null) sub.writeString(3, f.verbose());
+                sub.flush();
+                out.writeByteArray(IntakeWire.FLAGS, body.toByteArray());
+            }
+            writeReferenceOutcomes(out, frameSeq, outcomes);
+            if (engine != null) {
+                if (engine.tick() != 0) out.writeUInt64(IntakeWire.ENGINE_TICK, engine.tick());
+                boolean full = last == null || last.ground() < 0;
+                if (engine.ground() >= 0) {
+                    if (full || last.ground() != engine.ground()) out.writeEnum(IntakeWire.GROUND, engine.ground());
+                    if (full || last.noJumpDelay() != engine.noJumpDelay()) {
+                        out.writeUInt32(IntakeWire.NO_JUMP_DELAY, engine.noJumpDelay());
+                    }
+                }
+                if (engine.velocity()) {
+                    ByteArrayOutputStream body = new ByteArrayOutputStream();
+                    CodedOutputStream sub = CodedOutputStream.newInstance(body);
+                    if (velocityPing >= 0) sub.writeUInt64(1, velocityPing);
+                    sub.flush();
+                    out.writeByteArray(IntakeWire.VELOCITY, body.toByteArray());
+                }
+                if (engine.ground() >= 0) {
+                    if (full
+                            || last.fall() != engine.fall()
+                            || last.fallMin() != engine.fallMin()
+                            || last.fallMax() != engine.fallMax()) {
+                        ByteArrayOutputStream body = new ByteArrayOutputStream();
+                        CodedOutputStream sub = CodedOutputStream.newInstance(body);
+                        if (engine.fall() != 0) sub.writeUInt32(1, engine.fall());
+                        if (engine.fallMin() != 0) sub.writeUInt32(2, engine.fallMin());
+                        if (engine.fallMax() != 0) sub.writeUInt32(3, engine.fallMax());
+                        sub.flush();
+                        out.writeByteArray(IntakeWire.FALL, body.toByteArray());
+                    }
+                    if (full || last.context() != engine.context() || last.friction() != engine.friction()) {
+                        ByteArrayOutputStream body = new ByteArrayOutputStream();
+                        CodedOutputStream sub = CodedOutputStream.newInstance(body);
+                        if (engine.context() != 0) sub.writeUInt32(1, engine.context());
+                        if (engine.friction() != 0) sub.writeUInt32(2, engine.friction());
+                        sub.flush();
+                        out.writeByteArray(IntakeWire.CONTEXT, body.toByteArray());
+                    }
+                }
+                if (last == null || last.usingItem() != engine.usingItem()) {
+                    out.writeBool(IntakeWire.USING_ITEM, engine.usingItem());
+                }
+                if (engine.ground() >= 0
+                        && (full
+                                || last.forward() != engine.forward()
+                                || last.strafe() != engine.strafe()
+                                || last.sneaking() != engine.sneaking())) {
+                    ByteArrayOutputStream body = new ByteArrayOutputStream();
+                    CodedOutputStream sub = CodedOutputStream.newInstance(body);
+                    if (engine.forward() != 0) sub.writeSInt32(1, engine.forward());
+                    if (engine.strafe() != 0) sub.writeSInt32(2, engine.strafe());
+                    if (engine.sneaking()) sub.writeBool(3, true);
+                    sub.flush();
+                    out.writeByteArray(IntakeWire.INPUT, body.toByteArray());
+                }
+            }
+            for (int i = 0; i < Math.min(setbacks.size(), IntakeWire.MAX_SETBACKS); i++) {
+                IntakeWire.Setback s = setbacks.get(i);
+                ByteArrayOutputStream body = new ByteArrayOutputStream();
+                CodedOutputStream sub = CodedOutputStream.newInstance(body);
+                if (s.kind() != 0) sub.writeEnum(1, s.kind());
+                if (s.cause() != null && !s.cause().isEmpty()) sub.writeString(2, referenceTruncate(s.cause(), 64));
+                if (s.check() != null && !s.check().isEmpty()) sub.writeString(3, referenceTruncate(s.check(), 64));
+                sub.flush();
+                out.writeByteArray(IntakeWire.SETBACKS, body.toByteArray());
+            }
+        }
+        out.flush();
+        return outBytes.toByteArray();
+    }
+
+    private static void writeReferenceOutcomes(CodedOutputStream out, long frameSeq, List<byte[]> outcomes)
+            throws IOException {
+        if (outcomes.isEmpty()) return;
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        CodedOutputStream sub = CodedOutputStream.newInstance(body);
+        if (frameSeq > 0) sub.writeUInt64(1, frameSeq);
+        for (byte[] outcome : outcomes) sub.writeByteArray(2, outcome);
+        sub.flush();
+        out.writeByteArray(IntakeWire.OUTCOMES, body.toByteArray());
+    }
+
+    private static String referenceTruncate(String value, int maxBytes) {
+        if (value.length() <= maxBytes / 3) return value;
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        return bytes.length <= maxBytes
+                ? value
+                : new String(bytes, 0, maxBytes, StandardCharsets.UTF_8).replace("\uFFFD", "");
     }
 }

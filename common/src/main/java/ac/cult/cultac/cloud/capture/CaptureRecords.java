@@ -1,5 +1,6 @@
 package ac.cult.cultac.cloud.capture;
 
+import ac.cult.cultac.cloud.wire.IntakeWire;
 import java.util.Arrays;
 
 /**
@@ -13,6 +14,8 @@ final class CaptureRecords {
     static final CaptureRecords EMPTY = new CaptureRecords(0);
 
     private int size;
+    private int unstampedClientbound;
+    private int pingCount;
     private int[] kinds;
     private long[] nanos;
     private int[] ids;
@@ -53,7 +56,8 @@ final class CaptureRecords {
             CaptureStream.Session session,
             long serverTick,
             int pingKind,
-            boolean unstripped) {
+            boolean unstripped,
+            boolean ping) {
         if (size == kinds.length) grow();
         kinds[size] = kind;
         this.nanos[size] = nanos;
@@ -67,6 +71,8 @@ final class CaptureRecords {
         serverTicks[size] = serverTick;
         pingKinds[size] = pingKind;
         this.unstripped[size] = unstripped;
+        if (kind == IntakeWire.CLIENTBOUND && serverTick < 0) unstampedClientbound++;
+        if (ping) pingCount++;
         size++;
     }
 
@@ -164,8 +170,35 @@ final class CaptureRecords {
         return unstripped[index];
     }
 
+    int unstampedClientbound() {
+        return unstampedClientbound;
+    }
+
+    int pingCount() {
+        return pingCount;
+    }
+
+    boolean hasPings() {
+        return pingCount > 0;
+    }
+
+    void recountPings(int pingPacket) {
+        int count = 0;
+        if (pingPacket >= 0) {
+            for (int i = 0; i < size; i++) {
+                if (kinds[i] == IntakeWire.CLIENTBOUND && ids[i] == pingPacket) count++;
+            }
+        }
+        pingCount = count;
+    }
+
     void serverTick(int index, long tick) {
+        long previous = serverTicks[index];
         serverTicks[index] = tick;
+        if (kinds[index] == IntakeWire.CLIENTBOUND) {
+            if (previous < 0 && tick >= 0) unstampedClientbound--;
+            else if (previous >= 0 && tick < 0) unstampedClientbound++;
+        }
     }
 
     /** Empties it, letting go of every record's bytes and session. */
@@ -173,5 +206,7 @@ final class CaptureRecords {
         Arrays.fill(bytes, 0, size, null);
         Arrays.fill(sessions, 0, size, null);
         size = 0;
+        unstampedClientbound = 0;
+        pingCount = 0;
     }
 }

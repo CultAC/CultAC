@@ -6,7 +6,6 @@ import ac.cult.cultac.cloud.wire.IntakeWire;
 import ac.cult.cultac.network.FrameCopies;
 import com.google.protobuf.CodedOutputStream;
 import io.netty.buffer.ByteBuf;
-import it.unimi.dsi.fastutil.ints.IntArrayList;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -270,10 +269,16 @@ public final class CaptureStream {
     private int pingPacket = -1;
     /** The serverbound pong's packet id, -1 while unknown. */
     private int pongPacket = -1;
+    private static final int PENDING_MASK = IntakeWire.MAX_PENDING_PINGS - 1;
     /** On protocol 5: the wire ids of the pings sent as markers and not yet answered, oldest first. */
-    private IntArrayList pendingPings = new IntArrayList();
-    /** The pending pings a frame being written would leave, swapped with {@link #pendingPings} once it is taken. */
-    private IntArrayList spare = new IntArrayList();
+    private final int[] pendingRing = new int[IntakeWire.MAX_PENDING_PINGS];
+
+    private int pendingHead;
+    private int pendingSize;
+    /** Overwritten ring entries during one send, packed as {@code (slot << 32) | (oldVal & 0xFFFFFFFFL)}. */
+    private long[] pendingUndo = new long[8];
+
+    private int undoCount;
     /** Pings the service has been sent since the JOIN; the last {@link #PING_HISTORY} wire ids, by ordinal. */
     private long pings;
 
@@ -313,8 +318,6 @@ public final class CaptureStream {
     private final ArrayDeque<Queued> outcomes = new ArrayDeque<>();
     /** The outcomes in the frame being sent; back to the queue if the socket refuses it. */
     private List<Queued> sending = List.of();
-    /** {@link #serverTicks}'s result, reused across sends; only the indices one send writes are read. */
-    private long[] serverTickScratch = new long[MIN_FRAME_RECORDS];
     /** {@link #pings}'s result, reused across sends; only as many ids as it counted are read. */
     private long[] framePings = new long[4];
 
@@ -401,7 +404,11 @@ public final class CaptureStream {
 
     /** The client protocol's clientbound ping id, so VELOCITY can name the ping that proves a velocity. */
     public void pingPacket(int id) {
+        if (pingPacket == id) return;
         pingPacket = id;
+        frame.recountPings(id);
+        for (Tick tick : awaiting) tick.records.recountPings(id);
+        for (Tick tick : held) tick.records.recountPings(id);
     }
 
     /** The client protocol's serverbound pong id, so protocol 5 can send pongs as markers. */
@@ -832,7 +839,9 @@ public final class CaptureStream {
         long serverTick = kind != IntakeWire.CLIENTBOUND
                 ? -1
                 : pingKind == IntakeWire.PING_END_OF_TICK || lastEndOfTick < 0 ? lastEndOfTick : lastEndOfTick + 1;
-        frame.add(kind, nanos, id, bytes, offset, length, minY, height, session, serverTick, pingKind, unstripped);
+        boolean ping = kind == IntakeWire.CLIENTBOUND && pingPacket >= 0 && id == pingPacket;
+        frame.add(
+                kind, nanos, id, bytes, offset, length, minY, height, session, serverTick, pingKind, unstripped, ping);
         frameBytes += length;
         return true;
     }
@@ -1092,7 +1101,9 @@ public final class CaptureStream {
         long beforeMicros = lastMicros;
         int lost = tick.lostBefore + lostSending;
         builder.clear();
-        IntArrayList unanswered = null;
+        int savedPendingHead = pendingHead;
+        int savedPendingSize = pendingSize;
+        undoCount = 0;
         long seq = tick.index - origin - 1;
         List<byte[]> carried = outcomes();
         int framePingCount = pings(tick);
@@ -1102,13 +1113,18 @@ public final class CaptureStream {
         int headroom = FRAME_HEADROOM + verdict;
         boolean gap = lost > 0;
         boolean scoresLost = false;
+        CaptureRecords records = tick.records;
         if (gap) {
-            long at = tick.records.isEmpty() ? tick.nanos : tick.records.nanos(0);
+            long at = records.isEmpty() ? tick.nanos : records.nanos(0);
             record(IntakeWire.GAP, at, IntakeWire.gap(lost));
         }
-        boolean owed = owedWorld && policy.dimension().length > 0;
+        Policy activePolicy = policy;
+        boolean[] sbPolicy = activePolicy.serverbound();
+        boolean[] cbPolicy = activePolicy.clientbound();
+        boolean[] dimPolicy = activePolicy.dimension();
+        boolean owed = owedWorld && dimPolicy.length > 0;
         if (owed) {
-            long at = tick.records.isEmpty() ? tick.nanos : tick.records.nanos(0);
+            long at = records.isEmpty() ? tick.nanos : records.nanos(0);
             if (IntakeWire.validDimension(worldMinY, worldHeight)) {
                 record(IntakeWire.WORLD, at, IntakeWire.world(worldMinY, worldHeight));
             }
@@ -1117,18 +1133,22 @@ public final class CaptureStream {
             if (meta != null) record(IntakeWire.META, at, meta);
         }
         boolean lostWorld = false;
-        long[] serverTicks = serverTicks(tick.records);
+        boolean hasServerTicks = lastEndOfTick >= 0 && records.unstampedClientbound() == 0;
         int serverbound = 0;
         int nextAction = 0;
+        List<ActionRef> tickActions = tick.actions;
+        int actionCount = tickActions.size();
         long previousTick = -1;
         resolvedExtra = 0;
         long[] emitted = framePings;
         int pingAt = -1;
         int emittedPings = 0;
-        CaptureRecords records = tick.records;
-        for (int index = 0; index < records.size(); index++) {
-            if (records.unstripped(index) && textStripped) continue;
-            int kind = records.kind(index);
+        boolean stripText = textStripped;
+        int recordCount = records.size();
+        for (int index = 0; index < recordCount; index++) {
+            if (stripText && records.unstripped(index)) continue;
+            int rawKind = records.kind(index);
+            int kind = rawKind;
             int id = records.id(index);
             byte[] payload = records.bytes(index);
             int offset = records.offset(index);
@@ -1137,47 +1157,53 @@ public final class CaptureStream {
             byte[] meta = null;
             int limit;
             long probe = NO_WIRE_ID;
-            boolean ping = framePingCount > 0 && kind == IntakeWire.CLIENTBOUND && id == pingPacket;
-            if (ping) pingAt++;
-            if (kind == IntakeWire.META) {
-                limit = MAX_META_BYTES;
-            } else if (terrainRecord(kind) || kind == IntakeWire.CHUNK_HEADER) {
-                limit = MAX_CLIENTBOUND_BYTES;
-            } else if (kind == IntakeWire.WORLD) {
-                limit = 16;
-            } else if (kind == IntakeWire.SERVERBOUND) {
-                if (!Policy.has(policy.serverbound(), id)) continue;
-                limit = MAX_SERVERBOUND_BYTES;
-                if (id == pongPacket)
-                    probe = IntakeWire.bareId(payload, offset, length, pongPacket, NO_WIRE_ID);
-            } else if (Policy.has(policy.dimension(), id)) {
-                Session session = records.session(index);
-                meta = IntakeWire.meta(session.entityId(), session.gameMode(), session.dimension());
-                if (!IntakeWire.validDimension(records.minY(index), records.height(index))) {
-                    if (meta != null && fits(meta.length, maxFrameBytes, headroom))
-                        record(IntakeWire.META, records.nanos(index), meta);
-                    continue;
+            boolean ping = false;
+            switch (rawKind) {
+                case IntakeWire.SERVERBOUND -> {
+                    if (!Policy.has(sbPolicy, id)) continue;
+                    limit = MAX_SERVERBOUND_BYTES;
+                    if (id == pongPacket)
+                        probe = IntakeWire.bareId(payload, offset, length, pongPacket, NO_WIRE_ID);
                 }
-                kind = IntakeWire.WORLD;
-                payload = IntakeWire.world(records.minY(index), records.height(index));
-                offset = 0;
-                length = payload.length;
-                limit = 16;
-            } else if (Policy.has(policy.clientbound(), id)) {
-                limit = MAX_CLIENTBOUND_BYTES;
-                if (id == pingPacket) {
-                    probe = IntakeWire.bare(length, pingPacket) ? framePings[pingAt] : NO_WIRE_ID;
-                    if (probe != NO_WIRE_ID) {
-                        kind = IntakeWire.PING_MARKER;
-                        payload = NO_BODY;
+                case IntakeWire.META -> limit = MAX_META_BYTES;
+                case IntakeWire.SECTION, IntakeWire.BLOCK, IntakeWire.SECTION_GONE, IntakeWire.CHUNK_HEADER ->
+                    limit = MAX_CLIENTBOUND_BYTES;
+                case IntakeWire.WORLD -> limit = 16;
+                default -> {
+                    if (framePingCount > 0 && rawKind == IntakeWire.CLIENTBOUND && id == pingPacket) {
+                        ping = true;
+                        pingAt++;
+                    }
+                    if (Policy.has(dimPolicy, id)) {
+                        Session session = records.session(index);
+                        meta = IntakeWire.meta(session.entityId(), session.gameMode(), session.dimension());
+                        if (!IntakeWire.validDimension(records.minY(index), records.height(index))) {
+                            if (meta != null && fits(meta.length, maxFrameBytes, headroom))
+                                record(IntakeWire.META, records.nanos(index), meta);
+                            continue;
+                        }
+                        kind = IntakeWire.WORLD;
+                        payload = IntakeWire.world(records.minY(index), records.height(index));
                         offset = 0;
-                        length = 0;
+                        length = payload.length;
+                        limit = 16;
+                    } else if (Policy.has(cbPolicy, id)) {
+                        limit = MAX_CLIENTBOUND_BYTES;
+                        if (ping) {
+                            probe = IntakeWire.bare(length, pingPacket) ? framePings[pingAt] : NO_WIRE_ID;
+                            if (probe != NO_WIRE_ID) {
+                                kind = IntakeWire.PING_MARKER;
+                                payload = NO_BODY;
+                                offset = 0;
+                                length = 0;
+                            }
+                        }
+                    } else {
+                        continue;
                     }
                 }
-            } else {
-                continue;
             }
-            int resolved = resolvedLength(kind, tappedLength, length);
+            int resolved = kind == IntakeWire.PING_MARKER ? tappedLength : length;
             if (length > limit || !fits(resolved + (meta == null ? 0 : meta.length), maxFrameBytes, headroom)) {
                 // What the service would refuse becomes a gap; one per run of them.
                 if (!gap) record(IntakeWire.GAP, records.nanos(index), IntakeWire.gap(0));
@@ -1186,7 +1212,7 @@ public final class CaptureStream {
                     teams.scoreboard.lost(tick.index);
                     scoresLost = true;
                 }
-                if (terrainRecord(records.kind(index)) || records.kind(index) == IntakeWire.WORLD) {
+                if (terrainRecord(rawKind) || rawKind == IntakeWire.WORLD) {
                     omitted(tick).set(id);
                 } else if (kind == IntakeWire.WORLD) {
                     lostWorld = true;
@@ -1201,44 +1227,40 @@ public final class CaptureStream {
             }
             int skipped = 0;
             if (probe != NO_WIRE_ID) {
-                if (unanswered == null) {
-                    unanswered = spare;
-                    unanswered.clear();
-                    unanswered.addAll(pendingPings);
-                }
                 if (kind == IntakeWire.PING_MARKER) {
-                    if (unanswered.size() == IntakeWire.MAX_PENDING_PINGS) unanswered.removeInt(0);
-                    unanswered.add((int) probe);
+                    pushPending((int) probe);
+                    resolvedExtra += growth(0, tappedLength);
                 } else {
-                    int answered = unanswered.indexOf((int) probe);
-                    unanswered.removeElements(0, answered + 1);
+                    int answered = answerPending((int) probe);
                     if (answered == 0) {
                         kind = IntakeWire.PONG_MARKER;
                         payload = NO_BODY;
                         offset = 0;
                         length = 0;
+                        resolvedExtra += growth(0, tappedLength);
                     } else if (answered > 0) {
                         skipped = answered;
                     }
                 }
             }
-            resolvedExtra += growth(length, resolvedLength(kind, tappedLength, length));
             if (kind == IntakeWire.CLIENTBOUND || kind == IntakeWire.PING_MARKER) {
                 int tickDelta = 0;
-                if (serverTicks != null) {
-                    long serverTick = serverTicks[index];
-                    if (previousTick < 0) builder.serverTick(serverTick);
-                    else tickDelta = Math.toIntExact(serverTick - previousTick);
-                    previousTick = serverTick;
+                if (hasServerTicks) {
+                    long serverTick = records.serverTick(index);
+                    if (serverTick != previousTick) {
+                        if (previousTick < 0) builder.serverTick(serverTick);
+                        else tickDelta = Math.toIntExact(serverTick - previousTick);
+                        previousTick = serverTick;
+                    }
                 }
                 record(kind, records.nanos(index), payload, offset, length, tickDelta, records.pingKind(index), 0);
             } else {
                 record(kind, records.nanos(index), payload, offset, length, 0, 0, skipped);
             }
-            if (records.kind(index) == IntakeWire.SERVERBOUND) {
+            if (rawKind == IntakeWire.SERVERBOUND) {
                 // Actions are in tap order, so a position past -1 never goes back.
-                while (nextAction < tick.actions.size() && tick.actions.get(nextAction).position <= index) {
-                    ActionRef action = tick.actions.get(nextAction++);
+                while (nextAction < actionCount && tickActions.get(nextAction).position <= index) {
+                    ActionRef action = tickActions.get(nextAction++);
                     if (action.position == index) action.index = serverbound;
                 }
                 serverbound++;
@@ -1261,17 +1283,12 @@ public final class CaptureStream {
         builder.build(player, seq, record);
         builder.clear();
         boolean sent = sink.send(record, length, resolvedExtra);
-        List<ActionRef> framed = tick.actions;
-        for (int i = 0; i < framed.size(); i++) framed.get(i).state = sent ? ActionRef.SENT : ActionRef.LOST;
+        for (int i = 0; i < actionCount; i++) tickActions.get(i).state = sent ? ActionRef.SENT : ActionRef.LOST;
         if (sent) {
             teams.scoreboard.sent(tick.index);
             outcomesSent.addAndGet(sending.size());
             lostSending = 0;
             owedWorld = lostWorld;
-            if (unanswered != null) {
-                spare = pendingPings;
-                pendingPings = unanswered;
-            }
             for (int i = 0; i < emittedPings; i++) pingIds[(int) (pings++ % PING_HISTORY)] = emitted[i];
             if (tick.missing) {
                 lastEngine = null;
@@ -1280,6 +1297,12 @@ public final class CaptureStream {
                 lastEngine = engine;
             }
         } else {
+            for (int i = undoCount - 1; i >= 0; i--) {
+                long entry = pendingUndo[i];
+                pendingRing[(int) (entry >>> 32)] = (int) entry;
+            }
+            pendingHead = savedPendingHead;
+            pendingSize = savedPendingSize;
             lastEngine = null;
             teams.scoreboard.lost(tick.index);
             for (int i = sending.size() - 1; i >= 0; i--) outcomes.addFirst(sending.get(i));
@@ -1289,6 +1312,8 @@ public final class CaptureStream {
             lostSending = lost + 1;
             owedWorld |= owed || tick.world || lostWorld;
         }
+        undoCount = 0;
+        if (pendingUndo.length > IntakeWire.MAX_PENDING_PINGS) pendingUndo = new long[8];
         settle(tick, sent);
     }
 
@@ -1380,19 +1405,60 @@ public final class CaptureStream {
         return tick.omittedTerrain;
     }
 
+    /** Appends a ping marker's wire id to the pending ring, evicting the oldest when full, recording undo state. */
+    private void pushPending(int probe) {
+        int slot;
+        if (pendingSize == IntakeWire.MAX_PENDING_PINGS) {
+            slot = pendingHead;
+            pendingHead = (slot + 1) & PENDING_MASK;
+        } else {
+            slot = (pendingHead + pendingSize) & PENDING_MASK;
+            pendingSize++;
+        }
+        if (undoCount == pendingUndo.length) pendingUndo = Arrays.copyOf(pendingUndo, pendingUndo.length * 2);
+        pendingUndo[undoCount++] = ((long) slot << 32) | (pendingRing[slot] & 0xFFFFFFFFL);
+        pendingRing[slot] = probe;
+    }
+
+    /**
+     * Answers pending ping {@code probe} in the ring: returns 0 if it is the oldest pending ping, {@code k > 0} if
+     * {@code k} older pings were skipped (removing them and {@code probe}), or -1 if {@code probe} is not pending.
+     */
+    private int answerPending(int probe) {
+        int size = pendingSize;
+        if (size == 0) return -1;
+        int head = pendingHead;
+        int[] ring = pendingRing;
+        if (ring[head] == probe) {
+            pendingHead = (head + 1) & PENDING_MASK;
+            pendingSize = size - 1;
+            return 0;
+        }
+        for (int i = 1; i < size; i++) {
+            if (ring[(head + i) & PENDING_MASK] == probe) {
+                pendingHead = (head + i + 1) & PENDING_MASK;
+                pendingSize = size - (i + 1);
+                return i;
+            }
+        }
+        return -1;
+    }
+
     /**
      * Fills {@link #framePings} with the wire ids of the pings this tick will carry, in order, {@link #NO_WIRE_ID} for
      * one without, and returns how many: every ping counts, as the service counts them, whatever its body.
      */
     private int pings(Tick tick) {
-        if (pingPacket < 0 || !Policy.has(policy.clientbound(), pingPacket)) return 0;
-        int count = 0;
         CaptureRecords records = tick.records;
+        if (pingPacket < 0 || !records.hasPings() || !Policy.has(policy.clientbound(), pingPacket)) return 0;
+        int expected = records.pingCount();
+        if (framePings.length < expected) framePings = new long[Math.max(expected, framePings.length * 2)];
+        int count = 0;
         for (int index = 0; index < records.size(); index++) {
             if (records.kind(index) != IntakeWire.CLIENTBOUND || records.id(index) != pingPacket) continue;
-            if (count == framePings.length) framePings = Arrays.copyOf(framePings, count * 2);
             framePings[count++] = IntakeWire.pingId(
                     records.bytes(index), records.offset(index), records.length(index), pingPacket, NO_WIRE_ID);
+            if (count == expected) break;
         }
         return count;
     }
@@ -1407,12 +1473,6 @@ public final class CaptureStream {
         return -1;
     }
 
-    /** The payload bytes the service resolves a record to: a probe marker's packet. */
-    private static int resolvedLength(int kind, int tapped, int payload) {
-        if (kind == IntakeWire.PING_MARKER || kind == IntakeWire.PONG_MARKER) return tapped;
-        return payload;
-    }
-
     /** What a record grows by once its payload of {@code payload} bytes resolves to {@code resolved}, length included. */
     private static int growth(int payload, int resolved) {
         return resolved
@@ -1424,25 +1484,6 @@ public final class CaptureStream {
     /** Sized as the service reads the frame: probe markers at their resolved length. */
     private boolean fits(int payloadBytes, int maxFrameBytes, int headroom) {
         return builder.bytes() + resolvedExtra + payloadBytes + headroom <= maxFrameBytes;
-    }
-
-    /**
-     * Each record's server tick, by index, for the clientbound ones, as {@link #endOfTick} last set it. Null when a
-     * clientbound record has none, so a frame's are all known or none.
-     */
-    private long[] serverTicks(CaptureRecords records) {
-        if (lastEndOfTick < 0) return null;
-        long[] ticks = serverTickScratch;
-        if (ticks.length < records.size()) {
-            ticks = new long[Math.max(records.size(), ticks.length * 2)];
-            if (ticks.length <= MAX_PRESIZED_RECORDS) serverTickScratch = ticks;
-        }
-        for (int i = 0; i < records.size(); i++) {
-            if (records.kind(i) != IntakeWire.CLIENTBOUND) continue;
-            if (records.serverTick(i) < 0) return null;
-            ticks[i] = records.serverTick(i);
-        }
-        return ticks;
     }
 
     /** Times run on from the player's previous record, from the JOIN; never backwards. */
@@ -1509,7 +1550,7 @@ public final class CaptureStream {
 
     /** Nanoseconds rounded to the nearest microsecond. */
     static long micros(long nanos) {
-        return Math.floorDiv(nanos + 500, 1000);
+        return nanos >= 0 ? (nanos + 500L) / 1000L : Math.floorDiv(nanos + 500L, 1000L);
     }
 
     /**
@@ -1572,7 +1613,10 @@ public final class CaptureStream {
         lastMicros = 0;
         tapped = null;
         pings = 0;
-        pendingPings.clear();
+        pendingHead = 0;
+        pendingSize = 0;
+        undoCount = 0;
+        if (pendingUndo.length > 64) pendingUndo = new long[8];
         lastEndOfTick = -1;
         lastEngine = null;
         sinceKeyframe = 0;

@@ -48,8 +48,7 @@ import java.util.UUID;
  * The intake service's protocol 5, whose contract is {@code common/src/main/proto/intake/v3/intake.proto}
  * (the service's schema under this project's package). A socket message is a flags byte, then an {@code Intake}: its
  * {@code IntakeMessage} entries back to back, each written on its own as a queued record. FRAME, its records and
- * VERDICT are written here with {@link CodedOutputStream} into arrays sized beforehand; JOIN, LEAVE, META and replies
- * use the generated classes.
+ * VERDICT are written directly into arrays here; JOIN, LEAVE, META and replies use the generated classes.
  */
 public final class IntakeWire {
     /**
@@ -565,6 +564,85 @@ public final class IntakeWire {
         return at;
     }
 
+    /** {@code value}'s bytes least significant first, as {@link CodedOutputStream#writeFixed64NoTag} writes it. */
+    private static int putLittleEndian64(byte[] out, int at, long value) {
+        out[at] = (byte) value;
+        out[at + 1] = (byte) (value >>> 8);
+        out[at + 2] = (byte) (value >>> 16);
+        out[at + 3] = (byte) (value >>> 24);
+        out[at + 4] = (byte) (value >>> 32);
+        out[at + 5] = (byte) (value >>> 40);
+        out[at + 6] = (byte) (value >>> 48);
+        out[at + 7] = (byte) (value >>> 56);
+        return at + 8;
+    }
+
+    /** UTF-8 byte length of {@code value}, matching {@link CodedOutputStream#computeStringSizeNoTag}. */
+    private static int utf8Length(String value) {
+        int length = value.length();
+        int i = 0;
+        while (i < length && value.charAt(i) < 0x80) i++;
+        if (i == length) return length;
+        int bytes = length;
+        for (; i < length; i++) {
+            char c = value.charAt(i);
+            if (c < 0x80) continue;
+            if (c < 0x800) {
+                bytes++;
+            } else if (Character.isSurrogate(c)) {
+                if (Character.isHighSurrogate(c) && i + 1 < length && Character.isLowSurrogate(value.charAt(i + 1))) {
+                    bytes += 2;
+                    i++;
+                } else {
+                    return value.getBytes(StandardCharsets.UTF_8).length;
+                }
+            } else {
+                bytes += 2;
+            }
+        }
+        return bytes;
+    }
+
+    /** Writes {@code value} as UTF-8 into {@code out} from {@code at}; returns the index past it. */
+    private static int putUtf8(byte[] out, int at, String value) {
+        int length = value.length();
+        int start = at;
+        int i = 0;
+        while (i < length) {
+            char c = value.charAt(i);
+            if (c >= 0x80) break;
+            out[at++] = (byte) c;
+            i++;
+        }
+        if (i == length) return at;
+        for (; i < length; i++) {
+            char c = value.charAt(i);
+            if (c < 0x80) {
+                out[at++] = (byte) c;
+            } else if (c < 0x800) {
+                out[at++] = (byte) (0xC0 | c >>> 6);
+                out[at++] = (byte) (0x80 | c & 0x3F);
+            } else if (Character.isSurrogate(c)) {
+                if (Character.isHighSurrogate(c) && i + 1 < length && Character.isLowSurrogate(value.charAt(i + 1))) {
+                    int cp = Character.toCodePoint(c, value.charAt(++i));
+                    out[at++] = (byte) (0xF0 | cp >>> 18);
+                    out[at++] = (byte) (0x80 | cp >>> 12 & 0x3F);
+                    out[at++] = (byte) (0x80 | cp >>> 6 & 0x3F);
+                    out[at++] = (byte) (0x80 | cp & 0x3F);
+                } else {
+                    byte[] fallback = value.getBytes(StandardCharsets.UTF_8);
+                    System.arraycopy(fallback, 0, out, start, fallback.length);
+                    return start + fallback.length;
+                }
+            } else {
+                out[at++] = (byte) (0xE0 | c >>> 12);
+                out[at++] = (byte) (0x80 | c >>> 6 & 0x3F);
+                out[at++] = (byte) (0x80 | c & 0x3F);
+            }
+        }
+        return at;
+    }
+
     /** {@code value} as an unsigned varint, as {@link CodedOutputStream#writeUInt32NoTag} writes it. */
     private static int putUInt32(byte[] out, int at, int value) {
         while ((value & ~0x7F) != 0) {
@@ -661,9 +739,10 @@ public final class IntakeWire {
             Integer velocityPing) {}
 
     /**
-     * Writes VERDICT bodies into one array it keeps and grows, valid until the next write: fields in number order, a
-     * nested message's length computed before it is written. Engine fields sent on change go out when they differ from
-     * {@code last}, all of them when {@code last} is null. One per stream; only touched on its event loop.
+     * Writes VERDICT bodies into one array it keeps and grows, valid until the next write: fields in number order, with
+     * nested message lengths sized up front or backpatched into a 1-byte length slot for fixed-bound sub-messages.
+     * Engine fields sent on change go out when they differ from {@code last}, all of them when {@code last} is null.
+     * One per stream; only touched on its event loop.
      */
     public static final class VerdictWriter {
         private byte[] buffer = new byte[256];
@@ -718,88 +797,284 @@ public final class IntakeWire {
                 long frameSeq,
                 List<byte[]> outcomes,
                 List<Setback> setbacks) {
-            int flagCount = Math.min(flags.size(), MAX_FLAGS);
-            int setbackCount = missing ? 0 : Math.min(setbacks.size(), MAX_SETBACKS);
-            int geometryCount = Math.min(geometries.size(), MAX_GEOMETRIES);
-            int size = outcomesSize(frameSeq, outcomes);
-            size += missing
-                    ? CodedOutputStream.computeBoolSize(VERDICT_MISSING, true)
-                    : verdictSize(
-                            bits,
-                            tickEndSeq,
-                            flags,
-                            flagCount,
-                            target,
-                            geometries,
-                            geometryCount,
-                            engine,
-                            last,
-                            velocityPing);
-            for (int i = 0; i < setbackCount; i++) size += nested(SETBACKS, setbackSize(setbacks.get(i)));
-            if (size > buffer.length) buffer = new byte[Math.max(size, buffer.length * 2)];
-            CodedOutputStream out = CodedOutputStream.newInstance(buffer, 0, size);
-            try {
-                if (missing) {
-                    out.writeBool(VERDICT_MISSING, true);
-                    writeOutcomes(out, frameSeq, outcomes);
-                } else {
-                    if (bits != 0) out.writeUInt64(CONDITIONS, bits);
-                    if (target != null) {
-                        out.writeTag(TARGET, 2);
-                        out.writeUInt32NoTag(targetSize(target));
-                        writeTarget(out, target);
-                    }
-                    for (int i = 0; i < geometryCount; i++) {
-                        Geometry geometry = geometries.get(i);
-                        if (!valid(geometry)) continue;
-                        out.writeTag(GEOMETRY, 2);
-                        out.writeUInt32NoTag(geometrySize(geometry));
-                        writeGeometry(out, geometry);
-                    }
-                    out.writeUInt64(TICK_END_SEQ, tickEndSeq);
-                    for (int i = 0; i < flagCount; i++) {
-                        Flag flag = flags.get(i);
-                        out.writeTag(FLAGS, 2);
-                        out.writeUInt32NoTag(flagSize(flag));
-                        writeFlag(out, flag);
-                    }
-                    writeOutcomes(out, frameSeq, outcomes);
-                    if (engine != null) writeEngine(out, engine, last, velocityPing);
-                    for (int i = 0; i < setbackCount; i++) {
-                        Setback setback = setbacks.get(i);
-                        out.writeTag(SETBACKS, 2);
-                        out.writeUInt32NoTag(setbackSize(setback));
-                        writeSetback(out, setback);
-                    }
-                }
-                out.checkNoSpaceLeft();
-            } catch (IOException impossible) {
-                throw new UncheckedIOException(impossible);
+            if (missing) {
+                byte[] out = buffer;
+                out[0] = (byte) (VERDICT_MISSING << 3 | WireFormat.WIRETYPE_VARINT);
+                out[1] = 1;
+                return writeOutcomes(2, frameSeq, outcomes);
             }
-            return size;
+            int at = 0;
+            byte[] out = buffer;
+            if (bits != 0) {
+                out[at++] = (byte) (CONDITIONS << 3 | WireFormat.WIRETYPE_VARINT);
+                at = putUInt64(out, at, bits);
+            }
+            if (target != null) {
+                out[at++] = (byte) (TARGET << 3 | WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                int lenPos = at++;
+                if (target.entityId() != 0) {
+                    out[at++] = (byte) (1 << 3 | WireFormat.WIRETYPE_VARINT);
+                    at = putUInt32(out, at, target.entityId());
+                }
+                if (onTarget(target)) {
+                    out[at++] = (byte) (2 << 3 | WireFormat.WIRETYPE_FIXED64);
+                    at = putLittleEndian64(out, at, Double.doubleToRawLongBits(target.reach()));
+                }
+                out[lenPos] = (byte) (at - lenPos - 1);
+            }
+            int geometryCount = Math.min(geometries.size(), MAX_GEOMETRIES);
+            if (geometryCount > 0) {
+                at = writeGeometries(at, geometries, geometryCount);
+            }
+            out = ensure(at, 11);
+            out[at++] = (byte) (TICK_END_SEQ << 3 | WireFormat.WIRETYPE_VARINT);
+            at = putUInt64(out, at, tickEndSeq);
+            int flagCount = Math.min(flags.size(), MAX_FLAGS);
+            if (flagCount > 0) {
+                at = writeFlags(at, flags, flagCount);
+            }
+            if (!outcomes.isEmpty()) {
+                at = writeOutcomes(at, frameSeq, outcomes);
+            }
+            if (engine != null) {
+                at = writeEngine(at, engine, last, velocityPing);
+            }
+            int setbackCount = Math.min(setbacks.size(), MAX_SETBACKS);
+            if (setbackCount > 0) {
+                at = writeSetbacks(at, setbacks, setbackCount);
+            }
+            return at;
         }
 
-        private static int verdictSize(
-                long bits,
-                long tickEndSeq,
-                List<Flag> flags,
-                int flagCount,
-                Target target,
-                List<Geometry> geometries,
-                int geometryCount,
-                Engine engine,
-                Engine last,
-                long velocityPing) {
-            int size = bits != 0 ? CodedOutputStream.computeUInt64Size(CONDITIONS, bits) : 0;
-            if (target != null) size += nested(TARGET, targetSize(target));
+        private byte[] ensure(int at, int extra) {
+            int needed = at + extra;
+            if (needed > buffer.length) {
+                buffer = Arrays.copyOf(buffer, Math.max(needed, buffer.length * 2));
+            }
+            return buffer;
+        }
+
+        private int writeGeometries(int at, List<Geometry> geometries, int geometryCount) {
             for (int i = 0; i < geometryCount; i++) {
                 Geometry geometry = geometries.get(i);
-                if (valid(geometry)) size += nested(GEOMETRY, geometrySize(geometry));
+                if (!valid(geometry)) continue;
+                int eyes = Math.min(geometry.eyes().length / 3, MAX_EYES);
+                int attack = geometry.attack();
+                String type = truncate(geometry.type(), MAX_STRING_BYTES);
+                int typeBytes = utf8Length(type);
+                int eyesBytes = eyes * 3 * 8;
+                boolean reach = hasReach(geometry);
+                int bodySize = (attack != 0 ? 1 + CodedOutputStream.computeUInt32SizeNoTag(attack) : 0)
+                        + 1
+                        + CodedOutputStream.computeUInt32SizeNoTag(typeBytes)
+                        + typeBytes
+                        + (1 + 1 + 6 * 8)
+                        + 1
+                        + CodedOutputStream.computeUInt32SizeNoTag(eyesBytes)
+                        + eyesBytes
+                        + (reach ? 9 : 0);
+                byte[] out = ensure(at, 1 + 5 + bodySize);
+                out[at++] = (byte) (GEOMETRY << 3 | WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                at = putUInt32(out, at, bodySize);
+                if (attack != 0) {
+                    out[at++] = (byte) (1 << 3 | WireFormat.WIRETYPE_VARINT);
+                    at = putUInt32(out, at, attack);
+                }
+                out[at++] = (byte) (2 << 3 | WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                at = putUInt32(out, at, typeBytes);
+                at = putUtf8(out, at, type);
+                out[at++] = (byte) (3 << 3 | WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                out[at++] = 6 * 8;
+                double[] box = geometry.box();
+                for (int j = 0; j < 6; j++) at = putLittleEndian64(out, at, Double.doubleToRawLongBits(box[j]));
+                out[at++] = (byte) (4 << 3 | WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                at = putUInt32(out, at, eyesBytes);
+                double[] eyesArr = geometry.eyes();
+                for (int j = 0, n = eyes * 3; j < n; j++) {
+                    at = putLittleEndian64(out, at, Double.doubleToRawLongBits(eyesArr[j]));
+                }
+                if (reach) {
+                    out[at++] = (byte) (5 << 3 | WireFormat.WIRETYPE_FIXED64);
+                    at = putLittleEndian64(out, at, Double.doubleToRawLongBits(geometry.reach()));
+                }
             }
-            size += CodedOutputStream.computeUInt64Size(TICK_END_SEQ, tickEndSeq);
-            for (int i = 0; i < flagCount; i++) size += nested(FLAGS, flagSize(flags.get(i)));
-            if (engine != null) size += engineSize(engine, last, velocityPing);
-            return size;
+            return at;
+        }
+
+        private int writeFlags(int at, List<Flag> flags, int flagCount) {
+            for (int i = 0; i < flagCount; i++) {
+                Flag flag = flags.get(i);
+                String check = truncate(flag.check(), MAX_KEY_BYTES);
+                int checkBytes = utf8Length(check);
+                int hundredths = hundredths(flag);
+                String verbose = flag.verbose();
+                int verboseBytes = verbose != null ? utf8Length(verbose) : 0;
+                int bodySize = 1
+                        + CodedOutputStream.computeUInt32SizeNoTag(checkBytes)
+                        + checkBytes
+                        + (hundredths != 0 ? 1 + CodedOutputStream.computeUInt32SizeNoTag(hundredths) : 0)
+                        + (verbose != null
+                                ? 1 + CodedOutputStream.computeUInt32SizeNoTag(verboseBytes) + verboseBytes
+                                : 0);
+                byte[] out = ensure(at, 1 + 5 + bodySize);
+                out[at++] = (byte) (FLAGS << 3 | WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                at = putUInt32(out, at, bodySize);
+                out[at++] = (byte) (1 << 3 | WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                at = putUInt32(out, at, checkBytes);
+                at = putUtf8(out, at, check);
+                if (hundredths != 0) {
+                    out[at++] = (byte) (2 << 3 | WireFormat.WIRETYPE_VARINT);
+                    at = putUInt32(out, at, hundredths);
+                }
+                if (verbose != null) {
+                    out[at++] = (byte) (3 << 3 | WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                    at = putUInt32(out, at, verboseBytes);
+                    at = putUtf8(out, at, verbose);
+                }
+            }
+            return at;
+        }
+
+        private int writeOutcomes(int at, long frameSeq, List<byte[]> outcomes) {
+            if (outcomes.isEmpty()) return at;
+            int bodySize = outcomesBodySize(frameSeq, outcomes);
+            byte[] out = ensure(at, 1 + 5 + bodySize);
+            out[at++] = (byte) (OUTCOMES << 3 | WireFormat.WIRETYPE_LENGTH_DELIMITED);
+            at = putUInt32(out, at, bodySize);
+            if (frameSeq > 0) {
+                out[at++] = (byte) (1 << 3 | WireFormat.WIRETYPE_VARINT);
+                at = putUInt64(out, at, frameSeq);
+            }
+            for (int i = 0, n = outcomes.size(); i < n; i++) {
+                byte[] outcome = outcomes.get(i);
+                out[at++] = (byte) (2 << 3 | WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                at = putUInt32(out, at, outcome.length);
+                System.arraycopy(outcome, 0, out, at, outcome.length);
+                at += outcome.length;
+            }
+            return at;
+        }
+
+        private int writeEngine(int at, Engine now, Engine last, long velocityPing) {
+            byte[] out = ensure(at, 89);
+            if (now.tick() != 0) {
+                out[at++] = (byte) (ENGINE_TICK << 3 | WireFormat.WIRETYPE_VARINT);
+                at = putUInt64(out, at, now.tick());
+            }
+            boolean hasGround = now.ground() >= 0;
+            boolean full = full(last);
+            if (hasGround) {
+                if (full || last.ground() != now.ground()) {
+                    out[at++] = (byte) (GROUND << 3 | WireFormat.WIRETYPE_VARINT);
+                    at = putInt32(out, at, now.ground());
+                }
+                if (full || last.noJumpDelay() != now.noJumpDelay()) {
+                    out[at++] = (byte) (NO_JUMP_DELAY << 3 | WireFormat.WIRETYPE_VARINT);
+                    at = putUInt32(out, at, now.noJumpDelay());
+                }
+            }
+            if (now.velocity()) {
+                out[at++] = (byte) (VELOCITY << 3 | WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                int lenPos = at++;
+                if (velocityPing >= 0) {
+                    out[at++] = (byte) (1 << 3 | WireFormat.WIRETYPE_VARINT);
+                    at = putUInt64(out, at, velocityPing);
+                }
+                out[lenPos] = (byte) (at - lenPos - 1);
+            }
+            if (hasGround) {
+                if (full
+                        || last.fall() != now.fall()
+                        || last.fallMin() != now.fallMin()
+                        || last.fallMax() != now.fallMax()) {
+                    out[at++] = (byte) (FALL << 3 | WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                    int lenPos = at++;
+                    if (now.fall() != 0) {
+                        out[at++] = (byte) (1 << 3 | WireFormat.WIRETYPE_VARINT);
+                        at = putUInt32(out, at, now.fall());
+                    }
+                    if (now.fallMin() != 0) {
+                        out[at++] = (byte) (2 << 3 | WireFormat.WIRETYPE_VARINT);
+                        at = putUInt32(out, at, now.fallMin());
+                    }
+                    if (now.fallMax() != 0) {
+                        out[at++] = (byte) (3 << 3 | WireFormat.WIRETYPE_VARINT);
+                        at = putUInt32(out, at, now.fallMax());
+                    }
+                    out[lenPos] = (byte) (at - lenPos - 1);
+                }
+                if (full || last.context() != now.context() || last.friction() != now.friction()) {
+                    out[at++] = (byte) (CONTEXT << 3 | WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                    int lenPos = at++;
+                    if (now.context() != 0) {
+                        out[at++] = (byte) (1 << 3 | WireFormat.WIRETYPE_VARINT);
+                        at = putUInt32(out, at, now.context());
+                    }
+                    if (now.friction() != 0) {
+                        out[at++] = (byte) (2 << 3 | WireFormat.WIRETYPE_VARINT);
+                        at = putUInt32(out, at, now.friction());
+                    }
+                    out[lenPos] = (byte) (at - lenPos - 1);
+                }
+            }
+            if (last == null || last.usingItem() != now.usingItem()) {
+                out[at++] = (byte) (USING_ITEM << 3 | WireFormat.WIRETYPE_VARINT);
+                out[at++] = (byte) (now.usingItem() ? 1 : 0);
+            }
+            if (hasGround
+                    && (full
+                            || last.forward() != now.forward()
+                            || last.strafe() != now.strafe()
+                            || last.sneaking() != now.sneaking())) {
+                at = putTag(out, at, INPUT, WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                int lenPos = at++;
+                if (now.forward() != 0) {
+                    out[at++] = (byte) (1 << 3 | WireFormat.WIRETYPE_VARINT);
+                    at = putUInt32(out, at, CodedOutputStream.encodeZigZag32(now.forward()));
+                }
+                if (now.strafe() != 0) {
+                    out[at++] = (byte) (2 << 3 | WireFormat.WIRETYPE_VARINT);
+                    at = putUInt32(out, at, CodedOutputStream.encodeZigZag32(now.strafe()));
+                }
+                if (now.sneaking()) {
+                    out[at++] = (byte) (3 << 3 | WireFormat.WIRETYPE_VARINT);
+                    out[at++] = 1;
+                }
+                out[lenPos] = (byte) (at - lenPos - 1);
+            }
+            return at;
+        }
+
+        private int writeSetbacks(int at, List<Setback> setbacks, int setbackCount) {
+            for (int i = 0; i < setbackCount; i++) {
+                Setback setback = setbacks.get(i);
+                int kind = setback.kind();
+                String cause = present(setback.cause()) ? truncate(setback.cause(), MAX_KEY_BYTES) : null;
+                String check = present(setback.check()) ? truncate(setback.check(), MAX_KEY_BYTES) : null;
+                int causeBytes = cause != null ? utf8Length(cause) : 0;
+                int checkBytes = check != null ? utf8Length(check) : 0;
+                int bodySize = (kind != 0 ? 1 + CodedOutputStream.computeEnumSizeNoTag(kind) : 0)
+                        + (cause != null ? 1 + CodedOutputStream.computeUInt32SizeNoTag(causeBytes) + causeBytes : 0)
+                        + (check != null ? 1 + CodedOutputStream.computeUInt32SizeNoTag(checkBytes) + checkBytes : 0);
+                byte[] out = ensure(at, 2 + 5 + bodySize);
+                at = putTag(out, at, SETBACKS, WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                at = putUInt32(out, at, bodySize);
+                if (kind != 0) {
+                    out[at++] = (byte) (1 << 3 | WireFormat.WIRETYPE_VARINT);
+                    at = putInt32(out, at, kind);
+                }
+                if (cause != null) {
+                    out[at++] = (byte) (2 << 3 | WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                    at = putUInt32(out, at, causeBytes);
+                    at = putUtf8(out, at, cause);
+                }
+                if (check != null) {
+                    out[at++] = (byte) (3 << 3 | WireFormat.WIRETYPE_LENGTH_DELIMITED);
+                    at = putUInt32(out, at, checkBytes);
+                    at = putUtf8(out, at, check);
+                }
+            }
+            return at;
         }
     }
 
@@ -809,16 +1084,6 @@ public final class IntakeWire {
 
     private static boolean onTarget(Target target) {
         return target.reach() != null && Double.isFinite(target.reach()) && target.reach() >= 0;
-    }
-
-    private static int targetSize(Target target) {
-        int size = target.entityId() != 0 ? CodedOutputStream.computeUInt32Size(1, target.entityId()) : 0;
-        return onTarget(target) ? size + CodedOutputStream.computeDoubleSize(2, target.reach()) : size;
-    }
-
-    private static void writeTarget(CodedOutputStream out, Target target) throws IOException {
-        if (target.entityId() != 0) out.writeUInt32(1, target.entityId());
-        if (onTarget(target)) out.writeDouble(2, target.reach());
     }
 
     private static boolean valid(Geometry geometry) {
@@ -834,189 +1099,22 @@ public final class IntakeWire {
         return geometry.reach() != null && Double.isFinite(geometry.reach()) && geometry.reach() >= 0;
     }
 
-    private static int geometrySize(Geometry geometry) {
-        int eyes = Math.min(geometry.eyes().length / 3, MAX_EYES);
-        int size = geometry.attack() != 0 ? CodedOutputStream.computeUInt32Size(1, geometry.attack()) : 0;
-        size += CodedOutputStream.computeStringSize(2, truncate(geometry.type(), MAX_STRING_BYTES));
-        size += nested(3, 6 * 8);
-        size += nested(4, eyes * 3 * 8);
-        return hasReach(geometry) ? size + CodedOutputStream.computeDoubleSize(5, geometry.reach()) : size;
-    }
-
-    private static void writeGeometry(CodedOutputStream out, Geometry geometry) throws IOException {
-        int eyes = Math.min(geometry.eyes().length / 3, MAX_EYES);
-        if (geometry.attack() != 0) out.writeUInt32(1, geometry.attack());
-        out.writeString(2, truncate(geometry.type(), MAX_STRING_BYTES));
-        out.writeTag(3, 2);
-        out.writeUInt32NoTag(6 * 8);
-        for (double bound : geometry.box()) out.writeDoubleNoTag(bound);
-        out.writeTag(4, 2);
-        out.writeUInt32NoTag(eyes * 3 * 8);
-        for (int i = 0; i < eyes * 3; i++) out.writeDoubleNoTag(geometry.eyes()[i]);
-        if (hasReach(geometry)) out.writeDouble(5, geometry.reach());
-    }
-
     private static int hundredths(Flag flag) {
         return (int) Math.min(Math.max(0, flag.hundredths()), Integer.MAX_VALUE);
-    }
-
-    private static int flagSize(Flag flag) {
-        int size = CodedOutputStream.computeStringSize(1, truncate(flag.check(), MAX_KEY_BYTES));
-        int hundredths = hundredths(flag);
-        if (hundredths != 0) size += CodedOutputStream.computeUInt32Size(2, hundredths);
-        return flag.verbose() != null ? size + CodedOutputStream.computeStringSize(3, flag.verbose()) : size;
-    }
-
-    private static void writeFlag(CodedOutputStream out, Flag flag) throws IOException {
-        out.writeString(1, truncate(flag.check(), MAX_KEY_BYTES));
-        int hundredths = hundredths(flag);
-        if (hundredths != 0) out.writeUInt32(2, hundredths);
-        if (flag.verbose() != null) out.writeString(3, flag.verbose());
     }
 
     private static boolean present(String text) {
         return text != null && !text.isEmpty();
     }
 
-    private static int setbackSize(Setback setback) {
-        int size = setback.kind() != 0 ? CodedOutputStream.computeEnumSize(1, setback.kind()) : 0;
-        if (present(setback.cause())) {
-            size += CodedOutputStream.computeStringSize(2, truncate(setback.cause(), MAX_KEY_BYTES));
-        }
-        if (present(setback.check())) {
-            size += CodedOutputStream.computeStringSize(3, truncate(setback.check(), MAX_KEY_BYTES));
-        }
-        return size;
-    }
-
-    private static void writeSetback(CodedOutputStream out, Setback setback) throws IOException {
-        if (setback.kind() != 0) out.writeEnum(1, setback.kind());
-        if (present(setback.cause())) out.writeString(2, truncate(setback.cause(), MAX_KEY_BYTES));
-        if (present(setback.check())) out.writeString(3, truncate(setback.check(), MAX_KEY_BYTES));
-    }
-
-    private static int outcomesSize(long frameSeq, List<byte[]> outcomes) {
-        if (outcomes.isEmpty()) return 0;
-        return nested(OUTCOMES, outcomesBodySize(frameSeq, outcomes));
-    }
-
     private static int outcomesBodySize(long frameSeq, List<byte[]> outcomes) {
         int size = frameSeq > 0 ? CodedOutputStream.computeUInt64Size(1, frameSeq) : 0;
-        for (byte[] outcome : outcomes) size += nested(2, outcome.length);
+        for (int i = 0, n = outcomes.size(); i < n; i++) size += nested(2, outcomes.get(i).length);
         return size;
-    }
-
-    private static void writeOutcomes(CodedOutputStream out, long frameSeq, List<byte[]> outcomes) throws IOException {
-        if (outcomes.isEmpty()) return;
-        out.writeTag(OUTCOMES, 2);
-        out.writeUInt32NoTag(outcomesBodySize(frameSeq, outcomes));
-        if (frameSeq > 0) out.writeUInt64(1, frameSeq);
-        for (byte[] outcome : outcomes) out.writeByteArray(2, outcome);
     }
 
     private static boolean full(Engine last) {
         return last == null || last.ground() < 0;
-    }
-
-    private static boolean fallChanged(Engine now, Engine last) {
-        return full(last)
-                || last.fall() != now.fall()
-                || last.fallMin() != now.fallMin()
-                || last.fallMax() != now.fallMax();
-    }
-
-    private static boolean contextChanged(Engine now, Engine last) {
-        return full(last) || last.context() != now.context() || last.friction() != now.friction();
-    }
-
-    private static boolean inputChanged(Engine now, Engine last) {
-        return full(last)
-                || last.forward() != now.forward()
-                || last.strafe() != now.strafe()
-                || last.sneaking() != now.sneaking();
-    }
-
-    private static int fallSize(Engine now) {
-        return uint32Size(1, now.fall()) + uint32Size(2, now.fallMin()) + uint32Size(3, now.fallMax());
-    }
-
-    private static int contextSize(Engine now) {
-        return uint32Size(1, now.context()) + uint32Size(2, now.friction());
-    }
-
-    private static int inputSize(Engine now) {
-        return (now.forward() != 0 ? CodedOutputStream.computeSInt32Size(1, now.forward()) : 0)
-                + (now.strafe() != 0 ? CodedOutputStream.computeSInt32Size(2, now.strafe()) : 0)
-                + (now.sneaking() ? CodedOutputStream.computeBoolSize(3, true) : 0);
-    }
-
-    private static int uint32Size(int field, int value) {
-        return value != 0 ? CodedOutputStream.computeUInt32Size(field, value) : 0;
-    }
-
-    private static int velocitySize(long velocityPing) {
-        return velocityPing >= 0 ? CodedOutputStream.computeUInt64Size(1, velocityPing) : 0;
-    }
-
-    private static int engineSize(Engine now, Engine last, long velocityPing) {
-        int size = now.tick() != 0 ? CodedOutputStream.computeUInt64Size(ENGINE_TICK, now.tick()) : 0;
-        if (now.ground() >= 0) {
-            if (full(last) || last.ground() != now.ground()) {
-                size += CodedOutputStream.computeEnumSize(GROUND, now.ground());
-            }
-            if (full(last) || last.noJumpDelay() != now.noJumpDelay()) {
-                size += CodedOutputStream.computeUInt32Size(NO_JUMP_DELAY, now.noJumpDelay());
-            }
-        }
-        if (now.velocity()) size += nested(VELOCITY, velocitySize(velocityPing));
-        if (now.ground() >= 0) {
-            if (fallChanged(now, last)) size += nested(FALL, fallSize(now));
-            if (contextChanged(now, last)) size += nested(CONTEXT, contextSize(now));
-        }
-        if (last == null || last.usingItem() != now.usingItem()) {
-            size += CodedOutputStream.computeBoolSize(USING_ITEM, now.usingItem());
-        }
-        if (now.ground() >= 0 && inputChanged(now, last)) size += nested(INPUT, inputSize(now));
-        return size;
-    }
-
-    private static void writeEngine(CodedOutputStream out, Engine now, Engine last, long velocityPing)
-            throws IOException {
-        if (now.tick() != 0) out.writeUInt64(ENGINE_TICK, now.tick());
-        if (now.ground() >= 0) {
-            if (full(last) || last.ground() != now.ground()) out.writeEnum(GROUND, now.ground());
-            if (full(last) || last.noJumpDelay() != now.noJumpDelay()) {
-                out.writeUInt32(NO_JUMP_DELAY, now.noJumpDelay());
-            }
-        }
-        if (now.velocity()) {
-            out.writeTag(VELOCITY, 2);
-            out.writeUInt32NoTag(velocitySize(velocityPing));
-            if (velocityPing >= 0) out.writeUInt64(1, velocityPing);
-        }
-        if (now.ground() >= 0) {
-            if (fallChanged(now, last)) {
-                out.writeTag(FALL, 2);
-                out.writeUInt32NoTag(fallSize(now));
-                if (now.fall() != 0) out.writeUInt32(1, now.fall());
-                if (now.fallMin() != 0) out.writeUInt32(2, now.fallMin());
-                if (now.fallMax() != 0) out.writeUInt32(3, now.fallMax());
-            }
-            if (contextChanged(now, last)) {
-                out.writeTag(CONTEXT, 2);
-                out.writeUInt32NoTag(contextSize(now));
-                if (now.context() != 0) out.writeUInt32(1, now.context());
-                if (now.friction() != 0) out.writeUInt32(2, now.friction());
-            }
-        }
-        if (last == null || last.usingItem() != now.usingItem()) out.writeBool(USING_ITEM, now.usingItem());
-        if (now.ground() >= 0 && inputChanged(now, last)) {
-            out.writeTag(INPUT, 2);
-            out.writeUInt32NoTag(inputSize(now));
-            if (now.forward() != 0) out.writeSInt32(1, now.forward());
-            if (now.strafe() != 0) out.writeSInt32(2, now.strafe());
-            if (now.sneaking()) out.writeBool(3, true);
-        }
     }
 
     /**
