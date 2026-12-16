@@ -11,6 +11,7 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.ShulkerBoxShoveResult;
+import ac.cult.cultac.utils.math.Vec3;
 
 public class NoFall implements EngineCheck {
     private static final VanillaStepProof STEP_PROOF = new VanillaStepProof();
@@ -32,9 +33,12 @@ public class NoFall implements EngineCheck {
         final NoFallPseudo noFallPseudo = player.checkManager.getNoFallPseudo();
 
         PistonPushes pushes = result.getSimulationContext().getWorldData().getPistonPushes();
-        // From 26.3 the shulker box block shoves are the packet's last Entity#move calls, and the last sets onGround.
-        boolean shoveMayEndMove =
-                pushes != null && !pushes.getShulkerBoxPush().isEmpty() && !pushes.isShulkerBoxShoveBeforeTravel();
+        // From 26.3 the shulker box block shoves, and the piston shoves that reach the travel's end, are the packet's
+        // last Entity#move calls, and the last sets onGround; one without a downward move clears it.
+        boolean shoveMayEndMove = pushes != null
+                && (!pushes.getShulkerBoxPush().isEmpty() && !pushes.isShulkerBoxShoveBeforeTravel()
+                        || !pushes.getPistonPush().isEmpty()
+                                && player.compensatedWorld.pistons.shovesWithoutDownwardMove(travelEnd(result)));
         ShulkerBoxShoveResult shoveEndsMove = null;
         if (shoveMayEndMove && pushes.getShulkerBoxShovesAfterTravel() != null) {
             // The prediction's trace holds what the shoves left, or nothing when none reached the player.
@@ -94,6 +98,18 @@ public class NoFall implements EngineCheck {
         if (flaggedNoFall) {
             result.setDesiredOnGround(desiredOnGround);
         }
+    }
+
+    /**
+     * The player's box where the travel ends, the reported end less the position-only shove, inside the movement
+     * threshold LocalPlayer#sendPosition withholds.
+     */
+    private static SimpleCollisionBox travelEnd(PredictionResult result) {
+        Vec3 shoved = result.getPositionOnlyDelta();
+        return result.getSimulationContext()
+                .getToActualPose()
+                .offset(-shoved.x, -shoved.y, -shoved.z)
+                .expand(-2.0E-4);
     }
 
     /**

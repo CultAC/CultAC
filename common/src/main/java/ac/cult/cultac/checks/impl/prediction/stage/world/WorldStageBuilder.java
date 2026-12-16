@@ -16,6 +16,7 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext.HardCollidingEnti
 import ac.cult.cultac.checks.impl.prediction.runner.PredictionScratch;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CarriedPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPush;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -283,7 +284,7 @@ public class WorldStageBuilder {
             desyncLastOnGround = DesyncStatus.FALSE;
         } else if (groundAfterShove != null) {
             desyncLastOnGround = DesyncStatus.fromBoolean(groundAfterShove);
-        } else if (!push.getPush().isEmpty()) {
+        } else if (!push.getPush().isEmpty() && !ExternalMovementUncertainty.pushesFollowTravel(player, push)) {
             desyncLastOnGround = DesyncStatus.UNKNOWN;
         }
         if (simulationContext.getVehicle() != null

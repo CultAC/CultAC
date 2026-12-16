@@ -182,6 +182,21 @@ class JavaShulkerBoxShoveCollisionTest {
         JavaTickFixture.assertRejected(result, "GroundSpoof");
     }
 
+    /**
+     * The landing of {@link #aLandingNoShoveReachesStillSetsOnGround} reported a little along the moving block's push
+     * axis: the possible shove holds the offset, but none reaches the travel's end, so the travel still sets
+     * Entity#onGround.
+     */
+    @Test
+    void aLandingReportedAlongThePushAxisStillSetsOnGround() throws Exception {
+        Scenario landing = landingUnderAPiston(5);
+        landing.fake(4, 0.005, 0.0);
+        landing.fakeOnGround = false;
+        PredictionResult result = landing.run();
+        assertNotNull(result);
+        JavaTickFixture.assertRejected(result, "GroundSpoof");
+    }
+
     private static Scenario landingUnderAPiston(int ticks) {
         Scenario landing = new Scenario(ClientVersion.V_26_3, ticks);
         landing.boxes.set(0, new Lid(new BlockPos(1, FLOOR_Y, 0), "up"));

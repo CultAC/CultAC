@@ -405,7 +405,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 // in the carried ground state, including across handleMovePlayer's
                 // position corrections, which do not assign Entity#onGround.
                 // Do this after idle travel too, so it affects the following tick.
+                // From 26.3 Minecraft#tick sends changes after block entities, so a shove that changes onGround
+                // always sends a movement packet.
                 if (this.currentPredictionVehicle() == null
+                        && !this.player.compensatedWorld.pistons.reportsAfterBlockEntities()
                         && this.player.compensatedWorld.pistons.mayHavePushedOnLastClientTick(
                                 GetBoundingBox.getCollisionBoxForPlayer(
                                         this.player, this.player.x, this.player.y, this.player.z))) {

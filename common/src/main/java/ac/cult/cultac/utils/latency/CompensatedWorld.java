@@ -2244,7 +2244,8 @@ public class CompensatedWorld {
         SimpleCollisionBox queryBox = pistons.createPistonQueryBox(context);
         SimpleCollisionBox shoveQuery = pistons.createPistonShoveQueryBox(context, queryBox);
         double shoveMaxX = shoveQuery.maxX, shoveMaxY = shoveQuery.maxY, shoveMaxZ = shoveQuery.maxZ;
-        PistonPushes pistonResult = pistons.tickPlayerInPistonPushingArea(shoveQuery);
+        PistonPushes pistonResult = pistons.tickPlayerInPistonPushingArea(
+                shoveQuery, pistons.reportsAfterBlockEntities() ? context.getToMaxPose() : null);
         // The shulker test reads the query grown by every piston shove the pass found.
         if (shoveQuery != queryBox) {
             queryBox.expand(shoveQuery.maxX - shoveMaxX, shoveQuery.maxY - shoveMaxY, shoveQuery.maxZ - shoveMaxZ);
