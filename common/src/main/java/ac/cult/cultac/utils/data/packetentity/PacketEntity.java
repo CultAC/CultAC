@@ -1618,12 +1618,13 @@ public class PacketEntity {
      * path it still follows by the jump from where its last step left the entity, where the shifted target is collision
      * free; a changed target arriving before that tick takes the snapped position as that reference, so nothing
      * shifts. Before 1.21.5, LivingEntity#aiStep lerps toward the unshifted lerp target. A path whose current location
-     * is not exact is replaced by {@code box}.
+     * is not exact, or the placement a spawn left, is replaced by {@code box}.
      */
     public void snapTo(CultPlayer player, SimpleCollisionBox box, float yaw, float pitch) {
         if (newPacketLocation == null
                 || !newPacketLocation.hasActiveInterpolationTarget()
-                || newPacketLocation.getExactMovementLocation() == null) {
+                || newPacketLocation.getExactMovementLocation() == null
+                || spawnPlacedWithoutInterpolation(player)) {
             setPositionRaw(box, yaw, pitch);
             return;
         }
@@ -1639,6 +1640,13 @@ public class PacketEntity {
             newPacketLocation.setExactRotation(yaw, pitch);
         }
         desyncClientPos = snappedPosition;
+    }
+
+    // Entity#recreateFromPacket places a spawned entity with snapTo and starts no InterpolationHandler path.
+    private boolean spawnPlacedWithoutInterpolation(CultPlayer player) {
+        return newPacketLocation == spawnInterpolation
+                && !newPacketLocation.usesSteppedInterpolation()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
     }
 
     /**
