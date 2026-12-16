@@ -56,6 +56,7 @@ import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -152,6 +153,15 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** The carry a stuck-speed block changed on along its move, re-resolved once the world holds the change. */
     @Nullable
     private JavaPredictionCarry carryWithChangedStuckBlock;
+    /**
+     * A stuck-speed block that changed after the client ended the tick of {@link #lastPrediction}, held until a client
+     * tick ends without committing a prediction.
+     */
+    @Nullable
+    private Vec3 stuckSpeedChangedAfterTick;
+    /** The prediction {@link #stuckSpeedChangedAfterTick} changed after. */
+    @Nullable
+    private PredictionResult stuckSpeedChangedAfterPrediction;
     /** Whether the last client tick ended with the local player a passenger. */
     private boolean rideTicked;
     /** The on-foot candidates a mount temporarily replaces before the first actual passenger tick. */
@@ -361,6 +371,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     public void onPlayerTickEnd(PacketReceiveEvent event) {
+        // LocalPlayer#tick skips LivingEntity#aiStep while removed, in its deathTime-20 tick, and before the level loads.
+        boolean aiStepSkipped = !this.player.packetStateData.receivedMovementThisClientTick
+                && (!this.player.localPlayerTicks() || this.player.localPlayerRemovedThisTick());
         if (!this.player.isBedrockMovement()) {
             if (!this.player.compensatedEntities.vehicles.hasClientPlayerPassengerState()
                     && !this.player.packetStateData.hasPassengerRotationThisClientTick()) {
@@ -420,6 +433,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.stopFlyingAfterTravel();
         }
         this.player.checkManager.getExplosionHandler().afterLocalTravel();
+        this.endTickForChangedStuckSpeed(aiStepSkipped);
     }
 
     private void handleMovePlayer(ServerboundMovePlayer packet, boolean teleport) {
@@ -3236,21 +3250,62 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         Vec3 stuckSpeed = Collisions.getStuckSpeedForBlock(
                                 this.player, to, this.changedBlockCanApplyPowderSnowStuckSpeed(context, pos, to));
                         if (stuckSpeed != null && this.couldChangedStuckSpeedBlockAffectLastMovement(context, pos)) {
-                            this.lastPrediction
-                                    .getSimulationContext()
-                                    .getWorldData()
-                                    .setStuckSpeed(new StuckSpeedData(null, stuckSpeed));
-                            this.validPlayerStartingVels.add(Vec3.ZERO);
-                            if (JavaMovementEngine.contextUsesExactEffects(context)
-                                    && !this.player.isBedrockMovement()
-                                    && this.profileCarry instanceof JavaPredictionCarry carry
-                                    && carry.actor() == this.player.compensatedEntities.getSelf()) {
-                                this.carryWithChangedStuckBlock = carry;
+                            // LivingEntity#aiStep resolves the next move's multiplier in applyEffectsFromBlocks before
+                            // LocalPlayer#sendPosition, and Minecraft#runTick handles packets only between ticks: a
+                            // change answered after the last tick's move reaches no tick that has ended.
+                            if (this.clientEndsEveryTick()) {
+                                this.stuckSpeedChangedAfterTick = stuckSpeed;
+                                this.stuckSpeedChangedAfterPrediction = this.lastPrediction;
+                            } else {
+                                this.applyChangedStuckSpeed(stuckSpeed);
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    private void applyChangedStuckSpeed(Vec3 stuckSpeed) {
+        SimulationContext context = this.lastPrediction.getSimulationContext();
+        context.getWorldData().setStuckSpeed(new StuckSpeedData(null, stuckSpeed));
+        this.validPlayerStartingVels.add(Vec3.ZERO);
+        if (JavaMovementEngine.contextUsesExactEffects(context)
+                && !this.player.isBedrockMovement()
+                && this.profileCarry instanceof JavaPredictionCarry carry
+                && carry.actor() == this.player.compensatedEntities.getSelf()) {
+            this.carryWithChangedStuckBlock = carry;
+        }
+    }
+
+    /**
+     * Whether the client is one known to handle packets only between its ticks (Minecraft#runTick), to send a tick's
+     * movement after LivingEntity#aiStep's applyEffectsFromBlocks, and to end every tick with
+     * ServerboundClientTickEndPacket.
+     */
+    private boolean clientEndsEveryTick() {
+        ClientVersion version = this.player.getClientVersion();
+        return !this.player.isBedrockMovement()
+                && (version == ClientVersion.V_1_21_11 || version.isNewerThanOrEquals(ClientVersion.V_26_3))
+                && CultAPI.INSTANCE
+                        .getNetworkManager()
+                        .dispatcher()
+                        .runtime()
+                        .supports(ServerboundPackets.CLIENT_TICK_END);
+    }
+
+    /**
+     * A client tick that ran LivingEntity#aiStep and committed no prediction ran applyEffectsFromBlocks in the world
+     * holding the held change, and a tick that committed one resolved it from that world itself.
+     */
+    private void endTickForChangedStuckSpeed(boolean aiStepSkipped) {
+        if (aiStepSkipped && this.stuckSpeedChangedAfterPrediction == this.lastPrediction) return;
+        Vec3 stuckSpeed = this.stuckSpeedChangedAfterTick;
+        PredictionResult changedAfter = this.stuckSpeedChangedAfterPrediction;
+        this.stuckSpeedChangedAfterTick = null;
+        this.stuckSpeedChangedAfterPrediction = null;
+        if (stuckSpeed != null && changedAfter != null && changedAfter == this.lastPrediction) {
+            this.applyChangedStuckSpeed(stuckSpeed);
         }
     }
 
