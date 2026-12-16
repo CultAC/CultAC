@@ -279,6 +279,7 @@ class PongForwardingTest {
                     }));
             f.user.bind(platform);
             f.player.platformPlayer = platform;
+            f.player.nettyScheduler.removeScheduler();
         }
 
         private int clientbound(String name) {
