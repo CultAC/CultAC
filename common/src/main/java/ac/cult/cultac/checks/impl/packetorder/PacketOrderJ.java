@@ -11,7 +11,10 @@ import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
+import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
+import org.jetbrains.annotations.Nullable;
 
 @Feeds(CrystalB.class)
 @CheckData(
@@ -30,12 +33,16 @@ public class PacketOrderJ extends Check implements CheckListener {
     @CultPacketHandler
     public void onUseItemOn(
             PacketReceiveEvent<ServerboundUseItemOn> event, CultPlayer player, ServerboundUseItemOn packet) {
-        if (attackedWithoutInteraction(player)) onMissingInteraction(event, player);
+        if (attackedWithoutInteraction(player)) {
+            onMissingInteraction(event, player, packet.hand(), packet.blockPosition());
+        }
     }
 
     @CultPacketHandler
     public void onUseItem(PacketReceiveEvent<ServerboundUseItem> event, CultPlayer player, ServerboundUseItem packet) {
-        if (attackedWithoutInteraction(player) && interactionExpected(player)) onMissingInteraction(event, player);
+        if (attackedWithoutInteraction(player) && interactionExpected(player)) {
+            onMissingInteraction(event, player, packet.hand(), null);
+        }
     }
 
     // we don't check stabbing here because you don't need to target an entity to stab
@@ -43,9 +50,12 @@ public class PacketOrderJ extends Check implements CheckListener {
         return player.packetOrderProcessor.isAttacking() && !player.packetOrderProcessor.isInteracting();
     }
 
-    private void onMissingInteraction(PacketReceiveEvent event, CultPlayer player) {
+    private void onMissingInteraction(
+            PacketReceiveEvent event, CultPlayer player, Hand hand, @Nullable BlockPos base) {
         if (EndCrystals.attackedThisTick(player)) {
-            player.checkManager.getCheck(CrystalB.class).onUseAfterAttack(event);
+            if (!EndCrystals.optimizerUsesAfterAttack(player, hand, base)) {
+                player.checkManager.getCheck(CrystalB.class).onUseAfterAttack(event);
+            }
         } else if (flag() && shouldModifyPackets()) {
             event.setCancelled(true);
             player.onPacketCancel();

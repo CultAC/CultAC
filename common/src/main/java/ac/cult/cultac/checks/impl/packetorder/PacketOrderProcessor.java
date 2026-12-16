@@ -51,6 +51,7 @@ public final class PacketOrderProcessor extends Check implements DecodedPacketRe
     private boolean stabbing;
     private int attackTarget;
     private boolean attackingOnlyEndCrystals;
+    private boolean interactingOnlyHiddenEndCrystals;
 
     @Getter(AccessLevel.NONE)
     private boolean acceptedTeleport;
@@ -95,6 +96,9 @@ public final class PacketOrderProcessor extends Check implements DecodedPacketRe
         if (packet.action() == InteractAction.ATTACK) {
             onAttack(player, packet.entityId());
         } else {
+            interactingOnlyHiddenEndCrystals = (!interacting || interactingOnlyHiddenEndCrystals)
+                    && EndCrystals.isEndCrystal(player, packet.entityId())
+                    && player.crystalOptimizer.isHidden(packet.entityId(), player.compensatedEntities.clientTicks());
             interacting = true;
         }
 
@@ -113,7 +117,9 @@ public final class PacketOrderProcessor extends Check implements DecodedPacketRe
     }
 
     private void onAttack(CultPlayer player, int target) {
-        attackingOnlyEndCrystals = (!attacking || attackingOnlyEndCrystals) && EndCrystals.isEndCrystal(player, target);
+        boolean crystal = EndCrystals.isEndCrystal(player, target);
+        if (crystal) player.crystalOptimizer.onCrystalAttack(target, player.compensatedEntities.clientTicks());
+        attackingOnlyEndCrystals = (!attacking || attackingOnlyEndCrystals) && crystal;
         attacking = true;
         attackTarget = target;
     }

@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.packetorder;
 
 import ac.cult.cultac.checks.CheckData;
+import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.type.BlockPlaceCheck;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -32,7 +33,9 @@ public class PacketOrderN extends BlockPlaceCheck {
 
     @Override
     public void onBlockPlace(BlockPlace place) {
-        if (usingWithoutPlacing) {
+        if (usingWithoutPlacing
+                && !EndCrystals.optimizerPlacesBehindUsedCrystal(
+                        player, place.getHand(), place.getPlacedAgainstBlockLocation())) {
             if (flag() && shouldModifyPackets() && shouldCancel()) {
                 place.resync();
             }

@@ -11,6 +11,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundCustomPayload;
+import ac.cult.cultac.utils.data.ClientCrystalOptimizer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -117,6 +118,11 @@ public class PluginChannelManager extends CultProcessor implements CheckListener
         }
         if (!isBrand(channelName) && !handlePayloadChannel(channelName, payload.length)) {
             return;
+        }
+        if (ClientCrystalOptimizer.VERSION_CHANNEL.equals(channelName)) {
+            player.crystalOptimizer.onVersion(payload);
+        } else if (ClientCrystalOptimizer.OPT_OUT_ACK_CHANNEL.equals(channelName)) {
+            player.crystalOptimizer.onOptOutAck();
         }
         // handle the brand
         if (isBrand(channelName) && payload.length > 0) {
