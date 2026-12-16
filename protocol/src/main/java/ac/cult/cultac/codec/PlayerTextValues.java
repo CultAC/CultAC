@@ -434,8 +434,7 @@ final class PlayerTextValues implements PlayerTextCodec {
         }
         int dataStart = input.readerIndex();
         int dataEnd = dataStart + length;
-        ByteBuf data = input.duplicate();
-        data.writerIndex(dataEnd);
+        ByteBuf data = ArrayReadView.duplicate(input).writerIndex(dataEnd);
         Collected inside = new Collected(cuts);
         boolean drop = component(data, inside, id, kind, stacks, matchers);
         if (data.isReadable()) throw new MalformedPacketException("Trailing component data");
