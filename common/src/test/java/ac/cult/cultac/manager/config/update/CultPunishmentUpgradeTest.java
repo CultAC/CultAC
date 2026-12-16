@@ -61,7 +61,8 @@ class CultPunishmentUpgradeTest {
         assertEquals(
                 List.of("9:2 custom-combat %player%"), group(data, "Combat").get("commands"));
         assertEquals("keep-me", data.get("custom-setting"));
-        assertTrue(Files.readString(file).startsWith("# Operator comment\n"));
+        // The updater writes the platform's line separator.
+        assertTrue(Files.readString(file).replace("\r\n", "\n").startsWith("# Operator comment\n"));
         assertEquals(ORIGINAL, Files.readString(directory.resolve("punishments.yml.cult-v1.bak")));
     }
 
