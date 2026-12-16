@@ -8,7 +8,8 @@ import java.lang.annotation.Target;
 
 /**
  * A check on trial: its handlers run for every player, and a flag reaches only the cloud upload, with its verbose.
- * Remove the annotation to enable the check.
+ * Remove the annotation to enable the check. A test of what the check does once enabled ends the trial of its own
+ * instance with {@code Check#endTrial}.
  *
  * <p>A flag counts no violation, fires no flag event, and runs no punishment, alert or stored flag. {@code flag}
  * returns false, as it does for an exempt player, so nothing a caller does on a flag follows, and the check's

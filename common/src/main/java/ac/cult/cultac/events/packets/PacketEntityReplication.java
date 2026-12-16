@@ -829,6 +829,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         }
         // A removal and a respawn of one id in the same flush share its ping and apply in packet order.
         int transaction = proveHandled(event, Proof.SAME_TASK);
+        if (replacesHeld) player.compensatedEntities.vehicles.sentRidingChangesProvenAt(transaction);
         if (changesSelfPassengers) player.compensatedEntities.markSelfPassengersChange(transaction);
         var model =
                 player.user.getCultConnection().dispatcher().runtime().data().version();
@@ -1811,6 +1812,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                             player.getSetbackTeleportUtil().sender().nextTeleportId());
             CultPlayer.TrackedTransaction proof = proofForSetPassengers(event, null, dismountResyncState);
             int transaction = proof == null ? player.lastTransactionSent.get() + 1 : proof.transaction();
+            player.compensatedEntities.vehicles.sentRidingChangesProvenAt(transaction);
             player.checkManager.getFairReach().handlePassengers(packet.vehicleId(), passengers, transaction);
             if (changesSelfPassengers) player.compensatedEntities.markSelfPassengersChange(transaction);
             int vehicleId = packet.vehicleId();
@@ -1847,6 +1849,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
 
         CultPlayer.TrackedTransaction proof = proofForSetPassengers(event, mountResyncState, null);
         int transaction = proof == null ? player.lastTransactionSent.get() + 1 : proof.transaction();
+        player.compensatedEntities.vehicles.sentRidingChangesProvenAt(transaction);
         player.checkManager.getFairReach().handlePassengers(packet.vehicleId(), passengers, transaction);
         if (setsSelfPassengers) {
             player.compensatedEntities.sentSelfPassengers(packet.passengers(), transaction);
@@ -1869,9 +1872,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             PacketEntity mounted = player.compensatedEntities.getEntity(vehicleId);
             boolean firstMount = mountsLocalPlayer && mounted != null && !ridesIndirectly(mounted);
             // Entity#startRiding refuses a vehicle that rides the player, before AbstractHorse#addPassenger.
+            // AbstractHorse#addPassenger first turns the rider in 1.21.9; older clients keep their look.
             if (mountsLocalPlayer
                     && mounted instanceof PacketEntityHorse horse
                     && !player.isBedrockMovement()
+                    && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_9)
                     && !player.compensatedEntities.ridesIndirectly(horse, player.compensatedEntities.getSelf())) {
                 turnToHorseLook(horse);
             } else if (mountsLocalPlayer) {
@@ -2127,6 +2132,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             TrackerData tracked = player.compensatedEntities.serverPositionsMap.remove(entityID);
             if (tracked != null) player.compensatedEntities.onRemovalSent(entityID, tracked, removedAt);
         }
+        player.compensatedEntities.vehicles.sentRidingChangesProvenAt(removedAt);
 
         // A Java login clears entities; an older level's removal must not remove a reused ID in the new one.
         int level = player.compensatedWorld.level();

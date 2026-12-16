@@ -2,6 +2,7 @@ package ac.cult.cultac.events.packets.listeners;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl;
+import ac.cult.cultac.manager.player.setback.JavaTeleportTracker;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -40,8 +41,9 @@ public class PacketServerTeleport {
             // Geyser's Java acknowledgement does not prove Bedrock processed the teleport.
             return;
         }
-        event.setAuthoredTeleportResponse(
-                player.getSetbackTeleportUtil().javaTeleports().takeAuthoredTeleportAcknowledgment(ack.id()));
+        TeleportData sent = player.getSetbackTeleportUtil().javaTeleports().takeTeleportAcknowledgment(ack.id());
+        event.setAuthoredTeleportResponse(sent != null && sent.isAuthored());
+        event.setFirstTeleportAcknowledgment(JavaTeleportTracker.firstAcknowledgment(sent));
         player.getSetbackTeleportUtil().javaTeleports().teleportAnswered(ack.id(), ack.position() != null);
         // The wire packet is ID-only through 26.2 and carries position in
         // 26.3. The transport preserves the intercepted endpoint's wire format.

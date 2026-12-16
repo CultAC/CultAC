@@ -80,6 +80,10 @@ public class TeleportData {
     @Setter
     boolean answered;
 
+    /** The client sent this teleport's ID; a later acknowledgment with it is a replay. */
+    @Setter
+    boolean acknowledged;
+
     /** CultAC emitted this player_position; its client replies are not backend movement. */
     @Setter
     boolean authored;
