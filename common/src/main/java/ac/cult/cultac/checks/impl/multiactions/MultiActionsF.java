@@ -1,10 +1,5 @@
 package ac.cult.cultac.checks.impl.multiactions;
 
-import ac.cult.blocksim.data.BlockDefinition;
-import ac.cult.blocksim.data.BlockIds;
-import ac.cult.blocksim.data.BlockRegistry;
-import ac.cult.blocksim.data.DataTables;
-import ac.cult.blocksim.data.StateFacts;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.Feeds;
 import ac.cult.cultac.checks.FormerName;
@@ -19,7 +14,6 @@ import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSpectatorAction;
-import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PlayerAction;
@@ -39,9 +33,6 @@ public class MultiActionsF extends BlockPlaceCheck implements BlockBreakListener
     // Shape index == ACTION_* constant value.
     private static final Verbose V =
             Verbose.of("action=place").or("action=entity").or("action=dig");
-
-    private static final BlockRegistry REGISTRY = DataTables.defaults().registry();
-    private static final BlockDefinition BEDROCK = REGISTRY.block("minecraft:bedrock");
 
     private static final int ACTION_PLACE = 0;
     private static final int ACTION_ENTITY = 1;
@@ -72,9 +63,14 @@ public class MultiActionsF extends BlockPlaceCheck implements BlockBreakListener
                 place.resync();
             }
         } else if (offHandCrystalPlace) {
-            player.checkManager.getCheck(CrystalA.class).onOffHandPlaceAfterUse(place);
+            if (!EndCrystals.optimizerPlacesBehindUsedCrystal(
+                    player, place.getHand(), place.getPlacedAgainstBlockLocation())) {
+                player.checkManager.getCheck(CrystalA.class).onOffHandPlaceAfterUse(place);
+            }
         } else if (crystal) {
-            player.checkManager.getCheck(CrystalA.class).onPlaceAfterAttack(place);
+            if (!EndCrystals.optimizerUsesAfterAttack(player, place.getHand(), place.getPlacedAgainstBlockLocation())) {
+                player.checkManager.getCheck(CrystalA.class).onPlaceAfterAttack(place);
+            }
         }
     }
 
@@ -108,12 +104,9 @@ public class MultiActionsF extends BlockPlaceCheck implements BlockBreakListener
 
     /** The off hand's turn: an end crystal used on a block EndCrystalItem#useOn accepts. */
     private boolean isOffHandCrystalPlace(BlockPlace place) {
-        if (place.getHand() != Hand.OFF_HAND || place.getItemStack().getItem() != ItemTypes.END_CRYSTAL) return false;
-        BlockPos base = place.getPlacedAgainstBlockLocation();
-        int baseState = player.compensatedWorld.getBlockStateIdAt(base);
-        return (BlockIds.is(baseState, BlockIds.OBSIDIAN) || BlockIds.is(baseState, BEDROCK))
-                && REGISTRY.facts(player.compensatedWorld.getBlockStateIdAt(base.above()))
-                        .has(StateFacts.AIR);
+        return place.getHand() == Hand.OFF_HAND
+                && place.getItemStack().getItem() == ItemTypes.END_CRYSTAL
+                && EndCrystals.isCrystalBase(player, place.getPlacedAgainstBlockLocation());
     }
 
     @CultPacketHandler
@@ -160,7 +153,7 @@ public class MultiActionsF extends BlockPlaceCheck implements BlockBreakListener
                 if (flag(writeAction(ACTION_DIG)) && shouldModifyPackets()) {
                     blockBreak.cancel();
                 }
-            } else if (crystal) {
+            } else if (crystal && !EndCrystals.optimizerDigsAfterAttack(player, blockBreak.action)) {
                 player.checkManager.getCheck(CrystalA.class).onDigAfterAttack(blockBreak);
             }
         }

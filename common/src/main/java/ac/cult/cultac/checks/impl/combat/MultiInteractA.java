@@ -114,7 +114,9 @@ public class MultiInteractA extends Check implements CheckListener {
         }
 
         boolean sneakingChanged = carriesSneaking && sneakingKnown && sneaking != lastSneaking;
-        if (hasInteracted && (entity != lastEntity || sneakingChanged)) {
+        if (hasInteracted
+                && (entity != lastEntity || sneakingChanged)
+                && (sneakingChanged || !EndCrystals.optimizerRetargets(player, lastEntity, entity, attacksCrystal))) {
             if (onlyAttackedCrystals && usesCrystal && !sneakingChanged) {
                 player.checkManager.getCheck(CrystalC.class).onInteractAfterAttack(event, lastEntity, entity);
             } else if (flag(V.write(verbose())
