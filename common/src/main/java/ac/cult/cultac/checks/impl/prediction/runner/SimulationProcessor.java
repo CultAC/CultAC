@@ -70,6 +70,7 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.ClientSprintState;
 import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.HeadRotation;
+import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.data.LastInstance;
 import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.data.StuckSpeedData;
@@ -476,6 +477,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         // PlayerInput precedes the passenger Rot each riding tick, even
                         // when this passenger never commits a vehicle prediction.
                         this.lastSneaking = this.player.isSneaking;
+                        // Entity#rideTick runs LivingEntity#tick, and its updatingUsingItem, before the passenger Rot.
+                        if (this.player.usesModernJavaItemUse()) ItemUseInventory.prepare(this.player);
                     }
                 }
             }
