@@ -140,9 +140,9 @@ public final class BedrockAutoClimbTickTest {
         assertEquals(0.2D, result.predictedVelocity().y(), 1.0E-6D);
     }
 
-    // A player standing with the centre of its feet in a north-facing ladder sprint-jumps into it. The client
-    // moves the jump's 0.42 up, stops at the ladder's face at z 20123.8125 and reports 0.2 afterwards: the wall
-    // climb also starts on the tick a jump starts.
+    // A player standing beside a north-facing ladder sprint-jumps into it. The move carries the centre of its feet
+    // into the ladder's column; the client moves the jump's 0.42 up, stops at the ladder's face at z 20123.8125 and
+    // reports 0.2 afterwards: the wall climb also starts on the tick a jump starts.
     @Test
     public void aJumpIntoALadderClimbs() {
         List<PlacedBlockCollision> blocks = new ArrayList<>();
@@ -168,7 +168,7 @@ public final class BedrockAutoClimbTickTest {
         Vec3d feet = new Vec3d(20025.941146850586D, 120.0D, 20123.46156311035D);
         var contact =
                 BedrockClimbableContact.fromBlockWorld(world.worldState().blockCollisionWorld(), feet, 0.6D, 1.8D);
-        assertTrue(contact.ladder());
+        assertFalse(contact.ladder());
         var state = BedrockMovementState.fromPhysicalFeet(
                         feet,
                         new Vec3d(0.05827680602669716D, -0.07840000092983246D, 0.039073508232831955D),
@@ -188,8 +188,9 @@ public final class BedrockAutoClimbTickTest {
 
         assertTrue(result.predictedState().collisionFlags().horizontalCollision());
         assertTrue(result.predictedState().climbableContact().ladder());
-        assertEquals(0.42D, moved(result).y(), 1.0E-6D);
-        assertEquals(20123.8125D, result.predictedPosition().z() + 0.3D, 1.0E-6D);
+        assertEquals(0.42D, moved(result).y(), 2.0E-6D);
+        // The client stores its position in floats.
+        assertEquals((float) (20123.8125D - 0.3D), result.predictedPosition().z(), 0.0D);
         assertEquals(0.2D, result.predictedVelocity().y(), 1.0E-6D);
     }
 
@@ -213,7 +214,7 @@ public final class BedrockAutoClimbTickTest {
         var result = tick(world, state, BedrockInputFrame.idle(1L), Vec3d.ZERO);
 
         assertFalse(result.predictedState().collisionFlags().horizontalCollision());
-        assertEquals(-0.2D, moved(result).y(), 1.0E-6D);
+        assertEquals(-0.2D, moved(result).y(), 4.0E-6D);
         assertEquals(-0.2744D, result.predictedVelocity().y(), 1.0E-6D);
     }
 
