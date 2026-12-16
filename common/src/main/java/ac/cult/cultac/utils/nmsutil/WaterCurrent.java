@@ -58,7 +58,7 @@ public final class WaterCurrent {
     /** {@link #calculateImpulse(CultPlayer, SimulationContext, Vec3)} for the entity whose box is {@code entityBox}. */
     public static Vec3 calculateImpulse(CultPlayer player, SimpleCollisionBox entityBox, boolean playerEntity) {
         if (!FluidCurrent.mayTouchFluid(player, entityBox)) return null;
-        FluidCurrent current = new FluidCurrent();
+        FluidCurrent current = scratchCurrent(player);
         Vec3 impulse = null;
         if (current.computeImpulse(player, entityBox, playerEntity, FluidTags.WATER, 0.014D))
             impulse = new Vec3(current.x, current.y, current.z);
@@ -112,6 +112,12 @@ public final class WaterCurrent {
         return scratch == null ? new SimpleCollisionBox() : scratch.fluidBox;
     }
 
+    /** The player's scratch current, read only within one current computation, or a fresh one without one. */
+    private static FluidCurrent scratchCurrent(CultPlayer player) {
+        PredictionScratch scratch = PredictionScratch.of(player);
+        return scratch == null ? new FluidCurrent() : scratch.fluidCurrent;
+    }
+
     /** {@link #getWaterCurrentInteractionBox(CultPlayer, SimulationContext, Vec3)} written into {@code out}. */
     public static SimpleCollisionBox getWaterCurrentInteractionBox(
             SimpleCollisionBox out, CultPlayer player, SimulationContext context, Vec3 position) {
@@ -147,7 +153,7 @@ public final class WaterCurrent {
             FluidTags fluidTag,
             double scale) {
         if (!FluidCurrent.mayTouchFluid(player, entityBox)) return null;
-        FluidCurrent current = new FluidCurrent();
+        FluidCurrent current = scratchCurrent(player);
         return current.compute(
                         player,
                         entityBox,

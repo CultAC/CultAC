@@ -6,6 +6,7 @@ import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.UncertaintyHandle
 import ac.cult.cultac.manager.player.CheckManager;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.nmsutil.FluidCurrent;
 import ac.cult.cultac.utils.nmsutil.ReusableVelocitySet;
 
 /**
@@ -17,6 +18,11 @@ public final class PredictionScratch {
     public final SimpleCollisionBox geyserBox = new SimpleCollisionBox();
     /** WaterCurrent's fluid interaction box; all six bounds and the full-block flag are written on entry. */
     public final SimpleCollisionBox fluidBox = new SimpleCollisionBox();
+    /**
+     * WaterCurrent's fluid current; each compute call resets its contact and is read, only when it returns true,
+     * before WaterCurrent returns.
+     */
+    public final FluidCurrent fluidCurrent = new FluidCurrent();
     /**
      * WorldStageBuilder#recountCollidingTickingAfterPlayer's sweep, its scratch, the contact box and the entity boxes,
      * written as the builder's own boxes for the same call are.
