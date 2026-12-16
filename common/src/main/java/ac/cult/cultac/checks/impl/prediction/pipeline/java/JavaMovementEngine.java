@@ -228,24 +228,31 @@ public final class JavaMovementEngine implements MovementEngine {
             result.setJavaCommittedMove(moved);
             Set<Vec3> velocities = NextTickVelocityDeriver.beforeBlockEffects(
                     player, result, lastPrediction, moved.movement(), scratch);
-            JavaInsideBlockEffects.Scan scan = JavaInsideBlockEffects.scan(player, result, moved.movement());
             Vec3 end = result.getSimulationContext().getStart().add(moved.movement());
             var states = new ArrayList<JavaPredictionCarry.State>(velocities.size());
-            for (Vec3 velocity : velocities) {
-                Vec3 stepped = JavaInsideBlockEffects.stepOn(player, result, moved, velocity);
-                var fall = JavaInsideBlockEffects.travelFall(player, result, moved);
-                var effects = JavaInsideBlockEffects.resolve(player, result, scan, moved, stepped, fall);
-                // AbstractBoat#checkFallDamage of the first state's pass wrote the lastYd the boat keeps.
-                if (states.isEmpty()) result.setJavaBoatLastYd(fall == null ? null : fall.boatLastYd());
-                effects = afterActorTick(player, result.getSimulationContext(), moved.movement(), effects);
-                effects = GeyserVelocity.applyToState(player, result, end, effects);
-                ShulkerBoxShoveResult shove = shulkerBoxShoveAfterTravel(result);
-                if (shove != null)
-                    effects = new JavaInsideBlockEffects.State(
-                            effects.fallDistance(), shove.velocityAfter(effects.velocity()), effects.stuckSpeed());
-                var state =
-                        new JavaPredictionCarry.State(effects.velocity(), effects.fallDistance(), effects.stuckSpeed());
-                if (!states.contains(state)) states.add(state);
+            // Entity#applyEffectsFromBlocks reads the ClientLevel, which holds the predictions the server never got.
+            boolean clientLevel = player.compensatedWorld.holdsClientOnly()
+                    && player.compensatedWorld.showClientLevel(JavaInsideBlockEffects.reach(result, moved.movement()));
+            try {
+                JavaInsideBlockEffects.Scan scan = JavaInsideBlockEffects.scan(player, result, moved.movement());
+                for (Vec3 velocity : velocities) {
+                    Vec3 stepped = JavaInsideBlockEffects.stepOn(player, result, moved, velocity);
+                    var fall = JavaInsideBlockEffects.travelFall(player, result, moved);
+                    var effects = JavaInsideBlockEffects.resolve(player, result, scan, moved, stepped, fall);
+                    // AbstractBoat#checkFallDamage of the first state's pass wrote the lastYd the boat keeps.
+                    if (states.isEmpty()) result.setJavaBoatLastYd(fall == null ? null : fall.boatLastYd());
+                    effects = afterActorTick(player, result.getSimulationContext(), moved.movement(), effects);
+                    effects = GeyserVelocity.applyToState(player, result, end, effects);
+                    ShulkerBoxShoveResult shove = shulkerBoxShoveAfterTravel(result);
+                    if (shove != null)
+                        effects = new JavaInsideBlockEffects.State(
+                                effects.fallDistance(), shove.velocityAfter(effects.velocity()), effects.stuckSpeed());
+                    var state = new JavaPredictionCarry.State(
+                            effects.velocity(), effects.fallDistance(), effects.stuckSpeed());
+                    if (!states.contains(state)) states.add(state);
+                }
+            } finally {
+                if (clientLevel) player.compensatedWorld.setClientOnlyView(false);
             }
             var stateList = List.copyOf(states);
             Vec3 required = stateList.isEmpty() ? null : stateList.getFirst().stuckSpeed();
