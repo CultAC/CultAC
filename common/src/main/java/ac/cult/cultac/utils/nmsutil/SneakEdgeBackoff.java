@@ -163,14 +163,22 @@ public final class SneakEdgeBackoff {
                 // A rising delta moves whole and lifts the client; a move that does not rise keeps the back-off.
                 boolean rising = end.y > 0.0D && risingDeltaY(delta, start) > 0.0D;
                 Vec3 backedOff = rising ? delta : backOff(player, box, delta, player.getMaxUpStep());
-                Vec3 moved = positionChange(
-                        backedOff, Collisions.collide(player, box, backedOff.x, backedOff.y, backedOff.z, onGround));
+                Vec3 collided = Collisions.collide(player, box, backedOff.x, backedOff.y, backedOff.z, onGround);
+                Vec3 moved = positionChange(backedOff, collided);
                 double distance = Math.hypot(end.x - moved.x, end.z - moved.z);
                 double input = Math.hypot(delta.x - start.x, delta.z - start.z);
                 if (distance > nearest || distance == nearest && input <= longestInput) continue;
                 nearest = distance;
                 longestInput = input;
-                shift = new double[] {backedOff.x - delta.x, backedOff.z - delta.z, (double) speed * itemUse};
+                // Entity#move can record a horizontal collision without calling setPos. For that stationary
+                // target the position shift removes the whole attempted move, including the gap to the wall.
+                boolean stationaryContact = player.getClientVersion() == ClientVersion.V_1_21_11
+                        && end.lengthSqr() == 0.0D
+                        && moved.lengthSqr() == 0.0D
+                        && (collided.x != 0.0D && !CultMath.equal(backedOff.x, collided.x)
+                                || collided.z != 0.0D && !CultMath.equal(backedOff.z, collided.z));
+                Vec3 displacement = stationaryContact ? moved : backedOff;
+                shift = new double[] {displacement.x - delta.x, displacement.z - delta.z, (double) speed * itemUse};
             }
         }
         return shift;
