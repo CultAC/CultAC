@@ -8,6 +8,7 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.blocksim.engine.shapes.VoxelShape;
+import ac.cult.cultac.checks.impl.prediction.runner.PredictionScratch;
 import ac.cult.cultac.events.packets.PacketWorldBorder;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -1040,7 +1041,10 @@ public class Collisions {
 
         Vec3 stuckSpeed = null;
         SimpleCollisionBox stepFrom = fromAabb;
-        SimpleCollisionBox spare = null;
+        // A copy of a plain box is a plain box, which the scratch boxes reproduce.
+        PredictionScratch scratch =
+                fromAabb.getClass() == SimpleCollisionBox.class ? PredictionScratch.of(player) : null;
+        SimpleCollisionBox spare = scratch == null ? null : scratch.stuckStepA;
         // MCP-Reborn Entity#move stores the clipped delta plus the original movement.
         // Entity#checkInsideBlocks then replays the clipped delta one axis at a time
         // using Direction.axisStepOrder(originalMovement), so corner-only diagonal
@@ -1063,7 +1067,7 @@ public class Collisions {
             if (stepStuckSpeed != null) {
                 stuckSpeed = stepStuckSpeed;
             }
-            spare = stepFrom == fromAabb ? null : stepFrom;
+            spare = stepFrom != fromAabb ? stepFrom : scratch == null ? null : scratch.stuckStepB;
             stepFrom = stepTo;
         }
 

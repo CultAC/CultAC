@@ -40,6 +40,13 @@ public final class PredictionScratch {
     public final SimpleCollisionBox recountContact = new SimpleCollisionBox();
     public final SimpleCollisionBox recountEntityBounds = new SimpleCollisionBox();
     public final SimpleCollisionBox recountEntityScratch = new SimpleCollisionBox();
+    /**
+     * Collisions#checkStuckSpeedAlongMovement's alternating axis-step boxes; each is written whole from the step
+     * before it, and neither leaves that call.
+     */
+    public final SimpleCollisionBox stuckStepA = new SimpleCollisionBox();
+
+    public final SimpleCollisionBox stuckStepB = new SimpleCollisionBox();
 
     private ReusableVelocitySet filteredVelocities = new ReusableVelocitySet();
 
