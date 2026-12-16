@@ -34,6 +34,10 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
 
     @Getter
     private int ticksOpen;
+    // Client ticks the window has been open that ran LocalPlayer#tick: a turn made before the screen opened reaches the
+    // first of them, as LocalPlayer#tick sends no movement until ClientPacketListener#hasClientLoaded.
+    @Getter
+    private int localPlayerTicksOpen;
 
     public CompensatedOpenWindow(CultPlayer player) {
         this.player = player;
@@ -196,6 +200,7 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
     // A closed screen lets the client change its selected slot again before its next tick.
     private void onClose() {
         ticksOpen = 0;
+        localPlayerTicksOpen = 0;
         player.packetStateData.heldSlotSetWithScreenOpen = false;
     }
 
@@ -205,7 +210,13 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
     }
 
     public void onClientTick() {
-        ticksOpen = mustBeOpen() ? ticksOpen + 1 : 0;
+        if (!mustBeOpen()) {
+            ticksOpen = 0;
+            localPlayerTicksOpen = 0;
+            return;
+        }
+        ticksOpen++;
+        if (player.localPlayerTicks()) localPlayerTicksOpen++;
     }
 
     public boolean mustBeOpen() {
