@@ -592,8 +592,7 @@ public final class PrivateCodecService implements WireValueDecoder {
         if (creative || item == null || item.isEmpty()) return new ItemInput(item, null);
         // Trusted stacks frame count and item ID separately from the component patch.
         // Slot corrections can change the count and resend this patch untouched.
-        var header = input.duplicate();
-        header.readerIndex(start);
+        var header = ArrayReadView.duplicate(input).readerIndex(start);
         Types.VAR_INT.readPrimitive(header);
         Types.VAR_INT.readPrimitive(header);
         return new ItemInput(
