@@ -19,6 +19,10 @@ public final class ClientAttackStrength {
     private boolean possibleMiss;
     private boolean possibleMainHandChange;
     private int unconfirmedHotbarSlots;
+    // A possible LivingEntity#checkAutoSpinAttack touch the next committed movement settles, and the client ticks
+    // counted since it.
+    private boolean touchUnsettled;
+    private int ticksSinceTouch;
     // Player#lastItemInMainHand
     private SimItemStack lastMainHand = SimItemStack.EMPTY;
 
@@ -32,6 +36,7 @@ public final class ClientAttackStrength {
         onClientTickEnd();
         minTicker = Math.min(minTicker + 1, SATURATED);
         maxTicker = Math.min(maxTicker + 1, SATURATED);
+        ticksSinceTouch = Math.min(ticksSinceTouch + 1, SATURATED);
         // A proven use-completion packet can replace the last item. Player#tick, not the packet handler,
         // resets the counter. An attack before that tick still samples the previous counter.
         if (possibleMainHandChange) minTicker = 0;
@@ -70,6 +75,24 @@ public final class ClientAttackStrength {
      */
     public void onPossibleReset() {
         minTicker = 0;
+    }
+
+    /**
+     * LivingEntity#checkAutoSpinAttack may have touched a LivingEntity in this tick's aiStep, where Player#attack's
+     * onAttack resets the ticker before Player#tick increments it.
+     */
+    public void onPossibleTouchAttack() {
+        touchUnsettled = true;
+        ticksSinceTouch = 0;
+    }
+
+    /** The next movement after {@link #onPossibleTouchAttack}: only a touch it proves resets the ticker. */
+    public void settleTouchAttack(boolean touched) {
+        if (!touchUnsettled) return;
+        touchUnsettled = false;
+        if (!touched) return;
+        minTicker = Math.min(minTicker, ticksSinceTouch);
+        maxTicker = Math.min(maxTicker, ticksSinceTouch);
     }
 
     /** A main-hand swing: Minecraft#startAttack's miss resets before it, unless this tick attacks an entity. */
@@ -142,6 +165,7 @@ public final class ClientAttackStrength {
     /** A new LocalPlayer starts with a zero ticker and an empty lastItemInMainHand. */
     public void reset() {
         onReset();
+        touchUnsettled = false;
         possibleMiss = false;
         possibleMainHandChange = false;
         unconfirmedHotbarSlots = 0;

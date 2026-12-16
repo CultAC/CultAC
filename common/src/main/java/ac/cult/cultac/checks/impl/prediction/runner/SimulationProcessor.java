@@ -127,6 +127,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private MainSupportingBlockData supportAfterCorrection;
     /** The committed tick's LivingEntity#checkAutoSpinAttack certainly hit, so the next tick starts from the rebound. */
     private boolean certainSpinHit;
+    /** The committed tick whose LivingEntity#checkAutoSpinAttack may have touched a LivingEntity. */
+    private PredictionResult touchAttackTick;
 
     boolean lastWorldEyeInWater = false;
     PredCheckRunner flagger = new PredCheckRunner(this.player);
@@ -1255,6 +1257,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 }
             }
             this.applyProfileCommit(commit);
+            PredictionResult previous = this.lastPrediction;
             if (!this.player.isBedrockMovement()
                     && result.getSimulationContext().stopsFallFlyingAfterTravel()) {
                 PacketEntity vehicle = result.getSimulationContext().getVehicle();
@@ -1282,7 +1285,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             }
 
             this.lastSneaking = this.player.isSneaking;
-            if (!this.player.isBedrockMovement()) this.endSpinAttack(result);
+            if (!this.player.isBedrockMovement()) this.endSpinAttack(result, previous);
             this.player.packetStateData.riptideLevel = 0;
             this.player.packetStateData.riptideAlternativeLevel = 0;
             this.player.packetStateData.riptideReleaseCertain = false;
@@ -1304,22 +1307,51 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * rebound ran no check, as the last tick's hit ended the spin. A hit on a LivingEntity the travel certainly
      * touched ends it now and leaves the next tick only the rebound.
      */
-    private void endSpinAttack(PredictionResult result) {
+    private void endSpinAttack(PredictionResult result, PredictionResult previous) {
         this.certainSpinHit = false;
-        if (this.player.riptideSpinAttackTicks <= 0) return;
         SimulationContext context = result.getSimulationContext();
-        boolean spinStarted = this.player.packetStateData.riptideLevel > 0;
         PredVector start = result.getInitialStartingVel();
-        if (!spinStarted
-                && (context.getSpinRebound() == SpinRebound.ONLY
-                        || start != null && start.hasReason(MovementModifiers.RIPTIDE_ATTACK))) {
+        boolean rebounded = context.getSpinRebound() == SpinRebound.ONLY
+                || start != null && start.hasReason(MovementModifiers.RIPTIDE_ATTACK);
+        this.settleTouchAttack(result, previous, rebounded);
+        if (this.player.riptideSpinAttackTicks <= 0) return;
+        boolean spinStarted = this.player.packetStateData.riptideLevel > 0;
+        if (!spinStarted && rebounded) {
             this.player.riptideSpinAttackTicks = 0;
-        } else if (this.player.riptideSpinCertain && WorldStageBuilder.certainlySpinAttacks(this.player, context)) {
+            return;
+        }
+        // Player#attack calls onAttack from LivingEntity#checkAutoSpinAttack's doAutoAttackOnTouch since 1.21.11.
+        if (context.getVehicle() == null
+                && context.getWorldData().isSpinAttackTarget()
+                && this.player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) {
+            this.player.attackStrength.onPossibleTouchAttack();
+            this.touchAttackTick = result;
+        }
+        if (this.player.riptideSpinCertain && WorldStageBuilder.certainlySpinAttacks(this.player, context)) {
             this.player.riptideSpinAttackTicks = 0;
             this.certainSpinHit = true;
         } else if (context.getWorldData().isSpinAttackTarget() || !this.certainlyMissesWalls(result)) {
             this.player.riptideSpinCertain = false;
         }
+    }
+
+    /**
+     * The movement after a possible spin touch proves it when it starts from the touch's -0.2 rebound, which
+     * MovementModifiers#RIPTIDE_ATTACK and SpinRebound.ONLY contexts offer only on foot after that tick. The rebound of
+     * a still start is that start, which proves nothing.
+     */
+    private void settleTouchAttack(PredictionResult result, PredictionResult previous, boolean rebounded) {
+        PredictionResult touchTick = this.touchAttackTick;
+        this.touchAttackTick = null;
+        if (touchTick == null) return;
+        SimulationContext context = result.getSimulationContext();
+        PredVector start = result.getInitialStartingVel();
+        this.player.attackStrength.settleTouchAttack(previous == touchTick
+                && rebounded
+                && start != null
+                && (start.x != 0.0 || start.y != 0.0 || start.z != 0.0)
+                && context.getVehicle() == null
+                && !context.isTestingPointThree());
     }
 
     private boolean certainlyMissesWalls(PredictionResult result) {
