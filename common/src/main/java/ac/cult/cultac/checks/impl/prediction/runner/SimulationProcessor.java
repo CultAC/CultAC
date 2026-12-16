@@ -1669,7 +1669,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 }
                 this.commitPlayerPosition(end);
             }
-            this.callPredictionEndListeners(committed, null);
+            this.callPredictionEndListeners(committed, null, end == position ? null : end);
             this.commitPredictionState(committed, end, movement, xRot, yRot, movementProfile);
         } else if (!result.isExempt()) {
             // LocalPlayer#sendPosition withholds a position only within 2.0E-4 of xLast and before the 20th tick, so
@@ -1796,8 +1796,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     private void callPredictionEndListeners(PredictionResult result, PredictionCommit preparedCommit) {
+        this.callPredictionEndListeners(result, preparedCommit, null);
+    }
+
+    private void callPredictionEndListeners(
+            PredictionResult result, PredictionCommit preparedCommit, Vec3 withheldPosition) {
         this.player.compensatedEntities.vehicles.consumeVehicleSwitchPredictionOffset(result);
-        PredictionComplete complete = new PredictionComplete(result, preparedCommit);
+        PredictionComplete complete = new PredictionComplete(result, preparedCommit, withheldPosition);
         this.player.checkManager.onPredictionFinish(complete);
         // The state a Cult Log reads moves on from here.
         if (result != null) result.closeLog();
