@@ -979,10 +979,6 @@ public class CompensatedEntities {
 
     /** Adds the entity and replays its held attributes; returns the greatest replayed proof, or Integer.MIN_VALUE. */
     public void addEntity(int entityID, int entityType, Vec3 position, float xRot, float yRot, int data) {
-        // Dropped items are all server sided and players can't interact with them (except create them!), save the
-        // performance
-        if (entityType == EntityTypeIds.ITEM) return;
-
         PacketEntity packetEntity = createTrackedEntity(entityID, entityType, position, xRot, data);
         packetEntity.setClientPhysicalRotation(xRot, yRot);
         if (packetEntity.newPacketLocation != null) {
