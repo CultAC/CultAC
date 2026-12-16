@@ -2790,9 +2790,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return Math.sqrt(longest) + JavaMathRouter.positionRounding(origin, to, reported);
     }
 
+    /** The candidate's whole tick: the moves before its travel, such as a riptide release's lift, then the travel. */
     private static Vec3 travel(PredictionResult candidate) {
-        return candidate.getAcceptedClosestToTarget()
-                .multiply(candidate.getSimulationContext().getLastStuckSpeed());
+        SimulationContext context = candidate.getSimulationContext();
+        return context.getPreTravelMovement()
+                .add(candidate.getAcceptedClosestToTarget().multiply(context.getLastStuckSpeed()));
     }
 
     private boolean keepsFlyingThroughTravel(boolean onGround) {
