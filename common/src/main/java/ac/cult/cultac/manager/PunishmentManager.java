@@ -475,7 +475,8 @@ public class PunishmentManager implements ConfigReloadable {
 
     /** Whether punishments.yml commands other than the built-in actions are withheld for {@code player}. */
     private static boolean withheld(CultPlayer player, ParsedCommand command) {
-        return (player.isObserveOnly() || player.isPunishmentsPaused()) && !BUILTIN_ACTIONS.contains(command.action());
+        return (player.isObserveOnly() || player.isPunishmentsPaused() || player.isImmune())
+                && !BUILTIN_ACTIONS.contains(command.action());
     }
 
     /**

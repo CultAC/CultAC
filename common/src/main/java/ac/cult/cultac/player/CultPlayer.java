@@ -1699,7 +1699,7 @@ public class CultPlayer implements GrimUser {
 
     public boolean noModifyPacketPermission = false;
     public boolean noSetbackPermission = false;
-    public boolean immunePermission = false;
+    public volatile boolean immunePermission = false;
     public boolean chatBypass = false;
     public boolean healthPermission = false;
 
@@ -1787,6 +1787,11 @@ public class CultPlayer implements GrimUser {
     /** Whether the punishment commands of punishments.yml are withheld for this player. */
     public boolean isPunishmentsPaused() {
         return punishmentsPaused;
+    }
+
+    /** Whether this player is checked as usual but the punishment commands of punishments.yml never run for them. */
+    public boolean isImmune() {
+        return immunePermission;
     }
 
     /**
