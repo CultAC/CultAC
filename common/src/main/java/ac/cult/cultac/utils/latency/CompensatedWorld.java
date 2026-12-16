@@ -181,6 +181,9 @@ public class CompensatedWorld {
     private boolean clientboundUnresolved;
     private boolean levelUnresolved;
     private boolean isCurrentlyPredicting = false;
+    // A prediction of an earlier client tick, which this tick's pick already sees.
+    private boolean predictingEarlierTick;
+    private final UnsentSlotStart unsentSlotStart;
     private final Long2IntOpenHashMap selectionOriginalStates = new Long2IntOpenHashMap();
     private final Long2ObjectOpenHashMap<BlockEntityData> selectionOriginalBlockEntities =
             new Long2ObjectOpenHashMap<>();
@@ -210,6 +213,7 @@ public class CompensatedWorld {
         this.geometry = new ClientBlockGeometry(this);
         this.clientBlockEntities = new CompensatedBlockEntities(player);
         this.pistons = new CompensatedWorldPistons(player, this);
+        this.unsentSlotStart = new UnsentSlotStart(player);
         SimpleCollisionBox empty = new SimpleCollisionBox();
         this.noPushes = new PistonPushes(empty, empty, empty, Collections.emptySet());
         chunks = new Long2ObjectOpenHashMap<>(81, 0.5f);
@@ -857,6 +861,7 @@ public class CompensatedWorld {
         answeredWith.clear();
         refusedUnapplied.clear();
         refusedUnsupported.clear();
+        unsentSlotStart.clear();
     }
 
     /** {@link #handlePredictionConfirmation(int, int)} behind a ping of its own. */
@@ -872,6 +877,7 @@ public class CompensatedWorld {
      */
     public boolean handlePredictionConfirmation(int prediction, int transaction) {
         answeredPredictionSequence = Math.max(answeredPredictionSequence, prediction);
+        unsentSlotStart.answered(prediction, transaction);
         boolean refusedUnderClient = false;
         // The server acknowledges the sequence each action carried; a vanilla client sends its prediction counter
         // there, so a batch ends at the acknowledgement of its own sequence. Every batch is scanned.
@@ -1472,6 +1478,43 @@ public class CompensatedWorld {
                 clientPredictionSequence, new PredictionBatch(wireSequence, toApplyBlocks));
     }
 
+    public UnsentSlotStart unsentSlotStart() {
+        return unsentSlotStart;
+    }
+
+    /**
+     * Predicts {@code action}, which the client took in an earlier tick under the counter {@code localSequence} and the
+     * wire sequence {@code wireSequence}, so this tick's pick sees it. An acknowledgement of that sequence written ahead
+     * of the ping {@code answeredBy} ends it at that ping, as {@link #handlePredictionConfirmation(int, int)} would
+     * have; {@link UnsentSlotStart#NOT_ANSWERED} leaves it to the acknowledgement still to come.
+     */
+    public void predictEarlierAction(int localSequence, int wireSequence, int answeredBy, Runnable action) {
+        if (isCurrentlyPredicting || serverIsCurrentlyProcessingThesePredictions.containsKey(localSequence)) return;
+        List<BlockPos> current = currentlyChangedBlocks;
+        int currentWire = clientWireSequence;
+        List<BlockPos> blocks = new LinkedList<>();
+        currentlyChangedBlocks = blocks;
+        clientWireSequence = wireSequence;
+        isCurrentlyPredicting = true;
+        predictingEarlierTick = true;
+        try {
+            action.run();
+        } finally {
+            isCurrentlyPredicting = false;
+            predictingEarlierTick = false;
+            currentlyChangedBlocks = current;
+            clientWireSequence = currentWire;
+        }
+        if (blocks.isEmpty()) return;
+        PredictionBatch batch = new PredictionBatch(wireSequence, blocks);
+        if (answeredBy == UnsentSlotStart.NOT_ANSWERED) {
+            serverIsCurrentlyProcessingThesePredictions.put(localSequence, batch);
+            return;
+        }
+        serverAnswered(batch, answeredBy, false, false);
+        applyBlockChanges(blocks, answeredBy, wireSequence);
+    }
+
     /** The highest sequence among predictions no acknowledgement has ended, or -1 when there are none. */
     public int highestUnacknowledgedPredictionSequence() {
         int highest = -1;
@@ -1890,7 +1933,7 @@ public class CompensatedWorld {
         BlockPos asVector = new BlockPos(x, y, z);
         BlockPrediction prediction = originalServerBlocks.get(asVector.asLong());
         int original = getBlockStateIdAt(asVector);
-        if (isCurrentlyPredicting && selectionSnapshotActive) {
+        if (isCurrentlyPredicting && selectionSnapshotActive && !predictingEarlierTick) {
             selectionOriginalStates.putIfAbsent(asVector.asLong(), original);
             if (!selectionOriginalBlockEntities.containsKey(asVector.asLong()))
                 selectionOriginalBlockEntities.put(asVector.asLong(), clientBlockEntities.stored(asVector));
