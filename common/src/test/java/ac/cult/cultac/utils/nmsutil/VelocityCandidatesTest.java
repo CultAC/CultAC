@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.utils.data.TransactionVel;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.HashSet;
@@ -26,6 +27,9 @@ class VelocityCandidatesTest {
         when(result.getPlayer()).thenReturn(null);
         when(result.getInitialStartingVel()).thenReturn(start);
         when(result.getValidMovements().getPositionOnlyDelta()).thenReturn(Vec3.ZERO);
+        when(result.getValidMovements().getClosestTrace()).thenReturn(MovementTrace.start(start));
+        when(result.getAcceptedClosestToTarget()).thenReturn(start);
+        when(result.getLegacyLikePredictionVector()).thenReturn(start);
         when(result.getSimulationContext().getLastStuckSpeed()).thenReturn(null);
 
         Set<Vec3> candidates =
