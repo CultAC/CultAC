@@ -1165,6 +1165,11 @@ public class PacketEntity {
         }
     }
 
+    /** Whether the packet location is the one the spawn set: Entity#recreateFromPacket snaps there, with no path. */
+    public boolean holdsSpawnLocation() {
+        return newPacketLocation != null && newPacketLocation == spawnInterpolation;
+    }
+
     private boolean hasActiveLocalRootInterpolation() {
         return hasActiveSteppedInterpolation()
                 || ((boat || linearInterpolationHandler)
