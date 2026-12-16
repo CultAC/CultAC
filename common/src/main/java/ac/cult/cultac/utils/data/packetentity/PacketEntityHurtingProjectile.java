@@ -10,9 +10,11 @@ import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
+import ac.cult.cultac.utils.nmsutil.ReachUtils;
 import java.util.Optional;
 import org.jetbrains.annotations.Nullable;
 
@@ -35,6 +37,8 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
     private boolean leftOwnerUnknown;
     // Entity#tickCount, which commonTick raises before each tick.
     private int tickCount;
+    // A local attack this client tick, which deflects before the projectile's tick in ClientLevel#tickEntities.
+    private boolean aimDeflectPending;
 
     public PacketEntityHurtingProjectile(CultPlayer player, int id, int type, Vec3 position, int ownerId) {
         super(player, id, type, position.x, position.y, position.z);
@@ -59,6 +63,20 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
                 || type == EntityTypeIds.DRAGON_FIREBALL;
     }
 
+    /**
+     * {@code MultiPlayerGameMode#attack} outside spectator runs {@code Player#attack}, whose {@code deflectProjectile}
+     * applies {@code ProjectileDeflection.AIM_DEFLECT} to a {@code redirectable_projectile} on 1.21.2 to 1.21.11
+     * clients as well ({@code Projectile#deflect} gates only the owner change on the server side); from 26.1 the
+     * client skips the deflection.
+     */
+    public void onLocalAttack(CultPlayer player) {
+        if (player.gamemode == GameMode.SPECTATOR) return;
+        if (!isWindCharge(type) && type != EntityTypeIds.FIREBALL) return;
+        if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21_2)
+                || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_1)) return;
+        aimDeflectPending = true;
+    }
+
     private static boolean isWindCharge(int type) {
         return type == EntityTypeIds.WIND_CHARGE || type == EntityTypeIds.BREEZE_WIND_CHARGE;
     }
@@ -73,6 +91,12 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
     public void onMovement(CultPlayer player, boolean tickingReliably) {
         super.onMovement(player, tickingReliably);
         tickCount++;
+        if (aimDeflectPending) {
+            aimDeflectPending = false;
+            // Entity#getLookAngle of the attacker, whose rotation the tick's move carries.
+            Vector3dm look = ReachUtils.getLook(player, player.xRot, player.yRot);
+            deltaMovement = new Vec3(look.getX(), look.getY(), look.getZ());
+        }
         // Bedrock clients see Geyser's per-tick absolute moves, which the Geyser bridge already applies.
         if (getRiding() != null || player.isBedrockMovement()) return;
         // 1.21.1 tests the hit on the old delta, moves, then applies inertia; this models the 1.21.2+ order only.
