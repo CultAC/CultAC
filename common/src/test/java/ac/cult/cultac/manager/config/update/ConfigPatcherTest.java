@@ -79,7 +79,8 @@ class ConfigPatcherTest {
         ConfigPatcher patcher = new ConfigPatcher(file.toFile());
         patcher.applyChange(new ConfigPatcher.PendingChange(patcher.getNodePosition(path), value));
         patcher.save();
-        return Files.readString(file);
+        // The patcher writes the platform's line separator.
+        return Files.readString(file).replace("\r\n", "\n");
     }
 
     private Map<String, Object> insert(String yaml, String path, Object value) throws Exception {
