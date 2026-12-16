@@ -599,14 +599,14 @@ public final class BedrockNextTickStateDeriverTest {
                 "minecraft:bed[facing=north,occupied=false,part=foot]",
                 List.of(new ac.cult.cultac.bedrock.prediction.geometry.WorldCollisionBox(
                         302.0D, 82.0D, -91.0D, 303.0D, 82.5625D, -90.0D)))));
-        Vec3d previousPosition = new Vec3d(302.8486328125D, 82.12128448486328D, -90.72260284423828D);
+        Vec3d previousPosition = new Vec3d(302.8486328125D, 82.75D, -90.72260284423828D);
         Vec3d fallingVelocity = new Vec3d(0.0450445556640625D, -0.44482332468032837D, -0.020571365356445312D);
         Vec3d acceptedPosition = new Vec3d(302.8936767578125D, 82.5625D, -90.74317420959473D);
         Vec3d acceptedDiff = acceptedPosition.subtract(previousPosition);
         BedrockMovementState previous = state(previousPosition, fallingVelocity, BedrockCollisionFlags.AIR, Medium.AIR);
         BedrockMovementState predicted = state(
                 acceptedPosition,
-                new Vec3d(fallingVelocity.x(), 0.3203887939453125D, fallingVelocity.z()),
+                new Vec3d(fallingVelocity.x(), 0.2804262340068817D, fallingVelocity.z()),
                 BedrockCollisionFlags.ON_GROUND,
                 Medium.AIR);
         BedrockMovementState acceptedSource =
@@ -624,7 +624,7 @@ public final class BedrockNextTickStateDeriverTest {
                 acceptedDiff);
 
         assertEquals(1, states.size());
-        assertEquals(0.3203887939453125D, states.getFirst().state().velocity().y(), 1.0E-6D);
+        assertEquals(0.2804262340068817D, states.getFirst().state().velocity().y(), 1.0E-6D);
     }
 
     @Test
