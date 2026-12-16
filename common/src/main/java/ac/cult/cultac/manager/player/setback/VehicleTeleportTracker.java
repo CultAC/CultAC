@@ -92,8 +92,8 @@ public final class VehicleTeleportTracker {
 
             Vec3 position = teleportPos.position();
 
-            // ClientPacketListener#handleMoveVehicle answers the nudge and the resync behind it from one bundle, both
-            // before the ping that closes it.
+            // A set_passengers that carries a mount resync takes a ping of its own written after the resync packets,
+            // so ClientPacketListener#handleMoveVehicle answers the nudge and the resync behind it before that ping.
             if (teleportPos == resyncAfterNudge) {
                 resyncAfterNudge = null;
                 vehicleTeleports.poll();
