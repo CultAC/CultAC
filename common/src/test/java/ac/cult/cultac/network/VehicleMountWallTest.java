@@ -23,6 +23,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -90,12 +91,84 @@ class VehicleMountWallTest {
         }
     }
 
-    /** The wall, the boat resting flush against it with the rider holding forward, and the mount's move_vehicles. */
-    private static List<Vec3> mount(JavaTickFixture f) {
-        for (int y = FLOOR_Y; y <= FLOOR_Y + 1; y++) {
-            for (int z = -1; z <= 4; z++) {
-                f.player.compensatedWorld.updateBlock(new BlockPos(WALL_X, y, z), BlockIds.STONE.defaultState());
+    /**
+     * The server fills the empty cells the boat rests flush against, the client withholds that ping and mounts, then
+     * answers every ping before it echoes the nudge alone and drives into the new wall.
+     */
+    @Test
+    void aWallStillUnansweredAtTheMountDoesNotLetANudgeAloneThrough() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V26_1, ClientVersion.V_26_1)) {
+            f.player.sendTransaction();
+            int wallTransaction = f.player.lastTransactionSent.get();
+            for (BlockPos pos : wall()) {
+                f.player.compensatedWorld.queueServerBlockUpdate(
+                        pos.x(), pos.y(), pos.z(), BlockIds.STONE.defaultState(), wallTransaction);
             }
+            List<Vec3> moves = mount(f, false);
+            assertEquals(2, moves.size());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.moveVehicle(moves.getFirst(), BOAT_YAW, 0, true);
+
+            assertCaughtDrivingIntoTheWall(f, moves.getFirst());
+        }
+    }
+
+    /**
+     * A client that echoes the nudge alone ahead of the proof ping, and never the resync behind it, is not let through
+     * a wall the server builds afterwards in the cells the boat rested flush against.
+     */
+    @Test
+    void aWallBuiltAfterANudgeAloneDoesNotLetTheBoatThrough() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V26_1, ClientVersion.V_26_1)) {
+            List<Vec3> moves = mount(f, false);
+            assertEquals(2, moves.size());
+            f.moveVehicle(moves.getFirst(), BOAT_YAW, 0, true);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.player.sendTransaction();
+            int wallTransaction = f.player.lastTransactionSent.get();
+            for (BlockPos pos : wall()) {
+                f.player.compensatedWorld.queueServerBlockUpdate(
+                        pos.x(), pos.y(), pos.z(), BlockIds.STONE.defaultState(), wallTransaction);
+            }
+            f.pongThrough(wallTransaction);
+
+            assertCaughtDrivingIntoTheWall(f, moves.getFirst());
+        }
+    }
+
+    /** Vanilla free-space boat moves from {@code start}, facing the wall and holding forward, until caught. */
+    private static void assertCaughtDrivingIntoTheWall(JavaTickFixture f, Vec3 start) {
+        Vec3 position = new Vec3(start.x, FLOOR_Y, start.z);
+        double velocityX = 0.0;
+        float thrust = 0.0F;
+        boolean caught = false;
+        for (int tick = 0; tick < TICKS && !caught; tick++) {
+            velocityX = velocityX * LAND_FRICTION
+                    + f.player.trigHandler.sin(-BOAT_YAW * ((float) Math.PI / 180F)) * thrust;
+            thrust = FORWARD_THRUST;
+            position = position.add(velocityX, 0.0, 0.0);
+            PredictionResult result = paddleTick(f, position);
+            caught = !result.getFlags().isEmpty() || f.player.getSetbackTeleportUtil().isPendingSetback();
+        }
+        assertTrue(caught, "the boat drove " + (position.x - FLUSH.x) + " into the wall unflagged");
+    }
+
+    private static List<BlockPos> wall() {
+        var wall = new ArrayList<BlockPos>();
+        for (int y = FLOOR_Y; y <= FLOOR_Y + 1; y++) {
+            for (int z = -1; z <= 4; z++) wall.add(new BlockPos(WALL_X, y, z));
+        }
+        return wall;
+    }
+
+    private static List<Vec3> mount(JavaTickFixture f) {
+        return mount(f, true);
+    }
+
+    /** The wall, the boat resting flush against it with the rider holding forward, and the mount's move_vehicles. */
+    private static List<Vec3> mount(JavaTickFixture f, boolean withWall) {
+        if (withWall) {
+            for (BlockPos pos : wall()) f.player.compensatedWorld.updateBlock(pos, BlockIds.STONE.defaultState());
         }
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
         f.place(new Vec3(-0.5, FLOOR_Y, 1.5), Vec3.ZERO);

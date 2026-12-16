@@ -22,6 +22,8 @@ import java.util.function.Supplier;
  * <ul>
  *   <li>Only the packet handler's echo completes a vehicle teleport, never a ticked move.
  *   <li>A Java client's echo completes a Cult vehicle correction only after it answers the ping sent before it.
+ *   <li>A snap nudge and the resync behind it are answered as a pair, in order, before the ping that follows them;
+ *       a nudge answered alone returns the vehicle to the last safe position.
  *   <li>A Cult vehicle correction the client can no longer answer, because it left the vehicle, moves the player
  *       instead, with no vehicle velocity.
  *   <li>A Bedrock vehicle correction interrupted by a dismount moves the player to where it rode the corrected
@@ -52,6 +54,8 @@ public final class VehicleTeleportTracker {
     // A required vehicle setback whose vehicle teleport was dropped, kept until the client is off the vehicle.
     private SetBackData droppedVehicleSetback = null;
     private volatile BedrockVehicleSetback bedrockVehicleSetback;
+    // The resync behind an answered snap nudge: the client's next vehicle move must be its echo.
+    private VehicleTeleport resyncAfterNudge;
 
     /**
      * @param x - Player X position
@@ -87,6 +91,32 @@ public final class VehicleTeleportTracker {
             }
 
             Vec3 position = teleportPos.position();
+
+            // ClientPacketListener#handleMoveVehicle answers the nudge and the resync behind it from one bundle, both
+            // before the ping that closes it.
+            if (teleportPos == resyncAfterNudge) {
+                resyncAfterNudge = null;
+                vehicleTeleports.poll();
+                if (!tickMove && matchesVehicleTeleportPosition(position, x, y, z, 0.0D)) {
+                    return completeVehicleTeleport(teleportPos);
+                }
+                reissue.resyncVehicle("vehicle-snap-nudge-unanswered");
+                return acceptData;
+            }
+            if (teleportPos.snapNudge() && !tickMove && matchesVehicleTeleportPosition(position, x, y, z, 0.0D)) {
+                vehicleTeleports.poll();
+                VehicleTeleport resync = vehicleTeleports.peek();
+                boolean paired = resync != null
+                        && resync.vehicleId() == teleportPos.vehicleId()
+                        && resync.transaction() == teleportPos.transaction();
+                if (lastTransaction >= teleportPos.transaction()) {
+                    if (paired) vehicleTeleports.poll();
+                    reissue.resyncVehicle("vehicle-snap-nudge-unanswered");
+                    return acceptData;
+                }
+                if (paired) resyncAfterNudge = resync;
+                return completeVehicleTeleport(teleportPos);
+            }
 
             if (reissue.isDebug()) {
                 LogUtil.info("Vehicle queue: id: " + teleportPos.vehicleId() + " pt: " + teleportPos.transaction()
@@ -233,12 +263,20 @@ public final class VehicleTeleportTracker {
             position = bedrockFrame.get().toWorld(new Vec3((float) local.x, (float) local.y, (float) local.z));
             responseDistanceTolerance = 0.0D;
         }
-        vehicleTeleports.add(
-                new VehicleTeleport(vehicleId, transaction, position, state, responseDistanceTolerance, false));
+        vehicleTeleports.add(new VehicleTeleport(
+                vehicleId, transaction, position, state, responseDistanceTolerance, false, false));
+    }
+
+    /**
+     * A Java mount resync's snap nudge, answered only together with the resync queued right behind it, at the same
+     * transaction.
+     */
+    public void addSnapNudge(int vehicleId, int transaction, Vec3 position) {
+        vehicleTeleports.add(new VehicleTeleport(vehicleId, transaction, position, null, 0.0D, false, true));
     }
 
     public void addBedrockVehicleTeleport(int vehicleId, int transaction, Vec3 position) {
-        vehicleTeleports.add(new VehicleTeleport(vehicleId, transaction, position, null, 0.0D, true));
+        vehicleTeleports.add(new VehicleTeleport(vehicleId, transaction, position, null, 0.0D, true, false));
     }
 
     /** Receipt alone cannot complete a rewind. Called only after movement from the corrected state passes. */
@@ -268,6 +306,7 @@ public final class VehicleTeleportTracker {
             droppedVehicleSetback = corrections.required();
         }
         vehicleTeleports.clear();
+        resyncAfterNudge = null;
         if (player.bedrockState != null) {
             player.runSafely(() -> player.bedrockState.movementCorrections.clear());
         }
@@ -329,7 +368,8 @@ public final class VehicleTeleportTracker {
             Vec3 position,
             VehicleTeleportData state,
             double responseDistanceTolerance,
-            boolean rewind) {}
+            boolean rewind,
+            boolean snapNudge) {}
 
     public boolean hasUnacknowledgedSetbackVehicleTeleport() {
         SetBackData required = corrections.required();

@@ -1727,7 +1727,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             if (resyncState.snapNudge() != null) {
                 player.getSetbackTeleportUtil()
                         .vehicleTeleports()
-                        .addVehicleTeleport(resyncState.vehicleId(), transaction, resyncState.snapNudge());
+                        .addSnapNudge(resyncState.vehicleId(), transaction, resyncState.snapNudge());
             }
             player.getSetbackTeleportUtil()
                     .vehicleTeleports()

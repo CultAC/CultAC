@@ -266,6 +266,11 @@ public class SetbackTeleportUtil extends CultProcessor
     }
 
     @Override
+    public void resyncVehicle(String reason) {
+        executeForceResync(reason);
+    }
+
+    @Override
     public void sendDismounted(SetBackData data) {
         sender.sendSetback(data, false, true, SetbackReason.RESEND, "dismounted", null);
     }
