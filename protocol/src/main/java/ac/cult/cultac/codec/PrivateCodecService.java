@@ -14,6 +14,7 @@ import ac.cult.shaded.vialib.api.type.Type;
 import ac.cult.shaded.vialib.api.type.Types;
 import ac.cult.shaded.vialib.api.type.types.version.*;
 import ac.cult.shaded.vialib.exception.InformativeException;
+import ac.cult.shaded.vialib.nbt.tag.CompoundTag;
 import ac.cult.shaded.vialib.protocol.packet.PacketWrapperImpl;
 import ac.cult.shaded.vialib.rewriter.TagRewriter;
 import ac.cult.shaded.vialib.util.Key;
@@ -855,21 +856,47 @@ public final class PrivateCodecService implements WireValueDecoder {
                     skipUnusedMetadata(input, Types.TRUSTED_OPTIONAL_TAG); // Title.
                     skipUnusedMetadata(input, Types.TRUSTED_OPTIONAL_TAG); // Author.
                 }
-            } else {
-                if (kind.equals("item"))
-                    ItemStructureGuard.scanItemStack(types, version, ArrayReadView.of(input), false);
-                value = values[id].type().read(input);
-                if (kind.equals("item"))
+            } else if (kind.equals("item")) {
+                var scan = ArrayReadView.of(input);
+                var scanned = values[id].type() == types.item()
+                        ? ScannedComponents.of(types.item(), types.structuredData())
+                        : null;
+                if (scanned == null) ItemStructureGuard.scanItemStack(types, version, scan, false);
+                else ItemStructureGuard.scanItemStack(types, version, scan, scanned);
+                value = scanned == null || factory == null ? null : componentless(input, factory);
+                if (value == null) {
+                    var item = (Item) (scanned == null ? values[id].type() : scanned.item()).read(input);
                     value = factory == null
-                            ? item((Item) value, registries, version)
-                            : item((Item) value, registries, version, null, factory);
-                else if (kind.equals("optional_position") && value != null) {
+                            ? item(item, registries, version)
+                            : item(item, registries, version, null, factory);
+                }
+            } else {
+                value = values[id].type().read(input);
+                if (kind.equals("optional_position") && value != null) {
                     var position = (ac.cult.shaded.vialib.api.minecraft.BlockPosition) value;
                     value = new int[] {position.x(), position.y(), position.z()};
                 }
             }
             sink.accept(index, kind, value, start, input.readerIndex() - start);
         }
+    }
+
+    /**
+     * The stack at {@code input}'s reader index, which the structure scan accepted in {@code ItemType1_20_5} framing,
+     * consumed and decoded as {@link #item(Item, Registries, ProtocolVersion, byte[], NbtFactory)} decodes it, when it
+     * is empty or has no component patch; null, consuming nothing, for any other stack.
+     */
+    private static <T> DecodedItem<T> componentless(ByteBuf input, NbtFactory<T> factory) {
+        int start = input.readerIndex();
+        int count = Wire.readVarInt(input);
+        if (count <= 0) return new DecodedItem<>(0, 0, null, null, Map.of(), null);
+        int id = Wire.readVarInt(input);
+        if (Wire.readVarInt(input) == 0 && Wire.readVarInt(input) == 0)
+            return id == 0
+                    ? new DecodedItem<>(0, 0, null, null, Map.of(), null)
+                    : new DecodedItem<>(id, count, PortableNbt.read(new CompoundTag(), factory), null, Map.of(), null);
+        input.readerIndex(start);
+        return null;
     }
 
     /** Metadata batches may hold this many particles; vanilla sends a handful. */
