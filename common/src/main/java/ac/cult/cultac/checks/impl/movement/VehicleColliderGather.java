@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.movement;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.player.CultPlayer;
@@ -148,6 +149,7 @@ final class VehicleColliderGather {
         for (PacketEntity entity : entities.entityMap.values()) {
             if (entities.isUntrackedRider(entity)) continue;
             if (entities.sharesRootVehicleWithSelf(entity, rootOfSelf)) continue;
+            if (entity.type == EntityTypeIds.ITEM) continue;
             SimpleCollisionBox possible =
                     entity.toBoundingBox(player, entity.getPossibleCollisionBoxes(entityBox, scratch));
             if (possible.expand(2.0D).isIntersected(query)) return true;
