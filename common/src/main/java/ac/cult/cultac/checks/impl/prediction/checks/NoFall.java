@@ -58,7 +58,7 @@ public class NoFall implements EngineCheck {
             }
         } else if (result.getSimulationContext().isOnGround()
                 && !endsOnFloor(downCollide, travelY, stuckSpeedY)
-                && !STEP_PROOF.canStandAtDestination(player, result)) {
+                && !STEP_PROOF.canStandAtDestination(player, result, lastResult)) {
             result.addFlag(noFallPseudo, () -> "true", 0.1);
             flaggedNoFall = true;
             desiredOnGround = false;

@@ -3,10 +3,12 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 import ac.cult.cultac.bedrock.prediction.BedrockPredictionResult;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityWorldCollisions;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
+import java.util.ArrayList;
 import java.util.List;
 
 // Validates steps against Entity#collide's collision-derived candidates.
@@ -18,7 +20,7 @@ final class VanillaStepProof {
     private static final List<Collisions.Axis> X_BEFORE_Z =
             List.of(Collisions.Axis.Y, Collisions.Axis.X, Collisions.Axis.Z);
 
-    boolean isInvalidStep(CultPlayer player, PredictionResult result) {
+    boolean isInvalidStep(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
         if (!needsStepProof(player, result)) {
             return false;
         }
@@ -26,14 +28,15 @@ final class VanillaStepProof {
             return false;
         }
 
-        return !hasSourceProvenStepCandidate(player, result);
+        return !hasSourceProvenStepCandidate(player, result, lastResult);
     }
 
     // Modern stepping can move beyond the shape that grounded the player.
-    boolean canStandAtDestination(CultPlayer player, PredictionResult result) {
+    boolean canStandAtDestination(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
         return standsOnUnknownCollision(player, result)
                 || hasCollisionDirectlyBelowDestination(player, result)
-                || (result.getValidMovements().isCanStep() && hasSourceProvenStepCandidate(player, result));
+                || (result.getValidMovements().isCanStep()
+                        && hasSourceProvenStepCandidate(player, result, lastResult));
     }
 
     private boolean needsStepProof(CultPlayer player, PredictionResult result) {
@@ -83,28 +86,69 @@ final class VanillaStepProof {
         return player.checkManager.getSimulationProcessor().getStepCollisionMemo();
     }
 
-    private boolean hasSourceProvenStepCandidate(CultPlayer player, PredictionResult result) {
+    private boolean hasSourceProvenStepCandidate(
+            CultPlayer player, PredictionResult result, PredictionResult lastResult) {
         Boolean proven = result.getSourceProvenStep();
         if (proven == null) {
-            proven = proveSourceStep(player, result);
+            proven = proveSourceStep(player, result, lastResult);
             result.setSourceProvenStep(proven);
         }
         return proven;
     }
 
-    private boolean proveSourceStep(CultPlayer player, PredictionResult result) {
+    private boolean proveSourceStep(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
+        TravelInputMovements withInput = new TravelInputMovements(player, result, lastResult);
         if (!(result.getCollideAxisData() instanceof EntityWorldCollisions worlds)) {
-            return proveSourceStep(player, result, List.of(), !hasUnknownCollisionAtDestination(result));
+            return proveSourceStep(player, result, List.of(), !hasUnknownCollisionAtDestination(result), withInput);
         }
         // The client collides with each entity at the one position it holds it.
         for (List<SimpleCollisionBox> colliders : worlds.colliders()) {
-            if (proveSourceStep(player, result, colliders, true)) return true;
+            if (proveSourceStep(player, result, colliders, true, withInput)) return true;
         }
         return false;
     }
 
+    /**
+     * The selected movement before Entity#move plus each addition LivingEntity#moveRelative gives it from the
+     * reported keys: the delta Entity#collide steps with. Empty when the tick's state leaves the input undecided.
+     * Built on first use and kept for every collider set of the same result.
+     */
+    private static final class TravelInputMovements {
+        private final CultPlayer player;
+        private final PredictionResult result;
+        private final PredictionResult lastResult;
+        private List<Vec3> movements;
+
+        TravelInputMovements(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
+            this.player = player;
+            this.result = result;
+            this.lastResult = lastResult;
+        }
+
+        List<Vec3> get() {
+            if (movements == null) movements = build();
+            return movements;
+        }
+
+        private List<Vec3> build() {
+            MovementTrace trace = result.getValidMovements().getClosestTrace();
+            if (trace == null
+                    || trace.preCollisionMovement() == null
+                    || trace.collisionBaseOffset().lengthSqr() > 1.0E-14) return List.of();
+            List<Vec3> inputs = ReportedKeyInput.travelInputs(player, result, lastResult);
+            if (inputs == null) return List.of();
+            List<Vec3> built = new ArrayList<>(inputs.size());
+            for (Vec3 input : inputs) built.add(trace.preCollisionMovement().add(input));
+            return built;
+        }
+    }
+
     private boolean proveSourceStep(
-            CultPlayer player, PredictionResult result, List<SimpleCollisionBox> colliders, boolean selectable) {
+            CultPlayer player,
+            PredictionResult result,
+            List<SimpleCollisionBox> colliders,
+            boolean selectable,
+            TravelInputMovements withInput) {
         boolean requireSelectedStep = selectable
                 && !hasCollisionDirectlyBelowDestination(player, result)
                 && !anyDirectlyBelow(colliders, result.getSimulationContext().getToCubeCollision());
@@ -113,6 +157,14 @@ final class VanillaStepProof {
         SimpleCollisionBox pose = new SimpleCollisionBox();
         if (collidesToAcceptedY(player, result, target.x, desiredY, target.z, requireSelectedStep, colliders, pose)) {
             return true;
+        }
+        List<Vec3> movements = withInput.get();
+        for (int i = 0; i < movements.size(); i++) {
+            Vec3 movement = movements.get(i);
+            if (collidesToAcceptedY(
+                    player, result, movement.x, movement.y, movement.z, requireSelectedStep, colliders, pose)) {
+                return true;
+            }
         }
 
         SimpleCollisionBox attempted = result.getValidMovements().getCollisionIgnoredMaxStartingVelExtents();
