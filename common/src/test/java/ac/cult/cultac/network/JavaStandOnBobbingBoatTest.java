@@ -24,7 +24,8 @@ import org.junit.jupiter.params.provider.MethodSource;
  * A player standing on a boat that floats without a controlling passenger. AbstractBoat#tick leaves the client's boat
  * to LinearInterpolationHandler#doInterpolate, which lerps its position a third, a half and all of the way to each
  * position sync, and Entity#collide lands the player on the top of the box at that position, up to 1e-7 above its
- * feet (VoxelShape#collideX).
+ * feet (VoxelShape#collideX). Entity#move applies that collided move only past its setPos guard, so a boat bobbing by
+ * less leaves the player where it stood.
  */
 class JavaStandOnBobbingBoatTest {
     private static final int BOAT = 4901;
@@ -64,8 +65,9 @@ class JavaStandOnBobbingBoatTest {
                 positionSync(f, target);
                 for (int step = 0; step < 4; step++) {
                     // The player ticks before the boat, so it collides with the boat's box of the previous tick.
-                    double top = boatY + BOAT_HEIGHT;
-                    playerY = playerY + (top - playerY);
+                    double collided = boatY + BOAT_HEIGHT - playerY;
+                    if (collided * collided > 1.0E-7 || GROUNDED_Y * GROUNDED_Y - collided * collided < 1.0E-7)
+                        playerY = playerY + collided;
                     PredictionResult result = f.tick(new Vec3(PLAYER_X, playerY, PLAYER_Z), true);
                     assertTrue(exact(result), "tick " + tick + " boat " + boatY + ": " + describe(result));
                     tick++;
