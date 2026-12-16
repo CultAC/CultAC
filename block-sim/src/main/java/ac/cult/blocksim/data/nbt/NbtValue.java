@@ -53,6 +53,15 @@ public sealed interface NbtValue {
                     : new Compound(values);
         }
 
+        /**
+         * Equal to {@code new Compound(entries)}, iterating in the same order, for a new default {@link HashMap}
+         * {@code values} that only {@code put} calls filled, in the order {@code entries} iterates its keys: the copy
+         * repeats those same insertions. The caller hands it over and never changes it again.
+         */
+        static Compound filledInOrder(HashMap<String, NbtValue> values) {
+            return new Compound(new Adopted(values));
+        }
+
         /** Whether {@code values} iterates by ascending bin of a 16-bin HashMap, the order its copy iterates in. */
         private static boolean copyOrder(Map<String, NbtValue> values) {
             int previous = 0;
