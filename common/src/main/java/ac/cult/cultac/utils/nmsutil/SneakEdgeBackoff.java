@@ -491,22 +491,48 @@ public final class SneakEdgeBackoff {
                         : ClientKeyInput.onFootTravelInput(
                                 player, context, keys, itemUseMultiplier, movingSlowlyFactor, speed);
         if (input == null) return null;
-        // Entity#baseTick's updateInWaterStateAndDoFluidPushing adds the water current before LocalPlayer#aiStep.
-        // From 26.4 EntityFluidInteraction#applyCurrentsTo adds the touched fluids' one summed impulse.
-        Vec3 current = !water
-                ? null
-                : WaterCurrent.sumsImpulses(player)
-                        ? summedCurrent(player, context, start)
-                        : WaterCurrent.calculateWaterCurrent(player, context, context.getStart(), start);
+        Vec3 current = current(player, context, start, water);
         double startX = current == null ? start.x : start.x + current.x;
         double startY = current == null ? start.y : start.y + current.y;
         double startZ = current == null ? start.z : start.z + current.z;
-        // LocalPlayer#aiStep's goDownInWater adds -0.04F while shift is held in water, before travel.
-        double deltaY = water ? startY + (double) -0.04F : startY;
-        if (water && context.getWorldData().isSwimming()) deltaY = swimPull(player, context, deltaY);
-        Vec3 delta = new Vec3(startX + input.x, deltaY, startZ + input.z);
+        Vec3 delta = new Vec3(startX + input.x, heldDeltaY(player, context, startY, water), startZ + input.z);
         if (!(Math.abs(delta.x) <= MAX_PROBED_AXIS) || !(Math.abs(delta.z) <= MAX_PROBED_AXIS)) return null;
         return delta;
+    }
+
+    /**
+     * Whether Player#maybeBackOffFromEdge leaves the delta from {@code initial} whole for its rise in every water state
+     * the client may hold while shift is held.
+     */
+    public static boolean deltaRises(CultPlayer player, SimulationContext context, PredVector initial) {
+        if (!appliesTo(player)) return initial.y > 0.0D;
+        for (boolean water : waterStates(context)) {
+            Vec3 current = current(player, context, initial, water);
+            double startY = current == null ? initial.y : initial.y + current.y;
+            if (!(heldDeltaY(player, context, startY, water) > 0.0D)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Entity#baseTick's updateInWaterStateAndDoFluidPushing adds the water current before LocalPlayer#aiStep. From
+     * 26.4 EntityFluidInteraction#applyCurrentsTo adds the touched fluids' one summed impulse.
+     */
+    private static Vec3 current(CultPlayer player, SimulationContext context, PredVector start, boolean water) {
+        if (!water) return null;
+        return WaterCurrent.sumsImpulses(player)
+                ? summedCurrent(player, context, start)
+                : WaterCurrent.calculateWaterCurrent(player, context, context.getStart(), start);
+    }
+
+    /**
+     * The delta's y from {@code startY} with shift held: LocalPlayer#aiStep's goDownInWater adds -0.04F in water, then
+     * LivingEntity#aiStep zeroes a y under 0.003, and Player#travel pulls a swimmer's y toward its look.
+     */
+    private static double heldDeltaY(CultPlayer player, SimulationContext context, double startY, boolean water) {
+        double deltaY = water ? startY + (double) -0.04F : startY;
+        if (Math.abs(deltaY) < 0.003D) deltaY = 0.0D;
+        return water && context.getWorldData().isSwimming() ? swimPull(player, context, deltaY) : deltaY;
     }
 
     private static Vec3 summedCurrent(CultPlayer player, SimulationContext context, Vec3 velocity) {
@@ -562,7 +588,8 @@ public final class SneakEdgeBackoff {
                 && !start.isTickSkip()
                 && !start.isJump()
                 && !start.isKnockback()
-                && !(deltaY(start) > 0.0D)
+                // In water the delta's y holds goDownInWater and the movement threshold; risingDeltaY reads it per state.
+                && (!(deltaY(start) > 0.0D) || world.getInWater() != DesyncStatus.FALSE)
                 && isAboveGround(player, start, context)
                 && world.getInLava() == DesyncStatus.FALSE
                 && world.getClimbingAtStart() == DesyncStatus.FALSE
