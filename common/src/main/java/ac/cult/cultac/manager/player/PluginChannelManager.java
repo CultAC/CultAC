@@ -35,10 +35,10 @@ public class PluginChannelManager extends CultProcessor implements CheckListener
     static final int MAX_REGISTERED_CHANNELS = 1024;
     /** Longest declared channel name kept, so declared names hold at most a bounded amount of memory. */
     static final int MAX_REGISTERED_CHANNEL_LENGTH = 256;
-    /** Largest payload accepted on an ordinary channel before ExploitC flags it. */
-    static final int MAX_PAYLOAD_BYTES = 8192;
-    /** Vanilla's {@code ServerboundCustomPayloadPacket} payload bound, which a channel list is judged by. */
-    static final int MAX_CHANNEL_LIST_BYTES = 32767;
+    /** Vanilla's {@code DiscardedPayload} bound; a larger payload on a channel it covers flags ExploitC. */
+    static final int MAX_PAYLOAD_BYTES = 32767;
+    /** Largest channel list forwarded to the backend; a larger one is recorded but withheld. */
+    static final int MAX_FORWARDED_CHANNEL_LIST_BYTES = 8192;
 
     private static final int MAX_VERBOSE_CHANNEL_LENGTH = 64;
     /** A namespaced identifier in the characters vanilla allows. */
@@ -89,7 +89,7 @@ public class PluginChannelManager extends CultProcessor implements CheckListener
         }
 
         boolean channelList = isRegister(channelName) || isUnregister(channelName);
-        if (payload.length > (channelList ? MAX_CHANNEL_LIST_BYTES : MAX_PAYLOAD_BYTES)) {
+        if (!isModList(channelName) && payload.length > MAX_PAYLOAD_BYTES) {
             player.checkManager
                     .getListener(ExploitC.class)
                     .flag(() -> oversizedVerbose(channelName, payload, channelList));
@@ -135,11 +135,11 @@ public class PluginChannelManager extends CultProcessor implements CheckListener
     }
 
     /**
-     * A channel list over the ordinary payload cap is recorded here but not forwarded: a backend limits how many channels
+     * A channel list over the forwarding cap is recorded here but not forwarded: a backend limits how many channels
      * one client may register and disconnects past that limit, and lists of this size can exceed it.
      */
     private void withholdLargeChannelList(byte[] payload, PacketReceiveEvent event) {
-        if (event == null || payload.length <= MAX_PAYLOAD_BYTES) return;
+        if (event == null || payload.length <= MAX_FORWARDED_CHANNEL_LIST_BYTES) return;
         event.setCancelled(true);
         player.onPacketCancel();
     }
@@ -213,6 +213,11 @@ public class PluginChannelManager extends CultProcessor implements CheckListener
 
     private static boolean isBrand(String channel) {
         return "minecraft:brand".equals(channel);
+    }
+
+    /** Vanilla bounds a mod list by its mod and property counts, which the codec applies, not by bytes. */
+    private static boolean isModList(String channel) {
+        return "minecraft:mod_list".equals(channel);
     }
 
     private static boolean isRegister(String channel) {
