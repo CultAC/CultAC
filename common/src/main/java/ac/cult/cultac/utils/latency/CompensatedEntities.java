@@ -90,6 +90,7 @@ public class CompensatedEntities {
     // ClientboundLogin packets sent; ClientPacketListener#handleLogin discards every entity the earlier ones made.
     public int loginsSent;
     private Vec3 rideTickSeat;
+    private boolean seatReplacedByTeleport;
     private List<Vec3> pickSeats = List.of();
     private PacketEntity pickSeatsVehicle;
     // Until the client answers this transaction, it may hold no passenger on the local player.
@@ -843,6 +844,7 @@ public class CompensatedEntities {
      * computed from the compensated vehicle alone; a position packet the client sends while riding never reaches it.
      */
     public void recordRideTickSeat() {
+        seatReplacedByTeleport = false;
         PacketEntity riding = playerEntity.getRiding();
         rideTickSeat = riding == null
                 ? null
@@ -902,7 +904,14 @@ public class CompensatedEntities {
         }
     }
 
-    /** The seat the last client tick's Entity#rideTick ended on, or null when it ended off a vehicle. */
+    // ClientPacketListener#handleMovePlayer replaces the dismounted position before the next ride tick.
+    public void onAcceptedPosition() {
+        if (rideTickSeat == null) return;
+        seatReplacedByTeleport = true;
+        rideTickSeat = null;
+    }
+
+    /** The last ride tick's seat while it still supplies the player's position. */
     public Vec3 lastRideTickSeat() {
         return rideTickSeat;
     }
@@ -918,7 +927,7 @@ public class CompensatedEntities {
 
     /** Whether the local player was a passenger at the end of the last client tick. */
     public boolean rodeLastClientTick() {
-        return rideTickSeat != null;
+        return rideTickSeat != null || seatReplacedByTeleport;
     }
 
     /**
