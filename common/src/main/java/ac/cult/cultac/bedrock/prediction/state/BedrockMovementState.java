@@ -14,6 +14,7 @@ import ac.cult.cultac.bedrock.prediction.model.Medium;
 import ac.cult.cultac.bedrock.prediction.model.PlayerDimensionsState;
 import ac.cult.cultac.bedrock.prediction.world.BedrockClimbableContact;
 import ac.cult.cultac.bedrock.protocol.BedrockCoordinateFrame;
+import java.util.List;
 import java.util.Objects;
 
 public record BedrockMovementState(
@@ -121,6 +122,20 @@ public record BedrockMovementState(
                         initialSneakingTicks(inputFrame),
                         0L,
                         BedrockDolphinBoost.INITIAL));
+    }
+
+    /**
+     * The boxes of the doors, trapdoors and fence gates whose cell the actor's box has reached and that its box has
+     * overlapped at every tick since. A block shape inside one of them does not push the actor out.
+     */
+    public List<WorldCollisionBox> oneWayBoxes() {
+        return memory.oneWayBoxes();
+    }
+
+    public BedrockMovementState withOneWayBoxes(List<WorldCollisionBox> boxes) {
+        return boxes.equals(oneWayBoxes())
+                ? this
+                : new BedrockMovementState(motion, actor, memory.withOneWayBoxes(boxes), hasTeleported, attributes);
     }
 
     public BedrockCoordinateFrame coordinateFrame() {
@@ -688,7 +703,8 @@ public record BedrockMovementState(
                         frame.sneaking() ? sneakingTicks() + 1L : 0L,
                         update.itemUse().slowdownTicks(),
                         dolphinBoost(),
-                        cameraWater()),
+                        cameraWater(),
+                        oneWayBoxes()),
                 false,
                 attributes);
     }
@@ -1038,7 +1054,37 @@ public record BedrockMovementState(
             long sneakingTicks,
             long itemUseSlowdownTicks,
             BedrockDolphinBoost dolphinBoost,
-            BedrockCameraWaterState cameraWater) {
+            BedrockCameraWaterState cameraWater,
+            List<WorldCollisionBox> oneWayBoxes) {
+        public TickMemory(
+                long simulationTick,
+                long powderSnowTicks,
+                long fallFlyTicks,
+                float fallDistance,
+                double swimAmount,
+                long riptideChargeTicks,
+                boolean riptideSpinActive,
+                long riptideSpinTicks,
+                long sneakingTicks,
+                long itemUseSlowdownTicks,
+                BedrockDolphinBoost dolphinBoost,
+                BedrockCameraWaterState cameraWater) {
+            this(
+                    simulationTick,
+                    powderSnowTicks,
+                    fallFlyTicks,
+                    fallDistance,
+                    swimAmount,
+                    riptideChargeTicks,
+                    riptideSpinActive,
+                    riptideSpinTicks,
+                    sneakingTicks,
+                    itemUseSlowdownTicks,
+                    dolphinBoost,
+                    cameraWater,
+                    List.of());
+        }
+
         public TickMemory(
                 long simulationTick,
                 long powderSnowTicks,
@@ -1069,6 +1115,7 @@ public record BedrockMovementState(
         public TickMemory {
             Objects.requireNonNull(dolphinBoost, "dolphinBoost");
             Objects.requireNonNull(cameraWater, "cameraWater");
+            oneWayBoxes = List.copyOf(oneWayBoxes);
             requireNonNegative("simulationTick", simulationTick);
             requireNonNegative("powderSnowTicks", powderSnowTicks);
             requireNonNegative("fallFlyTicks", fallFlyTicks);
@@ -1100,7 +1147,8 @@ public record BedrockMovementState(
                     sneakingTicks,
                     itemUseSlowdownTicks,
                     dolphinBoost,
-                    cameraWater);
+                    cameraWater,
+                    oneWayBoxes);
         }
 
         TickMemory withSwimAmount(double value) {
@@ -1116,7 +1164,8 @@ public record BedrockMovementState(
                     sneakingTicks,
                     itemUseSlowdownTicks,
                     dolphinBoost,
-                    cameraWater);
+                    cameraWater,
+                    oneWayBoxes);
         }
 
         TickMemory withRiptideChargeTicks(long value) {
@@ -1132,7 +1181,8 @@ public record BedrockMovementState(
                     sneakingTicks,
                     itemUseSlowdownTicks,
                     dolphinBoost,
-                    cameraWater);
+                    cameraWater,
+                    oneWayBoxes);
         }
 
         TickMemory withFallDistance(float value) {
@@ -1148,7 +1198,8 @@ public record BedrockMovementState(
                     sneakingTicks,
                     itemUseSlowdownTicks,
                     dolphinBoost,
-                    cameraWater);
+                    cameraWater,
+                    oneWayBoxes);
         }
 
         TickMemory withItemUseSlowdownTicks(long value) {
@@ -1164,7 +1215,8 @@ public record BedrockMovementState(
                     sneakingTicks,
                     value,
                     dolphinBoost,
-                    cameraWater);
+                    cameraWater,
+                    oneWayBoxes);
         }
 
         TickMemory withDolphinBoost(BedrockDolphinBoost value) {
@@ -1180,7 +1232,8 @@ public record BedrockMovementState(
                     sneakingTicks,
                     itemUseSlowdownTicks,
                     value,
-                    cameraWater);
+                    cameraWater,
+                    oneWayBoxes);
         }
 
         TickMemory withCameraWater(BedrockCameraWaterState value) {
@@ -1196,7 +1249,8 @@ public record BedrockMovementState(
                     sneakingTicks,
                     itemUseSlowdownTicks,
                     dolphinBoost,
-                    value);
+                    value,
+                    oneWayBoxes);
         }
 
         TickMemory withSpin(boolean value) {
@@ -1212,7 +1266,25 @@ public record BedrockMovementState(
                     sneakingTicks,
                     itemUseSlowdownTicks,
                     dolphinBoost,
-                    cameraWater);
+                    cameraWater,
+                    oneWayBoxes);
+        }
+
+        TickMemory withOneWayBoxes(List<WorldCollisionBox> value) {
+            return new TickMemory(
+                    simulationTick,
+                    powderSnowTicks,
+                    fallFlyTicks,
+                    fallDistance,
+                    swimAmount,
+                    riptideChargeTicks,
+                    riptideSpinActive,
+                    riptideSpinTicks,
+                    sneakingTicks,
+                    itemUseSlowdownTicks,
+                    dolphinBoost,
+                    cameraWater,
+                    value);
         }
 
         private static void requireNonNegative(String name, long value) {
