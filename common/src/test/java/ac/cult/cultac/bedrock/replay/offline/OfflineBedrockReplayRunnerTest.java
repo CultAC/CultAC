@@ -49,6 +49,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.cloudburstmc.protocol.bedrock.data.PlayerAuthInputData;
+import org.junit.Assume;
 import org.junit.Test;
 
 public final class OfflineBedrockReplayRunnerTest {
@@ -329,6 +330,7 @@ public final class OfflineBedrockReplayRunnerTest {
     }
 
     private static ReplayResult runScenario(String scenarioName, ReplayVariant variant) throws Exception {
+        Assume.assumeTrue("Bedrock replay captures are absent at " + SCENARIOS, Files.isDirectory(SCENARIOS));
         OfflineBedrockReplayScenario scenario = OfflineBedrockReplayScenario.load(SCENARIOS.resolve(scenarioName));
         List<BedrockAuthInputFrame> frames = OfflineBedrockAuthInputCapture.read(scenario.packetsPath(), PLAYER_UUID);
         OfflineBedrockReplayEvents.Cursor replayEvents =
