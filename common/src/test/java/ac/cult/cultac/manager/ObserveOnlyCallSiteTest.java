@@ -145,9 +145,8 @@ class ObserveOnlyCallSiteTest {
             [resyncs()] SetbackPolicy.resyncs() is false in observe-only
             manager/player/setback/SetbackPolicy.java#executeForceResync(String) blockMovementsUntilResync
             [shouldBlockMovement()] true in observe-only only before the world loads; the codec forwards the client's packet
-            checks/impl/combat/ReachCheck.java#handleInteract(PacketReceiveEvent,ServerboundInteract) setCancelled
             checks/impl/movement/timer/AbstractTimerCheck.java#recordModernMovePlayerPacket(PacketReceiveEvent,boolean) setCancelled
-            checks/impl/movement/timer/DumbTimer.java#handleMovement(PacketReceiveEvent) setCancelled
+            checks/impl/movement/timer/DumbTimer.java#rejectTick(PacketReceiveEvent) setCancelled
             [shouldCancel(] BadPacketsH.shouldCancel(int) requires shouldModifyPackets()
             checks/impl/badpackets/BadPacketsH.java#onBlockBreak(BlockBreak) cancel
             checks/impl/badpackets/BadPacketsH.java#onBlockPlace(BlockPlace) resync
@@ -173,7 +172,7 @@ class ObserveOnlyCallSiteTest {
             events/packets/listeners/CheckManagerListener.java#onContainerClick(PacketReceiveEvent,CultPlayer,InventoryClick) resyncCancelledClick
             events/packets/listeners/CheckManagerListener.java#onUseItem(PacketReceiveEvent,CultPlayer,ServerboundUseItem) rejectUse
             events/packets/listeners/CheckManagerListener.java#onUseItemOn(PacketReceiveEvent,CultPlayer,ServerboundUseItemOn) rejectPlace
-            events/packets/listeners/CheckManagerListener.java#processPlayerActionReceive(PacketReceiveEvent,CultPlayer,ServerboundPlayerAction) rejectDig
+            events/packets/listeners/CheckManagerListener.java#onPlayerAction(PacketReceiveEvent,CultPlayer,ServerboundPlayerAction) rejectDig
             [] sends the correction its caller decided on; each caller is listed
             events/packets/patch/ResyncWorldUtil.java#sendServerStates(CultPlayer,Collection,int) sendCorrections x2
             manager/player/SetbackTeleportUtil.java#sendDismounted(SetBackData) sendSetback
@@ -189,6 +188,7 @@ class ObserveOnlyCallSiteTest {
             [] follows a cancel that already happened
             events/packets/listeners/PacketPlayerDigging.java#onPlayerAction(PacketReceiveEvent,CultPlayer,ServerboundPlayerAction) setCancelled
             [] the codec forwards the client's packet in observe-only
+            checks/impl/combat/ReachCheck.java#onInteract(PacketReceiveEvent,CultPlayer,ServerboundInteract) setCancelled
             checks/impl/crash/CrashA.java#onMovePlayer(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) setCancelled
             checks/impl/crash/CrashB.java#onSetCreativeModeSlot(PacketReceiveEvent,CultPlayer,CreativeSlot) setCancelled
             checks/impl/crash/CrashC.java#onMovePlayer(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) cancelFinally
@@ -200,7 +200,8 @@ class ObserveOnlyCallSiteTest {
             checks/impl/crash/CrashG.java#onBlockPlace(BlockPlace) resync
             checks/impl/crash/CrashG.java#onUseItem(PacketReceiveEvent,CultPlayer,ServerboundUseItem) setCancelled
             checks/impl/crash/CrashI.java#onSelectBundleItem(PacketReceiveEvent,CultPlayer,ServerboundSelectBundleItem) setCancelled
-            checks/impl/movement/SetbackBlocker.java#blockInactiveMovePlayer(PacketReceiveEvent,ServerboundMovePlayer) setCancelled x2
+            checks/impl/movement/SetbackBlocker.java#blockDeadMovePlayer(PacketReceiveEvent) setCancelled
+            checks/impl/movement/SetbackBlocker.java#blockInactiveMovePlayer(PacketReceiveEvent,ServerboundMovePlayer) setCancelled
             checks/impl/movement/SetbackBlocker.java#blockMovePlayer(PacketReceiveEvent,ServerboundMovePlayer,boolean) setCancelled
             checks/impl/movement/SetbackBlocker.java#handleMovePlayer(PacketReceiveEvent,ServerboundMovePlayer,boolean) replace
             checks/impl/movement/SetbackBlocker.java#handleMovePlayer(PacketReceiveEvent,ServerboundMovePlayer,boolean) setCancelled x2
@@ -209,13 +210,18 @@ class ObserveOnlyCallSiteTest {
             checks/impl/movement/SetbackBlocker.java#onJavaMovePlayerAfterChecks(PacketReceiveEvent) setCancelled
             checks/impl/movement/SetbackBlocker.java#onPlayerAction(PacketReceiveEvent,CultPlayer,ServerboundPlayerAction) setCancelled
             events/packets/listeners/CheckManagerListener.java#onUseItemOn(PacketReceiveEvent,CultPlayer,ServerboundUseItemOn) resync
-            events/packets/listeners/CheckManagerListener.java#processMovePlayerReceive(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) replace x2
-            events/packets/listeners/CheckManagerListener.java#processMovePlayerReceive(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) setCancelled x3
-            events/packets/listeners/CheckManagerListener.java#processMoveVehicleReceive(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle) setCancelled x5
+            events/packets/listeners/CheckManagerListener.java#receiveBedrockMovePlayer(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) replace
+            events/packets/listeners/CheckManagerListener.java#receiveBedrockMovePlayer(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) setCancelled x3
+            events/packets/listeners/CheckManagerListener.java#receiveBedrockMoveVehicle(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,Vec3) setCancelled x2
+            events/packets/listeners/CheckManagerListener.java#receiveJavaMovePlayer(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) setCancelled
             events/packets/listeners/CheckManagerListener.java#receiveJavaMoveVehicle(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,Vec3) replace
+            events/packets/listeners/CheckManagerListener.java#receiveJavaMoveVehicle(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,Vec3) setCancelled
+            events/packets/listeners/CheckManagerListener.java#receiveJavaTeleportPosition(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer,TeleportAcceptData,boolean) replace
+            events/packets/listeners/CheckManagerListener.java#rejectVehicleMove(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,PacketEntity,boolean) setCancelled
             events/packets/listeners/CheckManagerListener.java#withholdDroppedAction(PacketReceiveEvent,CultPlayer) setCancelled
             events/packets/listeners/PacketEntityAction.java#chargedReleaseData(PacketReceiveEvent,CultPlayer,ServerboundPlayerCommand) replace
             events/packets/listeners/PacketEntityAction.java#chargedReleaseData(PacketReceiveEvent,CultPlayer,ServerboundPlayerCommand) setCancelled
+            events/packets/listeners/PacketServerTeleport.java#onAcceptTeleportation(PacketReceiveEvent,CultPlayer,ServerboundAcceptTeleportation) replace
             events/packets/listeners/PacketServerTeleport.java#onAcceptTeleportation(PacketReceiveEvent,CultPlayer,ServerboundAcceptTeleportation) setCancelled
             manager/player/PluginChannelManager.java#handle(String,byte[],PacketReceiveEvent) setCancelled
             manager/player/PluginChannelManager.java#withholdLargeChannelList(byte[],PacketReceiveEvent) setCancelled
