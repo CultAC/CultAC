@@ -1107,16 +1107,27 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     /**
      * The squared length of the largest delta movement the client can start this move with: a trusted carried
-     * velocity or a pending set_entity_motion, plus a pending explosion push. Entity#move takes the whole delta, so a
-     * move this long is a vanilla move the prediction judges.
+     * velocity or a pending set_entity_motion, plus a pending explosion push and this tick's riptide push. Entity#move
+     * takes the whole delta, so a move this long is a vanilla move the prediction judges.
      */
     private double maxKnownDeltaMovementSqr() {
         double replacedSqr = Math.max(
                 maxPacketVelocitySqr(this.player.checkManager.getKnockbackHandler()),
                 Math.min(this.trustedCarrySqr, maxLengthSqr(this.validPlayerStartingVels)));
         double speed = Math.sqrt(replacedSqr)
-                + Math.sqrt(maxPacketVelocitySqr(this.player.checkManager.getExplosionHandler()));
+                + Math.sqrt(maxPacketVelocitySqr(this.player.checkManager.getExplosionHandler()))
+                + this.riptideReleasePush();
         return speed * speed;
+    }
+
+    /**
+     * The length of the push TridentItem#releaseUsing adds to the delta movement on this tick's released spin: the
+     * trident_spin_attack_strength of the released trident, 1.5 plus 0.75 per riptide level above the first.
+     */
+    private double riptideReleasePush() {
+        int level = this.player.packetStateData.riptideLevel;
+        if (level == 0 || this.player.isBedrockMovement() || this.currentPredictionVehicle() != null) return 0.0;
+        return 3.0F * ((1.0F + level) / 4.0F);
     }
 
     private static double maxLengthSqr(Set<Vec3> velocities) {
