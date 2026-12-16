@@ -30,7 +30,7 @@ class CheckNameStampFileTest {
             + "    commands:\n"
             + "      - \"20:40 [alert]\"\n"
             + "\n"
-            + "cult-config-version: 6\n";
+            + "cult-config-version: 7\n";
 
     @TempDir
     Path directory;
