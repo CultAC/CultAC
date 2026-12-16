@@ -2082,7 +2082,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                             authoredMovementFrame,
                             movementProfile,
                             memoise);
-                    if (!acceptedInFlight(engine)) world.handledInFlightThrough(held);
+                    if (!acceptedInFlight(engine) && !this.groundHold.keepsEarlierGround(engine)) {
+                        world.handledInFlightThrough(held);
+                    }
                 } finally {
                     border.setUncertainGather(gather);
                 }
@@ -2108,7 +2110,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     movementProfile,
                     memoise);
             other.setInFlightWorld(!preferred);
-            if (JavaMovementEngine.INSTANCE.isBetterCandidate(other, selected)) {
+            PredictionResult engine = preferred ? other : selected;
+            if (this.groundHold.keepsEarlierGround(engine)) {
+                selected = engine;
+                chosen = false;
+            } else if (JavaMovementEngine.INSTANCE.isBetterCandidate(other, selected)) {
                 selected = other;
                 chosen = !preferred;
             }

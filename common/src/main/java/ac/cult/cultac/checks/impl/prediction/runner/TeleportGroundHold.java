@@ -112,6 +112,19 @@ public final class TeleportGroundHold {
     }
 
     /**
+     * Whether {@code result} is the accept tick's zero move keeping the onGround held before the teleport, with that
+     * ground claim its only flag. Entity#move gives a zero move onGround=false on any floor, so such a claim shows no
+     * column the client holds.
+     */
+    boolean keepsEarlierGround(PredictionResult result) {
+        return this.ticksLeft > 0
+                && this.acceptTick
+                && this.groundFromBefore
+                && keepsLevel(result)
+                && claimsGroundOnly(result, false);
+    }
+
+    /**
      * Judges one client tick's result. When the tick holds the level on ground, drops the flags of the missing floor,
      * asks for onGround=false to reach the server and marks it held.
      */

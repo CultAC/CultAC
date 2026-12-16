@@ -348,6 +348,94 @@ class TeleportDestinationColumnInFlightTest {
     }
 
     /**
+     * The accept tick's zero move keeps the onGround held before the teleport while the destination's floor is in
+     * flight; a client that has not handled the column falls through it from rest.
+     */
+    @Test
+    void fallingThroughASentFloorAfterTheAcceptTicksEarlierGroundRaisesNoFlag() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> true);
+            assertHeld(f, move(f, FAR, true), "accept tick");
+            for (int tick = 1; tick <= 3; tick++) {
+                PredictionResult result = move(f, FAR.add(0, fall(tick), 0), false).result();
+                assertTrue(result.getFlags().isEmpty(), "tick " + tick + " " + describe(result));
+            }
+        }
+    }
+
+    /** A client that stands on the sent floor after the accept tick's earlier ground holds the column it falls into. */
+    @Test
+    void fallingIntoASentFloorAfterTheAcceptTicksEarlierGroundAndALandingFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> true);
+            assertHeld(f, move(f, FAR, true), "accept tick");
+            PredictionResult landing = move(f, FAR, true).result();
+            assertTrue(landing.getFlags().isEmpty(), describe(landing));
+            assertTrue(landing.isInFlightWorld(), describe(landing));
+            PredictionResult fall = move(f, FAR.add(0, fall(1), 0), false).result();
+            assertFalse(fall.getFlags().isEmpty(), describe(fall));
+        }
+    }
+
+    @Test
+    void aSlowFallThroughASentFloorAfterTheAcceptTicksEarlierGroundFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> true);
+            assertHeld(f, move(f, FAR, true), "accept tick");
+            PredictionResult fall = move(f, FAR.add(0, fall(1) / 2, 0), false).result();
+            assertTrue(fall.hasFlag(VerticalOffset.class), describe(fall));
+        }
+    }
+
+    /** A destination in a second column the fixture never loads, two columns east of {@link #FAR}. */
+    private static final Vec3 FAR_EAST = new Vec3(10 * 16 + 0.5, FLOOR_Y, 8 * 16 + 0.5);
+
+    /**
+     * A client that landed on a sent column, so the sent columns are predicted first, and is teleported again into a
+     * second sent column: the accept tick's earlier ground shows nothing about the second column.
+     */
+    @Test
+    void fallingThroughASecondSentFloorAfterTheAcceptTicksEarlierGroundRaisesNoFlag() throws Exception {
+        try (var f = landedOnASentColumnThenTeleportedTo(FAR_EAST)) {
+            PredictionResult accept = move(f, FAR_EAST, true).result();
+            assertTrue(accept.getFlags().isEmpty(), "accept tick " + describe(accept));
+            for (int tick = 1; tick <= 3; tick++) {
+                PredictionResult result = move(f, FAR_EAST.add(0, fall(tick), 0), false).result();
+                assertTrue(result.getFlags().isEmpty(), "tick " + tick + " " + describe(result));
+            }
+        }
+    }
+
+    @Test
+    void fallingIntoASecondSentFloorAfterTheAcceptTicksEarlierGroundAndALandingFlags() throws Exception {
+        try (var f = landedOnASentColumnThenTeleportedTo(FAR_EAST)) {
+            PredictionResult accept = move(f, FAR_EAST, true).result();
+            assertTrue(accept.getFlags().isEmpty(), "accept tick " + describe(accept));
+            PredictionResult landing = move(f, FAR_EAST, true).result();
+            assertTrue(landing.getFlags().isEmpty(), describe(landing));
+            assertTrue(landing.isInFlightWorld(), describe(landing));
+            PredictionResult fall = move(f, FAR_EAST.add(0, fall(1), 0), false).result();
+            assertFalse(fall.getFlags().isEmpty(), describe(fall));
+        }
+    }
+
+    /**
+     * Teleported to {@link #FAR}, landed on its sent column in the sent world, then teleported to {@code target} with
+     * its column sent behind an unanswered proof.
+     */
+    private static JavaTickFixture landedOnASentColumnThenTeleportedTo(Vec3 target) throws Exception {
+        JavaTickFixture f = teleportedTo(FAR);
+        sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> true);
+        move(f, FAR, false);
+        PredictionResult landing = move(f, FAR, true).result();
+        assertTrue(landing.getFlags().isEmpty(), describe(landing));
+        assertTrue(landing.isInFlightWorld(), describe(landing));
+        f.teleport(target, new RelativeFlag(0));
+        sendColumn(f, chunk(target.x), chunk(target.z), (x, z) -> true);
+        return f;
+    }
+
+    /**
      * A column sent again after the client landed on the first: the client stands there where the engine's world holds
      * no floor, so it holds a floor sent for the column, and LivingEntity#travel's fall collides with it.
      */
