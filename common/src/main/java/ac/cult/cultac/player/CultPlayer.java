@@ -1652,6 +1652,7 @@ public class CultPlayer implements GrimUser {
 
     public boolean noModifyPacketPermission = false;
     public boolean noSetbackPermission = false;
+    public volatile boolean immunePermission = false;
     public boolean healthPermission = false;
 
     // TODO: Create a configurable timer for this
@@ -1661,6 +1662,7 @@ public class CultPlayer implements GrimUser {
         try {
             boolean noModifyPacket = platformPlayer.hasPermission("cult.nomodifypacket");
             boolean noSetback = platformPlayer.hasPermission("cult.nosetback");
+            boolean immune = platformPlayer.hasPermission("cult.immune");
             boolean showHealth = platformPlayer.hasPermission("cult.showhealth");
             boolean cultDisabled = platformPlayer.hasPermission(DISABLED_PERMISSION, false);
 
@@ -1672,6 +1674,7 @@ public class CultPlayer implements GrimUser {
 
             this.noModifyPacketPermission = noModifyPacket;
             this.noSetbackPermission = noSetback;
+            this.immunePermission = immune;
             this.healthPermission = showHealth;
             this.disabled = cultDisabled;
         } catch (Exception e) {
@@ -1735,6 +1738,11 @@ public class CultPlayer implements GrimUser {
     /** Whether the punishment commands of punishments.yml are withheld for this player. */
     public boolean isPunishmentsPaused() {
         return punishmentsPaused;
+    }
+
+    /** Whether this player is checked as usual but the punishment commands of punishments.yml never run for them. */
+    public boolean isImmune() {
+        return immunePermission;
     }
 
     /**

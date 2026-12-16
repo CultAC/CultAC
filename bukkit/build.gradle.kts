@@ -155,6 +155,11 @@ bukkit {
             default = Permission.Default.FALSE
         }
 
+        register("cult.immune") {
+            description = "Checked as usual, but no punishment command runs"
+            default = Permission.Default.FALSE
+        }
+
         register("cult.verbose") {
             description = "Receive verbose alerts for violations"
             default = Permission.Default.OP

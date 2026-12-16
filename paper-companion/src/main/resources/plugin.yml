@@ -50,6 +50,9 @@ permissions:
   cult.exempt:
     description: Exempt from all checks
     default: false
+  cult.immune:
+    description: Checked as usual, but no punishment command runs
+    default: false
   cult.verbose:
     description: Receive verbose alerts for violations
     default: op
