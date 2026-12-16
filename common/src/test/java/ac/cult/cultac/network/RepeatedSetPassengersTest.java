@@ -123,7 +123,8 @@ class RepeatedSetPassengersTest {
     void aRepeatedMountResyncsTheVehicleOnce() throws Exception {
         try (var f = unmounted(new JavaTickFixture())) {
             passengers(f, f.player.entityID);
-            assertEquals(1, count(written(f), "minecraft:move_vehicle"));
+            // The boat rests at its tracked position: the snap nudge, then the resync.
+            assertEquals(2, count(written(f), "minecraft:move_vehicle"));
             var vehicleTeleports = f.player.getSetbackTeleportUtil().vehicleTeleports();
             int queued = vehicleTeleports.queuedVehicleTeleportCount();
             passengers(f, f.player.entityID);

@@ -10,8 +10,11 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketListenerPriority;
+import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPassengers;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.math.Vec3;
@@ -55,7 +58,17 @@ class VehicleSetbackBeforeMountTest {
     void anOnFootSetbackBeforeTheClientRidesReturnsTheVehicleToItsServerPosition() throws Exception {
         List<ClientboundMoveVehicle> moves = new ArrayList<>();
         try (JavaTickFixture f = fixture(moves)) {
-            f.setPassengers(BOAT, List.of(f.player.entityID));
+            var mount = new ClientboundSetPassengers(BOAT, List.of(f.player.entityID));
+            var mountEvent = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_PASSENGERS, mount, false);
+            f.player.packetEntityReplication.onSetPassengers(mountEvent, f.player, mount);
+            int mountProof = f.player.lastTransactionSent.get();
+            mountEvent.tasksAfter().forEach(Runnable::run);
+            List<ClientboundMoveVehicle> mountMoves = mountEvent.writesAfter().stream()
+                    .map(CultWrite::packet)
+                    .filter(ClientboundMoveVehicle.class::isInstance)
+                    .map(ClientboundMoveVehicle.class::cast)
+                    .toList();
             assertFalse(f.player.inVehicle(), "mount applied before its pong");
             PredictionResult legit = f.tick(FOOT, true);
             assertTrue(legit.getFlags().isEmpty(), JavaTickFixture.describe(legit));
@@ -66,9 +79,13 @@ class VehicleSetbackBeforeMountTest {
             Vec3 at = new Vec3(move.position().x(), move.position().y(), move.position().z());
             assertEquals(BOAT_AT, at);
 
-            f.pongThrough(f.player.lastTransactionSent.get());
+            // ClientPacketListener#handleMoveVehicle answers the mount bundle's move_vehicles before its proof ping,
+            // then the setback's ping and its move_vehicle.
+            for (ClientboundMoveVehicle sent : mountMoves) echo(f, sent);
+            f.pongThrough(mountProof);
             assertTrue(f.player.inVehicle(), "mount not applied");
-            f.moveVehicle(at, move.yaw(), move.pitch(), true);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            echo(f, move);
             SetBackData setback = f.player.getSetbackTeleportUtil().getRequiredSetBack();
             assertTrue(setback == null || setback.isComplete(), "the answer was not accepted");
             assertEquals(BOAT_AT, f.player.compensatedEntities.getEntity(BOAT).clientPhysicalPosition);
@@ -77,4 +94,8 @@ class VehicleSetbackBeforeMountTest {
         }
     }
 
+    private static void echo(JavaTickFixture f, ClientboundMoveVehicle sent) {
+        f.moveVehicle(
+                new Vec3(sent.position().x(), sent.position().y(), sent.position().z()), sent.yaw(), sent.pitch(), true);
+    }
 }
