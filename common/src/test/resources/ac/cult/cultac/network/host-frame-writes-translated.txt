@@ -50,8 +50,6 @@ ID -1
   logged CLIENTBOUND PLAY ffffffff0f01
   out same ffffffff0f01
   input refCnt 1, promise ok
-  reported CultAC failure in outbound packet expansion; keeping the connection open: ac.cult.cultac.protocol.MalformedPacketException: Unknown PLAY/CLIENTBOUND ID -1
-  reported CultAC failure in outbound fallback identity; keeping the connection open: ac.cult.cultac.protocol.MalformedPacketException: Unknown PLAY/CLIENTBOUND ID -1
   open true
 ID 127
   logged CLIENTBOUND PLAY 7f01
@@ -116,8 +114,6 @@ logging ID -1
   logged CLIENTBOUND PLAY ffffffff0f01
   out same ffffffff0f01
   input refCnt 1, promise ok
-  reported CultAC failure in outbound packet expansion; keeping the connection open: ac.cult.cultac.protocol.MalformedPacketException: Unknown PLAY/CLIENTBOUND ID -1
-  reported CultAC failure in outbound fallback identity; keeping the connection open: ac.cult.cultac.protocol.MalformedPacketException: Unknown PLAY/CLIENTBOUND ID -1
   open true
 logging ID 127
   logged CLIENTBOUND PLAY 7f01
