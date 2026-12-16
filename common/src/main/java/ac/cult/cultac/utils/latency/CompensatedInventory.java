@@ -1125,6 +1125,67 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         closeContainer();
     }
 
+    /**
+     * Whether the 1.21.11 client's own QUICK_MOVE of this click drops part of a result stack, which swings the main
+     * hand (LivingEntity#drop) before MultiPlayerGameMode#handleInventoryMouseClick sends the click. InventoryMenu
+     * and CraftingMenu#quickMoveStack drop from slot 0 and StonecutterMenu#quickMoveStack from slot 1 what
+     * moveItemStackTo leaves after placing part of the result; the client does not recompute the result, so the
+     * click's doClick loop moves the result stack once.
+     */
+    public boolean clickMayDropFromResultSlot(InventoryClick click) {
+        if (player.isBedrockMovement() || player.getClientVersion() != ClientVersion.V_1_21_11) return false;
+        if (click.windowId() != openWindowID || click.clickType() != WindowClickType.QUICK_MOVE) return false;
+        boolean resultSlot = switch (serverContainerType) {
+            case CRAFTING -> click.slot() == 0;
+            case STONECUTTER -> click.slot() == 1;
+            default -> false;
+        };
+        return resultSlot && resultPartlyMoved(click);
+    }
+
+    /**
+     * AbstractContainerMenu#moveItemStackTo tops up every main slot holding the result's item to its max stack size
+     * and fills empty slots with it before it leaves a remainder, so a partial move changes only slots that gain the
+     * result's item, leaves every main slot filled and every result-item slot at max stack, and keeps the remainder
+     * of the result in its slot.
+     */
+    private boolean resultPartlyMoved(InventoryClick click) {
+        List<SimItemStack> beforeSlots = copyMenuSlots(menu);
+        SimItemStack result = beforeSlots.get(click.slot());
+        if (result.isEmpty()) return false;
+        List<SimItemStack> afterSlots =
+                resolveChangedSlots(click, beforeSlots, ItemUtil.copy(menu.getCarried()), click.matches());
+        if (afterSlots == null) return false;
+        int mainSlots = 0;
+        int moved = 0;
+        List<Slot> slots = menu.getSlots();
+        for (int index = 0; index < slots.size(); index++) {
+            Slot slot = slots.get(index);
+            if (!slot.isBackedBy(inventory.getInventoryStorage())) continue;
+            int storageSlot = slot.getContainerSlot();
+            if (storageSlot < Inventory.ITEMS_START || storageSlot >= Inventory.ITEMS_END) continue;
+            SimItemStack before = beforeSlots.get(index);
+            SimItemStack after = afterSlots.get(index);
+            if (after.isEmpty()) return false;
+            boolean resultItem = ItemUtil.isSameItemSameTags(result, after);
+            if (resultItem && after.getCount() != slot.getMaxStackSize(after)) return false;
+            boolean unchanged = ItemUtil.isSameItemSameTags(before, after) && after.getCount() == before.getCount();
+            if (!unchanged) {
+                if (!resultItem) return false;
+                if (!before.isEmpty() && !ItemUtil.isSameItemSameTags(before, after)) return false;
+                if (after.getCount() <= before.getCount()) return false;
+                moved += after.getCount() - before.getCount();
+            }
+            mainSlots++;
+        }
+        if (mainSlots != Inventory.ITEMS_END - Inventory.ITEMS_START) return false;
+        SimItemStack remainder = afterSlots.get(click.slot());
+        return moved > 0
+                && moved < result.getCount()
+                && ItemUtil.isSameItemSameTags(result, remainder)
+                && remainder.getCount() == result.getCount() - moved;
+    }
+
     public void closeContainer() {
         menu = inventory;
         openWindowID = 0;
