@@ -145,6 +145,57 @@ class ServerItemUseViewTest {
         assertEquals(9, h.last().debt(), 1e-9);
     }
 
+    /** A use with 10 slowed ticks, then no tick end for {@code stall} periods, then a release and its tick end. */
+    private static Harness releasedAfterAStall(int stall) {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(10, SLOWED, false);
+        h.now += stall * TICK;
+        h.view.release(h.now);
+        h.view.tickEnd(UNSLOWED, 0, h.now);
+        return h;
+    }
+
+    @Test
+    void aReleaseSentBeforeItsLateTickEndOpensTheStall() {
+        // Minecraft#tick releases in handleKeybinds, then sends the tick end.
+        var h = releasedAfterAStall(48);
+        assertEquals(11, h.last().expected(), 1e-9);
+        assertEquals(10, h.last().ticks());
+        assertEquals(1, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aLateReleaseExcludesNoMoreThanALateTickEndBeforeIt() {
+        assertEquals(
+                stalledUse(48, 1, SLOWED).last().expected(),
+                releasedAfterAStall(48).last().expected(),
+                1e-9);
+    }
+
+    @Test
+    void aReleaseWithinOneFrameOfTheLastTickEndOpensNoStall() {
+        var h = releasedAfterAStall(10);
+        assertEquals(20, h.last().expected(), 1e-9);
+        assertEquals(10, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aReleaseAfterTheServerCompletedTheUseInAStallExcludesNothingMore() {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(10, SLOWED, false);
+        long stallFrom = h.now;
+        h.view.serverComplete(2, stallFrom + 22 * TICK, TICK);
+        h.now = stallFrom + 48 * TICK;
+        h.view.release(h.now);
+        h.view.tickEnd(UNSLOWED, 0, h.now);
+        h.view.tickEnd(UNSLOWED, 0, h.now);
+        h.view.acknowledge(2, h.now);
+        assertEquals(12, h.last().expected(), 1e-9);
+        assertEquals(2, h.last().debt(), 1e-9);
+    }
+
     @Test
     void aStallIsChargedOnlyWithinTheServersUse() {
         var h = new Harness();
