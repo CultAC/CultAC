@@ -70,12 +70,8 @@ public final class ItemUseInput {
                 context.getMaxSprintInputSpeed(result.getPlayer(), result.getInitialStartingVel()),
                 result.getSneakingInputMultiplier(),
                 context.getVersion(),
-                base.reach());
-    }
-
-    /** The input's offset from the slowed input set widened by {@code reach}. */
-    public static double offset(ItemUseBurstResult input, float multiplier) {
-        return offset(input.x(), input.z(), input, multiplier);
+                base.reach(),
+                HorizontalAnalyzer.InputClip.of(result, base.x(), base.z(), base.shiftX(), base.shiftZ()));
     }
 
     private static double offset(double x, double z, ItemUseBurstResult input, float multiplier) {
@@ -84,12 +80,12 @@ public final class ItemUseInput {
     }
 
     /**
-     * {@link #offset(ItemUseBurstResult, float)} of the nearest input Entity#collide leaves possible: a wall the move
-     * ends flush against clips any further input towards it.
+     * The input's offset from the slowed input set widened by {@code reach}, of the nearest input Entity#collide leaves
+     * possible: a wall the move ends flush against clips any further input towards it.
      */
-    static double offset(PredictionResult result, Base base, ItemUseBurstResult input, float multiplier) {
-        double free = offset(input, multiplier);
-        if (free == 0) return 0;
+    public static double offset(ItemUseBurstResult input, float multiplier) {
+        double free = offset(input.x(), input.z(), input, multiplier);
+        if (free == 0 || input.clip() == null) return free;
         HorizontalAnalyzer.InputCost cost = new HorizontalAnalyzer.InputCost() {
             @Override
             public double at(double x, double z) {
@@ -111,9 +107,7 @@ public final class ItemUseInput {
                 return Math.min(at(x, z), at(x + t * dx, z + t * dz));
             }
         };
-        return Math.min(
-                free,
-                HorizontalAnalyzer.minimumClippedInput(result, base.x(), base.z(), base.shiftX(), base.shiftZ(), cost));
+        return Math.min(free, input.clip().minimum(cost));
     }
 
     public static double offset(double x, double z, double speed, float multiplier) {

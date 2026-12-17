@@ -14,12 +14,11 @@ public final class ItemUseAnalyzer implements EngineCheck {
         if (!player.usesModernJavaItemUse() || context.getVehicle() != null || context.usesFallFlyingMovement()) return;
         ItemUseBurstResult residual = null;
         if (state.required() || state.legalMultiplier() < 1) {
-            var base = ItemUseInput.base(result);
-            residual = ItemUseInput.residual(result, base);
-            double legal = ItemUseInput.offset(result, base, residual, state.legalMultiplier());
+            residual = ItemUseInput.residual(result);
+            double legal = ItemUseInput.offset(residual, state.legalMultiplier());
             double slowed = state.legalMultiplier() == state.requiredMultiplier()
                     ? legal
-                    : ItemUseInput.offset(result, base, residual, state.requiredMultiplier());
+                    : ItemUseInput.offset(residual, state.requiredMultiplier());
             result.setItemUseResult(new ItemUseTickResult(state, legal, slowed));
         }
         // Reuse this collision candidate for the server-view use balance. It is evidence only;
