@@ -1,10 +1,13 @@
 """Decide on the trusted host whether a failed Java smoketest run failed only by its two known flakes.
 
 Exactly two signatures are reported without failing the job, both only in the combat-reach section:
-- flake: the section hit its timeout (exit 124/137) after chaos bots timed out on pings;
-- watch: the section exited 1 and every failed segment failed only by bundled reach excess.
-Any other non-zero section, a missing section, a failed mode with a failure message, any other violation or an
-uncaught main-thread exception keeps the job failing. The sandbox files are container output: read as bounded text,
+- flake: the section hit its timeout (exit 124/137) after it had completed at least one segment and a chaos bot's own
+  client logged that its connection timed out;
+- watch: the section exited 1, the unbundled mode passed and the bundled mode failed only by a bundled reach excess
+  no larger than MAX_WATCH_EXCESS.
+Cult's own "no ping answered" kick, any Cult exception or error in the server log, any other non-zero section, a missing
+section, a mode failure message, any other violation and an uncaught main-thread exception keep the job failing: those
+are what a Cult hang or a real regression looks like. The sandbox files are container output: read as bounded text,
 never followed through links, and only numbers parsed from them reach workflow commands.
 """
 import os
@@ -17,13 +20,15 @@ SECTIONS = ('deduplication', 'combat-reach')
 RUN_ROOT = 'workspace/mcp-client-smoketest/.real-validation/runs/github-ci'
 MAX_LOG_BYTES = 256 * 1024 * 1024
 TIMEOUT_EXITS = {124, 137}
+# The bundled excesses seen against the 0.005 limit were 0.05383 and 0.09973; a larger one is no longer this flake.
+MAX_WATCH_EXCESS = 0.12
 
 SEGMENT = re.compile(r'^segment=(\d+) seed=(\d+) passed=(true|false) .*?violations=\[(.*?)\]( |$)')
 MODE = re.compile(r'^reachMode=(\S+) .*?passed=(true|false) failure=(.*?) artifacts=')
-REACH_EXCESS = re.compile(r'^(bundled) reach excess (\d+(?:\.\d+)?) exceeded (\d+(?:\.\d+)?)$')
-PING_TIMEOUT = re.compile(
-    r'\b(ChaosBot\d+)(?: \([0-9a-f-]+\))? '
-    r'(?:no ping answered within \d+ s|lost connection: (?:Timed out|disconnect\.timeout))$')
+REACH_EXCESS = re.compile(r'^bundled reach excess (\d+(?:\.\d+)?) exceeded (\d+(?:\.\d+)?)$')
+CLIENT_TIMEOUT = re.compile(r'^\[[\d:]+\] \[cult-headless-client-(ChaosBot\d+)/\w+\]: .*lost connection: Timed out$')
+PING_KICK = re.compile(r'no ping answered within')
+CULT_ERROR = re.compile(r'\[CultAC[^\]]*\].*(?:Exception|Error|SEVERE)|\bERROR\]: \[CultAC|\sat ac\.cult\.')
 MAIN_EXCEPTION = re.compile(r'^Exception in thread "main"')
 
 
@@ -58,41 +63,52 @@ def section_statuses(sandbox: Path):
 
 def classify_combat_reach(sandbox: Path, status: int):
     """The flakes of a failed combat-reach section, or None when it failed for any other reason."""
+    if status != 1 and status not in TIMEOUT_EXITS:
+        return None
     path = regular_file(sandbox, f'{RUN_ROOT}/combat-reach.log')
     if path is None:
         return None
-    excesses, bots, failed_segments = [], set(), 0
+    modes, excesses, bots, segments, mode = {}, [], set(), 0, None
     with path.open(errors='replace') as stream:
         for raw in stream:
             line = raw.rstrip('\r\n')
-            if MAIN_EXCEPTION.match(line):
+            if MAIN_EXCEPTION.match(line) or PING_KICK.search(line) or CULT_ERROR.search(line):
                 return None
-            ping = PING_TIMEOUT.search(line)
-            if ping:
-                bots.add(ping.group(1))
-            mode = MODE.match(line)
-            if mode and mode.group(2) == 'false' and (mode.group(1) != 'bundled' or mode.group(3) != 'null'):
-                return None
+            timeout = CLIENT_TIMEOUT.match(line)
+            if timeout:
+                bots.add(timeout.group(1))
+            found = MODE.match(line)
+            if found:
+                mode = found.group(1)
+                if mode not in ('bundled', 'unbundled') or mode in modes or found.group(3) != 'null':
+                    return None
+                modes[mode] = found.group(2) == 'true'
+                continue
             segment = SEGMENT.match(line)
-            if segment and segment.group(3) == 'false':
-                failed_segments += 1
-                violations = [v.strip() for v in segment.group(4).split(',')]
-                for violation in violations:
-                    excess = REACH_EXCESS.match(violation)
-                    if not excess:
-                        return None
-                    excesses.append((segment.group(1), segment.group(2), excess.group(2), excess.group(3)))
-    flakes = []
-    if status in TIMEOUT_EXITS:
-        if not bots:
-            return None
-        flakes.append(('flake', f'chaos-bot ping timeout: combat-reach hit its timeout (exit {status}) after '
-                                f'{len(bots)} chaos bot(s) timed out on pings'))
-    elif status == 1:
-        if not excesses or failed_segments == 0:
-            return None
-    else:
+            if not segment:
+                continue
+            segments += 1
+            if segment.group(3) == 'true':
+                continue
+            # Segment results follow the line of the mode they belong to; only bundled may fail, by reach excess alone.
+            if mode != 'bundled' or modes[mode]:
+                return None
+            for violation in (v.strip() for v in segment.group(4).split(',')):
+                excess = REACH_EXCESS.match(violation)
+                if not excess or float(excess.group(1)) > MAX_WATCH_EXCESS:
+                    return None
+                excesses.append((segment.group(1), segment.group(2), excess.group(1), excess.group(2)))
+    if modes.get('unbundled') is False or (modes.get('bundled') is False and not excesses):
         return None
+    flakes = []
+    if status == 1:
+        if set(modes) != {'bundled', 'unbundled'} or modes['bundled'] or not excesses:
+            return None
+    elif not bots or segments == 0:
+        return None
+    else:
+        flakes.append(('flake', f'chaos-bot connection timeout: combat-reach hit its timeout (exit {status}) after '
+                                f'{segments} completed segment(s), {len(bots)} chaos bot client(s) timed out'))
     for segment, seed, excess, limit in excesses:
         flakes.append(('watch', f'bundled combat-reach excess {excess} exceeded {limit} '
                                 f'(segment {segment}, seed {seed}); may be a real reach regression'))

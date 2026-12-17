@@ -42,12 +42,19 @@ After the Java container exits non-zero, the host runs classify-smoketest-flakes
 container's section table and combat-reach log. Exactly two combat-reach signatures pass the
 job, each as a `::warning::`, a job-summary row and smoketest-flakes.tsv in the uploaded artifact:
 
-- flake: combat-reach hit its timeout after chaos bots timed out on pings;
-- WATCH: every failed segment failed only by bundled reach excess. This may be a real reach
-  regression; follow its trend.
+- flake: combat-reach hit its timeout after at least one completed segment, and a headless
+  chaos-bot client logged `lost connection: Timed out`;
+- WATCH: the unbundled mode passed, and the bundled mode failed only by
+  `bundled reach excess X exceeded Y` with X at most 0.12 (observed: 0.054 and 0.100 against the
+  0.005 limit). This may be a real reach regression; follow its trend.
 
-Any other non-zero section, failure message, violation, main-thread exception or missing
-evidence keeps the job failing. The scenario thresholds are unchanged.
+A CultAC `no ping answered` kick, any CultAC exception or error line, a main-thread exception,
+an excess above 0.12, a failed unbundled mode, any other non-zero section, failure message or
+violation, and missing evidence all keep the job failing. The scenario thresholds are unchanged.
+
+with-retries.sh retries a dependency fetch only when its output shows HTTP 429/5xx,
+`Could not resolve g:a`, `Could not GET/HEAD`, `Connection reset` or `timed out`; any other
+failure exits at once.
 
 Arbitrary PRs cannot run the confidential fixture suites safely under the
 old same-container architecture. For full PR smoke coverage, use sanitized
