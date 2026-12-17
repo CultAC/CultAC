@@ -225,6 +225,8 @@ public final class BedrockUncertaintyPipelineTest {
         InsideBlock handler = new InsideBlock();
         BedrockUncertaintyPipelineTest.TestContext inactiveContext = context(Vec3.ZERO, false, noPushes(), UNIT_SCALE);
         BedrockUncertaintyPipelineTest.TestContext activeContext = context(Vec3.ZERO, true, noPushes(), UNIT_SCALE);
+        WorldData world = activeContext.context().getWorldData();
+        Mockito.when(world.getClosestSpaceEscapes()).thenReturn(WorldData.ESCAPE_EAST | WorldData.ESCAPE_NORTH);
         Assert.assertSame(
                 start,
                 handler.handleUncertainty(

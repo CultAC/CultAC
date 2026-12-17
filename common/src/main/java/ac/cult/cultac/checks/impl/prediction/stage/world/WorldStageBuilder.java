@@ -98,6 +98,7 @@ public class WorldStageBuilder {
     private int ridersTickingAfterPlayer;
     private int closestSpaceStepX;
     private int closestSpaceStepZ;
+    private int closestSpaceEscapes;
 
     public WorldData generateWorldData(
             CultPlayer player,
@@ -320,6 +321,7 @@ public class WorldStageBuilder {
                 isSuffocating,
                 closestSpaceStepX,
                 closestSpaceStepZ,
+                closestSpaceEscapes,
                 canJump,
                 canFluidHop,
                 canFloatWhileRidden,
@@ -514,6 +516,7 @@ public class WorldStageBuilder {
     private boolean mightBeSuffocating(CultPlayer player, SimulationContext context) {
         closestSpaceStepX = 0;
         closestSpaceStepZ = 0;
+        closestSpaceEscapes = 0;
         if (player.compensatedEntities.getSelf().inVehicle()) return false;
         Vec3 oldPos = context.getStart();
         if (player.isBedrockMovement()) return false;
@@ -649,7 +652,14 @@ public class WorldStageBuilder {
                     break;
             }
 
-            if (d6 >= lowestValue || doesSuffocate) continue;
+            if (doesSuffocate) continue;
+            closestSpaceEscapes |= switch (direction2) {
+                case WEST -> WorldData.ESCAPE_WEST;
+                case EAST -> WorldData.ESCAPE_EAST;
+                case NORTH -> WorldData.ESCAPE_NORTH;
+                default -> WorldData.ESCAPE_SOUTH;
+            };
+            if (d6 >= lowestValue) continue;
             lowestValue = d6;
             direction = direction2;
         }
