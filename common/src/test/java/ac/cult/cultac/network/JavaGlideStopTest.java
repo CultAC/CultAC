@@ -5,9 +5,12 @@ import static org.junit.jupiter.api.Assertions.*;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.manager.player.SetbackFixtures;
+import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.data.KnownInput;
@@ -80,7 +83,12 @@ class JavaGlideStopTest {
             var runner = player.checkManager.getSimulationProcessor();
             runner.seedStartingVelocity(Vec3.ZERO);
 
-            runner.onPlayerTickEnd(null);
+            // Production always dispatches a received (non-synthetic) tick end event.
+            runner.onPlayerTickEnd(new PacketReceiveEvent<>(
+                    player.user,
+                    ConnectionPhase.PLAY,
+                    ServerboundPackets.CLIENT_TICK_END,
+                    ServerboundPackets.CLIENT_TICK_END.opaqueValue()));
             assertFalse(player.isGliding);
             assertEquals(Pose.STANDING, player.pose);
         }
