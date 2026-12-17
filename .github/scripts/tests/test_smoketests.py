@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import shlex
 from pathlib import Path
 import shutil
 import subprocess
@@ -312,11 +313,23 @@ pathlib.Path('replay-java-options.txt').write_text(os.environ.get('JAVA_TOOL_OPT
         'artifacts=/x\n'
         'segment=1 seed=424242 passed=true winner=ChaosBot05 eliminations=7 damageEvents=51 elapsedTicks=515 '
         'violations=[] artifacts=/x\n')
-    PING_TIMEOUT = (
+    BUNDLED_PASSED = (
+        'reachMode=bundled bundleDelimiter=true vehicles=off pistons=off port=25620 passed=true failure=null '
+        'artifacts=/x\n'
+        'segment=1 seed=424242 passed=true winner=ChaosBot07 eliminations=7 damageEvents=40 elapsedTicks=251 '
+        'violations=[] artifacts=/x\n')
+    CLIENT_TIMEOUT = (
+        '[13:10:16] [cult-headless-client-ChaosBot04/INFO]: ChaosBot04 lost connection: Timed out\n'
+        '[13:10:17] [cult-headless-client-ChaosBot06/INFO]: ChaosBot06 lost connection: Timed out\n')
+    PING_KICK = (
         '[06:10:00] [cult-real-server-logpump/INFO]: [STDOUT]: [validation-server] [06:10:00 WARN]: [CultAC] '
-        'ChaosBot07 no ping answered within 60 s\n'
+        'ChaosBot07 no ping answered within 60 s\n')
+    SERVER_TIMEOUT = (
         '[13:10:16] [cult-real-server-logpump/INFO]: [STDOUT]: [validation-server] [13:10:16 INFO]: '
         'ChaosBot04 (cec41371-d982-33f4-8578-1680083f1122) lost connection: Timed out\n')
+    CULT_EXCEPTION = (
+        '[13:10:16] [cult-real-server-logpump/INFO]: [STDOUT]: [validation-server] [13:10:16 ERROR]: [CultAC] '
+        'Uncaught java.lang.IllegalStateException in the pong handler\n')
 
     def test_bundled_reach_excess_alone_is_a_watch_not_a_gate(self):
         result, flakes, summary = self.classify(0, 1, self.BUNDLED_EXCESS)
@@ -324,32 +337,75 @@ pathlib.Path('replay-java-options.txt').write_text(os.environ.get('JAVA_TOOL_OPT
         self.assertIn('::warning title=WATCH: bundled combat-reach excess::', result.stdout)
         self.assertIn('combat-reach\t1\twatch\tbundled combat-reach excess 0.05383 exceeded 0.00500', flakes)
         self.assertIn('WATCH', summary)
-
-    def test_chaos_bot_ping_timeout_is_a_flake_not_a_gate(self):
-        result, flakes, _ = self.classify(0, 124, self.PING_TIMEOUT)
+        result, flakes, _ = self.classify(0, 1, self.BUNDLED_EXCESS.replace('0.05383', '0.09973'))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('combat-reach\t124\tflake\tchaos-bot ping timeout', flakes)
-        self.assertIn('2 chaos bot(s)', flakes)
+
+    def test_client_connection_timeout_after_progress_is_a_flake_not_a_gate(self):
+        result, flakes, _ = self.classify(0, 124, self.BUNDLED_PASSED + self.CLIENT_TIMEOUT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('combat-reach\t124\tflake\tchaos-bot connection timeout', flakes)
+        self.assertIn('1 completed segment(s), 2 chaos bot client(s)', flakes)
+        self.assertNotIn('watch', flakes)
 
     def test_every_other_failure_still_gates(self):
         unbundled = self.BUNDLED_EXCESS.replace(
             'violations=[]', 'violations=[unbundled mean tracking error 0.31 exceeded 0.25]').replace(
             'port=25630 passed=true', 'port=25630 passed=false')
+        only_bundled = self.BUNDLED_EXCESS.split('reachMode=unbundled')[0]
         for dedup, reach, log in (
                 (3, 0, ''),
                 (3, 1, self.BUNDLED_EXCESS),
                 (0, 1, unbundled),
+                (0, 1, only_bundled),
+                (0, 1, self.BUNDLED_EXCESS.replace('0.05383', '0.12500')),
                 (0, 1, self.BUNDLED_EXCESS.replace('exceeded 0.00500]', 'exceeded 0.00500, too few samples 3]')),
                 (0, 1, self.BUNDLED_EXCESS.replace('passed=false failure=null', 'passed=false failure=boom')),
                 (0, 1, self.BUNDLED_EXCESS + 'Exception in thread "main" java.lang.IllegalStateException\n'),
-                (0, 1, self.PING_TIMEOUT),
+                (0, 1, self.BUNDLED_EXCESS + self.PING_KICK),
+                (0, 1, self.BUNDLED_EXCESS + self.CULT_EXCEPTION),
+                (0, 1, self.CLIENT_TIMEOUT),
                 (0, 124, ''),
+                (0, 124, self.CLIENT_TIMEOUT),
+                (0, 124, self.BUNDLED_PASSED + self.SERVER_TIMEOUT),
+                (0, 124, self.BUNDLED_PASSED + self.CLIENT_TIMEOUT + self.PING_KICK),
+                (0, 124, self.BUNDLED_PASSED + self.CLIENT_TIMEOUT + self.CULT_EXCEPTION),
                 (0, 2, self.BUNDLED_EXCESS)):
             with self.subTest(dedup=dedup, reach=reach, log=log[-60:]):
                 result, flakes, _ = self.classify(dedup, reach, log)
                 self.assertEqual(result.returncode, 1)
                 self.assertNotIn('::warning', result.stdout)
                 (self.root / 'sandbox/smoketest-flakes.tsv').unlink(missing_ok=True)
+
+    def retried(self, outputs):
+        script = self.root / 'fetch.sh'
+        count = self.root / 'count'
+        cases = ''.join(f'  {i}) printf %s {shlex.quote(out)}; exit {rc} ;;\n' for i, (out, rc) in enumerate(outputs))
+        self.executable(script, f'''#!/usr/bin/env bash
+n=$(cat {count.as_posix()} 2>/dev/null || echo 0); echo $((n + 1)) > {count.as_posix()}
+case $n in
+{cases}esac
+''')
+        env = dict(os.environ, RETRY_BACKOFF_SECONDS='0')
+        result = subprocess.run(['bash', str(SCRIPTS / 'with-retries.sh'), 'bash', script.as_posix()],
+                                env=env, capture_output=True, text=True)
+        return result, int(count.read_text())
+
+    def test_retries_only_network_failures(self):
+        too_many = "> Could not GET 'https://repo.maven.apache.org/x.pom'. Received status code 429 from server\n"
+        result, calls = self.retried([(too_many, 1), ('BUILD SUCCESSFUL\n', 0)])
+        self.assertEqual((result.returncode, calls), (0, 2), result.stdout)
+        self.assertIn("::warning::Network failure 'Could not GET' on attempt 1 of 3", result.stdout)
+        (self.root / 'count').unlink()
+        result, calls = self.retried([('Connection reset\n', 1)] * 3)
+        self.assertEqual((result.returncode, calls), (1, 3))
+        self.assertIn('::error::Dependency fetch still failing after 3 attempts', result.stdout)
+        for output in ('error: cannot find symbol\n',
+                       '> Could not resolve all files for configuration\n   > Could not find a:b:1.\n'):
+            with self.subTest(output=output):
+                (self.root / 'count').unlink(missing_ok=True)
+                result, calls = self.retried([(output, 1)])
+                self.assertEqual((result.returncode, calls), (1, 1))
+                self.assertNotIn('::warning', result.stdout)
 
     def test_classifier_refuses_linked_or_incomplete_evidence(self):
         result, _, _ = self.classify(0, 1, self.BUNDLED_EXCESS)
