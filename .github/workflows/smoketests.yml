@@ -207,7 +207,8 @@ jobs:
         if: matrix.suite == 'java'
         working-directory: mcp-client-smoketest
         run: |
-          ./gradlew writeSmoketestWorkspaceManifest --no-daemon --console=plain --max-workers=2 \
+          bash "$GITHUB_WORKSPACE/ci/.github/scripts/with-retries.sh" \
+            ./gradlew writeSmoketestWorkspaceManifest --no-daemon --console=plain --max-workers=2 \
             -Psmoketest.grim.devJar="$GITHUB_WORKSPACE/cultac/build/libs/CultAC-dev.jar" \
             -Psmoketest.cultac.repoRoot="$GITHUB_WORKSPACE/cultac"
 

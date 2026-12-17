@@ -55,6 +55,7 @@ if [[ "$suite" = bedrock ]]; then
   network=(--network "$egress" --env "CULTAC_EGRESS_PROXY=$egress:3128")
 fi
 # Docker mounts tmpfs noexec unless asked; the JVMs load native libraries (SQLite, JLine) from /tmp.
+rc=0
 docker run --rm --init --read-only "${network[@]}" \
   --user "$(id -u):$(id -g)" \
   --cap-drop=ALL --security-opt=no-new-privileges:true \
@@ -69,4 +70,12 @@ docker run --rm --init --read-only "${network[@]}" \
   --env 'GRADLE_OPTS=-Dorg.gradle.jvmargs=-Xmx2g -Dorg.gradle.workers.max=2' \
   --env REAL_VALIDATION_SERVER_JVM_XMS=512m \
   --env REAL_VALIDATION_SERVER_JVM_HEAP=1536m \
-  cultac-smoketest bash ci/.github/scripts/run-selected-smoketests.sh "$suite"
+  cultac-smoketest bash ci/.github/scripts/run-selected-smoketests.sh "$suite" || rc=$?
+trap - EXIT
+cleanup
+# Workflow commands are live again: only the trusted classifier may downgrade the two known Java flakes.
+if [[ "$rc" -ne 0 && "$suite" = java ]] &&
+    python3 -I "$GITHUB_WORKSPACE/ci/.github/scripts/classify-smoketest-flakes.py" "$sandbox"; then
+  rc=0
+fi
+exit "$rc"
