@@ -56,7 +56,7 @@ class ClientItemPositionsTest {
         items.motionSent(1, 0, 0.3, 0);
         assertTrue(items.mayIntersect(FAR));
         rest(items, 1, .5, 0, .5);
-        items.mountSent(1);
+        items.movingSent(1);
         assertTrue(items.mayIntersect(FAR), "The client carries a riding item with its vehicle");
         items.moveSent(1, .5, 0, .5, true);
         items.motionSent(1, 0.2, 0, 0);
@@ -64,6 +64,41 @@ class ClientItemPositionsTest {
         assertTrue(items.mayIntersect(FAR), "A velocity sent after the rest sets it moving again");
         rest(items, 1, .5, 0, .5);
         assertFalse(items.mayIntersect(FAR));
+    }
+
+    @Test
+    void aPredictedChangeOfTheBlockUnderARestingItemSetsItMovingUntilANewRest() {
+        var items = new ClientItemPositions();
+        items.addSent(1, .5, 1, .5);
+        items.handled(1);
+        rest(items, 1, .5, 1, .5);
+        items.addSent(2, 5.5, 1, .5);
+        items.handled(2);
+        rest(items, 2, 5.5, 1, .5);
+        items.predictedBlockChange(0, -1, 0);
+        items.predictedBlockChange(5, 3, 0);
+        items.predictedBlockChange(1, 0, 0);
+        assertFalse(items.mayIntersect(FAR), "Neither item rests on or above a changed block");
+        // A rest the server sent before it knew of the change: the client handles it after, over the hole.
+        items.moveSent(1, .5, 1, .5, true);
+        items.predictedBlockChange(0, 0, 0);
+        assertTrue(items.mayIntersect(FAR));
+        items.handled(1);
+        assertTrue(items.mayIntersect(FAR), "The rest sent before the change shows nothing after it");
+        rest(items, 1, .5, 1, .5);
+        assertFalse(items.mayIntersect(FAR), "A rejected break leaves the item where a new rest shows it");
+    }
+
+    @Test
+    void aMovingItemCountsUntilItsRemovalIsHandled() {
+        var items = new ClientItemPositions();
+        items.addSent(1, .5, 0, .5);
+        items.handled(1);
+        items.removeSent(1);
+        assertTrue(items.mayIntersect(FAR));
+        items.handled(1);
+        assertFalse(items.mayIntersect(FAR));
+        assertFalse(items.mayIntersect(AT_ORIGIN));
     }
 
     @Test

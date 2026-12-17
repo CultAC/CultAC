@@ -1999,6 +1999,7 @@ public class CompensatedWorld {
         markRecentClientCollisionChange(asVector, original, newState);
         markRecentClientFluidChange(asVector, original, newState);
 
+        if (isCurrentlyPredicting) player.compensatedEntities.clientItems.predictedBlockChange(x, y, z);
         applyBlockChangeRawDANGER(x, y, z, newState, asVector);
         geysers.updateBlock(asVector, serverState, newState);
         if (debugBlockChanges && isCurrentlyPredicting && getBlockStateIdAt(asVector) == newState) {

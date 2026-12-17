@@ -1021,8 +1021,6 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     public void onTeleportEntity(
             PacketSendEvent<ClientboundTeleportEntity> event, CultPlayer player, ClientboundTeleportEntity teleport) {
         if (teleport.entityId() == player.entityID) return;
-        player.compensatedEntities.clientItems.motionSent(
-                teleport.entityId(), teleport.delta().x(), teleport.delta().y(), teleport.delta().z());
         TeleportChange change = new TeleportChange(
                 new Vec3(
                         teleport.position().x(),
@@ -1067,6 +1065,13 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                         deltaMovementChange,
                         relativeToClientPosition),
                 data);
+        // After the teleport's own position, which alone would show a held item at rest.
+        if (packetFlags.getMask() != 0) {
+            player.compensatedEntities.clientItems.movingSent(teleport.entityId());
+        } else {
+            player.compensatedEntities.clientItems.motionSent(
+                    teleport.entityId(), teleport.delta().x(), teleport.delta().y(), teleport.delta().z());
+        }
     }
 
     private void handleRemovedPlayerVehicleTeleport(
@@ -1549,7 +1554,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         boolean mountsLocalPlayer = packet.passengers().contains(player.entityID);
         int[] passengers =
                 packet.passengers().stream().mapToInt(Integer::intValue).toArray();
-        for (int passenger : passengers) player.compensatedEntities.clientItems.mountSent(passenger);
+        for (int passenger : passengers) player.compensatedEntities.clientItems.movingSent(passenger);
         PacketEntity vehicle = player.compensatedEntities.getEntity(packet.vehicleId());
         Integer immediateVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
         boolean delayedVehicleCanStillBeCurrent = immediateVehicle == null
