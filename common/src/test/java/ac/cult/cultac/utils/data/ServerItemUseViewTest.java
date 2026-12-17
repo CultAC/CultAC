@@ -102,6 +102,113 @@ class ServerItemUseViewTest {
         assertEquals(32, h.last().debt(), 1e-9);
     }
 
+    /** A use with 10 slowed ticks, then no tick end for {@code stall} periods, then {@code burst} tick ends at once. */
+    private static Harness stalledUse(int stall, int burst, ServerItemUseView.Evidence evidence) {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(10, SLOWED, false);
+        h.now += stall * TICK;
+        for (int i = 0; i < burst; i++) h.view.tickEnd(evidence, 0, h.now);
+        h.view.release(h.now);
+        return h;
+    }
+
+    @Test
+    void aStallIsChargedByTheTicksSentForItNotItsWallTime() {
+        // Minecraft#runTick drops the due ticks past 10 per frame: 48 periods frozen, 5 ticks sent.
+        var h = stalledUse(48, 5, SLOWED);
+        assertEquals(15, h.last().expected(), 1e-9);
+        assertEquals(15, h.last().ticks());
+        assertEquals(0, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void ticksWithheldThroughAStallPayForTheirTimeAsOnTheirOwnSchedule() {
+        // A lag switch flushing every tick it held: the stall is fully charged again.
+        var h = stalledUse(48, 48, UNSLOWED);
+        assertEquals(58, h.last().expected(), 1e-9);
+        assertEquals(48, h.last().unslowed());
+        assertEquals(48, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aStallGainsNoMoreThanTheUnslowedTicksSentAfterIt() {
+        var h = stalledUse(48, 5, UNSLOWED);
+        assertEquals(15, h.last().expected(), 1e-9);
+        assertEquals(5, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aGapTheClientCatchesUpWithinOneFrameIsNoStall() {
+        var h = stalledUse(10, 1, SLOWED);
+        assertEquals(20, h.last().expected(), 1e-9);
+        assertEquals(9, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aStallIsChargedOnlyWithinTheServersUse() {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(10, SLOWED, false);
+        long stallFrom = h.now;
+        h.view.serverComplete(2, stallFrom + 22 * TICK, TICK);
+        h.now = stallFrom + 48 * TICK;
+        h.view.tickEnd(UNSLOWED, 0, h.now);
+        h.view.tickEnd(UNSLOWED, 0, h.now);
+        h.view.acknowledge(2, h.now);
+        // 22 stalled periods of use, two of them charged back by the tick ends sent for the stall.
+        assertEquals(12, h.last().expected(), 1e-9);
+        assertEquals(12, h.last().ticks());
+        assertEquals(2, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void heldTicksReleasedOnTheirOwnSpacingAfterTheServersEndPayForTheStall() {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(10, SLOWED, false);
+        long stallFrom = h.now;
+        h.view.serverComplete(2, stallFrom + 22 * TICK, TICK);
+        h.now = stallFrom + 48 * TICK;
+        for (int i = 0; i < 30; i++) {
+            h.view.tickEnd(UNSLOWED, 0, h.now);
+            h.now += TICK;
+        }
+        h.view.acknowledge(2, h.now);
+        assertEquals(32, h.last().expected(), 1e-9);
+        assertEquals(40, h.last().ticks());
+        assertEquals(22, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aUseEatenThroughAHeldReleaseOnItsOwnSpacingStillOwesItsTime() {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(1, SLOWED, false);
+        long stallFrom = h.now;
+        h.view.serverComplete(2, stallFrom + 31 * TICK, TICK);
+        h.now = stallFrom + 48 * TICK;
+        for (int i = 0; i < 32; i++) {
+            h.view.tickEnd(UNSLOWED, 0, h.now);
+            h.now += TICK;
+        }
+        h.view.acknowledge(2, h.now);
+        assertEquals(32, h.last().expected(), 1e-9);
+        assertEquals(31, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void anUnfinishedUseExcludesOnlyTheStallItsProvenClockReached() {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(10, SLOWED, true);
+        long stallFrom = h.now;
+        h.now += 48 * TICK;
+        h.view.tickEnd(SLOWED, stallFrom + 20 * TICK, h.now);
+        // The clock reached 20 periods into the stall; one of them is charged back by the late tick end.
+        assertEquals(11, h.progress.getLast().expected(), 1e-9);
+    }
+
     @Test
     void theConfiguredChargeScalesTheExpectedTicks() {
         var h = new Harness();

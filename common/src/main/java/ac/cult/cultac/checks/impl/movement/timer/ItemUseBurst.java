@@ -40,7 +40,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
  * <p>The client's real-time span of a use contains the span observed here: it sent the use
  * before it arrived, and processes the server's stop after it was sent. Minecraft#runTick runs at
  * most 10 due ticks per frame and drops the rest, so one late frame at the end of a use is within
- * the default limit, while a client frozen during a use accrues real debt.
+ * the default limit, and a longer stall is charged by the client ticks sent for it, not its wall time.
  */
 @RunsUnheld
 public final class ItemUseBurst extends Check implements PostPredictionListener, ClientTickEndListener {
