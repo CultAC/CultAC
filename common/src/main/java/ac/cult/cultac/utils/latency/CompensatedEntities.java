@@ -1376,6 +1376,9 @@ public class CompensatedEntities {
             entityMap.remove(entityID);
             discard(previous, previousRoot);
         }
+        // Dropped items are all server sided and players can't interact with them (except create them!), save the
+        // performance
+        if (entityType == EntityTypeIds.ITEM) return;
 
         PacketEntity packetEntity = createTrackedEntity(entityID, entityType, position, xRot, data);
         if (!player.isBedrockMovement() && EntityTypeUtil.isTamableAnimal(entityType))
