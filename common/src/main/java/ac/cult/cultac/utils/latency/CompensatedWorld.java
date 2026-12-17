@@ -1198,6 +1198,11 @@ public class CompensatedWorld {
         }
     }
 
+    /** Whether {@link #setClientOnlyView} shows the states only the client holds. */
+    public boolean showsClientOnly() {
+        return clientOnlyView;
+    }
+
     /** {@link #setClientOnlyView} for the state at {@code position} alone. */
     public void setRestView(long position, boolean view) {
         if (restViewOn == view) return;
