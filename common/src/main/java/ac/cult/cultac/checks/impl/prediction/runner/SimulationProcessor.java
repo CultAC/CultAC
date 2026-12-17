@@ -189,6 +189,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private List<JavaInsideBlockEffects.RecordedMove> recordedMoves = List.of();
     // Whether the prediction under way runs at a tick end, after the world advanced past that tick's block entities.
     private boolean predictingAtTickEnd;
+    // Whether the prediction under way runs at ClientTickEndTimeout's synthetic tick end rather than a client's.
+    private boolean predictingSyntheticTickEnd;
+    // Whether lastPrediction ran at a synthetic tick end; read only by the cloud capture.
+    private boolean lastPredictionSynthetic;
     // A tick while another entity was the camera left the client somewhere the engine could not follow; no later
     // camera tick can start from it until the client reports a position.
     private boolean cameraTravelUnknown;
@@ -823,6 +827,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     if (this.player.localPlayerTicks()) {
                         this.applyEntityMovesBeforeTravel();
                         this.predictingAtTickEnd = true;
+                        this.predictingSyntheticTickEnd = event.isSynthetic();
                         // World compensation has advanced to the completed tick. Travel and its input check
                         // still collide before Level#tickBlockEntities, including a tick with no movement packet.
                         try (var ignored = this.player.compensatedWorld.beginBlockEntityReplay(
@@ -835,6 +840,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                             }
                         } finally {
                             this.predictingAtTickEnd = false;
+                            this.predictingSyntheticTickEnd = false;
                         }
                         // ClientLevel#tickPassenger seats the player's riders after Player#updatePlayerPose.
                         this.player.compensatedEntities.reseatRidersOfSelf();
@@ -1784,6 +1790,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 else vehicle.actionSharedFlags &= ~0x80;
             }
             this.lastPrediction = result;
+            this.lastPredictionSynthetic = this.predictingSyntheticTickEnd;
             this.supportAfterCorrection = null;
             this.lastWorldEyeFluidContact =
                     result.getSimulationContext().getWorldData().getEyeFluidContact();
@@ -4399,6 +4406,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     @Generated
     public PredictionResult getLastPrediction() {
         return this.lastPrediction;
+    }
+
+    /** Whether {@link #getLastPrediction()} is the idle tick ClientTickEndTimeout's synthetic tick end predicted. */
+    public boolean isLastPredictionSynthetic() {
+        return this.lastPredictionSynthetic;
     }
 
     /** The shift key of the last committed client tick, which Player#isShiftKeyDown reads in the next aiStep. */

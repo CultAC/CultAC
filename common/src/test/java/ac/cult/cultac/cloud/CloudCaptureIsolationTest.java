@@ -519,11 +519,10 @@ class CloudCaptureIsolationTest {
         world.ensureValidationChunkLoaded(0, -1);
         player.compensatedEntities.addEntity(100, EntityTypeIds.PLAYER, new Vec3(.5, 64, 2.3), 0, 0, 0);
         fixture.tickEnd();
-        player.checkManager.dispatchReceiveHandlers(new PacketReceiveEvent<>(
-                fixture.user,
-                ConnectionPhase.PLAY,
-                ServerboundPackets.INTERACT,
-                new ServerboundInteract(100, InteractAction.ATTACK, Hand.MAIN_HAND, Optional.empty(), false)));
+        var attack = new ServerboundInteract(100, InteractAction.ATTACK, Hand.MAIN_HAND, Optional.empty(), false);
+        var event = new PacketReceiveEvent<>(fixture.user, ConnectionPhase.PLAY, ServerboundPackets.INTERACT, attack);
+        player.checkManager.dispatchReceiveHandlers(event);
+        fixture.capture.received(attack, event.isCancelled());
         return reach;
     }
 

@@ -32,6 +32,7 @@ import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.util.SpigotConversionUtil;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.PacketType;
@@ -1372,6 +1373,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             player.checkManager.doChecksWithKnownLook();
             BadPacketsJ useRotation = player.checkManager.getListener(BadPacketsJ.class);
             if (useRotation != null) useRotation.onRejectedTickEnd();
+            PlayerObserver observer = player.observer;
+            if (observer != null) observer.tickRejected();
             return false;
         }
         // Where a loaded client's LocalPlayer#sendChanges would have sent this tick's MoveVehicle.

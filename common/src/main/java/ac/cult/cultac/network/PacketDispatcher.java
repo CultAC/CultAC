@@ -125,6 +125,7 @@ public class PacketDispatcher {
         User user = event.getUser();
         if (user == null) return;
         if (!user.getPacketExecutor().inEventLoop()) throw new IllegalStateException("Receive outside packet owner");
+        CultPlayer dispatching = null;
         try {
             if (user.getBedrockBridgeConnection() != null
                     && event.getPhase() == ConnectionPhase.PLAY
@@ -137,12 +138,15 @@ public class PacketDispatcher {
                 if (!routes.connection().isEmpty())
                     routes.connection().dispatch(event, null, event.getOriginalPacket());
             } else {
+                dispatching = player;
                 routes.dispatch(event, player);
+                dispatching = null;
                 PlayerObserver observer = player.observer;
                 if (observer != null) observer.received(event.getOriginalPacket(), event.isCancelled());
             }
         } catch (Throwable failure) {
             discardFailedDispatch(event, failure);
+            if (dispatching != null) receiveFailed(dispatching, event);
         }
     }
 
@@ -159,6 +163,17 @@ public class PacketDispatcher {
             } else route.dispatchConnection(event, event.getOriginalPacket());
         } catch (Throwable failure) {
             discardFailedDispatch(event, failure);
+        }
+    }
+
+    private static void receiveFailed(CultPlayer player, PacketReceiveEvent<?> event) {
+        PlayerObserver observer = player.observer;
+        if (observer == null) return;
+        try {
+            observer.receiveFailed(event.getPacketType(), event.getOriginalPacket());
+        } catch (Throwable failure) {
+            CultNetworkManager.reportFailure(
+                    "packet observer " + event.getPacketType().key(), failure);
         }
     }
 
