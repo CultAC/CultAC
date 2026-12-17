@@ -7,6 +7,7 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.ItemRegistry;
 import ac.cult.blocksim.engine.SimInventory;
 import ac.cult.blocksim.engine.SimPlayer;
+import ac.cult.blocksim.engine.SimWorldView;
 import ac.cult.blocksim.engine.Vec3;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.network.packet.EntityMetadata;
@@ -15,6 +16,7 @@ import ac.cult.cultac.protocol.data.ModelBlockStates;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.blockplace.BlockSimulatorWorldView;
+import ac.cult.cultac.utils.latency.ClientItemPositions;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import java.nio.ByteBuffer;
 import java.util.Collections;
@@ -124,15 +126,25 @@ class ReceivedActionQueriesTest {
             // EndCrystalItem#useOn queries the two blocks above its obsidian or bedrock support.
             var crystal = new Box(1, 65, 1, 2, 67, 2);
             assertFalse(view(fixture).hasEntityIn(crystal));
-            var entities = player.compensatedEntities;
-            var item = ac.cult.blocksim.entity.EntityTypes.defaults()
-                    .byKey("minecraft:item")
-                    .id();
-            entities.addEntity(42, item, new ac.cult.cultac.utils.math.Vec3(1.5, 65, 1.5), 0, 0, 0);
-            assertTrue(
-                    view(fixture).hasEntityIn(crystal),
-                    "Level#getEntities returns entities that neither collide nor block building");
-            entities.removeEntity(42);
+            var items = player.compensatedEntities.clientItems;
+            items.addSent(42, 1.5, 65, 1.5);
+            items.handled(42);
+            assertThrows(
+                    SimWorldView.UndecidedQueryException.class,
+                    () -> view(fixture).hasEntityIn(crystal),
+                    "Level#getEntities returns an ItemEntity, which the client moves away from its sent position");
+            items.moveSent(42, 1.5 + 0.125 + ClientItemPositions.DRIFT + 0.5, 65, 1.5, true);
+            assertThrows(
+                    SimWorldView.UndecidedQueryException.class,
+                    () -> view(fixture).hasEntityIn(crystal),
+                    "The client may not have handled the move yet");
+            items.handled(42);
+            assertFalse(view(fixture).hasEntityIn(crystal), "An item beyond its drift is not in the box");
+            items.moveSent(42, 1.5, 65, 1.5, true);
+            items.handled(42);
+            items.removeSent(42);
+            assertThrows(SimWorldView.UndecidedQueryException.class, () -> view(fixture).hasEntityIn(crystal));
+            items.handled(42);
             assertFalse(view(fixture).hasEntityIn(crystal));
             player.boundingBox = new SimpleCollisionBox(1.2, 65, 1.2, 1.8, 66.8, 1.8, false);
             assertTrue(view(fixture).hasEntityIn(crystal), "The local player is one of the level's entities");

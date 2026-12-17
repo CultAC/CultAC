@@ -81,8 +81,12 @@ public final class ClientEntityQueries {
     public boolean hasEntityIn(Box box) {
         if (player.gamemode != GameMode.SPECTATOR && box.intersects(localBox())) return true;
         Objects.requireNonNull(box);
-        if (player.compensatedEntities.entityMap.isEmpty()) return false;
-        return any(entity -> !spectator(entity), box::intersects);
+        if (!player.compensatedEntities.entityMap.isEmpty() && any(entity -> !spectator(entity), box::intersects))
+            return true;
+        // An ItemEntity counts, but the client moves it between the positions the server sends.
+        if (player.compensatedEntities.clientItems.mayIntersect(box))
+            throw new SimWorldView.UndecidedQueryException("dropped item near the query");
+        return false;
     }
 
     public boolean hasSittingCatAt(BlockPos pos) {

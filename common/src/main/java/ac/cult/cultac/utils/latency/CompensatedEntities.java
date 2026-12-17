@@ -59,6 +59,8 @@ public class CompensatedEntities {
     private long clientTicks;
     public final EntityMap entityMap = new EntityMap();
     public final Int2ObjectOpenHashMap<TrackerData> serverPositionsMap = new Int2ObjectOpenHashMap<>(40, 0.7f);
+    // Dropped items stay out of entityMap: action queries read only where the client may hold them.
+    public final ClientItemPositions clientItems = new ClientItemPositions();
     // Java: for each held entity ID, the sent drops (remove_entities, a login or a level change) the client has not
     // handled yet. A held entity with one pending is gone once the client handles the packets sent so far.
     private final Int2IntOpenHashMap sentDrops = new Int2IntOpenHashMap();
@@ -217,6 +219,7 @@ public class CompensatedEntities {
 
     /** A login or level change was sent: the client drops every entity it holds when it handles it. */
     public void onSentLevelDrop() {
+        clientItems.levelDropSent();
         if (player.isBedrockMovement()) return;
         for (int entityId : entityMap.keySet()) sentDrops.addTo(entityId, 1);
     }
@@ -243,6 +246,7 @@ public class CompensatedEntities {
         sentDrops.clear();
         for (PacketEntity entity : entityMap.values()) untrack(entity);
         entityMap.clear();
+        clientItems.levelDropHandled();
         addOrder.clear();
         addOrderMapped = false;
         player.compensatedFireworks.clearLevel();
@@ -1376,8 +1380,7 @@ public class CompensatedEntities {
             entityMap.remove(entityID);
             discard(previous, previousRoot);
         }
-        // Dropped items are all server sided and players can't interact with them (except create them!), save the
-        // performance
+        // ClientItemPositions holds dropped items: nothing collides with, pushes, picks or reaches them.
         if (entityType == EntityTypeIds.ITEM) return;
 
         PacketEntity packetEntity = createTrackedEntity(entityID, entityType, position, xRot, data);
