@@ -21,8 +21,12 @@ case "${1:-}" in
       local name="$1" minutes="$2" start rc=0
       shift 2
       start="$(date +%s)"
+      # The trusted host reads this log to tell the known combat-reach flakes from real failures.
+      set +e
       timeout -k 30s "${minutes}m" xvfb-run -a -s '-screen 0 1280x720x24' \
-        java "${java_common[@]}" "$@" || rc=$?
+        java "${java_common[@]}" "$@" 2>&1 | tee "$run_root/$name.log"
+      rc="${PIPESTATUS[0]}"
+      set -e
       printf '%s\t%d\t%d\n' "$name" "$(( $(date +%s) - start ))" "$rc" \
         >> "$run_root/section-times.tsv"
       if [[ "$rc" -ne 0 ]]; then status=1; fi

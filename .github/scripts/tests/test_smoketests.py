@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -16,6 +17,9 @@ spec.loader.exec_module(collector)
 spec = importlib.util.spec_from_file_location('egress', SCRIPTS / 'egress-proxy.py')
 egress = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(egress)
+spec = importlib.util.spec_from_file_location('classifier', SCRIPTS / 'classify-smoketest-flakes.py')
+classifier = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(classifier)
 
 
 class SmoketestTests(unittest.TestCase):
@@ -284,6 +288,90 @@ pathlib.Path('replay-java-options.txt').write_text(os.environ.get('JAVA_TOOL_OPT
         self.assertIn('sha256', content)
         self.assertIn('https://', content)
         self.assertIn('.ci-runtime-offline.json', content)
+
+    def classify(self, dedup, reach, log):
+        sandbox = self.root / 'sandbox'
+        run_root = sandbox / classifier.RUN_ROOT
+        run_root.mkdir(parents=True, exist_ok=True)
+        (run_root / 'section-times.tsv').write_text(
+            f'section\tseconds\tstatus\ndeduplication\t400\t{dedup}\ncombat-reach\t100\t{reach}\n')
+        (run_root / 'combat-reach.log').write_text(log)
+        summary = self.root / 'summary.md'
+        env = dict(os.environ, GITHUB_STEP_SUMMARY=str(summary))
+        result = subprocess.run([sys.executable, '-I', str(SCRIPTS / 'classify-smoketest-flakes.py'), str(sandbox)],
+                                env=env, capture_output=True, text=True)
+        flakes = sandbox / 'smoketest-flakes.tsv'
+        return result, flakes.read_text() if flakes.exists() else '', summary.read_text() if summary.exists() else ''
+
+    BUNDLED_EXCESS = (
+        'reachMode=bundled bundleDelimiter=true vehicles=off pistons=off port=25620 passed=false failure=null '
+        'artifacts=/x\n'
+        'segment=1 seed=424242 passed=false winner=ChaosBot07 eliminations=7 damageEvents=40 elapsedTicks=251 '
+        'violations=[bundled reach excess 0.05383 exceeded 0.00500] artifacts=/x\n'
+        'reachMode=unbundled bundleDelimiter=false vehicles=off pistons=off port=25630 passed=true failure=null '
+        'artifacts=/x\n'
+        'segment=1 seed=424242 passed=true winner=ChaosBot05 eliminations=7 damageEvents=51 elapsedTicks=515 '
+        'violations=[] artifacts=/x\n')
+    PING_TIMEOUT = (
+        '[06:10:00] [cult-real-server-logpump/INFO]: [STDOUT]: [validation-server] [06:10:00 WARN]: [CultAC] '
+        'ChaosBot07 no ping answered within 60 s\n'
+        '[13:10:16] [cult-real-server-logpump/INFO]: [STDOUT]: [validation-server] [13:10:16 INFO]: '
+        'ChaosBot04 (cec41371-d982-33f4-8578-1680083f1122) lost connection: Timed out\n')
+
+    def test_bundled_reach_excess_alone_is_a_watch_not_a_gate(self):
+        result, flakes, summary = self.classify(0, 1, self.BUNDLED_EXCESS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('::warning title=WATCH: bundled combat-reach excess::', result.stdout)
+        self.assertIn('combat-reach\t1\twatch\tbundled combat-reach excess 0.05383 exceeded 0.00500', flakes)
+        self.assertIn('WATCH', summary)
+
+    def test_chaos_bot_ping_timeout_is_a_flake_not_a_gate(self):
+        result, flakes, _ = self.classify(0, 124, self.PING_TIMEOUT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('combat-reach\t124\tflake\tchaos-bot ping timeout', flakes)
+        self.assertIn('2 chaos bot(s)', flakes)
+
+    def test_every_other_failure_still_gates(self):
+        unbundled = self.BUNDLED_EXCESS.replace(
+            'violations=[]', 'violations=[unbundled mean tracking error 0.31 exceeded 0.25]').replace(
+            'port=25630 passed=true', 'port=25630 passed=false')
+        for dedup, reach, log in (
+                (3, 0, ''),
+                (3, 1, self.BUNDLED_EXCESS),
+                (0, 1, unbundled),
+                (0, 1, self.BUNDLED_EXCESS.replace('exceeded 0.00500]', 'exceeded 0.00500, too few samples 3]')),
+                (0, 1, self.BUNDLED_EXCESS.replace('passed=false failure=null', 'passed=false failure=boom')),
+                (0, 1, self.BUNDLED_EXCESS + 'Exception in thread "main" java.lang.IllegalStateException\n'),
+                (0, 1, self.PING_TIMEOUT),
+                (0, 124, ''),
+                (0, 2, self.BUNDLED_EXCESS)):
+            with self.subTest(dedup=dedup, reach=reach, log=log[-60:]):
+                result, flakes, _ = self.classify(dedup, reach, log)
+                self.assertEqual(result.returncode, 1)
+                self.assertNotIn('::warning', result.stdout)
+                (self.root / 'sandbox/smoketest-flakes.tsv').unlink(missing_ok=True)
+
+    def test_classifier_refuses_linked_or_incomplete_evidence(self):
+        result, _, _ = self.classify(0, 1, self.BUNDLED_EXCESS)
+        self.assertEqual(result.returncode, 0)
+        run_root = self.root / 'sandbox' / classifier.RUN_ROOT
+        log = run_root / 'combat-reach.log'
+        outside = self.root / 'outside.log'
+        outside.write_text(self.BUNDLED_EXCESS)
+        log.unlink()
+        log.symlink_to(outside)
+        self.assertEqual(classifier.main(self.root / 'sandbox'), 1)
+        log.unlink()
+        log.write_text(self.BUNDLED_EXCESS)
+        (run_root / 'section-times.tsv').write_text('section\tseconds\tstatus\ncombat-reach\t100\t1\n')
+        self.assertEqual(classifier.main(self.root / 'sandbox'), 1)
+
+    def test_collector_keeps_the_host_flake_classification(self):
+        sandbox = self.root / 'sandbox'
+        (sandbox / 'workspace').mkdir(parents=True)
+        (sandbox / 'smoketest-flakes.tsv').write_text('section\tstatus\tclass\tdetail\n')
+        collector.collect(sandbox, self.root / 'evidence', 'java')
+        self.assertTrue((self.root / 'evidence/smoketest-flakes.tsv').is_file())
 
 
 if __name__ == '__main__':

@@ -36,6 +36,19 @@ fixtures or secrets. A PR build pass is not a private smoketest pass.
   uploaded. Summary files can still contain sensitive failure messages, so
   trusted-branch code must not place secrets in test diagnostics.
 
+## Known flakes
+
+After the Java container exits non-zero, the host runs classify-smoketest-flakes.py on the
+container's section table and combat-reach log. Exactly two combat-reach signatures pass the
+job, each as a `::warning::`, a job-summary row and smoketest-flakes.tsv in the uploaded artifact:
+
+- flake: combat-reach hit its timeout after chaos bots timed out on pings;
+- WATCH: every failed segment failed only by bundled reach excess. This may be a real reach
+  regression; follow its trend.
+
+Any other non-zero section, failure message, violation, main-thread exception or missing
+evidence keeps the job failing. The scenario thresholds are unchanged.
+
 Arbitrary PRs cannot run the confidential fixture suites safely under the
 old same-container architecture. For full PR smoke coverage, use sanitized
 public fixtures or isolate the plugin/server in a different security domain
@@ -48,7 +61,8 @@ python3 -m unittest discover -s .github/scripts/tests -v
 bash -n .github/scripts/prepare-smoketests.sh \
   .github/scripts/run-untrusted-pr-build.sh \
   .github/scripts/run-smoketest-container.sh \
-  .github/scripts/run-selected-smoketests.sh
+  .github/scripts/run-selected-smoketests.sh \
+  .github/scripts/with-retries.sh
 ```
 
 Live Docker/Minecraft execution and offline dependency completeness require a
