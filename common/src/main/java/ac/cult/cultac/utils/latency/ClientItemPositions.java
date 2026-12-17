@@ -6,8 +6,9 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 /**
  * The dropped items the client may hold, by the positions the server sent for them. ItemEntity is never ticked here:
  * its MoveSimulationType is SERVER_AND_CLIENT, so the client moves it between syncs and only the server's
- * ItemEntity#tick pushes it out of blocks (Entity#moveTowardsClosestSpace). An item is known only to lie within
- * {@link #DRIFT} of a position sent for it, which can only leave a query undecided.
+ * ItemEntity#tick pushes it out of blocks (Entity#moveTowardsClosestSpace). An item the server last showed at rest is
+ * known only to lie within {@link #DRIFT} of the position sent for it; any other item may be anywhere. Either can only
+ * leave a query undecided.
  */
 public final class ClientItemPositions {
     /**
@@ -16,6 +17,12 @@ public final class ClientItemPositions {
      * reverse, parts from it by the 7.43 blocks an item falls from rest in 20 ticks (gravity 0.04, drag 0.98).
      */
     public static final double DRIFT = 7.5;
+
+    /**
+     * ServerEntity#TOLERANCE_LEVEL_POSITION: a smaller move goes unsent until the forced send every 60 ticks, which
+     * repeats the position of an item that has not moved.
+     */
+    private static final double STILL_SQR = 7.62939453125E-6;
 
     private static final double HALF_WIDTH = 0.125;
     private static final double HEIGHT = 0.25;
@@ -27,8 +34,10 @@ public final class ClientItemPositions {
         private double x, y, z;
         private int unhandled;
         private boolean removing;
-        // A Bedrock movement has no proof: the span keeps every position sent.
-        private boolean keepsSpan;
+        // The client last handled the item on the ground, at the position sent before.
+        private boolean resting;
+        // Everything sent since the item last moved leaves it resting once handled.
+        private boolean restSent;
         private int levelDrop;
 
         private void spanTo(double x, double y, double z) {
@@ -47,6 +56,11 @@ public final class ClientItemPositions {
             minX = maxX = x;
             minY = maxY = y;
             minZ = maxZ = z;
+        }
+
+        private void moves() {
+            resting = false;
+            restSent = false;
         }
     }
 
@@ -67,21 +81,37 @@ public final class ClientItemPositions {
         } else {
             item.spanTo(x, y, z);
         }
+        item.moves();
         item.removing = false;
         item.levelDrop = levelDropsSent;
         item.unhandled++;
     }
 
     /**
-     * A movement of a held item to an absolute position was sent. With {@code proven}, {@link #handled} follows at its
-     * proof.
+     * A movement of a held item to an absolute position was sent; {@link #handled} follows at its proof. A move on the
+     * ground to the position sent before shows the item at rest.
      */
-    public void moveSent(int entityId, double x, double y, double z, boolean proven) {
+    public void moveSent(int entityId, double x, double y, double z, boolean onGround) {
         Item item = items.get(entityId);
         if (item == null) return;
+        double dx = x - item.x, dy = y - item.y, dz = z - item.z;
+        if (onGround && dx * dx + dy * dy + dz * dz < STILL_SQR) item.restSent = true;
+        else item.moves();
         item.spanTo(x, y, z);
-        if (proven) item.unhandled++;
-        else item.keepsSpan = true;
+        item.unhandled++;
+    }
+
+    /** A velocity or impulse was sent for {@code entityId}: a nonzero one sets a held item moving. */
+    public void motionSent(int entityId, double x, double y, double z) {
+        if (x == 0 && y == 0 && z == 0) return;
+        Item item = items.get(entityId);
+        if (item != null) item.moves();
+    }
+
+    /** {@code entityId} was sent riding: the client carries a held item with its vehicle. */
+    public void mountSent(int entityId) {
+        Item item = items.get(entityId);
+        if (item != null) item.moves();
     }
 
     /** A remove_entities naming the item was sent; {@link #handled} follows at its proof. */
@@ -97,8 +127,12 @@ public final class ClientItemPositions {
         Item item = items.get(entityId);
         if (item == null || --item.unhandled > 0) return;
         item.unhandled = 0;
-        if (item.removing) items.remove(entityId);
-        else if (!item.keepsSpan) item.settle();
+        if (item.removing) {
+            items.remove(entityId);
+            return;
+        }
+        item.settle();
+        if (item.restSent) item.resting = true;
     }
 
     /** A login or level change was sent: the client drops every item it holds when it handles it. */
@@ -118,6 +152,7 @@ public final class ClientItemPositions {
     public boolean mayIntersect(Box box) {
         if (items.isEmpty()) return false;
         for (Item item : items.values()) {
+            if (!item.resting) return true;
             if (item.minX - HALF_WIDTH - DRIFT < box.maxX()
                     && item.maxX + HALF_WIDTH + DRIFT > box.minX()
                     && item.minY - DRIFT < box.maxY()

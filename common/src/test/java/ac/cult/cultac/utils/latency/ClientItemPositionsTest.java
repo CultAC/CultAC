@@ -8,14 +8,18 @@ import org.junit.jupiter.api.Test;
 
 class ClientItemPositionsTest {
     private static final Box AT_ORIGIN = new Box(0, 0, 0, 1, 2, 1);
+    private static final Box FAR = new Box(1000, 0, 1000, 1001, 2, 1001);
 
     @Test
     void aLevelDropRemovesOnlyTheItemsSentBeforeIt() {
         var items = new ClientItemPositions();
         items.addSent(1, .5, 0, .5);
         items.handled(1);
+        rest(items, 1, .5, 0, .5);
         items.levelDropSent();
         items.addSent(2, 100, 0, 100);
+        items.handled(2);
+        rest(items, 2, 100, 0, 100);
         assertTrue(items.mayIntersect(AT_ORIGIN), "The client holds the old level until it handles the drop");
         items.levelDropHandled();
         assertFalse(items.mayIntersect(AT_ORIGIN));
@@ -23,14 +27,43 @@ class ClientItemPositionsTest {
     }
 
     @Test
-    void anUnprovenMoveKeepsEverySentPosition() {
+    void anItemMayBeAnywhereUntilAHandledMoveShowsItStillOnTheGround() {
         var items = new ClientItemPositions();
         items.addSent(1, .5, 0, .5);
         items.handled(1);
-        items.moveSent(1, 100, 0, 100, false);
-        items.moveSent(1, 200, 0, 200, false);
-        assertTrue(items.mayIntersect(AT_ORIGIN));
-        assertTrue(items.mayIntersect(new Box(100, 0, 100, 101, 1, 101)));
+        assertTrue(items.mayIntersect(FAR), "A spawned item carries its spawn velocity");
+        items.moveSent(1, .5, 0, .5, false);
+        items.handled(1);
+        assertTrue(items.mayIntersect(FAR), "An item in the air falls");
+        items.moveSent(1, 2.5, 0, .5, true);
+        items.handled(1);
+        assertTrue(items.mayIntersect(FAR), "An item that moved on the ground may still slide");
+        items.moveSent(1, 2.5, 0, .5, true);
+        assertTrue(items.mayIntersect(FAR), "The client has not handled the move that shows it at rest");
+        items.handled(1);
+        assertFalse(items.mayIntersect(FAR));
+        assertTrue(items.mayIntersect(AT_ORIGIN), "An item at rest may still drift");
+    }
+
+    @Test
+    void aVelocityOrAMountSetsAnItemAtRestMoving() {
+        var items = new ClientItemPositions();
+        items.addSent(1, .5, 0, .5);
+        items.handled(1);
+        rest(items, 1, .5, 0, .5);
+        items.motionSent(1, 0, 0, 0);
+        assertFalse(items.mayIntersect(FAR), "A zero velocity keeps an item at rest");
+        items.motionSent(1, 0, 0.3, 0);
+        assertTrue(items.mayIntersect(FAR));
+        rest(items, 1, .5, 0, .5);
+        items.mountSent(1);
+        assertTrue(items.mayIntersect(FAR), "The client carries a riding item with its vehicle");
+        items.moveSent(1, .5, 0, .5, true);
+        items.motionSent(1, 0.2, 0, 0);
+        items.handled(1);
+        assertTrue(items.mayIntersect(FAR), "A velocity sent after the rest sets it moving again");
+        rest(items, 1, .5, 0, .5);
+        assertFalse(items.mayIntersect(FAR));
     }
 
     @Test
@@ -45,9 +78,15 @@ class ClientItemPositionsTest {
             for (int i = 0; i < 10_000; i++) {
                 items.moveSent(1, i, 0, i, true);
                 items.handled(1);
+                items.motionSent(1, i, 0, 0);
             }
             long allocated = threads.getThreadAllocatedBytes(thread) - before;
             if (warm == 2) assertEquals(0, allocated, "Item moves and their proofs allocate nothing");
         }
+    }
+
+    private static void rest(ClientItemPositions items, int id, double x, double y, double z) {
+        items.moveSent(id, x, y, z, true);
+        items.handled(id);
     }
 }

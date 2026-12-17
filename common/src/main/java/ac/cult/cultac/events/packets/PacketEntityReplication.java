@@ -779,6 +779,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     public void onSetEntityMotion(
             PacketSendEvent<ClientboundEntityMotion> event, CultPlayer player, ClientboundEntityMotion packet) {
         ClientboundEntityMotion motion = packet;
+        player.compensatedEntities.clientItems.motionSent(
+                motion.entityId(), motion.velocity().x(), motion.velocity().y(), motion.velocity().z());
         if (player.isBedrockMovement() && motion.entityId() != player.entityID) return;
         int velocityTransaction = player.checkManager.getKnockbackHandler().handleEntityVelocity(event, packet);
         if (velocityTransaction <= 0 && readsVelocityOnReceipt(motion.entityId())) {
@@ -818,7 +820,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     public void onAddEntityMotion(
             PacketSendEvent<ClientboundAddEntityMotion> event, CultPlayer player, ClientboundAddEntityMotion packet) {
         int entityId = packet.entityId();
-        if (entityId == player.entityID || player.isBedrockMovement()) return;
+        if (entityId == player.entityID) return;
+        player.compensatedEntities.clientItems.motionSent(
+                entityId, packet.impulse().x(), packet.impulse().y(), packet.impulse().z());
+        if (player.isBedrockMovement()) return;
         Vec3 impulse = new Vec3(
                 packet.impulse().x(), packet.impulse().y(), packet.impulse().z());
         PacketEntity controlled = player.compensatedEntities.vehicles.getVelocityMovementVehicle();
@@ -1016,6 +1021,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     public void onTeleportEntity(
             PacketSendEvent<ClientboundTeleportEntity> event, CultPlayer player, ClientboundTeleportEntity teleport) {
         if (teleport.entityId() == player.entityID) return;
+        player.compensatedEntities.clientItems.motionSent(
+                teleport.entityId(), teleport.delta().x(), teleport.delta().y(), teleport.delta().z());
         TeleportChange change = new TeleportChange(
                 new Vec3(
                         teleport.position().x(),
@@ -1542,6 +1549,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         boolean mountsLocalPlayer = packet.passengers().contains(player.entityID);
         int[] passengers =
                 packet.passengers().stream().mapToInt(Integer::intValue).toArray();
+        for (int passenger : passengers) player.compensatedEntities.clientItems.mountSent(passenger);
         PacketEntity vehicle = player.compensatedEntities.getEntity(packet.vehicleId());
         Integer immediateVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
         boolean delayedVehicleCanStillBeCurrent = immediateVehicle == null
@@ -2147,10 +2155,6 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                                 Boolean.TRUE.equals(movement.onGround),
                                 transaction);
             }
-            if (movement.hasPosition && absolutePositionKnown && isItem(data)) {
-                player.compensatedEntities.clientItems.moveSent(
-                        movement.entityId, absoluteX, absoluteY, absoluteZ, false);
-            }
             clearPacketHandlerDeltaMovement(movement);
             recycle(movement);
             return;
@@ -2225,7 +2229,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             movement.decodedTo(absoluteX, absoluteY, absoluteZ);
         }
         if (movement.hasPosition && isItem(data)) {
-            player.compensatedEntities.clientItems.moveSent(movement.entityId, absoluteX, absoluteY, absoluteZ, true);
+            player.compensatedEntities.clientItems.moveSent(
+                    movement.entityId, absoluteX, absoluteY, absoluteZ, Boolean.TRUE.equals(movement.onGround));
             movement.clientItem = true;
         }
         movement.proofTransaction = proof;
