@@ -138,7 +138,6 @@ import ac.cult.cultac.checks.impl.multiactions.MultiActionsQ;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsR;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsS;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsT;
-import ac.cult.cultac.checks.impl.packetorder.PacketOrderA;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderB;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderC;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderD;
@@ -401,7 +400,6 @@ public final class CheckCatalog {
             check(BadPacketsY.class, PACKETS),
             check(BadPacketsZ.class, PACKETS),
             check(ExploitF.class, PACKETS),
-            check(PacketOrderA.class, PACKETS),
             check(PacketOrderB.class, PACKETS),
             check(PacketOrderC.class, PACKETS),
             check(PacketOrderD.class, PACKETS),

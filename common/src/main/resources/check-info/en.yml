@@ -478,9 +478,6 @@ checks:
   ExploitF:
     summary: "Turned their view by an impossible amount in an instant"
     details: "Their game reported a sudden, impossible jump in which way they were facing. That comes from a modified client making up look directions, not from moving a mouse."
-  PacketOrderA:
-    summary: "Clicked in an inventory in a way Minecraft can't"
-    details: "This points to a cheat client moving items for the player."
   PacketOrderB:
     summary: "Attacked without swinging their arm"
     details: "Every attack swings your arm. NoSwing cheats and some KillAura modes attack without a normal swing."

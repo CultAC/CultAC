@@ -43,8 +43,6 @@ public final class PacketOrderProcessor extends Check implements DecodedPacketRe
     private boolean placing;
     private boolean using;
     private boolean picking;
-    private boolean quickMoveClicking;
-    private boolean pickUpClicking;
     private boolean leavingBed;
     private boolean startingToGlide;
     private boolean jumpingWithMount;
@@ -185,12 +183,6 @@ public final class PacketOrderProcessor extends Check implements DecodedPacketRe
 
     @CultPacketHandler
     public void onContainerClick(PacketReceiveEvent<InventoryClick> event, CultPlayer player, InventoryClick packet) {
-        switch (packet.clickType()) {
-            case QUICK_MOVE -> quickMoveClicking = true;
-            case PICKUP, PICKUP_ALL -> pickUpClicking = true;
-            default -> {}
-        }
-
         maybeReset(player, false);
     }
 
@@ -232,8 +224,6 @@ public final class PacketOrderProcessor extends Check implements DecodedPacketRe
             picking = false;
             sprinting = false;
             sneaking = false;
-            quickMoveClicking = false;
-            pickUpClicking = false;
             leavingBed = false;
             startingToGlide = false;
             jumpingWithMount = false;

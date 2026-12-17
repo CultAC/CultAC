@@ -165,7 +165,6 @@ public final class CheckPermissions {
             "nosneakslow",
             "noswingbreak",
             "omnisprint",
-            "packetordera",
             "packetorderb",
             "packetorderc",
             "packetorderd",
