@@ -144,6 +144,11 @@ public class PacketPlayerRespawn {
             player.compensatedEntities.serverPositionsMap.clear();
             player.compensatedEntities.onSentLevelDrop();
             player.getSetbackTeleportUtil().loginSent();
+        } else {
+            // Geyser's JavaLoginTranslator switches dimension, and DimensionUtils#switchDimension runs
+            // EntityCache#removeAllEntities, before the ping after LOGIN.
+            player.compensatedEntities.clientItems.levelDropSent();
+            player.latencyUtils.addRealTimeTaskNext(player.compensatedEntities.clientItems::levelDropHandled);
         }
         clearFairReachLevel(player);
         player.compensatedEntities.vehicles.clearServerVehicle();

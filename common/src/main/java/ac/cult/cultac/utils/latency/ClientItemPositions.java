@@ -24,6 +24,8 @@ public final class ClientItemPositions {
      */
     private static final double STILL_SQR = 7.62939453125E-6;
 
+    // The tallest collision shape a block has: a fence or wall, 1.5 high.
+    private static final double ON_TOP = 1.5;
     private static final double HALF_WIDTH = 0.125;
     private static final double HEIGHT = 0.25;
 
@@ -108,10 +110,29 @@ public final class ClientItemPositions {
         if (item != null) item.moves();
     }
 
-    /** {@code entityId} was sent riding: the client carries a held item with its vehicle. */
-    public void mountSent(int entityId) {
+    /**
+     * A packet that moves a held item without showing where it rests was sent: a mount, whose vehicle carries it, or a
+     * teleport relative to the client's own position.
+     */
+    public void movingSent(int entityId) {
         Item item = items.get(entityId);
         if (item != null) item.moves();
+    }
+
+    /**
+     * The client changed the block at {@code x, y, z} itself, before the server knows: an item resting on it or inside
+     * it may fall or be pushed where no position was sent, until a rest sent after the change shows it again.
+     */
+    public void predictedBlockChange(int x, int y, int z) {
+        if (items.isEmpty()) return;
+        for (Item item : items.values()) {
+            if (item.minX - HALF_WIDTH < x + 1
+                    && item.maxX + HALF_WIDTH > x
+                    && item.minZ - HALF_WIDTH < z + 1
+                    && item.maxZ + HALF_WIDTH > z
+                    && item.maxY + HEIGHT > y
+                    && item.minY < y + ON_TOP) item.moves();
+        }
     }
 
     /** A remove_entities naming the item was sent; {@link #handled} follows at its proof. */

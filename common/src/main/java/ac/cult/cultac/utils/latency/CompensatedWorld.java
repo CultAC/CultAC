@@ -1716,6 +1716,7 @@ public class CompensatedWorld {
         // This works because of how we optimized wrappedblockstate (avoid messing with inner tick predictions)
         if (getBlockStateIdAt(asVector) == newState) return original;
 
+        if (isCurrentlyPredicting) player.compensatedEntities.clientItems.predictedBlockChange(x, y, z);
         applyBlockChangeRawDANGER(x, y, z, newState, asVector);
         geysers.updateBlock(asVector, original, newState);
         if (debugBlockChanges && isCurrentlyPredicting && getBlockStateIdAt(asVector) == newState) {

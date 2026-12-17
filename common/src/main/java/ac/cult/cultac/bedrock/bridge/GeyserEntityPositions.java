@@ -95,6 +95,7 @@ final class GeyserEntityPositions {
                     if (entity != null && entity.bedrockRuntimeId == removedId)
                         player.compensatedEntities.removeEntity(removed.javaId());
                 }));
+            removeItem(session, player, removed, removedId);
             return;
         }
         if (packet instanceof AddEntityPacket add) {
@@ -173,7 +174,7 @@ final class GeyserEntityPositions {
         Vec3 spawnVelocity = motion == null ? null : new Vec3(motion.getX(), motion.getY(), motion.getZ());
         boolean moveLocal = forceLocal;
         boolean item = tracker.getEntityType() == EntityTypeIds.ITEM;
-        if (item) player.compensatedEntities.clientItems.moveSent(javaId, feet.x, feet.y, feet.z, ground);
+        if (item) player.compensatedEntities.clientItems.moveSent(javaId, feet.x, feet.y, feet.z, ground && !teleport);
         // The marker written after the move proves the client handled it, and the move takes effect whole there.
         pending.add(() -> player.latencyUtils.addRealTimeTask(creationTransaction, () -> {
             if (item) player.compensatedEntities.clientItems.handled(javaId);
@@ -248,6 +249,24 @@ final class GeyserEntityPositions {
     }
 
     private record Position(int javaId, int creationTransaction, Vec3 world, float yaw, float pitch) {}
+
+    /** EntityCache#removeAllEntities at a login or dimension switch removes items the Java server never removed. */
+    private void removeItem(GeyserSession session, CultPlayer player, Position removed, long geyserId) {
+        int javaId;
+        if (removed != null) {
+            javaId = removed.javaId();
+        } else {
+            Entity translated = session.getEntityCache().getEntityByGeyserId(geyserId);
+            if (translated == null) return;
+            javaId = translated.getEntityId();
+        }
+        var tracker = player.compensatedEntities.getTrackedEntity(javaId);
+        if (tracker == null || tracker.getEntityType() != EntityTypeIds.ITEM) return;
+        player.compensatedEntities.clientItems.removeSent(javaId);
+        int transaction = tracker.getLastTransactionHung();
+        pending.add(() -> player.latencyUtils.addRealTimeTask(
+                transaction, () -> player.compensatedEntities.clientItems.handled(javaId)));
+    }
 
     /** The box size data in an actor's entity data; null when it carries none. */
     private static boolean isBat(CultPlayer player, int javaId) {

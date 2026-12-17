@@ -1091,8 +1091,6 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     public void onTeleportEntity(
             PacketSendEvent<ClientboundTeleportEntity> event, CultPlayer player, ClientboundTeleportEntity teleport) {
         if (teleport.entityId() == player.entityID) return;
-        player.compensatedEntities.clientItems.motionSent(
-                teleport.entityId(), teleport.delta().x(), teleport.delta().y(), teleport.delta().z());
         TeleportChange change = new TeleportChange(
                 new Vec3(
                         teleport.position().x(),
@@ -1122,6 +1120,13 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     teleport, change, packetFlags, movement.copy(movement.deltaMovement), sequence);
         }
         handleMoveEntity(event, movement);
+        // After the teleport's own position, which alone would show a held item at rest.
+        if (packetFlags.getMask() != 0) {
+            player.compensatedEntities.clientItems.movingSent(teleport.entityId());
+        } else {
+            player.compensatedEntities.clientItems.motionSent(
+                    teleport.entityId(), teleport.delta().x(), teleport.delta().y(), teleport.delta().z());
+        }
     }
 
     /**
@@ -1797,7 +1802,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         boolean mountsLocalPlayer = packet.passengers().contains(player.entityID);
         int[] passengers =
                 packet.passengers().stream().mapToInt(Integer::intValue).toArray();
-        for (int passenger : passengers) player.compensatedEntities.clientItems.mountSent(passenger);
+        for (int passenger : passengers) player.compensatedEntities.clientItems.movingSent(passenger);
         // Entity#ejectPassengers stops only the passengers the vehicle holds, so the packet removes the player only
         // when it rides that vehicle once the client has handled every earlier packet, and has not left that seat on
         // its own. A repeated dismount changes nothing for the client.

@@ -9,15 +9,20 @@ import ac.cult.cultac.events.packets.PacketEntityReplication;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.Relative;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.latency.ClientItemPositions;
 import ac.cult.cultac.utils.math.Vec3;
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -109,6 +114,86 @@ class DroppedItemCrystalPlaceTest {
             f.player.sendTransaction();
             f.pongThrough(f.player.lastTransactionSent.get());
         }));
+    }
+
+    @Test
+    void anAbsoluteTeleportWithNoDeltaOnTheGroundShowsTheItemAtRest() throws Exception {
+        assertEquals(0, crystalsAfterPlace(f -> {
+            f.addEntity(ITEM, "minecraft:item", FAR);
+            proveAll(f);
+            teleport(f, FAR, Vec3.ZERO, Set.of());
+            proveAll(f);
+        }));
+    }
+
+    @Test
+    void aTeleportWithADeltaKeepsTheItemMoving() throws Exception {
+        assertEquals(1, crystalsAfterPlace(f -> {
+            rest(f, FAR);
+            teleport(f, FAR, new Vec3(0.2, 0, 0), Set.of());
+            proveAll(f);
+        }));
+    }
+
+    @Test
+    void aRelativeTeleportNeverShowsTheItemAtRest() throws Exception {
+        assertEquals(1, crystalsAfterPlace(f -> {
+            rest(f, FAR);
+            teleport(f, Vec3.ZERO, Vec3.ZERO, Set.of(Relative.X, Relative.Y, Relative.Z));
+            proveAll(f);
+        }));
+    }
+
+    @Test
+    void anImpulseSetsTheItemMoving() throws Exception {
+        assertEquals(1, crystalsAfterPlace(f -> {
+            rest(f, FAR);
+            var packet = new ClientboundAddEntityMotion(ITEM, new Vec3d(0, 0.4, 0));
+            var event = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ADD_ENTITY_MOTION, packet, false);
+            f.player.packetEntityReplication.onAddEntityMotion(event, f.player, packet);
+            event.tasksAfter().forEach(Runnable::run);
+            proveAll(f);
+        }));
+    }
+
+    @Test
+    void aPredictedBreakUnderTheItemKeepsItMovingUntilARestSentAfterIt() throws Exception {
+        // The item at x 9 overhangs the last stone of the fixture's floor, at x 8.
+        BlockPos under = new BlockPos(8, FLOOR_Y - 1, (int) Math.floor(FAR.z));
+        assertEquals(1, crystalsAfterPlace(f -> {
+            rest(f, FAR);
+            predictBreak(f, under);
+        }));
+        assertEquals(1, crystalsAfterPlace(f -> {
+            rest(f, FAR);
+            predictBreak(f, under);
+            // The server rejects the break and puts the block back.
+            f.player.compensatedWorld.updateBlock(under.x(), under.y(), under.z(), BlockIds.STONE.defaultState());
+            proveAll(f);
+        }));
+        assertEquals(0, crystalsAfterPlace(f -> {
+            rest(f, FAR);
+            predictBreak(f, under);
+            stillOnGround(f);
+            proveAll(f);
+        }));
+    }
+
+    private static void predictBreak(JavaTickFixture f, BlockPos at) {
+        var world = f.player.compensatedWorld;
+        world.startPredicting();
+        world.updateBlock(at.x(), at.y(), at.z(), BlockIds.AIR.defaultState());
+        world.stopPredicting(world.clientPredictionSequence());
+    }
+
+    private static void teleport(JavaTickFixture f, Vec3 to, Vec3 delta, Set<Relative> relatives) {
+        var packet = new ClientboundTeleportEntity(
+                ITEM, new Vec3d(to.x, to.y, to.z), new Vec3d(delta.x, delta.y, delta.z), 0, 0, relatives, true);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.TELEPORT_ENTITY, packet, false);
+        f.player.packetEntityReplication.onTeleportEntity(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
     }
 
     private interface Setup {
