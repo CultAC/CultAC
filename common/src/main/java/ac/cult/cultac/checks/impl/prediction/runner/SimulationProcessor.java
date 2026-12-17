@@ -151,6 +151,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     SimpleCollisionBox pushesWhileLoadingLevel = null;
     int ticksWhileLoadingLevel = 0;
     PredictionCarry profileCarry;
+    // Whether the prediction under way runs at ClientTickEndTimeout's synthetic tick end rather than a client's.
+    private boolean predictingSyntheticTickEnd;
+    // Whether lastPrediction ran at a synthetic tick end; read only by the cloud capture.
+    private boolean lastPredictionSynthetic;
     /** The carry a stuck-speed block changed on along its move, re-resolved once the world holds the change. */
     @Nullable
     private JavaPredictionCarry carryWithChangedStuckBlock;
@@ -386,8 +390,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     if (this.player.localPlayerTicks()) {
                         Vec3 from = new Vec3(this.player.x, this.player.y, this.player.z);
                         this.player.checkManager.getExplosionHandler().beforeNoPositionTravel(from);
-                        PredictionResult result =
-                                this.advanceNoPositionClientTick(from, this.player.xRot, this.player.yRot);
+                        PredictionResult result;
+                        this.predictingSyntheticTickEnd = event.isSynthetic();
+                        try {
+                            result = this.advanceNoPositionClientTick(from, this.player.xRot, this.player.yRot);
+                        } finally {
+                            this.predictingSyntheticTickEnd = false;
+                        }
                         if (this.isAcceptedNoPositionTick(result)) {
                             this.couldPotentiallyTickSkip = true;
                         }
@@ -1286,6 +1295,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 else vehicle.actionSharedFlags &= ~0x80;
             }
             this.lastPrediction = result;
+            this.lastPredictionSynthetic = this.predictingSyntheticTickEnd;
             this.supportAfterCorrection = null;
             this.carriedPush = CarriedPush.IDENTITY;
             this.rideTicksSinceLastPrediction = false;
@@ -3359,6 +3369,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     @Generated
     public PredictionResult getLastPrediction() {
         return this.lastPrediction;
+    }
+
+    /** Whether {@link #getLastPrediction()} is the idle tick ClientTickEndTimeout's synthetic tick end predicted. */
+    public boolean isLastPredictionSynthetic() {
+        return this.lastPredictionSynthetic;
     }
 
     /** The eye fluid of the last simulated movement start, whether or not its prediction was committed. */
