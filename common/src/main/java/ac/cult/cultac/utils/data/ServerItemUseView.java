@@ -108,6 +108,8 @@ public final class ServerItemUseView {
         long pausedAt = Long.MIN_VALUE;
         int pausedTick;
         long pauseClearSentAt;
+        // The client processes a flag clear after this press, which stops the use it started there.
+        boolean clearAfterPress;
 
         Candidate(
                 boolean offhand,
@@ -259,6 +261,8 @@ public final class ServerItemUseView {
     // Lazily formatted model decisions for item-use debugging.
     private final Consumer<Supplier<String>> trace;
     private Session session;
+    // A press the server acknowledged without its flag that the client started and has not ended since.
+    private Candidate localUse;
     // Flag-started uses the server ended before the client acknowledged their start, in proof order.
     private final ArrayDeque<Session> ended = new ArrayDeque<>();
     private int tick;
@@ -329,6 +333,8 @@ public final class ServerItemUseView {
      * stack starts a use at this press ({@link #clientCanStart(SimItemStack, boolean)}).
      */
     public void use(boolean offhand, int sequence, long now, List<SimItemStack> captured, boolean clientCanStart) {
+        // Minecraft#handleKeybinds sends no press while the client is using.
+        localUse = null;
         // LivingEntity#startUsingItem is a no-op while the server is already using an item.
         if (session != null && session.serverActive()) {
             if (session.paused() && session.offhand == offhand && clientCanStart) {
@@ -345,15 +351,39 @@ public final class ServerItemUseView {
         // previous use's client window cannot extend past this packet.
         if (session != null) finish(session, false);
         if (candidates.size() == MAX_CANDIDATES) candidates.removeFirst();
-        candidates.addLast(new Candidate(offhand, sequence, now, tick, List.copyOf(captured), clientCanStart, period));
+        var candidate = new Candidate(offhand, sequence, now, tick, List.copyOf(captured), clientCanStart, period);
+        // A clear whose proof is still unanswered reaches the client after this press.
+        candidate.clearAfterPress = clearProof != NO_PROOF;
+        candidates.addLast(candidate);
         trace(() -> "use seq=" + sequence + " " + hand(offhand) + " candidate, holding "
                 + captured.stream().map(SimItemStack::itemKey).toList()
                 + (clientCanStart ? "" : ", the client's stack starts no use"));
     }
 
-    /** ClientboundBlockChangedAck: the server has processed every use up to {@code sequence}. */
+    /**
+     * ClientboundBlockChangedAck: the server has processed every use up to {@code sequence}.
+     *
+     * <p>The client keeps using a stack it started at its press until it releases, changes the item or processes
+     * a flag clear (Minecraft#handleKeybinds, LivingEntity#updatingUsingItem, LocalPlayer#onSyncedDataUpdated):
+     * the client never completes a use itself, and an acknowledgement changes no client use state.
+     */
     public void serverAck(int sequence) {
+        serverAck(sequence, true);
+    }
+
+    /**
+     * {@link #serverAck(int)}; {@code clientKeepsUse} is whether the client's version keeps a use it started at its
+     * press through an acknowledgement and a later same-hand flag.
+     */
+    public void serverAck(int sequence, boolean clientKeepsUse) {
         // The level tick's self flags precede this connection-tick acknowledgement.
+        if (clientKeepsUse)
+            for (Candidate candidate : candidates)
+                if (candidate.sequence <= sequence
+                        && candidate.clientCanStart
+                        && !candidate.clearAfterPress
+                        && candidate.endedAt == Long.MIN_VALUE
+                        && candidate.pausedAt == Long.MIN_VALUE) localUse = candidate;
         int before = candidates.size();
         candidates.removeIf(candidate -> candidate.sequence <= sequence);
         int rejected = before - candidates.size();
@@ -364,6 +394,9 @@ public final class ServerItemUseView {
     /** Self DATA_LIVING_ENTITY_FLAGS, at send. */
     public void serverFlags(boolean active, boolean offhand, int proof, long now) {
         if (!active) {
+            // LocalPlayer#onSyncedDataUpdated stops the use of every press sent before the client processes this.
+            localUse = null;
+            for (Candidate candidate : candidates) candidate.clearAfterPress = true;
             if (proof != NO_PROOF) {
                 clearProof = proof;
                 clearSentAt = now;
@@ -407,6 +440,10 @@ public final class ServerItemUseView {
             if (candidate == null) candidate = next;
             clientStarted |= next.clientCanStart;
         }
+        // LocalPlayer#onSyncedDataUpdated does not restart a use the client is still running.
+        boolean clientUsing = candidate == null && localUse != null && localUse.offhand == offhand;
+        clientStarted |= clientUsing;
+        localUse = null;
         candidates.clear();
         if (session != null) finish(session, false);
         var profile = resolver.resolve(offhand, candidate == null ? List.of() : candidate.captured);
@@ -425,7 +462,8 @@ public final class ServerItemUseView {
         var started = session;
         if (candidate == null) {
             trace(() -> "flags use " + hand(offhand) + " without a use packet (plugin start): "
-                    + describe(started.profile) + (started.paused() ? ", the client starts at " + proof(proof) : ""));
+                    + describe(started.profile) + (started.paused() ? ", the client starts at " + proof(proof) : "")
+                    + (clientUsing ? ", the client is still using its acknowledged press" : ""));
             return;
         }
         if (started.paused())
@@ -565,6 +603,16 @@ public final class ServerItemUseView {
     }
 
     /**
+     * The server sent {@code itemKey} into a hand. A client use of another item in that hand stops at its next
+     * entity tick (LivingEntity#updatingUsingItem), so a later flag starts it again.
+     */
+    public void serverSentHand(boolean offhand, String itemKey) {
+        if (localUse == null || localUse.offhand != offhand) return;
+        for (SimItemStack stack : localUse.captured) if (stack != null && itemKey.equals(stack.itemKey())) return;
+        localUse = null;
+    }
+
+    /**
      * {@link #serverKeepsItem} for a slot the server sent. Returns whether the used hand was disturbed since
      * the use began or the item was last returned: the client may have stopped, and does not resume by itself.
      */
@@ -616,6 +664,7 @@ public final class ServerItemUseView {
 
     /** The client processed a flag clear after sending every pending use: each started use stops. */
     private void pauseStartedUses() {
+        localUse = null;
         for (Candidate candidate : candidates) {
             if (candidate.endedAt != Long.MIN_VALUE || candidate.pausedAt != Long.MIN_VALUE) continue;
             candidate.pausedAt = Math.max(candidate.start, lastTickEnd);
@@ -655,6 +704,7 @@ public final class ServerItemUseView {
     public void reset() {
         if (tracking()) trace(() -> "reset");
         candidates.clear();
+        localUse = null;
         session = null;
         ended.clear();
         pendingClear = false;
@@ -665,6 +715,7 @@ public final class ServerItemUseView {
     }
 
     private void stopAtArrival(String cause, boolean mainHandOnly, long now, boolean lastTickMayBeLocal) {
+        if (localUse != null && !(mainHandOnly && localUse.offhand)) localUse = null;
         int ended = 0;
         for (Candidate candidate : candidates) {
             if (!(mainHandOnly && candidate.offhand) && candidate.endedAt == Long.MIN_VALUE) {
