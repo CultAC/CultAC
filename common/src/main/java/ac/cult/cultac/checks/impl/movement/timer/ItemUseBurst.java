@@ -11,6 +11,7 @@ import ac.cult.cultac.checks.type.PostPredictionListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
@@ -149,8 +150,10 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
         if (!player.usesModernJavaItemUse() || item == null) return;
         boolean resync = false;
         for (Hand hand : HANDS) {
+            if (storageSlot != storageSlot(hand)) continue;
+            view.serverSentHand(hand == Hand.OFF_HAND, item.itemKey());
             String used = view.activeItem(hand == Hand.OFF_HAND);
-            if (used == null || storageSlot != storageSlot(hand)) continue;
+            if (used == null) continue;
             if (!used.equals(item.itemKey())) {
                 view.serverTookItem("server sent slot " + storageSlot);
                 continue;
@@ -169,7 +172,9 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
 
     /** ClientboundBlockChangedAck, at send. */
     public void serverAck(int sequence) {
-        if (player.usesModernJavaItemUse()) view.serverAck(sequence);
+        // From 1.21.11 on, LocalPlayer#onSyncedDataUpdated keeps a running use through a same-hand flag.
+        if (player.usesModernJavaItemUse())
+            view.serverAck(sequence, player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11));
     }
 
     /** ClientboundTickingState, at send. Until acknowledged, the slower of both rates bounds the client. */
