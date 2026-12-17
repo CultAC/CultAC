@@ -4,11 +4,17 @@ import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSwing;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.StringReturner;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -18,13 +24,33 @@ import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.nmsutil.BlockBreakSpeed;
 import ac.cult.cultac.utils.nmsutil.Ray;
 import ac.cult.cultac.utils.nmsutil.ReachUtils;
+import java.util.ArrayList;
 import java.util.LinkedList;
+import java.util.List;
+import org.jetbrains.annotations.Nullable;
 
 /*
  * @author Inspired and originally written Sim0n
  * Correct digging logic by DefineOutside
  */
 public abstract class AutoClickCheck extends Check implements CheckListener, ClientTickEndListener {
+    /**
+     * KeyboardHandler#keyPress clicks a key mapping on every key-repeat event and Minecraft#handleKeybinds runs one
+     * startUseItem per click, so a use key bound to a held keyboard key uses at the system's key-repeat rate, one
+     * repeat every fixed period. A repeat faster than one per client tick fills every tick with one or two uses.
+     */
+    private static final int MAX_REPEAT_USES_PER_TICK = 2;
+    /** Repeats per client tick, from one per tick up to the fastest system key repeat. */
+    private static final double MIN_REPEAT_RATE = 1;
+    private static final double MAX_REPEAT_RATE = 50.0 / 30.0;
+    /**
+     * Fixed-period repeats counted into ticks keep each running use count within one of rate times ticks, and the frame
+     * that polls a repeat can hand it to the next tick: every count lies on a band two uses wide.
+     */
+    private static final double REPEAT_BAND = 2;
+    /** Client ticks of one repeat rate that tell a held key from a run of single presses. */
+    private static final int REPEAT_PROOF_TICKS = 40;
+
     private final LinkedList<Long> samples = new LinkedList<>();
 
     private final int samplesBeforeCheck;
@@ -35,6 +61,20 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     private final LastInstance lastDigging = new LastInstance(player);
     // True after dig actions went by unseen: a swing may be a dig's until the next dig action shows otherwise.
     private boolean diggingUnknown;
+
+    // The hand the last use packet's predicted swing is for, until a swing takes it.
+    private @Nullable Hand useSwingHand;
+    // The hand the use packet being handled is predicted to swing.
+    private @Nullable Hand predictedUseSwing;
+    private int tickUseClicks;
+    // This client tick holds a click a held use key does not send: an attack, a bare swing or too many uses.
+    private boolean tickBroken;
+    // Running use counts of the held-key run, by run tick, for the last REPEAT_PROOF_TICKS ticks.
+    private final int[] runUses = new int[REPEAT_PROOF_TICKS + 1];
+    private int runTicks;
+    private double runRateMin = MIN_REPEAT_RATE;
+    private double runRateMax = MAX_REPEAT_RATE;
+    private final List<Long> pendingUseClicks = new ArrayList<>();
 
     private double buffer = 0;
     private final double rewardBuffer;
@@ -59,6 +99,12 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
         diggingLocation = null;
         lastDiggingAction = PlayerAction.STOP_DESTROY_BLOCK;
         diggingUnknown = true;
+        useSwingHand = null;
+        predictedUseSwing = null;
+        tickUseClicks = 0;
+        tickBroken = false;
+        resetRun();
+        pendingUseClicks.clear();
     }
 
     public void increaseBuffer(StringReturner reason) {
@@ -110,15 +156,81 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
         }
     }
 
-    private void handleSwing() {
-        if (!diggingUnknown && !lastDigging.hasOccurredSince(2)) {
-            samples.add(System.currentTimeMillis());
+    private void handleSwing(Hand hand) {
+        boolean useClick = useSwingHand == hand;
+        useSwingHand = null;
+        boolean counted = !diggingUnknown && !lastDigging.hasOccurredSince(2);
 
-            if (samples.size() == samplesBeforeCheck) {
-                handle(samples);
-                samples.clear();
-            }
+        if (useClick && !tickBroken && ++tickUseClicks <= MAX_REPEAT_USES_PER_TICK) {
+            if (counted) pendingUseClicks.add(System.currentTimeMillis());
+            return;
         }
+
+        breakRepeatRun();
+        if (counted) addSample(System.currentTimeMillis());
+    }
+
+    private boolean repeatsUseKey() {
+        if (player.isBedrockMovement()) return false;
+        ClientVersion version = player.getClientVersion();
+        return version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_3 || version == ClientVersion.V_26_4;
+    }
+
+    private void breakRepeatRun() {
+        tickBroken = true;
+        resetRun();
+        flushPendingUseClicks();
+    }
+
+    private void resetRun() {
+        runTicks = 0;
+        runUses[0] = 0;
+        runRateMin = MIN_REPEAT_RATE;
+        runRateMax = MAX_REPEAT_RATE;
+    }
+
+    /** Whether the run, with {@code uses} more in its next tick, still lies on one repeat rate's band. */
+    private boolean extendRun(int uses) {
+        int tick = runTicks + 1;
+        int total = runUses[runTicks % runUses.length] + uses;
+        double min = runRateMin, max = runRateMax;
+        for (int ticks = 1; ticks <= Math.min(tick, REPEAT_PROOF_TICKS); ticks++) {
+            int between = total - runUses[(tick - ticks) % runUses.length];
+            min = Math.max(min, (between - REPEAT_BAND) / ticks);
+            max = Math.min(max, (between + REPEAT_BAND) / ticks);
+        }
+        if (min >= max) return false;
+        runRateMin = min;
+        runRateMax = max;
+        runTicks = tick;
+        runUses[tick % runUses.length] = total;
+        return true;
+    }
+
+    private void flushPendingUseClicks() {
+        for (long time : pendingUseClicks) addSample(time);
+        pendingUseClicks.clear();
+    }
+
+    private void addSample(long time) {
+        samples.add(time);
+
+        if (samples.size() == samplesBeforeCheck) {
+            handle(samples);
+            samples.clear();
+        }
+    }
+
+    private void endRepeatTick() {
+        if (!tickBroken && tickUseClicks > 0 && extendRun(tickUseClicks)) {
+            if (runTicks >= REPEAT_PROOF_TICKS) pendingUseClicks.clear();
+        } else {
+            resetRun();
+            flushPendingUseClicks();
+        }
+        useSwingHand = null;
+        tickUseClicks = 0;
+        tickBroken = false;
     }
 
     @CultPacketHandler
@@ -128,14 +240,47 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     }
 
     @CultPacketHandler
+    public void onUseItemOn(
+            PacketReceiveEvent<ServerboundUseItemOn> event, CultPlayer player, ServerboundUseItemOn packet) {
+        takePredictedUseSwing();
+    }
+
+    @CultPacketHandler
+    public void onUseItem(PacketReceiveEvent<ServerboundUseItem> event, CultPlayer player, ServerboundUseItem packet) {
+        takePredictedUseSwing();
+    }
+
+    /**
+     * Minecraft#startUseItem swings the used hand when the use succeeds with a client-side swing. Called while the use
+     * packet is predicted, before its receive handlers.
+     */
+    public void onPredictedUseSwing(Hand hand) {
+        if (repeatsUseKey()) predictedUseSwing = hand;
+    }
+
+    private void takePredictedUseSwing() {
+        useSwingHand = predictedUseSwing;
+        predictedUseSwing = null;
+    }
+
+    @CultPacketHandler
+    public void onInteract(
+            PacketReceiveEvent<ServerboundInteract> event, CultPlayer player, ServerboundInteract packet) {
+        useSwingHand = null;
+        // Minecraft#handleKeybinds handles every attack click before the tick's use clicks.
+        if (packet.action() == InteractAction.ATTACK) breakRepeatRun();
+    }
+
+    @CultPacketHandler
     public void onSwing(PacketReceiveEvent<ServerboundSwing> event, CultPlayer player, ServerboundSwing packet) {
         // ClientPacketListener#handleAnimate's swing is not a click.
         if (player.serverSwingEcho.isEcho()) return;
-        handleSwing();
+        handleSwing(packet.hand());
     }
 
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
+        endRepeatTick();
         if (diggingLocation == null) return;
         double x = player.lastX, y = player.lastY, z = player.lastZ;
 
