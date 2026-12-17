@@ -8,6 +8,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.ReachInterpolationData;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
@@ -39,6 +40,15 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
     private int tickCount;
     // A local attack this client tick, which deflects before the projectile's tick in ClientLevel#tickEntities.
     private boolean aimDeflectPending;
+    // A wind charge that no server motion or power and at most its first server position has reached.
+    private boolean fresh;
+    private int serverPositions;
+    // The possible movement boxes before the latest client tick of a fresh wind charge.
+    private @Nullable SimpleCollisionBox previousTickBox;
+    // The state the spawn or the latest client tick left; any other value since then came from the server.
+    private ReachInterpolationData tickedLocation;
+    private @Nullable Vec3 tickedDelta;
+    private Vec3 tickedPhysicalPosition;
 
     public PacketEntityHurtingProjectile(CultPlayer player, int id, int type, Vec3 position, int ownerId) {
         super(player, id, type, position.x, position.y, position.z);
@@ -49,11 +59,48 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
         liquidInertia = windCharge ? inertia : 0.8F;
         this.ownerId = ownerId;
         ownerResolved = player.compensatedEntities.getEntity(ownerId) != null;
+        fresh = type == EntityTypeIds.WIND_CHARGE && picksBeforeTicking(player.getClientVersion());
+        tickedLocation = newPacketLocation;
+        tickedPhysicalPosition = clientPhysicalPosition;
+    }
+
+    /**
+     * {@code Minecraft#tick} runs {@code handleKeybinds} before {@code ClientLevel#tickEntities}, and
+     * {@code AbstractHurtingProjectile#tick} applies inertia, then moves one delta: the 1.21.11, 26.3 and 26.4 clients.
+     */
+    private static boolean picksBeforeTicking(ClientVersion version) {
+        return version == ClientVersion.V_1_21_11 || version.isNewerThanOrEquals(ClientVersion.V_26_3);
+    }
+
+    /** {@code Entity#recreateFromPacket}: the spawn's delta movement, which no server motion has replaced yet. */
+    public void recreatedFromPacket() {
+        tickedDelta = deltaMovement;
     }
 
     /** {@code ClientPacketListener#handleProjectilePowerPacket}. */
     public void setAccelerationPower(double accelerationPower) {
         this.accelerationPower = accelerationPower;
+        fresh = false;
+        previousTickBox = null;
+    }
+
+    /**
+     * The possible movement boxes of a fresh wind charge one client tick behind its latest tick, while nothing from the
+     * server has reached it since that tick; null otherwise. {@code ServerEntity#sendChanges} sends a tracked entity's
+     * first position on the tracker's first tick, and the next one {@code updateInterval} (10) ticks later.
+     */
+    public @Nullable SimpleCollisionBox previousTickBox() {
+        return previousTickBox != null && fresh && oldPacketLocation == null && !movedByServer() && !pushedByServer()
+                ? previousTickBox.copy()
+                : null;
+    }
+
+    private boolean movedByServer() {
+        return newPacketLocation != tickedLocation || clientPhysicalPosition != tickedPhysicalPosition;
+    }
+
+    private boolean pushedByServer() {
+        return tickedDelta != null && !deltaMovement.equals(tickedDelta);
     }
 
     public static boolean isHurtingProjectile(int type) {
@@ -89,18 +136,28 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
      */
     @Override
     public void onMovement(CultPlayer player, boolean tickingReliably) {
+        if (pushedByServer() || movedByServer() && ++serverPositions > 1) fresh = false;
+        previousTickBox = null;
         super.onMovement(player, tickingReliably);
         tickCount++;
         if (aimDeflectPending) {
             aimDeflectPending = false;
+            fresh = false;
             // Entity#getLookAngle of the attacker, whose rotation the tick's move carries.
             Vector3dm look = ReachUtils.getLook(player, player.xRot, player.yRot);
             deltaMovement = new Vec3(look.getX(), look.getY(), look.getZ());
         }
         // Bedrock clients see Geyser's per-tick absolute moves, which the Geyser bridge already applies.
-        if (getRiding() != null || player.isBedrockMovement()) return;
+        if (getRiding() != null || player.isBedrockMovement()) {
+            fresh = false;
+            return;
+        }
         // 1.21.1 tests the hit on the old delta, moves, then applies inertia; this models the 1.21.2+ order only.
-        if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21_2)) return;
+        if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21_2)) {
+            fresh = false;
+            return;
+        }
+        if (fresh && oldPacketLocation == null) previousTickBox = getPossibleMovementCollisionBoxes();
         Vec3 movement = deltaMovement;
         deltaMovement =
                 movement.add(movement.normalize().scale(accelerationPower)).scale(inWater ? liquidInertia : inertia);
@@ -114,6 +171,9 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
         }
         inWater = clientPhysicalPosition != null && touchesWater(player, clientPhysicalPosition);
         if (ownerId == player.entityID && !leftOwner && clientPhysicalPosition != null) checkLeftOwner(player, self);
+        tickedLocation = newPacketLocation;
+        tickedDelta = deltaMovement;
+        tickedPhysicalPosition = clientPhysicalPosition;
     }
 
     /** The local player's box when this projectile ticks: the box after the player's move if it ticks first. */

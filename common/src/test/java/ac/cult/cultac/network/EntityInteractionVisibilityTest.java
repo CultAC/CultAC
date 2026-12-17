@@ -199,6 +199,86 @@ class EntityInteractionVisibilityTest {
 
     @ParameterizedTest
     @MethodSource("clients")
+    void aFreshWindChargeMayStillBeWhereItStoodOneClientTickEarlier(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            // The charge's box is 1.84 from the eye at its spawn, 3.36 after one client tick and 4.86 after two.
+            // ServerEntity#sendChanges sends its first position with the spawn.
+            setup.spawn(42, "minecraft:wind_charge", new Vec3d(.5, 65.12, .5), new Vec3d(0, 0, 1.5));
+            setup.sync(42, new Vec3d(.5, 65.12, .5));
+            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            setup.clientTick();
+            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            setup.clientTick();
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            // The first position may also arrive after the charge's first client tick.
+            setup.spawn(43, "minecraft:wind_charge", new Vec3d(.5, 65.12, -1), new Vec3d(0, 0, 1.5));
+            setup.clientTick();
+            setup.sync(43, new Vec3d(.5, 65.12, .5));
+            setup.clientTick();
+            assertFalse(setup.route(43, InteractAction.INTERACT_AT).isCancelled());
+            setup.clientTick();
+            assertTrue(setup.route(43, InteractAction.INTERACT_AT).isCancelled());
+            // A motion equal to the charge's own leaves it as it was.
+            setup.spawn(44, "minecraft:wind_charge", new Vec3d(.5, 65.12, -1), new Vec3d(0, 0, 1.5));
+            setup.clientTick();
+            setup.motion(44, new Vec3d(0, 0, 1.5));
+            setup.clientTick();
+            assertFalse(setup.route(44, InteractAction.INTERACT_AT).isCancelled());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void aWindChargeTheServerMovedIsOnlyWhereItsLatestClientTickLeftIt(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            setup.spawn(42, "minecraft:wind_charge", new Vec3d(.5, 65.12, -1), new Vec3d(0, 0, 1.5));
+            setup.clientTick();
+            setup.motion(42, new Vec3d(0, 0, 1.6));
+            setup.clientTick();
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            setup.spawn(43, "minecraft:wind_charge", new Vec3d(.5, 65.12, -2.5), new Vec3d(0, 0, 1.5));
+            setup.sync(43, new Vec3d(.5, 65.12, -2.5));
+            setup.clientTick();
+            setup.sync(43, new Vec3d(.5, 65.12, .5));
+            setup.clientTick();
+            assertTrue(setup.route(43, InteractAction.INTERACT_AT).isCancelled());
+            setup.spawn(44, "minecraft:wind_charge", new Vec3d(.5, 65.12, .5), new Vec3d(0, 0, 1.5));
+            setup.clientTick();
+            setup.motion(44, new Vec3d(0, 0, 1.6));
+            assertTrue(setup.route(44, InteractAction.INTERACT_AT).isCancelled());
+            setup.spawn(45, "minecraft:wind_charge", new Vec3d(.5, 65.12, -1), new Vec3d(0, 0, 1.5));
+            setup.motion(45, new Vec3d(0, 0, 1.6));
+            setup.clientTick();
+            setup.clientTick();
+            assertTrue(setup.route(45, InteractAction.INTERACT_AT).isCancelled());
+        }
+    }
+
+    @Test
+    void aWindChargeOnAnUnmodelledClientIsOnlyWhereItsLatestClientTickLeftIt() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.MODEL)) {
+            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_26_1);
+            setup.spawn(42, "minecraft:wind_charge", new Vec3d(.5, 65.12, .5), new Vec3d(0, 0, 1.5));
+            setup.sync(42, new Vec3d(.5, 65.12, .5));
+            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            setup.clientTick();
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void aFireballIsOnlyWhereItsLatestClientTickLeftIt(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            setup.spawn(42, "minecraft:fireball", new Vec3d(.5, 64.5, .5), new Vec3d(0, 0, 1.5));
+            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            setup.clientTick();
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
     void aProjectileStopsAtTheFirstBlockOnItsPath(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             setup.player.compensatedWorld.applyBlockChangeRawDANGER(0, 64, 2, state("stone"));
