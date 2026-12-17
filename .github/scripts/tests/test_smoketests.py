@@ -340,12 +340,13 @@ pathlib.Path('replay-java-options.txt').write_text(os.environ.get('JAVA_TOOL_OPT
         result, flakes, _ = self.classify(0, 1, self.BUNDLED_EXCESS.replace('0.05383', '0.09973'))
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_client_connection_timeout_after_progress_is_a_flake_not_a_gate(self):
-        result, flakes, _ = self.classify(0, 124, self.BUNDLED_PASSED + self.CLIENT_TIMEOUT)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('combat-reach\t124\tflake\tchaos-bot connection timeout', flakes)
-        self.assertIn('1 completed segment(s), 2 chaos bot client(s)', flakes)
-        self.assertNotIn('watch', flakes)
+    def test_client_connection_timeout_still_gates(self):
+        # A silent Cult deadlock also only shows as chaos-bot clients timing out.
+        for status in (124, 137):
+            with self.subTest(status=status):
+                result, flakes, _ = self.classify(0, status, self.BUNDLED_PASSED + self.CLIENT_TIMEOUT)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(flakes, '')
 
     def test_every_other_failure_still_gates(self):
         unbundled = self.BUNDLED_EXCESS.replace(
