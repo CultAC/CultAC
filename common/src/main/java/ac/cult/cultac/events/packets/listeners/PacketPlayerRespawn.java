@@ -145,6 +145,7 @@ public class PacketPlayerRespawn {
         player.entityID = packet.playerId();
         if (!player.isBedrockMovement()) {
             player.compensatedEntities.serverPositionsMap.clear();
+            player.compensatedEntities.clientItems.levelDropSent();
             player.getSetbackTeleportUtil().loginSent();
         }
         clearFairReachLevel(player);
@@ -312,6 +313,7 @@ public class PacketPlayerRespawn {
 
         if (worldChange) {
             player.compensatedEntities.serverPositionsMap.clear();
+            player.compensatedEntities.clientItems.levelDropSent();
             clearFairReachLevel(player);
             player.compensatedWorld.serverWorldChangeSent();
         }

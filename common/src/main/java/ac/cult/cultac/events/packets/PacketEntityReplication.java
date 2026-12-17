@@ -143,6 +143,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         private DeltaMovementChange deltaMovement;
         private boolean relativeToClientPosition;
         private int proofTransaction;
+        // A position sent for a dropped item, which ClientItemPositions holds until this proof.
+        private boolean clientItem;
         // Whether the player rode this entity when the client's handler ran, in packet order.
         private boolean ridingWhenHandled;
         // What a position sync does to the head; set after set(), which clears it.
@@ -187,6 +189,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             if (this.deltaMovement != deltaMovement) this.deltaMovement = deltaMovement;
             this.relativeToClientPosition = relativeToClientPosition;
             this.proofTransaction = 0;
+            this.clientItem = false;
             this.ridingWhenHandled = false;
             if (headSync != HeadSync.NONE) headSync = HeadSync.NONE;
             return this;
@@ -1905,6 +1908,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             }
             TrackerData tracked = player.compensatedEntities.serverPositionsMap.remove(entityID);
             if (tracked != null) player.compensatedEntities.onRemovalSent(entityID, tracked, removedAt);
+            player.compensatedEntities.clientItems.removeSent(entityID);
         }
 
         // A Java login clears entities; an older level's removal must not remove a reused ID in the new one.
@@ -1918,6 +1922,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             boolean hadRideTick = player.checkManager.getSimulationProcessor().hasRideTick();
             for (int integer : destroyEntityIds) {
                 player.compensatedEntities.onRemovalProven(integer, removedAt);
+                player.compensatedEntities.clientItems.handled(integer);
                 if (!player.isBedrockMovement() && level == player.compensatedWorld.level())
                     player.compensatedEntities.removeEntity(integer);
             }
@@ -2142,6 +2147,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                                 Boolean.TRUE.equals(movement.onGround),
                                 transaction);
             }
+            if (movement.hasPosition && absolutePositionKnown && isItem(data)) {
+                player.compensatedEntities.clientItems.moveSent(
+                        movement.entityId, absoluteX, absoluteY, absoluteZ, false);
+            }
             clearPacketHandlerDeltaMovement(movement);
             recycle(movement);
             return;
@@ -2215,6 +2224,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             // Later relative packets may advance that base before this task runs.
             movement.decodedTo(absoluteX, absoluteY, absoluteZ);
         }
+        if (movement.hasPosition && isItem(data)) {
+            player.compensatedEntities.clientItems.moveSent(movement.entityId, absoluteX, absoluteY, absoluteZ, true);
+            movement.clientItem = true;
+        }
         movement.proofTransaction = proof;
         player.latencyUtils.addRealTimeTask(proof, movement);
     }
@@ -2231,6 +2244,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             case TELEPORT_ENTITY -> teleportsSetCodecBase() || isItemFrame(entityType);
             case MINECART -> teleportsSetCodecBase();
         };
+    }
+
+    private static boolean isItem(@Nullable TrackerData data) {
+        return data != null && data.getEntityType() == EntityTypeIds.ITEM;
     }
 
     private static boolean isItemFrame(int entityType) {
@@ -2258,6 +2275,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
      * its next tick.
      */
     private void applyAtProof(EntityMovement movement) {
+        if (movement.clientItem) player.compensatedEntities.clientItems.handled(movement.entityId);
         PacketEntity entity = applicableMovementEntity(movement);
         if (entity == null) {
             return;
@@ -2477,6 +2495,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         int spawnTransaction = transaction >= 0 ? transaction : player.lastTransactionSent.get();
         TrackerData tracked = new TrackerData(position.x, position.y, position.z, xRot, yRot, type, spawnTransaction);
         player.compensatedEntities.serverPositionsMap.put(entityID, tracked);
+        boolean item = type == EntityTypeIds.ITEM;
+        if (item) player.compensatedEntities.clientItems.addSent(entityID, position.x, position.y, position.z);
         // ClientPacketListener#handleAddEntity: Entity#recreateFromPacket places the entity and sets its delta
         // movement, which later handlers in the same client tick start from.
         tracked.setHandlerTransform(position.x, position.y, position.z, xRot, yRot, transformTick);
@@ -2484,6 +2504,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         // A Java login clears entities; Bedrock actors leave at Geyser's own removals.
         int level = player.compensatedWorld.level();
         Runnable addTask = () -> {
+            if (item) player.compensatedEntities.clientItems.handled(entityID);
             if (!player.isBedrockMovement() && level != player.compensatedWorld.level()) return;
             player.compensatedEntities.addEntity(entityID, type, position, xRot, yRot, extraData);
             // Entity#recreateFromPacket sets the spawn's delta movement.
