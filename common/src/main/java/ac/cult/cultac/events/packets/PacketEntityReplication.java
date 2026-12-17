@@ -2533,6 +2533,12 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 // ClientPacketListener skips player spawns without a preceding PlayerInfo entry.
                 remote.actionPresent = player.compensatedEntities.clientPlayerModes.get(uuid) != null;
             }
+            if (item
+                    || spawned != null
+                            && !(spawned instanceof PacketEntityPlayer spawnedPlayer
+                                    && !spawnedPlayer.actionPresent)) {
+                player.clientSideCrystals.entityConstructed();
+            }
         };
         if (transaction >= 0) {
             player.latencyUtils.addRealTimeTask(transaction, addTask);

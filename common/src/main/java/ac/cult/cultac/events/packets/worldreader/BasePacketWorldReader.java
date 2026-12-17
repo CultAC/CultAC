@@ -100,12 +100,16 @@ public class BasePacketWorldReader {
         boolean refusedUnderClient;
         if (transaction != null) {
             refusedUnderClient = player.compensatedWorld.handlePredictionConfirmation(packet.sequence(), transaction);
-            player.latencyUtils.addRealTimeTask(
-                    transaction.transaction(), () -> player.clientItemUse.serverAnswered(packet.sequence()));
+            player.latencyUtils.addRealTimeTask(transaction.transaction(), () -> {
+                player.clientItemUse.serverAnswered(packet.sequence());
+                player.clientSideCrystals.serverAnswered(packet.sequence());
+            });
         } else {
             refusedUnderClient = player.compensatedWorld.handlePredictionConfirmation(packet.sequence());
-            player.latencyUtils.addRealTimeTask(
-                    player.lastTransactionSent.get(), () -> player.clientItemUse.serverAnswered(packet.sequence()));
+            player.latencyUtils.addRealTimeTask(player.lastTransactionSent.get(), () -> {
+                player.clientItemUse.serverAnswered(packet.sequence());
+                player.clientSideCrystals.serverAnswered(packet.sequence());
+            });
         }
         event.getTasksAfterSend().add(() -> player.blockActionReconciler.serverAckSent(packet.sequence()));
         if (refusedUnderClient) {
