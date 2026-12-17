@@ -47,6 +47,11 @@ final class ClientOnlyBlocks {
         return false;
     }
 
+    /** The state held at {@code position}: the server's while the view shows the client's. */
+    int state(long position) {
+        return states.get(position);
+    }
+
     /**
      * The client wrote {@code state} with the prediction of the use that carried {@code sequence}; {@code placed} when
      * the server received that use and the block stands against one the server holds.

@@ -1184,7 +1184,8 @@ public class CompensatedWorld {
 
     /**
      * Shows the states only the client holds in place of the server's, as the ClientLevel has them. Off outside a
-     * prediction that asks for it; no state is held or ended while it is on.
+     * prediction that asks for it; no state is held or ended while it is on, except that a block prediction written at
+     * a held position replaces the hold and keeps the server's state as its original.
      */
     public void setClientOnlyView(boolean view) {
         if (clientOnlyView == view) return;
@@ -1948,12 +1949,14 @@ public class CompensatedWorld {
         }
 
         if (isCurrentlyPredicting && player.isBedrockMovement()) bedrockClientWrites.add(asVector.asLong());
+        int serverState = isCurrentlyPredicting && clientOnlyView && clientOnly.holds(asVector.asLong())
+                ? clientOnly.state(asVector.asLong())
+                : original;
         if (isCurrentlyPredicting) clientOnly.forget(asVector.asLong());
         if (isCurrentlyPredicting && !player.isBedrockMovement()) {
             if (prediction == null) {
                 boolean isPlayerTryingToDisableCult =
                         player.getSetbackTeleportUtil().shouldBlockMovement();
-                int serverState = getBlockStateIdAt(asVector);
                 originalServerBlocks.put(
                         asVector.asLong(),
                         new BlockPrediction(
@@ -1995,7 +1998,7 @@ public class CompensatedWorld {
         markRecentClientFluidChange(asVector, original, newState);
 
         applyBlockChangeRawDANGER(x, y, z, newState, asVector);
-        geysers.updateBlock(asVector, original, newState);
+        geysers.updateBlock(asVector, serverState, newState);
         if (debugBlockChanges && isCurrentlyPredicting && getBlockStateIdAt(asVector) == newState) {
             String state =
                     ac.cult.blocksim.data.DataTables.defaults().registry().serialize(newState);
