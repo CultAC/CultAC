@@ -20,7 +20,15 @@ class ClientVersionTest {
 
     @Test
     void aProtocolAboveTheNewestSupportedIsHigherThanSupported() {
-        assertEquals(ClientVersion.HIGHER_THAN_SUPPORTED_VERSIONS, ClientVersion.fromProtocolVersion(779));
+        assertEquals(ClientVersion.HIGHER_THAN_SUPPORTED_VERSIONS, ClientVersion.fromProtocolVersion(780));
+    }
+
+    @Test
+    void bothNumbersOf26_4_1ResolveToIt() {
+        assertEquals(ClientVersion.V_26_4_1, ClientVersion.fromProtocolVersion(779));
+        assertEquals("26.4.1", ClientVersion.fromProtocolVersion(779).getReleaseName());
+        assertEquals(
+                ClientVersion.V_26_4_1, ClientVersion.fromProtocolVersion(ProtocolVersion.V26_4_1_SECOND_PROTOCOL));
     }
 
     @Test

@@ -328,10 +328,12 @@ class WireTest {
                 new int[] {
                     -1,
                     ProtocolVersion.V1_21_3.protocol() - 1,
-                    ProtocolVersion.V26_4.protocol() + 1,
+                    ProtocolVersion.NEWEST.protocol() + 1,
                     1073742160,
                     ProtocolVersion.V26_4_SECOND_PROTOCOL - 1,
-                    ProtocolVersion.V26_4_SECOND_PROTOCOL + 1
+                    ProtocolVersion.V26_4_SECOND_PROTOCOL + 1,
+                    ProtocolVersion.V26_4_1_SECOND_PROTOCOL - 1,
+                    ProtocolVersion.V26_4_1_SECOND_PROTOCOL + 1
                 }) {
             assertThrows(ProtocolResolutionException.class, () -> ProtocolVersion.of(unsupported));
         }

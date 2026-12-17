@@ -2123,6 +2123,14 @@ class CultTransportTest {
         }
     }
 
+    @Test
+    void aWireWithTheModelsTablesUnderAnotherNumberIsReadAsTheModelsWire() {
+        try (var f = RecordReceiveFixture.olderHost(ProtocolVersion.V26_4_1, false)) {
+            assertFalse(f.connection.packets().translated());
+            assertEquals(ProtocolVersion.MODEL, f.connection.getObservedProtocol());
+        }
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void productionKeepAliveProcessorKeepsItsDistinctPingBracketAroundAStandaloneChallenge(boolean translated)

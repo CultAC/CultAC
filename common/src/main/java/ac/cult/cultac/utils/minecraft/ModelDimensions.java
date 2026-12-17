@@ -12,7 +12,7 @@ public final class ModelDimensions {
     private ModelDimensions() {}
 
     public static String project(String typeKey, String json, ProtocolVersion source, ProtocolVersion target) {
-        if (json == null || source == target) return json;
+        if (json == null || source.tables() == target.tables()) return json;
         Objects.requireNonNull(typeKey, "Dimension type registry key");
         String key = typeKey.startsWith("minecraft:") ? typeKey.substring(10) : typeKey;
         var dimension = JsonParser.parseString(json).getAsJsonObject();

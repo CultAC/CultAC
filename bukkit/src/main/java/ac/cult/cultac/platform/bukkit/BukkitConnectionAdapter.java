@@ -69,7 +69,7 @@ public final class BukkitConnectionAdapter implements PlatformConnection {
         int protocol = ViaVersionUtil.isAvailable() ? ViaConnectionProtocol.originalProtocol(channel) : -1;
         if (protocol == -1) protocol = SharedConstants.getProtocolVersion();
         protocol = ProtocolVersion.canonical(protocol);
-        if (protocol < 768 || protocol > ProtocolVersion.MODEL.protocol()) return null;
+        if (protocol < 768 || protocol > ProtocolVersion.NEWEST.protocol()) return null;
         return ProtocolVersion.of(protocol);
     }
 

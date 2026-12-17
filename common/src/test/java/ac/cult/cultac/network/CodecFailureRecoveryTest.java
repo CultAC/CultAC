@@ -24,7 +24,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 class CodecFailureRecoveryTest {
     /** Every wire the model values project from. */
     static Stream<ProtocolVersion> olderHosts() {
-        return Arrays.stream(ProtocolVersion.values()).filter(version -> version != ProtocolVersion.MODEL);
+        return Arrays.stream(ProtocolVersion.values()).filter(version -> !version.isModel());
     }
 
     @ParameterizedTest

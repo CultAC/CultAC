@@ -249,7 +249,8 @@ public final class CultConnection
         this.dispatcher = Objects.requireNonNull(dispatcher);
         var version = platform == null ? null : platform.getObservedProtocol();
         var model = dispatcher.runtime();
-        var observed = version == null || version == model.data().version()
+        // A wire with the model's tables is the model's wire: it is decoded directly, not projected.
+        var observed = version == null || version.tables() == model.data().version().tables()
                 ? model
                 : model.forData(ProtocolData.load(version));
         packets = new ProjectedPackets(observed, model, () -> platform.packetValues(this));

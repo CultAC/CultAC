@@ -37,7 +37,8 @@ public enum ClientVersion {
     V_26_2(776, "26.2"),
     V_26_3(777, "26.3"),
     V_26_4(778, "26.4"),
-    HIGHER_THAN_SUPPORTED_VERSIONS(778, "HIGHER_THAN_SUPPORTED");
+    V_26_4_1(779, "26.4.1"),
+    HIGHER_THAN_SUPPORTED_VERSIONS(779, "HIGHER_THAN_SUPPORTED");
 
     private final int protocolVersion;
     private final String releaseName;
@@ -68,7 +69,7 @@ public enum ClientVersion {
     }
 
     public static ClientVersion fromProtocolVersion(int protocolVersion) {
-        // 26.4's second number sorts above every other without being newer than the versions that follow 26.4.
+        // A second number sorts above every other without being newer than the versions that follow its own.
         protocolVersion = ProtocolVersion.canonical(protocolVersion);
         ClientVersion selected = V_1_7_10;
         ClientVersion newestSupported = V_1_7_10;

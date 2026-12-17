@@ -170,7 +170,7 @@ final class GeyserPlatform implements PlatformLoader {
             throw new IllegalArgumentException("Not a Geyser session");
         var manager = CultAPI.INSTANCE.getNetworkManager();
         if (manager.connection(view) != null) return;
-        if (GeyserProtocol.javaProtocol() < 768 || GeyserProtocol.javaProtocol() > ProtocolVersion.MODEL.protocol())
+        if (GeyserProtocol.javaProtocol() < 768 || GeyserProtocol.javaProtocol() > ProtocolVersion.NEWEST.protocol())
             throw new IllegalStateException("This Geyser speaks Java protocol " + GeyserProtocol.javaProtocol()
                     + ", which CultAC does not support");
         var adapter = new GeyserConnectionAdapter(session, players, view);

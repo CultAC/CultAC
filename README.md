@@ -13,7 +13,7 @@ Discord: https://discord.gg/nyeVp7UFau
 ## Compatibility
 
 
-* Java client support: 1.21.2 through 26.4
+* Java client support: 1.21.2 through 26.4.1
   * Older clients are not supported and are disconnected when they join (observe-only lets them join uninspected)
 * Paper 1.21.2, 1.21.11, 26.2, 26.3, or 26.4.
 * Velocity; see the [CultAC Companion](paper-companion/README.md) for backend servers behind the Velocity plugin or the

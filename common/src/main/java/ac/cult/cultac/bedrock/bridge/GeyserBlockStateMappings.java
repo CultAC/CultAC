@@ -38,6 +38,8 @@ final class GeyserBlockStateMappings {
     private static Tables create(BlockMappings mappings) {
         int server = ProtocolVersion.MODEL.protocol();
         int geyser = GeyserBlockMappingsAccess.javaProtocolVersion();
+        // A Geyser whose Java version has the model's block states maps them as the model's own.
+        if (geyser != server && ProtocolVersion.of(geyser).isModel()) geyser = server;
         int serverStates = DataTables.defaults().registry().stateCount();
         int geyserStates = mappings.getJavaToBedrockBlocks().length;
         if (server == geyser) {
