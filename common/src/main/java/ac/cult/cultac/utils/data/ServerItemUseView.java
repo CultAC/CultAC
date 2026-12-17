@@ -59,6 +59,12 @@ import java.util.function.Supplier;
  * no tick could pay, so up to one period of such a use's unpaid time is not charged. That only lowers a
  * debt; it never becomes credit.
  *
+ * <p>Minecraft#runTick runs at most 10 due client ticks per frame and drops the rest, so tick ends arriving more than
+ * 10 periods apart are a stall in which the client's use advanced only by the ticks it sends. The wall time of such
+ * a stall within the server's use is not charged; the late tick end and every counted tick end after it each charge
+ * back one period less the part of its own gap the use already charges, so ticks withheld and sent later pay for the
+ * time they cover however they are spaced.
+ *
  * <p>Owner-thread only. Times are local nanoseconds at this connection, never client claims.
  */
 public final class ServerItemUseView {
@@ -67,6 +73,7 @@ public final class ServerItemUseView {
     private static final int AWAITING_CLEAR = Integer.MIN_VALUE + 1;
     private static final int HISTORY = 64;
     private static final int MAX_CANDIDATES = 8;
+    private static final int STALL_PERIODS = 10;
 
     /** A finished movement tick's residual input, evaluated at a use slowdown. */
     @FunctionalInterface
@@ -165,6 +172,12 @@ public final class ServerItemUseView {
         long pauseCap;
         int pausedTicks;
         int pausedUnslowed;
+        // Uncharged stall time: the stalls before the latest, then the latest stall's span less the periods its
+        // tick ends charged back.
+        long stalledEarlier;
+        long stallFrom = Long.MIN_VALUE;
+        long stallTo;
+        long stallCharged;
 
         Session(boolean offhand, Profile profile, long start, long period) {
             this.offhand = offhand;
@@ -242,6 +255,32 @@ public final class ServerItemUseView {
             resume(at);
             serverEnd = at;
             lastUnslowed = false;
+        }
+
+        /** A counted client tick end arriving {@code gap} after the previous one, at {@code previous}. */
+        void arrival(long previous, long gap, long now) {
+            if (previous == Long.MIN_VALUE) return;
+            if (gap > STALL_PERIODS * maxPeriod) {
+                stalledEarlier = stalled(Long.MAX_VALUE);
+                stallFrom = Math.max(previous, start);
+                stallTo = serverActive() ? now : Math.min(now, serverEnd);
+                stallCharged = maxPeriod;
+            } else if (stallFrom != Long.MIN_VALUE) {
+                long end = serverActive() ? now : Math.min(now, serverEnd);
+                stallCharged += maxPeriod - Math.min(maxPeriod, Math.max(0, end - Math.max(previous, start)));
+            }
+        }
+
+        /** Uncharged stall time before {@code at}. */
+        long stalled(long at) {
+            if (stallFrom == Long.MIN_VALUE) return stalledEarlier;
+            return stalledEarlier + Math.max(0, Math.min(at, stallTo) - stallFrom - stallCharged);
+        }
+
+        void rebase(long at) {
+            start = at;
+            stalledEarlier = 0;
+            stallFrom = Long.MIN_VALUE;
         }
 
         void endAtLocalStop() {
@@ -651,7 +690,7 @@ public final class ServerItemUseView {
                 if (open.startProof != transaction) continue;
                 trace(() -> "proof " + transaction + " acknowledged: the client starts a use the server already ended");
                 open.pausedAt = Long.MIN_VALUE;
-                open.start = open.flagStart;
+                open.rebase(open.flagStart);
                 open.ticks = 0;
                 open.unslowed = 0;
             }
@@ -679,11 +718,18 @@ public final class ServerItemUseView {
 
     /** ServerboundClientTickEnd. {@code clockAtLeast} is a proven lower bound on the client's time. */
     public void tickEnd(Evidence evidence, long clockAtLeast, long now) {
+        long previous = lastTickEnd;
+        long gap = now - previous;
         tick++;
         lastTickEnd = now;
         history[Math.floorMod(tick, HISTORY)] = evidence;
-        for (Session open : ended) if (!open.paused()) count(open, evidence);
+        for (Session open : ended) {
+            if (open.paused()) continue;
+            open.arrival(previous, gap, now);
+            count(open, evidence);
+        }
         if (session == null) return;
+        if (!session.paused()) session.arrival(previous, gap, now);
         count(session, evidence);
         // An unresolved local stop is settled by the server's next packets, not provisionally.
         if (!session.serverActive()
@@ -692,10 +738,13 @@ public final class ServerItemUseView {
                 || session.paused()
                 || clockAtLeast <= session.start) return;
         var outcome = new Outcome(
-                (clockAtLeast - session.start) * charge / session.maxPeriod, session.ticks, session.unslowed, true);
+                Math.max(0, clockAtLeast - session.start - session.stalled(clockAtLeast)) * charge / session.maxPeriod,
+                session.ticks,
+                session.unslowed,
+                true);
         if (onProgress.test(outcome)) {
             session.flagStart = Long.MIN_VALUE;
-            session.start = clockAtLeast;
+            session.rebase(clockAtLeast);
             session.ticks = 0;
             session.unslowed = 0;
         }
@@ -809,7 +858,9 @@ public final class ServerItemUseView {
             return;
         }
         int unslowed = finished.unslowed - (lastTickMayBeLocal && finished.lastUnslowed ? 1 : 0);
-        double charged = Math.max(0, finished.serverEnd - finished.start) * charge / finished.maxPeriod;
+        double charged = Math.max(0, finished.serverEnd - finished.start - finished.stalled(finished.serverEnd))
+                * charge
+                / finished.maxPeriod;
         // The part of a server-started use that falls between two client ticks, at most one period.
         double unaligned =
                 finished.clientStarted ? 0 : Math.min(Math.max(0, charged - (finished.ticks - unslowed)), charge);
