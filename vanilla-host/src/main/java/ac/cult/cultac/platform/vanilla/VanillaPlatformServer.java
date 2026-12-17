@@ -14,7 +14,6 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.server.level.ServerPlayer;
 import org.jetbrains.annotations.Nullable;
 
 public class VanillaPlatformServer implements PlatformServer {
@@ -86,7 +85,7 @@ public class VanillaPlatformServer implements PlatformServer {
                 var parsed = BlockStateParser.parseForBlock(
                                 server.registryAccess().lookupOrThrow(Registries.BLOCK), state, false)
                         .blockState();
-                var level = ((ServerPlayer) player.getNative()).level();
+                var level = ((VanillaWorld) player.getWorld()).level();
                 level.setBlock(new BlockPos(x, y, z), parsed, 2);
                 applied.run();
             } catch (Exception failure) {

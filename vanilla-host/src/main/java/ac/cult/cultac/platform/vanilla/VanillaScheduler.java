@@ -18,7 +18,6 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import net.minecraft.world.entity.Entity;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -184,7 +183,7 @@ public final class VanillaScheduler
             long delayTicks) {
         return sync(
                 () -> {
-                    if (entity.getNative() instanceof Entity nativeEntity && nativeEntity.isRemoved()) {
+                    if (entity instanceof VanillaEntity known && known.current().isRemoved()) {
                         if (retired != null) retired.run();
                     } else task.run();
                 },

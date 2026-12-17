@@ -25,8 +25,8 @@ public class VanillaEntity implements CultEntity {
 
     @Override
     public boolean eject() {
-        boolean had = !entity.getPassengers().isEmpty();
-        VanillaServer.onServerThread(entity::ejectPassengers);
+        boolean had = !current().getPassengers().isEmpty();
+        VanillaServer.onServerThread(() -> current().ejectPassengers());
         return had;
     }
 
@@ -34,10 +34,11 @@ public class VanillaEntity implements CultEntity {
     public CompletableFuture<Boolean> teleportAsync(Location location) {
         var result = new CompletableFuture<Boolean>();
         VanillaServer.onServerThread(() -> {
+            Entity target = current();
             ServerLevel level = location.getWorld() instanceof VanillaWorld world
                     ? world.level()
-                    : (ServerLevel) entity.level();
-            result.complete(entity.teleportTo(
+                    : (ServerLevel) target.level();
+            result.complete(target.teleportTo(
                     level,
                     location.getX(),
                     location.getY(),
@@ -55,24 +56,30 @@ public class VanillaEntity implements CultEntity {
         return entity;
     }
 
+    /** The object to read and act on, which for a player is not always the one that names them. */
+    Entity current() {
+        return entity;
+    }
+
     @Override
     public boolean isDead() {
-        return !entity.isAlive();
+        return !current().isAlive();
     }
 
     @Override
     public PlatformWorld getWorld() {
-        return new VanillaWorld((ServerLevel) entity.level());
+        return new VanillaWorld((ServerLevel) current().level());
     }
 
     @Override
     public Location getLocation() {
-        return new Location(
-                getWorld(), entity.getX(), entity.getY(), entity.getZ(), entity.getYRot(), entity.getXRot());
+        Entity at = current();
+        var world = new VanillaWorld((ServerLevel) at.level());
+        return new Location(world, at.getX(), at.getY(), at.getZ(), at.getYRot(), at.getXRot());
     }
 
     @Override
     public double distanceSquared(double x, double y, double z) {
-        return entity.distanceToSqr(x, y, z);
+        return current().distanceToSqr(x, y, z);
     }
 }

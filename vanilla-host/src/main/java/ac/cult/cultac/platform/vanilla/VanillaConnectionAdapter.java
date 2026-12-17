@@ -114,7 +114,7 @@ public final class VanillaConnectionAdapter implements PlatformConnection {
 
             @Override
             public boolean matches(Object candidate) {
-                return candidate == player;
+                return candidate instanceof ServerPlayer other && VanillaPlayer.sameLogin(other, player);
             }
 
             @Override
