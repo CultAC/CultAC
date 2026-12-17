@@ -5,8 +5,9 @@
 set -uo pipefail
 attempts="${RETRY_ATTEMPTS:-3}"
 backoff="${RETRY_BACKOFF_SECONDS:-60}"
-# "Could not resolve all files" also heads a missing artifact; only a per-dependency "Could not resolve g:a" counts.
-network='status code (429|5[0-9][0-9])|Could not resolve [A-Za-z0-9_.-]+:|Could not (GET|HEAD)|Connection reset|timed out'
+# Only transport failures count: "Could not resolve" alone also heads a missing artifact or variant mismatch, and a bare
+# "timed out" also ends a test or build step.
+network='status code (429|5[0-9][0-9])|Could not (GET|HEAD)|Connection reset|(Read|Connect|connect) timed out|SocketTimeoutException'
 output="$(mktemp)"
 trap 'rm -f "$output"' EXIT
 attempt=1
