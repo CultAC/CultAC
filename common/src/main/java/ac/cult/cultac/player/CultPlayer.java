@@ -129,7 +129,11 @@ public class CultPlayer implements GrimUser {
 
     /** A transaction and the ping that carries it; a {@code null} packet shares a ping already written. */
     public record TrackedTransaction(
-            int transaction, @Nullable CultWrite packet) {
+            int transaction, @Nullable CultWrite packet, int kind) {
+        public TrackedTransaction(int transaction, @Nullable CultWrite packet) {
+            this(transaction, packet, 0);
+        }
+
         public int id() {
             return ((ClientboundPing) packet.packet()).id();
         }
@@ -166,6 +170,7 @@ public class CultPlayer implements GrimUser {
     public volatile @Nullable String listedProfile;
     /** The profile name this player's backend gives them, when it is not their account; null while there is none. */
     public volatile @Nullable String backendName;
+
     private final Object naming = new Object();
     public @NotNull MovementPlatform movementPlatform = MovementPlatform.JAVA;
     public @Nullable BedrockPlayerState bedrockState;
@@ -381,6 +386,7 @@ public class CultPlayer implements GrimUser {
     public @MonotonicNonNull GameMode gamemode;
     /** The mode of the last packet the server sent, which the client only adopts once it acknowledges that packet. */
     public @MonotonicNonNull GameMode serverGamemode;
+
     public @MonotonicNonNull String dimension;
     public @Nullable String world;
     public @Nullable Vec3 bedPosition;
@@ -786,13 +792,17 @@ public class CultPlayer implements GrimUser {
                 && (answered == null ? sequence != writtenPings.headSequence() : transactionsSent.peek() != answered)) {
             // Count how many unacknowledged transactions this response jumps past. Each is acknowledged below.
             int skipped = 0;
-            if (answered == null) skipped = writtenPings.before(sequence);
-            else
+            String detail = null;
+            if (answered == null) {
+                skipped = writtenPings.before(sequence);
+                if (skipped > 0)
+                    detail = SkippedPings.describe(writtenPings, sequence, user.getCultConnection(), System.nanoTime());
+            } else
                 for (SentTransaction pending : transactionsSent) {
                     if (pending == answered) break;
                     skipped++;
                 }
-            checkManager.getCheck(TransactionOrder.class).skipped(skipped);
+            checkManager.getCheck(TransactionOrder.class).skipped(skipped, detail);
         }
 
         boolean acknowledged =
@@ -1121,7 +1131,7 @@ public class CultPlayer implements GrimUser {
     private synchronized TrackedTransaction createTrackedTransaction(int kind, int serverTick) {
         int transactionID = nextTransactionId();
         CultWrite packet = new CultWrite(new ClientboundPing(transactionID), false);
-        TrackedTransaction transaction = new TrackedTransaction(lastTransactionSent.incrementAndGet(), packet);
+        TrackedTransaction transaction = new TrackedTransaction(lastTransactionSent.incrementAndGet(), packet, kind);
         transactionsPendingSend.put(transactionID, transaction);
         if (pingsRetired) user.getCultConnection().retirePing(transactionID);
         if (recordProvenance) {
@@ -1206,7 +1216,12 @@ public class CultPlayer implements GrimUser {
             bedrockTransactions().add(sent);
             transactionsSentById.put(sent.id(), sent);
         } else if (transactionsSent == null) {
-            writtenPings.add(transaction.transaction(), transaction.id(), System.nanoTime());
+            writtenPings.add(
+                    transaction.transaction(),
+                    transaction.id(),
+                    System.nanoTime(),
+                    transaction.kind(),
+                    user.getEncoderState());
         } else {
             sent = new SentTransaction(transaction.transaction(), transaction.id(), System.nanoTime());
             transactionsSent.add(sent);
@@ -1433,9 +1448,7 @@ public class CultPlayer implements GrimUser {
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         fitBox, x, y, z, newPose.width * getScale(), newPose.height * getScale())
                 .expand(-1.0E-7D);
-        return Collisions.isEmpty(this, box, y)
-                && hasNoEntityCollision(box)
-                && !outsideBorderCollides(box, x, z);
+        return Collisions.isEmpty(this, box, y) && hasNoEntityCollision(box) && !outsideBorderCollides(box, x, z);
     }
 
     /**
@@ -1583,7 +1596,10 @@ public class CultPlayer implements GrimUser {
 
     /** Whether the entity collides with this player in {@code playerBox}, which HappyGhast#canBeCollidedWith limits. */
     private static boolean collidesWithPoseBox(
-            PacketEntity entity, SimpleCollisionBox playerBox, SimpleCollisionBox entityBox, SimpleCollisionBox scratch) {
+            PacketEntity entity,
+            SimpleCollisionBox playerBox,
+            SimpleCollisionBox entityBox,
+            SimpleCollisionBox scratch) {
         if (!(entity instanceof PacketEntityHappyGhast ghast)) return true;
         Vec3 position = new Vec3(
                 (playerBox.minX + playerBox.maxX) / 2.0D, playerBox.minY, (playerBox.minZ + playerBox.maxZ) / 2.0D);
@@ -1775,7 +1791,9 @@ public class CultPlayer implements GrimUser {
     /** The network's observe-only value for this player's backend server; null where the instance's own mode applies. */
     private volatile @Nullable Boolean observeOnlySet;
     /** The mode last applied, against which a change of mode is told. */
-    private volatile boolean observeOnly = NetworkModule.setting(NetSettings.OBSERVE).on();
+    private volatile boolean observeOnly =
+            NetworkModule.setting(NetSettings.OBSERVE).on();
+
     private volatile boolean punishmentsPaused;
     public boolean spoofHealth = false;
     public boolean throwError = false;

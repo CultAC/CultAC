@@ -43,6 +43,7 @@ public final class CultConnection
     private final PlatformConnection platform;
     /** The platform keeps {@link PlatformConnection#runInModel}'s default, which runs the task on the caller. */
     private final boolean modelRunsInline;
+
     boolean loginNotified;
     private volatile boolean disconnected;
     /** Preparation reached a final outcome without an inspected user: excluded, refused or failed open. */
@@ -58,6 +59,9 @@ public final class CultConnection
     private static final long LEVEL_GRACE_NANOS = TimeUnit.SECONDS.toNanos(10);
 
     private volatile ConnectionPhase serverbound = ConnectionPhase.HANDSHAKE, clientbound = ConnectionPhase.HANDSHAKE;
+    // System.nanoTime of the last forwarded configuration terminal of each kind; 0 before the first.
+    private volatile long startConfigurationSent, startConfigurationAcknowledged;
+    private volatile long finishConfigurationSent, finishConfigurationAcknowledged;
     /** The client has no level (login or configuration) and has not been sent the play login that gives it one. */
     private volatile boolean levelPending;
     /** When {@link #levelPending} last became true. */
@@ -167,6 +171,7 @@ public final class CultConnection
     private java.util.function.IntSupplier flushPingSource;
     /** Ids of CultAC pings whose player was removed while the connection stays open; guarded by itself. */
     private final IntOpenHashSet retiredPings = new IntOpenHashSet(0);
+
     private volatile CompletableFuture<Void> removed;
     private volatile PacketLogObserver packetObserver = PacketLogObserver.NONE;
     private io.netty.util.concurrent.GenericFutureListener<io.netty.util.concurrent.Future<? super Void>> closeListener;
@@ -239,9 +244,10 @@ public final class CultConnection
         var version = platform == null ? null : platform.getObservedProtocol();
         var model = dispatcher.runtime();
         // A wire with the model's tables is the model's wire: it is decoded directly, not projected.
-        var observed = version == null || version.tables() == model.data().version().tables()
-                ? model
-                : model.forData(ac.cult.cultac.protocol.data.ProtocolData.load(version));
+        var observed =
+                version == null || version.tables() == model.data().version().tables()
+                        ? model
+                        : model.forData(ac.cult.cultac.protocol.data.ProtocolData.load(version));
         packets = new ProjectedPackets(observed, model, () -> platform.packetValues(this));
         contexts = new ProtocolContext[observed.bindingCount()];
         ownerResolver = Objects.requireNonNull(resolver);
@@ -458,6 +464,18 @@ public final class CultConnection
         return player;
     }
 
+    /**
+     * The System.nanoTime at which the last START_CONFIGURATION, CONFIGURATION_ACKNOWLEDGED or FINISH_CONFIGURATION
+     * {@code type} passed this connection; 0 when none has, or {@code type} is not one of them.
+     */
+    public long configurationTerminalNanos(PacketType<?> type) {
+        if (type == ClientboundPackets.START_CONFIGURATION) return startConfigurationSent;
+        if (type == ServerboundPackets.CONFIGURATION_ACKNOWLEDGED) return startConfigurationAcknowledged;
+        if (type == ClientboundPackets.FINISH_CONFIGURATION) return finishConfigurationSent;
+        if (type == ServerboundPackets.FINISH_CONFIGURATION) return finishConfigurationAcknowledged;
+        return 0;
+    }
+
     public ConnectionPhase phase(PacketDirection direction) {
         return direction == PacketDirection.SERVERBOUND ? serverbound : clientbound;
     }
@@ -634,6 +652,11 @@ public final class CultConnection
     public void forwarded(PacketType<?> type, Object packet) {
         serverbound = ConnectionLifecycle.nextPhase(PacketDirection.SERVERBOUND, serverbound, type, packet);
         clientbound = ConnectionLifecycle.nextPhase(PacketDirection.CLIENTBOUND, clientbound, type, packet);
+        if (type == ClientboundPackets.START_CONFIGURATION) startConfigurationSent = System.nanoTime();
+        else if (type == ServerboundPackets.CONFIGURATION_ACKNOWLEDGED)
+            startConfigurationAcknowledged = System.nanoTime();
+        else if (type == ClientboundPackets.FINISH_CONFIGURATION) finishConfigurationSent = System.nanoTime();
+        else if (type == ServerboundPackets.FINISH_CONFIGURATION) finishConfigurationAcknowledged = System.nanoTime();
         if (clientbound != ConnectionPhase.PLAY) levelLost();
         // Registry data is decoded whether or not a player is attached, so each configuration restarts its
         // received registries here for every connection, not only for inspected ones.
