@@ -4,17 +4,22 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.collisions.datatypes.VoxelShapeCollisionBox;
 import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.Collisions;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.ArrayList;
+import java.util.List;
 import org.junit.Test;
 
 public class CollisionModifierTest {
@@ -136,6 +141,39 @@ public class CollisionModifierTest {
                 context(new PacketEntity(EntityTypeIds.HORSE, 1)), collide, start, new Vec3(0.2D, 0.0D, 0.0D), null);
 
         assertEquals(0.0D, result.y, 0.0D);
+    }
+
+    @Test
+    public void prunedCeilingCubesLeaveEveryPoseFaceUnchanged() {
+        Pose[] poses = {Pose.SWIMMING, Pose.CROUCHING, Pose.STANDING};
+        double x = 0.5D, y = 64.0D, z = 0.5D;
+        double lowestTop = GetBoundingBox.getBoundingBoxFromPosAndSize(x, y, z, 0.6F, Pose.SWIMMING.height).maxY;
+        double face = lowestTop - Shapes.EPSILON;
+        SimpleCollisionBox ceiling = new VoxelShapeCollisionBox(Shapes.block(), true).offset(0.0D, 66.0D, 0.0D);
+        int pruned = 0;
+        for (double bottom : new double[] {
+            Math.nextDown(Math.nextDown(face)),
+            Math.nextDown(face),
+            face,
+            Math.nextUp(face),
+            Math.nextUp(Math.nextUp(face))
+        }) {
+            VoxelShapeCollisionBox cube = new VoxelShapeCollisionBox(Shapes.block(), true);
+            cube.offset(0.0D, bottom, 0.0D);
+            if (!cube.isUnitCubeWithBottomAtOrBelow(face)) continue;
+            pruned++;
+            for (double reach : new double[] {Shapes.EPSILON, 0.42D, 1.5D}) {
+                for (Pose pose : poses) {
+                    SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(x, y, z, 0.6F, pose.height);
+                    double full = Collisions.collideAxisEachShape(
+                            reach, box, List.of(ceiling, cube), Collisions.Axis.Y, SimpleCollisionBox.AxisEpsilon.JAVA);
+                    double kept = Collisions.collideAxisEachShape(
+                            reach, box, List.of(ceiling), Collisions.Axis.Y, SimpleCollisionBox.AxisEpsilon.JAVA);
+                    assertEquals(Double.doubleToRawLongBits(full), Double.doubleToRawLongBits(kept));
+                }
+            }
+        }
+        assertEquals(3, pruned);
     }
 
     private static SimulationContext context() {

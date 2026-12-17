@@ -368,6 +368,15 @@ public final class VoxelShapeCollisionBox extends SimpleCollisionBox {
         return shape.collide(0, moving.minX, moving.minY, moving.minZ, moving.maxX, moving.maxY, moving.maxZ, distance);
     }
 
+    /**
+     * Whether this is a unit cube whose bottom face lies at or below {@code y}: {@link #collideY} returns any
+     * distance of at least Shapes.EPSILON whole to a box with valid bounds whose top less Shapes.EPSILON is at least
+     * {@code y}.
+     */
+    public boolean isUnitCubeWithBottomAtOrBelow(double y) {
+        return fastUnitCube && !(y < 0.0 + offsetY);
+    }
+
     @Override
     public double collideY(SimpleCollisionBox moving, double distance, AxisEpsilon epsilon) {
         if (fastUnitCube) {
