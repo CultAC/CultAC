@@ -412,7 +412,6 @@ public class CheckManager {
                 new BadPacketsWindow(player),
                 new BadPacketsZ(player),
                 player.packetOrderProcessor,
-                new PacketOrderA(player),
                 new PacketOrderB(player),
                 new PacketOrderC(player),
                 new PacketOrderD(player),
@@ -713,7 +712,6 @@ public class CheckManager {
         // receive dispatch would throw in registerReceive at CheckManager construction.
 
         for (Class<? extends CheckListener> type : List.of(
-                PacketOrderA.class,
                 PacketOrderE.class,
                 PacketOrderF.class,
                 PacketOrderG.class,
