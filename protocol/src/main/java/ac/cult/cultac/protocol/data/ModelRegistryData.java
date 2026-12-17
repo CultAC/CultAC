@@ -38,8 +38,9 @@ public final class ModelRegistryData {
         this.stateIds = Map.copyOf(ids);
     }
 
+    /** {@code version}'s IDs: the one instance of the version it has its tables from. */
     public static ModelRegistryData load(ProtocolVersion version) {
-        return CACHE.computeIfAbsent(version, ModelRegistryData::read);
+        return CACHE.computeIfAbsent(version.tables(), ModelRegistryData::read);
     }
 
     private static ModelRegistryData read(ProtocolVersion version) {

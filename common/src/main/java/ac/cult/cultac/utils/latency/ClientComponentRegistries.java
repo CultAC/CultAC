@@ -131,7 +131,7 @@ public final class ClientComponentRegistries {
     private InteractionRegistries receivedInteractions(InteractionRegistries bindings) {
         // The existing older-model registry producer retains model defaults for these
         // families. Received older NBT stays opaque until its schema is projected.
-        if (receivedRegistryVersion != ProtocolVersion.MODEL) return bindings;
+        if (receivedRegistryVersion == null || !receivedRegistryVersion.isModel()) return bindings;
         var result = bindings;
         for (String registry :
                 List.of("enchantment", "instrument", "jukebox_song", "block_transformer", "block_state_provider")) {
@@ -321,19 +321,19 @@ public final class ClientComponentRegistries {
     static boolean clientPayloadIsEmpty(
             String registry, RegistryTags.Payload payload, ProtocolVersion source, ProtocolVersion client) {
         // Untranslated tags project to a copy with one entry per payload entry.
-        if (source == client && payload != null) return payload.isEmpty();
+        if (source.tables() == client.tables() && payload != null) return payload.isEmpty();
         return projectedPayloadIsEmpty(registry, payload, source, client);
     }
 
     static boolean projectedPayloadIsEmpty(
             String registry, RegistryTags.Payload payload, ProtocolVersion source, ProtocolVersion client) {
         if (!isStaticTagRegistry(registry)) return payload.isEmpty();
-        if (source == client) {
+        if (source.tables() == client.tables()) {
             return payload != null
                     ? payload.isEmpty()
                     : exportTags(registry, null).isEmpty();
         }
-        if (payload != null && (payload.isEmpty() || source == ProtocolVersion.MODEL)) {
+        if (payload != null && (payload.isEmpty() || source.isModel())) {
             return ProtocolCodecs.projectedTagsEmpty(registry, payload.entries().keySet(), source, client);
         }
         Map<String, List<String>> named = exportTags(registry, payload);

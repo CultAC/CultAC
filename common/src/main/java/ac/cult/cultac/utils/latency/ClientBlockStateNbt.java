@@ -49,12 +49,13 @@ final class ClientBlockStateNbt {
                             .add(value));
         }
         var defaults = new HashMap<String, Block>();
-        String resource = "/ac/cult/cultac/block-state-defaults/" + version.protocol() + ".tsv.gz";
+        int tables = version.tables().protocol();
+        String resource = "/ac/cult/cultac/block-state-defaults/" + tables + ".tsv.gz";
         try (var stream = ClientBlockStateNbt.class.getResourceAsStream(resource)) {
             if (stream == null) throw new IllegalStateException("Missing native block defaults: " + version);
             try (var reader =
                     new BufferedReader(new InputStreamReader(new GZIPInputStream(stream), StandardCharsets.UTF_8))) {
-                if (!("cult-client-block-defaults\t2\t" + version.protocol()).equals(reader.readLine()))
+                if (!("cult-client-block-defaults\t2\t" + tables).equals(reader.readLine()))
                     throw new IllegalStateException("Wrong native block defaults: " + version);
                 for (String row; (row = reader.readLine()) != null; ) {
                     var fields = row.split("\t", -1);

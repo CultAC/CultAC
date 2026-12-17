@@ -40,7 +40,8 @@ class ModelRegistryDataTest {
             }
             byte[] digest =
                     MessageDigest.getInstance("SHA-256").digest(text.toString().getBytes(StandardCharsets.UTF_8));
-            assertEquals(EXPANDED.get(version.protocol()), HexFormat.of().formatHex(digest), version.toString());
+            assertEquals(
+                    EXPANDED.get(version.tables().protocol()), HexFormat.of().formatHex(digest), version.toString());
         }
     }
 }

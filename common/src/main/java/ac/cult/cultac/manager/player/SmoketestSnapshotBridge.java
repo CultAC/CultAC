@@ -155,14 +155,14 @@ final class SmoketestSnapshotBridge {
                     // carries the model schema. Dynamic IDs are received registries.
                     @Override
                     public String name(String registry, int id) {
-                        if (sourceVersion != ProtocolVersion.MODEL && nativeNames != null)
+                        if (!sourceVersion.isModel() && nativeNames != null)
                             return nativeNames.name(registry, id);
                         return (builtin.contains(registry) ? modelNames : names).name(registry, id);
                     }
 
                     @Override
                     public int id(String registry, String name) {
-                        if (sourceVersion != ProtocolVersion.MODEL && nativeNames != null)
+                        if (!sourceVersion.isModel() && nativeNames != null)
                             return nativeNames.id(registry, name);
                         return (builtin.contains(registry) ? modelNames : names).id(registry, name);
                     }

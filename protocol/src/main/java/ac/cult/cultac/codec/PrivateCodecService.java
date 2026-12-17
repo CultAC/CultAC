@@ -58,8 +58,13 @@ public final class PrivateCodecService implements WireValueDecoder {
         manager = ModernProtocols.open();
     }
 
-    /** Via's cached protocol path, ordered from backend toward client for clientbound values. */
+    /**
+     * Via's cached protocol path, ordered from backend toward client for clientbound values. Via knows a version by
+     * the one whose tables it reads; between two versions with the same tables there is nothing to translate.
+     */
     private List<ProtocolPathEntry> path(ProtocolVersion source, ProtocolVersion target) {
+        source = source.tables();
+        target = target.tables();
         if (source == target) return List.of();
         var path = manager.getProtocolManager()
                 .getProtocolPath(
@@ -73,6 +78,9 @@ public final class PrivateCodecService implements WireValueDecoder {
     public ModelIdMappings mappings(ProtocolVersion source, ProtocolVersion target) {
         checkOpen();
         if (source == null || target == null) return computeMappings(source, target);
+        // Versions with the same tables have one mapping.
+        source = source.tables();
+        target = target.tables();
         int slot = source.ordinal() * VERSIONS + target.ordinal();
         var known = mappingsByOrdinal.get(slot);
         if (known != null) return known;
@@ -328,10 +336,14 @@ public final class PrivateCodecService implements WireValueDecoder {
         checkOpen();
         if (tagRegistryIndex(registry) < 0)
             throw new IllegalArgumentException("Unsupported action tag registry " + registry);
-        if (source == client && client == target) return Collections.unmodifiableMap(new LinkedHashMap<>(tags));
+        if (sameTables(source, client) && sameTables(client, target))
+            return Collections.unmodifiableMap(new LinkedHashMap<>(tags));
         Objects.requireNonNull(source);
         Objects.requireNonNull(client);
         Objects.requireNonNull(target);
+        source = source.tables();
+        client = client.tables();
+        target = target.tables();
         Objects.requireNonNull(tags);
         if (tags.size() > MAX_CACHED_TAG_ENTRIES) return computeTags(registry, tags, source, client, target);
         var lookup = new TagCacheKey(registry, source, client, target, tags);
@@ -432,9 +444,11 @@ public final class PrivateCodecService implements WireValueDecoder {
         int registryIndex = tagRegistryIndex(registry);
         if (registryIndex < 0) throw new IllegalArgumentException("Unsupported action tag registry " + registry);
         Objects.requireNonNull(tagKeys);
-        if (source == client) return tagKeys.isEmpty();
+        if (sameTables(source, client)) return tagKeys.isEmpty();
         Objects.requireNonNull(source);
         Objects.requireNonNull(client);
+        source = source.tables();
+        client = client.tables();
         var summary = tagEmptinessSummary(registry, registryIndex, source, client);
         if (!summary.emptyInputIsEmpty) return false;
         if (tagKeys.isEmpty() || summary.registryRemoved) return true;
@@ -511,8 +525,13 @@ public final class PrivateCodecService implements WireValueDecoder {
             case V26_1 -> VersionedTypes.V26_1;
             case V26_2 -> VersionedTypes.V26_2;
             case V26_3 -> VersionedTypes.V26_3;
-            case V26_4 -> Protocol26_3To26_4.TYPES;
+            case V26_4, V26_4_1 -> Protocol26_3To26_4.TYPES;
         };
+    }
+
+    /** Whether nothing is translated between the two: one version, or two that read the same tables. */
+    private static boolean sameTables(ProtocolVersion first, ProtocolVersion second) {
+        return first == second || first != null && second != null && first.tables() == second.tables();
     }
 
     private void checkOpen() {

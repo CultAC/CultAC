@@ -85,8 +85,9 @@ class ProtocolCodecsTest {
                         if (!registry.equals("minecraft:fluid")) continue;
                         // 26.4 has one fluid for each liquid: its 26.3 flowing fluid follows it on the way to an
                         // older version and has no entry on the way back.
-                        boolean flowing = target != ProtocolVersion.V26_4
-                                && (source == ProtocolVersion.V26_4 || client == ProtocolVersion.V26_4);
+                        boolean flowing = target.tables() != ProtocolVersion.V26_4
+                                && (source.tables() == ProtocolVersion.V26_4
+                                        || client.tables() == ProtocolVersion.V26_4);
                         assertEquals(
                                 flowing
                                         ? List.of(
