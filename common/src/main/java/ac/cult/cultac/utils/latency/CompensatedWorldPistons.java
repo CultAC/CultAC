@@ -81,13 +81,30 @@ public final class CompensatedWorldPistons {
 
         boolean extending = triggerType == 0;
         boolean sticky = BlockIds.is(pistonState, BlockIds.STICKY_PISTON);
+        boolean pistonPiece = false;
+        if (!extending && finishesMovingBlocksOnRetract()) {
+            // PistonBaseBlock#triggerEvent finishes the head's PistonMovingBlockEntity, then a sticky
+            // piston finishes an extending block two ahead moving its way and leaves it there.
+            finalTickMovingPiston(pos.relative(direction));
+            if (sticky) {
+                BlockPos twoPos = pos.relative(direction, 2);
+                MovingPistonState two = movingPistonStates.get(twoPos.asLong());
+                if (two != null
+                        && two.extending
+                        && two.direction == direction
+                        && BlockIds.is(world.getBlockStateIdAt(twoPos), BlockIds.MOVING_PISTON)) {
+                    finalTickMovingPiston(twoPos);
+                    pistonPiece = true;
+                }
+            }
+        }
         PistonStructure structure = PistonStructure.unresolved();
         if (extending) {
             structure = resolvePistonStructure(pos, direction, true);
             if (!structure.resolved()) {
                 return;
             }
-        } else if (sticky && triggerType == 1) {
+        } else if (sticky && triggerType == 1 && !pistonPiece) {
             BlockPos pullPos = pos.relative(direction, 2);
             int pullState = world.getBlockStateIdAt(pullPos);
             if (canStickyPistonPull(pullState, pullPos, direction)) {
@@ -105,7 +122,7 @@ public final class CompensatedWorldPistons {
             }
         }
 
-        applyClientPistonBlockEvent(pos, pistonState, direction, triggerType, triggerData, structure);
+        applyClientPistonBlockEvent(pos, pistonState, direction, triggerType, triggerData, structure, pistonPiece);
 
         Direction movementDirection = extending ? direction : direction.getOpposite();
 
@@ -167,7 +184,8 @@ public final class CompensatedWorldPistons {
             Direction direction,
             int triggerType,
             int triggerData,
-            PistonStructure structure) {
+            PistonStructure structure,
+            boolean pistonPiece) {
         boolean extending = triggerType == 0;
         boolean sticky = BlockIds.is(sourcePistonState, BlockIds.STICKY_PISTON);
 
@@ -192,6 +210,9 @@ public final class CompensatedWorldPistons {
         trackMovingPiston(pos, movedSourceState, direction, false, true);
         world.updateBlock(pos.getX(), pos.getY(), pos.getZ(), movingSourceState);
 
+        if (pistonPiece) {
+            return;
+        }
         if (sticky && triggerType == 1 && structure.resolved()) {
             applyClientPistonMoveBlocks(pos, direction, false, structure);
         } else {
@@ -609,6 +630,22 @@ public final class CompensatedWorldPistons {
         }
 
         world.updateBlock(pos.getX(), pos.getY(), pos.getZ(), finalState);
+    }
+
+    private void finalTickMovingPiston(BlockPos pos) {
+        MovingPistonState state = movingPistonStates.remove(pos.asLong());
+        if (state == null || !BlockIds.is(world.getBlockStateIdAt(pos), BlockIds.MOVING_PISTON)) {
+            return;
+        }
+
+        // PistonMovingBlockEntity#finalTick runs on the client whatever its progress: a source piston
+        // leaves air, any other block its moved state.
+        int finalState = state.source ? AIR_STATE : state.movedState;
+        world.updateBlock(pos.getX(), pos.getY(), pos.getZ(), finalState);
+    }
+
+    private boolean finishesMovingBlocksOnRetract() {
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
     }
 
     private void captureClientTickPistonMovement() {
