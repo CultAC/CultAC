@@ -1130,9 +1130,9 @@ public class CheckManager {
         if (packet.getPacketType() == ac.cult.cultac.protocol.packet.ServerboundPackets.CLIENT_TICK_END) {
             // MCP-Reborn Minecraft#tick sends ServerboundClientTickEndPacket only
             // after ClientLevel#tickEntities and Level#tickBlockEntities have
-            // both finished. Tick-end handlers that simulate the completed client
-            // tick therefore must see the post-block-entity piston phase and the
-            // post-entity interpolation state, not the stale pre-tick-end cache.
+            // both finished. Tick-end handlers see the post-block-entity piston
+            // phase and the post-entity interpolation state; the block entities'
+            // own tick follows the travel they simulate.
             player.compensatedWorld.onClientTickEnd();
             dispatchingTickEnd = !packet.isSynthetic();
             try {
@@ -1140,6 +1140,7 @@ public class CheckManager {
                 for (TickEndHandlerRegistration handler : tickEndHandlers) {
                     if (!skips || runs(handler.listener)) handler.handle(packet, player);
                 }
+                player.compensatedWorld.tickClientBlockEntities();
                 PlayerObserver observer = player.observer;
                 if (observer != null && !packet.isSynthetic()) observer.tickEnded();
             } finally {

@@ -97,6 +97,9 @@ public class CompensatedWorld {
     private final ClientEnvironment clientEnvironment = new ClientEnvironment();
     private long clientGameTime;
     private long endedTickGameTime;
+
+    /** Whether Level#tickBlockEntities runs in the client tick that ended last. */
+    private boolean blockEntitiesTickThisClientTick;
     private Map<String, Set<String>> clientRecipeInputs = Map.of();
     // Initial ClientListenerCookie uses DEFAULT_FLAGS; ClientLevelData begins at NORMAL.
     private Set<String> clientEnabledFeatures = Set.of("minecraft:vanilla");
@@ -2060,15 +2063,23 @@ public class CompensatedWorld {
 
     public void onClientTickEnd() {
         endedTickGameTime = clientGameTime;
-        if (!player.isBedrockMovement() && clientRunsNormally()) {
-            clientClocks.tick(++clientGameTime);
+        blockEntitiesTickThisClientTick = !player.isBedrockMovement() && clientRunsNormally();
+        if (blockEntitiesTickThisClientTick) clientClocks.tick(++clientGameTime);
+        clientEnvironment.tick();
+        removeInvalidPistonLikeStuff();
+        processPendingReinterns();
+    }
+
+    /**
+     * Level#tickBlockEntities of the client tick that ended, after its LocalPlayer#tick: the tick-end handlers
+     * simulate the travel of a tick that sent no movement, so it must run after them.
+     */
+    public void tickClientBlockEntities() {
+        if (blockEntitiesTickThisClientTick) {
             clientBlockEntities.tick();
         } else {
             clientBlockEntities.skipTick();
         }
-        clientEnvironment.tick();
-        removeInvalidPistonLikeStuff();
-        processPendingReinterns();
     }
 
     /**

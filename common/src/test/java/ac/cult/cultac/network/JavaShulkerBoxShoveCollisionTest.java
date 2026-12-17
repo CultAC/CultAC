@@ -208,6 +208,45 @@ class JavaShulkerBoxShoveCollisionTest {
         return landing;
     }
 
+    /**
+     * A player standing still 0.037 into the reach of a head-height box facing east sends no position while the lid
+     * opens. Before 26.3 Level#tickBlockEntities runs after LocalPlayer#sendPosition, so the last progress step's
+     * 0.11 shove reaches the packet after the client tick that took it, and every tick before that packet moves
+     * nothing; from 26.3 the shove's own tick sends it.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3"})
+    void aStillPlayerReportsTheLastShoveOfAnOpeningLidAfterTheTickThatTookIt(ClientVersion version)
+            throws Exception {
+        Scenario still = new Scenario(version, 12);
+        still.boxes.set(0, new Lid(new BlockPos(0, FLOOR_Y + 1, 0), "east"));
+        still.startX = 2.2631072998047;
+        still.startY = FLOOR_Y;
+        still.silentWhileStill = true;
+        still.run();
+        assertTrue(still.silentTicks > 0, "no tick without a position");
+    }
+
+    /**
+     * Before 26.3 the last progress step's shove belongs to the packet after the silent tick that took it: a client
+     * that reports it on that tick, reports none, or reports more is rejected.
+     */
+    @ParameterizedTest
+    @CsvSource({"9, 0.11", "10, -0.11", "10, 0.05"})
+    void aStillPlayerCannotMoveTheLastShoveOfAnOpeningLid(int tick, double dx) throws Exception {
+        Scenario still = new Scenario(ClientVersion.V_1_21_11, 12);
+        still.boxes.set(0, new Lid(new BlockPos(0, FLOOR_Y + 1, 0), "east"));
+        still.startX = 2.2631072998047;
+        still.startY = FLOOR_Y;
+        still.silentWhileStill = true;
+        still.fake(tick, dx, 0.0);
+        PredictionResult result = still.run();
+        assertNotNull(result);
+        assertTrue(!result.isExempt() && !result.getFlags().isEmpty(), tick + ": " + describe(result));
+    }
+
     /** A box at {@code boxY} facing east, a player standing against its east face. */
     private static Scenario sideways(ClientVersion version, int boxY, int ticks) {
         Scenario scenario = new Scenario(version, ticks);
@@ -444,6 +483,8 @@ class JavaShulkerBoxShoveCollisionTest {
         double fakeX;
         double fakeY;
         Boolean fakeOnGround;
+        boolean silentWhileStill;
+        int silentTicks;
         final List<Boolean> grounds = new ArrayList<>();
 
         Scenario(ClientVersion version, int ticks) {
@@ -521,6 +562,8 @@ class JavaShulkerBoxShoveCollisionTest {
                 stepper.travel();
                 f.input(NONE);
                 assertExact(f.tick(new Vec3(stepper.x, stepper.y, stepper.z), stepper.onGround));
+                double sentX = stepper.x, sentY = stepper.y;
+                boolean sentOnGround = stepper.onGround;
 
                 for (int tick = 0; tick < ticks; tick++) {
                     for (int i = 0; i < boxes.size(); i++) {
@@ -540,7 +583,22 @@ class JavaShulkerBoxShoveCollisionTest {
                                 new Vec3(stepper.x + fakeX, stepper.y + fakeY, stepper.z),
                                 fakeOnGround == null ? stepper.onGround : fakeOnGround);
                     }
-                    assertExact(f.tick(new Vec3(stepper.x, stepper.y, stepper.z), stepper.onGround));
+                    if (silentWhileStill && stepper.x == sentX && stepper.y == sentY && stepper.onGround == sentOnGround) {
+                        // LocalPlayer#sendPosition sends nothing for a tick that changed neither position, rotation nor
+                        // onGround before its 20-tick position reminder; the scenario keeps its rotation and stays
+                        // under 20 ticks.
+                        PredictionResult before = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                        f.tickEnd();
+                        PredictionResult silent = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                        assertTrue(silent != before, tick + ": the tick end committed no prediction");
+                        assertExact(silent);
+                        silentTicks++;
+                    } else {
+                        assertExact(f.tick(new Vec3(stepper.x, stepper.y, stepper.z), stepper.onGround));
+                        sentX = stepper.x;
+                        sentY = stepper.y;
+                        sentOnGround = stepper.onGround;
+                    }
                     grounds.add(stepper.onGround);
                     if (!stepper.shoveAfterTravel) stepper.tickBlockEntities();
                 }
