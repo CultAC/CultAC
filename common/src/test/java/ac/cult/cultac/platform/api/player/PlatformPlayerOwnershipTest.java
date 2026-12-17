@@ -63,6 +63,34 @@ public class PlatformPlayerOwnershipTest {
         }
     }
 
+    /** A vanilla server gives a respawning player a new object, and its host says both are one login. */
+    @Test
+    void lookupKeepsTheAttachedWrapperOfANativeItsHostReplaced() {
+        var cache = PlatformPlayerCache.getInstance();
+        UUID uuid = UUID.randomUUID();
+        var joined = new FakePlatformPlayers.Native(uuid);
+        var respawned = new FakePlatformPlayers.Native(uuid);
+        List<FakePlatformPlayers.Native> online = new CopyOnWriteArrayList<>(List.of(joined));
+        var players = new RuntimeFactory(online) {
+            @Override
+            protected boolean wraps(PlatformPlayer player, FakePlatformPlayers.Native nativePlayer) {
+                return player.getNative() == joined && (nativePlayer == joined || nativePlayer == respawned);
+            }
+        };
+        try {
+            PlatformPlayer attached = players.attach(players.getFromNativePlayerType(joined));
+            online.set(0, respawned);
+
+            assertSame(attached, players.getFromNativePlayerType(respawned));
+            assertSame(attached, players.getFromUUID(uuid));
+            assertSame(attached, players.getOnlinePlayers().iterator().next());
+            assertSame(joined, attached.getNative());
+            assertNotSame(attached, players.getFromNativePlayerType(new FakePlatformPlayers.Native(uuid)));
+        } finally {
+            cache.removePlayer(uuid);
+        }
+    }
+
     /**
      * A draining runtime and the current one share the server's players but cache them in their own classloaders.
      * Listing players from both must leave each departed player only in the cache of the runtime that owned it, which
@@ -119,7 +147,7 @@ public class PlatformPlayerOwnershipTest {
     }
 
     /** One runtime's factory over the server's shared natives; it reports its own cache's entry for a UUID. */
-    public static final class RuntimeFactory extends AbstractPlatformPlayerFactory<FakePlatformPlayers.Native>
+    public static class RuntimeFactory extends AbstractPlatformPlayerFactory<FakePlatformPlayers.Native>
             implements Function<UUID, PlatformPlayer> {
         private final List<FakePlatformPlayers.Native> online;
 
