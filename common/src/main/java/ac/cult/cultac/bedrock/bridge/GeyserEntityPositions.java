@@ -172,8 +172,11 @@ final class GeyserEntityPositions {
         Vec3 feet = coordinates.toWorld(new Vec3(position.getX(), position.getY() - offset, position.getZ()));
         Vec3 spawnVelocity = motion == null ? null : new Vec3(motion.getX(), motion.getY(), motion.getZ());
         boolean moveLocal = forceLocal;
+        boolean item = tracker.getEntityType() == EntityTypeIds.ITEM;
+        if (item) player.compensatedEntities.clientItems.moveSent(javaId, feet.x, feet.y, feet.z, ground);
         // The marker written after the move proves the client handled it, and the move takes effect whole there.
         pending.add(() -> player.latencyUtils.addRealTimeTask(creationTransaction, () -> {
+            if (item) player.compensatedEntities.clientItems.handled(javaId);
             PacketEntity entity = player.compensatedEntities.getEntity(javaId);
             if (entity == null || !spawn && entity.bedrockRuntimeId != runtimeId) return;
             if (spawn) entity.bedrockRuntimeId = runtimeId;

@@ -133,14 +133,23 @@ class ReceivedActionQueriesTest {
                     SimWorldView.UndecidedQueryException.class,
                     () -> view(fixture).hasEntityIn(crystal),
                     "Level#getEntities returns an ItemEntity, which the client moves away from its sent position");
-            items.moveSent(42, 1.5 + 0.125 + ClientItemPositions.DRIFT + 0.5, 65, 1.5, true);
+            double far = 1.5 + 0.125 + ClientItemPositions.DRIFT + 0.5;
+            items.moveSent(42, far, 65, 1.5, true);
+            items.handled(42);
             assertThrows(
                     SimWorldView.UndecidedQueryException.class,
                     () -> view(fixture).hasEntityIn(crystal),
-                    "The client may not have handled the move yet");
+                    "An item that moved may still be moving anywhere");
+            items.moveSent(42, far, 65, 1.5, true);
+            assertThrows(
+                    SimWorldView.UndecidedQueryException.class,
+                    () -> view(fixture).hasEntityIn(crystal),
+                    "The client may not have handled the move that shows it at rest yet");
             items.handled(42);
-            assertFalse(view(fixture).hasEntityIn(crystal), "An item beyond its drift is not in the box");
+            assertFalse(view(fixture).hasEntityIn(crystal), "An item at rest beyond its drift is not in the box");
             items.moveSent(42, 1.5, 65, 1.5, true);
+            items.moveSent(42, 1.5, 65, 1.5, true);
+            items.handled(42);
             items.handled(42);
             items.removeSent(42);
             assertThrows(SimWorldView.UndecidedQueryException.class, () -> view(fixture).hasEntityIn(crystal));
