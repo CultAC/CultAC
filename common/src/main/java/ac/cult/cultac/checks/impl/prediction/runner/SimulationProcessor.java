@@ -59,6 +59,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.utils.anticheat.LogUtil;
@@ -1461,6 +1462,31 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.profileCarry = commit.carry();
             JavaFallDistance.keepOnVehicle(this.player, this.profileCarry);
         }
+    }
+
+    /** ClientPacketListener#applyPlayerInfoUpdate -> LocalPlayer#onGameModeChanged(SPECTATOR), at the packet proof. */
+    public void applyPlayerInfoSpectatorReset(long sequence) {
+        var self = this.player.compensatedEntities.getSelf();
+        // The packet writes the local player's deltaMovement, never its mount's.
+        if (self.getRiding() == null) {
+            this.validPlayerStartingVels = withZeroY(this.validPlayerStartingVels);
+            if (this.profileCarry instanceof JavaPredictionCarry carry && carry.actor() == self)
+                this.profileCarry = carry.withVelocityY(0);
+        }
+        if (this.startingVelsBeforeRide != null) this.startingVelsBeforeRide = withZeroY(this.startingVelsBeforeRide);
+        self.deltaMovement = self.deltaMovement.with(Direction.Axis.Y, 0);
+        this.player.checkManager.getKnockbackHandler().resetVerticalBefore(sequence);
+        this.player.checkManager.getExplosionHandler().resetVerticalBefore(sequence);
+    }
+
+    private static Set<Vec3> withZeroY(Set<Vec3> velocities) {
+        Set<Vec3> next = new HashSet<>();
+        for (var velocity : velocities)
+            next.add(
+                    velocity instanceof PredVector vector
+                            ? vector.withY(0, "PlayerInfo spectator")
+                            : velocity.with(Direction.Axis.Y, 0));
+        return next;
     }
 
     public void seedVehicleStartingVelocity(Vec3 velocity) {

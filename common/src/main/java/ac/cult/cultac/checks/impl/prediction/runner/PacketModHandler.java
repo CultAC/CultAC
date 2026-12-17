@@ -10,6 +10,7 @@ import ac.cult.cultac.checks.impl.prediction.profile.MovementProfiles;
 import ac.cult.cultac.checks.type.PostPredictionListener;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
@@ -29,6 +30,9 @@ import lombok.ToString;
 public class PacketModHandler extends Check implements EngineCheck, PostPredictionListener {
     /** A later velocity replaces the client's delta movement, so only the newest overridden ones stay candidates. */
     static final int MAX_OVERRIDDEN_VELS = 16;
+
+    /** LocalPlayer#onGameModeChanged zeroes the Y of every impulse the client wrote before that PlayerInfo update. */
+    private long verticalResetSequence = Long.MIN_VALUE;
 
     double offsetToFlag;
     double maxAdvantage, immediate, ceiling, multiplier;
@@ -308,10 +312,30 @@ public class PacketModHandler extends Check implements EngineCheck, PostPredicti
         return transaction + 1;
     }
 
+    /** LocalPlayer#onGameModeChanged to spectator, written after every impulse sent before {@code sequence}. */
+    public void resetVerticalBefore(long sequence) {
+        verticalResetSequence = Math.max(verticalResetSequence, sequence);
+        resetVertical(firstBread);
+        resetVertical(secondBread);
+        resetVertical(lastSent);
+        overriddenVels.forEach(this::resetVertical);
+    }
+
+    private void resetVertical(TransactionVel velocity) {
+        if (velocity != null) velocity.setVel(resetVertical(velocity, velocity.getVel()));
+    }
+
+    private Vec3 resetVertical(TransactionVel velocity, Vec3 original) {
+        return velocity.getOutboundSequence() < verticalResetSequence ? original.with(Direction.Axis.Y, 0) : original;
+    }
+
     protected void makeVelocityPossible(TransactionVel velocity, Vec3 originalVelocity) {
-        if (!velocity.isVelocity() && shouldCarryPreviousPacketModifier(secondBread, false, velocity)) {
-            velocity.setVel(originalVelocity.add(secondBread.getVel()));
-        }
+        if (!velocity.isVelocity()) {
+            Vec3 original = resetVertical(velocity, originalVelocity);
+            if (shouldCarryPreviousPacketModifier(secondBread, false, velocity)) {
+                velocity.setVel(original.add(secondBread.getVel()));
+            } else if (original != originalVelocity) velocity.setVel(original);
+        } else resetVertical(velocity);
         firstBread = velocity;
     }
 
@@ -325,11 +349,12 @@ public class PacketModHandler extends Check implements EngineCheck, PostPredicti
             overriddenVels.add(secondBread);
         }
         if (!velocity.isVelocity()) {
+            Vec3 original = resetVertical(velocity, originalVelocity);
             velocity.setVel(
                     shouldCarryPreviousPacketModifier(secondBread, false, velocity)
-                            ? originalVelocity.add(secondBread.getVel())
-                            : originalVelocity);
-        }
+                            ? original.add(secondBread.getVel())
+                            : original);
+        } else resetVertical(velocity);
         if (firstBread == velocity) firstBread = null;
         secondBread = velocity;
     }
