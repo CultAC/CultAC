@@ -1304,7 +1304,11 @@ public class CompensatedEntities {
             entity.isBaby = (boolean) value;
         } else if (value instanceof Byte) {
             entity.isBaby = ((Byte) value) < 0;
+        } else {
+            return;
         }
+        // AgeableMob#onSyncedDataUpdated refreshes dimensions on DATA_BABY_ID.
+        if (!player.isBedrockMovement()) entity.refreshDimensions(player);
     }
 
     private void applySizeMetadata(
