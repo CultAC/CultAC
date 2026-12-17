@@ -26,6 +26,7 @@ import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.LatencyUtils;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -197,6 +198,7 @@ class VelocityClientboundHandlingTest {
             fixture.player.packetStateData = new PacketStateData();
             fixture.player.compensatedEntities = mock(CompensatedEntities.class);
             when(fixture.player.compensatedEntities.getSelf()).thenReturn(mock(PacketEntitySelf.class));
+            fixture.player.compensatedWorld = mock(CompensatedWorld.class);
             fixture.player.latencyUtils = new LatencyUtils(fixture.player);
             doAnswer(call -> {
                         int id = sent.incrementAndGet();
