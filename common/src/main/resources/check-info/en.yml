@@ -517,6 +517,9 @@ checks:
   PacketOrderN:
     summary: "Mixed block placing with item use in an impossible way"
     details: "A cheat client placing blocks or using items for the player does this."
+  PacketOrderO:
+    summary: "Clicked in their inventory right after closing it"
+    details: "The game cannot reopen the inventory before its next tick, so a click in the same tick comes from a cheat client managing items for the player, such as an auto totem."
   PingA:
     summary: "Held back answers to the server's connection checks"
     details: "The server keeps checking the connection, and the player's game answers each check. PingSpoof and fake-lag cheats hold the answers back on purpose to make their connection look worse than it is."

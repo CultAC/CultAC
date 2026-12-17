@@ -178,6 +178,7 @@ public final class CheckPermissions {
             "packetorderl",
             "packetorderm",
             "packetordern",
+            "packetordero",
             "phase",
             "pinga",
             "placevisibility",
