@@ -14,6 +14,7 @@ import ac.cult.cultac.checks.impl.exploit.ExploitB;
 import ac.cult.cultac.checks.impl.exploit.ExploitC;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
+import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
 import ac.cult.cultac.checks.impl.prediction.FlagCaller;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -641,5 +642,19 @@ class CloudCaptureIsolationTest {
         Field field = owner.getClass().getDeclaredField(name);
         field.setAccessible(true);
         field.set(owner, value);
+    }
+
+    @Test
+    void anItemUseFlagSendsItsBalanceInPlay() {
+        try (CaptureFixture fixture = joined(Host.SERVER)) {
+            ItemUseBurst burst = fixture.player.itemUseBurst;
+            assertTrue(fixture.capture.recordsVerbose(burst));
+            fixture.capture.flagged(burst, 1, () -> "expected=32.00,ticks=19,unslowed=13,debt=12.00,using");
+            fixture.tickEnd();
+            List<Verdict> verdicts = verdicts(fixture.uplinks.socket("a"));
+            List<Flag> flags = verdicts.get(verdicts.size() - 1).getFlagsList();
+            assertEquals(List.of("ItemUseBurst"), flags.stream().map(Flag::getCheck).toList());
+            assertEquals("expected=32.00,ticks=19,unslowed=13,debt=12.00,using", flags.get(0).getVerbose());
+        }
     }
 }
