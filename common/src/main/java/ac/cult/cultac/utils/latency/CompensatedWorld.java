@@ -1175,6 +1175,24 @@ public class CompensatedWorld {
         return clientOnlyView;
     }
 
+    /**
+     * Shows the ClientLevel, with the states only the client holds, when one lies in a block {@code box} touches and no
+     * other view already decides the states shown. The caller ends a view this turned on with
+     * {@link #setClientOnlyView}{@code (false)}.
+     */
+    public boolean showClientLevel(SimpleCollisionBox box) {
+        if (clientOnlyView || clientOnly.isEmpty() || restViewOn || !serverStateView.isEmpty()) return false;
+        if (!clientOnly.holdsWithin(
+                (int) Math.floor(box.minX),
+                (int) Math.floor(box.minY),
+                (int) Math.floor(box.minZ),
+                (int) Math.floor(box.maxX),
+                (int) Math.floor(box.maxY),
+                (int) Math.floor(box.maxZ))) return false;
+        setClientOnlyView(true);
+        return true;
+    }
+
     /** {@link #setClientOnlyView} for the state at {@code position} alone. */
     public void setRestView(long position, boolean view) {
         if (restViewOn == view) return;

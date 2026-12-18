@@ -93,6 +93,22 @@ public final class JavaInsideBlockEffects {
                 player, context, start, recordedStart(result), start.add(movement), attemptedMovement(result));
     }
 
+    /** The box holding every block {@link #scan} and the travel's block effects read for {@code movement}. */
+    public static SimpleCollisionBox reach(PredictionResult result, Vec3 movement) {
+        var context = result.getSimulationContext();
+        Vec3 start = context.getStart();
+        Vec3 contextEnd = context.getEnd();
+        SimpleCollisionBox to = context.getToActualPose(new SimpleCollisionBox())
+                .offset(
+                        start.x + movement.x - contextEnd.x,
+                        start.y + movement.y - contextEnd.y,
+                        start.z + movement.z - contextEnd.z);
+        return to.copy()
+                .offset(-movement.x, -movement.y, -movement.z)
+                .union(to)
+                .inflate(1.0, 1.0, 1.0);
+    }
+
     /**
      * Where the travel's Entity#move began and recorded its movement from: the tick start, or where
      * AbstractBoat#floatBoat's water-entry setPos left the boat. Null when it recorded none: Entity#move records
