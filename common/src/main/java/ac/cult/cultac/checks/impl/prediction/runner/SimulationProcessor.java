@@ -126,6 +126,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     boolean couldPotentiallyTickSkip = false;
     Set<Vec3> validPlayerStartingVels = new HashSet<>();
     PredictionResult lastPrediction = null;
+    /**
+     * The squared length of the largest carried starting velocity, recorded by a commit whose prediction was neither
+     * flagged nor exempt, else zero: a carry derived from a move the prediction refused never lengthens the next move.
+     */
+    private double trustedCarrySqr;
     /** The supporting block an accepted correction set after {@link #lastPrediction}; null when none did. */
     private MainSupportingBlockData supportAfterCorrection;
     /** The committed tick's LivingEntity#checkAutoSpinAttack certainly hit, so the next tick starts from the rebound. */
@@ -1098,6 +1103,40 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.player.packetStateData.clientSidePosition = clampedPosition;
     }
 
+    /**
+     * The squared length of the largest delta movement the client can start this move with: a trusted carried
+     * velocity or a pending set_entity_motion, plus a pending explosion push. Entity#move takes the whole delta, so a
+     * move this long is a vanilla move the prediction judges.
+     */
+    private double maxKnownDeltaMovementSqr() {
+        double replacedSqr = Math.max(
+                maxPacketVelocitySqr(this.player.checkManager.getKnockbackHandler()),
+                Math.min(this.trustedCarrySqr, maxLengthSqr(this.validPlayerStartingVels)));
+        double speed = Math.sqrt(replacedSqr)
+                + Math.sqrt(maxPacketVelocitySqr(this.player.checkManager.getExplosionHandler()));
+        return speed * speed;
+    }
+
+    private static double maxLengthSqr(Set<Vec3> velocities) {
+        double max = 0.0;
+        for (Vec3 velocity : velocities) {
+            max = Math.max(max, velocity.lengthSqr());
+        }
+        return max;
+    }
+
+    private static double maxPacketVelocitySqr(PacketModHandler handler) {
+        double max = Math.max(lengthSqr(handler.firstBread), lengthSqr(handler.secondBread));
+        for (TransactionVel velocity : handler.overriddenVels) {
+            max = Math.max(max, lengthSqr(velocity));
+        }
+        return max;
+    }
+
+    private static double lengthSqr(TransactionVel velocity) {
+        return velocity == null ? 0.0 : velocity.getVel().lengthSqr();
+    }
+
     private boolean movementStartOnGround(boolean packetOnGround) {
         PacketEntity vehicle = this.player.compensatedEntities.vehicles.getVelocityMovementVehicle();
         if (vehicle == null) {
@@ -1129,7 +1168,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             crashCheck.debug(() -> "length=" + length);
         }
 
-        if (length > 400.0) {
+        if (length > 400.0 && length - this.maxKnownDeltaMovementSqr() > 400.0) {
             Check crashCheck = (Check) this.player.checkManager.getListener(CrashF.class);
             if (this.player.getSetbackTeleportUtil().hasFullyLoaded()) {
                 crashCheck.flag("len " + diff.length());
@@ -1331,6 +1370,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         } else {
             this.applyProfileCommit(preparedCommit);
         }
+        this.trustedCarrySqr = !result.isExempt() && result.getFlags().isEmpty()
+                ? maxLengthSqr(this.validPlayerStartingVels)
+                : 0.0;
     }
 
     /**
