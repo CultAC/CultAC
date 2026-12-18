@@ -80,6 +80,7 @@ import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
+import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
@@ -102,6 +103,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
      * nudge reaches no block the vehicle rests against.
      */
     private static final double VEHICLE_MOVE_RESYNC_SNAP_NUDGE = 7.0E-6D;
+    /** The snap nudge's axes to turn toward the target (bit 0 x, 1 y, 2 z), fewest first. */
+    private static final int[] SNAP_NUDGE_FLIPS = {0, 1, 2, 4, 3, 5, 6, 7};
 
     private static final int MOVEMENT_SLOTS = Long.SIZE;
     private static final int MAX_BURST_MOVEMENT_SLOTS = 7 * Long.SIZE;
@@ -2080,8 +2083,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
      * ClientPacketListener#handleMoveVehicle snaps, cancelling the vehicle's interpolation, only for a packet more
      * than 1.0E-5F from the vehicle's interpolation target or position. When the resync position is closer, a first
      * packet at the returned nudge forces that snap, and the resync packet behind it in the same bundle snaps the
-     * vehicle back before its next tick, so no tick runs at the nudge. Geyser's JavaMoveVehicleTranslator applies
-     * every MoveVehicle, so a Bedrock client never needs one.
+     * vehicle back before its next tick, so no tick runs at the nudge. The nudge's box is clear of every block where
+     * one is, so a client that applies the nudge and not the resync is not inside one.
+     * Geyser's JavaMoveVehicleTranslator applies every MoveVehicle, so a Bedrock client never needs one.
      *
      * <p>A vehicle the client does not already drive as sent holds the last position sent to it, as its interpolation
      * target or as its position once reached, even before that packet's proof returns. The resync at the tracked
@@ -2094,11 +2098,25 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (!drivenAsSent) {
             if (target == null) target = position;
         } else if (target == null || position.distanceTo(target) > 1.0E-5F) return null;
-        // Each axis points away from the target, so the nudge is at least its own length from it.
-        return new Vec3(
-                position.x + snapNudgeAwayFrom(position.x, target.x),
-                position.y + snapNudgeAwayFrom(position.y, target.y),
-                position.z + snapNudgeAwayFrom(position.z, target.z));
+        // With every axis pointing away from the target, the nudge is at least its own length from it.
+        double x = snapNudgeAwayFrom(position.x, target.x);
+        double y = snapNudgeAwayFrom(position.y, target.y);
+        double z = snapNudgeAwayFrom(position.z, target.z);
+        Vec3 away = new Vec3(position.x + x, position.y + y, position.z + z);
+        if (vehicle == null) return away;
+        for (int flipped : SNAP_NUDGE_FLIPS) {
+            Vec3 nudge = new Vec3(
+                    position.x + ((flipped & 1) == 0 ? x : -x),
+                    position.y + ((flipped & 2) == 0 ? y : -y),
+                    position.z + ((flipped & 4) == 0 ? z : -z));
+            if (nudge.distanceTo(target) > 1.0E-5F && snapNudgeIsClear(vehicle, nudge)) return nudge;
+        }
+        return away;
+    }
+
+    private boolean snapNudgeIsClear(PacketEntity vehicle, Vec3 nudge) {
+        SimpleCollisionBox box = GetBoundingBox.getPacketEntityBoundingBox(player, nudge.x, nudge.y, nudge.z, vehicle);
+        return Collisions.isEmpty(player, box, nudge.y);
     }
 
     private static double snapNudgeAwayFrom(double coordinate, double target) {
