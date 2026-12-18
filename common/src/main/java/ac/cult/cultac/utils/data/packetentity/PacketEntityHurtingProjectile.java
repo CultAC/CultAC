@@ -70,6 +70,7 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
      * client skips the deflection.
      */
     public void onLocalAttack(CultPlayer player) {
+        if (player.isBedrockMovement()) return;
         if (player.gamemode == GameMode.SPECTATOR) return;
         if (!isWindCharge(type) && type != EntityTypeIds.FIREBALL) return;
         if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21_2)

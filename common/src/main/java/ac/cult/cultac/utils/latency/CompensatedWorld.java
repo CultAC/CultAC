@@ -835,6 +835,7 @@ public class CompensatedWorld {
         refusedUnapplied.clear();
         refusedUnsupported.clear();
         unsentSlotStart.clear();
+        player.clientSideCrystals.clear();
     }
 
     /** {@link #handlePredictionConfirmation(int, int)} behind a ping of its own. */

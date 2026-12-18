@@ -6,6 +6,7 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.inventory.Inventory;
@@ -57,7 +58,8 @@ public final class UnsentSlotStart {
     /** A START whose block the slot the server holds leaves standing; after its prediction counter advanced. */
     public void started(ServerboundPlayerAction start, int localSequence) {
         pending = null;
-        if (player.isBedrockMovement() || !sendsSlotAfterStart(player.getClientVersion())) return;
+        if (player.isBedrockMovement() || player.gamemode == GameMode.CREATIVE
+                || !sendsSlotAfterStart(player.getClientVersion())) return;
         BlockPos position = start.position();
         pending = new Pending(
                 position,

@@ -56,6 +56,11 @@ public final class ClientSideCrystals {
         pending.add(new Placement(sequence, placements++, constructed));
     }
 
+    /** The client changed level, dropping every block prediction it had outstanding. */
+    public void clear() {
+        pending.clear();
+    }
+
     /** The client handled the server's acknowledgement of every block prediction up to {@code sequence}. */
     public void serverAnswered(int sequence) {
         pending.removeIf(placement -> placement.sequence <= sequence);
