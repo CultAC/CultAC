@@ -7,8 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.cultac.checks.info.CheckCategory;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -52,7 +54,7 @@ public class LabelCatalogTest {
                         "other"),
                 bundled.ids());
         assertEquals(
-                new LabelCatalog.Entry("autostunslam", "Auto Stun Slam"),
+                new LabelCatalog.Entry("autostunslam", "Auto Stun Slam", null, CheckCategory.AUTOMATION),
                 bundled.cheats().get(8));
         assertEquals("Latency Abuse", bundled.name("latency-abuse"));
         assertEquals("Fast Place", bundled.name("fastplace"));
@@ -61,6 +63,52 @@ public class LabelCatalogTest {
         assertEquals("Auto Cart", bundled.name("autocart"));
         assertTrue(bundled.pickable("inventory-cheats"));
         assertEquals(bundled.ids(), LabelCatalog.current().ids());
+    }
+
+    @Test
+    void thePickerListsTheCheatsByCategoryWithOtherLast() {
+        List<String> picker = new ArrayList<>();
+        for (LabelCatalog.Entry cheat : LabelCatalog.bundled().picker()) {
+            picker.add((cheat.category() == null ? "-" : cheat.category().id()) + " " + cheat.id());
+        }
+        assertEquals(
+                List.of(
+                        "aim triggerbot",
+                        "aim aimassist",
+                        "clicking autoclicker",
+                        "knockback jumpreset",
+                        "explosives crystalaura",
+                        "explosives autoanchor",
+                        "explosives autocart",
+                        "automation autototem",
+                        "automation automace",
+                        "automation shieldbreaker",
+                        "automation autostunslam",
+                        "automation autoweb",
+                        "building scaffold",
+                        "building fastplace",
+                        "inventory chest-stealer",
+                        "inventory inventory-cheats",
+                        "packets latency-abuse",
+                        "- other"),
+                picker);
+    }
+
+    @Test
+    void aCheatWithoutAKnownCategoryIsListedAfterTheCategoriesAndBeforeOther() {
+        LabelCatalog catalog = LabelCatalog.parse(object("{\"cheats\":["
+                + "{\"id\":\"other\",\"name\":\"Other\"},{\"id\":\"newcheat\",\"name\":\"New\",\"category\":\"x\"},"
+                + "{\"id\":\"aimassist\",\"name\":\"AimAssist\",\"category\":\"AIM\",\"description\":\" Aims. \"},"
+                + "{\"id\":\"oldcheat\",\"name\":\"Old\",\"category\":7,\"description\":\"\"}]}"));
+        assertEquals(List.of("other", "newcheat", "aimassist", "oldcheat"), catalog.ids());
+        assertEquals(
+                List.of(
+                        new LabelCatalog.Entry("aimassist", "AimAssist", "Aims.", CheckCategory.AIM),
+                        new LabelCatalog.Entry("newcheat", "New", null, null),
+                        new LabelCatalog.Entry("oldcheat", "Old", null, null),
+                        new LabelCatalog.Entry("other", "Other", null, null)),
+                catalog.picker());
+        assertEquals(swapped().cheats(), swapped().picker());
     }
 
     @Test

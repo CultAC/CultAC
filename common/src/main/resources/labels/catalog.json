@@ -3,74 +3,91 @@
   "cheats": [
     {
       "id": "triggerbot",
-      "name": "Triggerbot"
+      "name": "Triggerbot",
+      "category": "aim"
     },
     {
       "id": "aimassist",
-      "name": "AimAssist"
+      "name": "AimAssist",
+      "category": "aim"
     },
     {
       "id": "autoclicker",
-      "name": "Autoclicker"
+      "name": "Autoclicker",
+      "category": "clicking"
     },
     {
       "id": "autototem",
-      "name": "Auto Totem"
+      "name": "Auto Totem",
+      "category": "automation"
     },
     {
       "id": "crystalaura",
-      "name": "Crystal Aura"
+      "name": "Crystal Aura",
+      "category": "explosives"
     },
     {
       "id": "autoanchor",
-      "name": "Auto Anchor"
+      "name": "Auto Anchor",
+      "category": "explosives"
     },
     {
       "id": "automace",
-      "name": "Auto Mace"
+      "name": "Auto Mace",
+      "category": "automation"
     },
     {
       "id": "shieldbreaker",
-      "name": "Shield Breaker"
+      "name": "Shield Breaker",
+      "category": "automation"
     },
     {
       "id": "autostunslam",
-      "name": "Auto Stun Slam"
+      "name": "Auto Stun Slam",
+      "category": "automation"
     },
     {
       "id": "jumpreset",
-      "name": "Auto Jump Reset"
+      "name": "Auto Jump Reset",
+      "category": "knockback"
     },
     {
       "id": "autoweb",
       "name": "Auto Web",
+      "category": "automation",
       "description": "Places cobwebs automatically on or around an opponent, often in the same moment as an attack."
     },
     {
       "id": "autocart",
       "name": "Auto Cart",
+      "category": "explosives",
       "description": "Places TNT minecarts (and their rails) and fires a crossbow to set them off automatically or unreasonably quickly."
     },
     {
       "id": "chest-stealer",
-      "name": "Chest Stealer"
+      "name": "Chest Stealer",
+      "category": "inventory"
     },
     {
       "id": "inventory-cheats",
       "name": "Inventory Cheats",
+      "category": "inventory",
       "description": "Automated inventory handling, such as auto pot refill, inventory sorting, or moving items while walking or fighting. Taking items out of containers is Chest Stealer."
     },
     {
       "id": "scaffold",
-      "name": "Scaffold"
+      "name": "Scaffold",
+      "category": "building"
     },
     {
       "id": "fastplace",
-      "name": "Fast Place"
+      "name": "Fast Place",
+      "category": "building"
     },
     {
       "id": "latency-abuse",
-      "name": "Latency Abuse"
+      "name": "Latency Abuse",
+      "category": "packets"
     },
     {
       "id": "other",
