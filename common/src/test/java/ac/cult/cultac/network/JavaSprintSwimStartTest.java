@@ -14,8 +14,10 @@ import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
@@ -229,6 +231,80 @@ class JavaSprintSwimStartTest {
         }
     }
 
+    /**
+     * Entity#updateSwimming keeps a swim only while Entity#isInWater holds for the box of the pose the client holds. A
+     * swimmer on the floor whose 0.6 swimming box is left dry stops swimming and travels on the ground, then stands up
+     * at that tick's end under the water over it. LocalPlayer#isUnderWater is still the dry swimming eye on the next
+     * tick, so LocalPlayer#shouldStopRunSprinting stops the sprint in shallow water, and the client may sprint again
+     * once its standing eye has been wet for a tick.
+     */
+    @Test
+    void aSwimmerWhoseSwimmingBoxLeavesTheWaterStandsUp() throws Exception {
+        for (ClientVersion version :
+                new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_3, ClientVersion.V_26_4}) {
+            swimmingBoxExit(version);
+        }
+    }
+
+    private static void swimmingBoxExit(ClientVersion version) throws Exception {
+        for (boolean stops : new boolean[] {true, false}) {
+            try (var f = pool(FLOOR_Y + 2, version)) {
+                SprintG sprintG = sprintG(f);
+                float yaw = 0.0F;
+                f.player.xRot = yaw;
+                f.player.yRot = 0.0F;
+                Vec3[] state = {new Vec3(0.5, FLOOR_Y, -7.0), Vec3.ZERO};
+                f.place(state[0], Vec3.ZERO);
+                assertExact(f.tick(state[0], true), "standing");
+                command(f, PlayerCommandAction.START_SPRINTING);
+                f.input(FORWARD_SPRINT);
+                for (int tick = 1; tick < 4; tick++) waterTick(f, state, yaw);
+                assertEquals(Pose.SWIMMING, f.player.pose);
+
+                water(f, false);
+                groundTick(f, state, yaw);
+                assertFalse(f.player.swimState.swimming(), "the swim outlived its dry swimming box");
+                assertEquals(Pose.STANDING, f.player.pose);
+                assertEquals(0, sprintG.violations, "a swimmer out of the water is SprintG");
+
+                if (!stops) {
+                    // The sprinter walks on into one block of water, where its standing eye stays dry.
+                    for (int x = -8; x <= 8; x++) {
+                        for (int z = -8; z <= 8; z++) {
+                            for (int y = FLOOR_Y; y <= FLOOR_Y + 2; y++) {
+                                int block = y == FLOOR_Y ? BlockIds.WATER.defaultState() : BlockIds.AIR.defaultState();
+                                f.player.compensatedWorld.updateBlock(new BlockPos(x, y, z), block);
+                            }
+                        }
+                    }
+                    for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+                    for (int tick = 0; tick < 4; tick++) {
+                        Vec3 delta = state[1].add(ClientMoveInput.of(f, FORWARD_SPRINT, 1.0F, 0.02F, yaw));
+                        state[0] = state[0].add(delta.x, 0.0, delta.z);
+                        f.tick(state[0], true);
+                        state[1] = new Vec3(delta.x * 0.9F, 0.0, delta.z * 0.9F);
+                    }
+                    assertTrue(sprintG.violations > 0, "a sprinting wader is not SprintG");
+                    continue;
+                }
+                command(f, PlayerCommandAction.STOP_SPRINTING);
+                wadeTick(f, state, yaw);
+                command(f, PlayerCommandAction.START_SPRINTING);
+                waterTick(f, state, yaw);
+                waterTick(f, state, yaw);
+                assertEquals(0, sprintG.violations, "a sprint restarted with the standing eye wet is SprintG");
+            }
+        }
+    }
+
+    // LivingEntity#travelInWater on the floor without the sprint: speed 0.02F and the 0.8F slowDown.
+    private static void wadeTick(JavaTickFixture f, Vec3[] state, float yaw) {
+        Vec3 delta = state[1].add(ClientMoveInput.of(f, FORWARD_SPRINT, 1.0F, 0.02F, yaw));
+        state[0] = state[0].add(delta.x, 0.0, delta.z);
+        assertExact(f.tick(state[0], true), "wade tick");
+        state[1] = new Vec3(delta.x * 0.8F, 0.0, delta.z * 0.8F);
+    }
+
     // LivingEntity#travelInAir on stone: the sprinting getSpeed() and 0.6F * 0.91F friction.
     private static void groundTick(JavaTickFixture f, Vec3[] state, float yaw) {
         float sprintSpeed = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
@@ -390,7 +466,11 @@ class JavaSprintSwimStartTest {
     }
 
     private static JavaTickFixture pool(int surfaceY) throws Exception {
-        var f = new JavaTickFixture();
+        return pool(surfaceY, ClientVersion.V_26_3);
+    }
+
+    private static JavaTickFixture pool(int surfaceY, ClientVersion version) throws Exception {
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
         for (int x = -8; x <= 8; x++) {
             for (int z = -8; z <= 8; z++) {
                 for (int y = FLOOR_Y; y <= surfaceY; y++) {

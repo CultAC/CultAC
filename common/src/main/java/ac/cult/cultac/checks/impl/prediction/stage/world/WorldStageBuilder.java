@@ -76,6 +76,7 @@ public class WorldStageBuilder {
     private final SimpleCollisionBox minFluidBox = new SimpleCollisionBox();
     private final SimpleCollisionBox maxFluidBox = new SimpleCollisionBox();
     private final SimpleCollisionBox extentBox = new SimpleCollisionBox();
+    private final SimpleCollisionBox poseFluidBox = new SimpleCollisionBox();
     private final SimpleCollisionBox sweepFromBox = new SimpleCollisionBox();
     private final SimpleCollisionBox sweepToBox = new SimpleCollisionBox();
     private final SimpleCollisionBox sweptBox = new SimpleCollisionBox();
@@ -134,7 +135,9 @@ public class WorldStageBuilder {
         DesyncStatus isInFlowingFluid =
                 DesyncStatus.fromBooleans(minFluidState.isInFlowingFluid(), maxFluidState.isInFlowingFluid());
 
+        boolean poseBandOnly = isInWater == DesyncStatus.UNKNOWN && player.packetStateData.riptideLevel <= 0;
         if (minFluidState.isWaterTimingUncertain() || maxFluidState.isWaterTimingUncertain()) {
+            poseBandOnly = false;
             isInWater = DesyncStatus.UNKNOWN;
             isInFlowingFluid = DesyncStatus.UNKNOWN;
         }
@@ -254,7 +257,7 @@ public class WorldStageBuilder {
                 && !(player.isFlying && player.swimState.flewLastTick())
                 && player.sprintState.flagBeforeAiStep()
                 && (player.swimState.swimming() && player.gamemode != GameMode.SPECTATOR
-                        ? isInWater.determineOptimistically()
+                        ? swimInWater(player, simulationContext, isInWater, poseBandOnly)
                         : swimStartEye && player.compensatedWorld.getWaterFluidLevelAt(from.x, from.y, from.z) > 0);
         // Portal contact uses the swept inside-block volume.
         player.intersectedWithNetherPortal = player.isBedrockMovement()
@@ -386,6 +389,33 @@ public class WorldStageBuilder {
                 portalReachBox.set(from).union(to),
                 block -> BlockIds.is(block, BlockIds.NETHER_PORTAL),
                 (block, pos) -> Collisions.canFullBlockAffectInsideBlockMovement(from, to, movement, pos));
+    }
+
+    /**
+     * Entity#updateSwimming keeps a swim on Entity#isInWater, which this Entity#baseTick read from the box of the pose
+     * Player#updatePlayerPose left last tick. Where only the pose band splits the in-water state, that box decides.
+     * The pose box decides for 1.21.11 and from 26.3, whose Entity#getFluidInteractionBox is that box deflated 0.001.
+     */
+    private boolean swimInWater(
+            CultPlayer player, SimulationContext context, DesyncStatus isInWater, boolean poseBandOnly) {
+        ClientVersion version = context.getVersion();
+        if (!poseBandOnly
+                || player.isBedrockMovement()
+                || (version != ClientVersion.V_1_21_11 && version.isOlderThan(ClientVersion.V_26_3))) {
+            return isInWater.determineOptimistically();
+        }
+        Vec3 from = context.getStart();
+        Pose pose = player.pose;
+        SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                        poseFluidBox,
+                        from.x,
+                        from.y,
+                        from.z,
+                        pose.width * player.dimensionScale,
+                        pose.height * player.dimensionScale)
+                .expand(-0.001);
+        FluidState state = getFluidState(player, box, from.y);
+        return state.isWaterTimingUncertain() || state.isInWater();
     }
 
     // EntityFluidInteraction#update finds the eye only among the fluids inside Entity#getFluidInteractionBox.
