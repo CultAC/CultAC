@@ -24,6 +24,7 @@ class EnglishDefaultsTest {
             "info-experimental-note",
             "info-former-names",
             "info-group",
+            "info-group-empty",
             "info-group-header",
             "info-group-hover",
             "info-groups-header",

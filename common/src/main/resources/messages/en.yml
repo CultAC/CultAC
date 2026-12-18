@@ -162,6 +162,7 @@ info-groups-header: "%prefix% &bCheck groups &7- click one to see its checks"
 info-group: "&8» &f%category% &7(%count%)"
 info-group-hover: "&7Click to see the %category% checks"
 info-group-header: "%prefix% &b%category% checks &7(%count%) - click one for info"
+info-group-empty: "%prefix% &b%category% &7- no checks in this group yet"
 # A group lists its checks by what their flags lead to here. %checks%
 info-handling-automatic: "&bAuto-punish: &f%checks%"
 info-handling-alerts: "&bAlerts only: &f%checks%"
