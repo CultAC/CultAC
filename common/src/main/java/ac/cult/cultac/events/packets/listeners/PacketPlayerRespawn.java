@@ -210,6 +210,7 @@ public class PacketPlayerRespawn {
                 player.checkManager.getListener(AirLiquidBreak.class).resetPending();
                 player.checkManager.getListener(FastBreak.class).resetDestroyDelay();
                 player.checkManager.getListener(BadPacketsM.class).onLogin();
+                player.checkManager.getListener(AutoCart.class).onNewLocalPlayer();
                 // ClientPacketListener#handleLogin runs MultiPlayerGameMode#setLocalMode on the local player.
                 PacketChangeGameState.applyGameModeAbilities(player, loginMode, newJavaLocalPlayer);
                 // ClientPacketListener#handleLogin gives the local player a new KeyboardInput, even one it keeps.
@@ -398,7 +399,7 @@ public class PacketPlayerRespawn {
             final ActionManager actions = player.actionManager;
             actions.onRespawn();
             player.checkManager.getListener(BadPacketsM.class).onRespawn();
-            player.checkManager.getListener(AutoCart.class).onRespawn();
+            player.checkManager.getListener(AutoCart.class).onNewLocalPlayer();
 
             // TODO: Perhaps make this an event, make this more OOP
             final SimulationProcessor simulation = player.checkManager.getListener(SimulationProcessor.class);

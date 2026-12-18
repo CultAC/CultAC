@@ -9,18 +9,26 @@ import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
+import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.PacketType;
+import ac.cult.cultac.protocol.ProjectedPackets;
+import ac.cult.cultac.protocol.ProtocolRuntime;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -43,6 +51,7 @@ final class CartTickFixture implements AutoCloseable {
 
     final JavaTickFixture f;
     private float yaw, pitch;
+    private int teleports;
 
     /** A 1.21.11 client. */
     CartTickFixture() throws Exception {
@@ -149,9 +158,35 @@ final class CartTickFixture implements AutoCloseable {
         }
     }
 
-    /** A teleport to where the player stands, answered in the current client tick. */
+    /** A teleport to where the player stands, answered in the current client tick through both of its listeners. */
     void teleport() {
-        f.teleport(STAND, new RelativeFlag(0));
+        int id = 1000 + ++teleports;
+        int transaction = f.player.sendTrailingTransaction();
+        f.player.getSetbackTeleportUtil()
+                .javaTeleports()
+                .addSentTeleport(STAND, Vec3.ZERO, transaction, new RelativeFlag(0), false, id, 0, 0, 0, 0);
+        f.pongThrough(transaction);
+        var packet = new ServerboundAcceptTeleportation(id, new Vec3d(STAND.x, STAND.y, STAND.z), 0, 0);
+        var event = f.event(ServerboundPackets.ACCEPT_TELEPORTATION, packet);
+        new PacketServerTeleport().onAcceptTeleportation(event, f.player, packet);
+        f.listener.onAcceptTeleportation(event, f.player, packet);
+    }
+
+    /** A LOGIN the client handles: a new LocalPlayer in a new level, whose floor is laid again. */
+    void login() {
+        f.pongThrough(ItemUseTestSupport.login(f.player, GameMode.SURVIVAL));
+        JavaTickFixture.floor(f.player);
+    }
+
+    /** A connection whose wire, as a host older than 1.21.2 has it, carries no ServerboundClientTickEnd. */
+    void hostWithoutTickEnds() throws Exception {
+        CultConnection connection = f.player.user.getCultConnection();
+        ProtocolRuntime observed = connection.packets().observed();
+        List<PacketType<?>> catalog = new ArrayList<>(observed.catalog());
+        catalog.remove(ServerboundPackets.CLIENT_TICK_END);
+        ProjectedPackets packets = new ProjectedPackets(
+                ProtocolRuntime.create(observed.data(), catalog), connection.dispatcher().runtime(), () -> null);
+        JavaTickFixture.setField(CultConnection.class, connection, "packets", packets);
     }
 
     void version(ClientVersion version) throws Exception {

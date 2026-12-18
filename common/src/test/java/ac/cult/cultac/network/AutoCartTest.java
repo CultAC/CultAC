@@ -349,7 +349,48 @@ class AutoCartTest {
             w.select(CART_SLOT);
             w.useOnRail();
             w.tickEnd();
-            w.f.player.checkManager.getCheck(AutoCart.class).onRespawn();
+            w.f.player.checkManager.getCheck(AutoCart.class).onNewLocalPlayer();
+            w.select(CROSSBOW_SLOT);
+            w.useItem(Hand.MAIN_HAND);
+            w.tickEnd();
+        }));
+    }
+
+    @Test
+    void aLoginEndsTheCycle() throws Exception {
+        assertShapes(withAndWithout(w -> {
+            w.select(CART_SLOT);
+            w.useOnRail();
+            w.tickEnd();
+            w.login();
+            w.select(CROSSBOW_SLOT);
+            w.useItem(Hand.MAIN_HAND);
+            w.tickEnd();
+        }));
+    }
+
+    /** A rejected tick end leaves the teleport it closed in the packet state; the next tick's cart still counts. */
+    @Test
+    void aTeleportInARejectedTickKeepsTheNextTicksCart() throws Exception {
+        var observed = withAndWithout(w -> {
+            w.teleport();
+            w.rejectedTickEnd();
+            w.select(CART_SLOT);
+            w.useOnRail();
+            w.tickEnd();
+            w.select(CROSSBOW_SLOT);
+            w.useItem(Hand.MAIN_HAND);
+            w.tickEnd();
+        });
+        assertShapes(observed, "cycle");
+    }
+
+    @Test
+    void aHostWithoutTickEndsIsNotJudged() throws Exception {
+        assertShapes(withAndWithout(w -> {
+            w.hostWithoutTickEnds();
+            railThenCart(w);
+            w.tickEnd();
             w.select(CROSSBOW_SLOT);
             w.useItem(Hand.MAIN_HAND);
             w.tickEnd();

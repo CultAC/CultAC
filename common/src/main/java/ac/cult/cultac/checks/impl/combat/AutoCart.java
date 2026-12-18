@@ -13,6 +13,8 @@ import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.Opaque;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.Hand;
@@ -31,11 +33,11 @@ import java.util.Set;
  * sends the slot before each action, so a hand holds one item through the uses of a tick. The fastest vanilla rail, cart
  * and shot therefore take three client ticks.
  *
- * <p>Per client tick it observes at most one of: a cart and a rail or shot from the same hand
- * ({@code cart_and_switch}), and a cart or rail use-on with another use-on against a different block or face
+ * <p>Per client tick it observes at most one of two shapes no vanilla client sends: a cart and a rail or shot from the
+ * same hand ({@code cart_and_switch}), and a cart or rail use-on with another use-on against a different block or face
  * ({@code cart_two_spots}). Across ticks it observes each shot within {@value #CYCLE_TICKS} client ticks after a cart
- * ({@code cycle}) with its cadence and the turns that led to it. Judged only on clients whose ServerboundClientTickEnd
- * bounds every tick (1.21.2 and later Java). MultiPlace, PacketOrderE and BadPacketsJ judge the same in-tick
+ * ({@code cycle}) with its cadence and the turns that led to it: cadence evidence that vanilla play produces too.
+ * Judged only where ServerboundClientTickEnd bounds every tick: 1.21.2 and later Java on a connection carrying it. MultiPlace, PacketOrderE and BadPacketsJ judge the same in-tick
  * compression generically.
  *
  * <p>Evidence for the cloud upload only ({@link CloudVerboseOnly}): it counts no violation, raises no flag event,
@@ -45,7 +47,7 @@ import java.util.Set;
 @CheckData(
         name = "AutoCart",
         stableKey = "cult.combat.auto_cart",
-        description = "TNT minecart play no vanilla client sends",
+        description = "TNT minecart cadence, and in-tick cart play no vanilla client sends",
         experimental = true)
 public class AutoCart extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("shape=cart_and_switch, first={item}, then={item}, hand={hand}")
@@ -99,8 +101,8 @@ public class AutoCart extends Check implements CheckListener {
         lookSeen = false;
     }
 
-    /** The client's new LocalPlayer ends any cart play the old one began. */
-    public void onRespawn() {
+    /** The client's new LocalPlayer, from a respawn or a login, ends any cart play the old one began. */
+    public void onNewLocalPlayer() {
         clearCycle();
     }
 
@@ -134,6 +136,15 @@ public class AutoCart extends Check implements CheckListener {
         if (cartSeen && tick - cartTick <= CYCLE_TICKS) judgeCycle(hand, packet.yaw(), packet.pitch());
     }
 
+    /** The client answers a teleport as its tick starts, before the tick's uses. */
+    @CultPacketHandler
+    public void onAcceptTeleportation(
+            PacketReceiveEvent<ServerboundAcceptTeleportation> event,
+            CultPlayer player,
+            ServerboundAcceptTeleportation packet) {
+        clearCycle();
+    }
+
     /** ClientTickEndTimeout's synthetic tick end is server time; a tick end the timer rejects still ends a tick. */
     @CultPacketHandler("serverbound.client_tick_end")
     public void onClientTickEnd(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {
@@ -148,7 +159,6 @@ public class AutoCart extends Check implements CheckListener {
             cartYaw = yaw;
             cartPitch = pitch;
         }
-        if (player.packetStateData.teleportedThisClientTick) clearCycle();
         endTick();
         tick++;
     }
@@ -242,7 +252,9 @@ public class AutoCart extends Check implements CheckListener {
     }
 
     private boolean judges() {
-        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
+        return !player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)
+                && player.user.getCultConnection().packets().observed().supports(ServerboundPackets.CLIENT_TICK_END);
     }
 
     // CrossbowItem#use shoots only while the stack holds charged projectiles.
