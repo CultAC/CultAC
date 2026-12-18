@@ -10,6 +10,7 @@ import ac.cult.cultac.cloud.labels.LabelCatalogTest;
 import ac.cult.cultac.cloud.labels.LabelRequest;
 import ac.cult.cultac.command.commands.LabelWizard.Page;
 import ac.cult.cultac.command.commands.LabelWizard.Verdict;
+import com.google.gson.JsonParser;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -131,6 +132,25 @@ class LabelWizardTest {
             assertEquals(List.of("newcheat"), wizard.cheats());
             assertEquals("New Cheat", LabelLines.name("newcheat"));
             assertEquals("AimAssist", LabelLines.name("aimassist"));
+        } finally {
+            LabelCatalog.use(LabelCatalog.bundled());
+        }
+    }
+
+    @Test
+    void aCheatPickedUnderBothOfItsIdsIsPostedOnce() {
+        LabelWizard wizard = new LabelWizard(NOTCH, 7);
+        wizard.choose(Verdict.CHEATING);
+        try {
+            LabelCatalog.use(LabelCatalog.parse(JsonParser.parseString("{\"cheats\":[{\"id\":\"killaura\","
+                    + "\"name\":\"KillAura\"},{\"id\":\"other\",\"name\":\"Other\"}]}").getAsJsonObject()));
+            wizard.toggle("killaura");
+            LabelCatalog.use(LabelCatalog.bundled());
+            wizard.toggle("aimassist");
+            wizard.window(LabelWizard.EXTREME, null, NOW);
+            assertEquals(
+                    List.of("aimassist"),
+                    wizard.labels(null).stream().map(LabelRequest.Window::cheat).toList());
         } finally {
             LabelCatalog.use(LabelCatalog.bundled());
         }
