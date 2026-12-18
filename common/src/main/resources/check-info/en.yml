@@ -4,15 +4,17 @@
 # CheckTextsTest fails when a check has no entry here.
 
 categories:
-  combat: "Combat"
+  aim: "Aim"
+  reach: "Reach & Hitboxes"
+  clicking: "Clicking & Attacks"
+  knockback: "Knockback"
+  explosives: "Crystals & Explosives"
+  automation: "PvP Automation"
   movement: "Movement"
-  elytra: "Elytra"
-  vehicles: "Vehicles & Mounts"
   building: "Building & Mining"
-  inventory: "Inventory & Items"
-  chat: "Chat"
+  inventory: "Inventory"
   packets: "Packets & Connection"
-  crash: "Crashes & Exploits"
+  client: "Modified Client"
   cloud: "Cloud Review"
 
 checks:
@@ -22,7 +24,6 @@ checks:
   BrandSpoofB:
     summary: "Reported different client brands"
     details: "The player reported more than one client name during the same connection."
-  # Combat
   AimDuplicateLook:
     summary: "Sent aim updates that Minecraft never sends"
     details: "Their aim was coming from software, not from a hand on a mouse. Aim cheats and other cheats that turn the player's view for them do this."
@@ -37,34 +38,34 @@ checks:
     details: "Getting hit or shot knocks you back, and so do server pushes like launch pads. Velocity (also called AntiKB) cheats shrink that knockback or cancel it, so the player barely moves when hit."
   AttackEntityVisibility:
     summary: "Attacked a mob through blocks"
-    details: "Blocks between you and a mob stop your hits. Combat cheats that attack through walls ignore that."
+    details: "Blocks between you and a mob stop your hits. This hit went through them, which cheats that attack through walls do."
   AttackPlayerVisibility:
     summary: "Attacked a player through blocks"
-    details: "Blocks between you and another player stop your hits. Combat cheats that attack through walls ignore that."
+    details: "Blocks between you and another player stop your hits. This hit went through them, which cheats that attack through walls do."
   AutoClickerLimit:
     summary: "Clicked too fast"
     details: "Their clicking was too fast for normal play. Autoclickers and click macros do this, including the macro tools that come with some gaming mice."
   bAttackEntityVisibility:
     summary: "Attacked a mob through blocks on Bedrock Edition"
-    details: "Blocks between you and a mob stop your hits. Combat cheats on a modified Bedrock client attack through walls anyway."
+    details: "Blocks between you and a mob stop your hits. This hit went through them, which a modified Bedrock client can do."
   bAttackPlayerVisibility:
     summary: "Attacked a player through blocks on Bedrock Edition"
-    details: "Blocks between you and another player stop your hits. Combat cheats on a modified Bedrock client attack through walls anyway."
+    details: "Blocks between you and another player stop your hits. This hit went through them, which a modified Bedrock client can do."
   bEntityHitboxes:
     summary: "Hit a mob without aiming at it on Bedrock Edition"
-    details: "Your crosshair has to be on a mob to hit it. Hitbox cheats on a modified Bedrock client make the target's hitbox bigger so it's easier to hit, and aura cheats can hit without aiming at all."
+    details: "Your crosshair has to be on a mob to hit it. Hitbox cheats on a modified Bedrock client make the target's hitbox bigger so it's easier to hit, and some cheats attack without aiming at all."
   bEntityReach:
     summary: "Hit a mob from too far away on Bedrock Edition"
     details: "You can only hit a mob that's close enough. Reach cheats on a modified Bedrock client let the player hit from farther away."
   bPlayerHitboxes:
     summary: "Hit a player without aiming at them on Bedrock Edition"
-    details: "Your crosshair has to be on a player to hit them. Hitbox cheats on a modified Bedrock client make other players' hitboxes bigger so they're easier to hit, and aura cheats can hit without aiming at all."
+    details: "Your crosshair has to be on a player to hit them. Hitbox cheats on a modified Bedrock client make other players' hitboxes bigger so they're easier to hit, and some cheats attack without aiming at all."
   bPlayerReach:
     summary: "Hit a player from too far away on Bedrock Edition"
     details: "You can only hit a player who's close enough. Reach cheats on a modified Bedrock client let the player hit from farther than anyone else can."
   EntityHitboxes:
     summary: "Hit a mob without aiming at it"
-    details: "Your crosshair has to be on a mob to hit it. Hitbox cheats make the target's hitbox bigger so it's easier to hit, and aura cheats can hit without aiming at all."
+    details: "Your crosshair has to be on a mob to hit it. Hitbox cheats make the target's hitbox bigger so it's easier to hit, and some cheats attack without aiming at all."
   EntityReach:
     summary: "Hit a mob from too far away"
     details: "You can only hit a mob that's close enough. Reach cheats let the player hit from farther away."
@@ -91,7 +92,7 @@ checks:
     details: "Your crosshair is on a block or on a mob or player, never both. Cheat clients that fight and build for the player at the same time can click both at once."
   MultiInteractA:
     summary: "Hit or used several mobs or players at once"
-    details: "You can only hit or use what's under your crosshair. Multi-target aura cheats and other cheat clients hit several mobs or players at the same moment."
+    details: "You can only hit or use what's under your crosshair. Cheats that attack every target nearby hit several mobs or players at the same moment."
   MultiInteractB:
     summary: "Sent extra right-clicks on a mob or player"
     details: "A modified client that adds right-clicks of its own does this. Minecraft can't send clicks like these."
@@ -115,7 +116,7 @@ checks:
     details: "Records how many ticks pass from a rail and a TNT minecart to the crossbow shot that sets it off, and how far the player turned on the way. Normal play does this too. Evidence only, not proof of a cheat."
   PlayerHitboxes:
     summary: "Hit a player without aiming at them"
-    details: "Your crosshair has to be on a player to hit them. Hitbox cheats make other players' hitboxes bigger so they're easier to hit, and aura cheats can hit without aiming at all."
+    details: "Your crosshair has to be on a player to hit them. Hitbox cheats make other players' hitboxes bigger so they're easier to hit, and some cheats attack without aiming at all."
   PlayerReach:
     summary: "Hit a player from too far away"
     details: "You can only hit a player who's close enough. Reach cheats let the player hit from farther than anyone else can."
@@ -204,7 +205,6 @@ checks:
   VerticalOffset:
     summary: "Moved up or down in a way Minecraft doesn't allow"
     details: "Their rising or falling didn't match how Minecraft moves a player who is jumping, falling, climbing or swimming. Fly, HighJump, Spider (wall climbing) and fast-fall cheats do this."
-  # Elytra
   Elytra:
     summary: "Flew with an elytra in a way Minecraft doesn't allow"
     details: "Their elytra flight didn't match how Minecraft moves a gliding player. ElytraFly, elytra speed and boost cheats do this."
@@ -238,7 +238,6 @@ checks:
   ElytraJ:
     summary: "Started gliding with an inventory open"
     details: "A glide can't start from inside a menu. InvMove cheats, which let the player move and jump with a menu open, do this."
-  # Vehicles & Mounts
   BoatOffset:
     summary: "Moved a boat in an impossible way"
     details: "A cheat client controlling the boat does this."
@@ -336,7 +335,7 @@ checks:
   WrongBreak:
     summary: "Finished or stopped mining a different block than they started"
     details: "Mining always finishes or stops on the block you started on. Block-breaking cheats that jump between blocks can report a different one."
-  # Inventory & Items
+  # Inventory
   InventoryA:
     summary: "Clicked in an inventory while moving"
     details: "Opening an inventory stops your movement keys. Clicking items while still walking or sprinting points to InvMove, or to AutoArmor and similar cheats that move items on their own."
@@ -348,11 +347,11 @@ checks:
     details: "Your movement keys stop working while an inventory or chest is open. InvMove cheats let the player walk and jump around anyway."
   InventoryD:
     summary: "Used their hands with an inventory open"
-    details: "While an inventory or chest is open, you can't attack, right-click mobs or players, use items, place blocks, mine or swing your arm. Aura, AutoPot, Scaffold, Nuker and similar cheats do these anyway. The alert says which one it was."
+    details: "While an inventory or chest is open, you can't attack, right-click mobs or players, use items, place blocks, mine or swing your arm. Cheats that attack, use items, place blocks or mine for the player, like AutoPot, Scaffold and Nuker, do these anyway. The alert says which one it was."
   # InventoryD's checks, each under the name check name versions 1 and 2 give it
   MultiActionsI:
     summary: "Hit or used a mob or player with an inventory open"
-    details: "You can't attack or right-click mobs or players while an inventory or chest is open. Combat cheats that attack on their own do this."
+    details: "You can't attack or right-click mobs or players while an inventory or chest is open. Hitting or right-clicking a mob or player with it open points to a cheat that clicks for the player."
   MultiActionsJ:
     summary: "Used an item with an inventory open"
     details: "The item in your hand can't be used while an inventory or chest is open. AutoPot and similar cheats use items for the player anyway."
@@ -386,7 +385,6 @@ checks:
   InventoryK:
     summary: "Switched hotbar slot with an inventory open"
     details: "You can't change your held hotbar slot while an inventory or chest is open. Switching anyway usually comes from a cheat handling items on its own, like AutoArmor or AutoPot."
-  # Chat
   ChatA:
     summary: "Asked for command suggestions with nothing typed"
     details: "Pressing Tab in chat asks the server for suggestions. Minecraft doesn't send that for an empty line or a lone slash, so this usually comes from a modified client or tool."
@@ -486,7 +484,7 @@ checks:
     details: "Their game reported a sudden, impossible jump in which way they were facing. That comes from a modified client making up look directions, not from moving a mouse."
   PacketOrderB:
     summary: "Attacked without swinging their arm"
-    details: "Every attack swings your arm. NoSwing cheats and some aura cheats attack without a normal swing."
+    details: "Every attack swings your arm. This attack came without a main-hand swing, which NoSwing cheats and cheats that attack for the player do."
   PacketOrderC:
     summary: "Right-clicked a mob or player in a way Minecraft never does"
     details: "Right-clicking a mob or player is always reported in the same pattern. Breaking that pattern points to a cheat client making its own right-clicks."
@@ -510,7 +508,7 @@ checks:
     details: "A cheat client attacking, clicking, using items or mining for the player does this."
   PacketOrderJ:
     summary: "Attacked and used an item in an impossible way"
-    details: "Aura cheats with an AutoBlock mode do this, mixing attacks with blocking or other item use."
+    details: "Their attacks were mixed with blocking or other item use in an order the game can't produce. AutoBlock cheats do this, blocking between hits."
   PacketOrderK:
     summary: "Opened, clicked or closed an inventory in an impossible way"
     details: "A cheat client opening, clicking and closing inventories by itself does this."
@@ -534,11 +532,10 @@ checks:
     details: "Skin layers like the jacket or hat can only be changed from the skin settings screen, which stops your movement. SkinBlinker cheats flip them while walking to make the skin flicker."
   Post:
     summary: "Acted in a way Minecraft can't"
-    details: "Many combat and building cheats do this when they attack, click, use items or switch hotbar slots for the player."
+    details: "Many cheats that fight or build for the player do this when they attack, click, use items or switch hotbar slots."
   TransactionOrder:
     summary: "Answered the server's connection checks in a way Minecraft can't"
     details: "The server checks in with the player's game all the time. Disabler cheats often drop or hold back the answers to try to switch the anticheat off."
-  # Crashes & Exploits
   CrashA:
     summary: "Reported a position past the edge of the world"
     details: "Every world has an outer edge that players can never pass. Crash tools and modified clients report positions beyond it to lag or crash the server."

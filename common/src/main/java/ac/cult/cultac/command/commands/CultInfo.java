@@ -19,6 +19,7 @@ import org.incendo.cloud.CommandManager;
 import org.incendo.cloud.context.CommandContext;
 import org.incendo.cloud.description.Description;
 import org.incendo.cloud.parser.standard.StringParser;
+import org.jetbrains.annotations.Nullable;
 
 public class CultInfo implements BuildableCommand {
     @Override
@@ -38,19 +39,20 @@ public class CultInfo implements BuildableCommand {
 
     private static void show(CommandContext<Sender> context, String argument) {
         Sender sender = context.sender();
-        CheckInfoLines.View view = view();
-        String query = context.getOrDefault(argument, null);
-        if (query == null) {
-            send(sender, CheckInfoLines.overview(sender, view));
-            return;
-        }
+        send(sender, lines(sender, view(), argument, context.getOrDefault(argument, null)));
+    }
+
+    /** The page {@code info <argument> <query>} shows, {@code argument} being {@code check} or {@code group}. */
+    static List<Component> lines(Sender sender, CheckInfoLines.View view, String argument, @Nullable String query) {
+        if (query == null) return CheckInfoLines.overview(sender, view);
         CheckCatalog.Entry entry = view.find(query);
-        CheckCategory category = CheckCategory.byId(query);
-        // Elytra and Cloud are both a check and a group; each subcommand prefers its own kind.
-        if (argument.equals("check") && entry != null) send(sender, CheckInfoLines.check(sender, view, entry, query));
-        else if (category != null) send(sender, CheckInfoLines.group(sender, view, category));
-        else if (entry != null) send(sender, CheckInfoLines.check(sender, view, entry, query));
-        else send(sender, CheckInfoLines.unknown(sender, view, query));
+        List<CheckCategory> categories = CheckCategory.group(query);
+        // Elytra, Knockback and Cloud name both a check and a group; each subcommand prefers its own kind.
+        if (argument.equals("check") && entry != null) return CheckInfoLines.check(sender, view, entry, query);
+        if (categories.size() == 1) return CheckInfoLines.group(sender, view, categories.getFirst());
+        if (!categories.isEmpty()) return CheckInfoLines.overview(sender, view, categories);
+        if (entry != null) return CheckInfoLines.check(sender, view, entry, query);
+        return CheckInfoLines.unknown(sender, view, query);
     }
 
     private static void send(Sender sender, List<Component> lines) {
