@@ -161,7 +161,8 @@ final class LabelWizard {
         String n = note == null || note.isBlank() ? null : note;
         if (verdict == Verdict.CLEAN) return List.of(LabelRequest.Window.clean(confidence, n));
         List<LabelRequest.Window> labels = new ArrayList<>();
-        for (String cheat : cheats) {
+        for (String picked : cheats) {
+            String cheat = LabelCatalog.current().resolve(picked);
             if (!LabelCatalog.current().pickable(cheat)) continue;
             labels.add(
                     verdict == Verdict.CHEATING
