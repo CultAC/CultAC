@@ -1135,6 +1135,10 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 } finally {
                     player.compensatedWorld.stopPredicting(packet.sequence());
                 }
+            } else if (action == PlayerAction.START_DESTROY_BLOCK) {
+                player.compensatedWorld
+                        .unsentSlotStart()
+                        .started(packet, player.compensatedWorld.clientPredictionSequence());
             }
             player.checkManager.dispatchReceiveHandlers(event);
             var reconciler = player.blockActionReconciler;
@@ -1332,6 +1336,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         player.lookPlaceRecheck.tickEnded();
         player.blockActionReconciler.clientTickEnded();
         if (!event.isSynthetic()) player.bundleDrops.clientTickEnded(player);
+        player.compensatedWorld.unsentSlotStart().tickEnded();
         player.horseMountLook.clear();
         player.interpolationOptIn.clientTickEnded();
         player.sprintState.onTickEndReceived();
@@ -1575,6 +1580,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 player.serverSwingEcho.classify(swing.hand(), player.lastTransactionReceived.get());
             }
             if (!player.isBedrockMovement() && sentAfterAiStepStart(packet)) onAiStepStarted(player);
+            // The checks of a dig read the level an earlier tick's START left.
+            if (packet instanceof ServerboundPlayerAction dig)
+                player.compensatedWorld.unsentSlotStart().dug(dig);
             player.checkManager.dispatchEarlyReceive(event);
             // An early cancel ends this packet's dispatch before the ordinary route.
             if (event.isCancelled()) {
