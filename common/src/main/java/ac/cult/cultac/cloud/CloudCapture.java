@@ -202,6 +202,7 @@ public final class CloudCapture implements PlayerObserver {
             "PacketOrderK",
             "PacketOrderL",
             "PacketOrderO",
+            "AutoCart",
             "Simulation",
             "Speed",
             "Strafe",

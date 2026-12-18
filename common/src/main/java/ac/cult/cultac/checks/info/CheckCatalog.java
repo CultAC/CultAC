@@ -70,6 +70,7 @@ import ac.cult.cultac.checks.impl.cloud.CloudCombatExperimental;
 import ac.cult.cultac.checks.impl.cloud.CloudExploit;
 import ac.cult.cultac.checks.impl.cloud.CloudExploitExperimental;
 import ac.cult.cultac.checks.impl.combat.AutoCart;
+import ac.cult.cultac.checks.impl.combat.AutoCartCycle;
 import ac.cult.cultac.checks.impl.combat.BedrockEntityHitboxes;
 import ac.cult.cultac.checks.impl.combat.BedrockEntityReach;
 import ac.cult.cultac.checks.impl.combat.BedrockPlayerHitboxes;
@@ -287,6 +288,7 @@ public final class CheckCatalog {
             check(CrystalC.class, COMBAT),
             check(CrystalD.class, COMBAT),
             check(AutoCart.class, COMBAT),
+            check(AutoCartCycle.class, COMBAT),
             check(PlayerHitboxes.class, COMBAT),
             check(PlayerReach.INFO, COMBAT),
             check(SelfInteract.class, COMBAT),

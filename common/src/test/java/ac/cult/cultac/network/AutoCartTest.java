@@ -11,16 +11,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.combat.AutoCart;
+import ac.cult.cultac.checks.impl.combat.AutoCartCycle;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.ProtocolResolutionException;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.utils.inventory.Inventory;
 import ac.grim.grimac.api.event.events.FlagEvent;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,9 +35,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
 /**
- * AutoCart observes TNT minecart play no vanilla 1.21.2+ client sends in a tick, and the cadence of every cart and shot,
- * and reports it to the player's observer only. Each case runs twice, with AutoCart and with it switched off: every
- * check's violations and every flag event match, so AutoCart adds no violation, flag, alert or punishment.
+ * AutoCart flags TNT minecart play no vanilla 1.21.2+ client sends in a tick, and AutoCartCycle reports the cadence of
+ * every cart and shot to the player's observer only. Each case runs twice, with both checks and with both switched off:
+ * AutoCart adds one violation and one flag event per in-tick shape, AutoCartCycle none, every other check's violations
+ * match, and every hand ends up holding the same stacks, so neither changes a packet.
  */
 class AutoCartTest {
     /** A real sequence: [slot, use_item_on rail at y 63, slot, use_item_on cart at y 64] in one client tick. */
@@ -253,7 +257,7 @@ class AutoCartTest {
     }
 
     /**
-     * A client without tick ends is never judged. The fixture simulates no use for one: each use runs AutoCart's
+     * A client without tick ends is never judged. The fixture simulates no use for one: each use runs AutoCartCycle's
      * handler, which reads the stack ahead of the client's own use, and then fails in the block simulation.
      */
     @Test
@@ -349,7 +353,7 @@ class AutoCartTest {
             w.select(CART_SLOT);
             w.useOnRail();
             w.tickEnd();
-            w.f.player.checkManager.getCheck(AutoCart.class).onNewLocalPlayer();
+            cycle(w).onNewLocalPlayer();
             w.select(CROSSBOW_SLOT);
             w.useItem(Hand.MAIN_HAND);
             w.tickEnd();
@@ -401,9 +405,40 @@ class AutoCartTest {
     void aPlayerExemptFromAutoCartIsNotObserved() throws Exception {
         assertShapes(withAndWithout(w -> {
             JavaTickFixture.setField(Check.class, autoCart(w), "exemptPermission", true);
+            JavaTickFixture.setField(Check.class, cycle(w), "exemptPermission", true);
             railThenCart(w);
+            w.select(CROSSBOW_SLOT);
+            w.useItem(Hand.MAIN_HAND);
             w.tickEnd();
         }));
+    }
+
+    /** AutoCart stops while no punishments.yml group holds it under skip-unheld-checks; the cycle still runs. */
+    @Test
+    void anUnheldAutoCartLeavesTheCycleObserved() throws Exception {
+        var observed = withAndWithout(w -> {
+            autoCart(w).hold(false, true, false);
+            railThenCart(w);
+            w.select(CROSSBOW_SLOT);
+            w.useItem(Hand.MAIN_HAND);
+            w.tickEnd();
+        });
+        assertShapes(observed, "cycle");
+    }
+
+    @Test
+    void aHeldAgainAutoCartJudgesFromTheNextUse() throws Exception {
+        assertShapes(withAndWithout(w -> {
+            autoCart(w).hold(false, true, false);
+            w.select(RAIL_SLOT);
+            w.useOnFloor();
+            autoCart(w).hold(true, true, false);
+            w.select(CART_SLOT);
+            w.useOnRail();
+            w.tickEnd();
+            railThenCart(w);
+            w.tickEnd();
+        }), "cart_and_switch");
     }
 
     private static void railThenCart(CartTickFixture w) {
@@ -438,6 +473,10 @@ class AutoCartTest {
         return w.f.player.checkManager.getCheck(AutoCart.class);
     }
 
+    private static AutoCartCycle cycle(CartTickFixture w) {
+        return w.f.player.checkManager.getCheck(AutoCartCycle.class);
+    }
+
     private static void assertShapes(List<String> observed, String... shapes) {
         assertEquals(shapes.length, observed.size(), observed.toString());
         for (int i = 0; i < shapes.length; i++) {
@@ -458,30 +497,43 @@ class AutoCartTest {
     }
 
     /**
-     * {@code scenario} with AutoCart and with it switched off: every check's violations and flag events match, and
-     * AutoCart counts no violation. AutoCart's observations in the run with it.
+     * {@code scenario} with both checks and with both switched off: AutoCart counts one violation and raises one flag
+     * event per in-tick shape, AutoCartCycle counts none, and every other check's violations and every hand's stacks
+     * match. The checks' observations in the run with them.
      */
     private static List<String> withAndWithout(Fixture fixture, Scenario scenario) throws Exception {
         Outcome with = run(fixture, true, scenario);
         Outcome without = run(fixture, false, scenario);
-        assertEquals(without.violations, with.violations);
-        assertEquals(without.flagEvents, with.flagEvents);
+        int inTick = (int) with.observed.stream()
+                .filter(seen -> seen.startsWith("shape=cart_and_switch,") || seen.startsWith("shape=cart_two_spots,"))
+                .count();
         assertEquals(List.of(), without.observed);
-        assertEquals(0, with.violations.get("AutoCart"));
+        assertEquals(inTick, with.violations.remove("AutoCart").doubleValue());
+        assertEquals(0, with.violations.remove("AutoCartCycle").doubleValue());
+        without.violations.remove("AutoCart");
+        without.violations.remove("AutoCartCycle");
+        assertEquals(without.violations, with.violations);
+        assertEquals(without.flagEvents + inTick, with.flagEvents);
+        assertEquals(without.stacks, with.stacks);
         return with.observed;
     }
 
-    private record Outcome(Map<String, Double> violations, int flagEvents, List<String> observed) {}
+    private record Outcome(Map<String, Double> violations, int flagEvents, List<String> observed, List<String> stacks) {}
 
-    private static Outcome run(Fixture fixture, boolean autoCart, Scenario scenario) throws Exception {
+    private static Outcome run(Fixture fixture, boolean checks, Scenario scenario) throws Exception {
         try (var w = fixture.create()) {
+            w.f.player.setExperimentalChecks(true);
             AutoCart check = autoCart(w);
-            check.setSwitchedOff(!autoCart);
+            AutoCartCycle cycle = cycle(w);
+            check.setEnabled(true);
+            check.reload();
+            check.setSwitchedOff(!checks);
+            cycle.setSwitchedOff(!checks);
             List<String> observed = new ArrayList<>();
             w.f.player.observer = new PlayerObserver() {
                 @Override
                 public void flagged(Check flagged, double violations, Supplier<String> verbose) {
-                    if (flagged == check) observed.add(verbose.get());
+                    if (flagged == check || flagged == cycle) observed.add(verbose.get());
                 }
             };
             AtomicInteger events = new AtomicInteger();
@@ -502,7 +554,15 @@ class AutoCartTest {
                     violations.put(named.getLatestName(), named.getViolations());
                 }
             }
-            return new Outcome(violations, events.get(), observed);
+            List<String> stacks = new ArrayList<>();
+            var storage = w.f.player.getInventory().inventory.getInventoryStorage();
+            for (int slot = 0; slot < 9; slot++) stacks.add(stack(storage.getItem(Inventory.HOTBAR_OFFSET + slot)));
+            stacks.add(stack(storage.getItem(Inventory.SLOT_OFFHAND)));
+            return new Outcome(violations, events.get(), observed, stacks);
         }
+    }
+
+    private static String stack(SimItemStack stack) {
+        return stack.itemKey() + " x" + stack.count() + " " + stack.components();
     }
 }

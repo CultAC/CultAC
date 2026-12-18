@@ -108,8 +108,11 @@ checks:
     summary: "Hit an end crystal, then mined and placed at the same moment"
     details: "A hit on a crystal and mining a block can't happen at the same moment, and you can't place while mining. Crystal speed-up mods and auto crystal cheats do all three at once."
   AutoCart:
-    summary: "Rail, TNT minecart and crossbow play, some in ways the game can't"
-    details: "A tick aims at one block and a hand holds one item, so the game can't place a rail and a cart, or a cart and a crossbow shot, from one hand in a tick, nor use two blocks. How fast a shot follows a cart is also recorded; normal play does that too. Evidence only, not proof of a cheat."
+    summary: "Placed a TNT minecart with a rail, a shot or a second block in a tick"
+    details: "A tick aims at one block and a hand holds one item, so the game can't place a rail and a cart, or a cart and a crossbow shot, from one hand in a tick, nor use two blocks. Auto cart cheats do this to place and fire a TNT minecart at once."
+  AutoCartCycle:
+    summary: "How soon a crossbow shot follows a TNT minecart"
+    details: "Records how many ticks pass from a rail and a TNT minecart to the crossbow shot that sets it off, and how far the player turned on the way. Normal play does this too. Evidence only, not proof of a cheat."
   PlayerHitboxes:
     summary: "Hit a player without aiming at them"
     details: "Your crosshair has to be on a player to hit them. Hitbox cheats make other players' hitboxes bigger so they're easier to hit, and KillAura can hit without aiming at all."
