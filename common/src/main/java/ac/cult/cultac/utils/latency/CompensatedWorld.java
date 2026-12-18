@@ -1120,6 +1120,14 @@ public class CompensatedWorld {
      */
     public void holdClientOnly(BlockPos pos, int state, int sequence) {
         if (player.isBedrockMovement()) return;
+        long position = pos.asLong();
+        // A later click of this client tick selects with the pick taken before this write, as for a forwarded use.
+        if (selectionSnapshotActive && !selectionOriginalStates.containsKey(position)) {
+            boolean held = !clientOnlyView && clientOnly.holds(position);
+            selectionOriginalStates.put(position, held ? clientOnly.state(position) : getBlockStateIdAt(pos));
+            if (!selectionOriginalBlockEntities.containsKey(position))
+                selectionOriginalBlockEntities.put(position, clientBlockEntities.stored(pos));
+        }
         clientOnly.hold(
                 pos.asLong(),
                 ViaClientBlockShapeMappings.clientBlockStateId(player, stateIdOrAir(state)),
