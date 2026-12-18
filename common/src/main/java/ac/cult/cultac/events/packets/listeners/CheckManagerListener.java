@@ -315,6 +315,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             if (packet.hasRotation() && !passengerRotation) player.lookPlaceRecheck.yawKnown(packet.yaw());
             player.lookPlaceRecheck.tickEnded();
             player.blockActionReconciler.clientTickEnded();
+            player.bundleDrops.movementSent(player);
             laterMovementThisClientTick = state.sentPositionCache.tickSentMovement()
                     && player.user.getCultConnection().runtime().supports(ServerboundPackets.CLIENT_TICK_END);
             // Before the pre-prediction checks: a setback they raise rejects this movement.
@@ -1330,6 +1331,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (event.getPhase() != ConnectionPhase.PLAY) return;
         player.lookPlaceRecheck.tickEnded();
         player.blockActionReconciler.clientTickEnded();
+        if (!event.isSynthetic()) player.bundleDrops.clientTickEnded(player);
         player.horseMountLook.clear();
         player.interpolationOptIn.clientTickEnded();
         player.sprintState.onTickEndReceived();
@@ -1415,6 +1417,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (!event.isSynthetic()) state.sentPositionCache.onClientTickEnd();
 
         player.endCountedClientTick();
+        if (!event.isSynthetic()) player.bundleDrops.clientTickCounted();
         if (ticked) state.localPlayerTickedSinceSpawn = true;
         // ClientLevel#tickPassenger runs Entity#rideTick even while LocalPlayer#tick waits for the client to load.
         if (aiStep || player.compensatedEntities.getSelf().inVehicle()) {
