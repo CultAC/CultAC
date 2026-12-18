@@ -39,6 +39,7 @@ public final class ItemTypes {
     public static final ItemDefinition SHIELD = item("minecraft:shield");
     public static final ItemDefinition SPYGLASS = item("minecraft:spyglass");
     public static final ItemDefinition TADPOLE_BUCKET = item("minecraft:tadpole_bucket");
+    public static final ItemDefinition TNT_MINECART = item("minecraft:tnt_minecart");
     public static final ItemDefinition TRIDENT = item("minecraft:trident");
     public static final ItemDefinition TROPICAL_FISH_BUCKET = item("minecraft:tropical_fish_bucket");
     public static final ItemDefinition WARPED_FUNGUS_ON_A_STICK = item("minecraft:warped_fungus_on_a_stick");

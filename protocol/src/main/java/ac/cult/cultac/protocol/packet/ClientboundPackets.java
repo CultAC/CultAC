@@ -26,6 +26,7 @@ import ac.cult.cultac.protocol.codec.entity.MoveMinecartCodec;
 import ac.cult.cultac.protocol.codec.entity.PlayerCombatKillCodec;
 import ac.cult.cultac.protocol.codec.entity.PlayerInfoRemoveCodec;
 import ac.cult.cultac.protocol.codec.entity.PlayerInfoUpdateCodec;
+import ac.cult.cultac.protocol.codec.entity.ProjectilePowerCodec;
 import ac.cult.cultac.protocol.codec.entity.RemoveEntitiesCodec;
 import ac.cult.cultac.protocol.codec.entity.RemoveMobEffectCodec;
 import ac.cult.cultac.protocol.codec.entity.RotateHeadCodec;
@@ -89,6 +90,7 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerInfoUpdate;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerLookAt;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerPosition;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerRotation;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundProjectilePower;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveEntities;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveMobEffect;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
@@ -204,6 +206,8 @@ public final class ClientboundPackets {
     /** Sent from 26.4, where explosions push the player with it. */
     public static final PacketType<ClientboundAddEntityMotion> ADD_ENTITY_MOTION =
             PLAY.add("add_entity_motion", ClientboundAddEntityMotion.class, new AddEntityMotionCodec());
+    public static final PacketType<ClientboundProjectilePower> PROJECTILE_POWER =
+            PLAY.add("projectile_power", ClientboundProjectilePower.class, new ProjectilePowerCodec());
     public static final PacketType<ClientboundSetPassengers> SET_PASSENGERS =
             PLAY.add("set_passengers", ClientboundSetPassengers.class, new SetPassengersCodec());
     public static final PacketType<ClientboundSetCamera> SET_CAMERA =

@@ -45,7 +45,7 @@ class LabelConfirmTest {
         replies.get(1).complete(new LabelClient.Reply(201, "{\"id\":\"" + ID + "\"}"));
 
         assertEquals(
-                List.of("Labelled Notch cheating (KillAura, Crystal Aura), high confidence (last 1 day)"), plain());
+                List.of("Labelled Notch cheating (AimAssist, Crystal Aura), high confidence (last 1 day)"), plain());
         assertEquals(NamedTextColor.GREEN, sent.get(0).color());
         assertNull(sent.get(0).clickEvent());
     }
@@ -70,7 +70,7 @@ class LabelConfirmTest {
     private void confirm(boolean online, boolean refuseLater) {
         LabelWizard wizard = new LabelWizard(NOTCH, 7);
         wizard.choose(Verdict.CHEATING);
-        wizard.toggle("killaura");
+        wizard.toggle("aimassist");
         wizard.toggle("crystalaura");
         wizard.window(LabelWizard.HIGH, 1f, NOW);
         List<LabelRequest.Window> windows = wizard.labels(null);

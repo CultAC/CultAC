@@ -179,6 +179,9 @@ public class CompensatedWorld {
     private boolean clientboundUnresolved;
     private boolean levelUnresolved;
     private boolean isCurrentlyPredicting = false;
+    // A prediction of an earlier client tick, which this tick's pick already sees.
+    private boolean predictingEarlierTick;
+    private final UnsentSlotStart unsentSlotStart;
     private final Long2IntOpenHashMap selectionOriginalStates = new Long2IntOpenHashMap();
     private final Long2ObjectOpenHashMap<BlockEntityData> selectionOriginalBlockEntities =
             new Long2ObjectOpenHashMap<>();
@@ -208,6 +211,7 @@ public class CompensatedWorld {
         this.geometry = new ClientBlockGeometry(this);
         this.clientBlockEntities = new CompensatedBlockEntities(player);
         this.pistons = new CompensatedWorldPistons(player, this);
+        this.unsentSlotStart = new UnsentSlotStart(player);
         chunks = new Long2ObjectOpenHashMap<>(81, 0.5f);
         chunkPositions = LongSets.unmodifiable(chunks.keySet());
     }
@@ -238,6 +242,7 @@ public class CompensatedWorld {
     public static final class CachedChunk {
         private final CachedSection[] sections;
         private final int transaction;
+        private int loadedTransaction;
         private MotionHeightmap motionHeightmap;
         private final List<WorldPackets.BlockEntityUpdate> blockEntities;
         private static final AtomicReferenceArray<int[]> UNIFORM_BIOMES = new AtomicReferenceArray<>(1024);
@@ -258,6 +263,7 @@ public class CompensatedWorld {
                 int[][] biomes) {
             this.sections = sections;
             this.transaction = transaction;
+            this.loadedTransaction = transaction;
             this.blockEntities = List.copyOf(blockEntities);
             replaceBiomes(biomes);
         }
@@ -438,6 +444,11 @@ public class CompensatedWorld {
 
         public int getTransaction() {
             return transaction;
+        }
+
+        /** The transaction from which the client has held a column at this position without a gap. */
+        public int getLoadedTransaction() {
+            return loadedTransaction;
         }
 
         public void setSection(int sectionIndex, CachedSection section) {
@@ -830,6 +841,8 @@ public class CompensatedWorld {
         answeredWith.clear();
         refusedUnapplied.clear();
         refusedUnsupported.clear();
+        unsentSlotStart.clear();
+        player.clientSideCrystals.clear();
     }
 
     /** {@link #handlePredictionConfirmation(int, int)} behind a ping of its own. */
@@ -845,6 +858,7 @@ public class CompensatedWorld {
      */
     public boolean handlePredictionConfirmation(int prediction, int transaction) {
         answeredPredictionSequence = Math.max(answeredPredictionSequence, prediction);
+        unsentSlotStart.answered(prediction, transaction);
         boolean refusedUnderClient = false;
         // The server acknowledges the sequence each action carried; a vanilla client sends its prediction counter
         // there, so a batch ends at the acknowledgement of its own sequence. Every batch is scanned.
@@ -1148,7 +1162,8 @@ public class CompensatedWorld {
 
     /**
      * Shows the states only the client holds in place of the server's, as the ClientLevel has them. Off outside a
-     * prediction that asks for it; no state is held or ended while it is on.
+     * prediction that asks for it; no state is held or ended while it is on, except that a block prediction written at
+     * a held position replaces the hold and keeps the server's state as its original.
      */
     public void setClientOnlyView(boolean view) {
         if (clientOnlyView == view) return;
@@ -1160,6 +1175,29 @@ public class CompensatedWorld {
         } finally {
             viewWrite = false;
         }
+    }
+
+    /** Whether {@link #setClientOnlyView} shows the states only the client holds. */
+    public boolean showsClientOnly() {
+        return clientOnlyView;
+    }
+
+    /**
+     * Shows the ClientLevel, with the states only the client holds, when one lies in a block {@code box} touches and no
+     * other view already decides the states shown. The caller ends a view this turned on with
+     * {@link #setClientOnlyView}{@code (false)}.
+     */
+    public boolean showClientLevel(SimpleCollisionBox box) {
+        if (clientOnlyView || clientOnly.isEmpty() || restViewOn || !serverStateView.isEmpty()) return false;
+        if (!clientOnly.holdsWithin(
+                (int) Math.floor(box.minX),
+                (int) Math.floor(box.minY),
+                (int) Math.floor(box.minZ),
+                (int) Math.floor(box.maxX),
+                (int) Math.floor(box.maxY),
+                (int) Math.floor(box.maxZ))) return false;
+        setClientOnlyView(true);
+        return true;
     }
 
     /** {@link #setClientOnlyView} for the state at {@code position} alone. */
@@ -1459,6 +1497,43 @@ public class CompensatedWorld {
                 clientPredictionSequence, new PredictionBatch(wireSequence, toApplyBlocks));
     }
 
+    public UnsentSlotStart unsentSlotStart() {
+        return unsentSlotStart;
+    }
+
+    /**
+     * Predicts {@code action}, which the client took in an earlier tick under the counter {@code localSequence} and the
+     * wire sequence {@code wireSequence}, so this tick's pick sees it. An acknowledgement of that sequence written ahead
+     * of the ping {@code answeredBy} ends it at that ping, as {@link #handlePredictionConfirmation(int, int)} would
+     * have; {@link UnsentSlotStart#NOT_ANSWERED} leaves it to the acknowledgement still to come.
+     */
+    public void predictEarlierAction(int localSequence, int wireSequence, int answeredBy, Runnable action) {
+        if (isCurrentlyPredicting || serverIsCurrentlyProcessingThesePredictions.containsKey(localSequence)) return;
+        List<BlockPos> current = currentlyChangedBlocks;
+        int currentWire = clientWireSequence;
+        List<BlockPos> blocks = new LinkedList<>();
+        currentlyChangedBlocks = blocks;
+        clientWireSequence = wireSequence;
+        isCurrentlyPredicting = true;
+        predictingEarlierTick = true;
+        try {
+            action.run();
+        } finally {
+            isCurrentlyPredicting = false;
+            predictingEarlierTick = false;
+            currentlyChangedBlocks = current;
+            clientWireSequence = currentWire;
+        }
+        if (blocks.isEmpty()) return;
+        PredictionBatch batch = new PredictionBatch(wireSequence, blocks);
+        if (answeredBy == UnsentSlotStart.NOT_ANSWERED) {
+            serverIsCurrentlyProcessingThesePredictions.put(localSequence, batch);
+            return;
+        }
+        serverAnswered(batch, answeredBy, false, false);
+        applyBlockChanges(blocks, answeredBy, wireSequence);
+    }
+
     /** The highest sequence among predictions no acknowledgement has ended, or -1 when there are none. */
     public int highestUnacknowledgedPredictionSequence() {
         int highest = -1;
@@ -1668,19 +1743,21 @@ public class CompensatedWorld {
         BlockPos asVector = new BlockPos(x, y, z);
         BlockPrediction prediction = originalServerBlocks.get(asVector.asLong());
         int original = getBlockStateIdAt(asVector);
-        if (isCurrentlyPredicting && selectionSnapshotActive) {
+        if (isCurrentlyPredicting && selectionSnapshotActive && !predictingEarlierTick) {
             selectionOriginalStates.putIfAbsent(asVector.asLong(), original);
             if (!selectionOriginalBlockEntities.containsKey(asVector.asLong()))
                 selectionOriginalBlockEntities.put(asVector.asLong(), clientBlockEntities.stored(asVector));
         }
 
         if (isCurrentlyPredicting && player.isBedrockMovement()) bedrockClientWrites.add(asVector.asLong());
+        int serverState = isCurrentlyPredicting && clientOnlyView && clientOnly.holds(asVector.asLong())
+                ? clientOnly.state(asVector.asLong())
+                : original;
         if (isCurrentlyPredicting) clientOnly.forget(asVector.asLong());
         if (isCurrentlyPredicting && !player.isBedrockMovement()) {
             if (prediction == null) {
                 boolean isPlayerTryingToDisableCult =
                         player.getSetbackTeleportUtil().shouldBlockMovement();
-                int serverState = getBlockStateIdAt(asVector);
                 originalServerBlocks.put(
                         asVector.asLong(),
                         new BlockPrediction(
@@ -1718,7 +1795,7 @@ public class CompensatedWorld {
 
         if (isCurrentlyPredicting) player.compensatedEntities.clientItems.predictedBlockChange(x, y, z);
         applyBlockChangeRawDANGER(x, y, z, newState, asVector);
-        geysers.updateBlock(asVector, original, newState);
+        geysers.updateBlock(asVector, serverState, newState);
         if (debugBlockChanges && isCurrentlyPredicting && getBlockStateIdAt(asVector) == newState) {
             String state = DataTables.defaults().registry().serialize(newState);
             if (state.startsWith("minecraft:")) state = state.substring("minecraft:".length());
@@ -2796,6 +2873,9 @@ public class CompensatedWorld {
                     && dimension.equals(previousDimension)
                     && previous.sectionCount() == chunk.sectionCount())
                 chunk.motionHeightmap = previous.motionHeightmap;
+            // ClientChunkCache#replaceWithPacketData refills the loaded LevelChunk: the column never unloads.
+            if (previous != null && dimension.equals(previousDimension))
+                chunk.loadedTransaction = previous.loadedTransaction;
 
             sectionPoolLeases.retain(dimension, chunkX, chunkZ, chunk.sectionCount());
             internChunkSections(chunk, dimension, chunkX, chunkZ);

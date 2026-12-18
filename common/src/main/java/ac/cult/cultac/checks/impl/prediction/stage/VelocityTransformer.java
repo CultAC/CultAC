@@ -841,7 +841,7 @@ public class VelocityTransformer {
             input = input.withY(d1, "Horse jump");
             if (simulationContext.getHorseInputs().z > 0.0F) {
                 input = input.add(
-                        new Vec3(-0.4F * f2 * horse.horseJump, 0.0D, 0.4F * f3 * horse.horseJump),
+                        new Vec3(-0.4F * f2 * (float) horse.horseJump, 0.0D, 0.4F * f3 * (float) horse.horseJump),
                         "Horse horizontal jump");
             }
         }
@@ -860,9 +860,12 @@ public class VelocityTransformer {
 
             final double f = horse.horseJump;
 
-            final float xRotRadians = simulationContext.getXRot() * ((float) Math.PI / 180F);
-            final float f2 = simulationContext.getTrig().sin(xRotRadians);
-            final float f3 = simulationContext.getTrig().cos(xRotRadians);
+            // Entity#calculateViewVector of the camel's own rotation.
+            final float yawRadians = -simulationContext.getXRot() * ((float) Math.PI / 180F);
+            final float pitchCos =
+                    simulationContext.getTrig().cos(simulationContext.getYRot() * ((float) Math.PI / 180F));
+            final float f2 = simulationContext.getTrig().sin(yawRadians) * pitchCos;
+            final float f3 = simulationContext.getTrig().cos(yawRadians) * pitchCos;
 
             final double blockSpeedFactor = CultMath.lerp(
                     (float) horse.movementEfficiency,
@@ -873,7 +876,7 @@ public class VelocityTransformer {
                     1.0F);
 
             final double scale = 22.2222F * f * horse.movementSpeedAttribute * blockSpeedFactor;
-            Vec3 dashVec = new Vec3(-f2, 0.0, f3)
+            Vec3 dashVec = new Vec3(f2, 0.0, f3)
                     .multiply(1.0, 0.0, 1.0)
                     .normalize()
                     .multiply(scale, scale, scale)

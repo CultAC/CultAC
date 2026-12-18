@@ -233,11 +233,15 @@ final class CheckInfoLines {
     }
 
     static List<Component> overview(Sender sender, View view) {
+        return overview(sender, view, List.of(CheckCategory.values()));
+    }
+
+    static List<Component> overview(Sender sender, View view, List<CheckCategory> categories) {
         List<Component> lines = new ArrayList<>();
         lines.add(render(
                 sender,
                 view.template("info-groups-header")));
-        for (CheckCategory category : CheckCategory.values()) {
+        for (CheckCategory category : categories) {
             Map<String, Object> values = Map.of(
                     "category", view.texts().label(category),
                     "count", view.count(CheckCatalog.byCategory(category)));
@@ -254,6 +258,13 @@ final class CheckInfoLines {
     static List<Component> group(Sender sender, View view, CheckCategory category) {
         List<CheckCatalog.Entry> entries = CheckCatalog.byCategory(category);
         List<Component> lines = new ArrayList<>();
+        if (entries.isEmpty()) {
+            lines.add(render(
+                    sender,
+                    view.template("info-group-empty"),
+                    Map.of("category", view.texts().label(category))));
+            return lines;
+        }
         lines.add(render(
                 sender,
                 view.template("info-group-header"),

@@ -18,6 +18,7 @@ import ac.cult.cultac.utils.data.ClientAttackStrength;
 import ac.cult.cultac.utils.data.ClientCombatAttributes;
 import ac.cult.cultac.utils.data.ClientSprintState.AttackReset;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityHurtingProjectile;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import java.util.OptionalInt;
@@ -119,7 +120,10 @@ public class PacketPlayerAttack {
         CompensatedEntities entities = player.compensatedEntities;
         PacketEntity held = entities.getEntity(entityId);
         if (held != null) {
-            if (EntityTypeUtil.isPickable(held.type)) onLocalAttack(player, clientHurt(held.type), true);
+            if (EntityTypeUtil.isPickable(held.type)) {
+                onLocalAttack(player, clientHurt(held.type), true);
+                if (held instanceof PacketEntityHurtingProjectile projectile) projectile.onLocalAttack(player);
+            }
             return;
         }
         int unproven = entities.unprovenEntityType(entityId);

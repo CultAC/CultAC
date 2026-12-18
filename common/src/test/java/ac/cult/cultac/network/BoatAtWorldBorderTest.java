@@ -14,6 +14,7 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundInitializeBorder;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetBorderLerpSize;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetBorderSize;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.enums.BoatEntityStatus;
@@ -228,5 +229,45 @@ class BoatAtWorldBorderTest {
         f.tickEnd();
         f.player.checkManager.getSimulationProcessor().seedStartingVelocity(Vec3.ZERO);
         return seat;
+    }
+
+    @Test
+    void aSizePacketNotYetHandledLeavesTheRunningLerpMoving() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            initializeBorder(f, SIZE);
+            Vec3 seat = mount(f, 62, new Vec3(X, FALLING_Y, 800.0 - 2.72));
+            f.rideTick(seat, true);
+            f.rideTick(seat, true);
+            var lerp = new ClientboundSetBorderLerpSize(SIZE, SIZE + 4.0, 100L);
+            f.player
+                    .checkManager
+                    .getWorldBorder()
+                    .onSetBorderLerpSize(
+                            new PacketSendEvent<>(
+                                    f.fixture.user,
+                                    ConnectionPhase.PLAY,
+                                    ClientboundPackets.SET_BORDER_LERP_SIZE,
+                                    lerp,
+                                    false),
+                            f.player,
+                            lerp);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.player.sendTransaction();
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.rideTick(seat, true);
+            var size = new ClientboundSetBorderSize(SIZE);
+            f.player
+                    .checkManager
+                    .getWorldBorder()
+                    .onSetBorderSize(
+                            new PacketSendEvent<>(
+                                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_BORDER_SIZE, size, false),
+                            f.player,
+                            size);
+            f.rideTick(seat, true);
+            f.rideTick(seat, true);
+            f.rideTick(seat, false);
+            assertEquals(0.0, groundViolations(f));
+        }
     }
 }

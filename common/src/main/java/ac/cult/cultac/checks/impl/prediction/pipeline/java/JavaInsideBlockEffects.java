@@ -93,6 +93,22 @@ public final class JavaInsideBlockEffects {
                 player, context, start, recordedStart(result), start.add(movement), attemptedMovement(result));
     }
 
+    /** The box holding every block {@link #scan} and the travel's block effects read for {@code movement}. */
+    public static SimpleCollisionBox reach(PredictionResult result, Vec3 movement) {
+        var context = result.getSimulationContext();
+        Vec3 start = context.getStart();
+        Vec3 contextEnd = context.getEnd();
+        SimpleCollisionBox to = context.getToActualPose(new SimpleCollisionBox())
+                .offset(
+                        start.x + movement.x - contextEnd.x,
+                        start.y + movement.y - contextEnd.y,
+                        start.z + movement.z - contextEnd.z);
+        return to.copy()
+                .offset(-movement.x, -movement.y, -movement.z)
+                .union(to)
+                .inflate(1.0, 1.0, 1.0);
+    }
+
     /**
      * Where the travel's Entity#move began and recorded its movement from: the tick start, or where
      * AbstractBoat#floatBoat's water-entry setPos left the boat. Null when it recorded none: Entity#move records
@@ -397,8 +413,9 @@ public final class JavaInsideBlockEffects {
             return new State(
                     fall == null ? distance : fall.finish(scan.actor(), distance, landed, velocity.y), velocity, null);
         ClientVersion version = context == null ? player.getClientVersion() : context.getVersion();
-        Vec3 originalMovement = axisOrderMovement(version, scan.originalMovement(), scan.movement(), velocity);
         PacketEntity actor = scan.actor();
+        Vec3 originalMovement = axisOrderMovement(
+                zeroesCollidedAxes(version, context, actor), scan.originalMovement(), scan.movement(), velocity);
         boolean shulker = actor.type == EntityTypeIds.SHULKER;
         State[] current = {new State(distance, shulker ? Vec3.ZERO : velocity, null)};
         Vec3 end = scan.end();
@@ -633,19 +650,31 @@ public final class JavaInsideBlockEffects {
     }
 
     /**
-     * The movement whose {@code Direction#axisStepOrder} the 1.21.11 Entity#checkInsideBlocks replays for the move
-     * that leaves {@code carry}. Entity#move zeroes the deltaMovement of a collided horizontal axis, so a carry with
-     * both horizontal axes nonzero comes from a move that collided on neither and recorded the {@code moved} delta.
-     * A carry ordered unlike the moved delta did not come from that recorded move and keeps the attempted order.
+     * The movement whose {@code Direction#axisStepOrder} Entity#checkInsideBlocks replays for the move that leaves
+     * {@code carry}. When Entity#move leaves a collided horizontal axis's deltaMovement at zero, a carry with both
+     * horizontal axes nonzero comes from a move that collided on neither and recorded the {@code moved} delta. A
+     * carry ordered unlike the moved delta did not come from that recorded move and keeps the attempted order.
      */
-    static Vec3 axisOrderMovement(ClientVersion version, Vec3 attempted, Vec3 moved, Vec3 carry) {
+    static Vec3 axisOrderMovement(boolean zeroesCollidedAxes, Vec3 attempted, Vec3 moved, Vec3 carry) {
         if (attempted == null
                 || moved == null
-                || version != ClientVersion.V_1_21_11
+                || !zeroesCollidedAxes
                 || carry.x == 0.0
                 || carry.z == 0.0
                 || xStepsLast(carry) != xStepsLast(moved)) return attempted;
         return new Vec3(moved.x, attempted.y, moved.z);
+    }
+
+    /**
+     * Up to 26.1 Entity#move zeroes a collided horizontal axis; from 26.2 Entity#restituteMovementAfterCollisions sets
+     * it to -v * bounciness, zero when the bounciness attribute is zero or a player not riding is sneaking.
+     */
+    private static boolean zeroesCollidedAxes(ClientVersion version, SimulationContext context, PacketEntity actor) {
+        if (version.isNewerThanOrEquals(ClientVersion.V_1_21_11) && version.isOlderThan(ClientVersion.V_26_2)) {
+            return true;
+        }
+        return version.isNewerThanOrEquals(ClientVersion.V_26_2)
+                && (actor.bounciness == 0.0 || context != null && context.getVehicle() == null && context.isSneaking());
     }
 
     /** Direction#axisStepOrder: YZX when |x| < |z|, else YXZ. */

@@ -73,6 +73,13 @@ import org.jetbrains.annotations.Nullable;
  * instance at most {@value #MAX_PENDING} awaiting answers, and an instance runs at most {@value #MAX_RUNNING}
  * received ones at once and takes {@value #BURST} from one origin in a burst, then one every
  * {@value #REFILL_MILLIS} ms. Each run and each issue and summary is logged as one audit line.
+ *
+ * <p>Pub/sub may lose a message, so an issuer sends the command again, directly and with {@value #ATTEMPT} counting
+ * the tries, to each expected instance it has not heard from {@link #RESEND_MILLIS} after sending it, while the command
+ * still waits for answers. A target that took the command already answers such a retry with the answers it sent for
+ * it, which it keeps for the replay window, instead of running it again; one that never got it runs it. A final answer
+ * that follows a non-final one, which stops the issuer asking, is sent again {@link #REPEAT_MILLIS} after it. An issuer
+ * shows each answer of an instance once.
  */
 final class NetCommands {
     static final String CMD = "net.cmd";
@@ -97,6 +104,14 @@ final class NetCommands {
     static final int BURST = 20;
     /** How often an origin earns back one command of its {@link #BURST}. */
     static final long REFILL_MILLIS = 500;
+    /** When, after sending a command, its issuer sends it again to the expected instances it has not heard from. */
+    static final List<Long> RESEND_MILLIS = List.of(1_000L, 3_000L, 6_000L);
+    /** When, after sending a final answer that follows a non-final one, a target sends it again. */
+    static final List<Long> REPEAT_MILLIS = List.of(2_000L, 5_000L);
+    /** The field of a command sent again: which try it is, from 2. */
+    static final String ATTEMPT = "attempt";
+    /** How many commands' answers a target keeps for retries. */
+    static final int MAX_ANSWERED = 256;
 
     private static final int MAX_LISTED_BACKENDS = 8;
     private static final int MAX_ORIGINS = 256;
@@ -566,6 +581,9 @@ final class NetCommands {
     private final SharedClaims claims;
     private final NetUpdates updates;
     private final Map<String, Request> pending = new ConcurrentHashMap<>();
+    /** The answers sent for the commands run here, by id, kept for the replay window for retries. */
+    private final Map<String, Answered> answers = new ConcurrentHashMap<>();
+
     private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
     private final AtomicInteger running = new AtomicInteger();
     /** Per origin, when its {@link #BURST} is whole again; guarded by itself. */
@@ -794,6 +812,7 @@ final class NetCommands {
         if (here) service.sendLocal(CMD, body);
         if (broadcast) service.broadcast(CMD, body);
         else if (bus && remote.size() == 1) service.send(remote.iterator().next(), CMD, body);
+        if (bus) request.resendLater(body, self);
         return request.done;
     }
 
@@ -986,6 +1005,7 @@ final class NetCommands {
             backends = Target.matching(service.backends(), request.scope());
             if (backends.isEmpty()) return;
         }
+        if (request.attempt() > 1 && replay(request)) return;
         if (!claims.claim(request.id())) return;
         if (!admit(request.origin())) {
             answer(request, Webhook.NONE, Reply.of(false, "refused-rate", Map.of("instance", request.origin())));
@@ -1068,7 +1088,8 @@ final class NetCommands {
             case NetSettings.OBSERVE, NetSettings.PUNISH -> switched(request, backends);
             case NetSettings.TOGGLE -> toggle(request, backends);
             case CHECK -> CompletableFuture.completedFuture(check(request, backends));
-            case NetUpdates.NAME -> updates.run(request.id(), request.origin(), request.name(), request.args());
+            case NetUpdates.NAME ->
+                updates.run(request.origin(), request.name(), request.args(), accepted -> reply(request, accepted));
             default ->
                 CompletableFuture.completedFuture(Reply.of(false, "refused-unsupported", Map.of("cmd", request.cmd())));
         };
@@ -1291,8 +1312,57 @@ final class NetCommands {
                 reply.code());
         LogUtil.info(line);
         if (webhook == Webhook.EVERY) post(line);
-        service.send(request.origin(), REPLY, reply.toJson(request.id()));
+        reply(request, reply);
     }
+
+    /**
+     * Sends {@code reply} to the command's issuer and keeps it for a retry; a final answer after a non-final one is
+     * sent again {@link #REPEAT_MILLIS} later, as its issuer no longer asks.
+     */
+    private void reply(Received request, Reply reply) {
+        JsonObject json = reply.toJson(request.id());
+        long now = clock.getAsLong();
+        if (answers.size() >= MAX_ANSWERED)
+            answers.values().removeIf(kept -> now - kept.at() > EnvelopeCodec.REPLAY_WINDOW_MILLIS);
+        Answered kept = answers.size() >= MAX_ANSWERED
+                ? null
+                : answers.computeIfAbsent(request.id(), id -> new Answered(request.origin(), now, new ArrayList<>()));
+        boolean repeat = false;
+        if (kept != null && kept.origin().equals(request.origin())) {
+            synchronized (kept) {
+                repeat = reply.last() && !kept.replies().isEmpty();
+                kept.replies().add(json);
+            }
+        }
+        service.send(request.origin(), REPLY, json);
+        if (!repeat) return;
+        for (long delay : REPEAT_MILLIS) {
+            try {
+                worker.schedule(() -> service.send(request.origin(), REPLY, json), delay, TimeUnit.MILLISECONDS);
+            } catch (RejectedExecutionException stopped) {
+                return;
+            }
+        }
+    }
+
+    /** Sends a retry's issuer the answers kept for it; false when none are kept, as the command never arrived. */
+    private boolean replay(Received request) {
+        Answered kept = answers.get(request.id());
+        if (kept == null || !kept.origin().equals(request.origin())) return false;
+        if (clock.getAsLong() - kept.at() > EnvelopeCodec.REPLAY_WINDOW_MILLIS) {
+            answers.remove(request.id(), kept);
+            return false;
+        }
+        List<JsonObject> replies;
+        synchronized (kept) {
+            replies = List.copyOf(kept.replies());
+        }
+        for (JsonObject reply : replies) service.send(request.origin(), REPLY, reply);
+        return true;
+    }
+
+    /** The answers sent to {@code origin} for one command, the first at {@code at}; guarded by itself. */
+    private record Answered(String origin, long at, List<JsonObject> replies) {}
 
     private void answered(Envelope envelope) {
         String id;
@@ -1667,7 +1737,8 @@ final class NetCommands {
             UUID uuid,
             boolean console,
             Set<String> granted,
-            List<NetSettings.Record> settings) {
+            List<NetSettings.Record> settings,
+            int attempt) {
         static @Nullable Received parse(Envelope envelope) {
             JsonObject body = envelope.body();
             try {
@@ -1714,7 +1785,8 @@ final class NetCommands {
                         UUID.fromString(from.get("u").getAsString()),
                         from.has("console") && from.get("console").getAsBoolean(),
                         Set.copyOf(granted),
-                        List.copyOf(settings));
+                        List.copyOf(settings),
+                        body.get(ATTEMPT) instanceof JsonPrimitive attempt ? attempt.getAsInt() : 1);
             } catch (RuntimeException malformed) {
                 return null;
             }
@@ -1741,6 +1813,11 @@ final class NetCommands {
         final boolean broadcast;
 
         final Set<String> answered = new TreeSet<>();
+        /** The instances any answer came from. */
+        final Set<String> heard = new TreeSet<>();
+        /** Each instance's last non-final answer, shown once. */
+        final Map<String, Reply> shown = new HashMap<>();
+
         final Webhook webhook;
         final CompletableFuture<Void> done = new CompletableFuture<>();
         volatile @Nullable ScheduledFuture<?> deadline;
@@ -1811,10 +1888,38 @@ final class NetCommands {
                 if (!broadcast && !possible.contains(from)) return;
                 expected.add(from);
             }
+            heard.add(from);
+            if (!reply.last() && reply.equals(shown.put(from, reply))) return;
             sender.sendMessage(line(sender, from, reply));
             if (!reply.last()) return;
             answered.add(from);
             if (answered.containsAll(expected) && answered.containsAll(possible)) finish();
+        }
+
+        /** Sends {@code body} again to the expected instances other than {@code self} not heard from, while it waits. */
+        void resendLater(JsonObject body, String self) {
+            for (int i = 0; i < RESEND_MILLIS.size() && RESEND_MILLIS.get(i) < spec.replyMillis(); i++) {
+                int attempt = i + 2;
+                try {
+                    worker.schedule(() -> resend(body, self, attempt), RESEND_MILLIS.get(i), TimeUnit.MILLISECONDS);
+                } catch (RejectedExecutionException stopped) {
+                    return;
+                }
+            }
+        }
+
+        private void resend(JsonObject body, String self, int attempt) {
+            List<String> silent = new ArrayList<>();
+            synchronized (this) {
+                if (finished) return;
+                for (String instance : expected)
+                    if (!heard.contains(instance) && !older.contains(instance) && !instance.equals(self))
+                        silent.add(instance);
+            }
+            if (silent.isEmpty()) return;
+            JsonObject again = body.deepCopy();
+            again.addProperty(ATTEMPT, attempt);
+            for (String instance : silent) service.send(instance, CMD, again);
         }
 
         synchronized void finish() {

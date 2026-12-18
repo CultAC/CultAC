@@ -14,5 +14,8 @@ public interface CorrectionReissue {
     /** The client is off the vehicle a correction moved: send it as the player's, from where the vehicle left it. */
     void sendDismounted(SetBackData data);
 
+    /** The client left a vehicle resync half answered: return it to the last safe position. */
+    void resyncVehicle(String reason);
+
     boolean isDebug();
 }

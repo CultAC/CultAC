@@ -20,6 +20,8 @@ import ac.cult.cultac.checks.impl.cloud.CloudCombat;
 import ac.cult.cultac.checks.impl.cloud.CloudCombatExperimental;
 import ac.cult.cultac.checks.impl.cloud.CloudExploit;
 import ac.cult.cultac.checks.impl.cloud.CloudExploitExperimental;
+import ac.cult.cultac.checks.impl.combat.AutoCart;
+import ac.cult.cultac.checks.impl.combat.AutoCartCycle;
 import ac.cult.cultac.checks.impl.combat.BedrockEntityHitboxes;
 import ac.cult.cultac.checks.impl.combat.BedrockEntityReach;
 import ac.cult.cultac.checks.impl.combat.BedrockPlayerHitboxes;
@@ -422,11 +424,14 @@ public class CheckManager {
                 new PacketOrderK(player),
                 new PacketOrderL(player),
                 new PacketOrderM(player),
+                new PacketOrderO(player),
                 new SelfInteract(player),
                 new MultiActionsA(player),
                 new MultiActionsB(player),
                 new MultiActionsC(player),
                 new MultiActionsD(player),
+                new AutoCart(player),
+                new AutoCartCycle(player),
                 new MultiActionsE(player),
                 new MultiActionsH(player),
                 new MultiActionsI(player),
@@ -647,6 +652,8 @@ public class CheckManager {
         registerPreReceive(registrations, prePredictionChecks.get(TickTimer.class));
         // Use, release and slot packets are timed at arrival, before other handlers mutate state.
         registerPreReceive(registrations, postPredictionCheck.get(ItemUseBurst.class));
+        // A use is classified by the stack its hand held before the client's own use changed it.
+        registerPreReceive(registrations, packetChecks.get(AutoCartCycle.class));
         registerPreReceive(registrations, prePredictionChecks.get(DumbTimer.class));
         registerPreReceive(registrations, prePredictionChecks.get(CrashA.class));
         registerPreReceive(registrations, prePredictionChecks.get(CrashI.class));
@@ -721,6 +728,7 @@ public class CheckManager {
                 PacketOrderK.class,
                 PacketOrderL.class,
                 PacketOrderM.class,
+                PacketOrderO.class,
                 BadPacketsX.class,
                 MultiInteractA.class,
                 MultiInteractB.class,

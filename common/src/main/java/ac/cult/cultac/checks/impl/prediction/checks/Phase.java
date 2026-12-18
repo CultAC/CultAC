@@ -98,6 +98,10 @@ public class Phase extends Check implements PostPredictionListener {
                 travelScale = context.getScale();
                 oldBox = boxAt(new SimpleCollisionBox(), context.getStart(), 1.8f, false, travelScale);
             }
+            // LocalPlayer#sendPosition withholds a position within 2.0E-4 of xLast, which
+            // ClientPacketListener#handleMovePlayer leaves where the last tick sent it: such a tick still moves the box.
+            Vec3 withheld = complete.getWithheldPosition();
+            if (withheld != null) checkMovement(withheld, false, complete.isExempt());
             return;
         }
         if (context == null || !context.hasTrustedAuthoredInput() || context.getBedrockInput() == null) return;

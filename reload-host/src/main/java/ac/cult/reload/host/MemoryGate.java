@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
@@ -17,11 +18,14 @@ import java.util.function.Consumer;
  * free. Where {@code System.gc()} is a concurrent cycle (Shenandoah, ZGC, G1 with {@code ExplicitGCInvokesConcurrent})
  * it collects first, so runtimes earlier updates unloaded are gone and the heap in use is measured after a full
  * collection; elsewhere a forced collection pauses the server, so it starts from what the last collection left. Without
- * that room it waits up to {@link #WAIT_LIMIT}, measuring again after every collection the JVM runs on its own, and
- * goes on as soon as one frees enough. Past the wait it requests one last collection, unless {@code DisableExplicitGC}
- * forbids it, and refuses if that does not free enough either: a loaded heap answers with a refusal instead of an
- * {@code OutOfMemoryError}. Unloaded runtimes still reachable after a requested collection are reported: something
- * still references their classes.
+ * that room it waits until {@link #WAIT_LIMIT} after it began, measuring again after every collection the JVM runs on its
+ * own, and goes on as soon as one frees enough. Past the wait it requests one last collection, unless
+ * {@code DisableExplicitGC} forbids it, and refuses if that does not free enough either: a loaded heap answers with a
+ * refusal instead of an {@code OutOfMemoryError}. A stopping host ends the wait with a refusal. Unloaded runtimes still
+ * reachable after a requested collection are reported: something still references their classes.
+ *
+ * <p>It runs off the manager thread, which stays free meanwhile to retire and unload the draining runtimes whose memory
+ * the wait is for.
  */
 final class MemoryGate {
     /** The share of the maximum heap an update leaves free for the new runtime. */
@@ -32,7 +36,7 @@ final class MemoryGate {
     static final double MAX_RESERVE = 0.25;
     /** How long a requested collection is waited for; past it the update goes on with what was measured. */
     static final Duration COLLECT_LIMIT = Duration.ofSeconds(30);
-    /** How long an update without room waits for collections to free it before the last requested one. */
+    /** How long after it began an update without room waits for collections, before the last requested one. */
     static final Duration WAIT_LIMIT = Duration.ofSeconds(30);
     /** How often the wait looks for a finished collection. */
     static final long POLL_MILLIS = 100;
@@ -53,8 +57,8 @@ final class MemoryGate {
         /** Whether {@code System.gc()} runs as a concurrent cycle instead of a stop-the-world collection. */
         boolean concurrentCollection();
 
-        /** {@code System.gc()}, waiting at most {@code limit}. */
-        void collect(Duration limit) throws InterruptedException;
+        /** {@code System.gc()}, waiting at most {@code limit}; whether it returned in that time. */
+        boolean collect(Duration limit) throws InterruptedException;
 
         /** Sleeps {@code millis}, the poll while waiting for collections. */
         default void pause(long millis) throws InterruptedException {
@@ -96,26 +100,33 @@ final class MemoryGate {
         return Math.min((long) (max * MAX_RESERVE), Math.max(MIN_RESERVE, (long) (max * RESERVE)));
     }
 
+    void admit(int loaded, List<Unloaded> unloaded) throws Refused, InterruptedException {
+        admit(loaded, unloaded, () -> false);
+    }
+
     /**
      * Returns once there is room for another runtime, collecting and waiting for collections as this JVM allows.
      *
      * @param loaded the runtimes loaded now, which the new one joins
      * @param unloaded the runtimes earlier updates unloaded whose classes may still be in memory
-     * @throws Refused when there is still not room for another runtime after {@link #WAIT_LIMIT}
+     * @param stopping whether the host is stopping, which ends the wait
+     * @throws Refused when there is still not room for another runtime after {@link #WAIT_LIMIT}, or the host stops
      */
-    void admit(int loaded, List<Unloaded> unloaded) throws Refused, InterruptedException {
+    void admit(int loaded, List<Unloaded> unloaded, BooleanSupplier stopping) throws Refused, InterruptedException {
         long started = System.nanoTime();
+        long deadline = started + waitLimit.toNanos();
         boolean explicit = jvm.explicitCollection();
         // Whether a requested collection finished, and whether the usage was measured right after one.
         boolean collected = explicit && jvm.concurrentCollection() && collect();
         boolean full = collected;
         Usage usage = jvm.usage();
         if (!fits(usage, loaded)) {
-            report.accept("CultAC update waiting up to " + waitLimit.toSeconds()
+            long left = Math.max(0, deadline - System.nanoTime());
+            report.accept("CultAC update waiting up to " + TimeUnit.NANOSECONDS.toSeconds(left + 999_999_999)
                     + " s for a collection to free memory: " + describe(usage, full));
-            long deadline = System.nanoTime() + waitLimit.toNanos();
             long seen = jvm.collections();
             while (!fits(usage, loaded) && System.nanoTime() - deadline < 0) {
+                if (stopping.getAsBoolean()) throw new Refused("the host is stopping");
                 jvm.pause(POLL_MILLIS);
                 long now = jvm.collections();
                 if (now == seen) continue;
@@ -123,9 +134,12 @@ final class MemoryGate {
                 usage = jvm.usage();
                 full = false;
             }
-            if (!fits(usage, loaded) && explicit && collect()) {
-                collected = full = true;
-                usage = jvm.usage();
+            if (!fits(usage, loaded)) {
+                if (stopping.getAsBoolean()) throw new Refused("the host is stopping");
+                if (explicit && collect()) {
+                    collected = full = true;
+                    usage = jvm.usage();
+                }
             }
         }
         if (collected) reportRetained(unloaded);
@@ -147,11 +161,10 @@ final class MemoryGate {
                 || usage.metaspaceMax() - usage.metaspaceUsed() >= usage.metaspaceUsed() / Math.max(1, loaded);
     }
 
-    /** @return whether a collection finished */
+    /** @return whether the requested collection finished */
     private boolean collect() throws InterruptedException {
         long before = jvm.collections();
-        jvm.collect(collectLimit);
-        return jvm.collections() != before;
+        return jvm.collect(collectLimit) && jvm.collections() != before;
     }
 
     private void reportRetained(List<Unloaded> unloaded) {
@@ -223,19 +236,21 @@ final class MemoryGate {
 
         @Override
         public boolean concurrentCollection() {
-            if ("true".equals(option("ExplicitGCInvokesConcurrent"))) return true;
+            // Shenandoah turns the option on unless it was turned off; ZGC always collects concurrently.
+            String concurrent = option("ExplicitGCInvokesConcurrent");
             for (GarbageCollectorMXBean collector : ManagementFactory.getGarbageCollectorMXBeans()) {
                 String name = collector.getName();
-                if (name.startsWith("ZGC") || name.startsWith("Shenandoah")) return true;
+                if (name.startsWith("ZGC")) return true;
+                if (name.startsWith("Shenandoah")) return concurrent == null || "true".equals(concurrent);
             }
-            return false;
+            return "true".equals(concurrent);
         }
 
         @Override
-        public void collect(Duration limit) throws InterruptedException {
+        public boolean collect(Duration limit) throws InterruptedException {
             Thread collector =
                     Thread.ofPlatform().daemon().name("cult-update-gc").start(System::gc);
-            collector.join(limit);
+            return collector.join(limit);
         }
 
         private static String option(String name) {

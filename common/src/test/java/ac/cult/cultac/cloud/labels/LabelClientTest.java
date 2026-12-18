@@ -336,11 +336,11 @@ class LabelClientTest {
     void flagsAreCountedPerCheatOverTheWindow() throws Exception {
         status = 200;
         answer = "{\"player\":\"" + PLAYER + "\",\"from\":1000,\"to\":2000,"
-                + "\"flags\":{\"triggerbot\":3,\"killaura\":14,\"autoclicker\":0}}";
+                + "\"flags\":{\"triggerbot\":3,\"aimassist\":14,\"autoclicker\":0}}";
 
         Map<String, Integer> flags = client().flags(PLAYER, 1000, 2000).get(10, TimeUnit.SECONDS);
 
-        assertEquals(Map.of("triggerbot", 3, "killaura", 14, "autoclicker", 0), flags);
+        assertEquals(Map.of("triggerbot", 3, "aimassist", 14, "autoclicker", 0), flags);
         Seen request = seen.get(0);
         assertEquals("GET", request.method());
         assertEquals("/api/v1/labels/flags?player=" + PLAYER + "&from=1000&to=2000", request.uri());
@@ -355,12 +355,12 @@ class LabelClientTest {
         status = 200;
         answer = "<html>oops</html>";
         assertEquals(Map.of(), client().flags(PLAYER, 1, 2).get(10, TimeUnit.SECONDS));
-        assertEquals(Map.of(), LabelClient.flagCounts(new LabelClient.Reply(503, "{\"flags\":{\"killaura\":1}}")));
+        assertEquals(Map.of(), LabelClient.flagCounts(new LabelClient.Reply(503, "{\"flags\":{\"aimassist\":1}}")));
         assertEquals(Map.of(), LabelClient.flagCounts(new LabelClient.Reply(200, "{\"flags\":[1,2]}")));
         assertEquals(Map.of(), LabelClient.flagCounts(new LabelClient.Reply(200, "[]")));
         assertEquals(
-                Map.of("killaura", 2),
-                LabelClient.flagCounts(new LabelClient.Reply(200, "{\"flags\":{\"killaura\":2,\"other\":\"x\"}}")));
+                Map.of("aimassist", 2),
+                LabelClient.flagCounts(new LabelClient.Reply(200, "{\"flags\":{\"aimassist\":2,\"other\":\"x\"}}")));
         LabelClient unreachable = new LabelClient("http://127.0.0.1:1", KEY, HttpClient.newHttpClient(), calls);
         assertEquals(Map.of(), unreachable.flags(PLAYER, 1, 2).get(10, TimeUnit.SECONDS));
     }
@@ -369,12 +369,12 @@ class LabelClientTest {
     void theCatalogIsFetchedWithTheKeyAndReplacesTheCurrentOne() throws Exception {
         try {
             status = 200;
-            answer = "{\"version\":\"0123456789abcdef\",\"cheats\":[{\"id\":\"killaura\",\"name\":\"KillAura\"},"
+            answer = "{\"version\":\"0123456789abcdef\",\"cheats\":[{\"id\":\"aimassist\",\"name\":\"AimAssist\"},"
                     + "{\"id\":\"other\",\"name\":\"Other\"}],\"legacy\":[]}";
 
             assertTrue(client().refreshCatalog().get(10, TimeUnit.SECONDS));
 
-            assertEquals(List.of("killaura", "other"), LabelCatalog.current().ids());
+            assertEquals(List.of("aimassist", "other"), LabelCatalog.current().ids());
             assertEquals("0123456789abcdef", LabelCatalog.current().version());
             Seen request = seen.get(0);
             assertEquals("GET", request.method());
@@ -392,7 +392,7 @@ class LabelClientTest {
         answer = "{\"detail\":\"not found\"}";
         assertFalse(client().refreshCatalog().get(10, TimeUnit.SECONDS));
         status = 200;
-        answer = "{\"version\":\"x\",\"cheats\":[{\"id\":\"killaura\",\"name\":\"KillAura\"}]}";
+        answer = "{\"version\":\"x\",\"cheats\":[{\"id\":\"aimassist\",\"name\":\"AimAssist\"}]}";
         assertFalse(client().refreshCatalog().get(10, TimeUnit.SECONDS));
         LabelClient unreachable = new LabelClient("http://127.0.0.1:1", KEY, HttpClient.newHttpClient(), calls);
         assertFalse(unreachable.refreshCatalog().get(10, TimeUnit.SECONDS));

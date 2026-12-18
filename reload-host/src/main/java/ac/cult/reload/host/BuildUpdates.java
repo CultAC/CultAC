@@ -9,8 +9,10 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -51,7 +53,9 @@ import java.util.regex.Pattern;
  * unless the signature, the jar's size and sha256 and the loader version all hold. Every request has a deadline and a
  * size cap, and downloads only follow redirects to GitHub's release-asset hosts. A request that fails in a way that may
  * pass (no answer in time, a dropped connection, HTTP 5xx, 408 or 429) is made again, {@value #ATTEMPTS} times in all,
- * after {@link #RETRY_BACKOFF} and then three times that, or after a shorter {@code Retry-After}.
+ * after {@link #RETRY_BACKOFF} and then three times that, or after a longer {@code Retry-After}. A retry only starts
+ * within half of the request's deadline, so quick failures are retried but a request that ran out its whole deadline is
+ * not, and an update with retries still fits within {@link #UPDATE_LIMIT}.
  */
 public final class BuildUpdates {
     static final int MAX_MANIFEST_BYTES = 64 * 1024;
@@ -604,13 +608,15 @@ public final class BuildUpdates {
             URI uri = download(build.number(), build.jar());
             var digested = new AtomicReference<MessageDigest>();
             // Each try starts the file over with its own digest, which a cancelled try's late buffers cannot reach.
-            long received = retrying(() -> {
-                MessageDigest attempt = sha256();
-                digested.set(attempt);
-                try (var out = Files.newOutputStream(partial)) {
-                    return get(uri, build.size(), new DigestingStream(out, attempt), downloadTimeout, "jar");
-                }
-            });
+            long received = retrying(
+                    () -> {
+                        MessageDigest attempt = sha256();
+                        digested.set(attempt);
+                        try (var out = Files.newOutputStream(partial)) {
+                            return get(uri, build.size(), new DigestingStream(out, attempt), downloadTimeout, "jar");
+                        }
+                    },
+                    downloadTimeout);
             MessageDigest digest = digested.get();
             if (received != build.size())
                 throw new Refused(
@@ -739,12 +745,15 @@ public final class BuildUpdates {
 
     private byte[] fetch(URI uri, int maxBytes, String what) throws Refused, InterruptedException {
         try {
-            return retrying(() -> {
-                var out = new ByteArrayOutputStream();
-                long received = get(uri, maxBytes, out, requestTimeout, what);
-                if (received > maxBytes) throw new Refused("the " + what + " is larger than " + maxBytes + " bytes");
-                return out.toByteArray();
-            });
+            return retrying(
+                    () -> {
+                        var out = new ByteArrayOutputStream();
+                        long received = get(uri, maxBytes, out, requestTimeout, what);
+                        if (received > maxBytes)
+                            throw new Refused("the " + what + " is larger than " + maxBytes + " bytes");
+                        return out.toByteArray();
+                    },
+                    requestTimeout);
         } catch (IOException impossible) {
             throw new Refused("cannot fetch the " + what + ": " + impossible);
         }
@@ -752,18 +761,23 @@ public final class BuildUpdates {
 
     /**
      * Runs {@code attempt} until it succeeds, fails with a refusal that is not retryable, or has run {@link #attempts}
-     * times; the last refusal then names how many tries it took.
+     * times; the last refusal then names how many tries it took. A retry starts only within half of {@code deadline},
+     * one try's deadline, so all tries together take at most about one and a half deadlines.
      */
-    private <T> T retrying(Attempt<T> attempt) throws Refused, InterruptedException, IOException {
+    private <T> T retrying(Attempt<T> attempt, Duration deadline) throws Refused, InterruptedException, IOException {
+        long started = System.nanoTime();
         for (int tried = 1; ; tried++) {
             try {
                 return attempt.run();
             } catch (Refused refused) {
                 if (!refused.retryable) throw refused;
-                long wait = retryBackoff.toMillis() * (long) Math.pow(3, tried - 1);
-                if (refused.retryAfterMillis > MAX_RETRY_AFTER.toMillis() || tried >= attempts)
+                long wait = Math.max(retryBackoff.toMillis() * (long) Math.pow(3, tried - 1), refused.retryAfterMillis);
+                long resumesAt = System.nanoTime() - started + TimeUnit.MILLISECONDS.toNanos(wait);
+                if (tried >= attempts
+                        || refused.retryAfterMillis > MAX_RETRY_AFTER.toMillis()
+                        || resumesAt > deadline.toNanos() / 2)
                     throw new Refused(refused.getMessage() + (tried > 1 ? " (" + tried + " attempts)" : ""));
-                Thread.sleep(Math.max(wait, refused.retryAfterMillis));
+                Thread.sleep(wait);
             }
         }
     }
@@ -812,6 +826,11 @@ public final class BuildUpdates {
                         "the " + what + " did not arrive within " + timeout.toSeconds() + " s from " + at.getHost());
             } catch (ExecutionException failure) {
                 if (body.received > maxBytes) return body.received;
+                // The request's own timeout can end it just before the deadline above does.
+                if (failure.getCause() instanceof HttpTimeoutException
+                        && !(failure.getCause() instanceof HttpConnectTimeoutException))
+                    throw Refused.retryable("the " + what + " did not arrive within " + timeout.toSeconds() + " s from "
+                            + at.getHost());
                 String line =
                         "cannot fetch the " + what + " from " + at.getHost() + ": " + describe(failure.getCause());
                 // A dropped connection, a reset or a request timeout may pass; a local write failure does not.

@@ -86,6 +86,38 @@ class CheckCatalogTest {
     }
 
     @Test
+    void everyCategoryButAutomationHoldsChecks() {
+        for (CheckCategory category : CheckCategory.values()) {
+            assertEquals(
+                    category != CheckCategory.AUTOMATION,
+                    !CheckCatalog.byCategory(category).isEmpty(),
+                    category.id());
+        }
+    }
+
+    @Test
+    void aCheckIsListedUnderWhatItCatches() {
+        assertEquals(CheckCategory.AIM, CheckCatalog.find("AimModulo360").category());
+        assertEquals(CheckCategory.KNOCKBACK, CheckCatalog.find("AntiExplosion").category());
+        assertEquals(
+                CheckCategory.REACH,
+                CheckCatalog.find("bAttackPlayerVisibility").category());
+        assertEquals(CheckCategory.CLICKING, CheckCatalog.find("PacketOrderB").category());
+        assertEquals(CheckCategory.EXPLOSIVES, CheckCatalog.find("CrystalA").category());
+        assertEquals(CheckCategory.EXPLOSIVES, CheckCatalog.find("AutoCart").category());
+        assertEquals(CheckCategory.PACKETS, CheckCatalog.find("SelfInteract").category());
+        assertEquals(CheckCategory.MOVEMENT, CheckCatalog.find("ElytraA").category());
+        assertEquals(
+                CheckCategory.MOVEMENT, CheckCatalog.find("BadPacketsVehicle").category());
+        assertEquals(CheckCategory.INVENTORY, CheckCatalog.find("SprintH").category());
+        assertEquals(CheckCategory.INVENTORY, CheckCatalog.find("ChatE").category());
+        assertEquals(CheckCategory.CLIENT, CheckCatalog.find("ChatA").category());
+        assertEquals(CheckCategory.CLIENT, CheckCatalog.find("BrandSpoofA").category());
+        assertEquals(CheckCategory.PACKETS, CheckCatalog.find("CrashA").category());
+        assertEquals(CheckCategory.CLOUD, CheckCatalog.find("CloudCombat").category());
+    }
+
+    @Test
     void aCheckIsFoundByItsNameConfigNameOrAltName() {
         assertEquals("SprintD", CheckCatalog.find("sprintd").name());
         assertEquals("AntiKB", CheckCatalog.find("KNOCKBACK").name());

@@ -10,9 +10,11 @@ import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.impl.visibility.AttackEntityVisibility;
 import ac.cult.cultac.checks.impl.visibility.InteractEntityVisibility;
 import ac.cult.cultac.checks.impl.visibility.InteractPlayerVisibility;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
+import ac.cult.cultac.events.packets.listeners.PacketPlayerAttack;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketListenerPriority;
@@ -30,6 +32,7 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundAddEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundProjectilePower;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.value.Direction;
@@ -403,6 +406,168 @@ class EntityInteractionVisibilityTest {
                 setup.clientTick();
             }
             assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+        }
+    }
+
+    @Test
+    void aWindChargeTheClientAttacksFliesAlongItsLookFrom1_21_2To1_21_11() throws Exception {
+        for (var client : List.of(
+                ClientVersion.V_1_21, ClientVersion.V_1_21_2, ClientVersion.V_1_21_9, ClientVersion.V_1_21_11,
+                ClientVersion.V_26_1)) {
+            try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+                JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", client);
+                setup.spawn(42, "minecraft:wind_charge", new Vec3d(.5, 65.5, 1), Vec3d.ZERO);
+                setup.look(0, 0);
+                setup.attack(42);
+                setup.clientTick();
+                var charge = setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition;
+                boolean deflects = deflectsLocally(client);
+                assertEquals(deflects ? 2 : 1, charge.z, 1.0E-9, client.toString());
+                assertEquals(65.5, charge.y, 1.0E-9);
+                assertEquals(deflects, setup.route(42, InteractAction.INTERACT_AT).isCancelled(), client.toString());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void anAttackedFireballTicksOnAlongTheAttackersLook(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            var check = setup.player.checkManager.getCheck(AttackEntityVisibility.class);
+            check.setEnabled(true);
+            boolean deflects = deflectsLocally(setup.player.getClientVersion());
+            // The player looks along +z. Undeflected, 42 runs on along +x to 3.49 beyond the eye's reach of its
+            // grown box; deflected by the first hit, it moves 1.045 then 1.088 along +z and stays within reach.
+            setup.spawn(42, "minecraft:fireball", new Vec3d(1.5, 65.5, -1.5), new Vec3d(2, 0, 0));
+            setup.attack(42);
+            assertEquals(0, check.violations);
+            setup.clientTick();
+            setup.clientTick();
+            setup.attack(42);
+            assertEquals(deflects ? 0 : 1, check.violations);
+            var fireball = setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition;
+            if (deflects) {
+                assertEquals(1.5, fireball.x, 1.0E-6);
+                assertEquals(.63275, fireball.z, 1.0E-6);
+            } else {
+                assertEquals(-1.5, fireball.z, 1.0E-6);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void aFireballTheClientNeverHitKeepsItsCourse(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            var check = setup.player.checkManager.getCheck(AttackEntityVisibility.class);
+            check.setEnabled(true);
+            setup.spawn(42, "minecraft:fireball", new Vec3d(1.5, 65.5, -1.5), new Vec3d(2, 0, 0));
+            setup.clientTick();
+            setup.clientTick();
+            setup.attack(42);
+            assertEquals(1, check.violations);
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void aHitBeyondReachDeflectsAFireballOnlyFromWhereItIs(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            var check = setup.player.checkManager.getCheck(AttackEntityVisibility.class);
+            check.setEnabled(true);
+            // 6 blocks ahead on the look: the deflection carries it further away.
+            setup.spawn(42, "minecraft:fireball", new Vec3d(.5, 65.5, 4.5), new Vec3d(0, 0, -.1));
+            setup.attack(42);
+            assertEquals(1, check.violations);
+            setup.clientTick();
+            setup.attack(42);
+            assertEquals(2, check.violations);
+        }
+    }
+
+    private static boolean deflectsLocally(ClientVersion client) {
+        return client.isNewerThanOrEquals(ClientVersion.V_1_21_2) && client.isOlderThan(ClientVersion.V_26_1);
+    }
+
+    @Test
+    void aSpectatorsAttackLeavesAWindChargeOnItsPath() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_1_21_11);
+            setup.spawn(42, "minecraft:wind_charge", new Vec3d(.5, 65.5, 1), Vec3d.ZERO);
+            setup.player.gamemode = GameMode.SPECTATOR;
+            setup.look(0, 0);
+            setup.attack(42);
+            setup.clientTick();
+            assertEquals(1, setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition.z, 1.0E-9);
+        }
+    }
+
+    @Test
+    void anAttackOnAWindChargeOutOfRangeStillFlagsWhereverItsDeflectionTakesIt() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_1_21_11);
+            var attacks = setup.player.checkManager.getCheck(AttackEntityVisibility.class);
+            attacks.setEnabled(true);
+            setup.spawn(42, "minecraft:wind_charge", new Vec3d(.5, 65.5, 6), Vec3d.ZERO);
+            // Facing away, so the deflection brings the charge back toward the player.
+            setup.look(180, 0);
+            assertTrue(setup.attack(42).isCancelled());
+            assertTrue(attacks.violations > 0);
+            for (int tick = 0; tick < 5; tick++) setup.clientTick();
+            assertEquals(1, setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition.z, 1.0E-6);
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void aDeflectedWindChargeAcceleratesByItsProjectilePowerEachClientTick(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            // Another player's wind charge, 990 and 8985 nearer the origin, struck twice on its way up. Each strike
+            // bundles its motion with a projectile power of 0.1: five accelerating client ticks after the second carry
+            // it 2.07 from the eye, inside the 3-block interaction range; at constant speed it would be 3.55 away.
+            setup.place(10.9036712646484, 86.96427917480469, -1.644973754883);
+            setup.spawn(
+                    42,
+                    "minecraft:wind_charge",
+                    new Vec3d(1.18798828125, 81.6201171875, 7.623779296875),
+                    new Vec3d(.05737654886162469, 1.4999694805591162, -.02673503021424639),
+                    7175);
+            setup.sync(42, new Vec3d(1.245361328125, 83.1201171875, 7.59716796875));
+            for (int tick = 0; tick < 8; tick++) setup.clientTick();
+            setup.motion(42, new Vec3d(.7078068729780871, -.40755661356283956, -.7368003418177379));
+            setup.power(42, .1);
+            setup.sync(42, new Vec3d(2.355224609375, 93.21240234375, 6.6728515625));
+            for (int tick = 0; tick < 2; tick++) setup.clientTick();
+            setup.motion(42, new Vec3d(.8365378746261369, -.4816578160288103, -.870719648416041));
+            setup.power(42, .1);
+            setup.sync(42, new Vec3d(3.9638671875, 92.2861328125, 4.998291015625));
+            for (int tick = 0; tick < 4; tick++) setup.clientTick();
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            setup.clientTick();
+            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            var charge = setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition;
+            assertEquals(9.111808969660002, charge.x, 1.0E-9);
+            assertEquals(89.3220752712359, charge.y, 1.0E-9);
+            assertEquals(-.3600008138177153, charge.z, 1.0E-9);
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void aProjectilePowerTheClientHasNotAnsweredLeavesTheChargeAtItsSpeed(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            setup.place(10.9036712646484, 86.96427917480469, -1.644973754883);
+            setup.spawn(
+                    42,
+                    "minecraft:wind_charge",
+                    new Vec3d(3.9638671875, 92.2861328125, 4.998291015625),
+                    new Vec3d(.8365378746261369, -.4816578160288103, -.870719648416041),
+                    7175);
+            setup.sendPower(42, .1).tasksAfter().forEach(Runnable::run);
+            for (int tick = 0; tick < 5; tick++) setup.clientTick();
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            var charge = setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition;
+            assertEquals(8.146556560630684, charge.x, 1.0E-9);
         }
     }
 
@@ -820,12 +985,35 @@ class EntityInteractionVisibilityTest {
             acknowledge(event);
         }
 
+        void power(int id, double accelerationPower) {
+            acknowledge(sendPower(id, accelerationPower));
+        }
+
+        PacketSendEvent<ClientboundProjectilePower> sendPower(int id, double accelerationPower) {
+            var packet = new ClientboundProjectilePower(id, accelerationPower);
+            var event = new PacketSendEvent<>(
+                    fixture.user, ConnectionPhase.PLAY, ClientboundPackets.PROJECTILE_POWER, packet, false);
+            player.packetEntityReplication.onProjectilePower(event, player, packet);
+            return event;
+        }
+
         void sync(int id, Vec3d position) {
             var packet = new ClientboundEntityPositionSync(id, new PositionPath.Linear(position), 0, 0, false);
             var event = new PacketSendEvent<>(
                     fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, packet, false);
             player.packetEntityReplication.onEntityPositionSync(event, player, packet);
             acknowledge(event);
+        }
+
+        void look(float yaw, float pitch) {
+            player.xRot = yaw;
+            player.yRot = pitch;
+        }
+
+        PacketReceiveEvent<ServerboundInteract> attack(int id) {
+            var event = route(id, InteractAction.ATTACK);
+            new PacketPlayerAttack().onInteract(event, player, event.getPacket());
+            return event;
         }
 
         void place(double x, double y, double z) {

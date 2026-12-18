@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.checks.info.CheckCatalog;
+import ac.cult.cultac.checks.info.CheckCategory;
 import ac.cult.cultac.checks.info.CheckPolicy;
 import ac.cult.cultac.checks.info.CheckPolicy.Handling;
 import ac.cult.cultac.checks.info.CheckTexts;
@@ -130,6 +131,107 @@ class CheckInfoLinesTest {
                         "Formerly MultiActionsE (check names 1-2)",
                         "MultiActionsC (check names 1-2) is InventoryA here"),
                 nameLines(view, entry, "MultiActionsC"));
+    }
+
+    @Test
+    void theGroupsAreTheNewCategoriesAndTheFormerOnesStillName() {
+        assertEquals(
+                List.of(
+                        "aim",
+                        "reach",
+                        "clicking",
+                        "knockback",
+                        "explosives",
+                        "automation",
+                        "movement",
+                        "building",
+                        "inventory",
+                        "packets",
+                        "client",
+                        "cloud"),
+                CultInfo.groupIds());
+        assertEquals(List.of(CheckCategory.MOVEMENT), CheckCategory.group("Elytra"));
+        assertEquals(List.of(CheckCategory.MOVEMENT), CheckCategory.group("vehicles"));
+        assertEquals(List.of(CheckCategory.PACKETS), CheckCategory.group("crash"));
+        assertEquals(List.of(CheckCategory.CLIENT, CheckCategory.INVENTORY), CheckCategory.group("chat"));
+        assertEquals(List.of(CheckCategory.REACH), CheckCategory.group("REACH"));
+        assertEquals(
+                List.of(
+                        CheckCategory.AIM,
+                        CheckCategory.REACH,
+                        CheckCategory.CLICKING,
+                        CheckCategory.KNOCKBACK,
+                        CheckCategory.EXPLOSIVES,
+                        CheckCategory.AUTOMATION),
+                CheckCategory.group("combat"));
+        assertEquals(List.of(), CheckCategory.group("speed"));
+    }
+
+    @Test
+    void combatListsTheFightingGroups() {
+        List<String> lines =
+                plain(CheckInfoLines.overview(mock(Sender.class), view(plainConfig()), CheckCategory.FIGHTING));
+        assertEquals(
+                List.of(
+                        "Check groups - click one to see its checks",
+                        "» Aim (2)",
+                        "» Reach & Hitboxes (15)",
+                        "» Clicking & Attacks (8)",
+                        "» Knockback (2)",
+                        "» Crystals & Explosives (6)",
+                        "» PvP Automation (0)"),
+                lines);
+    }
+
+    @Test
+    void knockbackOpensTheCheckUnderCheckAndTheGroupUnderChecks() {
+        ConfigManager config = plainConfig();
+        when(config.getStringList("info-check")).thenReturn(List.of("%check% - %category%"));
+        CheckInfoLines.View view = view(config);
+        assertEquals(
+                List.of("AntiKB - Knockback"), plain(CultInfo.lines(mock(Sender.class), view, "check", "knockback")));
+        assertEquals(
+                plain(CheckInfoLines.group(mock(Sender.class), view, CheckCategory.KNOCKBACK)),
+                plain(CultInfo.lines(mock(Sender.class), view, "group", "knockback")));
+    }
+
+    @Test
+    void combatAndChatOpenOverviewsOfTheirGroups() {
+        CheckInfoLines.View view = view(plainConfig());
+        assertEquals(
+                plain(CheckInfoLines.overview(mock(Sender.class), view, CheckCategory.FIGHTING)),
+                plain(CultInfo.lines(mock(Sender.class), view, "group", "combat")));
+        assertEquals(
+                List.of(
+                        "Check groups - click one to see its checks",
+                        "\u00bb Modified Client (6)",
+                        "\u00bb Inventory (21)"),
+                plain(CultInfo.lines(mock(Sender.class), view, "group", "chat")));
+    }
+
+    @Test
+    void aGroupWithoutChecksSaysSo() {
+        assertEquals(
+                List.of("PvP Automation - no checks in this group yet"),
+                plain(CheckInfoLines.group(mock(Sender.class), view(plainConfig()), CheckCategory.AUTOMATION)));
+    }
+
+    private static List<String> plain(List<Component> lines) {
+        List<String> plain = new ArrayList<>();
+        for (Component line : lines)
+            plain.add(PlainTextComponentSerializer.plainText().serialize(line));
+        return plain;
+    }
+
+    /** The default templates without the placeholders that need the platform. */
+    private static ConfigManager plainConfig() {
+        ConfigManager config = mock(ConfigManager.class);
+        when(config.getStringElse(anyString(), anyString()))
+                .thenAnswer(invocation -> invocation
+                        .<String>getArgument(1)
+                        .replace("%prefix% ", "")
+                        .replace("%command%", "cult"));
+        return config;
     }
 
     private static List<String> nameLines(CheckInfoLines.View view, CheckCatalog.Entry entry, String query) {

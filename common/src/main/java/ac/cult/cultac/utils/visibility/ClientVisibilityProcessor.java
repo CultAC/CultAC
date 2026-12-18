@@ -17,6 +17,7 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import java.util.List;
+import java.util.function.Supplier;
 
 /** One selection lifecycle: Minecraft#pick precedes every action in handleKeybinds. */
 public final class ClientVisibilityProcessor extends CultProcessor implements CheckListener, ClientTickEndListener {
@@ -72,21 +73,19 @@ public final class ClientVisibilityProcessor extends CultProcessor implements Ch
     }
 
     public boolean blockFaceHidden(BlockPos position, Direction face) {
-        return player.compensatedWorld.withSelectionSnapshot(
-                () -> visibility.blockFaceHidden(position, face, positionError()));
+        return inClientLevel(() -> visibility.blockFaceHidden(position, face, positionError()));
     }
 
     public List<SimpleCollisionBox> outlineBoxes(BlockPos position) {
-        return player.compensatedWorld.withSelectionSnapshot(() -> visibility.outlineBoxes(position));
+        return inClientLevel(() -> visibility.outlineBoxes(position));
     }
 
     public ClientVisibility.Sight entitySight(PacketEntity entity) {
-        return player.compensatedWorld.withSelectionSnapshot(() -> visibility.entitySight(entity, positionError()));
+        return inClientLevel(() -> visibility.entitySight(entity, positionError()));
     }
 
     public boolean entityHidden(PacketEntity entity, SimpleCollisionBox box) {
-        return player.compensatedWorld.withSelectionSnapshot(
-                () -> visibility.entityHidden(entity, box, positionError()));
+        return inClientLevel(() -> visibility.entityHidden(entity, box, positionError()));
     }
 
     /** The longest Java pick ray of this tick's selections; Bedrock rays are not modeled here. */
@@ -99,8 +98,22 @@ public final class ClientVisibilityProcessor extends CultProcessor implements Ch
     }
 
     public boolean entityInteractionHidden(PacketEntity entity) {
-        return player.compensatedWorld.withSelectionSnapshot(
-                () -> visibility.entityInteractionHidden(entity, positionError()));
+        return inClientLevel(() -> visibility.entityInteractionHidden(entity, positionError()));
+    }
+
+    /**
+     * Minecraft#pick clips the ClientLevel as it stood before the tick's predictions, which shows the states of uses
+     * the server never received.
+     */
+    private <T> T inClientLevel(Supplier<T> query) {
+        var world = player.compensatedWorld;
+        boolean shown = world.showsClientOnly();
+        world.setClientOnlyView(true);
+        try {
+            return world.withSelectionSnapshot(query);
+        } finally {
+            world.setClientOnlyView(shown);
+        }
     }
 
     public boolean entityWithinInteractionRange(PacketEntity entity) {

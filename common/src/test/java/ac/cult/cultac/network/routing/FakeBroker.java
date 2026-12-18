@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Predicate;
 
 /**
  * An in-memory pub/sub broker delivering each publish synchronously, unless its transport holds it, recording every
@@ -31,7 +32,15 @@ final class FakeBroker {
         private final List<String> channels = new ArrayList<>();
         private final List<Published> held = new ArrayList<>();
         private boolean holding;
+        private int losing;
+        private Predicate<String> lost = text -> false;
         boolean closed;
+
+        /** Loses the next {@code count} messages this transport publishes whose text {@code matches}, as pub/sub may. */
+        synchronized void lose(int count, Predicate<String> matches) {
+            losing = count;
+            lost = matches;
+        }
 
         /** Keeps what this transport publishes in flight until {@link #release}. */
         synchronized void hold() {
@@ -68,6 +77,10 @@ final class FakeBroker {
         public void publish(String channel, String text) {
             if (closed) return;
             synchronized (this) {
+                if (losing > 0 && lost.test(text)) {
+                    losing--;
+                    return;
+                }
                 if (holding) {
                     held.add(new Published(channel, text));
                     return;

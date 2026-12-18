@@ -63,7 +63,8 @@ import java.util.function.Supplier;
  * 10 periods apart are a stall in which the client's use advanced only by the ticks it sends. The wall time of such
  * a stall within the server's use is not charged; the late tick end and every counted tick end after it each charge
  * back one period less the part of its own gap the use already charges, so ticks withheld and sent later pay for the
- * time they cover however they are spaced.
+ * time they cover however they are spaced. A release, swap or slot change sent before the late tick end opens that
+ * tick's stall itself.
  *
  * <p>Owner-thread only. Times are local nanoseconds at this connection, never client claims.
  */
@@ -790,6 +791,9 @@ public final class ServerItemUseView {
             finish(session, false);
             return;
         }
+        // Minecraft#tick sends a stop before its ServerboundClientTickEnd: a late stop carries its tick's stall.
+        if (lastTickEnd != Long.MIN_VALUE && now - lastTickEnd > STALL_PERIODS * session.maxPeriod)
+            session.arrival(lastTickEnd, now - lastTickEnd, now);
         if (session.stoppedLocally()) {
             trace(() -> cause + " ends the use at its local stop " + at(session.stopTime));
             session.endAtLocalStop();

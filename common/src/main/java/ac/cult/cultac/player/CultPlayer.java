@@ -55,9 +55,11 @@ import ac.cult.cultac.utils.blockplace.LookPlaceRecheck;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.BoatData;
 import ac.cult.cultac.utils.data.ClientAttackStrength;
+import ac.cult.cultac.utils.data.ClientBundleDrops;
 import ac.cult.cultac.utils.data.ClientCombatAttributes;
 import ac.cult.cultac.utils.data.ClientCrystalOptimizer;
 import ac.cult.cultac.utils.data.ClientItemUseState;
+import ac.cult.cultac.utils.data.ClientSideCrystals;
 import ac.cult.cultac.utils.data.ClientSprintState;
 import ac.cult.cultac.utils.data.ClientSwimState;
 import ac.cult.cultac.utils.data.LocalPortalProcess;
@@ -142,7 +144,11 @@ public class CultPlayer implements GrimUser {
 
     /** A transaction and the ping that carries it; a {@code null} packet shares a ping already written. */
     public record TrackedTransaction(
-            int transaction, @Nullable CultWrite packet) {
+            int transaction, @Nullable CultWrite packet, int kind) {
+        public TrackedTransaction(int transaction, @Nullable CultWrite packet) {
+            this(transaction, packet, 0);
+        }
+
         public int id() {
             return ((ClientboundPing) packet.packet()).id();
         }
@@ -317,6 +323,7 @@ public class CultPlayer implements GrimUser {
     public final ClientAttackStrength attackStrength = new ClientAttackStrength();
     public final ClientCombatAttributes combatAttributes = new ClientCombatAttributes();
     public final ClientCrystalOptimizer crystalOptimizer = new ClientCrystalOptimizer();
+    public final ClientSideCrystals clientSideCrystals = new ClientSideCrystals();
     public final ServerSwingEcho serverSwingEcho = new ServerSwingEcho();
     public final VisibilityDebug visibilityDebug = new VisibilityDebug(this);
     public boolean isFlying;
@@ -336,6 +343,7 @@ public class CultPlayer implements GrimUser {
     public int food = 20;
     public float flySpeed;
     public final ClientItemUseState clientItemUse = new ClientItemUseState();
+    public final ClientBundleDrops bundleDrops = new ClientBundleDrops();
     public final ItemUseBurst itemUseBurst;
     public @NotNull BoatData boatData = new BoatData();
     // You cannot initialize everything here for some reason
@@ -438,6 +446,32 @@ public class CultPlayer implements GrimUser {
     }
 
     /**
+     * Whether the client may hold a look no packet reported. Until ClientPacketListener#hasClientLoaded,
+     * LocalPlayer#sendChanges sends nothing, while MouseHandler#turnPlayer turns the player whenever no screen holds
+     * the mouse: a server packet that replaced the LevelLoadingScreen lets the player close it and turn. A client
+     * whose LevelLoadTracker passed its timeout has sent player_loaded before the dig of that tick.
+     */
+    public boolean lookUnreported() {
+        return !isBedrockMovement()
+                && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && !packetStateData.playerLoadedIntoLevel
+                && !openWindow.levelLoadingScreenShown()
+                && !(packetStateData.levelChunksLoadStarted
+                        && packetStateData.acceptedClientTick - packetStateData.levelChunksLoadStartTick
+                                >= LEVEL_LOAD_TIMEOUT_TICKS);
+    }
+
+    /**
+     * ClientPacketListener#handleGameEvent moves a LevelLoadTracker in WaitingForServer to WaitingForPlayerChunk, whose
+     * timeoutAfter is at most 30 s away; a tracker past WaitingForServer ignores it.
+     */
+    public void levelChunksLoadStarted() {
+        if (packetStateData.levelChunksLoadStarted || packetStateData.playerLoadedIntoLevel) return;
+        packetStateData.levelChunksLoadStarted = true;
+        packetStateData.levelChunksLoadStartTick = packetStateData.acceptedClientTick;
+    }
+
+    /**
      * LocalPlayer#tickDeath reached deathTime 20 in this client tick, whose LivingEntity#tick then skips aiStep.
      * PacketEntitySelf#tickDeath counts the ticks, applied where the client tick's LocalPlayer#tick starts.
      */
@@ -466,6 +500,7 @@ public class CultPlayer implements GrimUser {
         localPortalProcess.onLocalPlayerCreated(portalCooldown);
         openWindow.onLocalPlayerCreated();
         packetStateData.localPlayerTickedSinceSpawn = false;
+        packetStateData.levelChunksLoadStarted = false;
         packetStateData.localPlayerNoPhysics = false;
         packetStateData.lastSentTickYaw = 0;
         packetStateData.lastSentTickPitch = 0;
@@ -677,6 +712,9 @@ public class CultPlayer implements GrimUser {
 
     private static final String DISABLED_PERMISSION = "cult.disabled";
     private static final int RECENT_WIRE_IDS = 128;
+    // Client ticks after LEVEL_CHUNKS_LOAD_START by which LevelLoadTracker's 30 s timeout has passed: a client tick
+    // takes at least 50 ms (Minecraft#getTickTargetMillis, DeltaTracker.Timer#advanceGameTime).
+    private static final int LEVEL_LOAD_TIMEOUT_TICKS = 30_000 / 50 + 1;
     /** The kinds of ping CultAC writes: at the end of a server tick, after and before a packet it proves. */
     public static final int PING_END_OF_TICK = 1;
 
@@ -780,13 +818,17 @@ public class CultPlayer implements GrimUser {
                 && (answered == null ? sequence != writtenPings.headSequence() : transactionsSent.peek() != answered)) {
             // Count how many unacknowledged transactions this response jumps past. Each is acknowledged below.
             int skipped = 0;
-            if (answered == null) skipped = writtenPings.before(sequence);
-            else
+            String detail = null;
+            if (answered == null) {
+                skipped = writtenPings.before(sequence);
+                if (skipped > 0)
+                    detail = SkippedPings.describe(writtenPings, sequence, user.getCultConnection(), System.nanoTime());
+            } else
                 for (SentTransaction pending : transactionsSent) {
                     if (pending == answered) break;
                     skipped++;
                 }
-            checkManager.getCheck(TransactionOrder.class).skipped(skipped);
+            checkManager.getCheck(TransactionOrder.class).skipped(skipped, detail);
         }
 
         boolean acknowledged =
@@ -1103,7 +1145,7 @@ public class CultPlayer implements GrimUser {
     private synchronized TrackedTransaction createTrackedTransaction(int kind, int serverTick) {
         int transactionID = nextTransactionId();
         CultWrite packet = new CultWrite(new ClientboundPing(transactionID), false);
-        TrackedTransaction transaction = new TrackedTransaction(lastTransactionSent.incrementAndGet(), packet);
+        TrackedTransaction transaction = new TrackedTransaction(lastTransactionSent.incrementAndGet(), packet, kind);
         transactionsPendingSend.put(transactionID, transaction);
         if (pingsRetired) user.getCultConnection().retirePing(transactionID);
         if (recordProvenance) {
@@ -1186,7 +1228,12 @@ public class CultPlayer implements GrimUser {
             bedrockTransactions().add(sent);
             transactionsSentById.put(sent.id(), sent);
         } else if (transactionsSent == null) {
-            writtenPings.add(transaction.transaction(), transaction.id(), System.nanoTime());
+            writtenPings.add(
+                    transaction.transaction(),
+                    transaction.id(),
+                    System.nanoTime(),
+                    transaction.kind(),
+                    user.getEncoderState());
         } else {
             sent = new SentTransaction(transaction.transaction(), transaction.id(), System.nanoTime());
             transactionsSent.add(sent);

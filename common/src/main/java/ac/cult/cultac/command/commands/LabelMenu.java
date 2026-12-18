@@ -1,6 +1,7 @@
 package ac.cult.cultac.command.commands;
 
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.checks.info.CheckTexts;
 import ac.cult.cultac.cloud.labels.LabelCatalog;
 import ac.cult.cultac.cloud.labels.LabelClient;
 import ac.cult.cultac.cloud.labels.LabelRequest;
@@ -140,16 +141,24 @@ final class LabelMenu {
         }
         Dialog.Builder page = page().text(line.asComponent(), 3 * CELL_WIDTH).columns(3);
         List<String> picked = wizard.cheats();
-        for (LabelCatalog.Entry check : LabelCatalog.current().cheats()) {
+        for (LabelCatalog.Entry check : LabelCatalog.current().picker()) {
             boolean on = picked.contains(check.id());
             Component label =
                     on ? Component.text("☑ " + check.name(), NamedTextColor.GREEN) : white("☐ " + check.name());
-            page.button(
-                    label, gray(on ? "Picked" : "Not picked"), CELL_WIDTH, click -> show(wizard.toggle(check.id())));
+            page.button(label, about(check), CELL_WIDTH, click -> show(wizard.toggle(check.id())));
         }
         return page.button(LabelLines.next(), CELL_WIDTH, click -> show(wizard.next()))
                 .exit(white("Back"), Dialog.DEFAULT_WIDTH, click -> show(wizard.back(Page.CHEATS)))
                 .build();
+    }
+
+    /** A cheat's category, then its description; null when it has neither. */
+    static @Nullable Component about(LabelCatalog.Entry cheat) {
+        String category = cheat.category() == null ? null : CheckTexts.get().label(cheat.category());
+        String about = category == null
+                ? cheat.description()
+                : cheat.description() == null ? category : category + " — " + cheat.description();
+        return about == null ? null : gray(about);
     }
 
     private Dialog spanPage() {

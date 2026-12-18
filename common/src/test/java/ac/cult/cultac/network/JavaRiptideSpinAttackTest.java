@@ -28,6 +28,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.nio.ByteBuffer;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import ac.cult.cultac.utils.data.ClientAttackStrength;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -479,6 +480,36 @@ class JavaRiptideSpinAttackTest {
 
             PredictionResult result = f.tick(through.add(drag(SPIN)), false);
             assertTrue(exact(result), describe(result));
+        }
+    }
+
+    /**
+     * LivingEntity#checkAutoSpinAttack's doAutoAttackOnTouch reaches Player#attack, whose Player#onAttack resets the
+     * attack ticker on 1.21.11 and newer clients. A remote player may lie in the spin's box, so only the next
+     * movement's -0.2 rebound proves the touch. A spin with no LivingEntity in its box leaves the ticker as it was.
+     */
+    @ParameterizedTest
+    @CsvSource({"PLAYER, true", "PLAYER, false", "NONE, false"})
+    void aSpinTouchResetsTheAttackStrength(String inBox, boolean rebound) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_26_3);
+            if (inBox.equals("PLAYER")) f.addRemotePlayer(71, BELOW_THE_PATH, GameMode.SURVIVAL);
+            for (int tick = 0; tick < 20; tick++) f.player.attackStrength.onClientTick(SimItemStack.EMPTY, false);
+            // The spin's last tick, so the next movement runs no LivingEntity#checkAutoSpinAttack of its own.
+            f.player.riptideSpinAttackTicks = 1;
+            f.place(START, SPIN);
+            f.input(NONE);
+            Vec3 through = START.add(SPIN);
+            PredictionResult spun = f.tick(through, false);
+            assertTrue(exact(spun), describe(spun));
+
+            Vec3 next = rebound ? drag(SPIN).multiply(-0.2, -0.2, -0.2) : drag(SPIN);
+            PredictionResult result = f.tick(through.add(next).add(inBox.equals("PLAYER") ? latePush() : Vec3.ZERO), false);
+            assertTrue(exact(result), describe(result));
+            // Player#getCurrentItemAttackStrengthDelay of an empty hand: 4.0 attack speed, 5 ticks.
+            float delay = ClientAttackStrength.delay(4.0);
+            assertEquals(!rebound, f.player.attackStrength.isFullStrength(delay));
+            assertEquals(!rebound, f.player.attackStrength.canBeFullStrength(delay));
         }
     }
 

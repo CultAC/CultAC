@@ -166,6 +166,7 @@ public final class CloudCapture implements PlayerObserver {
     /** The checks whose flags carry their verbose; none of their verbose holds text a player wrote. */
     static final Set<String> VERBOSE_CHECKS = Set.of(
             "Timer",
+            "ItemUseBurst",
             "ExploitC",
             "ExploitF",
             "CrashC",
@@ -201,6 +202,8 @@ public final class CloudCapture implements PlayerObserver {
             "PacketOrderI",
             "PacketOrderK",
             "PacketOrderL",
+            "PacketOrderO",
+            "AutoCart",
             "Simulation",
             "Speed",
             "Strafe",

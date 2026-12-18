@@ -11,6 +11,7 @@ import ac.cult.cultac.checks.impl.badpackets.BadPacketsH;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsM;
 import ac.cult.cultac.checks.impl.breaking.AirLiquidBreak;
 import ac.cult.cultac.checks.impl.breaking.FastBreak;
+import ac.cult.cultac.checks.impl.combat.AutoCartCycle;
 import ac.cult.cultac.checks.impl.combat.FairReach;
 import ac.cult.cultac.checks.impl.elytra.ElytraC;
 import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
@@ -209,6 +210,8 @@ public class PacketPlayerRespawn {
                 player.checkManager.getListener(AirLiquidBreak.class).resetPending();
                 player.checkManager.getListener(FastBreak.class).resetDestroyDelay();
                 player.checkManager.getListener(BadPacketsM.class).onLogin();
+                player.checkManager.getListener(AutoCartCycle.class).onNewLocalPlayer();
+                player.openWindow.closeFromLogin();
                 // ClientPacketListener#handleLogin runs MultiPlayerGameMode#setLocalMode on the local player.
                 PacketChangeGameState.applyGameModeAbilities(player, loginMode, newJavaLocalPlayer);
                 // ClientPacketListener#handleLogin gives the local player a new KeyboardInput, even one it keeps.
@@ -397,6 +400,7 @@ public class PacketPlayerRespawn {
             final ActionManager actions = player.actionManager;
             actions.onRespawn();
             player.checkManager.getListener(BadPacketsM.class).onRespawn();
+            player.checkManager.getListener(AutoCartCycle.class).onNewLocalPlayer();
 
             // TODO: Perhaps make this an event, make this more OOP
             final SimulationProcessor simulation = player.checkManager.getListener(SimulationProcessor.class);
@@ -427,6 +431,7 @@ public class PacketPlayerRespawn {
             player.dimension = dimension;
             player.world = worldName;
 
+            player.getSetbackTeleportUtil().vehicleTeleports().forgetSnapNudges();
             // All entities get removed on respawn. A mount sent after this respawn already replaced the state this
             // clears: Entity#teleportCrossDimension seats its passengers on the vehicle's copy in the same server
             // tick, and that copy's pairing mounts the player before the client can answer the respawn.

@@ -740,21 +740,29 @@ public final class JavaMovementEngine implements MovementEngine {
             result.setJavaCommittedMove(moved);
             double fallRange = fallRangeAfterMove(player, result, acceptedDiff, moved);
             Set<Vec3> velocities = NextTickVelocityDeriver.beforeBlockEffects(player, result, lastPrediction, scratch);
-            JavaInsideBlockEffects.Scan scan = JavaInsideBlockEffects.scan(player, result, moved.movement());
             Vec3 end = result.getSimulationContext().getStart().add(moved.movement());
             TickGround tick = tickGround(player, result.getSimulationContext(), moved);
-            var states = carriedStates(player, result, moved, scan, end, velocities, fallRange, tick);
-            if (forksBubbleRule(player, result, scan)) {
-                // The 1.21.9 alternative: BubbleColumnBlock#entityInside also for blocks the end box left.
-                var context = result.getSimulationContext();
-                context.setMovementPatch(JavaMovementPatch.V_1_21_9);
-                try {
-                    var legacy = carriedStates(player, result, moved, scan, end, velocities, fallRange, tick);
-                    for (var state : legacy)
-                        if (!states.contains(state.withPatch(JavaMovementPatch.V_1_21_10))) states.add(state);
-                } finally {
-                    context.setMovementPatch(JavaMovementPatch.V_1_21_10);
+            // Entity#applyEffectsFromBlocks reads the ClientLevel, which holds the predictions the server never got.
+            boolean clientLevel = player.compensatedWorld.holdsClientOnly()
+                    && player.compensatedWorld.showClientLevel(JavaInsideBlockEffects.reach(result, moved.movement()));
+            LinkedHashSet<JavaPredictionCarry.State> states;
+            try {
+                JavaInsideBlockEffects.Scan scan = JavaInsideBlockEffects.scan(player, result, moved.movement());
+                states = carriedStates(player, result, moved, scan, end, velocities, fallRange, tick);
+                if (forksBubbleRule(player, result, scan)) {
+                    // The 1.21.9 alternative: BubbleColumnBlock#entityInside also for blocks the end box left.
+                    var context = result.getSimulationContext();
+                    context.setMovementPatch(JavaMovementPatch.V_1_21_9);
+                    try {
+                        var legacy = carriedStates(player, result, moved, scan, end, velocities, fallRange, tick);
+                        for (var state : legacy)
+                            if (!states.contains(state.withPatch(JavaMovementPatch.V_1_21_10))) states.add(state);
+                    } finally {
+                        context.setMovementPatch(JavaMovementPatch.V_1_21_10);
+                    }
                 }
+            } finally {
+                if (clientLevel) player.compensatedWorld.setClientOnlyView(false);
             }
             var stateList = List.copyOf(states);
             // Contexts for subsequent ticks consume the complete per-candidate state below.

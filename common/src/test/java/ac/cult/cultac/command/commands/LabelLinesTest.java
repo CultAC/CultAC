@@ -24,7 +24,7 @@ class LabelLinesTest {
     @Test
     void aStoredLegacyLabelShowsItsName() {
         assertEquals("Reach", LabelLines.name("reach"));
-        assertEquals("Bad packets", LabelLines.name("badpackets"));
+        assertEquals("Bad Packets", LabelLines.name("badpackets"));
         assertEquals("Clean", LabelLines.name("all"));
         assertEquals("speed", LabelLines.name("speed"));
     }
@@ -39,12 +39,12 @@ class LabelLinesTest {
 
     @Test
     void cleanClashesWithAnyActiveCheatLabelWhenever() {
-        JsonObject old = label("killaura", "positive", FROM - 300 * DAY, FROM - 299 * DAY, null);
+        JsonObject old = label("aimassist", "positive", FROM - 300 * DAY, FROM - 299 * DAY, null);
         assertSame(old, LabelLines.conflict(Verdict.CLEAN, List.of(old), FROM, TO));
         JsonObject oldClean = label("all", "negative", FROM - 300 * DAY, FROM - 299 * DAY, null);
         assertNull(LabelLines.conflict(Verdict.CHEATING, List.of(oldClean), FROM, TO));
         JsonObject bySession = JsonParser.parseString(
-                        "{\"cheat\":\"killaura\",\"value\":\"positive\",\"sessionId\":\"x\",\"tickFrom\":1,\"tickTo\":9}")
+                        "{\"cheat\":\"aimassist\",\"value\":\"positive\",\"sessionId\":\"x\",\"tickFrom\":1,\"tickTo\":9}")
                 .getAsJsonObject();
         assertNull(LabelLines.conflict(Verdict.CLEAN, List.of(bySession), FROM, TO));
     }
@@ -61,7 +61,7 @@ class LabelLinesTest {
     void aRevokedLabelOrAnotherCheatDoesNotClash() {
         JsonObject revoked = label("all", "negative", FROM, TO, "2026-10-14T00:00:00Z");
         assertNull(LabelLines.conflict(Verdict.CHEATING, List.of(revoked), FROM, TO));
-        JsonObject cheat = label("killaura", "positive", FROM, TO, null);
+        JsonObject cheat = label("aimassist", "positive", FROM, TO, null);
         assertNull(LabelLines.conflict(Verdict.CHEATING, List.of(cheat), FROM, TO));
         assertSame(cheat, LabelLines.conflict(Verdict.CLEAN, List.of(revoked, cheat), FROM, TO));
         JsonObject suspected = label("triggerbot", "suspected", FROM, TO, null);

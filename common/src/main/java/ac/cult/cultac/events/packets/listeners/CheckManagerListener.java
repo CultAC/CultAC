@@ -6,6 +6,7 @@ import ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsVehicle;
 import ac.cult.cultac.checks.impl.crash.CrashC;
+import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
 import ac.cult.cultac.checks.impl.movement.SetbackBlocker;
 import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
@@ -315,6 +316,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             if (packet.hasRotation() && !passengerRotation) player.lookPlaceRecheck.yawKnown(packet.yaw());
             player.lookPlaceRecheck.tickEnded();
             player.blockActionReconciler.clientTickEnded();
+            player.bundleDrops.movementSent(player);
             laterMovementThisClientTick = state.sentPositionCache.tickSentMovement()
                     && player.user.getCultConnection().runtime().supports(ServerboundPackets.CLIENT_TICK_END);
             // Before the pre-prediction checks: a setback they raise rejects this movement.
@@ -1134,6 +1136,10 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 } finally {
                     player.compensatedWorld.stopPredicting(packet.sequence());
                 }
+            } else if (action == PlayerAction.START_DESTROY_BLOCK) {
+                player.compensatedWorld
+                        .unsentSlotStart()
+                        .started(packet, player.compensatedWorld.clientPredictionSequence());
             }
             player.checkManager.dispatchReceiveHandlers(event);
             var reconciler = player.blockActionReconciler;
@@ -1202,6 +1208,10 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             player.lastBlockPlaceUseItem = System.currentTimeMillis();
 
             SimItemStack placedWith = player.getInventory().getHandItem(hand);
+            if (placedWith.getItem() == ItemTypes.END_CRYSTAL
+                    && EndCrystals.isCrystalBase(player, packet.blockPosition())) {
+                player.clientSideCrystals.placed(packet.sequence());
+            }
             BlockPlace blockPlace = new BlockPlace(
                     player,
                     hand,
@@ -1330,6 +1340,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (event.getPhase() != ConnectionPhase.PLAY) return;
         player.lookPlaceRecheck.tickEnded();
         player.blockActionReconciler.clientTickEnded();
+        if (!event.isSynthetic()) player.bundleDrops.clientTickEnded(player);
+        player.compensatedWorld.unsentSlotStart().tickEnded();
         player.horseMountLook.clear();
         player.interpolationOptIn.clientTickEnded();
         player.sprintState.onTickEndReceived();
@@ -1415,6 +1427,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (!event.isSynthetic()) state.sentPositionCache.onClientTickEnd();
 
         player.endCountedClientTick();
+        if (!event.isSynthetic()) player.bundleDrops.clientTickCounted();
         if (ticked) state.localPlayerTickedSinceSpawn = true;
         // ClientLevel#tickPassenger runs Entity#rideTick even while LocalPlayer#tick waits for the client to load.
         if (aiStep || player.compensatedEntities.getSelf().inVehicle()) {
@@ -1572,6 +1585,9 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 player.serverSwingEcho.classify(swing.hand(), player.lastTransactionReceived.get());
             }
             if (!player.isBedrockMovement() && sentAfterAiStepStart(packet)) onAiStepStarted(player);
+            // The checks of a dig read the level an earlier tick's START left.
+            if (packet instanceof ServerboundPlayerAction dig)
+                player.compensatedWorld.unsentSlotStart().dug(dig);
             player.checkManager.dispatchEarlyReceive(event);
             // An early cancel ends this packet's dispatch before the ordinary route.
             if (event.isCancelled()) {

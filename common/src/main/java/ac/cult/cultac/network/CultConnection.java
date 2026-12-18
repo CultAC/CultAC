@@ -69,6 +69,9 @@ public final class CultConnection
     private static final long LEVEL_GRACE_NANOS = TimeUnit.SECONDS.toNanos(10);
 
     private volatile ConnectionPhase serverbound = ConnectionPhase.HANDSHAKE, clientbound = ConnectionPhase.HANDSHAKE;
+    // System.nanoTime of the last forwarded configuration terminal of each kind; 0 before the first.
+    private volatile long startConfigurationSent, startConfigurationAcknowledged;
+    private volatile long finishConfigurationSent, finishConfigurationAcknowledged;
     /** The client has no level (login or configuration) and has not been sent the play login that gives it one. */
     private volatile boolean levelPending;
     /** When {@link #levelPending} last became true. */
@@ -486,6 +489,18 @@ public final class CultConnection
         return player;
     }
 
+    /**
+     * The System.nanoTime at which the last START_CONFIGURATION, CONFIGURATION_ACKNOWLEDGED or FINISH_CONFIGURATION
+     * {@code type} passed this connection; 0 when none has, or {@code type} is not one of them.
+     */
+    public long configurationTerminalNanos(PacketType<?> type) {
+        if (type == ClientboundPackets.START_CONFIGURATION) return startConfigurationSent;
+        if (type == ServerboundPackets.CONFIGURATION_ACKNOWLEDGED) return startConfigurationAcknowledged;
+        if (type == ClientboundPackets.FINISH_CONFIGURATION) return finishConfigurationSent;
+        if (type == ServerboundPackets.FINISH_CONFIGURATION) return finishConfigurationAcknowledged;
+        return 0;
+    }
+
     public ConnectionPhase phase(PacketDirection direction) {
         return direction == PacketDirection.SERVERBOUND ? serverbound : clientbound;
     }
@@ -662,6 +677,11 @@ public final class CultConnection
     public void forwarded(PacketType<?> type, Object packet) {
         serverbound = ConnectionLifecycle.nextPhase(PacketDirection.SERVERBOUND, serverbound, type, packet);
         clientbound = ConnectionLifecycle.nextPhase(PacketDirection.CLIENTBOUND, clientbound, type, packet);
+        if (type == ClientboundPackets.START_CONFIGURATION) startConfigurationSent = System.nanoTime();
+        else if (type == ServerboundPackets.CONFIGURATION_ACKNOWLEDGED)
+            startConfigurationAcknowledged = System.nanoTime();
+        else if (type == ClientboundPackets.FINISH_CONFIGURATION) finishConfigurationSent = System.nanoTime();
+        else if (type == ServerboundPackets.FINISH_CONFIGURATION) finishConfigurationAcknowledged = System.nanoTime();
         if (clientbound != ConnectionPhase.PLAY) levelLost();
         // Registry data is decoded whether or not a player is attached, so each configuration restarts its
         // received registries here for every connection, not only for inspected ones.

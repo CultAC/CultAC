@@ -1,0 +1,233 @@
+package ac.cult.cultac.network;
+
+import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
+import static ac.cult.cultac.network.JavaTickFixture.describe;
+import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.data.DataTables;
+import ac.cult.cultac.checks.impl.crash.CrashF;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.utils.math.Vec3;
+import org.junit.jupiter.api.Test;
+
+/**
+ * ClientPacketListener#handleSetEntityMotion replaces the delta movement and Entity#move takes all of it, so a server
+ * launch moves the client the whole launch in one tick.
+ */
+class ServerLaunchMoveTest {
+    /** A self set_entity_motion an arena sent a standing player, followed in the same flush by the launch. */
+    private static final Vec3 NUDGE = new Vec3(0.021424647500457805, 0.010010376609900451, -0.014649331624244644);
+
+    private static final Vec3 LAUNCH = new Vec3(0, 36.47604223890618, 0);
+    private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
+
+    /** LivingEntity#travelInAir: gravity, then the 0.98 vertical drag. */
+    private static double fall(double y) {
+        return (y - 0.08) * (double) 0.98F;
+    }
+
+    @Test
+    void theClientMovesTheWholeLaunch() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(START, Vec3.ZERO);
+            assertTrue(exact(f.tick(START, true)));
+            f.velocity(NUDGE);
+            f.pongThrough(f.velocity(LAUNCH));
+
+            double crashBefore = crashViolations(f);
+            Vec3 first = START.add(LAUNCH);
+            PredictionResult launch = f.tick(first, false);
+            assertTrue(exact(launch), describe(launch));
+
+            double second = fall(LAUNCH.y);
+            PredictionResult carry = f.tick(first.add(0, second, 0), false);
+            assertTrue(exact(carry), describe(carry));
+
+            PredictionResult next = f.tick(first.add(0, second + fall(second), 0), false);
+            assertTrue(exact(next), describe(next));
+            assertEquals(crashBefore, crashViolations(f));
+            assertEquals(0.0, f.player.checkManager.getKnockbackHandler().getViolations());
+        }
+    }
+
+    @Test
+    void aLongMoveWithoutAVelocityStaysRefused() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(START, Vec3.ZERO);
+            PredictionResult standing = f.tick(START, true);
+            double crashBefore = crashViolations(f);
+            f.move(START.add(LAUNCH), false);
+            f.tickEnd();
+            assertSame(standing, f.player.checkManager.getSimulationProcessor().getLastPrediction());
+            assertTrue(crashViolations(f) > crashBefore);
+        }
+    }
+
+    @Test
+    void aCarryFromRefusedLongMovesLengthensNoMove() throws Exception {
+        assertLongMovesRatchetNoMove(new Vec3(19.9, 0, 0), new Vec3(26.5, 0, 0));
+    }
+
+    @Test
+    void aCarryFromRefusedVerticalMovesLengthensNoMove() throws Exception {
+        assertLongMovesRatchetNoMove(new Vec3(0, 19.9, 0), new Vec3(0, 27.0, 0));
+    }
+
+    /** Flagged or desynced long moves with no server velocity, then a longer one. */
+    private static void assertLongMovesRatchetNoMove(Vec3 step, Vec3 last) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(START, Vec3.ZERO);
+            assertTrue(exact(f.tick(START, true)));
+            Vec3 at = START;
+            PredictionResult committed = null;
+            for (int i = 0; i < 4; i++) {
+                at = at.add(step);
+                committed = f.tick(at, false);
+                assertTrue(committed.isExempt() || !committed.getFlags().isEmpty());
+            }
+            double crashBefore = crashViolations(f);
+            f.move(at.add(last), false);
+            f.tickEnd();
+            assertTrue(committed == f.player.checkManager.getSimulationProcessor().getLastPrediction());
+            assertTrue(crashViolations(f) > crashBefore);
+        }
+    }
+
+    @Test
+    void aMoveFarPastTheLaunchStaysRefused() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(START, Vec3.ZERO);
+            PredictionResult standing = f.tick(START, true);
+            f.pongThrough(f.velocity(LAUNCH));
+            double crashBefore = crashViolations(f);
+            f.move(START.add(0, LAUNCH.y + 20.5, 0), false);
+            f.tickEnd();
+            assertSame(standing, f.player.checkManager.getSimulationProcessor().getLastPrediction());
+            assertTrue(crashViolations(f) > crashBefore);
+        }
+    }
+
+    @Test
+    void theLaunchLengthInAnotherDirectionFlags() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(START, Vec3.ZERO);
+            assertTrue(exact(f.tick(START, true)));
+            f.pongThrough(f.velocity(LAUNCH));
+            PredictionResult sideways = f.tick(START.add(LAUNCH.y, 0, 0), false);
+            assertFalse(sideways.isExempt(), describe(sideways));
+            assertFalse(sideways.getFlags().isEmpty(), describe(sideways));
+            assertTrue(f.player.checkManager.getKnockbackHandler().getViolations() > 0.0);
+        }
+    }
+
+    @Test
+    void ignoringTheLaunchFlagsAntiKb() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(START, Vec3.ZERO);
+            assertTrue(exact(f.tick(START, true)));
+            f.pongThrough(f.velocity(LAUNCH));
+            f.tick(START, true);
+            assertTrue(f.player.checkManager.getKnockbackHandler().getViolations() > 0.0);
+        }
+    }
+
+    /** A launch along the ground, recorded where the world border stopped it. */
+    private static final Vec3 GROUND_LAUNCH = new Vec3(27.200634804370385, -0.07904535188915185, 36.81480803271684);
+    /** The ground launch's start, moved by whole chunks next to the fixture's origin. */
+    private static final Vec3 GROUND_START = new Vec3(7.3677368164062, FLOOR_Y, 5.97494506836);
+    /** The border's south edge, as far past the start as the launch's recorded stop. */
+    private static final double BORDER_EDGE_Z = 42.0;
+
+    @Test
+    void aGroundLaunchThatStopsShortOfAnyColliderFlags() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            groundUnder(f);
+            f.place(GROUND_START, Vec3.ZERO);
+            assertTrue(exact(f.tick(GROUND_START, true)));
+            f.pongThrough(f.velocity(GROUND_LAUNCH));
+            PredictionResult launch = f.tick(new Vec3(GROUND_START.x + GROUND_LAUNCH.x, FLOOR_Y, BORDER_EDGE_Z - 0.3), true);
+            assertFalse(launch.isExempt(), describe(launch));
+            assertFalse(launch.getFlags().isEmpty(), describe(launch));
+        }
+    }
+
+    /** A wind burst's motion and push, flushed together, carrying the player into a barrier roof and then a wall. */
+    private static final Vec3 BURST_MOTION = new Vec3(-0.23713605566746065, 34.572727827626196, -0.006409082585605574);
+    private static final Vec3 BURST_PUSH = new Vec3(-24.304855783247508, -9.412600269220476, -0.33986673272273216);
+    private static final Vec3 BURST_START = new Vec3(37.783523697378, 208.3484730237211, 0.712784806075);
+    private static final int ROOF_Y = 233;
+    private static final int WALL_X = -4;
+
+    @Test
+    void aWindBurstStopsAtTheRoofAndThenTheWall() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            barrierRoom(f, true);
+            f.place(BURST_START, Vec3.ZERO);
+            f.velocity(BURST_MOTION);
+            f.explosion(BURST_PUSH);
+            double crashBefore = crashViolations(f);
+            Vec3 burst = BURST_MOTION.add(BURST_PUSH);
+            Vec3 first = new Vec3(BURST_START.x + burst.x, ROOF_Y - (double) 1.8F, BURST_START.z + burst.z);
+            PredictionResult roof = f.tick(first, false);
+            assertTrue(exact(roof), describe(roof));
+            Vec3 wall = new Vec3(WALL_X + 1.3, first.y + fall(0.0), first.z + burst.z * (double) 0.91F);
+            PredictionResult stop = f.tick(wall, false);
+            assertTrue(exact(stop), describe(stop));
+            assertEquals(crashBefore, crashViolations(f));
+            assertEquals(0.0, f.player.checkManager.getKnockbackHandler().getViolations());
+        }
+    }
+
+    @Test
+    void aWindBurstStoppedWhereNoRoofStandsFlags() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            barrierRoom(f, false);
+            f.place(BURST_START, Vec3.ZERO);
+            f.velocity(BURST_MOTION);
+            f.explosion(BURST_PUSH);
+            Vec3 burst = BURST_MOTION.add(BURST_PUSH);
+            PredictionResult roof =
+                    f.tick(new Vec3(BURST_START.x + burst.x, ROOF_Y - (double) 1.8F, BURST_START.z + burst.z), false);
+            assertFalse(roof.isExempt(), describe(roof));
+            assertFalse(roof.getFlags().isEmpty(), describe(roof));
+            assertTrue(f.player.checkManager.getKnockbackHandler().getViolations() > 0.0);
+        }
+    }
+
+    /** A barrier wall at {@link #WALL_X} and, when {@code roofed}, a barrier roof at {@link #ROOF_Y} over the burst. */
+    private static void barrierRoom(JavaTickFixture f, boolean roofed) {
+        for (int x = -1; x <= 2; x++) {
+            for (int z = -1; z <= 1; z++) f.player.compensatedWorld.ensureValidationChunkLoaded(x, z);
+        }
+        int barrier = DataTables.defaults().registry().block("minecraft:barrier").defaultState();
+        for (int z = -3; z <= 3; z++) {
+            for (int y = ROOF_Y - 5; y <= ROOF_Y; y++) f.player.compensatedWorld.updateBlock(new BlockPos(WALL_X, y, z), barrier);
+            if (!roofed) continue;
+            for (int x = WALL_X; x <= 40; x++) f.player.compensatedWorld.updateBlock(new BlockPos(x, ROOF_Y, z), barrier);
+        }
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+    }
+
+    /** Stone under the ground launch's path and the chunks it crosses. */
+    private static void groundUnder(JavaTickFixture f) {
+        for (int x = 0; x <= 2; x++) {
+            for (int z = 0; z <= 3; z++) f.player.compensatedWorld.ensureValidationChunkLoaded(x, z);
+        }
+        for (int x = 0; x <= 40; x++) {
+            for (int z = 0; z <= 45; z++) {
+                f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y - 1, z), BlockIds.STONE.defaultState());
+            }
+        }
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+    }
+
+    private static double crashViolations(JavaTickFixture f) {
+        return f.player.checkManager.getListener(CrashF.class).getViolations();
+    }
+}

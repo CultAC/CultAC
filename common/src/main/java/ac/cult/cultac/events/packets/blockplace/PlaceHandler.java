@@ -40,9 +40,13 @@ public class PlaceHandler {
                         () -> ClientBlockActions.useWithheld(player, place.hand())));
     }
 
-    /** The prediction applied to the simulation world. */
+    /**
+     * The prediction applied to the simulation world. MultiPlayerGameMode#useItemOn predicts in the ClientLevel, with
+     * the states only the client holds.
+     */
     public static ClientBlockActions.Prediction handleQueuedUseItemOn(CultPlayer player, ServerboundUseItemOn place) {
-        return handleQueuedPlace(player, false, 0, 0, place.sequence(), () -> handleUseItemOn(player, place));
+        Supplier<ClientBlockActions.Prediction> use = () -> inClientLevel(player, () -> handleUseItemOn(player, place));
+        return handleQueuedPlace(player, false, 0, 0, place.sequence(), use);
     }
 
     /**
@@ -97,7 +101,7 @@ public class PlaceHandler {
         return atClientPosition(player, false, 0, 0, () -> {
             player.compensatedWorld.resumePredicting();
             try (SmoketestPredictionSafety.Scope ignored = SmoketestPredictionSafety.enter(player, "use-item-on")) {
-                return action.get();
+                return inClientLevel(player, action);
             } finally {
                 player.compensatedWorld.stopPredicting(sequence);
             }

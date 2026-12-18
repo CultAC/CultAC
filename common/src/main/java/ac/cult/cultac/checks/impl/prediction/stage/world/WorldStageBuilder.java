@@ -483,7 +483,6 @@ public class WorldStageBuilder {
                 && !ClientFluidQueries.countsEmptyFluid(player, FluidTags.WATER)
                 && !ClientFluidQueries.countsEmptyFluid(player, FluidTags.LAVA)) return state;
 
-        SimpleCollisionBox lavaCollision = box.copy();
         double depthMinY = ClientFluidQueries.usesLegacyFluidDepth(player) ? box.minY : entityBoundingBoxMinY;
 
         Collisions.StatePredicate sample = (block, pos) -> {
@@ -500,8 +499,7 @@ public class WorldStageBuilder {
             }
 
             if (fluid.lava()) {
-                // 1.14 doesn't care about actual lava collision box
-                boolean status = calculateStatusForFluid(lavaCollision, fluidTop, pos);
+                boolean status = calculateStatusForFluid(box, fluidTop, pos);
                 state.setInLava(status || state.isInLava());
                 if (status) {
                     state.setMaxLavaHeight(Math.max(state.getMaxLavaHeight(), fluidTop - depthMinY));
@@ -711,7 +709,7 @@ public class WorldStageBuilder {
 
         // Players in vehicles do not have collisions
         if (context.getVehicle() == null) {
-            SimpleCollisionBox sweep = playerSweep(context, sweptBox, sweepToBox);
+            SimpleCollisionBox sweep = playerSweep(context, context.getScale(), sweptBox, sweepToBox);
             SimpleCollisionBox playerBox = pusherContactBox(sweep, pusherContactBox);
             SimpleCollisionBox entityBounds = entityBoundsBox;
             SimpleCollisionBox entityScratch = entityScratchBox;
@@ -815,15 +813,15 @@ public class WorldStageBuilder {
     }
 
     /**
-     * The boxes the player's own box may hold through the context's movement, written into {@code out}, with
-     * {@code scratch} distinct from it.
+     * The boxes the player's own box may hold through the context's movement at {@code scale}, written into
+     * {@code out}, with {@code scratch} distinct from it.
      */
     private static SimpleCollisionBox playerSweep(
-            SimulationContext context, SimpleCollisionBox out, SimpleCollisionBox scratch) {
+            SimulationContext context, float scale, SimpleCollisionBox out, SimpleCollisionBox scratch) {
         Vec3 from = context.getStart();
-        SimpleCollisionBox playerBox =
-                GetBoundingBox.getBoundingBoxFromPosAndSize(out, from.x, from.y, from.z, 0.6f, 1.8f);
-        playerBox.union(context.getToMaximumExtent(scratch));
+        SimpleCollisionBox playerBox = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                out, from.x, from.y, from.z, 0.6f * scale, 1.8f * scale);
+        playerBox.union(context.getToMaximumExtent(scratch, scale));
         return playerBox;
     }
 
@@ -873,16 +871,22 @@ public class WorldStageBuilder {
         // pass, but a later entity still touched the player at the endpoint of travel, in its chosen pose.
         var pass = JavaMovementEngine.passAfterTravel(prediction);
         PredictionScratch scratch = PredictionScratch.of(player);
+        // LivingEntity#tick ends with refreshDirtyAttributes, resizing the player to the scale it holds at tick end.
+        float scale = player.getScale();
         SimpleCollisionBox sweepOut = scratch == null ? new SimpleCollisionBox() : scratch.recountSweep;
         SimpleCollisionBox sweep = pass == null
-                ? playerSweep(context, sweepOut, scratch == null ? new SimpleCollisionBox() : scratch.recountSweepScratch)
+                ? playerSweep(
+                        context,
+                        scale,
+                        sweepOut,
+                        scratch == null ? new SimpleCollisionBox() : scratch.recountSweepScratch)
                 : GetBoundingBox.getBoundingBoxFromPosAndSize(
                         sweepOut,
                         pass.travel().position().x,
                         pass.travel().position().y,
                         pass.travel().position().z,
-                        pass.pose().width * context.getScale(),
-                        pass.pose().height * context.getScale());
+                        pass.pose().width * scale,
+                        pass.pose().height * scale);
         SimpleCollisionBox playerBox =
                 pusherContactBox(sweep, scratch == null ? new SimpleCollisionBox() : scratch.recountContact);
         SimpleCollisionBox entityBounds = scratch == null ? new SimpleCollisionBox() : scratch.recountEntityBounds;

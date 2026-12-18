@@ -7,6 +7,7 @@ import ac.cult.cultac.bedrock.prediction.state.BedrockHorseProperties;
 import ac.cult.cultac.checks.impl.bedrock.BedrockMovement;
 import ac.cult.cultac.checks.impl.prediction.DebugHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.manager.player.setback.VehicleTeleportTracker;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
@@ -514,11 +515,14 @@ public final class CompensatedVehicleState implements Debuggable {
         serverPlayerVehiclePassengers = null;
         serverPlayerVehicleTransaction = null;
         dismountedMountTransaction = null;
-        if (player.isBedrockMovement()) player.getSetbackTeleportUtil().vehicleTeleports().clearVehicleTeleports();
-        else
-            player.getSetbackTeleportUtil()
-                    .vehicleTeleports()
-                    .retireVehicleTeleports(player.lastTransactionReceived.get());
+        VehicleTeleportTracker teleports = player.getSetbackTeleportUtil().vehicleTeleports();
+        if (player.isBedrockMovement()) {
+            teleports.clearVehicleTeleports();
+        } else {
+            teleports.forgetSnapNudges();
+            teleports.retireVehicleTeleports(player.lastTransactionReceived.get());
+            teleports.forgetSnapNudges();
+        }
     }
 
     private void retireVehicleResponsesOnReceipt(int transaction) {

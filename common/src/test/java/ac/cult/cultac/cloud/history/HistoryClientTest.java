@@ -74,7 +74,7 @@ class HistoryClientTest {
                 + "\"brand\":\"vanilla\",\"protocol\":773,\"agentVersion\":\"\",\"findings\":17,"
                 + "\"checks\":[{\"source\":\"engine\",\"check\":\"Reach\",\"flags\":12,"
                 + "\"peak\":4.0,\"first\":1793140100000,\"last\":1793143500000,\"weight\":3},"
-                + "{\"source\":\"cloud-model\",\"check\":\"killaura\",\"flags\":5,\"peak\":0.9,"
+                + "{\"source\":\"cloud-model\",\"check\":\"aimassist\",\"flags\":5,\"peak\":0.9,"
                 + "\"first\":1,\"last\":2}]}],"
                 + "\"next\":\"s/2+=?&x\"}";
 
@@ -103,7 +103,7 @@ class HistoryClientTest {
                 new HistoryClient.Check("engine", "Reach", 12, 4.0, 1793140100000L, 1793143500000L),
                 closed.checks().get(0));
         assertEquals(
-                new HistoryClient.Check("cloud-model", "killaura", 5, 0.9, 1, 2),
+                new HistoryClient.Check("cloud-model", "aimassist", 5, 0.9, 1, 2),
                 closed.checks().get(1));
 
         Seen request = seen.get(0);
@@ -130,7 +130,7 @@ class HistoryClientTest {
         answer = "{\"player\":\"" + PLAYER + "\",\"session\":\"" + SESSION + "\",\"findings\":["
                 + "{\"at\":1793140100000,\"tick\":1234,\"source\":\"engine\",\"check\":\"Reach\",\"value\":3.0,"
                 + "\"detail\":\"distance=3.41\",\"extra\":[1]},"
-                + "{\"at\":1793140200000,\"check\":\"killaura\"}],\"next\":\"c/2+=\"}";
+                + "{\"at\":1793140200000,\"check\":\"aimassist\"}],\"next\":\"c/2+=\"}";
 
         HistoryClient.Findings page =
                 client().findings(PLAYER, SESSION, "a b&c", 200).get(10, TimeUnit.SECONDS);
@@ -140,7 +140,7 @@ class HistoryClientTest {
                 new HistoryClient.Finding(1793140100000L, 1234, "engine", "Reach", 3.0, "distance=3.41"),
                 page.findings().get(0));
         assertEquals(
-                new HistoryClient.Finding(1793140200000L, 0, "", "killaura", 0, ""),
+                new HistoryClient.Finding(1793140200000L, 0, "", "aimassist", 0, ""),
                 page.findings().get(1));
         assertEquals(
                 "/api/v1/players/" + PLAYER + "/sessions/" + SESSION + "/findings?limit=200&after=a+b%26c",

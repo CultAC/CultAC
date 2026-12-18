@@ -3,6 +3,7 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static ac.cult.cultac.network.JavaTickFixture.setField;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,6 +12,7 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.checks.Phase;
 import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.events.packets.listeners.PacketEntityAction;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
@@ -31,7 +33,9 @@ import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Vec3d;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -171,6 +175,90 @@ class JavaTeleportStepTest {
 
             assertExact("land", f, move(f, new Vec3(-10.345354808629207, 74.5, -16.718518557673082), yaw, pitch, true));
         }
+    }
+
+    /**
+     * A teleport whose delta carries the client back to the position it last sent: the next tick ends within 2.0E-4
+     * of xLast and sends Rot. A block that reaches the client after that tick overlaps its box, and Shapes.collide
+     * lets the next move leave a shape the box already overlaps.
+     */
+    @Test
+    void aBlockArrivingAfterAWithheldTravelDoesNotFlagPhaseOnTheNextMove() throws Exception {
+        Vec3 sent = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 1.25);
+        Vec3 teleport = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 1.35);
+        try (var f = new JavaTickFixture()) {
+            Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+            f.place(sent, new Vec3(0.0, JavaTickFixture.RESTING_Y, 0.0));
+            f.player.onGround = f.player.lastOnGround = true;
+            f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.fromBoolean(true));
+            assertExact("stand", f, f.tick(sent, true));
+
+            f.playerPosition(teleport, new Vec3(0.0, JavaTickFixture.RESTING_Y, -0.1), Set.of());
+            assertExact("withheld travel", f, rot(f, 0, 0, true));
+            Phase phase = f.player.checkManager.getCheck(Phase.class);
+            SimpleCollisionBox history = phaseHistory(phase);
+            assertEquals(sent.z, (history.minZ + history.maxZ) / 2.0, 1.0E-9);
+
+            f.player.compensatedWorld.updateBlock(
+                    new BlockPos(0, JavaTickFixture.FLOOR_Y, 0), BlockIds.STONE.defaultState());
+            settleBlocks(f);
+            f.move(new Vec3(0.5, JavaTickFixture.FLOOR_Y, 1.25 - 0.1 * (double) (0.6F * 0.91F)), true);
+            assertEquals(0, phase.violations);
+        }
+    }
+
+    /**
+     * A Rot tick after a teleport, which LocalPlayer#sendPosition sends only within 2.0E-4 of the pre-teleport
+     * position, while no travel reaches it: the prediction rejects the tick, and Phase keeps the teleport box.
+     */
+    @Test
+    void aRotTickFarFromTheTeleportIntoABlockIsRejectedAndHoldsTheSetback() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Phase phase = rotIntoABlockAfterATeleport(f);
+            assertEquals(0, phase.violations);
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+            assertTeleportHistory(phase);
+        }
+    }
+
+    @Test
+    void aRotTickFarFromTheTeleportIntoABlockIsRejectedWithoutSetbacks() throws Exception {
+        try (var f = new JavaTickFixture();
+                var observing = JavaTickFixture.observeOnly()) {
+            Phase phase = rotIntoABlockAfterATeleport(f);
+            assertEquals(0, phase.violations);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+            assertTeleportHistory(phase);
+        }
+    }
+
+    private static void assertTeleportHistory(Phase phase) throws Exception {
+        SimpleCollisionBox history = phaseHistory(phase);
+        assertEquals(3.5, (history.minX + history.maxX) / 2.0, 1.0E-9);
+    }
+
+    private static Phase rotIntoABlockAfterATeleport(JavaTickFixture f) throws Exception {
+        Vec3 sent = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 0.5);
+        Vec3 teleport = new Vec3(3.5, JavaTickFixture.FLOOR_Y, 0.5);
+        Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+        f.place(sent, new Vec3(0.0, JavaTickFixture.RESTING_Y, 0.0));
+        f.player.onGround = f.player.lastOnGround = true;
+        f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.fromBoolean(true));
+        assertExact("stand", f, f.tick(sent, true));
+
+        answer(f, send(f, 3, teleport, 0, 0), true);
+        f.player.compensatedWorld.updateBlock(
+                new BlockPos(0, JavaTickFixture.FLOOR_Y, 0), BlockIds.STONE.defaultState());
+        settleBlocks(f);
+        JavaTickFixture.assertRejected(rot(f, 0, 0, true), "Speed");
+        Phase phase = f.player.checkManager.getCheck(Phase.class);
+        return phase;
+    }
+
+    private static SimpleCollisionBox phaseHistory(Phase phase) throws Exception {
+        Field field = Phase.class.getDeclaredField("oldBox");
+        field.setAccessible(true);
+        return (SimpleCollisionBox) field.get(phase);
     }
 
     private record Pending(int id, int leading, Vec3 target, float yaw, float pitch) {}

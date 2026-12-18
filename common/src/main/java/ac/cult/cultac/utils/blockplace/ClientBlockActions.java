@@ -14,13 +14,16 @@ import ac.cult.blocksim.engine.Vec3;
 import ac.cult.blocksim.interaction.BlockHit;
 import ac.cult.blocksim.interaction.BreakSession;
 import ac.cult.blocksim.interaction.SimInteraction;
+import ac.cult.cultac.checks.impl.autoclicker.AutoclickerLimit;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsE;
 import ac.cult.cultac.events.packets.PacketWorldBorder;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
+import ac.cult.cultac.utils.data.ClientBundleDrops;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.inventory.ItemTypes;
@@ -56,6 +59,10 @@ public final class ClientBlockActions {
         var prediction = predict(player, look.action(), look.yaw(), look.pitch());
         if (look.yawIsLastSent()) player.lookPlaceRecheck.predicted(place, look.action(), prediction, look.yaw());
         apply(player, prediction, place);
+        var result = prediction.result();
+        if (result.decline() == null && result.interaction().swing() == SimInteraction.Swing.PREDICTED) {
+            player.checkManager.getCheck(AutoclickerLimit.class).onPredictedUseSwing(place.getHand());
+        }
         debugPlacement(player, prediction, place.getItemStack(), place);
         return prediction;
     }
@@ -134,6 +141,10 @@ public final class ClientBlockActions {
                 && result.decline() == null
                 && result.interaction().swing() == SimInteraction.Swing.PREDICTED) {
             player.checkManager.getCheck(MultiActionsE.class).onPredictedUseSwing(hand);
+            player.checkManager.getCheck(AutoclickerLimit.class).onPredictedUseSwing(hand);
+            if (ClientBundleDrops.isBundle(item)
+                    && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2))
+                player.bundleDrops.started(hand, item);
         }
         debugPlacement(player, prediction, item, null);
         return prediction;
@@ -152,6 +163,7 @@ public final class ClientBlockActions {
         applyPlayerState(player, prediction);
         if (!wasUsingItem && result.interaction().swing() == SimInteraction.Swing.PREDICTED) {
             player.checkManager.getCheck(MultiActionsE.class).onPredictedUseSwing(hand);
+            player.checkManager.getCheck(AutoclickerLimit.class).onPredictedUseSwing(hand);
         }
         return prediction;
     }

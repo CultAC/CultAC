@@ -35,6 +35,23 @@ final class ClientOnlyBlocks {
         return states.containsKey(position);
     }
 
+    /** The state held at {@code position}: the server's while the view shows the client's. */
+    int state(long position) {
+        return states.get(position);
+    }
+
+    /** Whether a held position lies in the block range, bounds inclusive; positions pack as {@link BlockPos#asLong}. */
+    boolean holdsWithin(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        for (LongIterator held = states.keySet().iterator(); held.hasNext(); ) {
+            long position = held.nextLong();
+            int x = (int) (position >> 38);
+            int y = (int) (position << 52 >> 52);
+            int z = (int) (position << 26 >> 38);
+            if (x >= minX && x <= maxX && y >= minY && y <= maxY && z >= minZ && z <= maxZ) return true;
+        }
+        return false;
+    }
+
     /**
      * The client wrote {@code state} with the prediction of the use that carried {@code sequence}; {@code placed} when
      * the server received that use and the block stands against one the server holds.
