@@ -303,7 +303,7 @@ class BuildUpdatesTest {
         });
         long start = System.nanoTime();
         assertEquals(
-                "update refused: the manifest did not arrive within 0 s from 127.0.0.1 (3 attempts)",
+                "update refused: the manifest did not arrive within 0 s from 127.0.0.1",
                 install(updates(Duration.ofMillis(300)), 142));
         assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(2));
         assertUnchanged();
