@@ -144,7 +144,11 @@ public class CultPlayer implements GrimUser {
 
     /** A transaction and the ping that carries it; a {@code null} packet shares a ping already written. */
     public record TrackedTransaction(
-            int transaction, @Nullable CultWrite packet) {
+            int transaction, @Nullable CultWrite packet, int kind) {
+        public TrackedTransaction(int transaction, @Nullable CultWrite packet) {
+            this(transaction, packet, 0);
+        }
+
         public int id() {
             return ((ClientboundPing) packet.packet()).id();
         }
@@ -784,13 +788,17 @@ public class CultPlayer implements GrimUser {
                 && (answered == null ? sequence != writtenPings.headSequence() : transactionsSent.peek() != answered)) {
             // Count how many unacknowledged transactions this response jumps past. Each is acknowledged below.
             int skipped = 0;
-            if (answered == null) skipped = writtenPings.before(sequence);
-            else
+            String detail = null;
+            if (answered == null) {
+                skipped = writtenPings.before(sequence);
+                if (skipped > 0)
+                    detail = SkippedPings.describe(writtenPings, sequence, user.getCultConnection(), System.nanoTime());
+            } else
                 for (SentTransaction pending : transactionsSent) {
                     if (pending == answered) break;
                     skipped++;
                 }
-            checkManager.getCheck(TransactionOrder.class).skipped(skipped);
+            checkManager.getCheck(TransactionOrder.class).skipped(skipped, detail);
         }
 
         boolean acknowledged =
@@ -1107,7 +1115,7 @@ public class CultPlayer implements GrimUser {
     private synchronized TrackedTransaction createTrackedTransaction(int kind, int serverTick) {
         int transactionID = nextTransactionId();
         CultWrite packet = new CultWrite(new ClientboundPing(transactionID), false);
-        TrackedTransaction transaction = new TrackedTransaction(lastTransactionSent.incrementAndGet(), packet);
+        TrackedTransaction transaction = new TrackedTransaction(lastTransactionSent.incrementAndGet(), packet, kind);
         transactionsPendingSend.put(transactionID, transaction);
         if (pingsRetired) user.getCultConnection().retirePing(transactionID);
         if (recordProvenance) {
@@ -1190,7 +1198,12 @@ public class CultPlayer implements GrimUser {
             bedrockTransactions().add(sent);
             transactionsSentById.put(sent.id(), sent);
         } else if (transactionsSent == null) {
-            writtenPings.add(transaction.transaction(), transaction.id(), System.nanoTime());
+            writtenPings.add(
+                    transaction.transaction(),
+                    transaction.id(),
+                    System.nanoTime(),
+                    transaction.kind(),
+                    user.getEncoderState());
         } else {
             sent = new SentTransaction(transaction.transaction(), transaction.id(), System.nanoTime());
             transactionsSent.add(sent);
