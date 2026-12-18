@@ -11,6 +11,7 @@ import ac.cult.cultac.checks.impl.badpackets.BadPacketsH;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsM;
 import ac.cult.cultac.checks.impl.breaking.AirLiquidBreak;
 import ac.cult.cultac.checks.impl.breaking.FastBreak;
+import ac.cult.cultac.checks.impl.combat.AutoCartCycle;
 import ac.cult.cultac.checks.impl.combat.FairReach;
 import ac.cult.cultac.checks.impl.elytra.ElytraC;
 import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
@@ -215,6 +216,7 @@ public class PacketPlayerRespawn {
                 player.checkManager.getListener(FastBreak.class).resetDestroyDelay();
                 player.openWindow.closeFromLogin();
                 player.checkManager.getListener(BadPacketsM.class).onLogin();
+                player.checkManager.getListener(AutoCartCycle.class).onNewLocalPlayer();
                 // ClientPacketListener#handleLogin runs MultiPlayerGameMode#setLocalMode on the local player.
                 PacketChangeGameState.applyGameModeAbilities(player, loginMode, newJavaLocalPlayer);
                 // ClientPacketListener#handleLogin gives the local player a new KeyboardInput, even one it keeps.
@@ -396,6 +398,7 @@ public class PacketPlayerRespawn {
             final ac.cult.cultac.manager.player.ActionManager actions = player.actionManager;
             actions.onRespawn();
             player.checkManager.getListener(BadPacketsM.class).onRespawn();
+            player.checkManager.getListener(AutoCartCycle.class).onNewLocalPlayer();
 
             // TODO: Perhaps make this an event, make this more OOP
             final SimulationProcessor simulation = player.checkManager.getListener(SimulationProcessor.class);
