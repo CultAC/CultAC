@@ -42,7 +42,10 @@ public class LabelCatalogTest {
                         "shieldbreaker",
                         "autostunslam",
                         "jumpreset",
+                        "autoweb",
+                        "autocart",
                         "chest-stealer",
+                        "inventory-cheats",
                         "scaffold",
                         "fastplace",
                         "latency-abuse",
@@ -53,6 +56,10 @@ public class LabelCatalogTest {
                 bundled.cheats().get(8));
         assertEquals("Latency Abuse", bundled.name("latency-abuse"));
         assertEquals("Fast Place", bundled.name("fastplace"));
+        assertEquals("Inventory Cheats", bundled.name("inventory-cheats"));
+        assertEquals("Auto Web", bundled.name("autoweb"));
+        assertEquals("Auto Cart", bundled.name("autocart"));
+        assertTrue(bundled.pickable("inventory-cheats"));
         assertEquals(bundled.ids(), LabelCatalog.current().ids());
     }
 
