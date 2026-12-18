@@ -25,8 +25,8 @@ class BanCommandTest {
                 PLAYER,
                 name,
                 reason,
-                "killaura",
-                "Kill Aura",
+                "aimassist",
+                "AimAssist",
                 seconds,
                 staff,
                 0,
@@ -52,7 +52,7 @@ class BanCommandTest {
                 "tempban %player% %duration% %reason% [%cheat%/%cheat_id%] %seconds%s by %staff% #%ban_id% %link% %uuid%",
                 ban("Notch", "flying around", 43200L, "Mod One"));
         assertEquals(
-                "tempban Notch 12h flying around [Kill Aura/killaura] 43200s by Mod One #" + ID
+                "tempban Notch 12h flying around [AimAssist/aimassist] 43200s by Mod One #" + ID
                         + " https://panel/players/" + PLAYER + " " + PLAYER,
                 command);
     }
@@ -201,8 +201,8 @@ class BanCommandTest {
                 PLAYER,
                 "Notch",
                 reason,
-                "killaura",
-                "Kill Aura",
+                "aimassist",
+                "AimAssist",
                 seconds,
                 "Mod",
                 0,
@@ -286,7 +286,7 @@ class BanCommandTest {
                 "%staff% has a flag word (- and a letter)", refusal("ban %player% by %staff%", ban("Notch", "r", null, "Mod -p")));
         assertEquals(
                 "%cheat% has a flag word (- and a letter)",
-                refusal("ban %player% %cheat%", hostile("killaura", "Kill -Aura", "https://p.example/x")));
+                refusal("ban %player% %cheat%", hostile("aimassist", "Aim -Assist", "https://p.example/x")));
     }
 
     @Test
@@ -326,7 +326,7 @@ class BanCommandTest {
                 PLAYER,
                 "Notch",
                 "<red>fly</red> &chacks §lnow",
-                "killaura",
+                "aimassist",
                 "Kill <b>Aura",
                 null,
                 "&4Mod",
@@ -349,7 +349,7 @@ class BanCommandTest {
                 PLAYER,
                 "Notch",
                 "​&c3d fly",
-                "killaura",
+                "aimassist",
                 "Kill &4Aura",
                 null,
                 "&=c Mod​",
@@ -468,7 +468,7 @@ class BanCommandTest {
         assertEquals("12h", timedValues.get("duration"));
         assertEquals("43200", timedValues.get("seconds"));
         assertEquals(
-                "tempban Notch 12h fly hacks [Kill Aura/killaura] 43200s by Mod #" + ID,
+                "tempban Notch 12h fly hacks [AimAssist/aimassist] 43200s by Mod #" + ID,
                 BanCommand.fill("tempban %player% %duration% %reason% [%cheat%/%cheat_id%] %seconds%s by %staff% #%ban_id%", timed));
     }
 }

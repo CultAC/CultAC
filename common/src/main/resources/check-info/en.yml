@@ -37,34 +37,34 @@ checks:
     details: "Getting hit or shot knocks you back, and so do server pushes like launch pads. Velocity (also called AntiKB) cheats shrink that knockback or cancel it, so the player barely moves when hit."
   AttackEntityVisibility:
     summary: "Attacked a mob through blocks"
-    details: "Blocks between you and a mob stop your hits. KillAura and other cheats that attack through walls ignore that."
+    details: "Blocks between you and a mob stop your hits. AimAssist and other cheats that attack through walls ignore that."
   AttackPlayerVisibility:
     summary: "Attacked a player through blocks"
-    details: "Blocks between you and another player stop your hits. KillAura and other cheats that attack through walls ignore that."
+    details: "Blocks between you and another player stop your hits. AimAssist and other cheats that attack through walls ignore that."
   AutoClickerLimit:
     summary: "Clicked too fast"
     details: "Their clicking was too fast for normal play. Autoclickers and click macros do this, including the macro tools that come with some gaming mice."
   bAttackEntityVisibility:
     summary: "Attacked a mob through blocks on Bedrock Edition"
-    details: "Blocks between you and a mob stop your hits. KillAura and other cheats on a modified Bedrock client attack through walls anyway."
+    details: "Blocks between you and a mob stop your hits. AimAssist and other cheats on a modified Bedrock client attack through walls anyway."
   bAttackPlayerVisibility:
     summary: "Attacked a player through blocks on Bedrock Edition"
-    details: "Blocks between you and another player stop your hits. KillAura and other cheats on a modified Bedrock client attack through walls anyway."
+    details: "Blocks between you and another player stop your hits. AimAssist and other cheats on a modified Bedrock client attack through walls anyway."
   bEntityHitboxes:
     summary: "Hit a mob without aiming at it on Bedrock Edition"
-    details: "Your crosshair has to be on a mob to hit it. Hitbox cheats on a modified Bedrock client make the target's hitbox bigger so it's easier to hit, and KillAura can hit without aiming at all."
+    details: "Your crosshair has to be on a mob to hit it. Hitbox cheats on a modified Bedrock client make the target's hitbox bigger so it's easier to hit, and AimAssist can hit without aiming at all."
   bEntityReach:
     summary: "Hit a mob from too far away on Bedrock Edition"
     details: "You can only hit a mob that's close enough. Reach cheats on a modified Bedrock client let the player hit from farther away."
   bPlayerHitboxes:
     summary: "Hit a player without aiming at them on Bedrock Edition"
-    details: "Your crosshair has to be on a player to hit them. Hitbox cheats on a modified Bedrock client make other players' hitboxes bigger so they're easier to hit, and KillAura can hit without aiming at all."
+    details: "Your crosshair has to be on a player to hit them. Hitbox cheats on a modified Bedrock client make other players' hitboxes bigger so they're easier to hit, and AimAssist can hit without aiming at all."
   bPlayerReach:
     summary: "Hit a player from too far away on Bedrock Edition"
     details: "You can only hit a player who's close enough. Reach cheats on a modified Bedrock client let the player hit from farther than anyone else can."
   EntityHitboxes:
     summary: "Hit a mob without aiming at it"
-    details: "Your crosshair has to be on a mob to hit it. Hitbox cheats make the target's hitbox bigger so it's easier to hit, and KillAura can hit without aiming at all."
+    details: "Your crosshair has to be on a mob to hit it. Hitbox cheats make the target's hitbox bigger so it's easier to hit, and AimAssist can hit without aiming at all."
   EntityReach:
     summary: "Hit a mob from too far away"
     details: "You can only hit a mob that's close enough. Reach cheats let the player hit from farther away."
@@ -91,7 +91,7 @@ checks:
     details: "Your crosshair is on a block or on a mob or player, never both. Cheat clients that fight and build for the player at the same time can click both at once."
   MultiInteractA:
     summary: "Hit or used several mobs or players at once"
-    details: "You can only hit or use what's under your crosshair. Multi-target KillAura modes and other cheat clients hit several mobs or players at the same moment."
+    details: "You can only hit or use what's under your crosshair. Multi-target AimAssist modes and other cheat clients hit several mobs or players at the same moment."
   MultiInteractB:
     summary: "Sent extra right-clicks on a mob or player"
     details: "A modified client that adds right-clicks of its own does this. Minecraft can't send clicks like these."
@@ -115,7 +115,7 @@ checks:
     details: "Records how many ticks pass from a rail and a TNT minecart to the crossbow shot that sets it off, and how far the player turned on the way. Normal play does this too. Evidence only, not proof of a cheat."
   PlayerHitboxes:
     summary: "Hit a player without aiming at them"
-    details: "Your crosshair has to be on a player to hit them. Hitbox cheats make other players' hitboxes bigger so they're easier to hit, and KillAura can hit without aiming at all."
+    details: "Your crosshair has to be on a player to hit them. Hitbox cheats make other players' hitboxes bigger so they're easier to hit, and AimAssist can hit without aiming at all."
   PlayerReach:
     summary: "Hit a player from too far away"
     details: "You can only hit a player who's close enough. Reach cheats let the player hit from farther than anyone else can."
@@ -348,11 +348,11 @@ checks:
     details: "Your movement keys stop working while an inventory or chest is open. InvMove cheats let the player walk and jump around anyway."
   InventoryD:
     summary: "Used their hands with an inventory open"
-    details: "While an inventory or chest is open, you can't attack, right-click mobs or players, use items, place blocks, mine or swing your arm. KillAura, AutoPot, Scaffold, Nuker and similar cheats do these anyway. The alert says which one it was."
+    details: "While an inventory or chest is open, you can't attack, right-click mobs or players, use items, place blocks, mine or swing your arm. AimAssist, AutoPot, Scaffold, Nuker and similar cheats do these anyway. The alert says which one it was."
   # InventoryD's checks, each under the name check name versions 1 and 2 give it
   MultiActionsI:
     summary: "Hit or used a mob or player with an inventory open"
-    details: "You can't attack or right-click mobs or players while an inventory or chest is open. Combat cheats that attack on their own, like KillAura, do this."
+    details: "You can't attack or right-click mobs or players while an inventory or chest is open. Combat cheats that attack on their own, like AimAssist, do this."
   MultiActionsJ:
     summary: "Used an item with an inventory open"
     details: "The item in your hand can't be used while an inventory or chest is open. AutoPot and similar cheats use items for the player anyway."
@@ -486,7 +486,7 @@ checks:
     details: "Their game reported a sudden, impossible jump in which way they were facing. That comes from a modified client making up look directions, not from moving a mouse."
   PacketOrderB:
     summary: "Attacked without swinging their arm"
-    details: "Every attack swings your arm. NoSwing cheats and some KillAura modes attack without a normal swing."
+    details: "Every attack swings your arm. NoSwing cheats and some AimAssist modes attack without a normal swing."
   PacketOrderC:
     summary: "Right-clicked a mob or player in a way Minecraft never does"
     details: "Right-clicking a mob or player is always reported in the same pattern. Breaking that pattern points to a cheat client making its own right-clicks."
@@ -510,7 +510,7 @@ checks:
     details: "A cheat client attacking, clicking, using items or mining for the player does this."
   PacketOrderJ:
     summary: "Attacked and used an item in an impossible way"
-    details: "KillAura's AutoBlock mode does this, mixing attacks with blocking or other item use."
+    details: "AimAssist's AutoBlock mode does this, mixing attacks with blocking or other item use."
   PacketOrderK:
     summary: "Opened, clicked or closed an inventory in an impossible way"
     details: "A cheat client opening, clicking and closing inventories by itself does this."

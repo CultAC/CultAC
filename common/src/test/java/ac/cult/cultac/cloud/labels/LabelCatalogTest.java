@@ -17,7 +17,7 @@ public class LabelCatalogTest {
     /** A catalog unlike the bundled one, as the service would serve it. */
     public static LabelCatalog swapped() {
         return LabelCatalog.parse(object("{\"version\":\"0123456789abcdef\",\"cheats\":["
-                + "{\"id\":\"killaura\",\"name\":\"Kill Aura\"},{\"id\":\"newcheat\",\"name\":\"New Cheat\"},"
+                + "{\"id\":\"aimassist\",\"name\":\"AimAssist\"},{\"id\":\"newcheat\",\"name\":\"New Cheat\"},"
                 + "{\"id\":\"other\",\"name\":\"Other\"}],\"legacy\":[{\"id\":\"reach\",\"name\":\"Reach\"}]}"));
     }
 
@@ -33,7 +33,7 @@ public class LabelCatalogTest {
         assertEquals(
                 List.of(
                         "triggerbot",
-                        "killaura",
+                        "aimassist",
                         "autoclicker",
                         "autototem",
                         "crystalaura",
@@ -78,12 +78,23 @@ public class LabelCatalogTest {
     @Test
     void aServiceAnswerWithUnknownFieldsParses() {
         LabelCatalog catalog = LabelCatalog.parse(object("{\"version\":\"9f86d081884c7d65\",\"generatedAt\":12,"
-                + "\"cheats\":[{\"id\":\"KillAura\",\"name\":\"KillAura\",\"checks\":[\"AimA\"]},"
+                + "\"cheats\":[{\"id\":\"AimAssist\",\"name\":\"AimAssist\",\"checks\":[\"AimA\"]},"
                 + "{\"id\":\"other\",\"name\":\"Other\"}],\"legacy\":[{\"id\":\"reach\",\"name\":\"Reach\",\"x\":1}],"
                 + "\"extra\":{\"a\":[1]}}"));
         assertEquals("9f86d081884c7d65", catalog.version());
-        assertEquals(List.of("killaura", "other"), catalog.ids());
+        assertEquals(List.of("aimassist", "other"), catalog.ids());
         assertEquals("Reach", catalog.name("reach"));
+    }
+
+    @Test
+    void eitherIdOfAimAssistResolvesToTheOneTheCatalogLists() {
+        LabelCatalog bundled = LabelCatalog.bundled();
+        assertEquals("aimassist", bundled.resolve("killaura"));
+        assertEquals("aimassist", bundled.resolve("aimassist"));
+        assertEquals("speed", bundled.resolve("speed"));
+        LabelCatalog previous = LabelCatalog.parse(object(
+                "{\"cheats\":[{\"id\":\"killaura\",\"name\":\"KillAura\"},{\"id\":\"other\",\"name\":\"Other\"}]}"));
+        assertEquals("killaura", previous.resolve("aimassist"));
     }
 
     @Test
@@ -94,7 +105,7 @@ public class LabelCatalogTest {
                 () -> LabelCatalog.parse(object("{\"cheats\":[],\"legacy\":[{\"id\":\"reach\",\"name\":\"Reach\"}]}")));
         assertThrows(
                 IllegalArgumentException.class,
-                () -> LabelCatalog.parse(object("{\"cheats\":[{\"id\":\"killaura\",\"name\":\"KillAura\"}]}")));
+                () -> LabelCatalog.parse(object("{\"cheats\":[{\"id\":\"aimassist\",\"name\":\"AimAssist\"}]}")));
         assertThrows(IllegalArgumentException.class, () -> LabelCatalog.parse(object("{\"cheats\":{\"other\":1}}")));
     }
 

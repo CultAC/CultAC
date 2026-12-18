@@ -27,6 +27,8 @@ public final class LabelCatalog {
     static final String RESOURCE = "/labels/catalog.json";
 
     private static final AtomicReference<LabelCatalog> CURRENT = new AtomicReference<>(bundled());
+    /** Ids that name the same cheat under the service's current and previous catalogs. */
+    private static final Map<String, String> SYNONYMS = Map.of("killaura", "aimassist", "aimassist", "killaura");
 
     /** One cheat: its wire id and its display name. */
     public record Entry(String id, String name) {}
@@ -122,6 +124,13 @@ public final class LabelCatalog {
     /** Whether a new label may name {@code id}. */
     public boolean pickable(String id) {
         return pickable.containsKey(id);
+    }
+
+    /** The pickable id {@code id} stands for: itself, or the synonym this catalog lists in its place. */
+    public String resolve(String id) {
+        if (pickable.containsKey(id)) return id;
+        String synonym = SYNONYMS.get(id);
+        return synonym != null && pickable.containsKey(synonym) ? synonym : id;
     }
 
     /** The display name of a pickable or legacy cheat, else {@code id} itself. */

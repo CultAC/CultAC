@@ -265,7 +265,7 @@ class CloudHistoryTest {
         Session session = cloud.at(1);
         List<Finding> findings = new ArrayList<>();
         for (int i = 0; i < 1200; i++) {
-            String check = i % 2 == 0 ? "Reach" : "killaura";
+            String check = i % 2 == 0 ? "Reach" : "aimassist";
             String source = i % 2 == 0 ? "engine" : "heuristic";
             findings.add(new Finding(session.started() + i * 1000L, i, source, check, i / 10.0, "d" + i));
         }
@@ -278,8 +278,8 @@ class CloudHistoryTest {
         SessionDetail detail = shown.detail();
         assertEquals(1200, detail.violations().size());
         ViolationEntry third = detail.violations().get(3);
-        assertEquals("killaura", third.displayName());
-        assertEquals("heuristic:killaura", third.stableKey());
+        assertEquals("aimassist", third.displayName());
+        assertEquals("heuristic:aimassist", third.stableKey());
         assertEquals("heuristic", third.description());
         assertEquals(3000, third.offsetFromSessionStartMs());
         assertEquals(0.3, third.vl(), 1e-9);

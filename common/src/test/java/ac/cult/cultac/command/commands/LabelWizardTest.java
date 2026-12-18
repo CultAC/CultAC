@@ -24,7 +24,7 @@ class LabelWizardTest {
     void cleanSkipsTheChecksAndComesBackToTheVerdict() {
         LabelWizard wizard = new LabelWizard(NOTCH, 7);
         wizard.choose(Verdict.CHEATING);
-        wizard.toggle("killaura");
+        wizard.toggle("aimassist");
         assertEquals(Page.SPAN, wizard.choose(Verdict.CLEAN));
         assertEquals(List.of(), wizard.cheats());
         assertTrue(wizard.asksConfidence());
@@ -77,17 +77,17 @@ class LabelWizardTest {
     void checksToggleInTheOrderPicked() {
         LabelWizard wizard = new LabelWizard(NOTCH, 7);
         wizard.choose(Verdict.CHEATING);
-        assertEquals(Page.CHEATS, wizard.toggle("killaura"));
+        assertEquals(Page.CHEATS, wizard.toggle("aimassist"));
         wizard.toggle("triggerbot");
         wizard.toggle("crystalaura");
         wizard.toggle("crystalaura");
         wizard.toggle("speed");
-        assertEquals(List.of("killaura", "triggerbot"), wizard.cheats());
+        assertEquals(List.of("aimassist", "triggerbot"), wizard.cheats());
         wizard.window(null, 7f, NOW);
         List<LabelRequest.Window> labels = wizard.labels(null);
         assertEquals(
                 List.of(
-                        LabelRequest.Window.cheat("killaura", "high", NOW - 7 * DAY, NOW, null),
+                        LabelRequest.Window.cheat("aimassist", "high", NOW - 7 * DAY, NOW, null),
                         LabelRequest.Window.cheat("triggerbot", "high", NOW - 7 * DAY, NOW, null)),
                 labels);
     }
@@ -130,7 +130,7 @@ class LabelWizardTest {
             wizard.toggle("autostunslam");
             assertEquals(List.of("newcheat"), wizard.cheats());
             assertEquals("New Cheat", LabelLines.name("newcheat"));
-            assertEquals("Kill Aura", LabelLines.name("killaura"));
+            assertEquals("AimAssist", LabelLines.name("aimassist"));
         } finally {
             LabelCatalog.use(LabelCatalog.bundled());
         }
@@ -140,13 +140,13 @@ class LabelWizardTest {
     void aCheckTheCatalogDropsWhileTheMenuIsOpenIsNotPosted() {
         LabelWizard wizard = new LabelWizard(NOTCH, 7);
         wizard.choose(Verdict.CHEATING);
-        wizard.toggle("killaura");
+        wizard.toggle("aimassist");
         wizard.toggle("autostunslam");
         wizard.window(LabelWizard.EXTREME, null, NOW);
         try {
             LabelCatalog.use(LabelCatalogTest.swapped());
             assertEquals(
-                    List.of("killaura"),
+                    List.of("aimassist"),
                     wizard.labels(null).stream().map(LabelRequest.Window::cheat).toList());
         } finally {
             LabelCatalog.use(LabelCatalog.bundled());

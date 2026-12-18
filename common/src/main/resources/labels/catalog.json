@@ -1,13 +1,13 @@
 {
-  "version": "e499074383746899",
+  "version": "1bc7dcc449dbd749",
   "cheats": [
     {
       "id": "triggerbot",
       "name": "Triggerbot"
     },
     {
-      "id": "killaura",
-      "name": "KillAura"
+      "id": "aimassist",
+      "name": "AimAssist"
     },
     {
       "id": "autoclicker",

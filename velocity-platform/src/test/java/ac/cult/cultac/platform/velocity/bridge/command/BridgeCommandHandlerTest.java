@@ -60,15 +60,15 @@ class BridgeCommandHandlerTest {
             "cult devswap\u0000",
             "cultac runtimes\u001c");
     private static final List<String> CLOUD_LINES = List.of(
-            "cult label 0f6c1a52-3b1d-4b0e-8f43-7d2a9c5e1b20 killaura high 24h fabricated",
+            "cult label 0f6c1a52-3b1d-4b0e-8f43-7d2a9c5e1b20 aimassist high 24h fabricated",
             "cult label revoke 5d8e2f10-9a4b-4c7d-b1e3-2f6a8c0d4e97 fabricated",
             "/CULTAC Label list Victim",
             "grim findings Victim 200",
             "grimac  TOP",
-            "cult top killaura",
+            "cult top aimassist",
             "Cult Cloud",
             "cult findings ",
-            "cult \u2003label 0f6c1a52-3b1d-4b0e-8f43-7d2a9c5e1b20 killaura high 24h fabricated",
+            "cult \u2003label 0f6c1a52-3b1d-4b0e-8f43-7d2a9c5e1b20 aimassist high 24h fabricated",
             "cult \u00a0findings Victim 200",
             "cult \u3000runtimes #1 lpv user x");
 
