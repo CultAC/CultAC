@@ -29,20 +29,17 @@ public final class ItemUseInput {
                 input.z,
                 context.getMaxSprintInputSpeed(result.getPlayer(), result.getInitialStartingVel()),
                 result.getSneakingInputMultiplier(),
-                context.getVersion());
-    }
-
-    public static double offset(ItemUseBurstResult input, float multiplier) {
-        return offset(input.x(), input.z(), input.speed(), multiplier, input.sneak(), input.version());
+                context.getVersion(),
+                HorizontalAnalyzer.inputClip(result));
     }
 
     /**
-     * {@link #offset(ItemUseBurstResult, float)} of the nearest input Entity#collide leaves possible: a wall the move
-     * ends flush against clips any further input towards it.
+     * The input's offset from the slowed input set, of the nearest input Entity#collide leaves possible: a wall the
+     * move ends flush against clips any further input towards it.
      */
-    static double offset(PredictionResult result, ItemUseBurstResult input, float multiplier) {
-        double free = offset(input, multiplier);
-        if (free == 0) return 0;
+    public static double offset(ItemUseBurstResult input, float multiplier) {
+        double free = offset(input.x(), input.z(), input.speed(), multiplier, input.sneak(), input.version());
+        if (free == 0 || input.clip() == null) return free;
         HorizontalAnalyzer.InputCost cost = new HorizontalAnalyzer.InputCost() {
             @Override
             public double at(double x, double z) {
@@ -64,7 +61,7 @@ public final class ItemUseInput {
                 return Math.min(at(x, z), at(x + t * dx, z + t * dz));
             }
         };
-        return Math.min(free, HorizontalAnalyzer.minimumClippedInput(result, cost));
+        return Math.min(free, input.clip().minimum(cost));
     }
 
     public static double offset(double x, double z, double speed, float multiplier) {

@@ -488,9 +488,9 @@ public class HorizontalAnalyzer implements EngineCheck {
                 MAX_INPUT_AXIS);
     }
 
-    /** {@link #minimumClippedInputAxis} for any input cost, from the result's accepted movement and collisions. */
-    static double minimumClippedInput(PredictionResult result, InputCost cost) {
-        if (result.getCollideAxisData() == null) return Double.MAX_VALUE;
+    /** The {@link InputClip} of the result's accepted movement and collisions, or null when no wall clips its input. */
+    static InputClip inputClip(PredictionResult result) {
+        if (result.getCollideAxisData() == null) return null;
         Vec3 target = result.getTarget();
         // A candidate holding its exact input already moved by it; measure the input from the movement without it.
         Vec3 input = result.getInitialStartingVel() == null
@@ -500,7 +500,7 @@ public class HorizontalAnalyzer implements EngineCheck {
         Vec3 closest = result.getAcceptedClosestToTarget().subtract(input);
         Vec3 preCollisionMovement = preCollisionMovement(result);
         if (preCollisionMovement != null) preCollisionMovement = preCollisionMovement.subtract(input);
-        return minimumClippedInput(
+        return InputClip.of(
                 target.x - closest.x,
                 target.z - closest.z,
                 result.getSimulationContext().getXRot(),
@@ -509,8 +509,7 @@ public class HorizontalAnalyzer implements EngineCheck {
                 target,
                 preCollisionMovement,
                 touchedFaces(result.getPlayer(), result, Collisions.Axis.X),
-                touchedFaces(result.getPlayer(), result, Collisions.Axis.Z),
-                cost);
+                touchedFaces(result.getPlayer(), result, Collisions.Axis.Z));
     }
 
     /**
@@ -587,42 +586,80 @@ public class HorizontalAnalyzer implements EngineCheck {
             int touchedX,
             int touchedZ,
             InputCost cost) {
-        int facesX = faces(flushSide(collide.getX(), target.x)) | touchedX;
-        int facesZ = faces(flushSide(collide.getZ(), target.z)) | touchedZ;
-        boolean pastX = preCollisionMovement != null && reachesPast(collide.getX(), preCollisionMovement.x);
-        boolean pastZ = preCollisionMovement != null && reachesPast(collide.getZ(), preCollisionMovement.z);
-        double wholeX = preCollisionMovement == null ? residualX : target.x - preCollisionMovement.x;
-        double wholeZ = preCollisionMovement == null ? residualZ : target.z - preCollisionMovement.z;
-        boolean clipped = wholeX != residualX || wholeZ != residualZ;
-        if (facesX == 0 && facesZ == 0 && !pastX && !pastZ && !clipped) return Double.MAX_VALUE;
-        if (pastX) residualX = target.x - preCollisionMovement.x;
-        if (pastZ) residualZ = target.z - preCollisionMovement.z;
+        InputClip clip = InputClip.of(
+                residualX, residualZ, yaw, version, collide, target, preCollisionMovement, touchedX, touchedZ);
+        return clip == null ? Double.MAX_VALUE : clip.minimum(cost);
+    }
 
-        double best = Double.MAX_VALUE;
-        float radians = yaw * 0.017453292f;
-        float[][] tables = {
-            {VanillaMath.sin(version, radians), VanillaMath.cos(version, radians)},
-            {OptifineFastMath.sin(radians), OptifineFastMath.cos(radians)}
-        };
-        for (float[] table : tables) {
-            float sin = table[0], cos = table[1];
-            double scale = (double) sin * sin + (double) cos * cos;
-            if (scale == 0) continue;
-            double x = (residualX * cos + residualZ * sin) / scale;
-            double z = (residualZ * cos - residualX * sin) / scale;
-            best = Math.min(best, cost.at(x, z));
-            if (clipped) {
-                best = Math.min(
-                        best, cost.at((wholeX * cos + wholeZ * sin) / scale, (wholeZ * cos - wholeX * sin) / scale));
-            }
-            // A world X/Z unit rotates to these input-space directions
-            for (int side = -1; side <= 1; side += 2) {
-                int face = faces(side);
-                if ((facesX & face) != 0) best = Math.min(best, cost.minimumAlong(x, z, side * cos, -side * sin));
-                if ((facesZ & face) != 0) best = Math.min(best, cost.minimumAlong(x, z, side * sin, side * cos));
-            }
+    /**
+     * The inputs Entity#collide leaves possible for one accepted move: its residual, the whole move when the selected
+     * movement was clipped, and the one-sided ranges towards the walls the move ends flush against. It holds no world
+     * or result state, so it can be evaluated after the tick.
+     */
+    public record InputClip(
+            double residualX,
+            double residualZ,
+            double wholeX,
+            double wholeZ,
+            boolean clipped,
+            int facesX,
+            int facesZ,
+            float yaw,
+            ClientVersion version) {
+        private static InputClip of(
+                double residualX,
+                double residualZ,
+                float yaw,
+                ClientVersion version,
+                CollideAxisData collide,
+                Vec3 target,
+                Vec3 preCollisionMovement,
+                int touchedX,
+                int touchedZ) {
+            int facesX = faces(flushSide(collide.getX(), target.x)) | touchedX;
+            int facesZ = faces(flushSide(collide.getZ(), target.z)) | touchedZ;
+            boolean pastX = preCollisionMovement != null && reachesPast(collide.getX(), preCollisionMovement.x);
+            boolean pastZ = preCollisionMovement != null && reachesPast(collide.getZ(), preCollisionMovement.z);
+            double wholeX = preCollisionMovement == null ? residualX : target.x - preCollisionMovement.x;
+            double wholeZ = preCollisionMovement == null ? residualZ : target.z - preCollisionMovement.z;
+            boolean clipped = wholeX != residualX || wholeZ != residualZ;
+            if (facesX == 0 && facesZ == 0 && !pastX && !pastZ && !clipped) return null;
+            if (pastX) residualX = target.x - preCollisionMovement.x;
+            if (pastZ) residualZ = target.z - preCollisionMovement.z;
+            return new InputClip(residualX, residualZ, wholeX, wholeZ, clipped, facesX, facesZ, yaw, version);
         }
-        return best;
+
+        /** The smallest {@code cost} over the inputs the clip leaves possible. */
+        double minimum(InputCost cost) {
+            double best = Double.MAX_VALUE;
+            float radians = yaw * 0.017453292f;
+            float[][] tables = {
+                {VanillaMath.sin(version, radians), VanillaMath.cos(version, radians)},
+                {OptifineFastMath.sin(radians), OptifineFastMath.cos(radians)}
+            };
+            for (float[] table : tables) {
+                float sin = table[0], cos = table[1];
+                double scale = (double) sin * sin + (double) cos * cos;
+                if (scale == 0) continue;
+                double x = (residualX * cos + residualZ * sin) / scale;
+                double z = (residualZ * cos - residualX * sin) / scale;
+                best = Math.min(best, cost.at(x, z));
+                if (clipped) {
+                    best = Math.min(
+                            best,
+                            cost.at((wholeX * cos + wholeZ * sin) / scale, (wholeZ * cos - wholeX * sin) / scale));
+                }
+                // A world X/Z unit rotates to these input-space directions
+                for (int side = -1; side <= 1; side += 2) {
+                    int face = faces(side);
+                    if ((facesX & face) != 0)
+                        best = Math.min(best, cost.minimumAlong(x, z, side * cos, -side * sin));
+                    if ((facesZ & face) != 0)
+                        best = Math.min(best, cost.minimumAlong(x, z, side * sin, side * cos));
+                }
+            }
+            return best;
+        }
     }
 
     private static final int POSITIVE_FACE = 1;
