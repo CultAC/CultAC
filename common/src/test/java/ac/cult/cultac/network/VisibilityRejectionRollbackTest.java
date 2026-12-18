@@ -33,6 +33,7 @@ import io.netty.buffer.ByteBuf;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import ac.cult.blocksim.data.BlockProps;
 
 class VisibilityRejectionRollbackTest {
     private static final BlockPos TARGET = new BlockPos(0, 64, 2);
@@ -308,6 +309,37 @@ class VisibilityRejectionRollbackTest {
             });
         }
 
+        void at(Vec3 position, float yaw) {
+            at(position, yaw, 90);
+        }
+
+        void at(Vec3 position, float yaw, float pitch) {
+            player.x = player.lastX = position.x;
+            player.y = player.lastY = position.y;
+            player.z = player.lastZ = position.z;
+            player.xRot = player.lastTickXRot = yaw;
+            player.yRot = player.lastTickYRot = pitch;
+            player.packetStateData.clientSidePosition = position;
+            player.boundingBox = new SimpleCollisionBox(
+                    position.x - .3, position.y, position.z - .3, position.x + .3, position.y + 1.8, position.z + .3);
+        }
+
+        boolean use(BlockPos pos, Direction face, Vec3d cursor, int sequence) {
+            return use(Hand.OFF_HAND, pos, face, cursor, sequence);
+        }
+
+        boolean use(Hand hand, BlockPos pos, Direction face, Vec3d cursor, int sequence) {
+            boolean forwarded = fixture.channel.writeInbound(
+                    encode(new ServerboundUseItemOn(hand, pos, face, cursor, false, false, sequence)));
+            Object frame = fixture.channel.readInbound();
+            if (frame instanceof ByteBuf buf) buf.release();
+            return forwarded;
+        }
+
+        void tickEnd() {
+            fixture.forward(fixture.id(ServerboundPackets.CLIENT_TICK_END, "client_tick_end"));
+        }
+
         void held(String item, int count) {
             player.getInventory().inventory.setHeldItem(ItemUtil.modelItems().stack("minecraft:" + item, count));
         }
@@ -375,5 +407,113 @@ class VisibilityRejectionRollbackTest {
                 services.close();
             }
         }
+    }
+
+
+    @Test
+    void aUseOnAPlankOnlyTheClientHoldsOverServerSnowPredictsInTheClientLevel() throws Exception {
+        try (var setup = plankOverServerSnowUsed()) {
+            boolean forwarded =
+                    setup.use(SNOW.above(), Direction.UP, new Vec3d(0.8625468015670776, 1.0, 0.7425985336303711), 3);
+            assertEquals(0, setup.player.checkManager.getCheck(PlaceVisibility.class).violations);
+            assertTrue(forwarded);
+            var world = setup.player.compensatedWorld;
+            assertEquals(state("snow"), world.getBlockStateIdAt(SNOW), "the server's state");
+            assertEquals(state("oak_planks"), world.getBlockStateIdAt(SNOW.above()), "placed on the client's plank");
+        }
+    }
+
+    @Test
+    void theHiddenFaceOfABlockPredictedInTheClientLevelStillFlags() throws Exception {
+        try (var setup = plankOverServerSnowUsed()) {
+            assertFalse(
+                    setup.use(SNOW.above(), Direction.DOWN, new Vec3d(0.8625468015670776, 0, 0.7425985336303711), 3));
+            assertEquals(1, setup.player.checkManager.getCheck(PlaceVisibility.class).violations);
+        }
+    }
+
+    @Test
+    void aUseOnThatReplacesABlockOnlyTheClientHoldsKeepsTheServersStateForItsAcknowledgement() throws Exception {
+        try (var setup = snowLayerOnlyTheClientHolds()) {
+            assertTrue(setup.use(Hand.MAIN_HAND, LAYER, Direction.UP, new Vec3d(0.5, 0.25, 0.5), 2));
+            var world = setup.player.compensatedWorld;
+            assertEquals(snow(3), world.getBlockStateIdAt(LAYER), "a layer on the client's two");
+            var pending = world.pendingPredictionSnapshot().stream()
+                    .filter(prediction -> prediction.position().equals(LAYER))
+                    .findFirst()
+                    .orElseThrow();
+            assertEquals(snow(1), pending.retained(), "the state the acknowledgement restores");
+            setup.fixture.user.write(new ClientboundBlockChangedAck(2));
+            setup.confirm(setup.output());
+            assertTrue(world.pendingPredictionSnapshot().isEmpty());
+            assertEquals(snow(1), world.getBlockStateIdAt(LAYER), "the server's state");
+        }
+    }
+
+    @Test
+    void aWithheldUseOnThatReplacesABlockOnlyTheClientHoldsRestoresTheServersState() throws Exception {
+        try (var setup = snowLayerOnlyTheClientHolds()) {
+            var hold = setup.fixture.connection.forwardHold();
+            hold.gate();
+            assertFalse(setup.use(Hand.MAIN_HAND, LAYER, Direction.UP, new Vec3d(0.5, 0.25, 0.5), 2));
+            var world = setup.player.compensatedWorld;
+            assertEquals(snow(3), world.getBlockStateIdAt(LAYER));
+            hold.settle(false);
+            assertEquals(snow(1), world.getBlockStateIdAt(LAYER), "the server's state");
+            assertTrue(world.holdsClientOnly(), "the client keeps its layers until the acknowledgement");
+        }
+    }
+
+    /**
+     * A plank place on snow the client predicts and the server does not receive, then a place on that plank the
+     * server receives, at the recorded positions, rotations and cursors shifted by one block offset.
+     */
+    private static Setup plankOverServerSnowUsed() throws Exception {
+        var setup = new Setup();
+        setup.block(SNOW, "snow");
+        setup.fixture.user.write(
+                new InventoryPackets.Slot(0, 7, 45, ItemUtil.modelItems().stack("minecraft:oak_planks", 40)));
+        setup.confirm(setup.output());
+        setup.at(new Vec3(2.008419400320652, 66.24918707874468, -2.62221448741114), -79.87358f);
+        setup.player.blockActionReconciler.rejectEarly(new ServerboundUseItemOn(
+                Hand.OFF_HAND,
+                SNOW,
+                Direction.UP,
+                new Vec3d(0.008419400081038475, 0.125, 0.37778550386428833),
+                false,
+                false,
+                1));
+        assertTrue(setup.player.compensatedWorld.holdsClientOnly(), "the client replaced the snow with planks");
+        setup.output();
+        setup.tickEnd();
+        setup.at(new Vec3(2.578466249291825, 66.17675927506424, -2.37273012079302), -78.97355651855469f);
+        assertTrue(setup.use(SNOW, Direction.UP, new Vec3d(0.5784662365913391, 1.0, 0.6272698640823364), 2));
+        setup.at(new Vec3(2.8625467914716305, 66.02442408821369, -2.25740147216152), -75.82356262207031f);
+        setup.tickEnd();
+        return setup;
+    }
+
+    private static final BlockPos SNOW = new BlockPos(2, 64, -3);
+
+    private static int snow(int layers) {
+        return BlockProps.LAYERS.with(state("snow"), layers);
+    }
+
+    private static final BlockPos LAYER = new BlockPos(2, 64, -6);
+
+    /** A snow layer the client adds to the server's one in a use the server does not receive. */
+    private static Setup snowLayerOnlyTheClientHolds() throws Exception {
+        var setup = new Setup();
+        setup.block(LAYER.below(), "stone");
+        setup.block(LAYER, "snow");
+        setup.held("snow", 4);
+        setup.at(new Vec3(2.5, 64, -3.5), 180, 45);
+        setup.player.blockActionReconciler.rejectEarly(new ServerboundUseItemOn(
+                Hand.MAIN_HAND, LAYER, Direction.UP, new Vec3d(0.5, 0.125, 0.5), false, false, 1));
+        assertTrue(setup.player.compensatedWorld.holdsClientOnly(), "the client added a layer");
+        assertEquals(snow(1), setup.player.compensatedWorld.getBlockStateIdAt(LAYER));
+        setup.output();
+        setup.tickEnd();
+        return setup;
     }
 }
