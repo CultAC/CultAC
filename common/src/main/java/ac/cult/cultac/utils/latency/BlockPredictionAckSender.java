@@ -74,6 +74,8 @@ public final class BlockPredictionAckSender {
         if (acknowledge) {
             packets.add(new CultWrite(new ClientboundBlockChangedAck(sequence), true));
             refusedUnderClient = player.compensatedWorld.handlePredictionConfirmation(sequence, transaction);
+            player.latencyUtils.addRealTimeTask(
+                    transaction.transaction(), () -> player.clientSideCrystals.serverAnswered(sequence));
         }
         packets.add(transaction.packet());
 

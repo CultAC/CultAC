@@ -6,6 +6,7 @@ import ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsVehicle;
 import ac.cult.cultac.checks.impl.crash.CrashC;
+import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
 import ac.cult.cultac.checks.impl.movement.SetbackBlocker;
 import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
@@ -1207,6 +1208,10 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             player.lastBlockPlaceUseItem = System.currentTimeMillis();
 
             SimItemStack placedWith = player.getInventory().getHandItem(hand);
+            if (placedWith.getItem() == ItemTypes.END_CRYSTAL
+                    && EndCrystals.isCrystalBase(player, packet.blockPosition())) {
+                player.clientSideCrystals.placed(packet.sequence());
+            }
             BlockPlace blockPlace = new BlockPlace(
                     player,
                     hand,
