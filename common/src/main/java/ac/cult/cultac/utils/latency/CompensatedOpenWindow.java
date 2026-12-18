@@ -295,6 +295,11 @@ public final class CompensatedOpenWindow implements CheckListener, ClientTickEnd
         return false;
     }
 
+    /** Whether no container, dialog or sign editor may be on the client's screen or on its way there. */
+    public boolean screenFree() {
+        return !containerMayShow() && !dialogMayCover && !signEditorOpen;
+    }
+
     public Set<@Nullable Window> getPossibilities() {
         return new HashSet<>(possibleOpenWindows);
     }

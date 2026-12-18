@@ -87,6 +87,9 @@ public class BaseConfigManager {
     private boolean linearInterpolationOptIn;
 
     @Getter
+    private boolean clientModProbe;
+
+    @Getter
     private List<String> linearInterpolationChannels = ClientInterpolationOptIn.DEFAULT_CHANNELS;
 
     private boolean launchFailOpen = true;
@@ -203,6 +206,7 @@ public class BaseConfigManager {
                 "<red>An error occurred whilst processing packets. Please contact the administrators.");
         disablePongCancelling = config.getBooleanElse("disable-pong-cancelling", false);
         linearInterpolationOptIn = config.getBooleanElse("linear-interpolation-opt-in", false);
+        clientModProbe = config.getBooleanElse("client-mod-probe", false);
         linearInterpolationChannels = ClientInterpolationOptIn.configuredChannels(
                 config.getStringListElse("linear-interpolation-channels", null), LogUtil::warn);
         launchFailOpen = config.getBooleanElse("launch-safety.fail-open", true);

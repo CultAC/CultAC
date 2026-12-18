@@ -1344,6 +1344,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         player.compensatedWorld.unsentSlotStart().tickEnded();
         player.horseMountLook.clear();
         player.interpolationOptIn.clientTickEnded();
+        player.modProbe.clientTickEnded();
         player.sprintState.onTickEndReceived();
         if (!event.isSynthetic()) {
             player.clientTickEndTimeout.onTickEnd(System.nanoTime());

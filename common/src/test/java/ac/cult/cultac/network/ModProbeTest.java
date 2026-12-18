@@ -1,0 +1,197 @@
+package ac.cult.cultac.network;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import ac.cult.blocksim.data.nbt.NbtValue;
+import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.events.packets.listeners.ModProbeListener;
+import ac.cult.cultac.manager.config.BaseConfigManager;
+import ac.cult.cultac.network.packet.InventoryPackets;
+import ac.cult.cultac.player.modprobe.ModProbeCatalog;
+import ac.cult.cultac.player.modprobe.ModProbeResult;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundContainerClose;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundRenameItem;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelOutboundHandlerAdapter;
+import io.netty.channel.ChannelPromise;
+import java.lang.reflect.Field;
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The probe's bundle as a vanilla client answers it: AnvilScreen#slotChanged sets the name box, which keeps 50
+ * characters, to the slot item's resolved name and its responder sends a rename_item.
+ */
+class ModProbeTest {
+    private static final int SETTLE_TICKS = 45;
+    private static final String FREECAM = "key.freecam.toggle";
+    private static final String LITEMATICA = "litematica.hotkeys.category.generic";
+
+    private final ModProbeListener listener = new ModProbeListener();
+    private final ArrayDeque<List<CultWrite>> groups = new ArrayDeque<>();
+
+    @Test
+    void offByDefault() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            assertNull(probe(f));
+            assertEquals(ModProbeResult.UNKNOWN, f.player.modProbe.result());
+        }
+    }
+
+    @Test
+    void aClientWithTwoCatalogModsReportsThem() throws Exception {
+        try (var f = new JavaTickFixture();
+                var on = enabled()) {
+            answer(f, probe(f), client(Map.of(FREECAM, "Toggle Freecam", LITEMATICA, "Generic")));
+            assertEquals(
+                    new ModProbeResult(
+                            ModProbeResult.State.ANSWERED, List.of("freecam Freecam", "litematica Litematica")),
+                    f.player.modProbe.result());
+        }
+    }
+
+    @Test
+    void aVanillaClientAnswersWithNoMods() throws Exception {
+        try (var f = new JavaTickFixture();
+                var on = enabled()) {
+            answer(f, probe(f), client(Map.of()));
+            assertEquals(new ModProbeResult(ModProbeResult.State.ANSWERED, List.of()), f.player.modProbe.result());
+        }
+    }
+
+    @Test
+    void aLongTranslationIsAskedAgainOnItsOwn() throws Exception {
+        try (var f = new JavaTickFixture();
+                var on = enabled()) {
+            String filling = "A translation long enough to fill the anvil's name box";
+            var client = client(Map.of("key.meteor-client.open-gui", filling, FREECAM, "Toggle Freecam"));
+            answer(f, probe(f), client);
+            assertEquals(ModProbeResult.UNKNOWN, f.player.modProbe.result());
+            answer(f, sent(f), client);
+            assertEquals(
+                    new ModProbeResult(
+                            ModProbeResult.State.ANSWERED, List.of("freecam Freecam", "meteor-client Meteor Client")),
+                    f.player.modProbe.result());
+        }
+    }
+
+    @Test
+    void aClientThatNeverAnswersStaysUnknown() throws Exception {
+        try (var f = new JavaTickFixture();
+                var on = enabled()) {
+            assertTrue(probe(f) != null);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertEquals(ModProbeResult.UNKNOWN, f.player.modProbe.result());
+            for (int tick = 0; tick < SETTLE_TICKS; tick++) f.tickEnd();
+            assertNull(sent(f));
+        }
+    }
+
+    @Test
+    void aClientThatResolvesEveryKeyOrNoKeyIsUnreliable() throws Exception {
+        try (var f = new JavaTickFixture();
+                var on = enabled()) {
+            answer(f, probe(f), key -> "x");
+            assertEquals(ModProbeResult.UNRELIABLE, f.player.modProbe.result());
+        }
+        try (var f = new JavaTickFixture();
+                var on = enabled()) {
+            answer(f, probe(f), key -> "");
+            assertEquals(ModProbeResult.UNRELIABLE, f.player.modProbe.result());
+        }
+    }
+
+    @Test
+    void aRenameThatIsNoAnswerReachesTheServer() throws Exception {
+        try (var f = new JavaTickFixture();
+                var on = enabled()) {
+            assertFalse(rename(f, "Excalibur"));
+            assertTrue(probe(f) != null);
+            assertFalse(rename(f, "Excalibur"));
+        }
+    }
+
+    /** The probe's writes once the connection has settled, or null when none went out. */
+    private List<CultWrite> probe(JavaTickFixture f) {
+        f.fixture.channel.pipeline().addLast(new ChannelOutboundHandlerAdapter() {
+            @Override
+            public void write(ChannelHandlerContext context, Object message, ChannelPromise promise) throws Exception {
+                if (message instanceof CultConnection.WriteGroup group
+                        && group.writes().get(0).packet() instanceof ClientboundOpenScreen) {
+                    assertTrue(group.bundle());
+                    groups.add(group.writes());
+                    promise.addListener(done -> assertTrue(done.isSuccess(), String.valueOf(done.cause())));
+                }
+                super.write(context, message, promise);
+            }
+        });
+        for (int tick = 0; tick < SETTLE_TICKS; tick++) f.tickEnd();
+        return sent(f);
+    }
+
+    private List<CultWrite> sent(JavaTickFixture f) {
+        f.fixture.channel.checkException();
+        return groups.poll();
+    }
+
+    private void answer(JavaTickFixture f, List<CultWrite> writes, Function<String, String> translations) {
+        var open = (ClientboundOpenScreen) writes.get(0).packet();
+        assertEquals("minecraft:anvil", open.menuType());
+        int last = writes.size() - 1;
+        assertInstanceOf(ClientboundPing.class, writes.get(last).packet());
+        assertEquals(
+                new ClientboundContainerClose(open.containerId()),
+                writes.get(last - 1).packet());
+        for (CultWrite write : writes.subList(1, last - 1)) {
+            var slot = (InventoryPackets.Slot) write.packet();
+            assertEquals(open.containerId(), slot.windowId());
+            assertEquals(0, slot.slot());
+            assertTrue(rename(f, shown(slot, translations)));
+        }
+        f.pongThrough(f.player.lastTransactionSent.get());
+    }
+
+    private boolean rename(JavaTickFixture f, String name) {
+        var packet = new ServerboundRenameItem(name);
+        var event = f.event(ServerboundPackets.RENAME_ITEM, packet);
+        listener.onRenameItem(event, f.player, packet);
+        return event.isCancelled();
+    }
+
+    /** Component#getString of the slot item's custom name, as the name box keeps it. */
+    private static String shown(InventoryPackets.Slot slot, Function<String, String> translations) {
+        var name = (NbtValue.Compound) slot.item().components().encodedNbt("minecraft:custom_name");
+        var text = new StringBuilder(((NbtValue.Text) name.values().get("text")).value());
+        for (NbtValue part : ((NbtValue.Sequence) name.values().get("extra")).values()) {
+            var fields = ((NbtValue.Compound) part).values();
+            if (fields.containsKey("text")) text.append(((NbtValue.Text) fields.get("text")).value());
+            else {
+                assertEquals("", ((NbtValue.Text) fields.get("fallback")).value());
+                text.append(translations.apply(((NbtValue.Text) fields.get("translate")).value()));
+            }
+        }
+        return text.length() > 50 ? text.substring(0, 50) : text.toString();
+    }
+
+    private static Function<String, String> client(Map<String, String> mods) {
+        return key -> key.equals(ModProbeCatalog.VANILLA_KEY) ? "Done" : mods.getOrDefault(key, "");
+    }
+
+    private static AutoCloseable enabled() throws ReflectiveOperationException {
+        BaseConfigManager manager = CultAPI.INSTANCE.getConfigManager();
+        Field field = BaseConfigManager.class.getDeclaredField("clientModProbe");
+        field.setAccessible(true);
+        field.setBoolean(manager, true);
+        return () -> field.setBoolean(manager, false);
+    }
+}

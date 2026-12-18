@@ -71,6 +71,12 @@ linear-interpolation-channels:
 # their own flags. Plugins that listen for flag events see no flag of a check no group names. A reload applies a change.
 skip-unheld-checks: false
 
+# Ask each Java client once, about two seconds after it joins, which mods from a built-in list it has, by reading back
+# translation keys through an anvil screen the player never sees. The answer is reported with the client profile; it
+# punishes nobody. A client can hide from it, and clients that do not answer stay unknown. On a network, turn it on for
+# the proxy only. A change applies from a player's next join.
+client-mod-probe: false
+
 # How many inventory clicks should we allow per server tick?
 # Any clicks after this threshold is reached will be cancelled.
 # Set to -1 to disable.
