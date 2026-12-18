@@ -59,7 +59,7 @@ public final class VehicleTeleportTracker {
     private volatile BedrockVehicleSetback bedrockVehicleSetback;
     // The resync behind an answered snap nudge: the client's next vehicle move must be its echo.
     private VehicleTeleport resyncAfterNudge;
-    // A snap nudge retired unanswered at its ping: an echo of it now comes after that ping.
+    // A snap nudge retired unanswered at its ping; an echo of it arrives after that ping.
     private VehicleTeleport retiredNudge;
 
     /**
@@ -320,7 +320,7 @@ public final class VehicleTeleportTracker {
      * transaction.
      */
     public void addSnapNudge(int vehicleId, int transaction, Vec3 position) {
-        retiredNudge = null;
+        forgetSnapNudges();
         vehicleTeleports.add(new VehicleTeleport(vehicleId, transaction, position, null, 0.0D, false, true, null));
     }
 
@@ -350,6 +350,15 @@ public final class VehicleTeleportTracker {
                 || required.getTeleportData().getTransaction() != correction.teleportTransaction();
     }
 
+    /**
+     * The client left the vehicle or its level: Entity#stopRiding or the level's replacement ends any snap nudge pair,
+     * whose echoes ClientPacketListener#handleMoveVehicle no longer sends.
+     */
+    public void forgetSnapNudges() {
+        resyncAfterNudge = null;
+        retiredNudge = null;
+    }
+
     /** A trailing passenger proof follows every correction response in that mount/dismount sequence. */
     public void retireVehicleTeleports(int transaction) {
         boolean halfAnswered = false;
@@ -374,8 +383,7 @@ public final class VehicleTeleportTracker {
             droppedVehicleSetback = corrections.required();
         }
         vehicleTeleports.clear();
-        resyncAfterNudge = null;
-        retiredNudge = null;
+        forgetSnapNudges();
         if (player.bedrockState != null) {
             player.runSafely(() -> player.bedrockState.movementCorrections.clear());
         }

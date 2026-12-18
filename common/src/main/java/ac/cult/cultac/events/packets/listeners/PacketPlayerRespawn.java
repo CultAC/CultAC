@@ -431,6 +431,7 @@ public class PacketPlayerRespawn {
             player.dimension = dimension;
             player.world = worldName;
 
+            player.getSetbackTeleportUtil().vehicleTeleports().forgetSnapNudges();
             // All entities get removed on respawn. A mount sent after this respawn already replaced the state this
             // clears: Entity#teleportCrossDimension seats its passengers on the vehicle's copy in the same server
             // tick, and that copy's pairing mounts the player before the client can answer the respawn.
