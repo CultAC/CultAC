@@ -6,6 +6,7 @@ import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.CloudVerboseOnly;
+import ac.cult.cultac.checks.Feeds;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -31,10 +32,12 @@ import java.util.Set;
  * punishment or alert, and changes no packet.
  *
  * <p>Its handlers classify every rail and TNT minecart use-on and charged crossbow use by the item the hand holds when
- * the packet arrives, and count the client ticks, for this check and for {@link AutoCart}'s in-tick shapes. Judged only
- * where ServerboundClientTickEnd bounds every tick: 1.21.2 and later Java on a connection carrying it.
+ * the packet arrives, and count the client ticks, for this check and for {@link AutoCart}'s in-tick shapes, which they
+ * hand on only while AutoCart runs; on trial, this check runs whatever group holds it. Judged only where
+ * ServerboundClientTickEnd bounds every tick: 1.21.2 and later Java on a connection carrying it.
  */
 @CloudVerboseOnly
+@Feeds(AutoCart.class)
 @CheckData(
         name = "AutoCartCycle",
         stableKey = "cult.combat.auto_cart_cycle",

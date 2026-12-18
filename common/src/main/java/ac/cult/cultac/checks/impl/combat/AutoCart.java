@@ -27,7 +27,7 @@ import ac.grim.grimac.api.storage.verbose.VerboseTags;
 @CheckData(
         name = "AutoCart",
         stableKey = "cult.combat.auto_cart",
-        description = "Placed a TNT minecart and another rail, shot or block in one tick",
+        description = "Placed a TNT minecart with a rail or shot, or on two blocks, in a tick",
         experimental = true)
 public class AutoCart extends Check implements CheckListener {
     private static final Verbose V = Verbose.of("shape=cart_and_switch, first={item}, then={item}, hand={hand}")

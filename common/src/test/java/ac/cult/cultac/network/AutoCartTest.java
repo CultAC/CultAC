@@ -43,7 +43,7 @@ import org.junit.jupiter.api.function.Executable;
 class AutoCartTest {
     /** A real sequence: [slot, use_item_on rail at y 63, slot, use_item_on cart at y 64] in one client tick. */
     @Test
-    void aRailThenACartFromOneHandInOneTickIsObserved() throws Exception {
+    void aRailThenACartFromOneHandInOneTickIsFlagged() throws Exception {
         var observed = withAndWithout(w -> {
             railThenCart(w);
             w.tickEnd();
@@ -54,7 +54,7 @@ class AutoCartTest {
 
     /** A real sequence: [slot, use_item_on cart, slot, use_item crossbow] in one client tick. */
     @Test
-    void aCartThenAShotFromOneHandInOneTickIsObserved() throws Exception {
+    void aCartThenAShotFromOneHandInOneTickIsFlagged() throws Exception {
         var observed = withAndWithout(w -> {
             w.select(CART_SLOT);
             w.useOnRail();
@@ -67,7 +67,7 @@ class AutoCartTest {
     }
 
     @Test
-    void anOffHandCartThenAnOffHandShotInOneTickIsObserved() throws Exception {
+    void anOffHandCartThenAnOffHandShotInOneTickIsFlagged() throws Exception {
         var observed = withAndWithout(w -> {
             w.holdOffHand(CartTickFixture.item(CART));
             w.useOn(Hand.OFF_HAND, ON_RAIL, Direction.UP);
@@ -82,7 +82,7 @@ class AutoCartTest {
     }
 
     @Test
-    void aMainHandRailAndAnOffHandCartOnTwoSpotsInOneTickAreObserved() throws Exception {
+    void aMainHandRailAndAnOffHandCartOnTwoSpotsInOneTickAreFlagged() throws Exception {
         var observed = withAndWithout(w -> {
             w.holdOffHand(CartTickFixture.item(CART));
             w.useOnFloor();
@@ -93,7 +93,7 @@ class AutoCartTest {
     }
 
     @Test
-    void anotherUseOnAnotherSpotAfterACartIsObserved() throws Exception {
+    void anotherUseOnAnotherSpotAfterACartIsFlagged() throws Exception {
         var observed = withAndWithout(w -> {
             w.holdOffHand(CartTickFixture.item("minecraft:stone"));
             w.select(CART_SLOT);
@@ -105,7 +105,7 @@ class AutoCartTest {
     }
 
     @Test
-    void aCartOnAnotherFaceOfTheSameBlockIsObserved() throws Exception {
+    void aCartOnAnotherFaceOfTheSameBlockIsFlagged() throws Exception {
         var observed = withAndWithout(w -> {
             w.holdOffHand(CartTickFixture.item(CART));
             w.select(CART_SLOT);
@@ -117,7 +117,7 @@ class AutoCartTest {
     }
 
     @Test
-    void aSwitchAndTwoSpotsInOneTickAreObservedOnce() throws Exception {
+    void aSwitchAndTwoSpotsInOneTickAreFlaggedOnce() throws Exception {
         var observed = withAndWithout(w -> {
             railThenCart(w);
             w.select(RAIL_SLOT);
@@ -128,7 +128,7 @@ class AutoCartTest {
     }
 
     @Test
-    void eachTickIsObserved() throws Exception {
+    void eachTickIsFlagged() throws Exception {
         var observed = withAndWithout(w -> {
             railThenCart(w);
             w.tickEnd();
@@ -225,7 +225,7 @@ class AutoCartTest {
     }
 
     @Test
-    void twoCartClicksOnOneSpotInOneTickAreNotObserved() throws Exception {
+    void twoCartClicksOnOneSpotInOneTickAreNotFlagged() throws Exception {
         assertShapes(withAndWithout(w -> {
             w.select(CART_SLOT);
             w.useOnRail();
@@ -236,7 +236,7 @@ class AutoCartTest {
 
     /** A main hand that passes hands the click to the off hand, against the same hit result. */
     @Test
-    void aMainHandUseAndAnOffHandCartOnOneBlockInOneTickAreNotObserved() throws Exception {
+    void aMainHandUseAndAnOffHandCartOnOneBlockInOneTickAreNotFlagged() throws Exception {
         assertShapes(withAndWithout(w -> {
             w.holdOffHand(CartTickFixture.item(CART));
             w.useOnRail();
@@ -402,7 +402,7 @@ class AutoCartTest {
     }
 
     @Test
-    void aPlayerExemptFromAutoCartIsNotObserved() throws Exception {
+    void aPlayerExemptFromBothChecksIsNeitherFlaggedNorObserved() throws Exception {
         assertShapes(withAndWithout(w -> {
             JavaTickFixture.setField(Check.class, autoCart(w), "exemptPermission", true);
             JavaTickFixture.setField(Check.class, cycle(w), "exemptPermission", true);
@@ -411,6 +411,18 @@ class AutoCartTest {
             w.useItem(Hand.MAIN_HAND);
             w.tickEnd();
         }));
+    }
+
+    @Test
+    void anInTickShapeIsNotFlaggedWhileExperimentalChecksAreOff() throws Exception {
+        Scenario railThenCart = w -> {
+            railThenCart(w);
+            w.tickEnd();
+        };
+        Outcome off = run(CartTickFixture::new, true, false, railThenCart);
+        Outcome without = run(CartTickFixture::new, false, false, railThenCart);
+        assertEquals(0, off.violations.get("AutoCart").doubleValue());
+        assertEquals(without.flagEvents, off.flagEvents);
     }
 
     /** AutoCart stops while no punishments.yml group holds it under skip-unheld-checks; the cycle still runs. */
@@ -502,8 +514,8 @@ class AutoCartTest {
      * match. The checks' observations in the run with them.
      */
     private static List<String> withAndWithout(Fixture fixture, Scenario scenario) throws Exception {
-        Outcome with = run(fixture, true, scenario);
-        Outcome without = run(fixture, false, scenario);
+        Outcome with = run(fixture, true, true, scenario);
+        Outcome without = run(fixture, false, true, scenario);
         int inTick = (int) with.observed.stream()
                 .filter(seen -> seen.startsWith("shape=cart_and_switch,") || seen.startsWith("shape=cart_two_spots,"))
                 .count();
@@ -520,9 +532,10 @@ class AutoCartTest {
 
     private record Outcome(Map<String, Double> violations, int flagEvents, List<String> observed, List<String> stacks) {}
 
-    private static Outcome run(Fixture fixture, boolean checks, Scenario scenario) throws Exception {
+    private static Outcome run(Fixture fixture, boolean checks, boolean experimental, Scenario scenario)
+            throws Exception {
         try (var w = fixture.create()) {
-            w.f.player.setExperimentalChecks(true);
+            w.f.player.setExperimentalChecks(experimental);
             AutoCart check = autoCart(w);
             AutoCartCycle cycle = cycle(w);
             check.setEnabled(true);
