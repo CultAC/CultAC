@@ -24,6 +24,7 @@ import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
+import ac.cult.cultac.utils.latency.ClientItemPositions;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
@@ -75,6 +76,7 @@ class VelocityClientboundHandlingTest {
             // trailing ping bundled with the packet.
             var entities = mock(CompensatedEntities.class);
             setField(CompensatedEntities.class, entities, "vehicles", mock(CompensatedVehicleState.class));
+            setField(CompensatedEntities.class, entities, "clientItems", new ClientItemPositions());
             fixture.player.compensatedEntities = entities;
             fixture.player.latencyUtils = mock(LatencyUtils.class);
             var replication = new PacketEntityReplication(fixture.player);
