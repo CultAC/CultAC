@@ -1,6 +1,7 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
+import static ac.cult.cultac.network.JavaTickFixture.RESTING_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -15,18 +16,28 @@ import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VerticalOffset;
 import ac.cult.cultac.checks.impl.prediction.runner.TeleportGroundHold;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.AttributeModifier;
+import ac.cult.cultac.protocol.value.AttributeSnapshot;
+import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.Vec3d;
+import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.inventory.Inventory;
+import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedChunk;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedSection;
 import ac.cult.cultac.utils.latency.PalettedSection;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.List;
 import java.util.function.BiPredicate;
 import org.junit.jupiter.api.Test;
 
@@ -175,6 +186,174 @@ class TeleportDestinationColumnInFlightTest {
         }
     }
 
+    /**
+     * The held claim keeps the onGround the client stood on before the teleport, so the next tick's LivingEntity#travel
+     * walks from rest with ground acceleration and leaves the ground friction's velocity for the tick after it.
+     */
+    @Test
+    void theTickAfterAHeldClaimStartsFromTheGroundKeptThroughTheTeleport() throws Exception {
+        try (var f = teleportedTo(ABOVE_FLOOR)) {
+            assertHeld(f, move(f, ABOVE_FLOOR, true), "accept tick");
+            f.input(FORWARD);
+            Vec3 walked = ABOVE_FLOOR.add(0, RESTING_Y, GROUND_WALK);
+            PredictionResult walk = move(f, walked, false).result();
+            assertTrue(walk.getFlags().isEmpty(), "walk " + describe(walk));
+            Vec3 carried = walked.add(0, (RESTING_Y - 0.08) * (double) 0.98F, GROUND_WALK_CARRY + AIR_WALK);
+            PredictionResult fall = move(f, carried, false).result();
+            assertTrue(fall.getFlags().isEmpty(), "fall " + describe(fall));
+            assertEquals(0, f.player.checkManager.getOffsetHandler().violations);
+        }
+    }
+
+    @Test
+    void aSecondGroundWalkAfterAHeldClaimFlags() throws Exception {
+        try (var f = teleportedTo(ABOVE_FLOOR)) {
+            assertHeld(f, move(f, ABOVE_FLOOR, true), "accept tick");
+            f.input(FORWARD);
+            Vec3 walked = ABOVE_FLOOR.add(0, RESTING_Y, GROUND_WALK);
+            assertTrue(move(f, walked, false).result().getFlags().isEmpty());
+            Vec3 again = walked.add(0, (RESTING_Y - 0.08) * (double) 0.98F, GROUND_WALK_CARRY + GROUND_WALK);
+            assertRejected(move(f, again, false).result(), "Strafe");
+        }
+    }
+
+    @Test
+    void aGroundWalkAfterAClaimWithoutTheGroundBeforeTheTeleportFlags() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.player.checkManager.getListener(NoFallExecutor.class).setEnabled(true);
+            Vec3 high = ORIGIN.add(0, 10, 0);
+            f.place(high, Vec3.ZERO);
+            f.tick(high.add(0, RESTING_Y, 0), false);
+            assertEquals(DesyncStatus.FALSE, f.player.checkManager.getSimulationProcessor().getLastOnGround());
+            f.teleport(ABOVE_FLOOR, new RelativeFlag(0));
+            move(f, ABOVE_FLOOR, true);
+            f.input(FORWARD);
+            assertRejected(move(f, ABOVE_FLOOR.add(0, RESTING_Y, GROUND_WALK), false).result(), "Strafe");
+        }
+    }
+
+    /**
+     * A held claim that also walks is no stationary landing: the next tick starts in the air, so a second ground walk
+     * or a jump flags.
+     */
+    @Test
+    void aGroundWalkAfterAHeldClaimThatWalkedFlags() throws Exception {
+        try (var f = teleportedTo(ABOVE_FLOOR)) {
+            f.input(FORWARD);
+            Vec3 walkedClaim = ABOVE_FLOOR.add(0, 0, GROUND_WALK);
+            move(f, walkedClaim, true);
+            PredictionResult walk = move(f, walkedClaim.add(0, RESTING_Y, GROUND_WALK_CARRY + GROUND_WALK), false)
+                    .result();
+            assertFalse(walk.getFlags().isEmpty(), describe(walk));
+        }
+        try (var f = teleportedTo(ABOVE_FLOOR)) {
+            f.input(FORWARD);
+            Vec3 walkedClaim = ABOVE_FLOOR.add(0, 0, GROUND_WALK);
+            move(f, walkedClaim, true);
+            f.input(JUMP);
+            PredictionResult jump = move(f, walkedClaim.add(0, JUMP_POWER, GROUND_WALK_CARRY), false).result();
+            assertFalse(jump.getFlags().isEmpty(), describe(jump));
+        }
+    }
+
+    /** A client older than the 1.21.11 sources the ground kept through the teleport is read from starts in the air. */
+    @Test
+    void anOlderClientsWalkAfterAHeldClaimFlags() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9)) {
+            settle(f);
+            f.teleport(ABOVE_FLOOR, new RelativeFlag(0));
+            move(f, ABOVE_FLOOR, true);
+            f.input(FORWARD);
+            PredictionResult walk = move(f, ABOVE_FLOOR.add(0, RESTING_Y, GROUND_WALK), false).result();
+            assertFalse(walk.getFlags().isEmpty(), describe(walk));
+        }
+    }
+
+    /**
+     * A 1.21.11 client with Speed II teleported 0.372 above a floor: it claims the ground it stood on, walks forward with
+     * ground acceleration, falls with the ground friction's carry, lands and lets go of the key.
+     */
+    @Test
+    void aRecordedLandingAfterAHeldClaimRaisesNoSimulationOffset() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            settle(f);
+            f.player.compensatedEntities.updateAttributes(
+                    f.player.entityID,
+                    List.of(new AttributeSnapshot(
+                            "minecraft:movement_speed",
+                            0.10000000149011612,
+                            List.of(new AttributeModifier(
+                                    "minecraft:effect.speed", 0.4, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL)))));
+            Vec3 destination = new Vec3(2.2544846857535, FLOOR_Y + 0.37209401187684, 2.939711891242);
+            f.teleport(f.player.sendTrailingTransaction(), destination, new RelativeFlag(0), 0, 0, 410.40884F, 14.549993F);
+            f.player.xRot = 410.40884F;
+            f.player.yRot = 17.249989F;
+            assertHeld(f, move(f, destination, true), "accept tick");
+            f.input(FORWARD);
+            f.player.xRot = 411.45883F;
+            f.player.yRot = 19.049988F;
+            Vec3 at = destination;
+            Vec3[] moves = {
+                new Vec3(-0.10730593282596601, -0.07840000152587834, 0.08549430809125624),
+                new Vec3(-0.0739184646955664, -0.15523200451660557, 0.05889336989912408),
+                new Vec3(-0.0825952233786893, -0.13846200583435575, 0.06580644041241612),
+            };
+            for (int tick = 0; tick < moves.length; tick++) {
+                at = at.add(moves[tick]);
+                if (tick == 2) at = new Vec3(at.x, FLOOR_Y, at.z);
+                PredictionResult result = move(f, at, tick == 2).result();
+                assertTrue(result.getOffset() <= 1e-5, "tick " + tick + " " + describe(result));
+                assertTrue(result.getFlags().isEmpty(), "tick " + tick + " " + describe(result));
+            }
+            f.input(NO_KEYS);
+            at = at.add(-0.07516165544075193, 0, 0.0598838625010103);
+            PredictionResult stop = move(f, at, true).result();
+            assertTrue(stop.getOffset() <= 1e-5, "release " + describe(stop));
+            assertEquals(0, f.player.checkManager.getOffsetHandler().violations);
+        }
+    }
+
+    /**
+     * A 1.21.11 client with Speed II eating a golden apple on ground inside two cobwebs is teleported into the air. The
+     * held claim keeps its onGround and the webs' Entity#stuckSpeedMultiplier, so the next tick walks back from rest
+     * with ground speed scaled by 0.25 and falls by 0.05 of one tick of gravity; Entity#move clears the multiplier, so
+     * the tick after it moves unscaled.
+     */
+    @Test
+    void aRecordedTickAfterAHeldClaimKeepsTheStuckSpeedHeldBeforeTheTeleport() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            Vec3 destination = heldAfterStandingInWebs(f);
+            f.input(BACK_SPRINT);
+            f.player.xRot = -753.19287109375F;
+            f.player.yRot = 7.90708065032959F;
+            Vec3 stuck = destination.add(-0.0037552516897, -0.00392000013471, -0.005740879727);
+            PredictionResult walk = move(f, stuck, false).result();
+            assertTrue(walk.getOffset() <= 1e-5, "stuck walk " + describe(walk));
+            assertTrue(walk.getFlags().isEmpty(), "stuck walk " + describe(walk));
+
+            f.player.xRot = -798.2974853515625F;
+            f.player.yRot = 20.413951873779297F;
+            Vec3 unstuck = stuck.add(-0.0038384711367598356, -0.07840000152587834, -7.953236572575406E-4);
+            PredictionResult fall = move(f, unstuck, false).result();
+            assertTrue(fall.getOffset() <= 1e-5, "unstuck fall " + describe(fall));
+            assertTrue(fall.getFlags().isEmpty(), "unstuck fall " + describe(fall));
+            assertEquals(0, f.player.checkManager.getOffsetHandler().violations);
+        }
+    }
+
+    /** A full-speed ground walk after a held claim made in cobwebs moves four times what the kept multiplier allows. */
+    @Test
+    void anUnscaledWalkAfterAHeldClaimFromCobwebsFlags() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            Vec3 destination = heldAfterStandingInWebs(f);
+            f.input(BACK_SPRINT);
+            f.player.xRot = -753.19287109375F;
+            f.player.yRot = 7.90708065032959F;
+            Vec3 unscaled = destination.add(-0.0037552516897 * 4, -0.00392000013471 * 20, -0.005740879727 * 4);
+            assertFalse(move(f, unscaled, false).result().getFlags().isEmpty());
+        }
+    }
+
     /** ClientPacketListener#handleMovePlayer sets the packet's delta movement, which the accept tick's travel moves by. */
     @Test
     void theAcceptTicksZeroMoveAfterATeleportCarryingAFallFlags() throws Exception {
@@ -235,6 +414,8 @@ class TeleportDestinationColumnInFlightTest {
     private static final double GROUND_WALK = (double) 0.98F * (0.1F * (0.21600002F / (0.6F * 0.6F * 0.6F)));
     /** The horizontal velocity a ground walk tick on stone leaves for the next tick. */
     private static final double GROUND_WALK_CARRY = GROUND_WALK * (double) (0.6F * 0.91F);
+    /** One client tick of Player#getFlyingSpeed's air acceleration with one input key held, not sprinting. */
+    private static final double AIR_WALK = (double) 0.98F * 0.02F;
     /** A destination on the corner of four columns. */
     private static final Vec3 CORNER = new Vec3(8 * 16, FLOOR_Y, 8 * 16);
     /** A destination whose box rests on the last row of blocks of the column west of it. */
@@ -244,6 +425,8 @@ class TeleportDestinationColumnInFlightTest {
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
+    private static final ServerboundPlayerInput BACK_SPRINT =
+            new ServerboundPlayerInput(false, true, false, false, false, false, true);
     private static final ServerboundPlayerInput LEFT =
             new ServerboundPlayerInput(false, false, true, false, false, false, false);
 
@@ -740,6 +923,43 @@ class TeleportDestinationColumnInFlightTest {
         assertTrue(result.isGroundHeld(), tick + " " + describe(result));
         assertEquals(0, f.player.checkManager.getNoFallPseudo().violations, tick);
         assertEquals(0, f.player.checkManager.getVerticalOffset().violations, tick);
+    }
+
+    /**
+     * A 1.21.11 client with Speed II stands on ground inside two cobwebs eating a golden apple, is teleported into the
+     * air and makes the held claim. Returns the destination.
+     */
+    private static Vec3 heldAfterStandingInWebs(JavaTickFixture f) {
+        f.player.checkManager.getListener(NoFallExecutor.class).setEnabled(true);
+        f.player.compensatedEntities.updateAttributes(
+                f.player.entityID,
+                List.of(new AttributeSnapshot(
+                        "minecraft:movement_speed",
+                        0.10000000149011612,
+                        List.of(new AttributeModifier(
+                                "minecraft:effect.speed", 0.4, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL)))));
+        for (int y = FLOOR_Y; y <= FLOOR_Y + 1; y++) {
+            f.player.compensatedWorld.updateBlock(new BlockPos(3, y, 1), BlockIds.COBWEB.defaultState());
+        }
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        Vec3 inWebs = new Vec3(3.300000011921, FLOOR_Y, 1.568040564342);
+        f.place(inWebs, Vec3.ZERO);
+        f.player.xRot = -728.4010009765625F;
+        f.player.yRot = -4.289340496063232F;
+        for (int tick = 0; tick < 3; tick++) {
+            PredictionResult standing = move(f, inWebs, true).result();
+            assertTrue(standing.getFlags().isEmpty(), "standing " + describe(standing));
+        }
+        var food = ItemUtil.modelItems().stack("minecraft:golden_apple", 1);
+        f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, food);
+        f.player.clientItemUse.start(Hand.OFF_HAND, food, ClientItemUseState.duration(food), true);
+
+        Vec3 destination = new Vec3(2.6303781920424, FLOOR_Y + 3.08459271341495, 7.264537456787);
+        f.teleport(f.player.sendTrailingTransaction(), destination, new RelativeFlag(0), 0, 0, 0, 0);
+        f.player.xRot = -732.1707153320312F;
+        f.player.yRot = -1.495251178741455F;
+        assertHeld(f, move(f, destination, true), "accept tick");
+        return destination;
     }
 
     /** A client standing on the floor at the origin, its ground sent. */

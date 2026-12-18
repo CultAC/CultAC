@@ -562,7 +562,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 new PredictionResult(this.player, null, null, null, teleportData, new ArrayList(), new ArrayList());
         result.setTeleport(true);
         if (!this.player.isBedrockMovement() && !this.player.compensatedEntities.getSelf().inVehicle()) {
-            this.groundHold.teleportAccepted(teleportData);
+            this.groundHold.teleportAccepted(teleportData, this.lastOnGround);
         } else {
             this.groundHold.reset();
         }
@@ -1326,6 +1326,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 }
             }
             this.applyProfileCommit(commit);
+            this.profileCarry = this.groundHold.carryAfterSkippedMove(this.profileCarry);
             PredictionResult previous = this.lastPrediction;
             if (!this.player.isBedrockMovement()
                     && result.getSimulationContext().stopsFallFlyingAfterTravel()) {
