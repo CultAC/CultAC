@@ -1,0 +1,213 @@
+package ac.cult.cultac.utils.data.packetentity;
+
+import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
+import ac.cult.cultac.utils.nmsutil.Collisions;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
+import org.jetbrains.annotations.Nullable;
+
+/**
+ * The 1.21.11 InterpolationHandler of a remote player that rides outside the local player's riding trees.
+ * ClientLevel#tickPassenger runs its Entity#rideTick, whose RemotePlayer#aiStep takes InterpolationHandler#interpolate
+ * before LivingEntity#pushEntities, and only then does Entity#positionRider reseat it. The server sends a passenger
+ * nothing but ClientboundMoveEntityPacket.Rot, and ClientPacketListener#handleMoveEntity turns each into
+ * InterpolationHandler#interpolateTo(InterpolationHandler#position, yRot, xRot): a running handler keeps its target and
+ * takes the rider's seat as its previous position, so the target stays put while the vehicle carries the seat on, and
+ * the rider pushes from a lerp between its seat and that target.
+ */
+public final class UntrackedRiderInterpolation {
+    // InterpolationHandler.DEFAULT_INTERPOLATION_STEPS, the length LivingEntity gives its handler.
+    private static final int STEPS = 3;
+    // A lerp between two points rounds at most a few ulps outside their hull.
+    private static final double HULL_EPSILON = 1.0E-7D;
+
+    // Entity#position when the next ride tick begins: the last seat, or where the rider stood when it mounted.
+    private double positionX;
+    private double positionY;
+    private double positionZ;
+    private boolean positionKnown;
+    // InterpolationData#position, and InterpolationHandler#previousTickPosition while hasPrevious.
+    private double targetX;
+    private double targetY;
+    private double targetZ;
+    private double previousX;
+    private double previousY;
+    private double previousZ;
+    private boolean hasPrevious;
+    // Whether the target and the previous position are known.
+    private boolean targetKnown;
+    private int steps;
+    private float yRot;
+    private float xRot;
+    // InterpolationHandler#interpolate's target after its collision-checked shift, written by shiftTarget.
+    private double shiftedX;
+    private double shiftedY;
+    private double shiftedZ;
+    private final SimpleCollisionBox scratch = new SimpleCollisionBox();
+
+    /**
+     * The handler of a rider mounting from where it stands, at {@code position}, or at an unknown place when null. A
+     * running handler keeps its target, steps and rotation; RemotePlayer moves only by its handler, so the position it
+     * stands at is the previous position the next InterpolationHandler#interpolate measures from.
+     */
+    public UntrackedRiderInterpolation(
+            @Nullable Vec3 position, @Nullable Vec3 target, int steps, float yRot, float xRot) {
+        this.steps = target == null ? 0 : steps;
+        this.yRot = yRot;
+        this.xRot = xRot;
+        setPosition(position);
+        hasPrevious = positionKnown;
+        previousX = positionX;
+        previousY = positionY;
+        previousZ = positionZ;
+        if (target != null) {
+            targetX = target.x;
+            targetY = target.y;
+            targetZ = target.z;
+        }
+        targetKnown = positionKnown && target != null;
+    }
+
+    /** InterpolationHandler#interpolateTo from a ClientboundMoveEntityPacket.Rot. */
+    public void onRotation(float yaw, float pitch) {
+        boolean running = steps > 0;
+        if (running && Float.compare(yRot, yaw) == 0 && Float.compare(xRot, pitch) == 0) return;
+        if (!running) {
+            // InterpolationHandler#position falls back to the entity's own position.
+            targetX = positionX;
+            targetY = positionY;
+            targetZ = positionZ;
+            targetKnown = positionKnown;
+        } else {
+            targetKnown &= positionKnown;
+        }
+        steps = STEPS;
+        yRot = yaw;
+        xRot = pitch;
+        previousX = positionX;
+        previousY = positionY;
+        previousZ = positionZ;
+        hasPrevious = true;
+    }
+
+    /** Whether the handler lerps the rider before its push in the next ride tick. */
+    public boolean running() {
+        return steps > 0;
+    }
+
+    /** Whether the handler lerps the rider to a known place before its push in the next ride tick. */
+    public boolean knowsPushPlace() {
+        return steps > 0 && positionKnown && targetKnown;
+    }
+
+    /**
+     * Whether {@link #pushBox} can lie horizontally within {@code near}: the lerp lies between the position and the
+     * target, shifted or not. Allocates nothing and reads no blocks.
+     */
+    public boolean mayReach(CultPlayer player, PacketEntity rider, SimpleCollisionBox near) {
+        if (!knowsPushPlace()) return false;
+        double minX = Math.min(positionX, targetX);
+        double maxX = Math.max(positionX, targetX);
+        double minZ = Math.min(positionZ, targetZ);
+        double maxZ = Math.max(positionZ, targetZ);
+        if (hasPrevious) {
+            double x = targetX + (positionX - previousX);
+            double z = targetZ + (positionZ - previousZ);
+            minX = Math.min(minX, x);
+            maxX = Math.max(maxX, x);
+            minZ = Math.min(minZ, z);
+            maxZ = Math.max(maxZ, z);
+        }
+        double half = BoundingBoxSize.getWidth(player, rider) / 2.0D + HULL_EPSILON;
+        return minX - half <= near.maxX
+                && maxX + half >= near.minX
+                && minZ - half <= near.maxZ
+                && maxZ + half >= near.minZ;
+    }
+
+    /**
+     * The box the rider pushes from in the next ride tick, after InterpolationHandler#interpolate, or null when
+     * {@link #knowsPushPlace} is false. Allocates the box; rule far riders out with {@link #mayReach} first.
+     */
+    @Nullable
+    public SimpleCollisionBox pushBox(CultPlayer player, PacketEntity rider) {
+        if (!knowsPushPlace()) return null;
+        shiftTarget(player, rider);
+        double d = 1.0 / steps;
+        return GetBoundingBox.getPacketEntityBoundingBox(
+                player,
+                positionX + d * (shiftedX - positionX),
+                positionY + d * (shiftedY - positionY),
+                positionZ + d * (shiftedZ - positionZ),
+                rider);
+    }
+
+    /**
+     * The ride tick: InterpolationHandler#interpolate, then Entity#positionRider at {@code seat}, null when unknown.
+     */
+    public void tick(CultPlayer player, PacketEntity rider, @Nullable Vec3 seat) {
+        if (steps <= 0) {
+            hasPrevious = false;
+        } else {
+            if (positionKnown && targetKnown) {
+                shiftTarget(player, rider);
+                double d = 1.0 / steps;
+                targetX = shiftedX;
+                targetY = shiftedY;
+                targetZ = shiftedZ;
+                previousX = positionX + d * (targetX - positionX);
+                previousY = positionY + d * (targetY - positionY);
+                previousZ = positionZ + d * (targetZ - positionZ);
+                hasPrevious = true;
+            } else {
+                targetKnown = false;
+            }
+            steps--;
+        }
+        setPosition(seat);
+    }
+
+    /** A ride tick whose place the client may not have run: nothing about the handler is known after it. */
+    public void lose() {
+        positionKnown = false;
+        targetKnown = false;
+    }
+
+    private void setPosition(@Nullable Vec3 position) {
+        positionKnown = position != null;
+        if (position == null) return;
+        positionX = position.x;
+        positionY = position.y;
+        positionZ = position.z;
+    }
+
+    // InterpolationHandler#interpolate moves the target with the rider's move since the last step where the rider's
+    // box fits there. Level#noCollision tests blocks and the world border at the rider's position, and also entity
+    // colliders (boats, shulkers), which this does not test.
+    private void shiftTarget(CultPlayer player, PacketEntity rider) {
+        shiftedX = targetX;
+        shiftedY = targetY;
+        shiftedZ = targetZ;
+        if (!hasPrevious || (positionX == previousX && positionY == previousY && positionZ == previousZ)) return;
+        double x = targetX + (positionX - previousX);
+        double y = targetY + (positionY - previousY);
+        double z = targetZ + (positionZ - previousZ);
+        GetBoundingBox.getPacketEntityBoundingBox(scratch, player, x, y, z, rider);
+        if (Collisions.getCollisionBoxes(
+                player,
+                scratch,
+                null,
+                true,
+                scratch.minY,
+                JavaCollisionState.of(player, rider, 0.0D),
+                null,
+                positionX,
+                positionZ)) return;
+        shiftedX = x;
+        shiftedY = y;
+        shiftedZ = z;
+    }
+}

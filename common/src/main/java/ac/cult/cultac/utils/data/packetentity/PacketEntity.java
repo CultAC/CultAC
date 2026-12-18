@@ -87,6 +87,8 @@ public class PacketEntity {
     public PacketEntity riding;
     // The counted client tick whose Entity#rideTick is this rider's first since it mounted from riding nothing.
     private int firstRideTick = Integer.MIN_VALUE;
+    // The InterpolationHandler of a remote player riding outside the local player's riding trees; null when unmodelled.
+    public @Nullable UntrackedRiderInterpolation untrackedRiderInterpolation;
     // Mutated only through mount and eject, which keep the tracker's passenger count.
     public final List<PacketEntity> passengers = new ArrayList<>(0);
     // The tracker whose entityMap holds this entity; null while untracked.

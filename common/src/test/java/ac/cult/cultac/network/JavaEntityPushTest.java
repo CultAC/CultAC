@@ -5,6 +5,8 @@ import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -12,6 +14,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.InputKeys;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.OmniSprint;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CarriedPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPush;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
@@ -25,18 +28,23 @@ import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveEntities;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateAttributes;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.EntityPose;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.ReachInterpolationData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.UntrackedRiderInterpolation;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.nio.ByteBuffer;
@@ -390,6 +398,176 @@ class JavaEntityPushTest {
             assertFalse(pushed.hasFlag(InputKeys.class), describe(pushed));
             assertEquals(1, pushed.getSimulationContext().getWorldData().getNumPushing());
             assertExact(pushed);
+        }
+    }
+
+    /**
+     * Entity#startRiding cancels no interpolation and RemotePlayer#aiStep takes its InterpolationHandler step before
+     * pushEntities: on its first ride tick a remote player pushes from a third of the way to its synced target.
+     */
+    @Test
+    void aRemoteRiderPushesFromItsInterpolationStepOnItsFirstRideTick() throws Exception {
+        try (var f = standingBesideARemoteRider(LERP_MOUNTED_FROM, LERP_FIRST_TARGET)) {
+            PredictionResult first = f.tick(STANDING, true);
+            assertExact(first);
+            assertEquals(0, first.getSimulationContext().getWorldData().getNumPushing());
+            assertExact(f.tick(STANDING.add(0, 0, PUSH), true));
+        }
+    }
+
+    /**
+     * A passenger's ServerEntity#sendChanges sends only rotations, and each one restarts the rider's
+     * InterpolationHandler toward the target it holds: the rider steps a third of the way from its seat to it.
+     */
+    @Test
+    void aRotationRestartsARemoteRidersInterpolationTowardItsHeldTarget() throws Exception {
+        try (var f = standingBesideARemoteRider(ROT_MOUNTED_FROM, ROT_TARGET)) {
+            assertExact(f.tick(STANDING, true));
+            rotate(f, RIDER_PLAYER, 45.0F);
+            PredictionResult restarted = f.tick(STANDING, true);
+            assertExact(restarted);
+            assertEquals(0, restarted.getSimulationContext().getWorldData().getNumPushing());
+            assertExact(f.tick(STANDING.add(0, 0, PUSH), true));
+        }
+    }
+
+    @Test
+    void aRemoteRiderWithoutARotationLeavesThePlayerUnpushed() throws Exception {
+        try (var f = standingBesideARemoteRider(ROT_MOUNTED_FROM, ROT_TARGET)) {
+            assertExact(f.tick(STANDING, true));
+            assertExact(f.tick(STANDING, true));
+            PredictionResult claimed = f.tick(STANDING.add(0, 0, PUSH), true);
+            assertFalse(exact(claimed), describe(claimed));
+            assertEquals(0, claimed.getSimulationContext().getWorldData().getNumPushing());
+        }
+    }
+
+    @Test
+    void aSidewaysSprintBesideAPushingRemoteRiderIsOmniSprint() throws Exception {
+        try (var f = standingBesideARemoteRider(LERP_MOUNTED_FROM, LERP_FIRST_TARGET)) {
+            assertExact(f.tick(STANDING, true));
+            f.command(PlayerCommandAction.START_SPRINTING);
+            ServerboundPlayerInput left = new ServerboundPlayerInput(false, false, true, false, false, false, false);
+            f.input(left);
+            Vec3 input = ClientMoveInput.of(f, left, 1.0F, SPRINT_SPEED, f.player.xRot);
+            PredictionResult sideways = f.tick(STANDING.add(input.x, 0, input.z + PUSH), true);
+            assertTrue(sideways.hasFlag(OmniSprint.class), describe(sideways));
+        }
+    }
+
+    @Test
+    void aPositionMoveLeavesARemoteRiderToItsSeatModel() throws Exception {
+        try (var f = standingBesideARemoteRider(LERP_MOUNTED_FROM, LERP_FIRST_TARGET)) {
+            move(f, RIDER_PLAYER, (short) 0, (short) 4096);
+            assertFalse(riderInterpolation(f).knowsPushPlace());
+            assertExact(f.tick(STANDING, true));
+            PredictionResult claimed = f.tick(STANDING.add(0, 0, PUSH), true);
+            assertFalse(exact(claimed), describe(claimed));
+            assertEquals(0, claimed.getSimulationContext().getWorldData().getNumPushing());
+        }
+    }
+
+    /** ClientLevel#tickPassenger runs no ride tick below a root that does not tick. */
+    @Test
+    void aRemoteRiderBelowAnUntickedRootLeavesItsPlaceUnknown() throws Exception {
+        try (var f = standingBesideARemoteRider(UNLOADED_VEHICLE, LERP_MOUNTED_FROM, LERP_FIRST_TARGET)) {
+            assertFalse(f.player.compensatedEntities.isTicking(f.player.compensatedEntities.getEntity(100)));
+            f.tick(STANDING, true);
+            assertFalse(riderInterpolation(f).knowsPushPlace());
+        }
+    }
+
+    /** A root whose place spans more than one position gives Entity#positionRider no one seat. */
+    @Test
+    void aRemoteRiderOnAnUncertainRootLeavesItsPlaceUnknown() throws Exception {
+        try (var f = standingBesideARemoteRider(LERP_MOUNTED_FROM, LERP_FIRST_TARGET)) {
+            PacketEntity root = f.player.compensatedEntities.getEntity(100);
+            ReachInterpolationData before = root.newPacketLocation.copy();
+            positionSync(f, 100, FAR_VEHICLE.add(0.0, 0.0, 1.0));
+            f.tick(STANDING, true);
+            assertTrue(riderInterpolation(f).knowsPushPlace());
+            // The interpolation a move replaces, still possible before the move's second transaction.
+            root.oldPacketLocation = before;
+            SimpleCollisionBox possible = root.getPossibleMovementCollisionBoxes();
+            // A zombie is 0.6 wide.
+            assertTrue(possible.maxZ - possible.minZ > 0.6 + 1.0E-3, possible.toString());
+            f.player.compensatedEntities.tickUntrackedRiderInterpolations();
+            assertFalse(riderInterpolation(f).knowsPushPlace());
+        }
+    }
+
+    @Test
+    void aDismountedRemoteRiderDropsItsInterpolation() throws Exception {
+        try (var f = standingBesideARemoteRider(LERP_MOUNTED_FROM, LERP_FIRST_TARGET)) {
+            assertTrue(riderInterpolation(f).knowsPushPlace());
+            f.setPassengers(100, List.of());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.tick(STANDING, true);
+            assertNull(f.player.compensatedEntities.getEntity(RIDER_PLAYER).untrackedRiderInterpolation);
+        }
+    }
+
+    @Test
+    void aRemovedRemoteRiderDropsItsInterpolation() throws Exception {
+        try (var f = standingBesideARemoteRider(LERP_MOUNTED_FROM, LERP_FIRST_TARGET)) {
+            PacketEntity rider = f.player.compensatedEntities.getEntity(RIDER_PLAYER);
+            assertTrue(riderInterpolation(f).knowsPushPlace());
+            f.player.compensatedEntities.removeEntity(RIDER_PLAYER);
+            f.tick(STANDING, true);
+            assertNull(rider.untrackedRiderInterpolation);
+        }
+    }
+
+    /**
+     * InterpolationHandler#position of an idle handler is the entity's own position, so a rotation restarts it toward
+     * the seat it stands at.
+     */
+    @Test
+    void aRotationOnAnIdleRemoteRiderRestartsTowardItsSeat() throws Exception {
+        try (var f = standingBesideARemoteRider(ROT_MOUNTED_FROM, ROT_TARGET)) {
+            for (int i = 0; i < 4; i++) assertExact(f.tick(STANDING, true));
+            UntrackedRiderInterpolation interpolation = riderInterpolation(f);
+            assertFalse(interpolation.running());
+            rotate(f, RIDER_PLAYER, 45.0F);
+            assertTrue(interpolation.knowsPushPlace());
+            PacketEntity rider = f.player.compensatedEntities.getEntity(RIDER_PLAYER);
+            SimpleCollisionBox box = interpolation.pushBox(f.player, rider);
+            assertEquals(FAR_VEHICLE.x, (box.minX + box.maxX) / 2.0, 1.0E-9);
+            assertEquals(FAR_VEHICLE.z, (box.minZ + box.maxZ) / 2.0, 1.0E-9);
+            PredictionResult claimed = f.tick(STANDING.add(0, 0, PUSH), true);
+            assertFalse(exact(claimed), describe(claimed));
+            assertEquals(0, claimed.getSimulationContext().getWorldData().getNumPushing());
+        }
+    }
+
+    /** InterpolationHandler#interpolate keeps the target where the rider's box would not fit at the shifted one. */
+    @Test
+    void aBlockAtTheShiftedTargetKeepsARemoteRidersTarget() throws Exception {
+        try (var f = standingBesideARemoteRider(LERP_MOUNTED_FROM, LERP_FIRST_TARGET)) {
+            assertExact(f.tick(STANDING, true));
+            UntrackedRiderInterpolation interpolation = riderInterpolation(f);
+            PacketEntity rider = f.player.compensatedEntities.getEntity(RIDER_PLAYER);
+            SimpleCollisionBox shifted = interpolation.pushBox(f.player, rider);
+            // Two steps remain: the shifted lerp is seat + (target - firstStep) / 2.
+            Vec3 firstStep = LERP_MOUNTED_FROM.add(
+                    LERP_FIRST_TARGET.subtract(LERP_MOUNTED_FROM).multiply(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0));
+            Vec3 halfMove = LERP_FIRST_TARGET.subtract(firstStep).multiply(0.5, 0.5, 0.5);
+            Vec3 seat = new Vec3(
+                    (shifted.minX + shifted.maxX) / 2.0 - halfMove.x,
+                    shifted.minY - halfMove.y,
+                    (shifted.minZ + shifted.maxZ) / 2.0 - halfMove.z);
+            Vec3 shiftedTarget = LERP_FIRST_TARGET.add(seat.subtract(firstStep));
+            f.player.compensatedWorld.updateBlock(
+                    new BlockPos(
+                            (int) Math.floor(shiftedTarget.x),
+                            (int) Math.floor(shiftedTarget.y) + 1,
+                            (int) Math.floor(shiftedTarget.z)),
+                    BlockIds.STONE.defaultState());
+            SimpleCollisionBox kept = interpolation.pushBox(f.player, rider);
+            Vec3 expected = seat.add(LERP_FIRST_TARGET.subtract(seat).multiply(0.5, 0.5, 0.5));
+            assertEquals(expected.x, (kept.minX + kept.maxX) / 2.0, 1.0E-9);
+            assertEquals(expected.y, kept.minY, 1.0E-9);
+            assertEquals(expected.z, (kept.minZ + kept.maxZ) / 2.0, 1.0E-9);
         }
     }
 
@@ -873,6 +1051,72 @@ class JavaEntityPushTest {
         event.tasksAfter().forEach(Runnable::run);
         f.pongThrough(f.player.lastTransactionSent.get());
         return f;
+    }
+
+    private static final int RIDER_PLAYER = 102;
+    /** A zombie whose seat stays far from {@link #STANDING}. */
+    private static final Vec3 FAR_VEHICLE = new Vec3(0.5, FLOOR_Y - 1, 10.5);
+    /** A zombie in a chunk the fixture never loads. */
+    private static final Vec3 UNLOADED_VEHICLE = new Vec3(0.5, FLOOR_Y - 1, 40.5);
+    /** Clear of {@link #STANDING}'s contact box. */
+    private static final Vec3 LERP_MOUNTED_FROM = new Vec3(0.5, FLOOR_Y, 1.4);
+    /** A third of the way to it from {@link #LERP_MOUNTED_FROM} lands the rider 0.5 along Z from {@link #STANDING}. */
+    private static final Vec3 LERP_FIRST_TARGET = new Vec3(0.5, FLOOR_Y, 3 * 1.0 - 2 * 1.4);
+    /** Far enough that no step toward {@link #ROT_TARGET} from here reaches {@link #STANDING}. */
+    private static final Vec3 ROT_MOUNTED_FROM = new Vec3(0.5, FLOOR_Y, 30.5);
+    /** A third of the way to it from the seat on {@link #FAR_VEHICLE} lands the rider 0.5 along Z from STANDING. */
+    private static final Vec3 ROT_TARGET = new Vec3(0.5, FLOOR_Y + 1, 3 * 1.0 - 2 * FAR_VEHICLE.z);
+    /** LivingEntity#getSpeed of a sprinting player on the ground. */
+    private static final float SPRINT_SPEED = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
+
+    /**
+     * A 1.21.11 player standing still at {@link #STANDING}, after remote player {@link #RIDER_PLAYER}, synced from
+     * {@code mountedFrom} toward {@code target}, mounted a zombie at {@link #FAR_VEHICLE} before its first step.
+     */
+    private static JavaTickFixture standingBesideARemoteRider(Vec3 mountedFrom, Vec3 target) throws Exception {
+        return standingBesideARemoteRider(FAR_VEHICLE, mountedFrom, target);
+    }
+
+    private static JavaTickFixture standingBesideARemoteRider(Vec3 vehicle, Vec3 mountedFrom, Vec3 target)
+            throws Exception {
+        JavaTickFixture f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
+        f.place(STANDING, Vec3.ZERO);
+        f.input(NONE);
+        assertExact(f.tick(STANDING, true));
+        entity(f, 100, vehicle);
+        f.player.packetEntityReplication.addEntity(RIDER_PLAYER, EntityTypeIds.PLAYER, mountedFrom, 0, 0, 0, -1);
+        positionSync(f, RIDER_PLAYER, target);
+        f.setPassengers(100, List.of(RIDER_PLAYER));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        return f;
+    }
+
+    private static UntrackedRiderInterpolation riderInterpolation(JavaTickFixture f) {
+        UntrackedRiderInterpolation interpolation =
+                f.player.compensatedEntities.getEntity(RIDER_PLAYER).untrackedRiderInterpolation;
+        assertNotNull(interpolation);
+        return interpolation;
+    }
+
+    /** ClientPacketListener#handleMoveEntity of a position-only move of entity {@code id} by wire units. */
+    private static void move(JavaTickFixture f, int id, short dx, short dz) {
+        var move = new ClientboundMoveEntity(
+                id, new EntityDelta.Linear(dx, (short) 0, dz), 0.0F, 0.0F, false, true, false);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.MOVE_ENTITY, move, false);
+        f.player.packetEntityReplication.onMoveEntity(event, f.player, move);
+        event.tasksAfter().forEach(Runnable::run);
+        f.pongThrough(f.player.lastTransactionSent.get());
+    }
+
+    /** ClientPacketListener#handleMoveEntity of a rotation-only move turning entity {@code id} to {@code yaw}. */
+    private static void rotate(JavaTickFixture f, int id, float yaw) {
+        var move = new ClientboundMoveEntity(id, EntityDelta.ZERO, yaw, 0.0F, false, false, true);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.MOVE_ENTITY, move, false);
+        f.player.packetEntityReplication.onMoveEntity(event, f.player, move);
+        event.tasksAfter().forEach(Runnable::run);
+        f.pongThrough(f.player.lastTransactionSent.get());
     }
 
     private static final int TICKS_LOADING = 3;

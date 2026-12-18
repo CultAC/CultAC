@@ -17,6 +17,7 @@ import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.ClientSprintState;
+import ac.cult.cultac.utils.data.ReachInterpolationData;
 import ac.cult.cultac.utils.data.ShulkerData;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.*;
@@ -50,6 +51,8 @@ public class CompensatedEntities {
     public static final Set<String> EXCLUDED_MODIFIER_IDS = Set.of(SPRINTING_MODIFIER_ID, SNOW_MODIFIER_ID);
     private static final String ATTRIBUTE_NAMESPACE = "minecraft:";
     private static final long LOCAL_PLAYER_CLIENT_TICK_ORDER = 0L;
+    // Box extents of one position differ from the entity's size by rounding alone.
+    private static final double ONE_POSITION_EPSILON = 1.0E-9D;
     // Client ticks whose end has been processed, counting the one whose entities are ticking.
     private long clientTicks;
     public final EntityMap entityMap = new EntityMap();
@@ -94,6 +97,8 @@ public class CompensatedEntities {
     private Vec3 rideTickSeat;
     private boolean seatReplacedByTeleport;
     private List<Vec3> pickSeats = List.of();
+    // The riders whose untrackedRiderInterpolation follows their client InterpolationHandler.
+    private final ArrayList<PacketEntity> interpolatingRiders = new ArrayList<>();
     private PacketEntity pickSeatsVehicle;
     // Until the client answers this transaction, it may hold no passenger on the local player.
     private int selfPassengersMayEmptyUntil = Integer.MIN_VALUE;
@@ -417,6 +422,74 @@ public class CompensatedEntities {
             entity = vehicle;
         }
         return drop;
+    }
+
+    /**
+     * Starts following the InterpolationHandler of {@code rider}, a remote player that just mounted from riding
+     * nothing, from the handler it brings from where it stands. Only the 1.21.11 client's RemotePlayer#aiStep is
+     * modelled.
+     */
+    public void startUntrackedRiderInterpolation(PacketEntity rider) {
+        if (player.isBedrockMovement()
+                || player.getClientVersion() != ClientVersion.V_1_21_11
+                || !(rider instanceof PacketEntityPlayer)) return;
+        SimpleCollisionBox box = rider.getPossibleMovementCollisionBoxes();
+        Vec3 position = holdsOnePosition(rider, box) ? feet(box) : null;
+        ReachInterpolationData handler = rider.newPacketLocation;
+        boolean running = handler != null && handler.hasActiveInterpolationTarget();
+        boolean exactStep = running && handler.getExactInterpolationStep() >= 0;
+        UntrackedRiderInterpolation interpolation = new UntrackedRiderInterpolation(
+                position,
+                exactStep ? handler.targetPosition() : null,
+                running ? handler.remainingPathTicks() : 0,
+                running ? handler.getTargetYaw() : rider.clientPhysicalYaw,
+                running ? handler.getTargetPitch() : rider.clientPhysicalPitch);
+        if (rider.untrackedRiderInterpolation == null) interpolatingRiders.add(rider);
+        rider.untrackedRiderInterpolation = interpolation;
+    }
+
+    /** Takes each followed rider's ride tick, once the client tick has stepped every vehicle. */
+    public void tickUntrackedRiderInterpolations() {
+        for (int i = interpolatingRiders.size() - 1; i >= 0; i--) {
+            PacketEntity rider = interpolatingRiders.get(i);
+            UntrackedRiderInterpolation interpolation = rider.untrackedRiderInterpolation;
+            if (interpolation == null
+                    || rider.getTracker() != this
+                    || rider.getRiding() == null
+                    || !isUntrackedRider(rider)) {
+                rider.untrackedRiderInterpolation = null;
+                interpolatingRiders.remove(i);
+                continue;
+            }
+            PacketEntity root = rootOf(rider);
+            // ClientLevel#tickPassenger runs a rider's rideTick only below a ticked root, while it ticks itself.
+            if (root == null || !isTicking(root) || !isTicking(rider)) {
+                interpolation.lose();
+                continue;
+            }
+            interpolation.tick(player, rider, oneSeat(rider, root));
+        }
+    }
+
+    // The feet position Entity#positionRider gives rider while its root holds one position, else null.
+    @Nullable
+    private Vec3 oneSeat(PacketEntity rider, PacketEntity root) {
+        if (!holdsOnePosition(root, root.getPossibleMovementCollisionBoxes())) return null;
+        SimpleCollisionBox seat = untrackedRiderSeat(rider, 0);
+        return seat == null ? null : feet(seat);
+    }
+
+    private static Vec3 feet(SimpleCollisionBox box) {
+        return new Vec3((box.minX + box.maxX) / 2.0D, box.minY, (box.minZ + box.maxZ) / 2.0D);
+    }
+
+    // Whether box, one of entity's possible boxes, is a single box of the entity's size.
+    private boolean holdsOnePosition(PacketEntity entity, SimpleCollisionBox box) {
+        double width = BoundingBoxSize.getWidth(player, entity);
+        double height = Math.abs(BoundingBoxSize.getHeight(player, entity));
+        return Math.abs(box.maxX - box.minX - width) < ONE_POSITION_EPSILON
+                && Math.abs(box.maxZ - box.minZ - width) < ONE_POSITION_EPSILON
+                && Math.abs(box.maxY - box.minY - height) < ONE_POSITION_EPSILON;
     }
 
     // The seat box positionPassenger would give rider, with every untracked vehicle above it seated the same way.

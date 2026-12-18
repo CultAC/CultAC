@@ -962,6 +962,7 @@ public final class CompensatedVehicleState implements Debuggable {
             boolean fromRidingNothing = passenger.getRiding() == null && !previousPassengers.contains(passenger);
             passenger.mount(vehicle);
             passenger.onMounted(fromRidingNothing, player.packetStateData.acceptedClientTick);
+            if (fromRidingNothing) entities.startUntrackedRiderInterpolation(passenger);
             // The seat is placed before the client's next ride tick confirms it.
             passenger.markPositionInexact();
         }

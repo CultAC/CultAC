@@ -72,6 +72,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHurtingProjectile;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
+import ac.cult.cultac.utils.data.packetentity.UntrackedRiderInterpolation;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.Vec3;
@@ -546,6 +547,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
         tickEntityInterpolationAtClientTickEnd();
+        player.compensatedEntities.tickUntrackedRiderInterpolations();
         recountPushersAfterPlayer();
         player.compensatedEntities.vehicles.onClientTickEnd();
         player.checkManager.getSimulationProcessor().recordRideTick();
@@ -2297,6 +2299,12 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             else horse.head.syncToSent();
         }
         applyEntityRotationAndGround(entity, movement);
+        UntrackedRiderInterpolation riderInterpolation = entity.untrackedRiderInterpolation;
+        if (riderInterpolation != null) {
+            // A passenger's ServerEntity#sendChanges sends only rotations; anything else places it unknown.
+            if (movement.hasPosition) riderInterpolation.lose();
+            else if (movement.hasRotation) riderInterpolation.onRotation(movement.rotationYaw, movement.rotationPitch);
+        }
         if (!applyClientPath(entity, movement)) {
             if (movement.kind == MovementKind.POSITION_SYNC) {
                 // ClientPacketListener#handleEntityPositionSync calls moveOrInterpolateTo: an entity placed at its

@@ -34,6 +34,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
+import ac.cult.cultac.utils.data.packetentity.UntrackedRiderInterpolation;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.CultMath;
@@ -1006,7 +1007,11 @@ public class WorldStageBuilder {
         SimpleCollisionBox entityBox;
         if (entities.isUntrackedRider(entity, selfRidingRoot, serverVehicleRoot)) {
             if (!mayPushAsUntrackedRider(player, entity)) return null;
-            if (pushesFromWhereItMounted(player, entity)) {
+            UntrackedRiderInterpolation interpolation = entity.untrackedRiderInterpolation;
+            if (interpolation != null && interpolation.knowsPushPlace()) {
+                if (!interpolation.mayReach(player, entity, playerBox)) return null;
+                entityBox = entity.toBoundingBox(player, interpolation.pushBox(player, entity));
+            } else if (pushesFromWhereItMounted(player, entity)) {
                 entityBox = entity.toBoundingBox(
                         player, entity.getPossibleMovementCollisionBoxes(entityBounds, entityScratch));
             } else {
