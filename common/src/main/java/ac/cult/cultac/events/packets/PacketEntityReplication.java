@@ -43,6 +43,7 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveMinecart;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerPosition;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundProjectilePower;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveEntities;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveMobEffect;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRotateHead;
@@ -929,6 +930,26 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 entity.addPacketDeltaMovement(impulse);
             }
             clearPacketHandlerDeltaMovement(entityId, packetHandlerDeltaSequence);
+        });
+    }
+
+    /**
+     * ClientPacketListener#handleProjectilePowerPacket: an AbstractHurtingProjectile takes the sent acceleration power,
+     * which applyInertia adds along its delta movement each tick. ServerEntity#sendChanges bundles it after the
+     * projectile's set_entity_motion.
+     */
+    @CultPacketHandler
+    public void onProjectilePower(
+            PacketSendEvent<ClientboundProjectilePower> event, CultPlayer player, ClientboundProjectilePower packet) {
+        if (player.isBedrockMovement()) return;
+        ClientVersion version = player.getClientVersion();
+        if (version != ClientVersion.V_1_21_11 && version.isOlderThan(ClientVersion.V_26_2)) return;
+        int entityId = packet.entityId();
+        double accelerationPower = packet.accelerationPower();
+        whenHandled(event, entityProof(), () -> {
+            if (player.compensatedEntities.getEntity(entityId) instanceof PacketEntityHurtingProjectile projectile) {
+                projectile.setAccelerationPower(accelerationPower);
+            }
         });
     }
 
