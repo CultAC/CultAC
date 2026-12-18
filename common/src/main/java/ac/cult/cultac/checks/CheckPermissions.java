@@ -20,6 +20,7 @@ public final class CheckPermissions {
             "attackentityvisibility",
             "attackmobvisibility",
             "attackplayervisibility",
+            "autocart",
             "autoclickerlimit",
             "badpacketsa",
             "badpacketsb",
