@@ -37,8 +37,8 @@ import java.util.Set;
  * same hand ({@code cart_and_switch}), and a cart or rail use-on with another use-on against a different block or face
  * ({@code cart_two_spots}). Across ticks it observes each shot within {@value #CYCLE_TICKS} client ticks after a cart
  * ({@code cycle}) with its cadence and the turns that led to it: cadence evidence that vanilla play produces too.
- * Judged only where ServerboundClientTickEnd bounds every tick: 1.21.2 and later Java on a connection carrying it. MultiPlace, PacketOrderE and BadPacketsJ judge the same in-tick
- * compression generically.
+ * Judged only where ServerboundClientTickEnd bounds every tick: 1.21.2 and later Java on a connection carrying it.
+ * MultiPlace, PacketOrderE and BadPacketsJ judge the same in-tick compression generically.
  *
  * <p>Evidence for the cloud upload only ({@link CloudVerboseOnly}): it counts no violation, raises no flag event,
  * punishment or alert, and changes no packet.
