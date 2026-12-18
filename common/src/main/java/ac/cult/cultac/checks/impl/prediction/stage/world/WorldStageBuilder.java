@@ -483,7 +483,6 @@ public class WorldStageBuilder {
                 && !ClientFluidQueries.countsEmptyFluid(player, FluidTags.WATER)
                 && !ClientFluidQueries.countsEmptyFluid(player, FluidTags.LAVA)) return state;
 
-        SimpleCollisionBox lavaCollision = box.copy();
         double depthMinY = ClientFluidQueries.usesLegacyFluidDepth(player) ? box.minY : entityBoundingBoxMinY;
 
         Collisions.StatePredicate sample = (block, pos) -> {
@@ -500,8 +499,7 @@ public class WorldStageBuilder {
             }
 
             if (fluid.lava()) {
-                // 1.14 doesn't care about actual lava collision box
-                boolean status = calculateStatusForFluid(lavaCollision, fluidTop, pos);
+                boolean status = calculateStatusForFluid(box, fluidTop, pos);
                 state.setInLava(status || state.isInLava());
                 if (status) {
                     state.setMaxLavaHeight(Math.max(state.getMaxLavaHeight(), fluidTop - depthMinY));
