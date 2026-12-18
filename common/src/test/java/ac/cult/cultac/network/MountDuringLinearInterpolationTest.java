@@ -16,6 +16,7 @@ import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -160,14 +161,17 @@ class MountDuringLinearInterpolationTest {
         }
     }
 
+    /** Observe-only sends no mount resync, whose nudge would snap the horse and cancel its interpolation. */
     private static JavaTickFixture fixture() throws Exception {
-        return new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
+        JavaTickFixture f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
+        JavaTickFixture.setField(CultPlayer.class, f.player, "observeOnlySet", true);
+        return f;
     }
 
     /**
      * Holds forward while the horse takes one move, then sends the horse's next move, the seat teleport, the
      * set_passengers and the horse's zero motion in one frame, and plays the mount tick: the acceptance and its PosRot,
-     * the root's answer to the mount's MoveVehicle, the Rot and the ticked root move at {@code report}.
+     * the Rot and the ticked root move at {@code report}.
      */
     private static PredictionResult mountAndReport(JavaTickFixture f, boolean airborne, Vec3 report) {
         f.player.platformPlayer = inWorld();
@@ -227,7 +231,6 @@ class MountDuringLinearInterpolationTest {
         var posRot = new ServerboundMovePlayer(SEAT.x, SEAT.y, SEAT.z, RIDER_YAW, 0F, false, false, true, true);
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, posRot), f.player, posRot);
         f.pongThrough(f.player.lastTransactionSent.get());
-        f.moveVehicle(TARGET, YAW, 0F, true);
         var rot = new ServerboundMovePlayer(0, 0, 0, RIDER_YAW, 0F, false, false, false, true);
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
         f.moveVehicle(report, YAW, 0F, false);
