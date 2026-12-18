@@ -40,6 +40,7 @@ import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.protocol.ConnectionLifecycle;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketBundlePolicy;
+import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -294,6 +295,7 @@ public class CultPlayer implements GrimUser {
     // The yaw a first boat mount set before the client's next rotation packet, NaN when none did.
     public float mountYaw = Float.NaN;
     public final HorseMountLook horseMountLook = new HorseMountLook();
+    public final ClientTickOrder clientTickOrder = new ClientTickOrder();
     public boolean onGround;
     public boolean lastOnGround;
     public boolean isSneaking;
@@ -2298,6 +2300,16 @@ public class CultPlayer implements GrimUser {
 
     public void resetCompressedForwardStats() {
         user.getCultConnection().platform().resetCompressedForwardStats();
+    }
+
+    /** A serverbound play packet the client sent, before any handler reads it. Netty thread. */
+    public void receivedPlayPacket(PacketType<?> type) {
+        clientTickOrder.received(type);
+    }
+
+    /** The serverbound connection left play. Netty thread. */
+    public void leftPlay() {
+        clientTickOrder.reset();
     }
 
     /** True when a debug interaction pause drops this serverbound packet. Owner thread only. */

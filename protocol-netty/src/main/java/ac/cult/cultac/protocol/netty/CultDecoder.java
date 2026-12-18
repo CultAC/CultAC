@@ -263,6 +263,7 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             PacketDispatcher.Route route = null;
             PacketType<?> valueType = null;
             Object value = null;
+            PacketType<?> offered = null;
             if (!packets.translated() && packets.observed() == connection.dispatcher().runtime()) {
                 if (packets.closed()) throw new IllegalStateException("Packet values are closed");
                 int readerIndex = frame.readerIndex();
@@ -271,6 +272,7 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                     int id = Wire.readVarInt(frame);
                     var bound = packets.observed().binding(phase, PacketDirection.SERVERBOUND, id);
                     if (bound != null) {
+                        offered = bound.type();
                         route = connection.dispatcher().get(bound);
                         if (route != null) {
                             valueType = bound.type();
@@ -278,20 +280,29 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
                         }
                     } else {
                         PacketType<?> unbound = packets.type(phase, PacketDirection.SERVERBOUND, id);
+                        offered = unbound;
                         if (unbound != null && connection.dispatcher().get(unbound) != null) fallback = true;
                     }
                 } finally {
                     frame.readerIndex(readerIndex);
                 }
                 if (fallback) {
+                    probedType = null;
                     value = packets.readOne(phase, PacketDirection.SERVERBOUND, frame, connection, routed);
                     route = probed;
                     valueType = probedType;
+                    offered = probedType;
                 }
             } else {
+                probedType = null;
                 value = packets.readOne(phase, PacketDirection.SERVERBOUND, frame, connection, routed);
                 route = probed;
                 valueType = probedType;
+                offered = probedType;
+            }
+            if (observed != null) {
+                if (phase != ConnectionPhase.PLAY) observed.leftPlay();
+                else if (offered != null) observed.receivedPlayPacket(offered);
             }
             if (value != null) {
                 var type = (PacketType<ServerboundPacket>) route.type();

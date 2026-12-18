@@ -23,6 +23,7 @@ public final class CheckPermissions {
             "autocart",
             "autocartcycle",
             "autoclickerlimit",
+            "autoclickerthrow",
             "badpacketsa",
             "badpacketsb",
             "badpacketsc",
