@@ -49,6 +49,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -57,8 +58,12 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.incendo.cloud.Command;
 import org.incendo.cloud.CommandManager;
+import org.incendo.cloud.component.CommandComponent;
 import org.incendo.cloud.context.CommandContext;
 import org.incendo.cloud.description.Description;
+import org.incendo.cloud.parser.ArgumentParseResult;
+import org.incendo.cloud.parser.ArgumentParser;
+import org.incendo.cloud.parser.ParserDescriptor;
 import org.incendo.cloud.parser.standard.IntegerParser;
 import org.incendo.cloud.parser.standard.StringParser;
 import org.incendo.cloud.suggestion.Suggestion;
@@ -68,10 +73,10 @@ import org.jetbrains.annotations.Nullable;
 /**
  * <pre>
  *   /cult history &lt;target&gt;                                 → list, page 1
- *   /cult history &lt;target&gt; page &lt;P&gt;                          → list, page P
+ *   /cult history &lt;target&gt; [page] &lt;P&gt;                        → list, page P
  *   /cult history &lt;target&gt; session                          → help menu
  *   /cult history &lt;target&gt; session &lt;N|latest&gt; [-d] [-v]     → detail
- *   /cult history &lt;target&gt; session &lt;N|latest&gt; page &lt;P&gt; [-d] [-v]
+ *   /cult history &lt;target&gt; session &lt;N|latest&gt; [page] &lt;P&gt; [-d] [-v]
  *   /cult history player &lt;target&gt; ...                       → disambiguated form
  *   /cult history repair check-ids                           → in-place repair
  * </pre>
@@ -86,6 +91,8 @@ public class CultHistory implements BuildableCommand {
     private static final int MAX_SUGGESTIONS = 30;
     private static final int MAX_PLAYER_SUGGESTIONS = 25;
     private static final String LATEST_ALIAS = "latest";
+    private static final int NO_PAGE = 0;
+    private static final Pattern DIGITS = Pattern.compile("[0-9]+");
 
     private static final Executor LOOKUPS = Executors.newThreadPerTaskExecutor(
             Thread.ofVirtual().name("cult-history-lookup-", 0).factory());
@@ -145,9 +152,14 @@ public class CultHistory implements BuildableCommand {
             return b.required("target", NetworkPlayerArguments.shownAs(StringParser.stringParser()), targetSuggestions);
         };
 
-        // List, page 1
-        commandManager.command(applyFilterFlags(commandManager, base.get()).handler(this::handleList));
-        // List, page N
+        // List, page N, the number bare or after 'page'
+        AtomicReference<Command<Sender>> list = new AtomicReference<>();
+        list.set(applyFilterFlags(
+                        commandManager,
+                        base.get().optional("page_number", barePage(), withFlagsOf(list, listPageNumberSuggestions)))
+                .handler(this::handleList)
+                .build());
+        commandManager.command(list.get());
         commandManager.command(applyFilterFlags(
                         commandManager,
                         base.get()
@@ -161,13 +173,51 @@ public class CultHistory implements BuildableCommand {
         Supplier<Command.Builder<Sender>> session = () -> base.get()
                 .literal("session")
                 .required("session", StringParser.stringParser(), sessionOrdinalSuggestions);
-        commandManager.command(applyDetailFlags(commandManager, session.get()).handler(this::handleDetail));
+        AtomicReference<Command<Sender>> detail = new AtomicReference<>();
+        detail.set(applyDetailFlags(
+                        commandManager,
+                        session.get()
+                                .optional("page_number", barePage(), withFlagsOf(detail, violationPageSuggestions)))
+                .handler(this::handleDetail)
+                .build());
+        commandManager.command(detail.get());
         commandManager.command(applyDetailFlags(
                         commandManager,
                         session.get()
                                 .literal("page")
                                 .required("page_number", IntegerParser.integerParser(1), violationPageSuggestions))
                 .handler(this::handleDetail));
+    }
+
+    /** A page number of at least 1, or {@link #NO_PAGE} without consuming a token that is not digits. */
+    private static ParserDescriptor<Sender, Integer> barePage() {
+        ArgumentParser<Sender, Integer> number =
+                IntegerParser.<Sender>integerParser(1).parser();
+        return ParserDescriptor.of(
+                (ctx, input) -> DIGITS.matcher(input.peekString()).matches()
+                        ? number.parse(ctx, input)
+                        : ArgumentParseResult.success(NO_PAGE),
+                Integer.class);
+    }
+
+    /** Page suggestions plus the command's flags, which Cloud offers only after the optional page is filled. */
+    private static SuggestionProvider<Sender> withFlagsOf(
+            AtomicReference<Command<Sender>> command, SuggestionProvider<Sender> pages) {
+        return (ctx, input) -> {
+            CommandComponent<Sender> flags = command.get().flagComponent();
+            return pages.suggestionsFuture(ctx, input.copy())
+                    .thenCombine(flags.suggestionProvider().suggestionsFuture(ctx, input.copy()), (a, b) -> {
+                        List<Suggestion> all = new ArrayList<>();
+                        a.forEach(all::add);
+                        b.forEach(all::add);
+                        return all;
+                    });
+        };
+    }
+
+    private static @Nullable Integer pageNumber(CommandContext<Sender> context) {
+        Integer page = context.getOrDefault("page_number", null);
+        return page == null || page == NO_PAGE ? null : page;
     }
 
     private static Command.Builder<Sender> applyDetailFlags(
@@ -210,7 +260,8 @@ public class CultHistory implements BuildableCommand {
     private void handleList(CommandContext<Sender> context) {
         Sender sender = context.sender();
         String target = context.get("target");
-        int page = context.getOrDefault("page_number", 1);
+        Integer requested = pageNumber(context);
+        int page = requested == null ? 1 : requested;
         Predicate<ViolationEntry> filter = parseFilterFromContext(sender, context);
         if (filter == FILTER_ERROR) return;
         runWithPrelude(
@@ -225,7 +276,7 @@ public class CultHistory implements BuildableCommand {
         Sender sender = context.sender();
         String target = context.get("target");
         String sessionRaw = context.get("session");
-        Integer page = context.getOrDefault("page_number", null);
+        Integer page = pageNumber(context);
         boolean detailed = context.flags().hasFlag("detailed");
         boolean verbose = context.flags().hasFlag("verbose");
         Predicate<ViolationEntry> filter = parseFilterFromContext(sender, context);
@@ -268,9 +319,8 @@ public class CultHistory implements BuildableCommand {
                 "  N is the session ordinal (1 = oldest). 'latest' / 'last' / 'l' = most recent.",
                 NamedTextColor.GRAY));
         sender.sendMessage(Component.text("Optional:", NamedTextColor.GRAY));
-        sender.sendMessage(Component.text("  page <P>", NamedTextColor.YELLOW)
-                .append(Component.text(
-                        "                  page through this session's violations", NamedTextColor.GRAY)));
+        sender.sendMessage(Component.text("  [page] <P>", NamedTextColor.YELLOW)
+                .append(Component.text("                page through this session's violations", NamedTextColor.GRAY)));
         sender.sendMessage(Component.text("  --detailed / -d", NamedTextColor.YELLOW)
                 .append(Component.text("           raw per-violation rows (no time-bucketing)", NamedTextColor.GRAY)));
         sender.sendMessage(Component.text("  --verbose / -v", NamedTextColor.YELLOW)
