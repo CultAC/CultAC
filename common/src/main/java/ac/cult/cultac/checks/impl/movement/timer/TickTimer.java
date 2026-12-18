@@ -85,6 +85,16 @@ public final class TickTimer extends Check implements CheckListener {
     public void onClientTickEnd(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {
         if (!hasClientTickEnd()) return;
         if (event.isCancelled()) return;
+        endClientTick();
+    }
+
+    /** A tick end the timer rejects still ends the client tick its movements were sent in. */
+    public void onRejectedTickEnd() {
+        if (!hasClientTickEnd()) return;
+        endClientTick();
+    }
+
+    private void endClientTick() {
         receivedTickEnd = true;
         if (flyingPackets > 1
                 && flagWithTimerSetback(V.write(verbose()).bool(true).uint(flyingPackets))

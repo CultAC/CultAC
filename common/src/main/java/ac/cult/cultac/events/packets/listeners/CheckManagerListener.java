@@ -10,6 +10,7 @@ import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
 import ac.cult.cultac.checks.impl.movement.SetbackBlocker;
 import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
+import ac.cult.cultac.checks.impl.movement.timer.TickTimer;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsF;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
@@ -1226,6 +1227,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 if (useRotation != null) useRotation.onRejectedTickEnd();
                 MultiActionsF actions = player.checkManager.getCheck(MultiActionsF.class);
                 if (actions != null) actions.onRejectedTickEnd();
+                TickTimer tickTimer = player.checkManager.getCheck(TickTimer.class);
+                if (tickTimer != null) tickTimer.onRejectedTickEnd();
                 PlayerObserver observer = player.observer;
                 if (observer != null) observer.tickRejected();
             }
