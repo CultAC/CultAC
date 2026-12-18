@@ -871,7 +871,7 @@ public class WorldStageBuilder {
         // pass, but a later entity still touched the player at the endpoint of travel, in its chosen pose.
         var pass = JavaMovementEngine.passAfterTravel(prediction);
         PredictionScratch scratch = PredictionScratch.of(player);
-        // LivingEntity#tick ends with refreshDirtyAttributes, which resizes the player to the scale it holds now.
+        // LivingEntity#tick ends with refreshDirtyAttributes, resizing the player to the scale it holds at tick end.
         float scale = player.getScale();
         SimpleCollisionBox sweepOut = scratch == null ? new SimpleCollisionBox() : scratch.recountSweep;
         SimpleCollisionBox sweep = pass == null

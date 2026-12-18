@@ -666,11 +666,13 @@ public final class JavaInsideBlockEffects {
     }
 
     /**
-     * 1.21.11 Entity#move zeroes a collided horizontal axis; from 26.2 Entity#restituteMovementAfterCollisions sets it
-     * to -v * bounciness, zero when the bounciness attribute is zero or a player not riding is sneaking.
+     * Up to 26.1 Entity#move zeroes a collided horizontal axis; from 26.2 Entity#restituteMovementAfterCollisions sets
+     * it to -v * bounciness, zero when the bounciness attribute is zero or a player not riding is sneaking.
      */
     private static boolean zeroesCollidedAxes(ClientVersion version, SimulationContext context, PacketEntity actor) {
-        if (version == ClientVersion.V_1_21_11) return true;
+        if (version.isNewerThanOrEquals(ClientVersion.V_1_21_11) && version.isOlderThan(ClientVersion.V_26_2)) {
+            return true;
+        }
         return version.isNewerThanOrEquals(ClientVersion.V_26_2)
                 && (actor.bounciness == 0.0 || context != null && context.getVehicle() == null && context.isSneaking());
     }
