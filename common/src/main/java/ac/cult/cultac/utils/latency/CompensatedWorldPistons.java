@@ -17,6 +17,7 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.PistonData;
 import ac.cult.cultac.utils.data.PistonPushes;
+import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
@@ -305,6 +306,21 @@ public final class CompensatedWorldPistons {
                 }
             }
         }
+    }
+
+    /**
+     * Whether a moving piston's collision shape that reaches {@code query} can stop {@code moving} along {@code axis},
+     * toward its positive end when {@code positive}, at any progress. VoxelShape#collideX stops a move only at a solid
+     * cell that starts past the moving box's leading face less 1.0E-7, a shape's cells split each of its boxes at every
+     * coordinate of the shape, and the shape moves only along its piston's axis as it progresses.
+     */
+    public boolean mayStopMove(
+            SimpleCollisionBox query, SimpleCollisionBox moving, Collisions.Axis axis, boolean positive) {
+        if (movingPistonStates.isEmpty()) return false;
+        for (MovingPistonState movingPiston : movingPistonStates.values()) {
+            if (movingPiston.mayStopMove(world, query, moving, axis, positive)) return true;
+        }
+        return false;
     }
 
     void handleBlockStateApplied(BlockPos pos, int state) {
@@ -991,6 +1007,80 @@ public final class CompensatedWorldPistons {
                 addCollisionShapeSweep(level, pos, 0.5F, boxes);
             }
             return boxes;
+        }
+
+        /**
+         * {@link CompensatedWorldPistons#mayStopMove} for the shapes {@link #getCollisionUncertaintyBoxes} sweeps.
+         * PistonMovingBlockEntity#getCollisionShape joins a retracting base's extended shape and the moved shape into one
+         * shape, so the cells of each split at the other's coordinates.
+         */
+        private boolean mayStopMove(
+                CompensatedWorld level,
+                SimpleCollisionBox query,
+                SimpleCollisionBox moving,
+                Collisions.Axis axis,
+                boolean positive) {
+            List<SimpleCollisionBox> base = new ArrayList<>();
+            if (!extending && source && BlockFamilies.PISTON_BASE.test(movedState)) {
+                for (SimpleCollisionBox box : NativeBlockCollisionHelper.toBoxes(
+                        level.geometry().collision(BlockProps.EXTENDED.with(movedState, true), pos))) {
+                    base.add(box.move(pos.getX(), pos.getY(), pos.getZ()));
+                }
+            }
+            if (sweepMayStop(level, 0.0F, base, query, moving, axis, positive)) return true;
+            return source && sweepMayStop(level, 0.5F, base, query, moving, axis, positive);
+        }
+
+        /**
+         * A box of a voxel shape splits into cells at grid points as well as at the shape's coordinates
+         * (CubeVoxelShape), so any box whose swept span reaches past {@code face} less 1.0E-7 toward the move (before
+         * it plus 1.0E-7 for a negative move) may hold a cell that stops it.
+         */
+        private boolean sweepMayStop(
+                CompensatedWorld level,
+                float shapeProgress,
+                List<SimpleCollisionBox> base,
+                SimpleCollisionBox query,
+                SimpleCollisionBox moving,
+                Collisions.Axis axis,
+                boolean positive) {
+            List<SimpleCollisionBox> starts = new ArrayList<>();
+            SimpleCollisionBox start = null, end = null;
+            VoxelShape shape = level.geometry().collision(getCollisionRelatedBlockState(shapeProgress), pos);
+            for (SimpleCollisionBox localBox : NativeBlockCollisionHelper.toBoxes(shape)) {
+                start = moveByPositionAndProgress(pos, localBox, 0.0F);
+                end = moveByPositionAndProgress(pos, localBox, 1.0F);
+                starts.add(start);
+            }
+            double dx = start == null ? 0.0D : end.minX - start.minX;
+            double dy = start == null ? 0.0D : end.minY - start.minY;
+            double dz = start == null ? 0.0D : end.minZ - start.minZ;
+            double face = positive ? max(moving, axis) : min(moving, axis);
+            for (int b = 0, boxes = base.size() + starts.size(); b < boxes; b++) {
+                boolean boxMoves = b >= base.size();
+                SimpleCollisionBox box = boxMoves ? starts.get(b - base.size()) : base.get(b);
+                SimpleCollisionBox span = box.move(boxMoves ? dx : 0.0D, boxMoves ? dy : 0.0D, boxMoves ? dz : 0.0D)
+                        .union(box);
+                if (!span.isIntersected(query)) continue;
+                if (positive ? max(span, axis) > face - 1.0E-7 : min(span, axis) < face + 1.0E-7) return true;
+            }
+            return false;
+        }
+
+        private static double min(SimpleCollisionBox box, Collisions.Axis axis) {
+            return switch (axis) {
+                case X -> box.minX;
+                case Y -> box.minY;
+                case Z -> box.minZ;
+            };
+        }
+
+        private static double max(SimpleCollisionBox box, Collisions.Axis axis) {
+            return switch (axis) {
+                case X -> box.maxX;
+                case Y -> box.maxY;
+                case Z -> box.maxZ;
+            };
         }
 
         private void addCollisionShapeSweep(

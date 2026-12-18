@@ -4,6 +4,7 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockRegistry;
@@ -91,7 +92,56 @@ class JavaPistonSneakCarryTest {
         }
     }
 
+    @Test
+    void aSweepBehindTheTravelLeavesItsVelocityUncollided() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            double x = sweepBehind(f);
+            PredictionResult landed = f.tick(new Vec3(x + velocity + SNEAK_RIGHT * 0.02F, FLOOR_Y, 0.5), true);
+            assertTrue(exact(landed), describe(landed));
+        }
+    }
+
+    @Test
+    void unslowedAirInputAfterASweepBehindTheTravelStillFlags() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            double x = sweepBehind(f);
+            double unslowed = (-1.0F * 0.98F) * 0.02F;
+            assertRejected(f.tick(new Vec3(x + velocity + unslowed, FLOOR_Y, 0.5), true), "NoSneakSlow");
+        }
+    }
+
+    @Test
+    void aSweepAheadOfTheTravelMayStillStopIt() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            fire(f, LEFT_SHIFT, 0.15);
+            PredictionResult toward = f.tick(new Vec3(0.15 - SNEAK_RIGHT * 0.1F, FLOOR_Y, 0.5), true);
+            assertExact(toward);
+            assertTrue(toward.getCollideAxisData().getX().isLikelyCollide(), describe(toward));
+        }
+    }
+
     private double velocity;
+
+    /**
+     * Plays a travel the head's first pass does not reach, then a travel and the second pass's shove; returns the X
+     * they leave and {@link #velocity} holds the carried X. The moving head never lies past the travels' west face.
+     */
+    private double sweepBehind(JavaTickFixture f) throws Exception {
+        double rest = 0.15;
+        fire(f, RIGHT_SHIFT, rest);
+        double travel = SNEAK_RIGHT * 0.1F;
+        double x = rest + travel;
+        PredictionResult away = f.tick(new Vec3(x, FLOOR_Y, 0.5), true);
+        assertExact(away);
+        // VoxelShape#collideX: no cell of the head's sweep starts west of the box's west face.
+        assertFalse(away.getCollideAxisData().getX().isLikelyCollide(), describe(away));
+
+        travel = travel * GROUND_FRICTION + SNEAK_RIGHT * 0.1F;
+        x = pushedPast(x + travel, 0.0);
+        velocity = travel * GROUND_FRICTION;
+        assertExact(f.tick(new Vec3(x, FLOOR_Y, 0.5), false));
+        return x;
+    }
 
     /** Plays the two shoves from rest and returns the X they leave; {@link #velocity} holds the carried X. */
     private double shove(JavaTickFixture f) throws Exception {
@@ -112,12 +162,17 @@ class JavaPistonSneakCarryTest {
 
     /** A crouching player at rest at the head's path while a west piston fires, holding {@code keys}. */
     private static void fire(JavaTickFixture f, ServerboundPlayerInput keys) throws Exception {
+        fire(f, keys, 0.5);
+    }
+
+    /** {@link #fire(JavaTickFixture, ServerboundPlayerInput)} with the player at rest at X {@code restX}. */
+    private static void fire(JavaTickFixture f, ServerboundPlayerInput keys, double restX) throws Exception {
         BlockPos base = new BlockPos(1, FLOOR_Y, 0);
         int piston = REGISTRY.with(REGISTRY.block("minecraft:piston").defaultState(), "facing", "west");
         f.player.compensatedWorld.updateBlock(base, piston);
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
 
-        Vec3 rest = new Vec3(0.5, FLOOR_Y, 0.5);
+        Vec3 rest = new Vec3(restX, FLOOR_Y, 0.5);
         f.place(rest, new Vec3(0, -0.0784000015258789, 0));
         f.player.onGround = true;
         f.player.lastOnGround = true;

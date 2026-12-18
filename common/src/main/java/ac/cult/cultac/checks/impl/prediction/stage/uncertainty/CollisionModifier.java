@@ -59,6 +59,8 @@ public class CollisionModifier implements UncertaintyHandler {
     private final SimpleCollisionBox probeEntityRegion = new SimpleCollisionBox();
     private final SimpleCollisionBox probeGrabBox = new SimpleCollisionBox();
     private final SimpleCollisionBox probeStartBox = new SimpleCollisionBox();
+    private final List<SimpleCollisionBox> probePistonBoxes = new ArrayList<>();
+    private final List<SimpleCollisionBox> probeBesideBlocks = new ArrayList<>();
     private final SimpleCollisionBox probePoseBox = new SimpleCollisionBox();
     private final SimpleCollisionBox probePoseRegion = new SimpleCollisionBox();
     // The pose boxes, by bit in CEILING_POSES, whose ceiling faces the running probe records.
@@ -838,6 +840,30 @@ public class CollisionModifier implements UncertaintyHandler {
                         null);
                 blocks.setUnknown(List.copyOf(found));
                 return blocks;
+            }
+            if (worlds == null
+                    && shove == null
+                    && context.getVehicle() == null
+                    && !player.isBedrockMovement()
+                    && !pushedBeforeTravel(player, context)) {
+                CollideAxisData beside = collideBesideMovingPistons(
+                        player,
+                        context,
+                        found,
+                        grabBoxesBB,
+                        minY,
+                        candidateY,
+                        target,
+                        beforeCollision,
+                        playerPos,
+                        attemptedMovementExtents,
+                        dimensions,
+                        followCandidateVerticalMovement,
+                        horizontalInputReach,
+                        collisions,
+                        actor,
+                        pool);
+                if (beside != null) return beside;
             }
             if (worlds == null
                     && !player.isBedrockMovement()
@@ -1645,6 +1671,138 @@ public class CollisionModifier implements UncertaintyHandler {
 
     private static boolean present(SimpleCollisionBox push) {
         return push != null && !push.isEmpty();
+    }
+
+    /**
+     * The collisions of a move whose only unknown colliders are moving pistons, when a horizontal axis is cleared; null
+     * when neither is. Entity#collide clips a move along each axis without flipping its sign, so a reported move along
+     * an axis is the sign of the requested one; an axis clears when no moving piston shape can stop it
+     * (CompensatedWorldPistons#mayStopMove) and no block can stop it at any height and offset the move and a step-up
+     * (Entity#collide) can hold it at. A cleared axis takes the blocks' own result.
+     */
+    private CollideAxisData collideBesideMovingPistons(
+            CultPlayer player,
+            SimulationContext context,
+            List<SimpleCollisionBox> found,
+            SimpleCollisionBox grabBoxesBB,
+            double minY,
+            double candidateY,
+            Vec3 target,
+            Vec3 beforeCollision,
+            Vec3 playerPos,
+            SimpleCollisionBox attemptedMovementExtents,
+            ProbeDimensions dimensions,
+            boolean followCandidateVerticalMovement,
+            double horizontalInputReach,
+            List<SimpleCollisionBox> collisions,
+            JavaCollisionState actor,
+            CollisionBoxPool pool) {
+        List<SimpleCollisionBox> pistons = probePistonBoxes;
+        pistons.clear();
+        player.compensatedWorld.addDynamicBlockCollisionUncertaintyBoxes(grabBoxesBB, pistons);
+        if (pistons.size() != found.size()) return null;
+
+        SimpleCollisionBox from = context.getFromMaximumExtent(probeStartBox);
+        SimpleCollisionBox requested = new SimpleCollisionBox(
+                beforeCollision.x, beforeCollision.y, beforeCollision.z,
+                beforeCollision.x, beforeCollision.y, beforeCollision.z);
+        if (attemptedMovementExtents != null) requested.union(attemptedMovementExtents);
+        requested.minY = Math.min(requested.minY, minY);
+        boolean clearX = clearsBesideMovingPistons(
+                player, from, grabBoxesBB, Collisions.Axis.X, target, requested, horizontalInputReach, playerPos,
+                actor, pool);
+        boolean clearZ = clearsBesideMovingPistons(
+                player, from, grabBoxesBB, Collisions.Axis.Z, target, requested, horizontalInputReach, playerPos,
+                actor, pool);
+        if (!clearX && !clearZ) return null;
+        CollideAxisData blocks = probeAxes(
+                context,
+                minY,
+                candidateY,
+                target,
+                beforeCollision,
+                playerPos,
+                null,
+                dimensions,
+                followCandidateVerticalMovement,
+                collisions,
+                null);
+        return new CollideAxisData(
+                clearX ? blocks.getX() : new CollideAxisData.CollideResult(true, 0),
+                new CollideAxisData.CollideResult(true, 0),
+                new CollideAxisData.CollideResult(true, 0),
+                clearZ ? blocks.getZ() : new CollideAxisData.CollideResult(true, 0),
+                List.copyOf(found));
+    }
+
+    /**
+     * Whether neither a moving piston nor a block can stop the reported move along horizontal {@code axis}. The blocks
+     * are those past the start box's leading face within the requested reach, beside the other axis's requested reach,
+     * between the floor the move starts on (else its lowest move) and the top raised by the higher of its rise and
+     * Player#maxUpStep.
+     */
+    private boolean clearsBesideMovingPistons(
+            CultPlayer player,
+            SimpleCollisionBox from,
+            SimpleCollisionBox grabBoxesBB,
+            Collisions.Axis axis,
+            Vec3 target,
+            SimpleCollisionBox requested,
+            double horizontalInputReach,
+            Vec3 playerPos,
+            JavaCollisionState actor,
+            CollisionBoxPool pool) {
+        boolean alongX = axis == Collisions.Axis.X;
+        double move = alongX ? target.x : target.z;
+        if (Math.abs(move) <= 1.0E-7) return false;
+        boolean positive = move > 0.0D;
+        if (player.compensatedWorld.pistons.mayStopMove(grabBoxesBB, from, axis, positive)) return false;
+
+        double reach = (alongX
+                        ? Math.max(Math.abs(requested.minX), Math.abs(requested.maxX))
+                        : Math.max(Math.abs(requested.minZ), Math.abs(requested.maxZ)))
+                + horizontalInputReach
+                + Math.abs(move);
+        double across = (alongX
+                        ? Math.max(Math.abs(requested.minZ), Math.abs(requested.maxZ))
+                        : Math.max(Math.abs(requested.minX), Math.abs(requested.maxX)))
+                + horizontalInputReach
+                + Math.abs(alongX ? target.z : target.x);
+        double lowest = from.minY + Math.min(0.0D, Math.min(requested.minY, target.y));
+        double top = from.maxY + Math.max(player.getMaxUpStep(), Math.max(0.0D, Math.max(requested.maxY, target.y)));
+        double face = positive ? (alongX ? from.maxX : from.maxZ) : (alongX ? from.minX : from.minZ);
+        double nearFace = positive ? face - 1.0E-7 : face - reach;
+        double farFace = positive ? face + reach : face + 1.0E-7;
+        SimpleCollisionBox band = alongX
+                ? new SimpleCollisionBox(
+                        nearFace, lowest, from.minZ - across, farFace, top, from.maxZ + across)
+                : new SimpleCollisionBox(
+                        from.minX - across, lowest, nearFace, from.maxX + across, top, farFace);
+        List<SimpleCollisionBox> blocks = probeBesideBlocks;
+        blocks.clear();
+        Collisions.getCollisionBoxes(player, band, blocks, false, playerPos.y, actor, pool);
+
+        double bottom = lowest;
+        for (int i = 0, size = blocks.size(); i < size; i++) {
+            SimpleCollisionBox box = blocks.get(i);
+            if (Math.abs(box.maxY - from.minY) <= 1.0E-7
+                    && box.minX < from.maxX
+                    && box.maxX > from.minX
+                    && box.minZ < from.maxZ
+                    && box.maxZ > from.minZ) {
+                bottom = from.minY;
+                break;
+            }
+        }
+        for (int i = 0, size = blocks.size(); i < size; i++) {
+            SimpleCollisionBox box = blocks.get(i);
+            if (box.maxY <= bottom + 1.0E-7 || box.minY >= top - 1.0E-7) continue;
+            double min = alongX ? box.minX : box.minZ, max = alongX ? box.maxX : box.maxZ;
+            if (positive ? max > face - 1.0E-7 && min < farFace : min < face + 1.0E-7 && max > nearFace) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Whether any of {@code boxes} overlaps {@code box} along both X and Z, so that a vertical move can meet it. */
