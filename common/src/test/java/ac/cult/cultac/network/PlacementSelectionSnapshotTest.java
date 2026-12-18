@@ -113,6 +113,26 @@ class PlacementSelectionSnapshotTest {
 
     @ParameterizedTest
     @MethodSource("clients")
+    void aLaterClickOfTheTickSelectsThroughABlockAWithheldClickPlaced(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            var check = setup.player.checkManager.getCheck(PlaceVisibility.class);
+            check.setEnabled(true);
+            var world = setup.player.compensatedWorld;
+            setup.block(TARGET, "cobblestone");
+            world.beginSelectionSnapshot();
+            world.holdClientOnly(TARGET.north(), state("cobblestone"), 1);
+
+            assertFalse(setup.use(Direction.NORTH, new Vec3(.5, .5, 0)).isCancelled());
+            assertEquals(0, check.violations, "Minecraft#tick picks once before every click handleKeybinds consumes");
+
+            setup.tickEnd();
+            assertTrue(setup.use(Direction.NORTH, new Vec3(.5, .5, 0)).isCancelled());
+            assertEquals(1, check.violations, "A new pick hits the block the withheld click placed");
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
     void fabricatedPlaceUsesTheSelectedMaterialForCursorBounds(ProtocolVersion version) throws Exception {
         try (var setup = new Setup(version)) {
             var check = setup.player.checkManager.getCheck(FabricatedPlace.class);

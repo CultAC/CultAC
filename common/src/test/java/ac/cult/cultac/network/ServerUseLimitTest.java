@@ -549,6 +549,8 @@ class ServerUseLimitTest {
         s.f.player.compensatedWorld.updateBlock(PLACED_BESIDE, server);
         s.f.player.getInventory().inventory.setHeldItem(ItemUtil.modelItems().stack("minecraft:" + block, 64));
         withholdPlacementBeside(s);
+        // Minecraft#pick sees the block for the first time in the tick after the use.
+        s.endTick();
         assertEquals(state(block), s.clientLevel(PLACED_BESIDE));
         assertEquals(server, s.world(PLACED_BESIDE));
         return s;
