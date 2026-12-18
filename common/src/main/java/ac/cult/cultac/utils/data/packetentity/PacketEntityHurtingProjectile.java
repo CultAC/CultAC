@@ -66,10 +66,10 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
 
     /**
      * {@code Minecraft#tick} runs {@code handleKeybinds} before {@code ClientLevel#tickEntities}, and
-     * {@code AbstractHurtingProjectile#tick} applies inertia, then moves one delta: the 1.21.11, 26.3 and 26.4 clients.
+     * {@code AbstractHurtingProjectile#tick} applies inertia, then moves one delta: the 1.21.11, 26.1, 26.2, 26.3 and 26.4 clients.
      */
     private static boolean picksBeforeTicking(ClientVersion version) {
-        return version == ClientVersion.V_1_21_11 || version.isNewerThanOrEquals(ClientVersion.V_26_3);
+        return version.isNewerThanOrEquals(ClientVersion.V_1_21_11);
     }
 
     /** {@code Entity#recreateFromPacket}: the spawn's delta movement, which no server motion has replaced yet. */

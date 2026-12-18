@@ -255,9 +255,24 @@ class EntityInteractionVisibilityTest {
     }
 
     @Test
+    void aFreshWindChargeOnA26Point1Or26Point2ClientMayStillBeOneClientTickBehind() throws Exception {
+        for (ClientVersion client : List.of(ClientVersion.V_26_1, ClientVersion.V_26_2)) {
+            try (var setup = new Setup(ProtocolVersion.MODEL)) {
+                JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", client);
+                setup.spawn(42, "minecraft:wind_charge", new Vec3d(.5, 65.12, .5), new Vec3d(0, 0, 1.5));
+                setup.sync(42, new Vec3d(.5, 65.12, .5));
+                setup.clientTick();
+                assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled(), client.toString());
+                setup.clientTick();
+                assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled(), client.toString());
+            }
+        }
+    }
+
+    @Test
     void aWindChargeOnAnUnmodelledClientIsOnlyWhereItsLatestClientTickLeftIt() throws Exception {
         try (var setup = new Setup(ProtocolVersion.MODEL)) {
-            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_26_1);
+            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_1_21_9);
             setup.spawn(42, "minecraft:wind_charge", new Vec3d(.5, 65.12, .5), new Vec3d(0, 0, 1.5));
             setup.sync(42, new Vec3d(.5, 65.12, .5));
             assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
