@@ -246,9 +246,11 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
         }
         float inverse = org.joml.Math.invsqrt(distanceSq);
         Vec3 direction = diff.scale(inverse);
-        float pitchCos = player.trigHandler.cos(player.yRot * ((float) Math.PI / 180.0F));
-        if ((float) (player.trigHandler.sin(-yaw) * pitchCos * direction.x
-                        + player.trigHandler.cos(-yaw) * pitchCos * direction.z)
+        // Entity#getForward: Vec3#directionFromRotation of the player's rotation.
+        float forwardYaw = -player.xRot * ((float) Math.PI / 180.0F) - (float) Math.PI;
+        float pitchCos = -player.trigHandler.cos(-player.yRot * ((float) Math.PI / 180.0F));
+        if ((float) (player.trigHandler.sin(forwardYaw) * pitchCos * direction.x
+                        + player.trigHandler.cos(forwardYaw) * pitchCos * direction.z)
                 < -0.15F) return false;
         int ceilingX = (int) Math.floor(player.x),
                 ceilingY = (int) Math.floor(player.boundingBox.maxY),

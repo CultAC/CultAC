@@ -10,6 +10,8 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAutoJump;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
+import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
@@ -22,6 +24,8 @@ import ac.cult.cultac.utils.latency.PalettedSection;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class ClientAutoJumpTest {
     @Test
@@ -143,6 +147,34 @@ class ClientAutoJumpTest {
                     .thenReturn(new Vec3(player.x, player.y, player.z - 0.098));
             engine.onPredictionComplete(complete);
             return engine.canFireIn(player.packetStateData.acceptedClientTick);
+        }
+    }
+
+    /**
+     * LocalPlayer#updateAutoJump skips a move whose dot with Entity#getForward is below -0.15F. Entity#getForward is
+     * Vec3#directionFromRotation of the rotation in the client's Mth table: in the 1.21.11 to 26.3 table the dot is
+     * just below it at -621.37573 and just above it at 1178.6298, and the rounded 26.4 table reverses both.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V_26_2, -621.37573, false",
+        "V_26_2, 1178.6298, true",
+        "V_26_4, -621.37573, true",
+        "V_26_4, 1178.6298, false"
+    })
+    void anAutomaticJumpFollowsTheClientsForwardVector(ClientVersion version, float yaw, boolean jumps)
+            throws Exception {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.V26_2)) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            prepare(f);
+            f.player.xRot = yaw;
+            f.player.yRot = 0.0F;
+            stone(f, 0, 64, 1);
+            var engine = f.player.checkManager.getListener(JavaAutoJump.class);
+            engine.onPredictionComplete(complete());
+            f.player.packetStateData.knownInput = new KnownInput(false, false, false, false, true, false, false);
+            engine.onPredictionComplete(complete());
+            assertEquals(jumps, engine.jumpedThisTick());
         }
     }
 
