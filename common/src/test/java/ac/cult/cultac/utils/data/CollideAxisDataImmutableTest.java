@@ -47,4 +47,20 @@ class CollideAxisDataImmutableTest {
                 Double.doubleToLongBits(-0.25),
                 Double.doubleToLongBits(data.getX().getResult()));
     }
+
+    @Test
+    void combinedProbesKeepTheNearestResultAndTheFarthestFaceOfEachSide() {
+        CollideResult z = new CollideResult(true, -0.28, -1);
+        z.combine(true, -0.15, -1);
+        z.combine(new CollideResult(true, 0.4, 1));
+        z.combine(false, -0.5, 0);
+
+        assertEquals(-0.15, z.getResult());
+        assertEquals(-0.28, z.farthestFace(-1));
+        assertEquals(0.4, z.farthestFace(1));
+        assertTrue(Double.isNaN(z.farthestFace(0)));
+        CollideResult copy = CollideAxisData.immutable(null, null, null, z).getZ();
+        assertEquals(-0.28, copy.farthestFace(-1));
+        assertEquals(0.4, copy.farthestFace(1));
+    }
 }

@@ -38,6 +38,7 @@ import java.util.List;
 public final class ClientHorizontalCollision {
     private static final double TOLERANCE = HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY;
     private static final double COLLISION_EPSILON = 1.0E-7;
+    private static final double MTH_EQUAL = 1.0E-5F;
     private static final double MINOR_ANGLE = 0.13962634F;
     private static final double CLIMBABLE_LIMIT = 0.15F;
     private static final int SOFT = 1;
@@ -87,8 +88,8 @@ public final class ClientHorizontalCollision {
         Vec3 target = result.getTarget();
         CollideAxisData collide = result.getCollideAxisData();
         Vec3 collided = collidedMovement(trace, target);
-        int wallX = wallSide(collide.getX(), collided.x);
-        int wallZ = wallSide(collide.getZ(), collided.z);
+        int wallX = wallSide(collide.getX(), collided.x, trace, context, true);
+        int wallZ = wallSide(collide.getZ(), collided.z, trace, context, false);
         if (wallX == 0 && wallZ == 0) return DesyncStatus.FALSE;
 
         Move move = Move.attempted(
@@ -259,13 +260,28 @@ public final class ClientHorizontalCollision {
     }
 
     /**
-     * +1/-1 when the collided movement ends flush against a wall on that side of the axis, else 0. Entity#collide
-     * stops a collided axis at the wall's distance within Shapes.EPSILON, so a move that ends anywhere else on the axis
-     * left it free.
+     * +1/-1 when the collided movement ends against a wall on that side of the axis, else 0. Entity#collide stops a
+     * collided axis at a wall's distance within Shapes.EPSILON, and Entity#move takes the axis as collided only when
+     * that stop is short of its attempted movement by more than Mth.equal. The probe keeps the nearest wall any of its
+     * axis orders meets, and the client's own Direction#axisStepOrder can stop on a farther one it met.
      */
-    private static int wallSide(CollideAxisData.CollideResult result, double collided) {
+    private static int wallSide(
+            CollideAxisData.CollideResult result,
+            double collided,
+            MovementTrace trace,
+            SimulationContext context,
+            boolean xAxis) {
         if (result == null || !result.isLikelyCollide() || result.getSide() == 0) return 0;
-        return Math.abs(result.getResult() - collided) <= COLLISION_EPSILON ? result.getSide() : 0;
+        int side = result.getSide();
+        if (Math.abs(result.getResult() - collided) <= COLLISION_EPSILON) return side;
+        double farthest = result.farthestFace(side);
+        if (!(Math.abs(farthest - collided) <= COLLISION_EPSILON)) return 0;
+        Vec3 stuck = trace.position().collisionStuckSpeedMultiplier(context);
+        Vec3 movement = trace.preCollisionMovement();
+        double attempted = xAxis
+                ? movement.x / (stuck == null ? 1 : stuck.x)
+                : movement.z / (stuck == null ? 1 : stuck.z);
+        return side * (attempted - collided) >= MTH_EQUAL ? side : 0;
     }
 
     /**

@@ -4,8 +4,8 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.debug.DebugText;
 import java.util.List;
 import lombok.AccessLevel;
-import lombok.AllArgsConstructor;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -330,14 +330,14 @@ public class CollideAxisData implements DebugText.Recordable {
     }
 
     private static final class ImmutableCollideResult extends CollideResult {
-        private ImmutableCollideResult(boolean isLikelyCollide, double result, int side) {
-            super(isLikelyCollide, result, side);
+        private ImmutableCollideResult(CollideResult result) {
+            super(result.isLikelyCollide, result.result, result.side);
+            farthestPositiveFace = result.farthestPositiveFace;
+            farthestNegativeFace = result.farthestNegativeFace;
         }
 
         static CollideResult of(CollideResult result) {
-            return result == null
-                    ? null
-                    : new ImmutableCollideResult(result.isLikelyCollide, result.result, result.side);
+            return result == null ? null : new ImmutableCollideResult(result);
         }
 
         @Override
@@ -366,16 +366,32 @@ public class CollideAxisData implements DebugText.Recordable {
         }
     }
 
-    @AllArgsConstructor
     @Data
     public static class CollideResult implements DebugText.Recordable {
         boolean isLikelyCollide;
         double result;
         // Direction (+1/-1) the horizontal result was probed in, since a flush result of 0 has no sign; 0 if unknown.
         int side;
+        // The farthest face a combined probe stopped at on the positive and on the negative side; NaN when none did.
+        @Setter(AccessLevel.NONE)
+        @EqualsAndHashCode.Exclude
+        double farthestPositiveFace = Double.NaN;
+
+        @Setter(AccessLevel.NONE)
+        @EqualsAndHashCode.Exclude
+        double farthestNegativeFace = Double.NaN;
+
+        public CollideResult(boolean isLikelyCollide, double result, int side) {
+            reset(isLikelyCollide, result, side);
+        }
 
         public CollideResult(boolean isLikelyCollide, double result) {
             this(isLikelyCollide, result, 0);
+        }
+
+        /** The farthest face a probe combined into this one stopped at on {@code side}'s side; NaN when none did. */
+        public double farthestFace(int side) {
+            return side > 0 ? farthestPositiveFace : side < 0 ? farthestNegativeFace : Double.NaN;
         }
 
         @Override
@@ -389,17 +405,30 @@ public class CollideAxisData implements DebugText.Recordable {
         }
 
         public CollideResult combine(CollideResult newResult) {
-            return combine(newResult.isLikelyCollide, newResult.result, newResult.side);
+            combine(newResult.isLikelyCollide, newResult.result, newResult.side);
+            farthestPositiveFace = farther(farthestPositiveFace, newResult.farthestPositiveFace);
+            farthestNegativeFace = farther(farthestNegativeFace, newResult.farthestNegativeFace);
+            return this;
         }
 
         private CollideResult reset(boolean isLikelyCollide, double result, int side) {
             this.isLikelyCollide = isLikelyCollide;
             this.result = result;
             this.side = side;
+            farthestPositiveFace = side > 0 ? result : Double.NaN;
+            farthestNegativeFace = side < 0 ? result : Double.NaN;
             return this;
         }
 
+        private static double farther(double face, double other) {
+            if (Double.isNaN(face)) return other;
+            if (Double.isNaN(other)) return face;
+            return Math.abs(other) > Math.abs(face) ? other : face;
+        }
+
         CollideResult combine(boolean newLikelyCollide, double newResult, int newSide) {
+            if (newSide > 0) farthestPositiveFace = farther(farthestPositiveFace, newResult);
+            if (newSide < 0) farthestNegativeFace = farther(farthestNegativeFace, newResult);
             boolean ourSideCollided = side != 0 || isLikelyCollide;
             boolean newSideCollided = newSide != 0 || newLikelyCollide;
             isLikelyCollide = isLikelyCollide || newLikelyCollide;
