@@ -581,7 +581,8 @@ public final class ClientVisibility {
 
     private void addSelfEyes(List<Vec3> eyes, List<Vec3> trackedEyes) {
         var self = player.compensatedEntities.getSelf();
-        if (self.getRiding() == null) addPlayerEyes(eyes, trackedEyes, new Vec3(player.x, player.y, player.z));
+        if (self.getRiding() == null || unseatedMount())
+            addPlayerEyes(eyes, trackedEyes, new Vec3(player.x, player.y, player.z));
         else {
             var riding = self.getRiding();
             for (SimpleCollisionBox box : riding.getPossibleMovementCollisionBoxCandidates()) {
@@ -589,6 +590,24 @@ public final class ClientVisibility {
                 addPlayerEyes(eyes, trackedEyes, origin);
             }
         }
+    }
+
+    /**
+     * A mount the client handled after its last tick, with no Entity#rideTick since: Entity#startRiding moves nothing,
+     * and the first Entity#positionRider runs in ClientLevel#tickEntities, after Minecraft#tick's pick and
+     * handleKeybinds, so this tick picks from where the player stood.
+     */
+    private boolean unseatedMount() {
+        return !player.isBedrockMovement()
+                && startRidingKeepsPosition(player.getClientVersion())
+                && !player.checkManager.getSimulationProcessor().hasRideTick();
+    }
+
+    /** The client versions whose Entity#startRiding and Minecraft#tick this models: 1.21.11, 26.3 and 26.4. */
+    static boolean startRidingKeepsPosition(ClientVersion version) {
+        return version == ClientVersion.V_1_21_11
+                || (version.isNewerThanOrEquals(ClientVersion.V_26_3)
+                        && version.isOlderThanOrEquals(ClientVersion.V_26_4));
     }
 
     private void addPlayerEyes(List<Vec3> eyes, List<Vec3> trackedEyes, Vec3 origin) {
