@@ -58,6 +58,7 @@ import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.data.ReachInterpolationData;
 import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.TeleportData;
@@ -108,6 +109,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     private final PacketHandlerEntityTransform transformScratch = new PacketHandlerEntityTransform();
     // Client ticks ended; a TrackerData handler transform holds only in the tick it was written in.
     private long transformTick;
+    // Whether the entities after the local player wait for the tick-end travel of this client tick.
+    private boolean entitiesHeldAfterTravel;
     private int packetHandlerDeltaMovementSequence = 0;
     private int removedPlayerVehicleId = Integer.MIN_VALUE;
     // Movements reused on the packet owner; a set bit of freeMovementSlots marks a filled slot whose proof has run.
@@ -546,9 +549,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
 
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
-        tickEntityInterpolationAtClientTickEnd();
+        tickEntityInterpolationAtClientTickEnd(holdsEntitiesAfterUnsentTravel());
         player.compensatedEntities.tickUntrackedRiderInterpolations();
-        recountPushersAfterPlayer();
+        if (!entitiesHeldAfterTravel) recountPushersAfterPlayer();
         player.compensatedEntities.vehicles.onClientTickEnd();
         player.checkManager.getSimulationProcessor().recordRideTick();
         player.compensatedEntities.recordRideTickSeat();
@@ -556,9 +559,31 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         transformTick++;
     }
 
+    /**
+     * ClientLevel#tickEntities ticks the entities added after the local player once its travel is done. The tick-end
+     * travel of a tick that sent no movement runs between the two halves.
+     */
+    public void tickEntitiesAfterTravel() {
+        if (!entitiesHeldAfterTravel) return;
+        entitiesHeldAfterTravel = false;
+        player.compensatedEntities.tickClientEntitiesAfterSelf();
+        recountPushersAfterPlayer();
+    }
+
+    /** Whether the tick-end travel of this client tick, which sent no movement, precedes the entities after the player. */
+    private boolean holdsEntitiesAfterUnsentTravel() {
+        PacketStateData state = player.packetStateData;
+        return player.localPlayerTicks()
+                && player.checkManager.isDispatchingTickEnd()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
+                && !state.receivedMovementThisClientTick
+                && !state.hasPassengerRotationThisClientTick()
+                && !player.compensatedEntities.vehicles.hasClientPlayerPassengerState();
+    }
+
     /** A Bedrock client tick's lerp step for every remote actor, taken when its PlayerAuthInput is handled. */
     public void tickBedrockClient() {
-        tickEntityInterpolationAtClientTickEnd();
+        tickEntityInterpolationAtClientTickEnd(false);
         transformTick++;
     }
 
@@ -575,7 +600,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (lastPrediction != null) WorldStageBuilder.recountCollidingTickingAfterPlayer(player, lastPrediction);
     }
 
-    private void tickEntityInterpolationAtClientTickEnd() {
+    private void tickEntityInterpolationAtClientTickEnd(boolean holdAfterSelf) {
+        tickEntitiesAfterTravel();
         player.compensatedEntities.onClientTick();
         boolean tickingReliably = receivedClientTickEnd() || player.isTickingReliablyFor(3);
         if (player.isBedrockMovement()) {
@@ -600,7 +626,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             }
         };
         if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)) {
-            player.compensatedEntities.tickClientEntities(tick);
+            entitiesHeldAfterTravel = player.compensatedEntities.tickClientEntities(tick, holdAfterSelf);
         } else {
             player.compensatedEntities.forEachTrackedEntity(tick);
         }

@@ -452,6 +452,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
         this.player.checkManager.getExplosionHandler().afterLocalTravel();
         this.endTickForChangedStuckSpeed(aiStepSkipped);
+        this.player.packetEntityReplication.tickEntitiesAfterTravel();
     }
 
     private void handleMovePlayer(ServerboundMovePlayer packet, boolean teleport) {

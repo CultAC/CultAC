@@ -78,6 +78,9 @@ public class CompensatedEntities {
     private final SimpleCollisionBox seatBox = new SimpleCollisionBox();
     // Working space of one tickClientEntities call.
     private final ArrayList<PacketEntity> tickRoots = new ArrayList<>();
+    private final ArrayList<PacketEntity> rootsAfterSelf = new ArrayList<>();
+    private @Nullable Consumer<PacketEntity> rootsAfterSelfTick;
+    private boolean rootsAfterSelfFrozen;
     // Type-filtered entityMap values in entityMap iteration order, current while typeViewsAt matches the map.
     private int typeViewsAt = -1;
     private List<PacketEntity> pushOrCollideCandidates = List.of();
@@ -448,8 +451,15 @@ public class CompensatedEntities {
         rider.untrackedRiderInterpolation = interpolation;
     }
 
-    /** Takes each followed rider's ride tick, once the client tick has stepped every vehicle. */
+    /**
+     * Takes each followed rider's ride tick, once the client tick has stepped every vehicle; riders of the roots held
+     * after the local player tick with them in {@link #tickClientEntitiesAfterSelf()}.
+     */
     public void tickUntrackedRiderInterpolations() {
+        tickUntrackedRiderInterpolations(false);
+    }
+
+    private void tickUntrackedRiderInterpolations(boolean heldRoots) {
         for (int i = interpolatingRiders.size() - 1; i >= 0; i--) {
             PacketEntity rider = interpolatingRiders.get(i);
             UntrackedRiderInterpolation interpolation = rider.untrackedRiderInterpolation;
@@ -462,6 +472,9 @@ public class CompensatedEntities {
                 continue;
             }
             PacketEntity root = rootOf(rider);
+            if (heldRoots ? root == null || !rootsAfterSelf.contains(root) : root != null && rootsAfterSelf.contains(root)) {
+                continue;
+            }
             // ClientLevel#tickPassenger runs a rider's rideTick only below a ticked root, while it ticks itself.
             if (root == null || !isTicking(root) || !isTicking(rider)) {
                 interpolation.lose();
@@ -1537,6 +1550,17 @@ public class CompensatedEntities {
     }
 
     public void tickClientEntities(Consumer<PacketEntity> tick) {
+        tickClientEntities(tick, false);
+    }
+
+    /**
+     * ClientLevel#tickEntities over the ticking roots in add order. With {@code holdAfterSelf}, the roots after the
+     * unmounted local player wait for {@link #tickClientEntitiesAfterSelf()}: they tick after its travel. Returns
+     * whether it held them.
+     */
+    public boolean tickClientEntities(Consumer<PacketEntity> tick, boolean holdAfterSelf) {
+        rootsAfterSelf.clear();
+        rootsAfterSelfTick = null;
         List<PacketEntity> roots = rootsInAddOrder();
         if (roots == null) {
             roots = new ArrayList<>(entityMap.values());
@@ -1546,16 +1570,48 @@ public class CompensatedEntities {
         }
         boolean frozen =
                 player.packetStateData.serverTicksFrozen && player.packetStateData.serverFrozenTickStepsRemaining == 0;
+        PacketEntity self = getSelf();
         PacketEntity selfRoot = selfRidingRoot();
         PacketEntity serverRoot = serverVehicleRoot();
-        for (PacketEntity root : roots) {
-            if (frozen && !containsPlayer(root)) continue;
-            if (root == selfRoot || root == serverRoot) {
-                tickEntityTree(root, tick);
-            } else if (root != getSelf()) {
-                // Untracked riders are neither ticked nor positioned; they settle when they dismount.
-                tick.accept(root);
+        boolean hold = holdAfterSelf && selfRoot == null && serverRoot == null;
+        for (int i = 0, size = roots.size(); i < size; i++) {
+            PacketEntity root = roots.get(i);
+            if (hold && root == self) {
+                rootsAfterSelf.addAll(roots.subList(i + 1, size));
+                rootsAfterSelfTick = tick;
+                rootsAfterSelfFrozen = frozen;
+                return true;
             }
+            tickClientRoot(root, tick, frozen, selfRoot, serverRoot);
+        }
+        return false;
+    }
+
+    /** Ticks the roots {@link #tickClientEntities(Consumer, boolean)} held after the local player; false if none. */
+    public boolean tickClientEntitiesAfterSelf() {
+        Consumer<PacketEntity> tick = rootsAfterSelfTick;
+        if (tick == null) return false;
+        rootsAfterSelfTick = null;
+        for (int i = 0, size = rootsAfterSelf.size(); i < size; i++) {
+            tickClientRoot(rootsAfterSelf.get(i), tick, rootsAfterSelfFrozen, null, null);
+        }
+        tickUntrackedRiderInterpolations(true);
+        rootsAfterSelf.clear();
+        return true;
+    }
+
+    private void tickClientRoot(
+            PacketEntity root,
+            Consumer<PacketEntity> tick,
+            boolean frozen,
+            @Nullable PacketEntity selfRoot,
+            @Nullable PacketEntity serverRoot) {
+        if (frozen && !containsPlayer(root)) return;
+        if (root == selfRoot || root == serverRoot) {
+            tickEntityTree(root, tick);
+        } else if (root != getSelf()) {
+            // Untracked riders are neither ticked nor positioned; they settle when they dismount.
+            tick.accept(root);
         }
     }
 

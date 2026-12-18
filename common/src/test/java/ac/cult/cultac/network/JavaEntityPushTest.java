@@ -948,6 +948,29 @@ class JavaEntityPushTest {
     }
 
     /**
+     * While LocalPlayer#tick waits for the level to load, a zombie added after the player steps its lerp in
+     * Entity#commonTick before its own LivingEntity#pushEntities: each waiting tick pushes from the stepped position.
+     */
+    @Test
+    void aLerpingPusherAddedAfterTheWaitingPlayerPushesFromItsSteppedPosition() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(LOADING, Vec3.ZERO);
+            f.input(NONE);
+            f.player.packetStateData.playerLoadedIntoLevel = false;
+            entity(f, 100, LOADING_OTHER);
+            positionSync(f, 100, LOADING_OTHER.add(LOADING_LERP, 0, 0));
+            double push = 0;
+            for (int step = 1; step <= TICKS_LOADING; step++) {
+                f.tickEnd();
+                push += pushFrom(LOADING_OTHER.x + LOADING_LERP * step / TICKS_LOADING - LOADING.x);
+            }
+            f.player.compensatedEntities.removeEntity(100);
+            f.player.packetStateData.playerLoadedIntoLevel = true;
+            assertExact(f.tick(LOADING.add(-push, 0, 0), true));
+        }
+    }
+
+    /**
      * A client standing at {@link #LOADING} that waited {@link #TICKS_LOADING} ticks for its level beside a zombie,
      * which then left; its level has just loaded.
      */
@@ -1122,6 +1145,7 @@ class JavaEntityPushTest {
     private static final int TICKS_LOADING = 3;
     private static final Vec3 LOADING = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final Vec3 LOADING_OTHER = new Vec3(0.94, FLOOR_Y, 0.5);
+    private static final double LOADING_LERP = 0.15;
 
     /** A client that has just stepped off into the air at {@link #START}. */
     private static JavaTickFixture falling() throws Exception {
