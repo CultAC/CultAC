@@ -24,6 +24,8 @@ public class PacketChangeGameState extends CultProcessor implements CheckListene
         boolean setsScreen = packet.event() == GameEventType.WIN_GAME
                 || packet.event() == GameEventType.DEMO_EVENT && packet.param() == 0;
         if (setsScreen) player.openWindow.onServerScreen();
+        if (packet.event() == GameEventType.LEVEL_CHUNKS_LOAD_START)
+            player.runAtTrailingProof(event, player::levelChunksLoadStarted);
         if (packet.event() != GameEventType.CHANGE_GAME_MODE) {
             return;
         }

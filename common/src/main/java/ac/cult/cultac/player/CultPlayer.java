@@ -446,6 +446,32 @@ public class CultPlayer implements GrimUser {
     }
 
     /**
+     * Whether the client may hold a look no packet reported. Until ClientPacketListener#hasClientLoaded,
+     * LocalPlayer#sendChanges sends nothing, while MouseHandler#turnPlayer turns the player whenever no screen holds
+     * the mouse: a server packet that replaced the LevelLoadingScreen lets the player close it and turn. A client
+     * whose LevelLoadTracker passed its timeout has sent player_loaded before the dig of that tick.
+     */
+    public boolean lookUnreported() {
+        return !isBedrockMovement()
+                && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && !packetStateData.playerLoadedIntoLevel
+                && !openWindow.levelLoadingScreenShown()
+                && !(packetStateData.levelChunksLoadStarted
+                        && packetStateData.acceptedClientTick - packetStateData.levelChunksLoadStartTick
+                                >= LEVEL_LOAD_TIMEOUT_TICKS);
+    }
+
+    /**
+     * ClientPacketListener#handleGameEvent moves a LevelLoadTracker in WaitingForServer to WaitingForPlayerChunk, whose
+     * timeoutAfter is at most 30 s away; a tracker past WaitingForServer ignores it.
+     */
+    public void levelChunksLoadStarted() {
+        if (packetStateData.levelChunksLoadStarted || packetStateData.playerLoadedIntoLevel) return;
+        packetStateData.levelChunksLoadStarted = true;
+        packetStateData.levelChunksLoadStartTick = packetStateData.acceptedClientTick;
+    }
+
+    /**
      * LocalPlayer#tickDeath reached deathTime 20 in this client tick, whose LivingEntity#tick then skips aiStep.
      * PacketEntitySelf#tickDeath counts the ticks, applied where the client tick's LocalPlayer#tick starts.
      */
@@ -474,6 +500,7 @@ public class CultPlayer implements GrimUser {
         localPortalProcess.onLocalPlayerCreated(portalCooldown);
         openWindow.onLocalPlayerCreated();
         packetStateData.localPlayerTickedSinceSpawn = false;
+        packetStateData.levelChunksLoadStarted = false;
         packetStateData.localPlayerNoPhysics = false;
         packetStateData.lastSentTickYaw = 0;
         packetStateData.lastSentTickPitch = 0;
@@ -685,6 +712,9 @@ public class CultPlayer implements GrimUser {
 
     private static final String DISABLED_PERMISSION = "cult.disabled";
     private static final int RECENT_WIRE_IDS = 128;
+    // Client ticks after LEVEL_CHUNKS_LOAD_START by which LevelLoadTracker's 30 s timeout has passed: a client tick
+    // takes at least 50 ms (Minecraft#getTickTargetMillis, DeltaTracker.Timer#advanceGameTime).
+    private static final int LEVEL_LOAD_TIMEOUT_TICKS = 30_000 / 50 + 1;
     /** The kinds of ping CultAC writes: at the end of a server tick, after and before a packet it proves. */
     public static final int PING_END_OF_TICK = 1;
 
