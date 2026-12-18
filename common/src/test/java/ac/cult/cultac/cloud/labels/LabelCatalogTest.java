@@ -115,7 +115,7 @@ public class LabelCatalogTest {
     void legacyCheatsHaveNamesButAreNotPickable() {
         LabelCatalog bundled = LabelCatalog.bundled();
         assertEquals("Reach", bundled.name("reach"));
-        assertEquals("Bad packets", bundled.name("badpackets"));
+        assertEquals("Bad Packets", bundled.name("badpackets"));
         assertFalse(bundled.pickable("reach"));
         assertFalse(bundled.ids().contains("crystal-aura"));
         assertTrue(bundled.pickable("other"));

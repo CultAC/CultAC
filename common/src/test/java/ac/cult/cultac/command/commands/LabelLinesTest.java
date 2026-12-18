@@ -24,7 +24,7 @@ class LabelLinesTest {
     @Test
     void aStoredLegacyLabelShowsItsName() {
         assertEquals("Reach", LabelLines.name("reach"));
-        assertEquals("Bad packets", LabelLines.name("badpackets"));
+        assertEquals("Bad Packets", LabelLines.name("badpackets"));
         assertEquals("Clean", LabelLines.name("all"));
         assertEquals("speed", LabelLines.name("speed"));
     }

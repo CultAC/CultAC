@@ -1,5 +1,5 @@
 {
-  "version": "1bc7dcc449dbd749",
+  "version": "94c84fcc56019b94",
   "cheats": [
     {
       "id": "triggerbot",
@@ -54,14 +54,14 @@
     {
       "id": "autoweb",
       "name": "Auto Web",
-      "category": "automation",
-      "description": "Places cobwebs automatically on or around an opponent, often in the same moment as an attack."
+      "description": "Places cobwebs automatically on or around an opponent, often in the same moment as an attack.",
+      "category": "automation"
     },
     {
       "id": "autocart",
       "name": "Auto Cart",
-      "category": "explosives",
-      "description": "Places TNT minecarts (and their rails) and fires a crossbow to set them off automatically or unreasonably quickly."
+      "description": "Places TNT minecarts (and their rails) and fires a crossbow to set them off automatically or unreasonably quickly.",
+      "category": "explosives"
     },
     {
       "id": "chest-stealer",
@@ -71,8 +71,8 @@
     {
       "id": "inventory-cheats",
       "name": "Inventory Cheats",
-      "category": "inventory",
-      "description": "Automated inventory handling, such as auto pot refill, inventory sorting, or moving items while walking or fighting. Taking items out of containers is Chest Stealer."
+      "description": "Automated inventory handling, such as auto pot refill, inventory sorting, or moving items while walking or fighting. Taking items out of containers is Chest Stealer.",
+      "category": "inventory"
     },
     {
       "id": "scaffold",
@@ -97,43 +97,73 @@
   "legacy": [
     {
       "id": "reach",
-      "name": "Reach"
+      "name": "Reach",
+      "category": "reach"
+    },
+    {
+      "id": "attack-manipulation",
+      "name": "Attack Manipulation",
+      "category": "clicking"
     },
     {
       "id": "velocity",
-      "name": "Velocity"
+      "name": "Velocity",
+      "category": "knockback"
     },
     {
       "id": "movement",
-      "name": "Movement"
+      "name": "Movement",
+      "category": "movement"
+    },
+    {
+      "id": "timer",
+      "name": "Timer",
+      "category": "movement"
+    },
+    {
+      "id": "nofall",
+      "name": "NoFall",
+      "category": "movement"
+    },
+    {
+      "id": "noslow",
+      "name": "NoSlow & Sprint",
+      "category": "movement"
+    },
+    {
+      "id": "elytra",
+      "name": "Elytra",
+      "category": "movement"
+    },
+    {
+      "id": "vehicle",
+      "name": "Vehicle",
+      "category": "movement"
+    },
+    {
+      "id": "freecam",
+      "name": "Freecam",
+      "category": "movement"
     },
     {
       "id": "fastbreak",
-      "name": "Fast break"
-    },
-    {
-      "id": "crystal-aura",
-      "name": "Crystal aura"
-    },
-    {
-      "id": "auto-totem",
-      "name": "Auto totem"
-    },
-    {
-      "id": "anchor-aura",
-      "name": "Anchor aura"
-    },
-    {
-      "id": "mace",
-      "name": "Mace"
+      "name": "Fast Break",
+      "category": "building"
     },
     {
       "id": "badpackets",
-      "name": "Bad packets"
+      "name": "Bad Packets",
+      "category": "packets"
     },
     {
-      "id": "hacked-client",
-      "name": "Hacked client"
+      "id": "exploit",
+      "name": "Crash & Exploit",
+      "category": "packets"
+    },
+    {
+      "id": "client-mods",
+      "name": "Modified Client",
+      "category": "client"
     }
   ]
 }
