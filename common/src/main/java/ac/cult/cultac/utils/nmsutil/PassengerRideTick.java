@@ -65,6 +65,12 @@ public final class PassengerRideTick {
 
     private final SimpleCollisionBox previousBoatBox = new SimpleCollisionBox();
 
+    private final SimpleCollisionBox suffocationBox = new SimpleCollisionBox();
+    /** The x and z delta LocalPlayer#moveTowardsClosestSpace sets on the ride tick; 0 on an axis it leaves. */
+    private double pushX;
+
+    private double pushZ;
+
     /**
      * Records the velocities the ride tick that started at {@code x, y, z} can leave; {@code touchedPowderSnow} tells
      * whether the previous tick's box can have touched powder snow.
@@ -84,6 +90,7 @@ public final class PassengerRideTick {
                 x + halfWidth,
                 y + player.pose.height * player.dimensionScale,
                 z + halfWidth);
+        this.pushTowardsClosestSpace(player, x, z, player.pose.width * player.dimensionScale);
         boolean water;
         boolean lava;
         PacketEntity vehicle = self.getRiding();
@@ -175,8 +182,8 @@ public final class PassengerRideTick {
                         aboveMinY);
                 // LivingEntity#jumpFromGround, which a noJumpDelay left by an earlier jump can hold back.
                 if (onGround && jump && jumpPower > 1.0E-5F) {
-                    double boostX = sprinting ? -sin * 0.2D : 0.0D;
-                    double boostZ = sprinting ? cos * 0.2D : 0.0D;
+                    double boostX = this.pushX + (sprinting ? -sin * 0.2D : 0.0D);
+                    double boostZ = this.pushZ + (sprinting ? cos * 0.2D : 0.0D);
                     this.air(
                             player,
                             self,
@@ -261,8 +268,8 @@ public final class PassengerRideTick {
                 climbs,
                 chunkLoaded,
                 aboveMinY,
-                0.0D,
-                0.0D);
+                this.pushX,
+                this.pushZ);
     }
 
     /** LivingEntity#travelInAir from a delta of {@code boostX, y, boostZ}. */
@@ -342,6 +349,8 @@ public final class PassengerRideTick {
             double startX = currentCase == 0 ? 0.0D : this.waterCurrent.x;
             double startY = currentCase == 0 ? 0.0D : this.waterCurrent.y;
             double startZ = currentCase == 0 ? 0.0D : this.waterCurrent.z;
+            if (this.pushX != 0.0D) startX = this.pushX;
+            if (this.pushZ != 0.0D) startZ = this.pushZ;
             // LivingEntity#aiStep zeroes a small delta before the jump.
             if (startX * startX + startZ * startZ < 9.0E-6D) {
                 startX = 0.0D;
@@ -395,6 +404,8 @@ public final class PassengerRideTick {
             double startX = currentCase == 0 ? 0.0D : this.lavaCurrent.x;
             double startY = currentCase == 0 ? 0.0D : this.lavaCurrent.y;
             double startZ = currentCase == 0 ? 0.0D : this.lavaCurrent.z;
+            if (this.pushX != 0.0D) startX = this.pushX;
+            if (this.pushZ != 0.0D) startZ = this.pushZ;
             if (startX * startX + startZ * startZ < 9.0E-6D) {
                 startX = 0.0D;
                 startZ = 0.0D;
@@ -431,6 +442,64 @@ public final class PassengerRideTick {
         if (gravity == 0.0D || sprinting) return y;
         if (falling && Math.abs(y - 0.005D) >= 0.003D && Math.abs(y - gravity / 16.0D) < 0.003D) return -0.003D;
         return y - gravity / 16.0D;
+    }
+
+    /**
+     * LocalPlayer#aiStep's four LocalPlayer#moveTowardsClosestSpace calls from the seat, which run for a passenger
+     * from 1.21.11 through 26.2; from 26.3 they run only for a player that rides nothing.
+     */
+    private void pushTowardsClosestSpace(CultPlayer player, double x, double z, float width) {
+        this.pushX = 0.0D;
+        this.pushZ = 0.0D;
+        ClientVersion version = player.getClientVersion();
+        if (version.isOlderThan(ClientVersion.V_1_21_11) || version.isNewerThanOrEquals(ClientVersion.V_26_3)) return;
+        double reach = width * 0.35D;
+        this.moveTowardsClosestSpace(player, x - reach, z + reach);
+        this.moveTowardsClosestSpace(player, x - reach, z - reach);
+        this.moveTowardsClosestSpace(player, x + reach, z - reach);
+        this.moveTowardsClosestSpace(player, x + reach, z + reach);
+    }
+
+    /** LocalPlayer#moveTowardsClosestSpace: west, east, north, then south, each only when strictly closer. */
+    private void moveTowardsClosestSpace(CultPlayer player, double x, double z) {
+        int blockX = CultMath.floor(x);
+        int blockZ = CultMath.floor(z);
+        if (!this.suffocatesAt(player, blockX, blockZ)) return;
+        double xd = x - blockX;
+        double zd = z - blockZ;
+        double closest = Double.MAX_VALUE;
+        int stepX = 0;
+        int stepZ = 0;
+        if (xd < closest && !this.suffocatesAt(player, blockX - 1, blockZ)) {
+            closest = xd;
+            stepX = -1;
+        }
+        if (1.0D - xd < closest && !this.suffocatesAt(player, blockX + 1, blockZ)) {
+            closest = 1.0D - xd;
+            stepX = 1;
+        }
+        if (zd < closest && !this.suffocatesAt(player, blockX, blockZ - 1)) {
+            closest = zd;
+            stepX = 0;
+            stepZ = -1;
+        }
+        if (1.0D - zd < closest && !this.suffocatesAt(player, blockX, blockZ + 1)) {
+            stepX = 0;
+            stepZ = 1;
+        }
+        if (stepX != 0) {
+            this.pushX = 0.1D * stepX;
+        } else if (stepZ != 0) {
+            this.pushZ = 0.1D * stepZ;
+        }
+    }
+
+    /** LocalPlayer#suffocatesAt over the seat box's height. */
+    private boolean suffocatesAt(CultPlayer player, int blockX, int blockZ) {
+        this.suffocationBox
+                .set(blockX, this.box.minY, blockZ, blockX + 1.0D, this.box.maxY, blockZ + 1.0D, false)
+                .expand(-1.0E-7);
+        return Collisions.suffocatesAt(player, this.suffocationBox);
     }
 
     private boolean touchesFluid(CultPlayer player, FluidTags tag) {
