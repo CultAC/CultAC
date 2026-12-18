@@ -86,6 +86,12 @@ public final class VelocityCandidates {
                     result.getSimulationContext().getPacketMovement(),
                     result.getSimulationContext().isNoPhysicsHorizontalCollision()));
         }
+        if (result.isAcceptedInPlaceOfSetback()) {
+            // Observe-only accepts the client's travel in place of a setback; it carries as the client's deltaMovement.
+            SimulationContext accepted = result.getSimulationContext();
+            Vec3 travel = accepted.getPacketMovement().subtract(accepted.getPreTravelMovement());
+            return List.of(new Moved(travel, collidedHorizontally(result)));
+        }
         if (consumedRequiredStuckSpeedThisMove(result, lastPrediction)) {
             // Entity#move clears deltaMovement when it consumes stuck speed, before checkFallDamage can
             // push
