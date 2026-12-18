@@ -1,5 +1,6 @@
 package ac.cult.cultac.utils.latency;
 
+import ac.cult.blocksim.data.BlockFamilies;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.FluidTags;
@@ -1152,6 +1153,25 @@ public class CompensatedWorld {
         List<BlockPos> refused = refusedUnapplied.get(position);
         if (refused == null || !holdsRefused(position, refused) || isAir(getBlockStateIdAt(pos))) return false;
         return isAir(serverHolds(pos));
+    }
+
+    /**
+     * Whether the client holds a block at {@code pos} that a placement can be made against, where the server holds
+     * air or a liquid: blocks BlockPlaceContext places into, not against.
+     */
+    public boolean holdsSupportServerLacks(BlockPos pos) {
+        long position = pos.asLong();
+        return clientOnly.holds(position)
+                && !isAirOrLiquid(clientOnly.state(position))
+                && isAirOrLiquid(getBlockStateIdAt(pos));
+    }
+
+    private static boolean isAirOrLiquid(int state) {
+        var registry = DataTables.defaults().registry();
+        int defaultState = registry.block(state).defaultState();
+        var facts = registry.facts(defaultState);
+        return facts.has(StateFacts.AIR)
+                || BlockFamilies.LIQUID.test(defaultState) && facts.has(StateFacts.FLUID_SOURCE);
     }
 
     /**
