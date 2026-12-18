@@ -211,6 +211,7 @@ public class PacketPlayerRespawn {
                 player.checkManager.getListener(FastBreak.class).resetDestroyDelay();
                 player.checkManager.getListener(BadPacketsM.class).onLogin();
                 player.checkManager.getListener(AutoCartCycle.class).onNewLocalPlayer();
+                player.openWindow.closeFromLogin();
                 // ClientPacketListener#handleLogin runs MultiPlayerGameMode#setLocalMode on the local player.
                 PacketChangeGameState.applyGameModeAbilities(player, loginMode, newJavaLocalPlayer);
                 // ClientPacketListener#handleLogin gives the local player a new KeyboardInput, even one it keeps.
