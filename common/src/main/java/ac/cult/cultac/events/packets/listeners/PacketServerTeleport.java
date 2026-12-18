@@ -67,6 +67,7 @@ public class PacketServerTeleport {
                     ack.id(), new Vec3d(forwarded.x, forwarded.y, forwarded.z), ack.yaw(), ack.pitch()));
         }
         if (accepted.isMatchedTeleportPosition()) player.compensatedEntities.onAcceptedPosition();
+        player.checkManager.getSimulationProcessor().getUnsentLook().teleportAnswered();
         CheckManagerListener.applyTeleportResponse(player, accepted, ack.yaw(), ack.pitch());
     }
 

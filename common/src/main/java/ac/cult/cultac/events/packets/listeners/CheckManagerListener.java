@@ -13,6 +13,7 @@ import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
+import ac.cult.cultac.checks.impl.prediction.runner.UnsentLook;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.checks.type.LegacyPacketEventSemantics;
@@ -360,6 +361,13 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         setbacks.holdSafePosition();
         try {
             boolean lastSentLook = !packet.hasRotation() && keepsLastSentRotation(player, teleport);
+            UnsentLook unsentLook = player.checkManager.getSimulationProcessor().getUnsentLook();
+            if (packet.hasRotation()) {
+                unsentLook.rotationSent(packet.yaw());
+            } else if (lastSentLook && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) {
+                unsentLook.turnedWithoutSending(player.xRot, player.yRot, state.lastSendPositionYaw);
+            }
+            unsentLook.tickMovementSent();
             handleFlying(
                     player,
                     position.x,
@@ -409,6 +417,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             event.replace(packet.withPosition(forwarded.x, forwarded.y, forwarded.z, false));
         }
         updatePassengerRotationPair(player, false, true);
+        player.checkManager.getSimulationProcessor().getUnsentLook().teleportAnswered();
         player.checkManager.dispatchPrePredictionReceive(event);
         applyTeleportResponse(
                 player, teleport, packet.yawOr(player.xRot), packet.pitchOr(player.yRot), packet.hasRotation());
