@@ -46,6 +46,10 @@ public final class JavaPassengerTravel {
         // without sendIsSprintingIfNeeded, so never overwrite the independent sprint announcement here.
         boolean jump = jumping && self.actionAlive && !player.isInBed;
         Vec3 velocity = fluids.velocity();
+        // From 26.3 LocalPlayer#aiStep runs moveTowardsClosestSpace only for a player that rides nothing.
+        if (context.getVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && context.getVersion().isOlderThan(ClientVersion.V_26_3))
+            velocity = JavaBlockPushOut.pushes(player, context).apply(velocity);
         if (water && keys.shift() && !player.isFlying) velocity = velocity.add(0, -0.04F, 0);
         if (player.isFlying && player.cameraEntity.isSelf()) {
             int up = (keys.jump() ? 1 : 0) - (keys.shift() ? 1 : 0);
