@@ -116,6 +116,15 @@ public class PredictionResult {
     @Setter
     boolean isTeleport = false;
 
+    /**
+     * Observe-only took the client's move in place of the setback this flagged result raised: the tick commits the
+     * packet's move, as the next tick after a setback starts from the position the client accepted.
+     */
+    @Setter(AccessLevel.NONE)
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    boolean acceptedInPlaceOfSetback = false;
+
     @Getter
     @Setter
     ItemUseTickResult itemUseResult;
@@ -308,6 +317,11 @@ public class PredictionResult {
     public void exempt() {
         isExempt = true;
         flagSeverity = 0;
+    }
+
+    /** Commits the client's move in place of the setback that an enforcing server would send for this flag. */
+    public void acceptInPlaceOfSetback() {
+        acceptedInPlaceOfSetback = true;
     }
 
     public void addFlag(Check check, StringReturner message, double flagSeverity) {
