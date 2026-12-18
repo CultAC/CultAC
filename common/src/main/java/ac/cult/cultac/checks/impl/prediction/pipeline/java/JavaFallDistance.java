@@ -350,9 +350,12 @@ public final class JavaFallDistance {
         return Math.abs(movementY - y) <= 1.0E-7D;
     }
 
-    /** The move the tick commits: the packet's move, or the scaled prediction when the result flags. */
+    /**
+     * The move the tick commits: the packet's move, or the scaled prediction when the result flags and observe-only did
+     * not accept the move in place of a setback.
+     */
     static Vec3 movement(PredictionResult result, Vec3 acceptedDiff) {
-        return result.hasEffectiveFlags()
+        return result.hasEffectiveFlags() && !result.isAcceptedInPlaceOfSetback()
                 ? result.getLegacyLikePredictionVector()
                         .multiply(result.getSimulationContext().getLastStuckSpeed())
                 : acceptedDiff;
