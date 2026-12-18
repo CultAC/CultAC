@@ -2607,7 +2607,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 }
                 this.commitPlayerPosition(end);
             }
-            this.callPredictionEndListeners(committed, null);
+            this.callPredictionEndListeners(committed, null, end == position ? null : end);
             this.commitPredictionState(committed, end, movement, xRot, yRot, movementProfile, tableCommit);
             this.lastOnGround = DesyncStatus.fromBoolean(reportedOnGround);
         } else if (!result.isExempt() && (result.hasEffectiveFlags() || result.isGroundHeld())) {
@@ -2889,8 +2889,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     private void callPredictionEndListeners(PredictionResult result, PredictionCommit preparedCommit) {
+        this.callPredictionEndListeners(result, preparedCommit, null);
+    }
+
+    private void callPredictionEndListeners(
+            PredictionResult result, PredictionCommit preparedCommit, Vec3 withheldPosition) {
         this.player.compensatedEntities.vehicles.consumeVehicleSwitchPredictionOffset(result);
-        PredictionComplete complete = new PredictionComplete(result, preparedCommit);
+        PredictionComplete complete = new PredictionComplete(result, preparedCommit, withheldPosition);
         this.player.checkManager.onPredictionFinish(complete);
         // The state a Cult Log reads moves on from here.
         if (result != null) result.closeLog();
