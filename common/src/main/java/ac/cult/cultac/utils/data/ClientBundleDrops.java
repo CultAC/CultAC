@@ -2,6 +2,7 @@ package ac.cult.cultac.utils.data;
 
 import ac.cult.blocksim.engine.MutableBundleContents;
 import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.blockplace.ClientBlockActions;
@@ -25,6 +26,7 @@ public final class ClientBundleDrops {
     private int remaining;
     private boolean settled;
     private boolean dropSwing;
+    private boolean serverStart;
 
     /** Whether {@code stack} is a BundleItem, the plain bundle or a dyed one. */
     public static boolean isBundle(SimItemStack stack) {
@@ -39,6 +41,18 @@ public final class ClientBundleDrops {
         remaining = USE_DURATION;
         settled = false;
         dropSwing = false;
+        serverStart = false;
+    }
+
+    /**
+     * Server living flags started a use on a client that held none: LocalPlayer#onSyncedDataUpdated calls
+     * LocalPlayer#startUsingItem for the flagged hand, whose next LivingEntity#updateUsingItem is a first using tick.
+     */
+    public void serverStarted(CultPlayer player, Hand hand) {
+        SimItemStack held = player.getInventory().getHandItem(hand);
+        if (!isBundle(held) || !player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)) return;
+        started(hand, held);
+        serverStart = true;
     }
 
     /** Whether a main-hand swing is this client tick's drop swing; the drop has one swing. */
@@ -71,8 +85,14 @@ public final class ClientBundleDrops {
         if (settled || !using) return;
         settled = true;
         SimItemStack bundle = player.getInventory().getHandItem(hand);
+        // The client handles a tick's packets before Minecraft#tick syncs the selected slot, with no input between, so
+        // the first tick of a server-started use holds the item of the slot claimed by then.
+        boolean held = serverStart
+                ? player.clientItemUse.holdsCandidate()
+                : player.clientItemUse.everyCandidateUses(hand, itemKey);
+        serverStart = false;
         // LivingEntity#updatingUsingItem stops a use whose hand no longer holds the used item: ItemStack#isSameItem.
-        if (!player.clientItemUse.everyCandidateUses(hand, itemKey) || !bundle.is(itemKey)) {
+        if (!held || !bundle.is(itemKey)) {
             using = false;
             return;
         }
