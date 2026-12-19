@@ -348,7 +348,6 @@ class ObserveOnlyCallSiteTest {
             cloud/transport/CloudConnection.java#onNext(List) cancel
             companion/api/ApiModule.java#disable() cancel
             companion/api/ApiModule.java#disable() shutdown
-            companion/bridge/PaperBridge.java#stop() cancel
             companion/command/CommandModule.java#disable() cancel
             manager/portal/PortalSyncService.java#stop() cancel
             platform/bukkit/scheduler/bukkit/BukkitTaskHandle.java#cancel() cancel
@@ -401,7 +400,8 @@ class ObserveOnlyCallSiteTest {
             companion/bridge/VanillaActions.java#onMessage(CompanionSession,BridgeMessage) setGameMode
             platform/geyser/GeyserServer.java#applyValidationBlock(PlatformPlayer,int,int,int,String,Runnable) applyValidationBlock
             platform/velocity/VelocityServer.java#applyValidationBlock(PlatformPlayer,int,int,int,String,Runnable) applyValidationBlock
-            companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) teleportAsync x2
+            companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) teleportAsync
+            companion/bridge/ServerActions.java#teleportToPlayer(CompanionSession,TeleportToPlayer) teleportAsync
             companion/bridge/ServerActions.java#validationBlock(Player,ValidationBlock) sendBlockChange
             companion/bridge/ServerActions.java#validationBlock(Player,ValidationBlock) setBlockData
             [] closes an HTTP connection
