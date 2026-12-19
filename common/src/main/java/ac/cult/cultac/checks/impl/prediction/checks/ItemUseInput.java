@@ -4,10 +4,13 @@ import ac.cult.cultac.checks.impl.prediction.ItemUseBurstResult;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.FluidPush;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.InsideBlock;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.UncertaintyHelper;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
+import java.util.ArrayList;
+import java.util.List;
 
 /** LivingEntity.moveRelative's unit-circle normalization and LocalPlayer's scaled square input. */
 public final class ItemUseInput {
@@ -47,6 +50,30 @@ public final class ItemUseInput {
         double pushX = unclipped(result, Collisions.Axis.X, push.x);
         double pushZ = unclipped(result, Collisions.Axis.Z, push.z);
         return new Base(x + pushX, z + pushZ, pushX, pushZ, disks[2] + current.carriedReach());
+    }
+
+    /**
+     * The points the client's input may move from. Where the closest candidate is {@link InsideBlock}'s cut of its
+     * escape box, they are the velocities LocalPlayer#moveTowardsClosestSpace leaves, which keeps each axis or sets
+     * it to a 0.1 step, and never a point between them; otherwise {@link #base}.
+     */
+    static List<Base> bases(PredictionResult result) {
+        Base base = base(result);
+        Vec3 closest = result.getAcceptedClosestToTarget();
+        InsideBlock.Pushed pushed =
+                closest instanceof PredVector vector ? vector.firstInLineage(InsideBlock.Pushed.class) : null;
+        if (pushed == null
+                || closest.x != pushed.x
+                || closest.z != pushed.z
+                || pushed.firstInLineage(FluidPush.Current.class) != null
+                || pushed.before().horizontalSteps(UncertaintyHelper.CIRCULAR)[2] != 0) {
+            return List.of(base);
+        }
+        List<Base> bases = new ArrayList<>();
+        for (double x : pushed.outcomesX()) {
+            for (double z : pushed.outcomesZ()) bases.add(new Base(x, z, 0, 0, 0));
+        }
+        return bases;
     }
 
     /**

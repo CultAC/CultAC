@@ -11,6 +11,7 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.VectorUtils;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Set;
 
@@ -53,7 +54,48 @@ public class InsideBlock implements UncertaintyHandler {
                         high(start.x, added.x, escapes, WorldData.ESCAPE_WEST, WorldData.ESCAPE_EAST),
                         start.y,
                         high(start.z, added.z, escapes, WorldData.ESCAPE_NORTH, WorldData.ESCAPE_SOUTH)));
-        return start.with(goodVector, "block pushing");
+        return new Pushed(start, goodVector, added, escapes);
+    }
+
+    /**
+     * A velocity cut from the box of {@link #low} and {@link #high} towards the target. The box spans what
+     * LocalPlayer#moveTowardsClosestSpace can leave on each axis; {@link #outcomesX} and {@link #outcomesZ} are the
+     * values it leaves.
+     */
+    public static final class Pushed extends PredVector {
+        private final PredVector before;
+        private final Vec3 added;
+        private final int escapes;
+
+        Pushed(PredVector before, Vec3 pushed, Vec3 added, int escapes) {
+            super(pushed, before, "block pushing");
+            this.before = before;
+            this.added = added;
+            this.escapes = escapes;
+        }
+
+        public PredVector before() {
+            return before;
+        }
+
+        /** The carried x, or 0.1 towards each free x neighbor plus the sprint jump's boost added after the push. */
+        public double[] outcomesX() {
+            return outcomes(before.x, added.x, WorldData.ESCAPE_WEST, WorldData.ESCAPE_EAST);
+        }
+
+        /** The carried z, or 0.1 towards each free z neighbor plus the sprint jump's boost added after the push. */
+        public double[] outcomesZ() {
+            return outcomes(before.z, added.z, WorldData.ESCAPE_NORTH, WorldData.ESCAPE_SOUTH);
+        }
+
+        private double[] outcomes(double velocity, double added, int negative, int positive) {
+            double[] values = new double[3];
+            int count = 0;
+            values[count++] = velocity;
+            if ((escapes & negative) != 0) values[count++] = added - 0.1;
+            if ((escapes & positive) != 0) values[count++] = added + 0.1;
+            return Arrays.copyOf(values, count);
+        }
     }
 
     /**
