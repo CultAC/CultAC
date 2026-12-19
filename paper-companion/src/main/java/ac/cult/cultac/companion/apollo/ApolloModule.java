@@ -22,7 +22,7 @@ public final class ApolloModule {
         if (!bridge.isEnabled() || Bukkit.getPluginManager().getPlugin(PLUGIN) == null) return;
         bridge.addCapabilities(ServerCapability.APOLLO_MODS.flag());
         // Apollo enables after this plugin; the first tick follows every plugin's enable and precedes any join.
-        Bukkit.getScheduler().runTask(plugin, () -> {
+        Bukkit.getGlobalRegionScheduler().execute(plugin, () -> {
             if (!Bukkit.getPluginManager().isPluginEnabled(PLUGIN)) {
                 plugin.getLogger().warning(PLUGIN + " did not enable; Lunar Client mods will not reach the proxy");
                 return;
