@@ -1034,7 +1034,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 new PredictionResult(this.player, null, null, null, teleportData, new ArrayList(), new ArrayList());
         result.setTeleport(true);
         if (!this.player.isBedrockMovement() && !this.player.compensatedEntities.getSelf().inVehicle()) {
-            this.groundHold.teleportAccepted(teleportData);
+            this.groundHold.teleportAccepted(teleportData, this.lastOnGround);
         } else {
             this.groundHold.reset();
         }
@@ -1780,6 +1780,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             PredictionCarry carryBefore = this.profileCarry;
             int eyeContactBefore = this.lastWorldEyeFluidContact;
             this.applyProfileCommit(commit);
+            this.profileCarry = this.groundHold.carryAfterSkippedMove(this.profileCarry);
             if (!this.player.isBedrockMovement()) {
                 this.worldStageBuilder.commitJavaNetherPortalContact(this.player, result);
                 this.commitPassAfterTravel(result);

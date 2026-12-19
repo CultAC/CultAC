@@ -73,6 +73,17 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
         return this;
     }
 
+    /**
+     * Entity#move did not run, so every state keeps {@code kept} as its stuckSpeedMultiplier, unless the tick's
+     * inside-block pass set the state its own.
+     */
+    public JavaPredictionCarry withKeptStuckSpeed(Vec3 kept) {
+        var next = new ArrayList<State>(states.size());
+        for (var state : states)
+            addOnce(next, state.withStuckSpeed(state.stuckSpeed() != null ? state.stuckSpeed() : kept));
+        return withStates(next);
+    }
+
     private boolean holdsStuckSpeed(State like, Vec3 stuckSpeed) {
         for (var state : states)
             if (Objects.equals(state.stuckSpeed(), stuckSpeed) && state.equalsApartFromStuckSpeed(like)) return true;

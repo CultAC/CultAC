@@ -1,9 +1,14 @@
 package ac.cult.cultac.checks.impl.prediction.runner;
 
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.checks.impl.prediction.PredictionCarry;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VerticalOffset;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.TeleportData;
@@ -32,6 +37,15 @@ import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
  * tick's only flag, it is accepted the same way. A correction's bundle sets the client's onGround itself, so the first
  * tick after one is judged as any other.
  *
+ * <p>A client can skip the first Entity#move after its bounding box changes when that move is the zero vector. On the
+ * first tick after a teleport that sets no velocity, its move is skipped whole: the tick keeps the onGround from before
+ * the teleport and the stuck speed multiplier from before it. Such a client, on ground before the teleport and
+ * standing still at the destination, starts the next tick from onGround=true: LivingEntity#travel reads it for the
+ * block friction and LivingEntity#getFrictionInfluencedSpeed. A further teleport accepted before that tick leaves the
+ * onGround alone (ClientPacketListener#setValuesFromPositionPacket). The next tick may also spend the multiplier the
+ * skipped move kept: after such a held claim it does, otherwise it is predicted with and without it. This holds for
+ * the 1.21.11 to 26.3 clients, and not after a correction.
+ *
  * <p>Both open when a teleport is accepted and close after {@link #MAX_TICKS} client ticks. The ground claim closes
  * earlier, at the first move that changes the level or the first move once every column under the box is in the
  * world; the sent columns stop at the first tick once every column under the box is proven.
@@ -46,18 +60,26 @@ public final class TeleportGroundHold {
     private int worldTicksLeft;
     private boolean acceptTick;
     private boolean groundFromBefore;
+    private boolean onGroundBefore;
     private boolean heldInFlight;
+    private boolean heldGroundFromBefore;
+    private Vec3 lateStuckSpeed;
 
     TeleportGroundHold(CultPlayer player) {
         this.player = player;
     }
 
-    void teleportAccepted(TeleportData teleport) {
+    void teleportAccepted(TeleportData teleport, DesyncStatus onGroundBefore) {
         this.ticksLeft = MAX_TICKS;
         this.worldTicksLeft = MAX_TICKS;
         this.acceptTick = true;
         this.groundFromBefore = teleport.getSentOnGround() == null;
+        boolean keptGround = this.heldGroundFromBefore && this.groundFromBefore;
+        this.onGroundBefore =
+                (onGroundBefore == DesyncStatus.TRUE || keptGround) && this.keepsGroundThroughTeleport();
         this.heldInFlight = false;
+        this.heldGroundFromBefore = keptGround;
+        this.lateStuckSpeed = null;
     }
 
     void reset() {
@@ -69,14 +91,34 @@ public final class TeleportGroundHold {
         this.ticksLeft = 0;
         this.acceptTick = false;
         this.heldInFlight = false;
+        this.heldGroundFromBefore = false;
+        this.lateStuckSpeed = null;
+    }
+
+    /**
+     * The carry the next tick starts from after the first tick after a teleport applied a stuck speed multiplier to a
+     * zero move, which a client skipping that move keeps. After a held claim of the onGround kept through the teleport
+     * the move was skipped, so every state keeps the multiplier; otherwise each state has it or not. Read once, by the
+     * commit of the tick {@link #apply} judged.
+     */
+    PredictionCarry carryAfterSkippedMove(PredictionCarry carry) {
+        Vec3 stuck = this.lateStuckSpeed;
+        this.lateStuckSpeed = null;
+        if (stuck == null || !(carry instanceof JavaPredictionCarry java)) return carry;
+        return this.heldGroundFromBefore ? java.withKeptStuckSpeed(stuck) : java.withOrWithoutStuckSpeed(stuck);
     }
 
     /**
      * The onGround the next tick starts from. After a tick held while a column was in flight, once every column under
      * the box is in the world, it is the vertical collision below the client's box that Entity#move gave the client
-     * standing there: true where the arrived columns hold the floor it stood on, {@code lastOnGround} otherwise.
+     * standing there: true where the arrived columns hold the floor it stood on, {@code lastOnGround} otherwise. After
+     * a held claim of the onGround a client kept through the teleport, made standing still, it is that onGround.
      */
     DesyncStatus startGround(DesyncStatus lastOnGround) {
+        if (this.heldGroundFromBefore) {
+            this.heldGroundFromBefore = false;
+            return DesyncStatus.TRUE;
+        }
         if (!this.heldInFlight || !this.columnsUnderBoxProven()) return lastOnGround;
         this.heldInFlight = false;
         Vec3 standing = Collisions.collide(this.player, 0.0D, STANDING_FALL, 0.0D, false);
@@ -117,9 +159,12 @@ public final class TeleportGroundHold {
      */
     boolean apply(PredictionResult result) {
         this.heldInFlight = false;
+        this.heldGroundFromBefore = false;
+        this.lateStuckSpeed = null;
         if (this.worldTicksLeft > 0) this.worldTicksLeft--;
         if (this.ticksLeft <= 0) return false;
         boolean earlierGround = this.acceptTick && this.groundFromBefore;
+        if (earlierGround && this.keepsGroundThroughTeleport()) this.lateStuckSpeed = skippedMoveStuckSpeed(result);
         this.acceptTick = false;
         this.ticksLeft--;
         if (!keepsLevel(result)) {
@@ -137,6 +182,7 @@ public final class TeleportGroundHold {
         result.setDesiredOnGround(false);
         result.setGroundHeld(true);
         this.heldInFlight = columnInFlight;
+        this.heldGroundFromBefore = !columnInFlight && earlierGround && this.onGroundBefore && standsStill(result);
         return true;
     }
 
@@ -166,6 +212,28 @@ public final class TeleportGroundHold {
     /** Whether the column is in the world and a ping sent after it is answered. */
     private boolean proven(CompensatedWorld.CachedChunk column) {
         return column != null && column.getTransaction() < this.player.lastTransactionReceived.get();
+    }
+
+    private boolean keepsGroundThroughTeleport() {
+        ClientVersion version = this.player.getClientVersion();
+        return version.isNewerThanOrEquals(ClientVersion.V_1_21_11) && version.isOlderThanOrEquals(ClientVersion.V_26_3);
+    }
+
+    /** The stuck speed multiplier {@code result}'s Entity#move applied to a zero vector, else null. */
+    private static Vec3 skippedMoveStuckSpeed(PredictionResult result) {
+        if (result == null || result.isExempt() || result.isTeleport()) return null;
+        SimulationContext context = result.getSimulationContext();
+        if (context == null || context.getVehicle() != null || result.getValidMovements() == null) return null;
+        MovementTrace trace = result.getValidMovements().getClosestTrace();
+        if (trace == null) return null;
+        Vec3 move = trace.preCollisionVelocity();
+        if (move.x != 0.0D || move.y != 0.0D || move.z != 0.0D) return null;
+        return context.getRequiredCurrentMoveStuckSpeed();
+    }
+
+    private static boolean standsStill(PredictionResult result) {
+        Vec3 target = result.getTarget();
+        return target.x == 0.0D && target.y == 0.0D && target.z == 0.0D;
     }
 
     private SimpleCollisionBox boxAt(Vec3 position) {
