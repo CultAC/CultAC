@@ -95,6 +95,11 @@ public final class ModProbe {
         turned = false;
     }
 
+    /** Whether a movement this client tick turned the look with the mouse. */
+    public boolean turned() {
+        return turned;
+    }
+
     public void clientTickEnded() {
         boolean screenless = turned;
         turned = false;
