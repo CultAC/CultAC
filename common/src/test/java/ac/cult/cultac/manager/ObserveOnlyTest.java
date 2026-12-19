@@ -15,6 +15,7 @@ import ac.cult.cultac.checks.impl.combat.PlayerReach;
 import ac.cult.cultac.checks.impl.combat.ReachCheck;
 import ac.cult.cultac.checks.impl.crash.CrashH;
 import ac.cult.cultac.checks.impl.misc.GhostBlockMitigation;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.PacketPluginMessage;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
@@ -124,6 +125,54 @@ class ObserveOnlyTest {
             verify(player, atLeastOnce()).isObserveOnly();
             verifyNoMoreInteractions(player);
         }
+    }
+
+    @Test
+    void violationSetbackAcceptsTheFlaggedMove() throws ReflectiveOperationException {
+        try (var ignored = observing(player, true)) {
+            when(player.shouldEnforceMovementSetbacks()).thenReturn(true);
+            SetbackTeleportUtil setbacks = new SetbackTeleportUtil(player);
+            SetbackFixtures.seedSafePosition(setbacks, new SetbackPosWithVector(Vec3.ZERO, Vec3.ZERO));
+            PredictionResult flagged = flaggedResult();
+
+            assertFalse(setbacks.executeViolationSetback(flagged));
+            assertTrue(flagged.isAcceptedInPlaceOfSetback());
+            assertFalse(setbacks.isPendingSetback());
+        }
+    }
+
+    @Test
+    void noMoveIsAcceptedWhereEnforcingWouldNotSetBack() throws ReflectiveOperationException {
+        try (var ignored = observing(player, true)) {
+            SetbackTeleportUtil unplaced = new SetbackTeleportUtil(player);
+            when(player.shouldEnforceMovementSetbacks()).thenReturn(true);
+            PredictionResult beforePlacement = flaggedResult();
+            assertFalse(unplaced.executeViolationSetback(beforePlacement));
+            assertFalse(beforePlacement.isAcceptedInPlaceOfSetback());
+
+            SetbackTeleportUtil placed = new SetbackTeleportUtil(player);
+            SetbackFixtures.seedSafePosition(placed, new SetbackPosWithVector(Vec3.ZERO, Vec3.ZERO));
+            when(player.shouldEnforceMovementSetbacks()).thenReturn(false);
+            PredictionResult unenforced = flaggedResult();
+            assertFalse(placed.executeViolationSetback(unenforced));
+            assertFalse(unenforced.isAcceptedInPlaceOfSetback());
+        }
+    }
+
+    @Test
+    void enforcingNeverAccepts() throws ReflectiveOperationException {
+        try (var ignored = observing(player, false)) {
+            when(player.shouldEnforceMovementSetbacks()).thenReturn(false);
+            SetbackTeleportUtil setbacks = new SetbackTeleportUtil(player);
+            SetbackFixtures.seedSafePosition(setbacks, new SetbackPosWithVector(Vec3.ZERO, Vec3.ZERO));
+            PredictionResult flagged = flaggedResult();
+            assertFalse(setbacks.executeViolationSetback(flagged));
+            assertFalse(flagged.isAcceptedInPlaceOfSetback());
+        }
+    }
+
+    private PredictionResult flaggedResult() {
+        return new PredictionResult(player, null, null, null, null, new ArrayList<>(), new ArrayList<>());
     }
 
     @Test
