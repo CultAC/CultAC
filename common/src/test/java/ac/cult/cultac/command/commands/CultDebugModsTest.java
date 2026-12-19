@@ -198,17 +198,43 @@ class CultDebugModsTest {
         assertTrue(line.contains(": not run, or the client gave no answer"), line);
     }
 
+    private static void version(CultPlayer player, ClientVersion version) {
+        try {
+            Field field = CultPlayer.class.getDeclaredField("resolvedClientVersion");
+            field.setAccessible(true);
+            field.set(player, version);
+        } catch (ReflectiveOperationException exception) {
+            throw new AssertionError(exception);
+        }
+    }
+
     @Test
     void aClientOlderThan1_20_5IsNeverAsked() throws Exception {
-        String line = probeLine(true, player -> {
-            try {
-                Field version = CultPlayer.class.getDeclaredField("resolvedClientVersion");
-                version.setAccessible(true);
-                version.set(player, ClientVersion.V_1_20_3);
-            } catch (ReflectiveOperationException exception) {
-                throw new AssertionError(exception);
-            }
-        });
+        String line = probeLine(true, player -> version(player, ClientVersion.V_1_20_3));
         assertTrue(line.contains("Mod check cannot ask"), line);
+    }
+
+    @Test
+    void aClientBefore1_21_2ThatEndsNoTickIsNeverAsked() throws Exception {
+        String line = probeLine(true, player -> version(player, ClientVersion.V_1_21));
+        assertTrue(line.contains("Mod check cannot ask"), line);
+    }
+
+    @Test
+    void aClientBefore1_21_2WhoseTicksEndIsPending() throws Exception {
+        String line = probeLine(true, player -> {
+            version(player, ClientVersion.V_1_21);
+            player.modProbe.clientTickEnded();
+        });
+        assertTrue(line.contains(": pending. It runs once"), line);
+    }
+
+    @Test
+    void aClosedWindowStaysNotRunWhateverTheClient() throws Exception {
+        String line = probeLine(true, player -> {
+            for (int tick = 0; tick < 1300; tick++) player.modProbe.clientTickEnded();
+            version(player, ClientVersion.V_1_20_3);
+        });
+        assertTrue(line.contains(": not run, or the client gave no answer"), line);
     }
 }

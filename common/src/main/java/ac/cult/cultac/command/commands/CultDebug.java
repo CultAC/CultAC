@@ -370,7 +370,7 @@ public class CultDebug implements BuildableCommand {
                                 line(
                                         target,
                                         "debug-mods-probe-unsupported",
-                                        "%prefix% &bMod check cannot ask &f%player%&b: Bedrock, a client older than 1.20.5, or observe-only");
+                                        "%prefix% &bMod check cannot ask &f%player%&b: Bedrock, a client older than 1.21.2, or observe-only");
                             case PENDING ->
                                 line(
                                         target,

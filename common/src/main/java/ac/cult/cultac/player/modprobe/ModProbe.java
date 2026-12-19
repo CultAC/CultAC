@@ -75,7 +75,7 @@ public final class ModProbe {
     public enum Wait {
         /** client-mod-probe is off. */
         OFF,
-        /** A Bedrock or pre-1.20.5 client, or an observe-only player, which the probe never asks. */
+        /** A Bedrock client, a pre-1.21.2 client that ended no tick, or an observe-only player: never asked. */
         UNSUPPORTED,
         /** The probe may still run this connection, or is waiting for the client's answer. */
         PENDING,
@@ -86,8 +86,8 @@ public final class ModProbe {
     /** Why nothing is known yet, on the player's packet thread. */
     public Wait waiting() {
         if (!CultAPI.INSTANCE.getConfigManager().isClientModProbe()) return Wait.OFF;
-        if (!supported()) return Wait.UNSUPPORTED;
-        return done ? Wait.MISSED : Wait.PENDING;
+        if (done) return Wait.MISSED;
+        return supported() ? Wait.PENDING : Wait.UNSUPPORTED;
     }
 
     /**
@@ -174,10 +174,12 @@ public final class ModProbe {
                 && player.openWindow.screenFree();
     }
 
+    /** The probe counts its window in client tick ends, which a client before 1.21.2 may never send. */
     private boolean supported() {
         return !player.isBedrockMovement()
                 && !player.isObserveOnly()
-                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_20_5);
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_20_5)
+                && (ticks > 0 || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2));
     }
 
     private boolean send(List<Name> names) {

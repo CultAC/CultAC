@@ -77,8 +77,8 @@ skip-unheld-checks: false
 # Ask each Java client once, the first time it turns the camera with no screen open within a minute of joining, which
 # mods from a built-in list it has, by reading back translation keys through an anvil screen the player never sees.
 # The answer is reported with the client profile and shown by /cult debug mods; it punishes nobody. A client can hide
-# from it, and clients that do not answer stay unknown. On a network, turn it on for the proxy only. A change applies
-# from a player's next join.
+# from it, and clients that do not answer stay unknown. On a network, turn it on for the proxy only. A reload applies a
+# change to players the probe has not asked yet.
 client-mod-probe: false
 
 # How many inventory clicks should we allow per server tick?
