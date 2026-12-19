@@ -5,6 +5,7 @@ import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.network.CultWrite;
 import ac.cult.cultac.network.packet.InventoryPackets;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.player.modprobe.ModProbeCatalog.Entry;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundContainerClose;
@@ -34,9 +35,9 @@ public final class ModProbe {
     static final int NAME_LENGTH = 50;
 
     private static final int KEYS_PER_NAME = 4;
-    /** Client ticks into the connection at which the probe may first go out, and after which it no longer does. */
+    /** Client ticks into the connection before the probe may go out. */
     private static final int FIRST_TICK = 40;
-
+    /** Client ticks into the connection after which nothing more is asked. */
     private static final int LAST_TICK = 1200;
     /** ServerPlayer#nextContainerCounter numbers the server's containers 1 to 100. */
     private static final int WINDOW = 120;
@@ -51,6 +52,10 @@ public final class ModProbe {
     private boolean done;
     private boolean retried;
     private @Nullable List<Name> pending;
+    private @Nullable List<Name> retry;
+    private float lastYaw = Float.NaN;
+    private float lastPitch;
+    private boolean turned;
     private volatile ModProbeResult result = ModProbeResult.UNKNOWN;
 
     public ModProbe(CultPlayer player) {
@@ -66,16 +71,32 @@ public final class ModProbe {
         return result;
     }
 
+    /**
+     * A movement's look. MouseHandler#turnPlayer turns the player only while no screen holds the mouse, so a tick whose
+     * look changed had no chat, pause menu, inventory or loading screen open, which the server does not track.
+     */
+    public void looked(float yaw, float pitch) {
+        if (!Float.isNaN(lastYaw) && (yaw != lastYaw || pitch != lastPitch)) turned = true;
+        lastYaw = yaw;
+        lastPitch = pitch;
+    }
+
     public void clientTickEnded() {
+        boolean screenless = turned;
+        turned = false;
         if (done || pending != null) return;
         if (++ticks < FIRST_TICK) return;
         if (ticks > LAST_TICK) {
+            if (retry != null) finishAnswered();
             done = true;
             return;
         }
-        if (!CultAPI.INSTANCE.getConfigManager().isClientModProbe() || player.isBedrockMovement()) return;
-        if (player.isObserveOnly()) return;
-        if (!player.canSendPlayPackets() || !player.openWindow.screenFree()) return;
+        if (!screenless || !mayProbe()) return;
+        if (retry != null) {
+            List<Name> singles = retry;
+            if (send(singles)) retry = null;
+            return;
+        }
         List<Name> names = new ArrayList<>();
         names.add(new Name(
                 List.of(new Entry("", "", "cultac." + nonce), new Entry("", "", ModProbeCatalog.VANILLA_KEY))));
@@ -105,6 +126,16 @@ public final class ModProbe {
             asked.cut = name.length() >= NAME_LENGTH;
         }
         return true;
+    }
+
+    /** Whether a probe bundle may go out now: nothing the server knows of is on the client's screen. */
+    private boolean mayProbe() {
+        return CultAPI.INSTANCE.getConfigManager().isClientModProbe()
+                && !player.isBedrockMovement()
+                && !player.isObserveOnly()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_20_5)
+                && player.canSendPlayPackets()
+                && player.openWindow.screenFree();
     }
 
     private boolean send(List<Name> names) {
@@ -186,8 +217,14 @@ public final class ModProbe {
             retried = true;
             List<Name> singles = new ArrayList<>(unsaid.size());
             for (Entry entry : unsaid) singles.add(new Name(List.of(entry)));
-            if (player.canSendPlayPackets() && send(singles)) return;
+            retry = singles;
+            return;
         }
+        finishAnswered();
+    }
+
+    private void finishAnswered() {
+        retry = null;
         finish(new ModProbeResult(ModProbeResult.State.ANSWERED, List.copyOf(detected)));
     }
 

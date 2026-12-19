@@ -310,6 +310,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             // The first movement after a horse mount reports the look AbstractHorse#addPassenger turned the player to.
             if (packet.hasRotation() && player.horseMountLook.reports(packet.yaw(), packet.pitch()))
                 player.snapLook(packet.yaw(), packet.pitch());
+            if (packet.hasRotation()) player.modProbe.looked(packet.yaw(), packet.pitch());
             player.horseMountLook.clear();
             // LocalPlayer#sendPosition follows the client tick's use-ons with the yaw they were made with. A rider's
             // Rot follows Entity#positionRider, which may have turned it since.

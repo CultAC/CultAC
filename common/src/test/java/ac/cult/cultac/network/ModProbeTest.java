@@ -60,6 +60,18 @@ class ModProbeTest {
     }
 
     @Test
+    void aPlayerWhoNeverTurnsIsNotProbed() throws Exception {
+        try (var f = new JavaTickFixture();
+                var on = enabled()) {
+            for (int tick = 0; tick < SETTLE_TICKS; tick++) {
+                f.player.modProbe.looked(0, 0);
+                f.tickEnd();
+            }
+            assertNull(sent(f));
+        }
+    }
+
+    @Test
     void aClientWithTwoCatalogModsReportsThem() throws Exception {
         try (var f = new JavaTickFixture();
                 var on = enabled()) {
@@ -88,7 +100,7 @@ class ModProbeTest {
             var client = client(Map.of("key.meteor-client.open-gui", filling, FREECAM, "Toggle Freecam"));
             answer(f, probe(f), client);
             assertEquals(ModProbeResult.UNKNOWN, f.player.modProbe.result());
-            answer(f, sent(f), client);
+            answer(f, settled(f), client);
             assertEquals(
                     new ModProbeResult(
                             ModProbeResult.State.ANSWERED, List.of("freecam Freecam", "meteor-client Meteor Client")),
@@ -146,7 +158,15 @@ class ModProbeTest {
                 super.write(context, message, promise);
             }
         });
-        for (int tick = 0; tick < SETTLE_TICKS; tick++) f.tickEnd();
+        return settled(f);
+    }
+
+    /** The probe's writes after the client turns through enough ticks, or null when none went out. */
+    private List<CultWrite> settled(JavaTickFixture f) {
+        for (int tick = 0; tick < SETTLE_TICKS; tick++) {
+            f.player.modProbe.looked(tick, 0);
+            f.tickEnd();
+        }
         return sent(f);
     }
 

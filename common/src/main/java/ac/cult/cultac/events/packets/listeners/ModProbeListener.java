@@ -6,7 +6,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.player.modprobe.ModProbe;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundRenameItem;
 
-/** Keeps a client's answers to {@link ModProbe} from the server and from the checks. */
+/** Keeps a client's answers to {@link ModProbe} from the server. */
 public final class ModProbeListener {
     @CultPacketHandler
     public void onRenameItem(
