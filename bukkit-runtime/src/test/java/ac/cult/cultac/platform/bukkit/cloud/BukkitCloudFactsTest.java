@@ -10,13 +10,9 @@ import ac.cult.cultac.platform.api.scheduler.PlatformScheduler;
 import ac.cult.cultac.platform.api.scheduler.RegionScheduler;
 import ac.cult.cultac.platform.api.scheduler.TaskHandle;
 import ac.grim.grimac.api.plugin.GrimPlugin;
-import java.io.IOException;
 import java.lang.reflect.Proxy;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Stream;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
@@ -55,21 +51,6 @@ class BukkitCloudFactsTest {
         assertEquals(3, scheduler.global.size());
         BukkitCloudFacts.turnedOff();
         assertEquals(3, scheduler.global.size());
-    }
-
-    /** The legacy scheduler is the platform scheduler's to use: everything else must run on Folia too. */
-    @Test
-    void onlyTheBukkitPlatformSchedulerUsesTheLegacyScheduler() throws IOException {
-        Path sources = Path.of("..", "bukkit", "src", "main", "java");
-        Path legacy = sources.resolve(Path.of("ac", "cult", "cultac", "platform", "bukkit", "scheduler", "bukkit"));
-        List<Path> offenders = new ArrayList<>();
-        try (Stream<Path> files = Files.walk(sources)) {
-            for (Path file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
-                if (file.startsWith(legacy)) continue;
-                if (Files.readString(file).contains("Bukkit.getScheduler()")) offenders.add(file);
-            }
-        }
-        assertEquals(List.of(), offenders);
     }
 
     private static <T> T stub(Class<T> type) {

@@ -8,7 +8,6 @@ import java.util.logging.Logger;
 import org.bukkit.Bukkit;
 import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.Plugin;
-import org.bukkit.scheduler.BukkitTask;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -48,11 +47,11 @@ public final class PaperBridge {
     private final BridgeInjector injector;
     private final BridgeListener listener;
     private final TickMarkers markers;
-    private final BukkitTask ticker;
+    private final Runnable ticker;
 
-    private PaperBridge(Plugin plugin, BridgeService service, boolean everyConnection) {
+    private PaperBridge(Plugin plugin, BridgeScheduler scheduler, BridgeService service, boolean everyConnection) {
         this.service = service;
-        service.addHandler(new ServerActions(plugin, service));
+        service.addHandler(new ServerActions(scheduler, service));
         markers = new TickMarkers();
         service.addHandler(markers);
         injector = new BridgeInjector(service);
@@ -60,18 +59,30 @@ public final class PaperBridge {
         listener = new BridgeListener(service);
         Bukkit.getPluginManager().registerEvents(listener, plugin);
         Bukkit.getPluginManager().registerEvents(markers, plugin);
-        ticker = Bukkit.getScheduler().runTaskTimer(plugin, new BridgeTicker(service), 20L, 20L);
+        ticker = scheduler.repeat(new BridgeTicker(service, scheduler), 20L, 20L);
+    }
+
+    /** Starts the bridge on Paper's region-aware schedulers; see {@link #start(Plugin, BridgeScheduler, byte[], Logger, boolean, boolean)}. */
+    public static @Nullable PaperBridge start(
+            Plugin plugin, byte[] key, Logger logger, boolean debug, boolean everyConnection) {
+        return start(plugin, BridgeScheduler.paper(plugin), key, logger, debug, everyConnection);
     }
 
     /**
      * Starts the bridge.
      *
+     * @param scheduler where the bridge runs server work
      * @param key the shared secret both ends authenticate the handshake with
      * @param everyConnection true to serve every connection, false to serve only those passed to {@link #attach}
      * @return the running bridge, or null when this server's custom payloads are unsupported (logged)
      */
     public static @Nullable PaperBridge start(
-            Plugin plugin, byte[] key, Logger logger, boolean debug, boolean everyConnection) {
+            Plugin plugin,
+            BridgeScheduler scheduler,
+            byte[] key,
+            Logger logger,
+            boolean debug,
+            boolean everyConnection) {
         try {
             MethodHandles.lookup().ensureInitialized(BridgeChannelHandler.class);
         } catch (LinkageError | IllegalAccessException unsupported) {
@@ -82,7 +93,10 @@ public final class PaperBridge {
             return null;
         }
         return new PaperBridge(
-                plugin, new BridgeService(key, new PaperPlatform(plugin), logger, debug), everyConnection);
+                plugin,
+                scheduler,
+                new BridgeService(key, new PaperPlatform(scheduler), logger, debug),
+                everyConnection);
     }
 
     public CompanionBridge bridge() {
@@ -97,7 +111,7 @@ public final class PaperBridge {
     /** Tells the other end every session is gone and removes this bridge's handlers. */
     public void stop() {
         service.closeAll("companion disabled");
-        ticker.cancel();
+        ticker.run();
         HandlerList.unregisterAll(listener);
         HandlerList.unregisterAll(markers);
         injector.uninstall();

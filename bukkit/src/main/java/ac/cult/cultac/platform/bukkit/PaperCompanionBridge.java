@@ -20,7 +20,8 @@ final class PaperCompanionBridge implements StartableInitable, StoppableInitable
         byte[] key = CompanionBridgeSettings.backendKey();
         if (key == null) return;
         var loader = CultACBukkitLoaderPlugin.LOADER;
-        var started = PaperBridge.start(loader, key, loader.getLogger(), false, false);
+        var scheduler = new PlatformBridgeScheduler(CultAPI.INSTANCE.getScheduler(), CultAPI.INSTANCE.getGrimPlugin());
+        var started = PaperBridge.start(loader, scheduler, key, loader.getLogger(), false, false);
         if (started == null) return;
         bridge = started;
         UpstreamInspection.onInspected(connection -> started.attach(connection.channel()));

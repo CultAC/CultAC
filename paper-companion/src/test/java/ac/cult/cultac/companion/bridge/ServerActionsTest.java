@@ -2,12 +2,17 @@ package ac.cult.cultac.companion.bridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.bridge.protocol.BridgeMessage;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.ClearActiveItem;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.CloseInventory;
+import ac.cult.cultac.bridge.protocol.BridgeMessage.ConsoleExec;
+import ac.cult.cultac.bridge.protocol.BridgeMessage.PlayerState;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.PlayerStateResult;
+import ac.cult.cultac.bridge.protocol.BridgeMessage.Result;
+import ac.cult.cultac.bridge.protocol.BridgeMessage.SetGameMode;
 import ac.cult.cultac.companion.Stubs;
 import java.util.ArrayList;
 import java.util.List;
@@ -78,9 +83,60 @@ class ServerActionsTest {
         assertFalse(ServerActions.matches(new ClearActiveItem(7, SHIELD), EquipmentSlot.OFF_HAND, SHIELD));
     }
 
+    @Test
+    void anUnqueuedCloseAndAGameModeRunOnThePlayersThread() {
+        RecordingScheduler scheduler = new RecordingScheduler();
+        QueueEndpoint endpoint = new QueueEndpoint(false);
+        List<String> calls = new ArrayList<>();
+        BridgeSession session = session(endpoint, calls);
+
+        actions(scheduler).onMessage(session, new CloseInventory());
+        actions(scheduler).onMessage(session, new SetGameMode(SetGameMode.CREATIVE));
+
+        assertEquals(List.of(), scheduler.global);
+        assertEquals(2, scheduler.player.size());
+        assertTrue(scheduler.player.stream().allMatch(task -> task.player == session.player()));
+        scheduler.player.forEach(task -> task.task.run());
+        assertEquals(List.of("closeInventory", "setGameMode"), calls);
+    }
+
+    @Test
+    void consoleCommandsRunOnTheGlobalRegion() {
+        RecordingScheduler scheduler = new RecordingScheduler();
+        BridgeSession session = session(new QueueEndpoint(false), new ArrayList<>());
+
+        actions(scheduler).onMessage(session, new ConsoleExec(9, "say hi"));
+
+        assertEquals(1, scheduler.global.size());
+        assertEquals(List.of(), scheduler.player);
+    }
+
+    @Test
+    void aRequestFailsWhenItsPlayerIsGoneOrRemovedBeforeItRuns() {
+        RecordingScheduler scheduler = new RecordingScheduler();
+        QueueEndpoint endpoint = new QueueEndpoint(false);
+        BridgeSession session = session(endpoint, new ArrayList<>());
+
+        actions(scheduler).onMessage(session, new PlayerState(3));
+        assertEquals(1, scheduler.player.size());
+        Runnable retired = scheduler.player.getFirst().retired;
+        assertNotNull(retired);
+        retired.run();
+        assertEquals(List.of(new Result(3, false)), endpoint.sent);
+
+        session.player = null;
+        actions(scheduler).onMessage(session, new PlayerState(4));
+        assertEquals(1, scheduler.player.size());
+        assertEquals(List.of(new Result(3, false), new Result(4, false)), endpoint.sent);
+    }
+
     private static ServerActions actions() {
+        return actions(null);
+    }
+
+    private static ServerActions actions(@Nullable BridgeScheduler scheduler) {
         return new ServerActions(
-                null, new BridgeService(new byte[] {1}, null, Logger.getLogger("actions-test"), false));
+                scheduler, new BridgeService(new byte[] {1}, null, Logger.getLogger("actions-test"), false));
     }
 
     private static BridgeSession session(BridgeEndpoint endpoint, List<String> calls) {
@@ -97,7 +153,7 @@ class ServerActionsTest {
                 calls.add(method.getName());
                 yield false;
             }
-            case "clearActiveItem", "closeInventory" -> {
+            case "clearActiveItem", "closeInventory", "setGameMode" -> {
                 calls.add(method.getName());
                 yield null;
             }
@@ -105,8 +161,37 @@ class ServerActionsTest {
         });
     }
 
+    private record PlayerTask(
+            Player player, Runnable task, @Nullable Runnable retired, long delayTicks) {}
+
+    private static final class RecordingScheduler implements BridgeScheduler {
+        private final List<Runnable> global = new ArrayList<>();
+        private final List<PlayerTask> player = new ArrayList<>();
+
+        @Override
+        public void global(Runnable task) {
+            global.add(task);
+        }
+
+        @Override
+        public void player(Player player, Runnable task, @Nullable Runnable retired, long delayTicks) {
+            this.player.add(new PlayerTask(player, task, retired, delayTicks));
+        }
+
+        @Override
+        public void region(Location location, Runnable task) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Runnable repeat(Runnable task, long delayTicks, long periodTicks) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
     private static final class QueueEndpoint extends BridgeEndpoint {
         private final List<Runnable> queued = new ArrayList<>();
+        private final List<BridgeMessage> sent = new ArrayList<>();
         private final boolean accepts;
 
         QueueEndpoint(boolean accepts) {
@@ -120,7 +205,9 @@ class ServerActionsTest {
         }
 
         @Override
-        void send(BridgeMessage message) {}
+        void send(BridgeMessage message) {
+            sent.add(message);
+        }
 
         @Override
         void execute(Runnable task) {

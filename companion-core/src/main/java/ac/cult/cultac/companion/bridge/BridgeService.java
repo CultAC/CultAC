@@ -264,7 +264,7 @@ final class BridgeService implements CompanionBridge {
         }
         CloudFacts facts = platform.cloudFacts();
         if (facts != null) session.send(facts);
-        sendPlayerFacts(session);
+        platform.runForPlayer(session, () -> sendPlayerFacts(session));
         if (!announcedActive) {
             announcedActive = true;
             logger.info("proxy bridge active");
@@ -278,6 +278,11 @@ final class BridgeService implements CompanionBridge {
      */
     void sendPlayerFacts() {
         for (BridgeSession session : ready) sendPlayerFacts(session);
+    }
+
+    /** The sessions that are READY; the array is never modified, a change replaces it. Any thread. */
+    BridgeSession[] readySessions() {
+        return ready;
     }
 
     void sendPlayerFacts(BridgeSession session) {
