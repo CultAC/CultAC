@@ -15,8 +15,8 @@ import ac.grim.grimac.api.storage.verbose.VerboseTags;
  * TNT minecart play no vanilla client sends in one client tick. Minecraft#tick picks one hit result before
  * Minecraft#handleKeybinds, and every use click of the tick reuses it, so all use-ons of a vanilla tick name one block
  * and face. handleKeybinds reads the hotbar keys before any click, and MultiPlayerGameMode#ensureHasSentCarriedItem
- * sends the slot before each action, so a hand holds one item through the uses of a tick. The fastest vanilla rail, cart
- * and shot therefore take three client ticks.
+ * sends the slot before each action, so a hand cannot select a different hotbar item between use clicks.
+ * Different hands may act in the same tick.
  *
  * <p>Per client tick it flags at most one of two shapes: a cart and a rail or shot from the same hand
  * ({@code cart_and_switch}), and a cart or rail use-on with another use-on against a different block or face
