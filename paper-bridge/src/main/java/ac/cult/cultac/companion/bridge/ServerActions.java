@@ -23,16 +23,18 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 
-/** Performs the proxy's server actions on the main thread; every request is answered with a RESULT. */
+/**
+ * Performs the proxy's server actions on the thread that owns what they touch: the player's, a block's region, or the
+ * global region for console commands. Every request is answered with a RESULT.
+ */
 final class ServerActions implements CompanionMessageHandler {
-    private final Plugin plugin;
+    private final BridgeScheduler scheduler;
     private final BridgeService service;
 
-    ServerActions(Plugin plugin, BridgeService service) {
-        this.plugin = plugin;
+    ServerActions(BridgeScheduler scheduler, BridgeService service) {
+        this.scheduler = scheduler;
         this.service = service;
     }
 
@@ -81,7 +83,8 @@ final class ServerActions implements CompanionMessageHandler {
     }
 
     private void act(CompanionSession session, Consumer<Player> action) {
-        Bukkit.getScheduler().runTask(plugin, () -> perform(session, action));
+        Player player = (Player) session.player();
+        if (player != null) scheduler.player(player, () -> perform(session, action), null, 1);
     }
 
     private void perform(CompanionSession session, Consumer<Player> action) {
@@ -95,7 +98,7 @@ final class ServerActions implements CompanionMessageHandler {
     }
 
     private void request(CompanionSession session, int requestId, Function<Player, CompletableFuture<Boolean>> action) {
-        Bukkit.getScheduler().runTask(plugin, () -> {
+        onPlayersThread(session, requestId, () -> {
             Player player = (Player) session.player();
             if (player == null || !player.isOnline()) {
                 session.send(new Result(requestId, false));
@@ -117,8 +120,16 @@ final class ServerActions implements CompanionMessageHandler {
         });
     }
 
+    /** Runs the task on the session player's thread; the request fails when there is no player or it is removed. */
+    private void onPlayersThread(CompanionSession session, int requestId, Runnable task) {
+        Player player = (Player) session.player();
+        Runnable failed = () -> session.send(new Result(requestId, false));
+        if (player == null) failed.run();
+        else scheduler.player(player, task, failed, 1);
+    }
+
     private void consoleExec(CompanionSession session, ConsoleExec exec) {
-        Bukkit.getScheduler().runTask(plugin, () -> {
+        scheduler.global(() -> {
             boolean success;
             try {
                 success = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), exec.command());
@@ -131,7 +142,7 @@ final class ServerActions implements CompanionMessageHandler {
     }
 
     private void playerState(CompanionSession session, PlayerState query) {
-        Bukkit.getScheduler().runTask(plugin, () -> {
+        onPlayersThread(session, query.requestId(), () -> {
             Player player = (Player) session.player();
             if (player == null || !player.isOnline()) {
                 session.send(new Result(query.requestId(), false));
@@ -201,13 +212,20 @@ final class ServerActions implements CompanionMessageHandler {
         BlockData data = Bukkit.createBlockData(block.blockState());
         World world = player.getWorld();
         Location location = new Location(world, block.x(), block.y(), block.z());
+        CompletableFuture<Boolean> applied = new CompletableFuture<>();
         if (!block.packetOnly()) {
-            location.getBlock().setBlockData(data, false);
-            return CompletableFuture.completedFuture(true);
+            scheduler.region(location, () -> {
+                try {
+                    location.getBlock().setBlockData(data, false);
+                    applied.complete(true);
+                } catch (Throwable failure) {
+                    applied.completeExceptionally(failure);
+                }
+            });
+            return applied;
         }
         player.sendBlockChange(location, data);
-        CompletableFuture<Boolean> applied = new CompletableFuture<>();
-        Bukkit.getScheduler().runTaskLater(plugin, () -> applied.complete(true), 2L);
+        scheduler.player(player, () -> applied.complete(true), () -> applied.complete(false), 2);
         return applied;
     }
 }

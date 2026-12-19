@@ -4,7 +4,6 @@ import ac.cult.cultac.bridge.protocol.BridgeMessage.BackendName;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.CloudFacts;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.PlayerFacts;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.Ready;
-import ac.cult.cultac.companion.MainThread;
 import io.papermc.paper.configuration.GlobalConfiguration;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -15,26 +14,26 @@ import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.craftbukkit.entity.CraftPlayer;
 import org.bukkit.entity.Player;
-import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 
 final class PaperPlatform implements BridgePlatform {
     /** The attack speed base at and above which a server runs 1.8-style combat. */
     private static final double LEGACY_ATTACK_SPEED = 16;
 
-    private final Plugin plugin;
+    private final BridgeScheduler scheduler;
     private final String serverVersion;
     private final CloudFacts cloudFacts;
 
-    PaperPlatform(Plugin plugin) {
-        this.plugin = plugin;
+    PaperPlatform(BridgeScheduler scheduler) {
+        this.scheduler = scheduler;
         this.serverVersion = Bukkit.getName() + " " + Bukkit.getVersion();
         this.cloudFacts = readCloudFacts();
     }
 
     @Override
     public void runMain(Runnable task) {
-        MainThread.runMain(plugin, task);
+        if (Bukkit.isGlobalTickThread()) task.run();
+        else scheduler.global(task);
     }
 
     @Override

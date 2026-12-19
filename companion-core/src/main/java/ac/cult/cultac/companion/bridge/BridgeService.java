@@ -280,6 +280,11 @@ final class BridgeService implements CompanionBridge {
         for (BridgeSession session : ready) sendPlayerFacts(session);
     }
 
+    /** The sessions that are READY; the array is never modified, a change replaces it. Any thread. */
+    BridgeSession[] readySessions() {
+        return ready;
+    }
+
     void sendPlayerFacts(BridgeSession session) {
         PlayerFacts facts = platform.playerFactsChanged(session);
         if (facts != null) session.send(facts);
