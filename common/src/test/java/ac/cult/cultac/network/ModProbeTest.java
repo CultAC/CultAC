@@ -1,5 +1,6 @@
 package ac.cult.cultac.network;
 
+import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -11,6 +12,7 @@ import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.events.packets.listeners.ModProbeListener;
 import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.network.packet.InventoryPackets;
+import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.player.modprobe.ModProbeCatalog;
 import ac.cult.cultac.player.modprobe.ModProbeResult;
@@ -18,7 +20,9 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundContainerClose;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundRenameItem;
+import ac.cult.cultac.utils.math.Vec3;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
@@ -37,6 +41,8 @@ class ModProbeTest {
     private static final int SETTLE_TICKS = 45;
     private static final String FREECAM = "key.freecam.toggle";
     private static final String LITEMATICA = "litematica.hotkeys.category.generic";
+    private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
+    private static final Vec3 TARGET = new Vec3(0.5, FLOOR_Y, 8.5);
 
     private final ModProbeListener listener = new ModProbeListener();
     private final ArrayDeque<List<CultWrite>> groups = new ArrayDeque<>();
@@ -96,6 +102,54 @@ class ModProbeTest {
             }
             assertNull(sent(f));
         }
+    }
+
+    /** From 26.3 ServerboundAcceptTeleportationPacket carries the look the teleport gave, and no PosRot follows. */
+    @Test
+    void theLookA26_3TeleportGivesIsNoTurn() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            teleportedTo(f, 90.0f, 30.0f);
+            look(f, 90.0f, 30.0f);
+            assertFalse(f.player.modProbe.turned());
+        }
+    }
+
+    @Test
+    void aTurnAfterA26_3TeleportIsATurn() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            teleportedTo(f, 90.0f, 30.0f);
+            look(f, 95.0f, 30.0f);
+            assertTrue(f.player.modProbe.turned());
+        }
+    }
+
+    /** A teleport answered without a rotation leaves the look the client then reports unknown. */
+    @Test
+    void theLookAfterATeleportAnsweredWithoutARotationIsNoTurn() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.place(START, Vec3.ZERO);
+            look(f, 0.0f, 0.0f);
+            f.tickEnd();
+            f.player.getSetbackTeleportUtil()
+                    .javaTeleports()
+                    .addImmediatePlayerTeleport(TARGET, Vec3.ZERO, new RelativeFlag(0), -1, 0, 0, 0, 0);
+            var pos = new ServerboundMovePlayer(TARGET.x, TARGET.y, TARGET.z, 0, 0, true, false, true, false);
+            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, pos), f.player, pos);
+            look(f, 90.0f, 30.0f);
+            assertFalse(f.player.modProbe.turned());
+        }
+    }
+
+    private static void teleportedTo(JavaTickFixture f, float yaw, float pitch) {
+        f.place(START, Vec3.ZERO);
+        look(f, 0.0f, 0.0f);
+        f.tickEnd();
+        f.teleport(f.player.sendTrailingTransaction(), TARGET, new RelativeFlag(0), 0.0f, 0.0f, yaw, pitch);
+    }
+
+    private static void look(JavaTickFixture f, float yaw, float pitch) {
+        var rot = new ServerboundMovePlayer(0, 0, 0, yaw, pitch, true, false, false, true);
+        f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
     }
 
     @Test

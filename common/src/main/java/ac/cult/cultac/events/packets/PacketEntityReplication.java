@@ -797,7 +797,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             return;
         }
         player.horseMountLook.clear();
-        player.snapLook(horse.head.riderYaw(), horse.head.riderPitch(horse.clientPhysicalPitch));
+        float yaw = horse.head.riderYaw();
+        float pitch = horse.head.riderPitch(horse.clientPhysicalPitch);
+        player.snapLook(yaw, pitch);
+        player.modProbe.lookSet(yaw, pitch);
     }
 
     // Keep the compensated camera entity synchronized.

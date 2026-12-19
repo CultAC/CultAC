@@ -2,6 +2,8 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsO;
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -262,6 +264,41 @@ class MultiActionsOHorseMountTest {
         f.player.packetEntityReplication.onRotateHead(event, f.player, turn);
         event.tasksAfter().forEach(Runnable::run);
         f.pongThrough(f.player.lastTransactionSent.get());
+    }
+
+    @Test
+    void theLookAServerMountGivesIsNoMouseTurnForTheModProbe() throws Exception {
+        try (var f = inventoryOpen()) {
+            mount(f);
+            mount(f);
+            look(f, 90.0f, 0.0f);
+            assertFalse(f.player.modProbe.turned());
+        }
+    }
+
+    @Test
+    void aRidersPitchTurnPastTheMountLookIsAMouseTurnForTheModProbe() throws Exception {
+        try (var f = inventoryOpen()) {
+            mount(f);
+            mount(f);
+            look(f, 90.0f, 5.0f);
+            assertTrue(f.player.modProbe.turned());
+        }
+    }
+
+    @Test
+    void theLookAMountGivesFromAHeadAPositionSyncSetAfterARideIsNoMouseTurnForTheModProbe() throws Exception {
+        try (var f = inventoryOpen(new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_26_4))) {
+            riddenByAnotherPlayer(f);
+            positionSync(f, 45.3f, true);
+            for (int tick = 0; tick < 4; tick++) f.tickEnd();
+            mount(f);
+            look(f, 123.0f, 10.0f);
+            assertFalse(f.player.modProbe.turned());
+            f.tickEnd();
+            look(f, 123.0f, 10.0f);
+            assertFalse(f.player.modProbe.turned());
+        }
     }
 
     private static JavaTickFixture inventoryOpen() throws Exception {
