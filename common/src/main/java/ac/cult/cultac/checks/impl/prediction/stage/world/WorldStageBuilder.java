@@ -356,7 +356,10 @@ public class WorldStageBuilder {
                 simulationContext.getVehicle() != null && minFluidState.isInWater(),
                 spinTarget != SpinTarget.NONE,
                 spinTarget == SpinTarget.PLAYER,
-                javaPowderSnowContact(player, simulationContext));
+                javaPowderSnowContact(player, simulationContext),
+                isInWater == DesyncStatus.TRUE
+                        && minFluidState.getMaxWaterHeight() > 0.4D
+                        && maxFluidState.getMaxWaterHeight() > 0.4D);
     }
 
     /**

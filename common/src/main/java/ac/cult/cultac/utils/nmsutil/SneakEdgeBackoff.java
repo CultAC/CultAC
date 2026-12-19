@@ -527,12 +527,32 @@ public final class SneakEdgeBackoff {
 
     /**
      * The delta's y from {@code startY} with shift held: LocalPlayer#aiStep's goDownInWater adds -0.04F in water, then
-     * LivingEntity#aiStep zeroes a y under 0.003, and Player#travel pulls a swimmer's y toward its look.
+     * LivingEntity#aiStep zeroes a y under 0.003 and runs a held jump, and Player#travel pulls a swimmer's y toward its
+     * look.
      */
     private static double heldDeltaY(CultPlayer player, SimulationContext context, double startY, boolean water) {
         double deltaY = water ? startY + (double) -0.04F : startY;
         if (Math.abs(deltaY) < 0.003D) deltaY = 0.0D;
+        if (water && jumpsInWaterFromGround(player, context)) deltaY += 0.04F;
         return water && context.getWorldData().isSwimming() ? swimPull(player, context, deltaY) : deltaY;
+    }
+
+    /**
+     * Whether LivingEntity#aiStep runs jumpInLiquid for a player on the ground in water: a held jump takes
+     * jumpFromGround there only while Entity#getFluidHeight(WATER) is at most Entity#getFluidJumpThreshold. A player
+     * off the ground carries that jump in its starting velocity.
+     */
+    private static boolean jumpsInWaterFromGround(CultPlayer player, SimulationContext context) {
+        ClientVersion version = context.getVersion();
+        WorldData world = context.getWorldData();
+        return (version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_3)
+                && context.getVehicle() == null
+                // Player#isAffectedByFluids is false in flight.
+                && !player.isFlying
+                && player.packetStateData.knownInput.jump()
+                && world.getLastOnGround() == DesyncStatus.TRUE
+                && world.getInLava() == DesyncStatus.FALSE
+                && world.isAboveWaterJumpThreshold();
     }
 
     private static Vec3 summedCurrent(CultPlayer player, SimulationContext context, Vec3 velocity) {

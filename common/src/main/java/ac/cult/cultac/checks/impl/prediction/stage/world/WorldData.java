@@ -119,6 +119,13 @@ public class WorldData implements DebugText.Recordable {
     /** Whether this tick's Entity#applyEffectsFromBlocks may set Entity#isInPowderSnow, next tick's wasInPowderSnow. */
     boolean inPowderSnow;
 
+    /**
+     * Whether Entity#getFluidHeight(WATER) after this tick's Entity#baseTick is above 0.4, at least
+     * Entity#getFluidJumpThreshold, in every pose extent the client may hold: LivingEntity#aiStep then runs
+     * jumpInLiquid for a held jump on the ground too.
+     */
+    boolean aboveWaterJumpThreshold;
+
     /** Every field, as the Cult Log prints them. A new field belongs here too; CultLogContentTest checks. */
     @Override
     public void appendTo(DebugText.Builder sb) {
@@ -162,6 +169,7 @@ public class WorldData implements DebugText.Recordable {
         sb.append(", spinAttackTarget=").append(spinAttackTarget);
         sb.append(", spinAttackPlayer=").append(spinAttackPlayer);
         sb.append(", inPowderSnow=").append(inPowderSnow);
+        sb.append(", aboveWaterJumpThreshold=").append(aboveWaterJumpThreshold);
         sb.append(')');
     }
 
@@ -212,7 +220,8 @@ public class WorldData implements DebugText.Recordable {
                 vehicleInWater,
                 spinAttackTarget,
                 spinAttackPlayer,
-                inPowderSnow);
+                inPowderSnow,
+                aboveWaterJumpThreshold);
     }
 
     public boolean mustBeInLiquid() {
