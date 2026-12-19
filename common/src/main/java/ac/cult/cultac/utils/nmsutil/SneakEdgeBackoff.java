@@ -662,6 +662,19 @@ public final class SneakEdgeBackoff {
         return start.isBoundedStep() ? delta.y - start.y + deltaY(start) : delta.y;
     }
 
+    /**
+     * The x and z Player#maybeBackOffFromEdge leaves of the delta {@code start} plus one input moves, which Entity#move
+     * collides next; null where the back-off is outside this model or leaves the delta whole.
+     */
+    public static Vec3 backedOffDelta(
+            CultPlayer player, SimulationContext context, PredVector start, double deltaX, double deltaZ) {
+        if (!appliesTo(player, start, context) || deltaY(start) > 0.0D) return null;
+        if (!(Math.abs(deltaX) <= MAX_PROBED_AXIS) || !(Math.abs(deltaZ) <= MAX_PROBED_AXIS)) return null;
+        Vec3 delta = new Vec3(deltaX, deltaY(start), deltaZ);
+        Vec3 backedOff = backOff(player, context.getFromActualPose(), delta, player.getMaxUpStep());
+        return backedOff.x == deltaX && backedOff.z == deltaZ ? null : backedOff;
+    }
+
     /** Player#maybeBackOffFromEdge once its flying, mover, shift and Player#isAboveGround conditions hold. */
     static Vec3 backOff(CultPlayer player, SimpleCollisionBox box, Vec3 delta, float maxDownStep) {
         SimpleCollisionBox probe = new SimpleCollisionBox();

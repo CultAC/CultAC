@@ -20,6 +20,7 @@ import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientKeyInput;
 import ac.cult.cultac.utils.nmsutil.Collisions;
+import ac.cult.cultac.utils.nmsutil.SneakEdgeBackoff;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -374,6 +375,14 @@ public final class ReportedKeyInput {
         Vec3 movement = Collisions.collide(player, box, deltaX, start.y, deltaZ, true);
         offset = Math.min(offset, Math.hypot(movement.x - target.x, movement.z - target.z));
         if (offset <= HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY) return offset;
+
+        // Entity#move backs the delta off a shift edge before it collides, wherever the moved box could fall.
+        Vec3 backedOff = SneakEdgeBackoff.backedOffDelta(player, context, start, deltaX, deltaZ);
+        if (backedOff != null) {
+            Vec3 held = Collisions.collide(player, box, backedOff.x, start.y, backedOff.z, true);
+            offset = Math.min(offset, Math.hypot(held.x - target.x, held.z - target.z));
+            if (offset <= HorizontalAnalyzer.HORIZONTAL_INPUT_UNCERTAINTY) return offset;
+        }
 
         // Direction#axisStepOrder moves the longer horizontal axis first, so the nearest delta can slip past an
         // obstacle's end that a longer delta along a clipped axis meets first: such an axis also reaches its farthest.
