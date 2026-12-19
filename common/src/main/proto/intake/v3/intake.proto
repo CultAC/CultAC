@@ -864,4 +864,18 @@ message Profile {
   repeated string channels = 12;
   // Mods the client reports (Lunar's mod list), sorted; at most 256 names of at most 128 bytes.
   repeated string mods = 13;
+  // Mods the server found by asking the client to resolve their translation keys, each as "id name", sorted; at most
+  // 256 names of at most 128 bytes. Empty unless mod_probe is MOD_PROBE_ANSWERED.
+  repeated string probed_mods = 14;
+  ModProbe mod_probe = 15;
+}
+
+// How the server's translation-key mod probe went for a client.
+enum ModProbe {
+  // The server ran no probe, or the client answered none of it: probed_mods says nothing either way.
+  MOD_PROBE_UNKNOWN = 0;
+  // The client answered: probed_mods lists what it resolved, and a mod it hides is missing.
+  MOD_PROBE_ANSWERED = 1;
+  // The client answered the control keys wrongly, as one that resolves no key or every key does.
+  MOD_PROBE_UNRELIABLE = 2;
 }

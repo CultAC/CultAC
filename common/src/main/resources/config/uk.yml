@@ -71,6 +71,12 @@ linear-interpolation-channels:
 # група. Зміна застосовується після перезавантаження.
 skip-unheld-checks: false
 
+# Ask each Java client once, about two seconds after it joins, which mods from a built-in list it has, by reading back
+# translation keys through an anvil screen the player never sees. The answer is reported with the client profile; it
+# punishes nobody. A client can hide from it, and clients that do not answer stay unknown. On a network, turn it on for
+# the proxy only. A change applies from a player's next join.
+client-mod-probe: false
+
 # Скільки кліків в інвентарі дозволено за один серверний тік?
 # Усі кліки після досягнення цього порогу скасовуються.
 # Встановіть -1, щоб вимкнути.

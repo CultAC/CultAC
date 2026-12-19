@@ -17,6 +17,7 @@ import ac.cult.cultac.platform.api.manager.cloud.CloudPlatformCommandArguments;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.sender.Sender;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.player.modprobe.ModProbeResult;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.MessageUtil;
@@ -353,7 +354,36 @@ public class CultDebug implements BuildableCommand {
                 .thenCompose(listed -> listed);
     }
 
+    /** What the translation-key probe found on {@code target}'s client. */
+    private static void sendProbe(Sender sender, CultPlayer target) {
+        ModProbeResult probe = target.modProbe.result();
+        switch (probe.state()) {
+            case UNKNOWN ->
+                sender.sendMessage(line(
+                        target,
+                        "debug-mods-probe-unknown",
+                        "%prefix% &bMod check for &f%player%&b: not run, or the client gave no answer"));
+            case UNRELIABLE ->
+                sender.sendMessage(line(
+                        target,
+                        "debug-mods-probe-unreliable",
+                        "%prefix% &bMod check for &f%player%&b: the client's answers cannot be trusted"));
+            case ANSWERED -> {
+                sender.sendMessage(line(
+                        target,
+                        "debug-mods-probe-header",
+                        "%prefix% &bMod check found &f%count% &bknown mods on &f%player%",
+                        "%count%",
+                        Integer.toString(probe.mods().size())));
+                for (String mod : probe.mods()) {
+                    sender.sendMessage(line(target, "debug-mods-probe-entry", "&8- &f%mod%", "%mod%", mod));
+                }
+            }
+        }
+    }
+
     private static void sendMods(Sender sender, CultPlayer target, @Nullable ClientMods mods, boolean internal) {
+        sendProbe(sender, target);
         if (mods == null || !mods.lunar()) {
             sender.sendMessage(
                     mods == null
