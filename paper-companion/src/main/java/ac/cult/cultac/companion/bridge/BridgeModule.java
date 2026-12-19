@@ -9,7 +9,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.scheduler.BukkitTask;
 import org.jetbrains.annotations.Nullable;
 
 /** Owns the netty handler, session handshake and server actions. */
@@ -44,7 +43,7 @@ public final class BridgeModule {
     private static @Nullable BridgeInjector injector;
     private static @Nullable BridgeListener listener;
     private static @Nullable TickMarkers markers;
-    private static @Nullable BukkitTask ticker;
+    private static @Nullable Runnable ticker;
 
     /** A shorter configured secret can be guessed offline from a handshake the proxy answers. */
     private static final int MIN_SECRET_BYTES = 16;
@@ -89,9 +88,10 @@ public final class BridgeModule {
                             unsupported);
             return DISABLED;
         }
+        BridgeScheduler scheduler = BridgeScheduler.paper(plugin);
         BridgeService bridge = new BridgeService(
-                key, new PaperPlatform(plugin), plugin.getLogger(), config.getBoolean("debug", false));
-        bridge.addHandler(new ServerActions(plugin, bridge));
+                key, new PaperPlatform(scheduler), plugin.getLogger(), config.getBoolean("debug", false));
+        bridge.addHandler(new ServerActions(scheduler, bridge));
         TickMarkers tickMarkers = new TickMarkers();
         bridge.addHandler(tickMarkers);
         BridgeInjector netty = new BridgeInjector(bridge);
@@ -99,7 +99,7 @@ public final class BridgeModule {
         BridgeListener events = new BridgeListener(bridge);
         Bukkit.getPluginManager().registerEvents(events, plugin);
         Bukkit.getPluginManager().registerEvents(tickMarkers, plugin);
-        ticker = Bukkit.getScheduler().runTaskTimer(plugin, new BridgeTicker(bridge), 20L, 20L);
+        ticker = scheduler.repeat(new BridgeTicker(bridge, scheduler), 20L, 20L);
         service = bridge;
         injector = netty;
         listener = events;
@@ -112,7 +112,7 @@ public final class BridgeModule {
 
     public static void disable() {
         if (service != null) service.closeAll("companion disabled");
-        if (ticker != null) ticker.cancel();
+        if (ticker != null) ticker.run();
         if (listener != null) HandlerList.unregisterAll(listener);
         if (markers != null) HandlerList.unregisterAll(markers);
         if (injector != null) injector.uninstall();

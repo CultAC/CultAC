@@ -210,10 +210,10 @@ final class BridgeService implements CompanionBridge {
             return;
         }
         session.state = BridgeSession.AUTHENTICATED;
-        platform.runMain(() -> open(session));
+        platform.runOnPlayerThread(session.playerId(), () -> open(session));
     }
 
-    /** Main thread; handlers see the session before READY goes out. */
+    /** On the player's thread, so it never overlaps the player's quit; handlers see the session before READY goes out. */
     private void open(BridgeSession session) {
         if (session.state != BridgeSession.AUTHENTICATED) return;
         byte[] proof = BridgeAuth.backendHmac(secret, session.playerId(), session.backendNonce, session.proxyNonce);
@@ -280,6 +280,11 @@ final class BridgeService implements CompanionBridge {
         for (BridgeSession session : ready) sendPlayerFacts(session);
     }
 
+    /** The sessions that are READY; the array is never modified, a change replaces it. Any thread. */
+    BridgeSession[] readySessions() {
+        return ready;
+    }
+
     void sendPlayerFacts(BridgeSession session) {
         PlayerFacts facts = platform.playerFactsChanged(session);
         if (facts != null) session.send(facts);
@@ -332,7 +337,7 @@ final class BridgeService implements CompanionBridge {
                 ready = shrunk;
             }
         }
-        platform.runMain(() -> notifyClosed(session));
+        platform.runOnPlayerThread(session.playerId(), () -> notifyClosed(session));
     }
 
     private void notifyClosed(BridgeSession session) {

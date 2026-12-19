@@ -13,7 +13,15 @@ interface BridgePlatform {
     /** Runs the task on the main thread, inline when already there. */
     void runMain(Runnable task);
 
-    /** Main thread only. */
+    /**
+     * Runs the task on the thread that owns {@code player}, inline when already there, or on the main thread when the
+     * player is gone; a server with one main thread runs it there, as {@link #runMain} does. Any thread.
+     */
+    default void runOnPlayerThread(UUID player, Runnable task) {
+        runMain(task);
+    }
+
+    /** On the player's thread (see {@link #runOnPlayerThread}). */
     @Nullable
     Player player(UUID player);
 
