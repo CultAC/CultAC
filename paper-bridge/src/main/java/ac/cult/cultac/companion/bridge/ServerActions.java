@@ -58,13 +58,7 @@ final class ServerActions implements CompanionMessageHandler {
                             : player.teleportAsync(new Location(
                                     world, teleport.x(), teleport.y(), teleport.z(), teleport.yaw(), teleport.pitch()));
                 });
-            case TeleportToPlayer teleport ->
-                request(session, teleport.requestId(), player -> {
-                    Player target = Bukkit.getPlayer(teleport.target());
-                    return target == null
-                            ? CompletableFuture.completedFuture(false)
-                            : player.teleportAsync(target.getLocation());
-                });
+            case TeleportToPlayer teleport -> teleportToPlayer(session, teleport);
             case ValidationBlock block -> request(session, block.requestId(), player -> validationBlock(player, block));
             case ConsoleExec exec -> consoleExec(session, exec);
             case PlayerState query -> playerState(session, query);
@@ -126,6 +120,28 @@ final class ServerActions implements CompanionMessageHandler {
         Runnable failed = () -> session.send(new Result(requestId, false));
         if (player == null) failed.run();
         else scheduler.player(player, task, failed, 1);
+    }
+
+    /** Reads the target's location on the target's thread, then teleports on the player's. */
+    private void teleportToPlayer(CompanionSession session, TeleportToPlayer teleport) {
+        Player target = Bukkit.getPlayer(teleport.target());
+        if (target == null) {
+            session.send(new Result(teleport.requestId(), false));
+            return;
+        }
+        Runnable failed = () -> session.send(new Result(teleport.requestId(), false));
+        scheduler.player(
+                target,
+                () -> {
+                    if (!target.isOnline()) {
+                        failed.run();
+                        return;
+                    }
+                    Location location = target.getLocation();
+                    request(session, teleport.requestId(), player -> player.teleportAsync(location));
+                },
+                failed,
+                1);
     }
 
     private void consoleExec(CompanionSession session, ConsoleExec exec) {

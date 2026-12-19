@@ -37,6 +37,13 @@ final class PaperPlatform implements BridgePlatform {
     }
 
     @Override
+    public void runForPlayer(BridgeSession session, Runnable task) {
+        if (!(session.player instanceof Player player)) return;
+        if (Bukkit.isOwnedByCurrentRegion(player)) task.run();
+        else scheduler.player(player, task, null, 1);
+    }
+
+    @Override
     public @Nullable Player player(UUID player) {
         return Bukkit.getPlayer(player);
     }

@@ -264,7 +264,7 @@ final class BridgeService implements CompanionBridge {
         }
         CloudFacts facts = platform.cloudFacts();
         if (facts != null) session.send(facts);
-        sendPlayerFacts(session);
+        platform.runForPlayer(session, () -> sendPlayerFacts(session));
         if (!announcedActive) {
             announcedActive = true;
             logger.info("proxy bridge active");

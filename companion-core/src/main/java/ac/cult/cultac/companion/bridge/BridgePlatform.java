@@ -12,6 +12,14 @@ public interface BridgePlatform {
     /** Runs the task on the main thread, inline when already there. */
     void runMain(Runnable task);
 
+    /**
+     * Runs the task on the thread that owns {@code session}'s player, inline when already there; a server with one main
+     * thread runs it inline, as {@link #runMain} already put the caller there. Called on the main thread.
+     */
+    default void runForPlayer(BridgeSession session, Runnable task) {
+        task.run();
+    }
+
     /** Main thread only. */
     @Nullable
     Object player(UUID player);
