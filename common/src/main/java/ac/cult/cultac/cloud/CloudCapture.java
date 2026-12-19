@@ -35,17 +35,23 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.player.PlayerObserver;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
+import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.WireValueDecoder;
 import ac.cult.cultac.protocol.data.IdTable;
 import ac.cult.cultac.protocol.data.ProtocolData;
 import ac.cult.cultac.protocol.data.RegistryNames;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundLogin;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.LogThrottle;
 import ac.cult.cultac.utils.anticheat.LogUtil;
@@ -126,7 +132,7 @@ public final class CloudCapture implements PlayerObserver {
     private static final double PICK_RANGE = 6;
     private static final int MAX_EYES = 8;
     /** The last protocol whose packet ids and player text codecs a capture knows. */
-    static final int LAST_PROTOCOL = ProtocolVersion.MODEL.protocol();
+    static final int LAST_PROTOCOL = ProtocolVersion.NEWEST.protocol();
     /** Segments discarded because no backend was named for them in time. */
     static final AtomicLong unbound = new AtomicLong();
     /** Diagnostics cuts dropped because their player's loop already had {@link #MAX_WAITING_CUTS} to take. */
@@ -137,6 +143,13 @@ public final class CloudCapture implements PlayerObserver {
     private static final Map<Integer, StreamIds> STREAM_IDS = new ConcurrentHashMap<>();
     private static final List<String> REGISTRIES = List.of("minecraft:damage_type", "minecraft:enchantment");
     private static final LogThrottle THROTTLE = new LogThrottle();
+    /** An attack's slot in {@link #attackOrdinals}: sent in a tick whose end the timer rejected. */
+    private static final int HELD_ATTACK = -1;
+    /** An attack's slot in {@link #attackOrdinals}: indexed by a reach check with no attack seen to match it. */
+    private static final int UNMATCHED_ATTACK = -2;
+    /** Attacks one reach check indexes between two measures that keep their ordinals; later ones send no geometry. */
+    private static final int MAX_MATCHED_ATTACKS = 256;
+
     private static final List<Class<? extends ReachCheck>> REACH_CHECKS =
             List.of(PlayerReach.class, EntityReach.class, BedrockPlayerReach.class, BedrockEntityReach.class);
     /** The checks whose flags carry their verbose; none of their verbose holds text a player wrote. */
@@ -246,9 +259,33 @@ public final class CloudCapture implements PlayerObserver {
     // Touched only on the player's packet thread.
     private int sightTarget = -1;
     private ReachCheck sightCheck;
+    /** {@link #REACH_CHECKS}' instances of the player; null until the first tick end looks them up. */
+    private ReachCheck[] reachChecks;
     private int sinceAttack;
     /** Where the client stood at the end of its previous tick, which its pick this tick starts from. */
     private Vec3 sightOrigin;
+    /** The attacks the client sent since its last tick end, early-cancelled ones included: the next one's ordinal. */
+    private int frameAttacks;
+    /**
+     * Per reach check, by the index it gave each attack since it last measured: the attack's ordinal among the attacks
+     * its client tick sent, HELD_ATTACK or UNMATCHED_ATTACK. Valid while {@code acceptedClientTick} is
+     * {@link #attackOrdinalsAt}.
+     */
+    private int[][] attackOrdinals;
+    /** Per reach check, the attacks {@link #attackOrdinals} holds. */
+    private int[] matchedAttacks;
+    /** Per reach check, its {@link ReachCheck#measures()} as {@link #matchAttack} last read it. */
+    private int[] matchedMeasures;
+    /** Per reach check, the attacks of the tick last ended that it measured at that end with a known ordinal. */
+    private int[] endedAttacks;
+    /** {@code acceptedClientTick} the {@link #attackOrdinals} belong to; the reach checks measure them at its end. */
+    private int attackOrdinalsAt;
+    /** Whether matching failed since {@link #attackOrdinalsAt}, leaving every ordinal of that tick unknown. */
+    private boolean attackOrdinalsLost;
+    /** Whether a move sent since the client's last tick end was cancelled, leaving where the client stands unknown. */
+    private boolean moveCancelled;
+    /** {@code clientTickEnds} at the last client tick end this capture closed, whether accepted, rejected or failed. */
+    private long closedTickEnd = -1;
 
     // Touched only on the channel's event loop.
     private int tickEnd = -1;
@@ -475,6 +512,11 @@ public final class CloudCapture implements PlayerObserver {
 
     @Override
     public void received(ServerboundPacket packet, boolean cancelled) {
+        if (packet instanceof ServerboundInteract interact && interact.action() == InteractAction.ATTACK) {
+            matchAttack(frameAttacks++);
+        } else if (cancelled && (packet instanceof ServerboundMovePlayer || packet instanceof ServerboundMoveVehicle)) {
+            moveCancelled = true;
+        }
         boolean swap = packet instanceof ServerboundPlayerAction action
                 && action.action() == PlayerAction.SWAP_ITEM_WITH_OFFHAND;
         if (!swap && !(packet instanceof InventoryClick || packet instanceof ServerboundSetCarriedItem)) return;
@@ -1356,8 +1398,39 @@ public final class CloudCapture implements PlayerObserver {
         return sent;
     }
 
+    /**
+     * A handler threw on {@code packet}, so {@link #received} never saw it. An attack keeps its ordinal, and a move
+     * leaves where the client stands unknown. A tick end whose handlers threw before it was closed still closes, with
+     * a verdict of its own: the geometry of the attacks a reach check measured before the failure, and no sight.
+     */
+    @Override
+    public void receiveFailed(PacketType<?> type, ServerboundPacket packet) {
+        if (packet instanceof ServerboundInteract interact && interact.action() == InteractAction.ATTACK) {
+            matchAttack(frameAttacks++);
+        } else if (packet instanceof ServerboundMovePlayer || packet instanceof ServerboundMoveVehicle) {
+            moveCancelled = true;
+        } else if (type == ServerboundPackets.CLIENT_TICK_END && closedTickEnd != player.clientTickEnds.get()) {
+            closedTickEnd = player.clientTickEnds.get();
+            int[] ended = endAttacks();
+            sightOrigin = null;
+            moveCancelled = false;
+            List<IntakeWire.Geometry> measured = List.of();
+            if (ended != null && !idle && streaming()) {
+                try {
+                    measured = geometries(attackOrdinals, ended, true);
+                } catch (Throwable failure) {
+                    failed("reach geometry", failure);
+                }
+            }
+            closed("failed tick end", measured);
+        }
+    }
+
     @Override
     public void tickEnded() {
+        closedTickEnd = player.clientTickEnds.get();
+        int[] ended = endAttacks();
+        moveCancelled = false;
         if (idle) {
             if (sightOrigin != null) sightOrigin = null;
             return;
@@ -1371,7 +1444,7 @@ public final class CloudCapture implements PlayerObserver {
         IntakeWire.Target seen = null;
         if (streaming) {
             try {
-                measured = geometries();
+                measured = geometries(attackOrdinals, ended, false);
                 seen = sight();
             } catch (Throwable failure) {
                 failed("reach geometry", failure);
@@ -1396,33 +1469,182 @@ public final class CloudCapture implements PlayerObserver {
         }
     }
 
-    /** The lag-compensated geometry of each attack the reach checks measured this tick, in packet order. */
-    private List<IntakeWire.Geometry> geometries() {
+    /**
+     * The timer rejected the client's tick end. The tick's verdict carries its flags and setbacks, its engine state,
+     * and no geometry or sight: the reach checks measure its attacks at the next accepted tick end, with that tick's
+     * look.
+     */
+    @Override
+    public void tickRejected() {
+        closedTickEnd = player.clientTickEnds.get();
+        endAttacks();
+        sightOrigin = moveCancelled || !streaming() ? null : new Vec3(player.x, player.y, player.z);
+        moveCancelled = false;
+        closed("rejected tick end", List.of());
+    }
+
+    /** The verdict of a tick end without sight: its flags, setbacks, engine state and {@code attacks}' geometry. */
+    private void closed(String what, List<IntakeWire.Geometry> attacks) {
+        if (idle) return;
+        long index = player.clientTickEnds.get();
+        long handled = handledTickEnds.incrementAndGet() + handledOffset;
+        List<IntakeWire.Flag> flags = tickFlags.drain();
+        List<IntakeWire.Setback> setbacks = tickFlags.drainSetbacks();
+        try {
+            Channel tapped = channel;
+            if (tapped == null || unstreamed || !capturing) return;
+            IntakeWire.Engine state = engine.rejected();
+            long bits = conditions() | engine.conditions();
+            EventLoop loop = tapped.eventLoop();
+            if (loop.inEventLoop()) {
+                verdict(index, handled, bits, flags, setbacks, null, attacks, state);
+            } else {
+                loop.execute(() -> verdict(index, handled, bits, flags, setbacks, null, attacks, state));
+            }
+        } catch (Throwable failure) {
+            failed(what, failure);
+        }
+    }
+
+    /**
+     * The lag-compensated geometry of each attack the reach checks measured this tick, in packet order, each at its
+     * ordinal among the attacks the client sent this tick: the first {@code ended} of each check's are this tick's, at
+     * the ordinals {@code ordinals} holds, and the others send none, as do all when {@code ended} is null. The last
+     * attacked target is the sight's either way. With {@code endedOnly}, only checks that measured some of this
+     * tick's attacks count: another may not have measured at all.
+     */
+    private List<IntakeWire.Geometry> geometries(int[][] ordinals, int[] ended, boolean endedOnly) {
         List<IntakeWire.Geometry> geometries = List.of();
         int last = -1;
-        for (int c = 0; c < REACH_CHECKS.size(); c++) {
-            ReachCheck check = player.checkManager.getCheck(REACH_CHECKS.get(c));
+        ReachCheck[] checks = reachChecks();
+        for (int c = 0; c < checks.length; c++) {
+            if (endedOnly && ended[c] == 0) continue;
+            ReachCheck check = checks[c];
             List<ReachCheck.MeasuredAttack> attacks = check.measuredAttacks();
             for (int a = 0; a < attacks.size(); a++) {
                 ReachCheck.MeasuredAttack attack = attacks.get(a);
-                if (geometries.isEmpty()) geometries = new ArrayList<>();
-                geometries.add(geometry(attack));
                 if (attack.index() > last) {
                     last = attack.index();
                     sightTarget = attack.entityId();
                     sightCheck = check;
                     sinceAttack = 0;
                 }
+                int index = attack.index();
+                int ordinal = ended == null || index >= ended[c] ? UNMATCHED_ATTACK : ordinals[c][index];
+                if (ordinal < 0) continue;
+                if (geometries.isEmpty()) geometries = new ArrayList<>();
+                geometries.add(geometry(attack, ordinal));
             }
         }
         return geometries;
     }
 
     /**
+     * Matches the client's attack {@code ordinal} to the index each reach check gave it, if any: a check that counted
+     * no attack since this one's dispatch began never indexed it, as when an earlier handler cancelled it. A check that
+     * measured since its last match, at a tick end that closed no tick, measured the attacks matched before and
+     * indexes from 0 again.
+     */
+    private void matchAttack(int ordinal) {
+        try {
+            ReachCheck[] checks = reachChecks();
+            if (attackOrdinals == null) {
+                attackOrdinals = new int[checks.length][8];
+                matchedAttacks = new int[checks.length];
+                matchedMeasures = new int[checks.length];
+                endedAttacks = new int[checks.length];
+            }
+            if (attackOrdinals(player.packetStateData.acceptedClientTick) == null) return;
+            for (int c = 0; c < checks.length; c++) {
+                int measures = checks[c].measures();
+                if (measures != matchedMeasures[c]) {
+                    matchedMeasures[c] = measures;
+                    matchedAttacks[c] = 0;
+                }
+                int pending = checks[c].pendingAttacks();
+                int matched = matchedAttacks[c];
+                if (pending < matched) {
+                    attackOrdinalsLost = true;
+                    return;
+                }
+                if (pending == matched || pending > MAX_MATCHED_ATTACKS) continue;
+                if (pending > attackOrdinals[c].length) {
+                    attackOrdinals[c] = Arrays.copyOf(attackOrdinals[c], Math.min(MAX_MATCHED_ATTACKS, pending * 2));
+                }
+                Arrays.fill(attackOrdinals[c], matched, pending - 1, UNMATCHED_ATTACK);
+                attackOrdinals[c][pending - 1] = ordinal;
+                matchedAttacks[c] = pending;
+            }
+        } catch (Throwable failure) {
+            attackOrdinalsLost = true;
+            failed("reach geometry", failure);
+        }
+    }
+
+    /**
+     * Closes the attack ordinals of the client's tick at its end. A reach check with no attack pending measured them
+     * and indexes the next tick's from 0; one whose pending attacks are those matched holds them for a later measure,
+     * as after a rejected end; any other count leaves the ordinals unknown until a tick end resets the checks. Returns,
+     * per check, how many of the attacks it measured have a known ordinal, null when none do.
+     */
+    private int[] endAttacks() {
+        frameAttacks = 0;
+        int[][] ordinals = attackOrdinals(player.packetStateData.acceptedClientTick);
+        if (ordinals == null) return null;
+        try {
+            ReachCheck[] checks = reachChecks();
+            int[] ended = endedAttacks;
+            for (int c = 0; c < checks.length; c++) {
+                int pending = checks[c].pendingAttacks();
+                int matched = matchedAttacks[c];
+                if (pending == 0) {
+                    ended[c] = matched;
+                    matchedAttacks[c] = 0;
+                } else if (pending == matched) {
+                    ended[c] = 0;
+                    Arrays.fill(ordinals[c], 0, matched, HELD_ATTACK);
+                } else {
+                    attackOrdinalsLost = true;
+                    return null;
+                }
+            }
+            return ended;
+        } catch (Throwable failure) {
+            attackOrdinalsLost = true;
+            failed("reach geometry", failure);
+            return null;
+        }
+    }
+
+    /**
+     * {@link #attackOrdinals} for the reach checks' attacks at {@code acceptedClientTick} {@code tick}, null when
+     * matching failed. Each tick end, the watchdog's synthetic one included, measures every attack before it.
+     */
+    private int[][] attackOrdinals(int tick) {
+        if (attackOrdinals == null || attackOrdinalsAt != tick) {
+            if (matchedAttacks != null) Arrays.fill(matchedAttacks, 0);
+            attackOrdinalsAt = tick;
+            attackOrdinalsLost = false;
+        }
+        return attackOrdinals == null || attackOrdinalsLost ? null : attackOrdinals;
+    }
+
+    /** The player's {@link #REACH_CHECKS}, in that order; a player keeps its checks. */
+    private ReachCheck[] reachChecks() {
+        ReachCheck[] checks = reachChecks;
+        if (checks == null) {
+            checks = new ReachCheck[REACH_CHECKS.size()];
+            for (int c = 0; c < checks.length; c++) checks[c] = player.checkManager.getCheck(REACH_CHECKS.get(c));
+            reachChecks = checks;
+        }
+        return checks;
+    }
+
+    /**
      * An attack's geometry: the target's reach box (min then max), the candidate eye positions (x, y, z each), and the
      * reach, null when the look misses the box.
      */
-    private IntakeWire.Geometry geometry(ReachCheck.MeasuredAttack attack) {
+    private IntakeWire.Geometry geometry(ReachCheck.MeasuredAttack attack, int ordinal) {
         SimpleCollisionBox box = attack.box();
         List<Double> heights = player.getPossibleEyeHeights();
         int count = Math.min(attack.origins().size() * heights.size(), MAX_EYES);
@@ -1438,7 +1660,7 @@ public final class CloudCapture implements PlayerObserver {
         }
         EntityTypeUtil.EntityKey type = EntityTypeUtil.getKey(attack.type());
         return new IntakeWire.Geometry(
-                attack.index(),
+                ordinal,
                 type.namespace() + ":" + type.path(),
                 new double[] {box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ},
                 at == eyes.length ? eyes : Arrays.copyOf(eyes, at),

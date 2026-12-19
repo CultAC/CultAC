@@ -186,7 +186,7 @@ public final class ClientWorldRegistries {
             ProtocolVersion source,
             Map<String, RegistryTags.Payload> tags,
             boolean contentsReceived) {
-        if (source != ProtocolVersion.MODEL && !contentsReceived) {
+        if (!source.isModel() && !contentsReceived) {
             // RegistryDataCollector.loadOnlyTags keeps the registries and replaces only the supplied tag sets.
             var next = data;
             for (var entry : tags.entrySet())
@@ -194,12 +194,12 @@ public final class ClientWorldRegistries {
             return new Generation(next, timelines, paintings, initialPainting);
         }
         var generation = new Generation(data, timelines, paintings, initialPainting);
-        if (source != ProtocolVersion.MODEL || contentsReceived) {
+        if (!source.isModel() || contentsReceived) {
             var registries = new HashMap<String, List<Definition>>();
             for (String registry : REGISTRIES) {
                 var entries = received.get(registry);
                 List<Definition> values;
-                if (source == ProtocolVersion.MODEL)
+                if (source.isModel())
                     values = entries == null
                             ? List.of()
                             : entries.stream()
@@ -208,10 +208,10 @@ public final class ClientWorldRegistries {
                 else values = older(registry, entries, source);
                 registries.put(registry, values);
             }
-            generation = derive(new Data(registries, source == ProtocolVersion.MODEL ? Map.of() : olderTags(received)));
+            generation = derive(new Data(registries, source.isModel() ? Map.of() : olderTags(received)));
             var paintings = received.get(PAINTINGS);
             // Painting.defineSynchedData reads the client's first received variant.
-            if (source != ProtocolVersion.MODEL
+            if (!source.isModel()
                     && paintings != null
                     && !paintings.isEmpty()
                     && generation
@@ -227,7 +227,7 @@ public final class ClientWorldRegistries {
         var next = generation.data();
         for (var entry : tags.entrySet()) {
             var payload = entry.getValue();
-            if ((source == ProtocolVersion.MODEL ? !contentsReceived || !payload.isEmpty() : !payload.isEmpty())
+            if ((source.isModel() ? !contentsReceived || !payload.isEmpty() : !payload.isEmpty())
                     && REGISTRIES.contains(entry.getKey())) next = withTags(next, entry.getKey(), payload);
         }
         return new Generation(next, generation.timelines(), generation.paintings(), generation.initialPainting());

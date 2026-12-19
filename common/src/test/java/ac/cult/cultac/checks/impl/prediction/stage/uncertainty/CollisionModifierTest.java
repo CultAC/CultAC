@@ -4,17 +4,22 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.collisions.datatypes.VoxelShapeCollisionBox;
 import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.Collisions;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.ArrayList;
+import java.util.List;
 import org.junit.Test;
 
 public class CollisionModifierTest {
@@ -82,8 +87,9 @@ public class CollisionModifierTest {
     }
 
     @Test
-    public void floorPenetrationRecoveryKeepsPositiveClip() {
+    public void tinyFloorPenetrationRecoveryDoesNotCommitPosition() {
         // VoxelShape#collideX keeps d2 <= 1e-7 on a downward move, so feet sunk under 1e-7 into a floor clip upward.
+        // Entity#move still does not setPos: clipped length squared <= 1e-7, with >= 1e-7 removed by collision.
         double fall = -0.0784000015258789D;
         double clip = 5.0E-8D;
         PredVector start = new PredVector(new Vec3(0.0D, fall, 0.0D));
@@ -97,12 +103,13 @@ public class CollisionModifierTest {
         PredVector result =
                 CollisionModifier.transformWithCollisions(context(), collide, start, new Vec3(0.0D, clip, 0.0D), null);
 
-        assertEquals(clip, result.y, 1.0E-12D);
+        assertEquals(0.0D, result.y, 0.0D);
     }
 
     @Test
-    public void ceilingPenetrationRecoveryKeepsNegativeClip() {
+    public void tinyCeilingPenetrationRecoveryDoesNotCommitPosition() {
         // VoxelShape#collideX keeps d2 >= -1e-7 on an upward move, so a head sunk under 1e-7 into a ceiling clips down.
+        // Entity#move's setPos guard likewise prevents this tiny collided displacement from changing position.
         double rise = 0.41999998688697815D;
         double clip = -5.0E-8D;
         PredVector start = new PredVector(new Vec3(0.0D, rise, 0.0D));
@@ -116,7 +123,7 @@ public class CollisionModifierTest {
         PredVector result =
                 CollisionModifier.transformWithCollisions(context(), collide, start, new Vec3(0.0D, clip, 0.0D), null);
 
-        assertEquals(clip, result.y, 1.0E-12D);
+        assertEquals(0.0D, result.y, 0.0D);
     }
 
     @Test
@@ -134,6 +141,39 @@ public class CollisionModifierTest {
                 context(new PacketEntity(EntityTypeIds.HORSE, 1)), collide, start, new Vec3(0.2D, 0.0D, 0.0D), null);
 
         assertEquals(0.0D, result.y, 0.0D);
+    }
+
+    @Test
+    public void prunedCeilingCubesLeaveEveryPoseFaceUnchanged() {
+        Pose[] poses = {Pose.SWIMMING, Pose.CROUCHING, Pose.STANDING};
+        double x = 0.5D, y = 64.0D, z = 0.5D;
+        double lowestTop = GetBoundingBox.getBoundingBoxFromPosAndSize(x, y, z, 0.6F, Pose.SWIMMING.height).maxY;
+        double face = lowestTop - Shapes.EPSILON;
+        SimpleCollisionBox ceiling = new VoxelShapeCollisionBox(Shapes.block(), true).offset(0.0D, 66.0D, 0.0D);
+        int pruned = 0;
+        for (double bottom : new double[] {
+            Math.nextDown(Math.nextDown(face)),
+            Math.nextDown(face),
+            face,
+            Math.nextUp(face),
+            Math.nextUp(Math.nextUp(face))
+        }) {
+            VoxelShapeCollisionBox cube = new VoxelShapeCollisionBox(Shapes.block(), true);
+            cube.offset(0.0D, bottom, 0.0D);
+            if (!cube.isUnitCubeWithBottomAtOrBelow(face)) continue;
+            pruned++;
+            for (double reach : new double[] {Shapes.EPSILON, 0.42D, 1.5D}) {
+                for (Pose pose : poses) {
+                    SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(x, y, z, 0.6F, pose.height);
+                    double full = Collisions.collideAxisEachShape(
+                            reach, box, List.of(ceiling, cube), Collisions.Axis.Y, SimpleCollisionBox.AxisEpsilon.JAVA);
+                    double kept = Collisions.collideAxisEachShape(
+                            reach, box, List.of(ceiling), Collisions.Axis.Y, SimpleCollisionBox.AxisEpsilon.JAVA);
+                    assertEquals(Double.doubleToRawLongBits(full), Double.doubleToRawLongBits(kept));
+                }
+            }
+        }
+        assertEquals(3, pruned);
     }
 
     private static SimulationContext context() {

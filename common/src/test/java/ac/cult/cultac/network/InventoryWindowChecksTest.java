@@ -3,6 +3,8 @@ package ac.cult.cultac.network;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.data.ItemDefinition;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.StampedConfig;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsP;
@@ -18,10 +20,13 @@ import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.InventoryPackets;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.data.ModelRegistryData;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
@@ -40,11 +45,16 @@ import ac.cult.cultac.protocol.value.ParticleStatus;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.data.KnownInput;
+import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.InventoryClick;
+import ac.cult.cultac.utils.inventory.ItemTypes;
+import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.inventory.inventory.MenuType;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 import io.netty.buffer.ByteBuf;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
@@ -188,6 +198,326 @@ class InventoryWindowChecksTest {
             check.onDecodedPacketReceive(clickEvent(f, click(0, 36, WindowClickType.PICKUP)));
             verify(check).flag();
         }
+    }
+
+    @Test
+    void aCraftingResultQuickMoveMayFollowTheSwingOfItsOverflowDrop() throws Exception {
+        try (var f = client1_21_11()) {
+            openScreen(f, 21, "minecraft:crafting");
+            fillMainInventory(f);
+            setResult(f, 0);
+            setHotbarResult(f, 63);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, resultClick(21, 0, WindowClickType.QUICK_MOVE, 2, 37, 64)));
+            verify(check, never()).flag();
+        }
+    }
+
+    @Test
+    void aResultTakeThatDropsNothingStillFlags() throws Exception {
+        try (var f = client1_21_11()) {
+            openScreen(f, 21, "minecraft:crafting");
+            fillMainInventory(f);
+            setResult(f, 0);
+            setHotbarResult(f, 63);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click(21, 0, WindowClickType.QUICK_MOVE)));
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, resultClick(21, 0, WindowClickType.PICKUP, 2, 37, 64)));
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, resultClick(21, 0, WindowClickType.SWAP, 2, 37, 64)));
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, resultClick(21, 0, WindowClickType.QUICK_MOVE, 0, 37, 64)));
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, resultClick(21, 0, WindowClickType.QUICK_MOVE, 3, 37, 64)));
+            verify(check, times(5)).flag();
+        }
+        try (var f = client1_21_11()) {
+            openScreen(f, 21, "minecraft:crafting");
+            fillMainInventory(f);
+            setResult(f, 0);
+            setHotbarResult(f, 61);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, resultClick(21, 0, WindowClickType.QUICK_MOVE, 0, 37, 64)));
+            verify(check).flag();
+        }
+        try (var f = client1_21_11()) {
+            openScreen(f, 21, "minecraft:crafting");
+            fillMainInventory(f);
+            setResult(f, 0);
+            f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.HOTBAR_OFFSET, SimItemStack.EMPTY);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, resultClick(21, 0, WindowClickType.QUICK_MOVE, 2, 37, 1)));
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, resultClick(21, 0, WindowClickType.QUICK_MOVE, 2, 37, 64)));
+            verify(check, times(2)).flag();
+        }
+        try (var f = client1_21_11()) {
+            openScreen(f, 21, "minecraft:crafting");
+            fillMainInventory(f);
+            setResult(f, 0);
+            setHotbarResult(f, 63);
+            f.player.getInventory().inventory.getInventoryStorage()
+                    .setItem(Inventory.HOTBAR_OFFSET + 1, ItemUtil.of(ItemTypes.FIRE_CHARGE, 10));
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, resultClick(21, 0, WindowClickType.QUICK_MOVE, 2, 37, 64)));
+            verify(check).flag();
+        }
+    }
+
+    @Test
+    void anInventoryResultQuickMoveMayFollowTheSwingOfItsOverflowDrop() throws Exception {
+        try (var f = client1_21_11()) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            fillMainInventory(f);
+            setResult(f, 0);
+            setHotbarResult(f, 63);
+            assertTrue(f.player.openWindow.mustBeOpen());
+            assertEquals(0, f.player.getInventory().openWindowID);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, resultClick(0, 0, WindowClickType.QUICK_MOVE, 2, 36, 64)));
+            verify(check, never()).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click(0, 9, WindowClickType.QUICK_MOVE)));
+            verify(check).flag();
+        }
+    }
+
+    @Test
+    void aSwingBeforeAResultTakeWithAFreeInventorySlotStillFlags() throws Exception {
+        try (var f = client1_21_11()) {
+            openScreen(f, 21, "minecraft:crafting");
+            fillMainInventory(f);
+            setResult(f, 0);
+            f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.ITEMS_START, SimItemStack.EMPTY);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click(21, 0, WindowClickType.QUICK_MOVE)));
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click(21, 0, WindowClickType.PICKUP)));
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click(21, 0, WindowClickType.SWAP)));
+            verify(check, times(3)).flag();
+        }
+        try (var f = client1_21_11()) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click(0, 0, WindowClickType.QUICK_MOVE)));
+            verify(check).flag();
+        }
+        try (var f = client1_21_11()) {
+            openScreen(f, 23, "minecraft:stonecutter");
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click(23, 1, WindowClickType.QUICK_MOVE)));
+            verify(check).flag();
+        }
+    }
+
+    @Test
+    void aSwingBeforeAResultTakeWhoseClaimsFillTheInventoryWithAnotherItemStillFlags() throws Exception {
+        try (var f = client1_21_11()) {
+            openScreen(f, 21, "minecraft:crafting");
+            setResult(f, 0);
+            Map<Integer, SimItemStack> claims = new HashMap<>();
+            claims.put(0, SimItemStack.EMPTY);
+            for (int slot = 10; slot < 46; slot++) {
+                claims.put(slot, ItemUtil.of(ItemTypes.END_CRYSTAL, 64));
+            }
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(
+                    f, new InventoryClick(21, 0, 0, 0, WindowClickType.QUICK_MOVE, claims, SimItemStack.EMPTY)));
+            verify(check).flag();
+        }
+        try (var f = client1_21_11()) {
+            openScreen(f, 21, "minecraft:crafting");
+            fillMainInventory(f);
+            setResult(f, 0);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(
+                    f,
+                    new InventoryClick(
+                            21, 0, 0, 0, WindowClickType.QUICK_MOVE,
+                            Map.of(0, SimItemStack.EMPTY, 10, result()), SimItemStack.EMPTY)));
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click(21, 0, WindowClickType.SWAP)));
+            verify(check, times(2)).flag();
+        }
+        try (var f = client1_21_11()) {
+            openScreen(f, 21, "minecraft:crafting");
+            fillMainInventory(f);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click(21, 0, WindowClickType.QUICK_MOVE)));
+            verify(check).flag();
+        }
+    }
+
+    @Test
+    void theRecordedCraftingTableOverflowTakeMayFollowItsSwing() throws Exception {
+        try (var f = client1_21_11()) {
+            openScreen(f, 21, "minecraft:crafting");
+            fillMainInventory(f);
+            ItemDefinition sign = modelItem("minecraft:acacia_sign");
+            ItemDefinition planks = modelItem("minecraft:acacia_planks");
+            ItemDefinition stick = modelItem("minecraft:stick");
+            var slots = f.player.getInventory().menu.getSlots();
+            slots.get(0).set(ItemUtil.of(sign, 3));
+            for (int grid = 1; grid <= 6; grid++) slots.get(grid).set(ItemUtil.of(planks, 5));
+            slots.get(8).set(ItemUtil.of(stick, 3));
+            slots.get(40).set(ItemUtil.of(sign, 15));
+            Map<Integer, SimItemStack> claims = new HashMap<>();
+            claims.put(0, ItemUtil.of(sign, 2));
+            for (int grid = 1; grid <= 6; grid++) claims.put(grid, ItemUtil.of(planks, 4));
+            claims.put(8, ItemUtil.of(stick, 2));
+            claims.put(40, ItemUtil.of(sign, 16));
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(
+                    f,
+                    new InventoryClick(
+                            21, 109, 0, 0, WindowClickType.QUICK_MOVE, claims,
+                            ItemUtil.of(planks, 2))));
+            verify(check, never()).flag();
+        }
+    }
+
+    private static ItemDefinition modelItem(String key) {
+        return DataTables.defaults()
+                .items()
+                .get(ModelRegistryData.load(ProtocolVersion.MODEL).registry("minecraft:item").id(key));
+    }
+
+    private static SimItemStack result() {
+        return ItemUtil.of(ItemTypes.FIRE_CHARGE, 3);
+    }
+
+    private static void setResult(RecordReceiveFixture f, int slot) {
+        f.player.getInventory().menu.getSlots().get(slot).set(result());
+    }
+
+    private static void setHotbarResult(RecordReceiveFixture f, int count) {
+        f.player.getInventory().inventory.getInventoryStorage()
+                .setItem(Inventory.HOTBAR_OFFSET, ItemUtil.of(ItemTypes.FIRE_CHARGE, count));
+    }
+
+    private static InventoryClick resultClick(
+            int window, int resultSlot, WindowClickType type, int resultLeft, int hotbarSlot, int hotbarCount) {
+        Map<Integer, SimItemStack> claims = new HashMap<>();
+        claims.put(
+                resultSlot,
+                resultLeft == 0
+                        ? SimItemStack.EMPTY
+                        : ItemUtil.of(ItemTypes.FIRE_CHARGE, resultLeft));
+        claims.put(hotbarSlot, ItemUtil.of(ItemTypes.FIRE_CHARGE, hotbarCount));
+        return new InventoryClick(window, 0, resultSlot, 0, type, claims, SimItemStack.EMPTY);
+    }
+
+    private static void fillMainInventory(RecordReceiveFixture f) {
+        var storage = f.player.getInventory().inventory.getInventoryStorage();
+        for (int slot = Inventory.ITEMS_START; slot < Inventory.ITEMS_END; slot++) {
+            storage.setItem(slot, ItemUtil.of(ItemTypes.END_CRYSTAL, 64));
+        }
+    }
+
+    @Test
+    void aSwingBeforeAClickNoResultTakeCanDropStillFlags() throws Exception {
+        try (var f = client1_21_11()) {
+            openScreen(f, 21, "minecraft:crafting");
+            fillMainInventory(f);
+            setResult(f, 0);
+            setHotbarResult(f, 63);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click(21, 1, WindowClickType.QUICK_MOVE)));
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click(22, 0, WindowClickType.QUICK_MOVE)));
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click(21, 0, WindowClickType.PICKUP_ALL)));
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, resultClick(21, 0, WindowClickType.QUICK_MOVE, 2, 37, 64)));
+            verify(check, times(4)).flag();
+        }
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
+            openScreen(f, 21, "minecraft:crafting");
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click(21, 0, WindowClickType.QUICK_MOVE)));
+            verify(check).flag();
+        }
+        try (var f = client1_21_11()) {
+            openScreen(f, 22, "minecraft:generic_9x3");
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, click(22, 0, WindowClickType.QUICK_MOVE)));
+            verify(check).flag();
+        }
+        try (var f = client1_21_11()) {
+            openScreen(f, 23, "minecraft:stonecutter");
+            fillMainInventory(f);
+            setResult(f, 1);
+            setHotbarResult(f, 63);
+            var check = spy(new MultiActionsS(f.player));
+            doReturn(true).when(check).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, resultClick(23, 1, WindowClickType.QUICK_MOVE, 2, 29, 64)));
+            verify(check, never()).flag();
+            check.onDecodedPacketReceive(swing(f));
+            check.onDecodedPacketReceive(clickEvent(f, resultClick(23, 1, WindowClickType.PICKUP, 2, 29, 64)));
+            verify(check).flag();
+        }
+    }
+
+    private static RecordReceiveFixture client1_21_11() throws Exception {
+        var f = new RecordReceiveFixture(ProtocolVersion.V1_21_11);
+        Field version = CultPlayer.class.getDeclaredField("resolvedClientVersion");
+        version.setAccessible(true);
+        version.set(f.player, ClientVersion.V_1_21_11);
+        return f;
+    }
+
+    private static PacketReceiveEvent<ServerboundSwing> swing(RecordReceiveFixture f) {
+        return new PacketReceiveEvent<>(f.user, ConnectionPhase.PLAY, ServerboundPackets.SWING, ServerboundSwing.PUNCH);
+    }
+
+    private static void openScreen(RecordReceiveFixture f, int id, String menuType) {
+        if (f.user.getPlayer() == null) f.user.bind(mock(PlatformPlayer.class));
+        var packet = new ClientboundOpenScreen(id, menuType);
+        var event = new PacketSendEvent<>(f.user, ConnectionPhase.PLAY, ClientboundPackets.OPEN_SCREEN, packet, false);
+        f.player.openWindow.onServerWindow(event, id, MenuType.fromRegistryKey(menuType));
+        f.player.getInventory().onOpenScreen(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+        for (int transaction = 1; transaction <= f.player.lastTransactionSent.get(); transaction++) {
+            acknowledge(f, transaction);
+        }
+        assertTrue(f.player.openWindow.mustBeOpen());
+        assertEquals(id, f.player.getInventory().openWindowID);
     }
 
     @Test

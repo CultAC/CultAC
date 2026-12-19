@@ -76,6 +76,22 @@ public final class JavaInsideBlockEffects {
                 callbacks);
     }
 
+    /** The box holding every block {@link #scan}, {@link #resolve} and {@link #travelFall} read for {@code movement}. */
+    public static SimpleCollisionBox reach(PredictionResult result, Vec3 movement) {
+        var context = result.getSimulationContext();
+        Vec3 start = context.getStart();
+        Vec3 contextEnd = context.getEnd();
+        SimpleCollisionBox to = context.getToActualPose(new SimpleCollisionBox())
+                .offset(
+                        start.x + movement.x - contextEnd.x,
+                        start.y + movement.y - contextEnd.y,
+                        start.z + movement.z - contextEnd.z);
+        return to.copy()
+                .offset(movement.x * -1.0, movement.y * -1.0, movement.z * -1.0)
+                .union(to)
+                .inflate(1.0, 1.0, 1.0);
+    }
+
     /** The actor tick's Entity#applyEffectsFromBlocks passes after the move {@code moved} of {@code result}. */
     public static State resolve(
             CultPlayer player, PredictionResult result, Scan scan, JavaFallDistance.Moved moved, Vec3 velocity) {

@@ -240,7 +240,12 @@ class FlushProofRegressionTest {
             f.fixture.channel.releaseOutbound();
             open(f.fixture);
             send(f.fixture, new ClientboundMoveVehicle(new Vec3d(8.5, 64, .5), 0, 0));
-            send(f.fixture, new ClientboundSetPassengers(100, java.util.List.of()));
+            // The server's own passenger list: its codec only reads, so the frame goes out as the server wrote it.
+            ByteBuf dismount = f.fixture.id(ClientboundPackets.SET_PASSENGERS, "set_passengers");
+            Wire.writeVarInt(dismount, 100);
+            Wire.writeVarInt(dismount, 0);
+            var written = f.fixture.channel.write(dismount);
+            assertFalse(written.isDone() && !written.isSuccess(), () -> String.valueOf(written.cause()));
             // ClientPacketListener#handleMoveVehicle sends the echo before the client handles any later packet.
             answerPingsBefore(f.fixture, "minecraft:move_vehicle");
             var echo = new ServerboundMoveVehicle(new Vec3d(8.5, 64, .5), 0, 0, false, false);

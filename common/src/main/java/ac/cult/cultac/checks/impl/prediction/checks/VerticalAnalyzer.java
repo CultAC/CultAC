@@ -19,7 +19,7 @@ public class VerticalAnalyzer implements EngineCheck {
         Vec3 target = result.getTarget();
         Vec3 closest = result.getAcceptedClosestToTarget();
 
-        if (VANILLA_STEP_PROOF.isInvalidStep(player, result)) {
+        if (VANILLA_STEP_PROOF.isInvalidStep(player, result, lastResult)) {
             final InvalidStep invalidStep = player.checkManager.getInvalidStep();
             result.addFlag(invalidStep, () -> "", 1);
         }

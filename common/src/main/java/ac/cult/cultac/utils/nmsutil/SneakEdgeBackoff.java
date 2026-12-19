@@ -160,15 +160,25 @@ public final class SneakEdgeBackoff {
             for (float speed : speeds) {
                 Vec3 delta = delta(player, context, start, water, itemUse, movingSlowlyFactor, speed);
                 if (delta == null) return null;
-                Vec3 backedOff = backOff(player, box, delta, player.getMaxUpStep());
-                Vec3 moved = positionChange(
-                        backedOff, Collisions.collide(player, box, backedOff.x, backedOff.y, backedOff.z, onGround));
+                // A rising delta moves whole and lifts the client; a move that does not rise keeps the back-off.
+                boolean rising = end.y > 0.0D && risingDeltaY(delta, start) > 0.0D;
+                Vec3 backedOff = rising ? delta : backOff(player, box, delta, player.getMaxUpStep());
+                Vec3 collided = Collisions.collide(player, box, backedOff.x, backedOff.y, backedOff.z, onGround);
+                Vec3 moved = positionChange(backedOff, collided);
                 double distance = Math.hypot(end.x - moved.x, end.z - moved.z);
                 double input = Math.hypot(delta.x - start.x, delta.z - start.z);
                 if (distance > nearest || distance == nearest && input <= longestInput) continue;
                 nearest = distance;
                 longestInput = input;
-                shift = new double[] {backedOff.x - delta.x, backedOff.z - delta.z, (double) speed * itemUse};
+                // Entity#move can record a horizontal collision without calling setPos. For that stationary
+                // target the position shift removes the whole attempted move, including the gap to the wall.
+                boolean stationaryContact = player.getClientVersion() == ClientVersion.V_1_21_11
+                        && end.lengthSqr() == 0.0D
+                        && moved.lengthSqr() == 0.0D
+                        && (collided.x != 0.0D && !CultMath.equal(backedOff.x, collided.x)
+                                || collided.z != 0.0D && !CultMath.equal(backedOff.z, collided.z));
+                Vec3 displacement = stationaryContact ? moved : backedOff;
+                shift = new double[] {displacement.x - delta.x, displacement.z - delta.z, (double) speed * itemUse};
             }
         }
         return shift;
@@ -434,7 +444,10 @@ public final class SneakEdgeBackoff {
         if (delta == null) return null;
 
         SimpleCollisionBox box = context.getFromActualPose();
-        Vec3 backedOff = backOff(player, box, delta, player.getMaxUpStep());
+        PredVector initial = result.getInitialStartingVel();
+        Vec3 backedOff = risingDeltaY(delta, initial) > 0.0D
+                ? delta
+                : backOff(player, box, delta, player.getMaxUpStep());
 
         // Entity#collide steps from Entity#onGround at the move's start, and Entity#move skips setPos for a collided
         // move shorter than 1e-7 that the backoff left.
@@ -478,22 +491,48 @@ public final class SneakEdgeBackoff {
                         : ClientKeyInput.onFootTravelInput(
                                 player, context, keys, itemUseMultiplier, movingSlowlyFactor, speed);
         if (input == null) return null;
-        // Entity#baseTick's updateInWaterStateAndDoFluidPushing adds the water current before LocalPlayer#aiStep.
-        // From 26.4 EntityFluidInteraction#applyCurrentsTo adds the touched fluids' one summed impulse.
-        Vec3 current = !water
-                ? null
-                : WaterCurrent.sumsImpulses(player)
-                        ? summedCurrent(player, context, start)
-                        : WaterCurrent.calculateWaterCurrent(player, context, context.getStart(), start);
+        Vec3 current = current(player, context, start, water);
         double startX = current == null ? start.x : start.x + current.x;
         double startY = current == null ? start.y : start.y + current.y;
         double startZ = current == null ? start.z : start.z + current.z;
-        // LocalPlayer#aiStep's goDownInWater adds -0.04F while shift is held in water, before travel.
-        double deltaY = water ? startY + (double) -0.04F : startY;
-        if (water && context.getWorldData().isSwimming()) deltaY = swimPull(player, context, deltaY);
-        Vec3 delta = new Vec3(startX + input.x, deltaY, startZ + input.z);
+        Vec3 delta = new Vec3(startX + input.x, heldDeltaY(player, context, startY, water), startZ + input.z);
         if (!(Math.abs(delta.x) <= MAX_PROBED_AXIS) || !(Math.abs(delta.z) <= MAX_PROBED_AXIS)) return null;
         return delta;
+    }
+
+    /**
+     * Whether Player#maybeBackOffFromEdge leaves the delta from {@code initial} whole for its rise in every water state
+     * the client may hold while shift is held.
+     */
+    public static boolean deltaRises(CultPlayer player, SimulationContext context, PredVector initial) {
+        if (!appliesTo(player)) return initial.y > 0.0D;
+        for (boolean water : waterStates(context)) {
+            Vec3 current = current(player, context, initial, water);
+            double startY = current == null ? initial.y : initial.y + current.y;
+            if (!(heldDeltaY(player, context, startY, water) > 0.0D)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Entity#baseTick's updateInWaterStateAndDoFluidPushing adds the water current before LocalPlayer#aiStep. From
+     * 26.4 EntityFluidInteraction#applyCurrentsTo adds the touched fluids' one summed impulse.
+     */
+    private static Vec3 current(CultPlayer player, SimulationContext context, PredVector start, boolean water) {
+        if (!water) return null;
+        return WaterCurrent.sumsImpulses(player)
+                ? summedCurrent(player, context, start)
+                : WaterCurrent.calculateWaterCurrent(player, context, context.getStart(), start);
+    }
+
+    /**
+     * The delta's y from {@code startY} with shift held: LocalPlayer#aiStep's goDownInWater adds -0.04F in water, then
+     * LivingEntity#aiStep zeroes a y under 0.003, and Player#travel pulls a swimmer's y toward its look.
+     */
+    private static double heldDeltaY(CultPlayer player, SimulationContext context, double startY, boolean water) {
+        double deltaY = water ? startY + (double) -0.04F : startY;
+        if (Math.abs(deltaY) < 0.003D) deltaY = 0.0D;
+        return water && context.getWorldData().isSwimming() ? swimPull(player, context, deltaY) : deltaY;
     }
 
     private static Vec3 summedCurrent(CultPlayer player, SimulationContext context, Vec3 velocity) {
@@ -548,8 +587,8 @@ public final class SneakEdgeBackoff {
                 && start != null
                 && !start.isTickSkip()
                 && !start.isJump()
-                && !start.isKnockback()
-                && !(deltaY(start) > 0.0D)
+                // In water the delta's y holds goDownInWater and the movement threshold; risingDeltaY reads it per state.
+                && (!(deltaY(start) > 0.0D) || world.getInWater() != DesyncStatus.FALSE)
                 && isAboveGround(player, start, context)
                 && world.getInLava() == DesyncStatus.FALSE
                 && world.getClimbingAtStart() == DesyncStatus.FALSE
@@ -612,6 +651,15 @@ public final class SneakEdgeBackoff {
                         0.0,
                         0.0,
                         maxDownStep - fallDistance);
+    }
+
+    /**
+     * The y of {@code delta}, built from {@code start}, that Player#maybeBackOffFromEdge reads: above 0 it leaves the
+     * delta whole. In water it holds LocalPlayer#aiStep's goDownInWater and Player#travel's swim pull, and never a
+     * step's rise.
+     */
+    private static double risingDeltaY(Vec3 delta, PredVector start) {
+        return start.isBoundedStep() ? delta.y - start.y + deltaY(start) : delta.y;
     }
 
     /** Player#maybeBackOffFromEdge once its flying, mover, shift and Player#isAboveGround conditions hold. */

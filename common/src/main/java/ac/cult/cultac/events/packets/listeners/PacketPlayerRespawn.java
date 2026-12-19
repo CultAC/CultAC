@@ -145,7 +145,13 @@ public class PacketPlayerRespawn {
         player.entityID = packet.playerId();
         if (!player.isBedrockMovement()) {
             player.compensatedEntities.serverPositionsMap.clear();
+            player.compensatedEntities.clientItems.levelDropSent();
             player.getSetbackTeleportUtil().loginSent();
+        } else {
+            // Geyser's JavaLoginTranslator switches dimension, and DimensionUtils#switchDimension runs
+            // EntityCache#removeAllEntities, before the ping after LOGIN.
+            player.compensatedEntities.clientItems.levelDropSent();
+            player.latencyUtils.addRealTimeTaskNext(player.compensatedEntities.clientItems::levelDropHandled);
         }
         clearFairReachLevel(player);
         player.compensatedEntities.vehicles.clearServerVehicle();
@@ -154,7 +160,7 @@ public class PacketPlayerRespawn {
         // speed (SessionPlayerEntity#resetAttributes). The first LOGIN precedes the actor's creation.
         if (player.isBedrockMovement()) freshSelf.keepBedrockActorFrom(player.compensatedEntities.playerEntity);
         player.compensatedEntities.loginsSent++;
-        player.compensatedEntities.playerEntity = freshSelf;
+        player.compensatedEntities.setSelf(freshSelf);
         // ClientPacketListener#handleLogin clears clientLoaded until ServerboundPlayerLoadedPacket.
         player.packetStateData.playerLoadedIntoLevel = false;
         player.packetStateData.lastSentTickPosition = null;
@@ -312,6 +318,7 @@ public class PacketPlayerRespawn {
 
         if (worldChange) {
             player.compensatedEntities.serverPositionsMap.clear();
+            player.compensatedEntities.clientItems.levelDropSent();
             clearFairReachLevel(player);
             player.compensatedWorld.serverWorldChangeSent();
         }
@@ -394,7 +401,10 @@ public class PacketPlayerRespawn {
             final SimulationProcessor simulation = player.checkManager.getListener(SimulationProcessor.class);
             simulation.handleRespawn();
             // ClientPacketListener#handleRespawn copies the old delta movement only with KEEP_ENTITY_DATA.
-            if (!keepEntityData && !player.isBedrockMovement()) simulation.seedStartingVelocity(Vec3.ZERO);
+            if (!keepEntityData && !player.isBedrockMovement()) {
+                simulation.seedStartingVelocity(Vec3.ZERO);
+                simulation.dropCarriedPush();
+            }
             player.compensatedFireworks.localPlayerReplaced(keepEntityData);
             final BadPacketsE badPacketsE = player.checkManager.getListener(BadPacketsE.class);
             badPacketsE.handleRespawn(); // Reminder ticks reset
@@ -436,7 +446,7 @@ public class PacketPlayerRespawn {
             } else if (keepEntityData) {
                 respawnedSelf.keepEntityDataFrom(oldSelf);
             }
-            player.compensatedEntities.playerEntity = respawnedSelf;
+            player.compensatedEntities.setSelf(respawnedSelf);
             // Same self-instance replacement as login: re-seed the identity-compared camera
             // deque from the new self or isSelf() is permanently false after respawn.
             player.cameraEntity.reset();

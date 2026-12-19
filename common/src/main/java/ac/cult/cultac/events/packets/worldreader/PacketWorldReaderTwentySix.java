@@ -22,7 +22,7 @@ public class PacketWorldReaderTwentySix extends BasePacketWorldReader {
     public void handleMapChunk(CultPlayer player, PacketSendEvent<Chunk> event, Chunk packet) {
         var dimension = player.compensatedWorld.getLastClientboundDimension();
         CachedSection[] chunks = new CachedSection[dimension.sectionCount()];
-        int[][] biomes = new int[chunks.length][];
+        PalettedSection[] biomes = new PalettedSection[chunks.length];
         int biomeSize = biomeRegistrySize(player);
         if (packet.decodedSections() != null) {
             if (packet.decodedSections().size() != chunks.length)
@@ -31,7 +31,9 @@ public class PacketWorldReaderTwentySix extends BasePacketWorldReader {
                 var section = packet.decodedSections().get(i);
                 chunks[i] = CachedSection.received(
                         section.takeBlocks(), section.nonEmptyBlockCount(), section.knownFluidCount());
-                biomes[i] = section.biomeValues();
+                PalettedSection biome = section.biomeSection();
+                biome.validateCodes();
+                biomes[i] = biome;
             }
         } else {
             var bytes = Unpooled.wrappedBuffer(packet.sections());
@@ -42,7 +44,9 @@ public class PacketWorldReaderTwentySix extends BasePacketWorldReader {
                     int fluids = bytes.readShort();
                     var pool = SectionPool.existing(dimension.dimension(), packet.x(), i, packet.z());
                     chunks[i] = CachedSection.received(PalettedSection.readBlocks(bytes, pool), nonEmpty, fluids);
-                    biomes[i] = PalettedSection.readBiomeValues(bytes, biomeSize);
+                    PalettedSection biome = PalettedSection.readSharedBiomes(bytes, biomeSize);
+                    biome.validateCodes();
+                    biomes[i] = biome;
                 }
             } finally {
                 bytes.release();
@@ -87,20 +91,25 @@ public class PacketWorldReaderTwentySix extends BasePacketWorldReader {
     @Override
     public void handleBiomes(CultPlayer player, PacketSendEvent<?> event, ChunkBiomes packet) {
         var dimension = player.compensatedWorld.getLastClientboundDimension();
-        var decoded = new ArrayList<int[][]>(packet.chunks().size());
+        var decoded = new ArrayList<PalettedSection[]>(packet.chunks().size());
         int biomeSize = biomeRegistrySize(player);
         for (var chunk : packet.chunks()) {
-            int[][] values = new int[dimension.sectionCount()][];
+            PalettedSection[] values = new PalettedSection[dimension.sectionCount()];
             if (chunk.decodedSections() != null) {
                 if (chunk.decodedSections().size() != values.length)
                     throw new IllegalArgumentException("Biome section count differs from the received dimension");
-                for (int i = 0; i < values.length; i++)
-                    values[i] = chunk.decodedSections().get(i).biomeValues();
+                for (int i = 0; i < values.length; i++) {
+                    PalettedSection biome = chunk.decodedSections().get(i).biomeSection();
+                    biome.validateCodes();
+                    values[i] = biome;
+                }
             } else {
                 var bytes = Unpooled.wrappedBuffer(chunk.sections());
                 try {
                     for (int index = 0; index < values.length; index++) {
-                        values[index] = PalettedSection.readBiomes(bytes, biomeSize);
+                        PalettedSection biome = PalettedSection.readSharedBiomes(bytes, biomeSize);
+                        biome.validateCodes();
+                        values[index] = biome;
                     }
                 } finally {
                     bytes.release();
@@ -114,7 +123,7 @@ public class PacketWorldReaderTwentySix extends BasePacketWorldReader {
             if (level != player.compensatedWorld.level()) return;
             for (int index = 0; index < decoded.size(); index++) {
                 var chunk = packet.chunks().get(index);
-                player.compensatedWorld.applyClientBiomes(
+                player.compensatedWorld.applyReceivedClientBiomes(
                         dimension.dimension(), chunk.x(), chunk.z(), decoded.get(index));
             }
         });

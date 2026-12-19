@@ -3,12 +3,7 @@ package ac.cult.cultac.protocol;
 import ac.cult.cultac.protocol.wire.NbtSkipper;
 import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.ByteBuf;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.List;
+import java.util.Arrays;
 
 /**
  * The reads and cuts every player text walk shares: network NBT, strings and counts, each value sent empty or absent,
@@ -91,38 +86,179 @@ public final class PlayerTextWire {
 
     /** The cuts of one walk, none overlapping, applied to the input they were found in. */
     public static final class Edits {
-        private record Edit(int start, int end, byte[] replacement) {}
+        private static final int INITIAL_CAPACITY = 4;
+        private static final int MAX_RETAINED_CAPACITY = 128;
 
-        private final List<Edit> edits = new ArrayList<>(4);
+        private int[] starts = new int[INITIAL_CAPACITY];
+        private int[] ends = new int[INITIAL_CAPACITY];
+        private byte[][] replacements = new byte[INITIAL_CAPACITY][];
+        private int count;
+        private int delta;
+        private boolean ordered = true;
 
         public void add(int start, int end, byte[] replacement) {
-            edits.add(new Edit(start, end, replacement));
+            int index = count;
+            if (index == starts.length) {
+                int grown = starts.length << 1;
+                starts = Arrays.copyOf(starts, grown);
+                ends = Arrays.copyOf(ends, grown);
+                replacements = Arrays.copyOf(replacements, grown);
+            }
+            if (index > 0 && (start < starts[index - 1] || start < ends[index - 1])) {
+                ordered = false;
+            }
+            starts[index] = start;
+            ends[index] = end;
+            replacements[index] = replacement;
+            delta += replacement.length - (end - start);
+            count = index + 1;
         }
 
         public boolean isEmpty() {
-            return edits.isEmpty();
+            return count == 0;
+        }
+
+        /** Clears recorded cuts while keeping small backing arrays for reuse. */
+        public void reset() {
+            if (starts.length > MAX_RETAINED_CAPACITY) {
+                starts = new int[INITIAL_CAPACITY];
+                ends = new int[INITIAL_CAPACITY];
+                replacements = new byte[INITIAL_CAPACITY][];
+            } else {
+                Arrays.fill(replacements, 0, count, null);
+            }
+            count = 0;
+            delta = 0;
+            ordered = true;
         }
 
         /** The input's bytes from {@code start} to {@code end}, with every cut made. */
         public byte[] apply(ByteBuf input, int start, int end) {
-            edits.sort(Comparator.comparingInt(Edit::start));
-            ByteArrayOutputStream out = new ByteArrayOutputStream(end - start);
-            int at = start;
-            for (Edit edit : edits) {
-                copy(input, at, edit.start(), out);
-                out.writeBytes(edit.replacement());
-                at = edit.end();
+            if (count == 0) {
+                int length = end - start;
+                byte[] out = new byte[length];
+                input.getBytes(start, out, 0, length);
+                return out;
             }
-            copy(input, at, end, out);
-            return out.toByteArray();
+            int outLength;
+            if (ordered && starts[0] >= start && ends[count - 1] <= end) {
+                outLength = (end - start) + delta;
+            } else {
+                if (!ordered) {
+                    sort();
+                }
+                outLength = computeLength(start, end);
+                ordered = true;
+            }
+            byte[] out = new byte[outLength];
+            int at = start;
+            int pos = 0;
+            for (int i = 0; i < count; i++) {
+                int gap = starts[i] - at;
+                if (gap > 0) {
+                    input.getBytes(at, out, pos, gap);
+                    pos += gap;
+                }
+                byte[] replacement = replacements[i];
+                if (replacement.length > 0) {
+                    System.arraycopy(replacement, 0, out, pos, replacement.length);
+                    pos += replacement.length;
+                }
+                at = ends[i];
+            }
+            int tail = end - at;
+            if (tail > 0) {
+                input.getBytes(at, out, pos, tail);
+            }
+            return out;
         }
 
-        private static void copy(ByteBuf input, int start, int end, ByteArrayOutputStream out) {
-            try {
-                input.getBytes(start, out, end - start);
-            } catch (IOException impossible) {
-                throw new UncheckedIOException(impossible);
+        private int computeLength(int start, int end) {
+            int outLength = 0;
+            int at = start;
+            for (int i = 0; i < count; i++) {
+                int gap = starts[i] - at;
+                if (gap < 0) {
+                    throw new IndexOutOfBoundsException("Overlapping or out-of-range edit at " + starts[i]);
+                }
+                outLength += gap + replacements[i].length;
+                at = ends[i];
             }
+            int tail = end - at;
+            if (tail < 0) {
+                throw new IndexOutOfBoundsException("Edit end " + at + " exceeds range end " + end);
+            }
+            return outLength + tail;
+        }
+
+        private void sort() {
+            int limit = count << 4;
+            int shifts = 0;
+            for (int i = 1; i < count; i++) {
+                int s = starts[i];
+                if (s >= starts[i - 1]) {
+                    continue;
+                }
+                int e = ends[i];
+                byte[] r = replacements[i];
+                int j = i - 1;
+                do {
+                    starts[j + 1] = starts[j];
+                    ends[j + 1] = ends[j];
+                    replacements[j + 1] = replacements[j];
+                    j--;
+                    shifts++;
+                } while (j >= 0 && starts[j] > s);
+                starts[j + 1] = s;
+                ends[j + 1] = e;
+                replacements[j + 1] = r;
+                if (shifts > limit) {
+                    mergeSort(0, count, new int[count], new int[count], new byte[count][]);
+                    return;
+                }
+            }
+        }
+
+        private void mergeSort(int lo, int hi, int[] tmpStarts, int[] tmpEnds, byte[][] tmpReplacements) {
+            int len = hi - lo;
+            if (len <= 1) {
+                return;
+            }
+            int mid = (lo + hi) >>> 1;
+            mergeSort(lo, mid, tmpStarts, tmpEnds, tmpReplacements);
+            mergeSort(mid, hi, tmpStarts, tmpEnds, tmpReplacements);
+            if (starts[mid - 1] <= starts[mid]) {
+                return;
+            }
+            int i = lo;
+            int j = mid;
+            int k = lo;
+            while (i < mid && j < hi) {
+                // <= preserves the relative order of equal starts.
+                if (starts[i] <= starts[j]) {
+                    tmpStarts[k] = starts[i];
+                    tmpEnds[k] = ends[i];
+                    tmpReplacements[k] = replacements[i];
+                    i++;
+                } else {
+                    tmpStarts[k] = starts[j];
+                    tmpEnds[k] = ends[j];
+                    tmpReplacements[k] = replacements[j];
+                    j++;
+                }
+                k++;
+            }
+            while (i < mid) {
+                tmpStarts[k] = starts[i];
+                tmpEnds[k] = ends[i];
+                tmpReplacements[k] = replacements[i];
+                i++;
+                k++;
+            }
+            int copied = k - lo;
+            System.arraycopy(tmpStarts, lo, starts, lo, copied);
+            System.arraycopy(tmpEnds, lo, ends, lo, copied);
+            System.arraycopy(tmpReplacements, lo, replacements, lo, copied);
         }
     }
 }

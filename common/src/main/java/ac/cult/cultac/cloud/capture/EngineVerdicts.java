@@ -158,6 +158,17 @@ public final class EngineVerdicts {
         return last;
     }
 
+    /**
+     * The state of a tick whose end the timer rejected, as {@link #read()} reports it: the prediction the tick committed,
+     * such as a ridden root's move, or an unpredicted tick. An idle prediction of the watchdog's synthetic tick end is
+     * no client tick's, and is never reported.
+     */
+    public IntakeWire.Engine rejected() {
+        SimulationProcessor simulation = player.checkManager.getSimulationProcessor();
+        if (simulation.isLastPredictionSynthetic()) lastResult = simulation.getLastPrediction();
+        return read();
+    }
+
     private IntakeWire.Engine unpredicted(boolean usingItem) {
         return new IntakeWire.Engine(
                 1 << IntakeWire.ENGINE_UNPREDICTED,

@@ -38,6 +38,10 @@ public class PacketStateData {
     // ClientPacketListener#hasClientLoaded: cleared by login and respawn, set with ServerboundPlayerLoadedPacket.
     // LocalPlayer#tick only runs while it is set. A connection attached mid-session starts loaded.
     public boolean playerLoadedIntoLevel = true;
+    // The newest LocalPlayer's LevelLoadTracker left WaitingForServer: the client handled LEVEL_CHUNKS_LOAD_START.
+    public boolean levelChunksLoadStarted = false;
+    // acceptedClientTick when the client handled that LEVEL_CHUNKS_LOAD_START.
+    public int levelChunksLoadStartTick;
     // A tick end of a client tick that ran LocalPlayer#tick came since the last login or respawn. Java attacks before
     // it are cancelled: ServerGamePacketListenerImpl#hasClientLoaded drops them on vanilla.
     public boolean localPlayerTickedSinceSpawn = true;

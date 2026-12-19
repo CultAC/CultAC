@@ -131,6 +131,23 @@ public class PredVector extends Vec3 implements DebugText.Recordable {
         packetModifiers = merged;
     }
 
+    /**
+     * The summed horizontal displacement and summed horizontal length of the steps with {@code reason} in this lineage,
+     * as {x, z, length}.
+     */
+    public double[] horizontalSteps(String reason) {
+        double x = 0, z = 0, length = 0;
+        for (PredVector current = this; current.lastVector != null; current = current.lastVector) {
+            if (!reason.equals(current.reason)) continue;
+            double dx = current.x - current.lastVector.x;
+            double dz = current.z - current.lastVector.z;
+            x += dx;
+            z += dz;
+            length += Math.sqrt(dx * dx + dz * dz);
+        }
+        return new double[] {x, z, length};
+    }
+
     public boolean hasReason(String reason) {
         PredVector lastVector = this;
         while (lastVector != null) {

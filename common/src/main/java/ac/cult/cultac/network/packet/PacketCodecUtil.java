@@ -36,9 +36,17 @@ public final class PacketCodecUtil {
      */
     public static Vec3 clientVelocityFromObserved(
             ProtocolVersion observedProtocol, ClientVersion clientVersion, Vec3 movement) {
+        if (movement == Vec3.ZERO) return Vec3.ZERO;
         boolean observedUsesLp = observedProtocol.atLeast(ProtocolVersion.V1_21_9);
         boolean clientUsesLp = clientVersion.isNewerThanOrEquals(ClientVersion.V_1_21_9);
-        if (observedUsesLp == clientUsesLp) return movement;
+        if (observedUsesLp == clientUsesLp) {
+            return (Double.doubleToRawLongBits(movement.x)
+                            | Double.doubleToRawLongBits(movement.y)
+                            | Double.doubleToRawLongBits(movement.z))
+                    == 0L
+                    ? Vec3.ZERO
+                    : movement;
+        }
         return clientUsesLp ? quantizeLpVec3(movement) : quantizeViaLegacyVelocity(movement);
     }
 
@@ -58,7 +66,7 @@ public final class PacketCodecUtil {
     }
 
     static Vec3 quantizeLegacyVelocity(Vec3 movement) {
-        return new Vec3(
+        return Vec3.of(
                 quantizeLegacyVelocityAxis(movement.x),
                 quantizeLegacyVelocityAxis(movement.y),
                 quantizeLegacyVelocityAxis(movement.z));
@@ -72,7 +80,7 @@ public final class PacketCodecUtil {
     }
 
     private static Vec3 quantizeViaLegacyVelocity(Vec3 movement) {
-        return new Vec3(viaLegacyAxis(movement.x), viaLegacyAxis(movement.y), viaLegacyAxis(movement.z));
+        return Vec3.of(viaLegacyAxis(movement.x), viaLegacyAxis(movement.y), viaLegacyAxis(movement.z));
     }
 
     private static double viaLegacyAxis(double value) {

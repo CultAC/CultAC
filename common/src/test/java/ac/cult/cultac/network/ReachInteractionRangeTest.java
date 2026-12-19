@@ -16,10 +16,12 @@ import ac.cult.cultac.checks.impl.combat.PlayerHitboxes;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
 import ac.cult.cultac.checks.impl.combat.ReachCheck;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.checks.impl.visibility.AttackPlayerVisibility;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
+import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketListenerPriority;
@@ -41,6 +43,7 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveMinecart;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerRotation;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPassengers;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
@@ -424,9 +427,12 @@ class ReachInteractionRangeTest {
             var result = setup.player.checkManager.getSimulationProcessor().getLastPrediction();
             assertTrue(JavaTickFixture.exact(result), JavaTickFixture.describe(result));
             // The first travel leaves the motion times the air drag .91: from 5 back to 4.91, past a box from 4.1 to
-            // 4.7 and inside one from 4.5 to 5.1.
-            assertEquals(List.of("PlayerReach"), setup.attackAlong(0, 4.1, 0));
-            assertEquals(List.of(), setup.attackAlong(0, 4.5, 0));
+            // 4.7.
+            assertEquals(List.of("PlayerReach"), setup.attackAlong(0, 4.1, () -> setup.fall(1)));
+            result = setup.exactTickAfter(result);
+            // The second leaves .91 of that: from 5 back to 4.17, inside a box from 4.5 to 5.1.
+            assertEquals(List.of(), setup.attackAlong(0, 4.5, () -> setup.fall(2)));
+            setup.exactTickAfter(result);
         }
     }
 
@@ -625,7 +631,7 @@ class ReachInteractionRangeTest {
             setup.rotate(0);
             setup.tickEnd();
             // ClientPacketListener#handleRotatePlayer turns the rider backwards; positionRider clamps only its yaw.
-            setup.rotate(180);
+            setup.forcedRotation(180);
             setup.rotate(255);
             setup.tickEnd();
             assertEquals(List.of(), setup.attackAlong(180, 4.0, 255));
@@ -636,7 +642,7 @@ class ReachInteractionRangeTest {
             setup.board(0);
             setup.rotate(0);
             setup.tickEnd();
-            setup.rotate(180);
+            setup.forcedRotation(180);
             setup.rotate(255);
             setup.tickEnd();
             assertEquals(List.of("PlayerReach"), setup.attackAlong(180, 4.8, 255));
@@ -1114,6 +1120,25 @@ class ReachInteractionRangeTest {
                     packet);
         }
 
+        // A player_rotation to this yaw and the Rot ClientPacketListener#handleRotatePlayer answers it with, before
+        // the ping after the packet. A client tick sends one Rot of its own, so a second one needs this packet.
+        void forcedRotation(float yaw) {
+            bind();
+            // Pings this fixture answered before it wrote them are written now, so the packet's own follows them.
+            int answered = player.lastTransactionReceived.get();
+            for (int sent = player.lastTransactionSent.get(); sent < answered; sent++) player.sendTransaction();
+            var packet = new ClientboundPlayerRotation(yaw, false, 0, false);
+            var event = new PacketSendEvent<>(
+                    fixture.user, ConnectionPhase.PLAY, ClientboundPackets.PLAYER_ROTATION, packet, false);
+            new PacketServerTeleport().onPlayerRotation(event, player, packet);
+            event.getTasksAfterSend().forEach(Runnable::run);
+            var pending = player.getSetbackTeleportUtil().pendingTeleports;
+            assertEquals(1, pending.size(), "the rotation awaits its Rot");
+            rotate(yaw);
+            assertTrue(pending.isEmpty(), "the Rot answers the rotation");
+            pongThrough(player.lastTransactionSent.get());
+        }
+
         // Stone from the feet to above the eye, 1.5 blocks down the look.
         void wall() {
             block(0, 64, 0, "stone");
@@ -1302,6 +1327,26 @@ class ReachInteractionRangeTest {
                             fixture.user, ConnectionPhase.PLAY, ServerboundPackets.MOVE_PLAYER, packet),
                     player,
                     packet);
+        }
+
+        // The client tick this many ticks after a travel that started in the air at 1 along +z with no input:
+        // LivingEntity#travelInAir leaves the horizontal movement times .91F and the vertical one, less the gravity
+        // .08, times .98F, and the next tick moves by what it left.
+        void fall(int ticksAfter) {
+            double y = 0, z = 1;
+            for (int tick = 0; tick < ticksAfter; tick++) {
+                y = (y - .08) * .98F;
+                z *= .91F;
+            }
+            move(new Vec3(player.x, player.y + y, player.z + z));
+        }
+
+        // The client tick that just ended committed a prediction of its own, and its movement matched it exactly.
+        PredictionResult exactTickAfter(PredictionResult before) {
+            PredictionResult result = player.checkManager.getSimulationProcessor().getLastPrediction();
+            assertNotSame(before, result, "the tick committed no prediction");
+            assertTrue(JavaTickFixture.exact(result), JavaTickFixture.describe(result));
+            return result;
         }
 
         // One client tick attacking a player whose hitbox face is this far straight ahead, then sending this yaw.

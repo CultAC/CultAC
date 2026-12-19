@@ -50,6 +50,7 @@ import java.util.function.IntPredicate;
 import java.util.function.Supplier;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import org.jetbrains.annotations.ApiStatus;
 
 // Inspired by
 // https://github.com/GeyserMC/Geyser/blob/master/connector/src/main/java/org/geysermc/connector/network/session/cache/ChunkCache.java
@@ -71,11 +72,11 @@ public class CompensatedWorld {
     private final LongSet chunkPositions;
     // Changes whenever a chunk is added to or removed from chunks; every write to chunks bumps it.
     private long chunkEpoch;
-    // The last getChunk answer, null included; valid while chunkEpoch equals lastChunkEpoch.
-    private long lastChunkPosition;
-    private CachedChunk lastChunk;
-    // Whether the last getChunk answer's position has a sent column in flight.
-    private boolean lastChunkInFlight;
+    // 2x2 direct-mapped getChunk cache (null included), indexed by (chunkX & 1) | ((chunkZ & 1) << 1).
+    private final long[] chunkCachePositions = new long[4];
+    private final CachedChunk[] chunkCache = new CachedChunk[4];
+    private int chunkCacheValidMask;
+    private int chunkCacheInFlightMask;
     private final Long2ObjectOpenHashMap<InFlightColumn> inFlight = new Long2ObjectOpenHashMap<>();
     private boolean inFlightView;
     private boolean readInFlight;
@@ -83,7 +84,6 @@ public class CompensatedWorld {
     private boolean watchingInFlight;
     private boolean handledInFlight;
     private long inFlightSends;
-    private long lastChunkEpoch = -1;
     private final Long2ObjectOpenHashMap<String> chunkDimensions = new Long2ObjectOpenHashMap<>();
     // Packet locations for blocks
     public Set<ShulkerData> openShulkerBoxes = new HashSet<>();
@@ -97,6 +97,9 @@ public class CompensatedWorld {
     private final ClientEnvironment clientEnvironment = new ClientEnvironment();
     private long clientGameTime;
     private long endedTickGameTime;
+
+    /** Whether Level#tickBlockEntities runs in the client tick that ended last. */
+    private boolean blockEntitiesTickThisClientTick;
     private Map<String, Set<String>> clientRecipeInputs = Map.of();
     // Initial ClientListenerCookie uses DEFAULT_FLAGS; ClientLevelData begins at NORMAL.
     private Set<String> clientEnabledFeatures = Set.of("minecraft:vanilla");
@@ -141,6 +144,8 @@ public class CompensatedWorld {
     // While known, no pending section was written before this: none is stable earlier than it plus the delay.
     private long earliestPendingMutatedNanos;
     private boolean earliestPendingMutatedKnown;
+    // Every pending section's index lies in this range, which queuing widens and queuing into an empty map resets.
+    private int lowestPendingSectionIndex, highestPendingSectionIndex;
 
     private final SectionPoolLeaseTracker sectionPoolLeases = new SectionPoolLeaseTracker();
     // 1.17 with datapacks, and 1.18, have negative world offset values
@@ -181,6 +186,9 @@ public class CompensatedWorld {
     private boolean clientboundUnresolved;
     private boolean levelUnresolved;
     private boolean isCurrentlyPredicting = false;
+    // A prediction of an earlier client tick, which this tick's pick already sees.
+    private boolean predictingEarlierTick;
+    private final UnsentSlotStart unsentSlotStart;
     private final Long2IntOpenHashMap selectionOriginalStates = new Long2IntOpenHashMap();
     private final Long2ObjectOpenHashMap<BlockEntityData> selectionOriginalBlockEntities =
             new Long2ObjectOpenHashMap<>();
@@ -210,6 +218,7 @@ public class CompensatedWorld {
         this.geometry = new ClientBlockGeometry(this);
         this.clientBlockEntities = new CompensatedBlockEntities(player);
         this.pistons = new CompensatedWorldPistons(player, this);
+        this.unsentSlotStart = new UnsentSlotStart(player);
         SimpleCollisionBox empty = new SimpleCollisionBox();
         this.noPushes = new PistonPushes(empty, empty, empty, Collections.emptySet());
         chunks = new Long2ObjectOpenHashMap<>(81, 0.5f);
@@ -249,9 +258,11 @@ public class CompensatedWorld {
         private static final AtomicReferenceArray<int[]> UNIFORM_BLOCK_BIOMES = new AtomicReferenceArray<>(1024);
         /** Per section, the 4x4x4 noise cells a wire before 26.4 sends, or 26.4's cell per block. */
         private int[][] biomes;
+        /** Per section, read-only paletted biome containers; mutually exclusive with {@link #biomes}. */
+        private PalettedSection[] biomeSections;
 
         public CachedChunk(CachedSection[] sections, int transaction) {
-            this(sections, transaction, List.of(), null);
+            this(sections, transaction, List.of(), (int[][]) null);
         }
 
         public CachedChunk(
@@ -272,6 +283,12 @@ public class CompensatedWorld {
          * per-block section is not known until ViaBackwards publishes its 26.4 data.
          */
         public int biomeAt(int section, int quartX, int quartY, int quartZ) {
+            if (biomeSections != null) {
+                PalettedSection cells = biomeSections[Math.clamp(section, 0, sections.length - 1)];
+                return cells.size() == 4096
+                        ? cells.get((quartY << 10) | (quartZ << 6) | (quartX << 2))
+                        : cells.get((quartY << 4) | (quartZ << 2) | quartX);
+            }
             if (biomes == null) throw new IllegalStateException("Chunk has no received biome palette");
             int[] cells = biomes[Math.clamp(section, 0, sections.length - 1)];
             return cells.length == 4096
@@ -281,6 +298,7 @@ public class CompensatedWorld {
 
         /** Whether the sections hold a biome cell per block, as LevelChunkSection does from 26.4. */
         public boolean holdsBlockBiomes() {
+            if (biomeSections != null) return biomeSections.length != 0 && biomeSections[0].size() == 4096;
             return biomes != null && biomes.length != 0 && biomes[0].length == 4096;
         }
 
@@ -289,6 +307,7 @@ public class CompensatedWorld {
          * {@code z}. Only for a chunk that {@link #holdsBlockBiomes}.
          */
         public int blockBiomeAt(int section, int x, int y, int z) {
+            if (biomeSections != null) return biomeSections[section].get((y << 8) | (z << 4) | x);
             if (biomes == null) throw new IllegalStateException("Chunk has no received biome palette");
             return biomes[section][(y << 8) | (z << 4) | x];
         }
@@ -296,8 +315,19 @@ public class CompensatedWorld {
         /** As the constructor, but takes ownership of {@code biomes} and every array in it. */
         public static CachedChunk received(
                 CachedSection[] sections, int transaction, List<BlockEntityUpdate> blockEntities, int[][] biomes) {
-            var chunk = new CachedChunk(sections, transaction, blockEntities, null);
+            var chunk = new CachedChunk(sections, transaction, blockEntities, (int[][]) null);
             chunk.retainBiomes(biomes, true);
+            return chunk;
+        }
+
+        /** As {@link #received(CachedSection[], int, List, int[][])}, storing paletted biome sections directly. */
+        public static CachedChunk received(
+                CachedSection[] sections,
+                int transaction,
+                List<BlockEntityUpdate> blockEntities,
+                PalettedSection[] biomeSections) {
+            var chunk = new CachedChunk(sections, transaction, blockEntities, (int[][]) null);
+            chunk.retainBiomeSections(biomeSections, true);
             return chunk;
         }
 
@@ -305,9 +335,18 @@ public class CompensatedWorld {
             retainBiomes(biomes, false);
         }
 
+        public void replaceBiomes(PalettedSection[] biomeSections) {
+            retainBiomeSections(biomeSections, false);
+        }
+
+        void replaceReceivedBiomes(PalettedSection[] biomeSections) {
+            retainBiomeSections(biomeSections, true);
+        }
+
         private void retainBiomes(int[][] biomes, boolean owned) {
             if (biomes == null) {
                 this.biomes = null;
+                this.biomeSections = null;
                 return;
             }
             if (biomes.length != sections.length) throw new IllegalArgumentException("Biome section count mismatch");
@@ -320,7 +359,29 @@ public class CompensatedWorld {
                     throw new IllegalArgumentException("Biome section must contain " + cells + " values");
                 retained[i] = isUniform(values) ? uniformBiomes(values[0], cells) : owned ? values : values.clone();
             }
+            this.biomeSections = null;
             this.biomes = retained;
+        }
+
+        private void retainBiomeSections(PalettedSection[] biomeSections, boolean owned) {
+            if (biomeSections == null) {
+                this.biomes = null;
+                this.biomeSections = null;
+                return;
+            }
+            if (biomeSections.length != sections.length)
+                throw new IllegalArgumentException("Biome section count mismatch");
+            PalettedSection[] retained = owned ? biomeSections : new PalettedSection[biomeSections.length];
+            int cells = biomeSections.length != 0 && biomeSections[0].size() == 4096 ? 4096 : 64;
+            for (int i = 0; i < biomeSections.length; i++) {
+                PalettedSection section = biomeSections[i];
+                if (section.size() != cells)
+                    throw new IllegalArgumentException("Biome section must contain " + cells + " values");
+                section.validateCodes();
+                retained[i] = section.isImmutableBiome() ? section : owned ? section : section.copy();
+            }
+            this.biomes = null;
+            this.biomeSections = retained;
         }
 
         /** 64 copies of {@code biome}; arrays are shared between chunks, so no caller may write to them. */
@@ -558,6 +619,10 @@ public class CompensatedWorld {
 
         public boolean isEmpty() {
             return nonEmptyBlockCount == 0;
+        }
+
+        public boolean isCanonicalAir() {
+            return this == SectionPool.canonicalAir();
         }
 
         /** False only when no index holds a state matching {@code predicate}. */
@@ -801,6 +866,7 @@ public class CompensatedWorld {
         answeredWith.clear();
         refusedUnapplied.clear();
         refusedUnsupported.clear();
+        unsentSlotStart.clear();
     }
 
     /** {@link #handlePredictionConfirmation(int, int)} behind a ping of its own. */
@@ -816,6 +882,7 @@ public class CompensatedWorld {
      */
     public boolean handlePredictionConfirmation(int prediction, int transaction) {
         answeredPredictionSequence = Math.max(answeredPredictionSequence, prediction);
+        unsentSlotStart.answered(prediction, transaction);
         boolean refusedUnderClient = false;
         // The server acknowledges the sequence each action carried; a vanilla client sends its prediction counter
         // there, so a batch ends at the acknowledgement of its own sequence. Every batch is scanned.
@@ -1119,7 +1186,8 @@ public class CompensatedWorld {
 
     /**
      * Shows the states only the client holds in place of the server's, as the ClientLevel has them. Off outside a
-     * prediction that asks for it; no state is held or ended while it is on.
+     * prediction that asks for it; no state is held or ended while it is on, except that a block prediction written at
+     * a held position replaces the hold and keeps the server's state as its original.
      */
     public void setClientOnlyView(boolean view) {
         if (clientOnlyView == view) return;
@@ -1131,6 +1199,11 @@ public class CompensatedWorld {
         } finally {
             viewWrite = false;
         }
+    }
+
+    /** Whether {@link #setClientOnlyView} shows the states only the client holds. */
+    public boolean showsClientOnly() {
+        return clientOnlyView;
     }
 
     /** {@link #setClientOnlyView} for the state at {@code position} alone. */
@@ -1157,6 +1230,24 @@ public class CompensatedWorld {
         int shown = getBlockStateIdAt(pos);
         applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), state, pos);
         return shown;
+    }
+
+    /**
+     * Shows the ClientLevel, with the states only the client holds, when one lies in a block {@code box} touches and no
+     * other view already decides the states shown. The caller ends a view this turned on with
+     * {@link #setClientOnlyView}{@code (false)}.
+     */
+    public boolean showClientLevel(SimpleCollisionBox box) {
+        if (clientOnlyView || clientOnly.isEmpty() || restViewOn || !serverStateView.isEmpty()) return false;
+        if (!clientOnly.holdsWithin(
+                (int) Math.floor(box.minX),
+                (int) Math.floor(box.minY),
+                (int) Math.floor(box.minZ),
+                (int) Math.floor(box.maxX),
+                (int) Math.floor(box.maxY),
+                (int) Math.floor(box.maxZ))) return false;
+        setClientOnlyView(true);
+        return true;
     }
 
     /**
@@ -1396,6 +1487,43 @@ public class CompensatedWorld {
         // Keyed by the local counter so a repeated wire sequence cannot replace a pending batch.
         serverIsCurrentlyProcessingThesePredictions.put(
                 clientPredictionSequence, new PredictionBatch(wireSequence, toApplyBlocks));
+    }
+
+    public UnsentSlotStart unsentSlotStart() {
+        return unsentSlotStart;
+    }
+
+    /**
+     * Predicts {@code action}, which the client took in an earlier tick under the counter {@code localSequence} and the
+     * wire sequence {@code wireSequence}, so this tick's pick sees it. An acknowledgement of that sequence written ahead
+     * of the ping {@code answeredBy} ends it at that ping, as {@link #handlePredictionConfirmation(int, int)} would
+     * have; {@link UnsentSlotStart#NOT_ANSWERED} leaves it to the acknowledgement still to come.
+     */
+    public void predictEarlierAction(int localSequence, int wireSequence, int answeredBy, Runnable action) {
+        if (isCurrentlyPredicting || serverIsCurrentlyProcessingThesePredictions.containsKey(localSequence)) return;
+        List<BlockPos> current = currentlyChangedBlocks;
+        int currentWire = clientWireSequence;
+        List<BlockPos> blocks = new LinkedList<>();
+        currentlyChangedBlocks = blocks;
+        clientWireSequence = wireSequence;
+        isCurrentlyPredicting = true;
+        predictingEarlierTick = true;
+        try {
+            action.run();
+        } finally {
+            isCurrentlyPredicting = false;
+            predictingEarlierTick = false;
+            currentlyChangedBlocks = current;
+            clientWireSequence = currentWire;
+        }
+        if (blocks.isEmpty()) return;
+        PredictionBatch batch = new PredictionBatch(wireSequence, blocks);
+        if (answeredBy == UnsentSlotStart.NOT_ANSWERED) {
+            serverIsCurrentlyProcessingThesePredictions.put(localSequence, batch);
+            return;
+        }
+        serverAnswered(batch, answeredBy, false, false);
+        applyBlockChanges(blocks, answeredBy, wireSequence);
     }
 
     /** The highest sequence among predictions no acknowledgement has ended, or -1 when there are none. */
@@ -1816,19 +1944,21 @@ public class CompensatedWorld {
         BlockPos asVector = new BlockPos(x, y, z);
         BlockPrediction prediction = originalServerBlocks.get(asVector.asLong());
         int original = getBlockStateIdAt(asVector);
-        if (isCurrentlyPredicting && selectionSnapshotActive) {
+        if (isCurrentlyPredicting && selectionSnapshotActive && !predictingEarlierTick) {
             selectionOriginalStates.putIfAbsent(asVector.asLong(), original);
             if (!selectionOriginalBlockEntities.containsKey(asVector.asLong()))
                 selectionOriginalBlockEntities.put(asVector.asLong(), clientBlockEntities.stored(asVector));
         }
 
         if (isCurrentlyPredicting && player.isBedrockMovement()) bedrockClientWrites.add(asVector.asLong());
+        int serverState = isCurrentlyPredicting && clientOnlyView && clientOnly.holds(asVector.asLong())
+                ? clientOnly.state(asVector.asLong())
+                : original;
         if (isCurrentlyPredicting) clientOnly.forget(asVector.asLong());
         if (isCurrentlyPredicting && !player.isBedrockMovement()) {
             if (prediction == null) {
                 boolean isPlayerTryingToDisableCult =
                         player.getSetbackTeleportUtil().shouldBlockMovement();
-                int serverState = getBlockStateIdAt(asVector);
                 originalServerBlocks.put(
                         asVector.asLong(),
                         new BlockPrediction(
@@ -1869,8 +1999,9 @@ public class CompensatedWorld {
         markRecentClientCollisionChange(asVector, original, newState);
         markRecentClientFluidChange(asVector, original, newState);
 
+        if (isCurrentlyPredicting) player.compensatedEntities.clientItems.predictedBlockChange(x, y, z);
         applyBlockChangeRawDANGER(x, y, z, newState, asVector);
-        geysers.updateBlock(asVector, original, newState);
+        geysers.updateBlock(asVector, serverState, newState);
         if (debugBlockChanges && isCurrentlyPredicting && getBlockStateIdAt(asVector) == newState) {
             String state =
                     ac.cult.blocksim.data.DataTables.defaults().registry().serialize(newState);
@@ -1943,15 +2074,23 @@ public class CompensatedWorld {
 
     public void onClientTickEnd() {
         endedTickGameTime = clientGameTime;
-        if (!player.isBedrockMovement() && clientRunsNormally()) {
-            clientClocks.tick(++clientGameTime);
+        blockEntitiesTickThisClientTick = !player.isBedrockMovement() && clientRunsNormally();
+        if (blockEntitiesTickThisClientTick) clientClocks.tick(++clientGameTime);
+        clientEnvironment.tick();
+        removeInvalidPistonLikeStuff();
+        processPendingReinterns();
+    }
+
+    /**
+     * Level#tickBlockEntities of the client tick that ended, after its LocalPlayer#tick: the tick-end handlers
+     * simulate the travel of a tick that sent no movement, so it must run after them.
+     */
+    public void tickClientBlockEntities() {
+        if (blockEntitiesTickThisClientTick) {
             clientBlockEntities.tick();
         } else {
             clientBlockEntities.skipTick();
         }
-        clientEnvironment.tick();
-        removeInvalidPistonLikeStuff();
-        processPendingReinterns();
     }
 
     /**
@@ -2013,6 +2152,7 @@ public class CompensatedWorld {
             }
 
             candidates.sort(BY_LAST_MUTATED);
+            boolean emptyHoldOnlyAir = emptySectionsHoldOnlyAir();
             for (PendingReinternCandidate candidate : candidates) {
                 CachedSection section = candidate.section();
                 if (!SectionPool.isStableForReintern(section, now)) {
@@ -2022,12 +2162,8 @@ public class CompensatedWorld {
                 String dimension = dimensionForChunk(candidate.key().chunkX, candidate.key().chunkZ);
                 SectionPool pool = SectionPool.forChunk(
                         dimension, candidate.key().chunkX, candidate.key().sectionIndex, candidate.key().chunkZ);
-                SectionPool.ReinternResult result =
-                        pool.tryReinternRetained(
-                        section,
-                        candidate.state().nextComparisonIndex(),
-                        comparisonBudget,
-                        emptySectionsHoldOnlyAir());
+                SectionPool.ReinternResult result = pool.tryReinternRetained(
+                        section, candidate.state().nextComparisonIndex(), comparisonBudget, emptyHoldOnlyAir);
                 if (!result.complete()) {
                     candidate.state().nextComparisonIndex = result.nextComparisonIndex();
                     break;
@@ -2048,6 +2184,13 @@ public class CompensatedWorld {
         if (earliestPendingMutatedKnown && section.getLastMutatedNanos() - earliestPendingMutatedNanos < 0)
             earliestPendingMutatedNanos = section.getLastMutatedNanos();
         var key = new PendingReinternSection(chunkX, sectionIndex, chunkZ);
+        if (pendingReinternSections.isEmpty()) {
+            lowestPendingSectionIndex = highestPendingSectionIndex = sectionIndex;
+        } else if (sectionIndex < lowestPendingSectionIndex) {
+            lowestPendingSectionIndex = sectionIndex;
+        } else if (sectionIndex > highestPendingSectionIndex) {
+            highestPendingSectionIndex = sectionIndex;
+        }
         var pending = pendingReinternSections.get(key);
         if (pending == null) pendingReinternSections.put(key, new PendingReinternState(section, 0));
         else {
@@ -2087,7 +2230,13 @@ public class CompensatedWorld {
 
     private void removePendingReinternSections(int chunkX, int chunkZ) {
         if (pendingReinternSections.isEmpty()) return;
-        pendingReinternSections.keySet().removeIf(key -> key.chunkX == chunkX && key.chunkZ == chunkZ);
+        if (highestPendingSectionIndex - lowestPendingSectionIndex >= pendingReinternSections.size()) {
+            pendingReinternSections.keySet().removeIf(key -> key.chunkX == chunkX && key.chunkZ == chunkZ);
+            return;
+        }
+        for (int sectionIndex = lowestPendingSectionIndex; sectionIndex <= highestPendingSectionIndex; sectionIndex++) {
+            removePendingReinternSection(chunkX, sectionIndex, chunkZ);
+        }
     }
 
     private void removePendingReinternSection(int chunkX, int sectionIndex, int chunkZ) {
@@ -2173,7 +2322,8 @@ public class CompensatedWorld {
         SimpleCollisionBox queryBox = pistons.createPistonQueryBox(context);
         SimpleCollisionBox shoveQuery = pistons.createPistonShoveQueryBox(context, queryBox);
         double shoveMaxX = shoveQuery.maxX, shoveMaxY = shoveQuery.maxY, shoveMaxZ = shoveQuery.maxZ;
-        PistonPushes pistonResult = pistons.tickPlayerInPistonPushingArea(shoveQuery);
+        PistonPushes pistonResult = pistons.tickPlayerInPistonPushingArea(
+                shoveQuery, pistons.reportsAfterBlockEntities() ? context.getToMaxPose() : null);
         // The shulker test reads the query grown by every piston shove the pass found.
         if (shoveQuery != queryBox) {
             queryBox.expand(shoveQuery.maxX - shoveMaxX, shoveQuery.maxY - shoveMaxY, shoveQuery.maxZ - shoveMaxZ);
@@ -2399,7 +2549,9 @@ public class CompensatedWorld {
             if (column == null || y < 0 || (y >> 4) >= column.sectionCount()) return 0;
 
             CachedSection section = column.getSection(y >> 4);
-            if (section != null && !(section.isEmpty() && emptySectionsHoldOnlyAir()))
+            if (section != null
+                    && section != SectionPool.canonicalAir()
+                    && !(section.isEmpty() && emptySectionsHoldOnlyAir()))
                 return section.getStateId(CachedChunk.index(x & 0xF, y & 0xF, z & 0xF));
         } catch (Exception ignored) {
         }
@@ -2449,12 +2601,14 @@ public class CompensatedWorld {
 
     public CachedChunk getChunk(int chunkX, int chunkZ) {
         long chunkPosition = chunkPositionToLong(chunkX, chunkZ);
-        if (chunkPosition == lastChunkPosition && chunkEpoch == lastChunkEpoch) {
-            if (lastChunkInFlight) {
+        int slot = (chunkX & 1) | ((chunkZ & 1) << 1);
+        int bit = 1 << slot;
+        if ((chunkCacheValidMask & bit) != 0 && chunkCachePositions[slot] == chunkPosition) {
+            if ((chunkCacheInFlightMask & bit) != 0) {
                 readInFlight = true;
                 if (watchingInFlight) inFlightRead.add(chunkPosition);
             }
-            return lastChunk;
+            return chunkCache[slot];
         }
         CachedChunk chunk = chunks.get(chunkPosition);
         InFlightColumn sent = inFlight.isEmpty() ? null : inFlightOver(chunkPosition, chunk);
@@ -2464,10 +2618,11 @@ public class CompensatedWorld {
             if (watchingInFlight) inFlightRead.add(chunkPosition);
         }
         if (sent != null && (inFlightView || sent.handled())) chunk = sent.chunk();
-        lastChunkPosition = chunkPosition;
-        lastChunk = chunk;
-        lastChunkInFlight = unhandled;
-        lastChunkEpoch = chunkEpoch;
+        chunkCachePositions[slot] = chunkPosition;
+        chunkCache[slot] = chunk;
+        chunkCacheValidMask |= bit;
+        if (unhandled) chunkCacheInFlightMask |= bit;
+        else chunkCacheInFlightMask &= ~bit;
         return chunk;
     }
 
@@ -2610,7 +2765,10 @@ public class CompensatedWorld {
             InFlightColumn sent = inFlightOver(chunkPosition, chunks.get(chunkPosition));
             if (sent != null && sent.handled()) return true;
         }
-        if (lastChunk != null && chunkPosition == lastChunkPosition && chunkEpoch == lastChunkEpoch) return true;
+        int slot = (chunkX & 1) | ((chunkZ & 1) << 1);
+        if ((chunkCacheValidMask & (1 << slot)) != 0
+                && chunkCachePositions[slot] == chunkPosition
+                && chunkCache[slot] != null) return true;
         return chunks.containsKey(chunkPosition);
     }
 
@@ -2627,7 +2785,14 @@ public class CompensatedWorld {
     /** Every write to chunks calls this before anything reads chunks again. */
     private void chunksChanged() {
         chunkEpoch++;
-        lastChunk = null;
+        if (chunkCacheValidMask != 0) {
+            chunkCacheValidMask = 0;
+            chunkCacheInFlightMask = 0;
+            chunkCache[0] = null;
+            chunkCache[1] = null;
+            chunkCache[2] = null;
+            chunkCache[3] = null;
+        }
     }
 
     /** The positions of the received chunks, read-only, in the map's iteration order. */
@@ -2775,6 +2940,19 @@ public class CompensatedWorld {
         if (!dimension.equals(visibleDimension) || !dimension.equals(dimensionForChunk(x, z))) return;
         var chunk = getChunk(x, z);
         if (chunk != null) chunk.replaceBiomes(biomes);
+    }
+
+    public void applyClientBiomes(String dimension, int x, int z, PalettedSection[] biomes) {
+        if (!dimension.equals(visibleDimension) || !dimension.equals(dimensionForChunk(x, z))) return;
+        var chunk = getChunk(x, z);
+        if (chunk != null) chunk.replaceBiomes(biomes);
+    }
+
+    @ApiStatus.Internal
+    public void applyReceivedClientBiomes(String dimension, int x, int z, PalettedSection[] biomes) {
+        if (!dimension.equals(visibleDimension) || !dimension.equals(dimensionForChunk(x, z))) return;
+        var chunk = getChunk(x, z);
+        if (chunk != null) chunk.replaceReceivedBiomes(biomes);
     }
 
     public void applyClientBlockEntityData(
@@ -2929,11 +3107,12 @@ public class CompensatedWorld {
     }
 
     private void internChunkSections(CachedSection[] sections, String dimension, int chunkX, int chunkZ) {
+        boolean emptyHoldOnlyAir = emptySectionsHoldOnlyAir();
+        SectionPool[] pools = SectionPool.forSections(dimension, chunkX, chunkZ, sections);
         for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
             CachedSection section = sections[sectionIndex];
             if (section != null) {
-                sections[sectionIndex] = SectionPool.forChunk(dimension, chunkX, sectionIndex, chunkZ)
-                        .internRetained(section, emptySectionsHoldOnlyAir());
+                sections[sectionIndex] = pools[sectionIndex].internRetained(section, emptyHoldOnlyAir);
             }
         }
     }
@@ -3150,7 +3329,10 @@ public class CompensatedWorld {
 
     /** The client's current level, whose dimension type is unknown, holds nothing in the model. */
     public void setUnresolvedDimension(String dimension) {
-        if (!visibleDimension.equals(dimension)) clientBlockEntities.clear();
+        if (!visibleDimension.equals(dimension)) {
+            clientBlockEntities.clear();
+            if (!inFlight.isEmpty()) chunksChanged();
+        }
         visibleDimension = dimension;
         levelUnresolved = true;
     }
@@ -3166,6 +3348,7 @@ public class CompensatedWorld {
             clientBlockEntities.clear();
             clientGameTime = 0;
             clientRainLevel = 0.0F;
+            if (!inFlight.isEmpty()) chunksChanged();
         }
         visibleDimension = dimension;
         visibleDimensionType = type;

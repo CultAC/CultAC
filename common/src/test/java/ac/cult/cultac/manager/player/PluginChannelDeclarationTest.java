@@ -83,8 +83,8 @@ final class PluginChannelDeclarationTest {
             CultPlayer player = player();
             List<String> channels = declaredChannels(400);
             byte[] payload = declaration(channels);
-            assertTrue(payload.length > PluginChannelManager.MAX_PAYLOAD_BYTES);
-            assertTrue(payload.length <= PluginChannelManager.MAX_CHANNEL_LIST_BYTES);
+            assertTrue(payload.length > PluginChannelManager.MAX_FORWARDED_CHANNEL_LIST_BYTES);
+            assertTrue(payload.length <= PluginChannelManager.MAX_PAYLOAD_BYTES);
 
             var event = configuration(player, spelling, payload);
 
@@ -152,15 +152,23 @@ final class PluginChannelDeclarationTest {
     }
 
     @Test
+    void aModListBeyondTheByteBoundIsForwarded() {
+        CultPlayer player = player();
+        var event = configuration(player, "minecraft:mod_list", new byte[PluginChannelManager.MAX_PAYLOAD_BYTES + 1]);
+        assertFalse(event.isCancelled());
+        assertEquals(0, violations(player));
+    }
+
+    @Test
     void channelListBeyondTheVanillaPayloadBoundFlagsAndIsCancelled() {
         CultPlayer player = player();
-        byte[] atBound = new byte[PluginChannelManager.MAX_CHANNEL_LIST_BYTES];
+        byte[] atBound = new byte[PluginChannelManager.MAX_PAYLOAD_BYTES];
         Arrays.fill(atBound, (byte) 'a');
         assertTrue(configuration(player, "minecraft:register", atBound).isCancelled());
         assertEquals(0, violations(player));
         assertTrue(player.pluginChannelManager.getRegisteredChannels().isEmpty());
 
-        byte[] beyond = new byte[PluginChannelManager.MAX_CHANNEL_LIST_BYTES + 1];
+        byte[] beyond = new byte[PluginChannelManager.MAX_PAYLOAD_BYTES + 1];
         Arrays.fill(beyond, (byte) 'a');
         assertTrue(configuration(player, "minecraft:register", beyond).isCancelled());
         assertEquals(1, violations(player));
@@ -225,10 +233,10 @@ final class PluginChannelDeclarationTest {
     }
 
     @Test
-    void aChannelListWithinTheOrdinaryCapIsForwarded() {
+    void aChannelListWithinTheForwardingCapIsForwarded() {
         CultPlayer player = player();
         byte[] payload = declaration(declaredChannels(10));
-        assertTrue(payload.length <= PluginChannelManager.MAX_PAYLOAD_BYTES);
+        assertTrue(payload.length <= PluginChannelManager.MAX_FORWARDED_CHANNEL_LIST_BYTES);
 
         assertFalse(configuration(player, "minecraft:register", payload).isCancelled());
         assertFalse(play(player, "minecraft:unregister", payload).isCancelled());
@@ -236,10 +244,10 @@ final class PluginChannelDeclarationTest {
     }
 
     @Test
-    void aChannelListAtTheOrdinaryCapIsForwardedAndOneByteMoreIsWithheld() {
+    void aChannelListAtTheForwardingCapIsForwardedAndOneByteMoreIsWithheld() {
         CultPlayer player = player();
-        byte[] atCap = declarationOfLength(PluginChannelManager.MAX_PAYLOAD_BYTES);
-        byte[] overCap = declarationOfLength(PluginChannelManager.MAX_PAYLOAD_BYTES + 1);
+        byte[] atCap = declarationOfLength(PluginChannelManager.MAX_FORWARDED_CHANNEL_LIST_BYTES);
+        byte[] overCap = declarationOfLength(PluginChannelManager.MAX_FORWARDED_CHANNEL_LIST_BYTES + 1);
 
         assertFalse(configuration(player, "minecraft:register", atCap).isCancelled());
         assertFalse(play(player, "minecraft:register", atCap).isCancelled());

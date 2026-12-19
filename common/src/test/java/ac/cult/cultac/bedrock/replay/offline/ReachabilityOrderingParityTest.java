@@ -25,6 +25,7 @@ import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerCommand;
@@ -438,9 +439,10 @@ public final class ReachabilityOrderingParityTest {
             throws ReflectiveOperationException {
         if (!player.isBedrockMovement()) {
             Object written = writtenPings(player);
-            Method add = written.getClass().getDeclaredMethod("add", int.class, int.class, long.class);
+            Method add = written.getClass()
+                    .getDeclaredMethod("add", int.class, int.class, long.class, int.class, ConnectionPhase.class);
             add.setAccessible(true);
-            add.invoke(written, transaction, id, System.nanoTime());
+            add.invoke(written, transaction, id, System.nanoTime(), CultPlayer.PING_LEADING, ConnectionPhase.PLAY);
             return;
         }
         Class<?> sentTransaction = Class.forName("ac.cult.cultac.player.CultPlayer$BedrockTransaction");
@@ -523,7 +525,7 @@ public final class ReachabilityOrderingParityTest {
         }
 
         @Override
-        public void skipped(int skipped) {
+        public void skipped(int skipped, String detail) {
             this.skipped = skipped;
             try {
                 queueSizeAtCallback = sentTransactionCount(player);

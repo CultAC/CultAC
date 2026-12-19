@@ -13,6 +13,8 @@ import ac.cult.shaded.vialib.api.protocol.ProtocolPathEntry;
 import ac.cult.shaded.vialib.api.type.Type;
 import ac.cult.shaded.vialib.api.type.Types;
 import ac.cult.shaded.vialib.api.type.types.version.*;
+import ac.cult.shaded.vialib.exception.InformativeException;
+import ac.cult.shaded.vialib.nbt.tag.CompoundTag;
 import ac.cult.shaded.vialib.protocol.packet.PacketWrapperImpl;
 import ac.cult.shaded.vialib.rewriter.TagRewriter;
 import ac.cult.shaded.vialib.util.Key;
@@ -29,9 +31,26 @@ public final class PrivateCodecService implements WireValueDecoder {
 
     private final Map<Versions, ModelIdMappings> mappings = new ConcurrentHashMap<>();
     private static final int VERSIONS = ProtocolVersion.values().length;
+    private static final int TAG_REGISTRY_COUNT = 4;
+    private static final int TAG_CACHE_MAX_SIZE = 128;
+    private static final int MAX_CACHED_TAG_ENTRIES = 4_096;
+    private static final int MAX_CACHED_TAG_MEMBERS = 32_768;
+    private static final int MAX_CACHED_TAG_SURVIVAL_KEYS = 64;
+    private static final int[] EMPTY_INT_ARRAY = new int[0];
+    private static final String[] EMPTY_STRING_ARRAY = new String[0];
+    private static final String[][] EMPTY_STRING_MATRIX = new String[0][];
     /** {@link #mappings}' values by source and target ordinal, read before the map. */
     private final AtomicReferenceArray<ModelIdMappings> mappingsByOrdinal =
             new AtomicReferenceArray<>(VERSIONS * VERSIONS);
+
+    private final Map<TagCacheKey, Map<String, List<String>>> tagCache = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<TagCacheKey, Map<String, List<String>>> eldest) {
+            return size() > TAG_CACHE_MAX_SIZE;
+        }
+    };
+    private final AtomicReferenceArray<TagEmptinessSummary> tagEmptiness =
+            new AtomicReferenceArray<>(TAG_REGISTRY_COUNT * VERSIONS * VERSIONS);
     private final Map<ProtocolVersion, PlayerTextCodec> playerText = new ConcurrentHashMap<>();
     private volatile boolean closed;
 
@@ -39,8 +58,13 @@ public final class PrivateCodecService implements WireValueDecoder {
         manager = ModernProtocols.open();
     }
 
-    /** Via's cached protocol path, ordered from backend toward client for clientbound values. */
+    /**
+     * Via's cached protocol path, ordered from backend toward client for clientbound values. Via knows a version by
+     * the one whose tables it reads; between two versions with the same tables there is nothing to translate.
+     */
     private List<ProtocolPathEntry> path(ProtocolVersion source, ProtocolVersion target) {
+        source = source.tables();
+        target = target.tables();
         if (source == target) return List.of();
         var path = manager.getProtocolManager()
                 .getProtocolPath(
@@ -54,6 +78,9 @@ public final class PrivateCodecService implements WireValueDecoder {
     public ModelIdMappings mappings(ProtocolVersion source, ProtocolVersion target) {
         checkOpen();
         if (source == null || target == null) return computeMappings(source, target);
+        // Versions with the same tables have one mapping.
+        source = source.tables();
+        target = target.tables();
         int slot = source.ordinal() * VERSIONS + target.ordinal();
         var known = mappingsByOrdinal.get(slot);
         if (known != null) return known;
@@ -112,6 +139,193 @@ public final class PrivateCodecService implements WireValueDecoder {
         });
     }
 
+    private static final class TagEmptinessSummary {
+        final boolean emptyInputIsEmpty;
+        final boolean registryRemoved;
+        final RegistryType type;
+        final List<ProtocolPathEntry> edges;
+        final Map<String, Boolean> keySurvives = new ConcurrentHashMap<>();
+
+        TagEmptinessSummary(
+                boolean emptyInputIsEmpty, boolean registryRemoved, RegistryType type, List<ProtocolPathEntry> edges) {
+            this.emptyInputIsEmpty = emptyInputIsEmpty;
+            this.registryRemoved = registryRemoved;
+            this.type = type;
+            this.edges = edges;
+        }
+    }
+
+    private static final class TagCacheKey {
+        private final String registry;
+        private final ProtocolVersion source;
+        private final ProtocolVersion client;
+        private final ProtocolVersion target;
+        private final int hash;
+        // Lookup keys borrow the caller's map without copying; stored keys own flat immutable arrays.
+        private final Map<String, List<String>> lookup;
+        private final String[] keys;
+        private final String[][] members;
+
+        private TagCacheKey(
+                String registry,
+                ProtocolVersion source,
+                ProtocolVersion client,
+                ProtocolVersion target,
+                Map<String, List<String>> lookup) {
+            this.registry = registry;
+            this.source = source;
+            this.client = client;
+            this.target = target;
+            this.lookup = lookup;
+            this.keys = null;
+            this.members = null;
+            int h = registry.hashCode();
+            h = 31 * h + source.ordinal();
+            h = 31 * h + client.ordinal();
+            h = 31 * h + target.ordinal();
+            h = 31 * h + lookup.size();
+            for (var entry : lookup.entrySet()) {
+                h = 31 * h + Objects.hashCode(entry.getKey());
+                List<String> list = entry.getValue();
+                if (list == null) {
+                    h = 31 * h;
+                } else {
+                    int n = list.size();
+                    h = 31 * h + n;
+                    if (list instanceof RandomAccess) {
+                        for (int i = 0; i < n; i++) h = 31 * h + Objects.hashCode(list.get(i));
+                    } else {
+                        for (String member : list) h = 31 * h + Objects.hashCode(member);
+                    }
+                }
+            }
+            this.hash = h;
+        }
+
+        private TagCacheKey(
+                String registry,
+                ProtocolVersion source,
+                ProtocolVersion client,
+                ProtocolVersion target,
+                int hash,
+                String[] keys,
+                String[][] members) {
+            this.registry = registry;
+            this.source = source;
+            this.client = client;
+            this.target = target;
+            this.hash = hash;
+            this.lookup = null;
+            this.keys = keys;
+            this.members = members;
+        }
+
+        TagCacheKey snapshot() {
+            int size = lookup.size();
+            if (size > MAX_CACHED_TAG_ENTRIES) return null;
+            var copiedKeys = size == 0 ? EMPTY_STRING_ARRAY : new String[size];
+            var copiedMembers = size == 0 ? EMPTY_STRING_MATRIX : new String[size][];
+            int totalMembers = 0;
+            int i = 0;
+            for (var entry : lookup.entrySet()) {
+                List<String> list = entry.getValue();
+                int count = list.size();
+                totalMembers += count;
+                if (totalMembers > MAX_CACHED_TAG_MEMBERS) return null;
+                copiedKeys[i] = entry.getKey();
+                if (count == 0) {
+                    copiedMembers[i] = EMPTY_STRING_ARRAY;
+                } else {
+                    var array = new String[count];
+                    if (list instanceof RandomAccess) {
+                        for (int j = 0; j < count; j++) array[j] = list.get(j);
+                    } else {
+                        int j = 0;
+                        for (String member : list) array[j++] = member;
+                    }
+                    copiedMembers[i] = array;
+                }
+                i++;
+            }
+            return new TagCacheKey(registry, source, client, target, hash, copiedKeys, copiedMembers);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) return true;
+            if (!(obj instanceof TagCacheKey other)) return false;
+            if (hash != other.hash
+                    || source != other.source
+                    || client != other.client
+                    || target != other.target
+                    || !registry.equals(other.registry)) return false;
+            if (keys != null && other.keys != null) {
+                if (keys.length != other.keys.length) return false;
+                for (int i = 0; i < keys.length; i++) {
+                    if (!keys[i].equals(other.keys[i]) || !Arrays.equals(members[i], other.members[i])) return false;
+                }
+                return true;
+            }
+            if (lookup != null && other.keys != null) return mapEqualsArrays(lookup, other.keys, other.members);
+            if (keys != null && other.lookup != null) return mapEqualsArrays(other.lookup, keys, members);
+            return mapsEqualInOrder(lookup, other.lookup);
+        }
+
+        private static boolean mapEqualsArrays(Map<String, List<String>> map, String[] keys, String[][] members) {
+            if (map.size() != keys.length) return false;
+            int i = 0;
+            for (var entry : map.entrySet()) {
+                if (!keys[i].equals(entry.getKey())) return false;
+                if (!listEqualsArray(entry.getValue(), members[i])) return false;
+                i++;
+            }
+            return true;
+        }
+
+        private static boolean listEqualsArray(List<String> list, String[] array) {
+            if (list == null || list.size() != array.length) return false;
+            if (list instanceof RandomAccess) {
+                for (int i = 0; i < array.length; i++) {
+                    if (!array[i].equals(list.get(i))) return false;
+                }
+                return true;
+            }
+            int i = 0;
+            for (String member : list) {
+                if (!array[i++].equals(member)) return false;
+            }
+            return true;
+        }
+
+        private static boolean mapsEqualInOrder(Map<String, List<String>> left, Map<String, List<String>> right) {
+            if (left.size() != right.size()) return false;
+            var leftIt = left.entrySet().iterator();
+            var rightIt = right.entrySet().iterator();
+            while (leftIt.hasNext()) {
+                var a = leftIt.next();
+                var b = rightIt.next();
+                if (!Objects.equals(a.getKey(), b.getKey()) || !Objects.equals(a.getValue(), b.getValue()))
+                    return false;
+            }
+            return true;
+        }
+    }
+
+    private static int tagRegistryIndex(String registry) {
+        return switch (registry) {
+            case "minecraft:block" -> 0;
+            case "minecraft:item" -> 1;
+            case "minecraft:fluid" -> 2;
+            case "minecraft:entity_type" -> 3;
+            default -> -1;
+        };
+    }
+
     @Override
     public Map<String, List<String>> tags(
             String registry,
@@ -120,10 +334,44 @@ public final class PrivateCodecService implements WireValueDecoder {
             ProtocolVersion client,
             ProtocolVersion target) {
         checkOpen();
-        if (!List.of("minecraft:block", "minecraft:item", "minecraft:fluid", "minecraft:entity_type")
-                .contains(registry)) throw new IllegalArgumentException("Unsupported action tag registry " + registry);
-        if (source == client && client == target) return Collections.unmodifiableMap(new LinkedHashMap<>(tags));
-        var type = RegistryType.getByKey(Key.stripMinecraftNamespace(registry));
+        if (tagRegistryIndex(registry) < 0)
+            throw new IllegalArgumentException("Unsupported action tag registry " + registry);
+        if (sameTables(source, client) && sameTables(client, target))
+            return Collections.unmodifiableMap(new LinkedHashMap<>(tags));
+        Objects.requireNonNull(source);
+        Objects.requireNonNull(client);
+        Objects.requireNonNull(target);
+        source = source.tables();
+        client = client.tables();
+        target = target.tables();
+        Objects.requireNonNull(tags);
+        if (tags.size() > MAX_CACHED_TAG_ENTRIES) return computeTags(registry, tags, source, client, target);
+        var lookup = new TagCacheKey(registry, source, client, target, tags);
+        Map<String, List<String>> cached;
+        synchronized (tagCache) {
+            cached = tagCache.get(lookup);
+        }
+        if (cached != null) return cached;
+        var computed = computeTags(registry, tags, source, client, target);
+        var stored = lookup.snapshot();
+        if (stored == null) return computed;
+        synchronized (tagCache) {
+            if (closed) return computed;
+            var existing = tagCache.get(stored);
+            if (existing != null) return existing;
+            tagCache.put(stored, computed);
+            return computed;
+        }
+    }
+
+    private Map<String, List<String>> computeTags(
+            String registry,
+            Map<String, List<String>> tags,
+            ProtocolVersion source,
+            ProtocolVersion client,
+            ProtocolVersion target) {
+        String stripped = Key.stripMinecraftNamespace(registry);
+        var type = RegistryType.getByKey(stripped);
         var original = ModelRegistryData.load(source).registry(registry);
         var destination = ModelRegistryData.load(target).registry(registry);
         // Only typed tag values enter this wrapper. No connection, packet translation or sends.
@@ -131,14 +379,24 @@ public final class PrivateCodecService implements WireValueDecoder {
         wrapper.write(Types.VAR_INT, tags.size());
         for (var entry : tags.entrySet()) {
             wrapper.write(Types.STRING, Key.namespaced(entry.getKey()));
-            int[] ids = entry.getValue().stream()
-                    .mapToInt(member -> {
-                        int id = original.id(Key.namespaced(member));
-                        if (id < 0)
-                            throw new ProtocolResolutionException("Unknown " + registry + " tag member " + member);
-                        return id;
-                    })
-                    .toArray();
+            List<String> members = entry.getValue();
+            int count = members.size();
+            int[] ids = count == 0 ? EMPTY_INT_ARRAY : new int[count];
+            if (members instanceof RandomAccess) {
+                for (int i = 0; i < count; i++) {
+                    String member = members.get(i);
+                    int id = original.id(Key.namespaced(member));
+                    if (id < 0) throw new ProtocolResolutionException("Unknown " + registry + " tag member " + member);
+                    ids[i] = id;
+                }
+            } else {
+                int i = 0;
+                for (String member : members) {
+                    int id = original.id(Key.namespaced(member));
+                    if (id < 0) throw new ProtocolResolutionException("Unknown " + registry + " tag member " + member);
+                    ids[i++] = id;
+                }
+            }
             wrapper.write(Types.VAR_INT_ARRAY_PRIMITIVE, ids);
         }
         wrapper.resetReader();
@@ -150,24 +408,108 @@ public final class PrivateCodecService implements WireValueDecoder {
                 if (rewriter == null)
                     throw new ProtocolResolutionException("Missing Via tag rewriter "
                             + edge.protocol().getClass().getName());
-                if (rewriter.shouldRemoveRegistry(Key.stripMinecraftNamespace(registry))) {
+                if (rewriter.shouldRemoveRegistry(stripped)) {
                     wrapper = new PacketWrapperImpl(-1, null, null);
                     wrapper.write(Types.VAR_INT, 0);
                 } else rewriter.handle(wrapper, type);
                 wrapper.resetReader();
             }
-            var result = new LinkedHashMap<String, List<String>>();
             int size = wrapper.read(Types.VAR_INT);
+            if (size == 0) return Collections.emptyMap();
+            var result = LinkedHashMap.<String, List<String>>newLinkedHashMap(size);
             for (int index = 0; index < size; index++) {
                 String key = Key.namespaced(wrapper.read(Types.STRING));
-                var members = new ArrayList<String>();
-                for (int id : wrapper.read(Types.VAR_INT_ARRAY_PRIMITIVE)) members.add(destination.name(id));
+                int[] mapped = wrapper.read(Types.VAR_INT_ARRAY_PRIMITIVE);
+                List<String> members;
+                if (mapped.length == 0) {
+                    members = List.of();
+                } else {
+                    var resolved = new String[mapped.length];
+                    for (int i = 0; i < mapped.length; i++) resolved[i] = destination.name(mapped[i]);
+                    members = List.of(resolved);
+                }
                 // Native tag decoding retains the last occurrence's value and position.
                 result.remove(key);
-                result.put(key, List.copyOf(members));
+                result.put(key, members);
             }
             return Collections.unmodifiableMap(result);
-        } catch (ac.cult.shaded.vialib.exception.InformativeException failure) {
+        } catch (InformativeException failure) {
+            throw new ProtocolResolutionException("Cannot project Via tags for " + registry, failure);
+        }
+    }
+
+    /** Whether projecting {@code tagKeys} (with valid source members) from {@code source} to {@code client} is empty. */
+    public boolean tagsEmpty(String registry, Set<String> tagKeys, ProtocolVersion source, ProtocolVersion client) {
+        checkOpen();
+        int registryIndex = tagRegistryIndex(registry);
+        if (registryIndex < 0) throw new IllegalArgumentException("Unsupported action tag registry " + registry);
+        Objects.requireNonNull(tagKeys);
+        if (sameTables(source, client)) return tagKeys.isEmpty();
+        Objects.requireNonNull(source);
+        Objects.requireNonNull(client);
+        source = source.tables();
+        client = client.tables();
+        var summary = tagEmptinessSummary(registry, registryIndex, source, client);
+        if (!summary.emptyInputIsEmpty) return false;
+        if (tagKeys.isEmpty() || summary.registryRemoved) return true;
+        String stripped = Key.stripMinecraftNamespace(registry);
+        for (String key : tagKeys) {
+            Boolean cached = summary.keySurvives.get(key);
+            if (cached != null) {
+                if (cached) return false;
+                continue;
+            }
+            boolean survives = countProjectedTags(registry, stripped, summary.type, summary.edges, key) > 0;
+            if (summary.keySurvives.size() < MAX_CACHED_TAG_SURVIVAL_KEYS) {
+                summary.keySurvives.putIfAbsent(key, survives);
+            }
+            if (survives) return false;
+        }
+        return true;
+    }
+
+    private TagEmptinessSummary tagEmptinessSummary(
+            String registry, int registryIndex, ProtocolVersion source, ProtocolVersion client) {
+        int slot = (registryIndex * VERSIONS + source.ordinal()) * VERSIONS + client.ordinal();
+        var cached = tagEmptiness.get(slot);
+        if (cached != null) return cached;
+        String stripped = Key.stripMinecraftNamespace(registry);
+        var type = RegistryType.getByKey(stripped);
+        var edges = path(source, client);
+        boolean emptyInputIsEmpty = countProjectedTags(registry, stripped, type, edges, null) == 0;
+        boolean registryRemoved =
+                emptyInputIsEmpty && countProjectedTags(registry, stripped, type, edges, "cult:__empty_probe__") == 0;
+        var computed = new TagEmptinessSummary(emptyInputIsEmpty, registryRemoved, type, edges);
+        if (!closed && tagEmptiness.compareAndSet(slot, null, computed)) return computed;
+        var existing = tagEmptiness.get(slot);
+        return existing != null ? existing : computed;
+    }
+
+    private int countProjectedTags(
+            String registry, String stripped, RegistryType type, List<ProtocolPathEntry> edges, String singleKey) {
+        var wrapper = new PacketWrapperImpl(-1, null, null);
+        if (singleKey == null) {
+            wrapper.write(Types.VAR_INT, 0);
+        } else {
+            wrapper.write(Types.VAR_INT, 1);
+            wrapper.write(Types.STRING, Key.namespaced(singleKey));
+            wrapper.write(Types.VAR_INT_ARRAY_PRIMITIVE, EMPTY_INT_ARRAY);
+        }
+        wrapper.resetReader();
+        try {
+            for (var edge : edges) {
+                var rewriter = (TagRewriter<?>) edge.protocol().getTagRewriter();
+                if (rewriter == null)
+                    throw new ProtocolResolutionException("Missing Via tag rewriter "
+                            + edge.protocol().getClass().getName());
+                if (rewriter.shouldRemoveRegistry(stripped)) {
+                    wrapper = new PacketWrapperImpl(-1, null, null);
+                    wrapper.write(Types.VAR_INT, 0);
+                } else rewriter.handle(wrapper, type);
+                wrapper.resetReader();
+            }
+            return wrapper.read(Types.VAR_INT);
+        } catch (InformativeException failure) {
             throw new ProtocolResolutionException("Cannot project Via tags for " + registry, failure);
         }
     }
@@ -183,8 +525,13 @@ public final class PrivateCodecService implements WireValueDecoder {
             case V26_1 -> VersionedTypes.V26_1;
             case V26_2 -> VersionedTypes.V26_2;
             case V26_3 -> VersionedTypes.V26_3;
-            case V26_4 -> Protocol26_3To26_4.TYPES;
+            case V26_4, V26_4_1 -> Protocol26_3To26_4.TYPES;
         };
+    }
+
+    /** Whether nothing is translated between the two: one version, or two that read the same tables. */
+    private static boolean sameTables(ProtocolVersion first, ProtocolVersion second) {
+        return first == second || first != null && second != null && first.tables() == second.tables();
     }
 
     private void checkOpen() {
@@ -265,8 +612,7 @@ public final class PrivateCodecService implements WireValueDecoder {
         if (creative || item == null || item.isEmpty()) return new ItemInput(item, null);
         // Trusted stacks frame count and item ID separately from the component patch.
         // Slot corrections can change the count and resend this patch untouched.
-        var header = input.duplicate();
-        header.readerIndex(start);
+        var header = ArrayReadView.duplicate(input).readerIndex(start);
         Types.VAR_INT.readPrimitive(header);
         Types.VAR_INT.readPrimitive(header);
         return new ItemInput(
@@ -286,9 +632,10 @@ public final class PrivateCodecService implements WireValueDecoder {
             Types.COMPOUND_TAG.write(output, values.patch());
             byte[] components = ByteBufUtil.getBytes(output);
             byte[] layoutBytes = null;
-            if (!values.layouts().isEmpty()) {
+            var layouts = values.layouts();
+            if (layouts != null && !layouts.isEmpty()) {
                 output.clear();
-                Types.COMPOUND_TAG.write(output, values.layouts());
+                Types.COMPOUND_TAG.write(output, layouts);
                 layoutBytes = ByteBufUtil.getBytes(output);
             }
             // Via's component writers preserve fields that the persistent NBT codec omits.
@@ -301,7 +648,8 @@ public final class PrivateCodecService implements WireValueDecoder {
                     encodings,
                     wirePatch == null
                             ? null
-                            : new ComponentEncoding(version.protocol(), wirePatch, context.references()));
+                            : ComponentEncoding.adopting(
+                                    version.protocol(), wirePatch, context.references(), Map.of()));
         } finally {
             output.release();
         }
@@ -313,13 +661,16 @@ public final class PrivateCodecService implements WireValueDecoder {
         var context = new ValueContext(registries, version, mappings(version, ProtocolVersion.MODEL));
         var values = ComponentValues.components(item, context);
         var encodings = values.encodings(scratchCapacity(wirePatch));
+        var layouts = values.layouts();
         return new DecodedItem<>(
                 item.identifier(),
                 item.amount(),
                 PortableNbt.read(values.patch(), factory),
-                values.layouts().isEmpty() ? null : PortableNbt.read(values.layouts(), factory),
+                layouts == null || layouts.isEmpty() ? null : PortableNbt.read(layouts, factory),
                 encodings,
-                wirePatch == null ? null : new ComponentEncoding(version.protocol(), wirePatch, context.references()));
+                wirePatch == null
+                        ? null
+                        : ComponentEncoding.adopting(version.protocol(), wirePatch, context.references(), Map.of()));
     }
 
     /** A capacity hint for the encodings scratch: the patch length when known, else netty's default. */
@@ -509,21 +860,47 @@ public final class PrivateCodecService implements WireValueDecoder {
                     skipUnusedMetadata(input, Types.TRUSTED_OPTIONAL_TAG); // Title.
                     skipUnusedMetadata(input, Types.TRUSTED_OPTIONAL_TAG); // Author.
                 }
-            } else {
-                if (kind.equals("item"))
-                    ItemStructureGuard.scanItemStack(types, version, ArrayReadView.of(input), false);
-                value = values[id].type().read(input);
-                if (kind.equals("item"))
+            } else if (kind.equals("item")) {
+                var scan = ArrayReadView.of(input);
+                var scanned = values[id].type() == types.item()
+                        ? ScannedComponents.of(types.item(), types.structuredData())
+                        : null;
+                if (scanned == null) ItemStructureGuard.scanItemStack(types, version, scan, false);
+                else ItemStructureGuard.scanItemStack(types, version, scan, scanned);
+                value = scanned == null || factory == null ? null : componentless(input, factory);
+                if (value == null) {
+                    var item = (Item) (scanned == null ? values[id].type() : scanned.item()).read(input);
                     value = factory == null
-                            ? item((Item) value, registries, version)
-                            : item((Item) value, registries, version, null, factory);
-                else if (kind.equals("optional_position") && value != null) {
+                            ? item(item, registries, version)
+                            : item(item, registries, version, null, factory);
+                }
+            } else {
+                value = values[id].type().read(input);
+                if (kind.equals("optional_position") && value != null) {
                     var position = (ac.cult.shaded.vialib.api.minecraft.BlockPosition) value;
                     value = new int[] {position.x(), position.y(), position.z()};
                 }
             }
             sink.accept(index, kind, value, start, input.readerIndex() - start);
         }
+    }
+
+    /**
+     * The stack at {@code input}'s reader index, which the structure scan accepted in {@code ItemType1_20_5} framing,
+     * consumed and decoded as {@link #item(Item, Registries, ProtocolVersion, byte[], NbtFactory)} decodes it, when it
+     * is empty or has no component patch; null, consuming nothing, for any other stack.
+     */
+    private static <T> DecodedItem<T> componentless(ByteBuf input, NbtFactory<T> factory) {
+        int start = input.readerIndex();
+        int count = Wire.readVarInt(input);
+        if (count <= 0) return new DecodedItem<>(0, 0, null, null, Map.of(), null);
+        int id = Wire.readVarInt(input);
+        if (Wire.readVarInt(input) == 0 && Wire.readVarInt(input) == 0)
+            return id == 0
+                    ? new DecodedItem<>(0, 0, null, null, Map.of(), null)
+                    : new DecodedItem<>(id, count, PortableNbt.read(new CompoundTag(), factory), null, Map.of(), null);
+        input.readerIndex(start);
+        return null;
     }
 
     /** Metadata batches may hold this many particles; vanilla sends a handful. */
@@ -607,6 +984,10 @@ public final class PrivateCodecService implements WireValueDecoder {
             // Its workers are stopped after initialization; each facade owns its own cache.
             mappings.clear();
             for (int i = 0; i < mappingsByOrdinal.length(); i++) mappingsByOrdinal.set(i, null);
+            synchronized (tagCache) {
+                tagCache.clear();
+            }
+            for (int i = 0; i < tagEmptiness.length(); i++) tagEmptiness.set(i, null);
         }
     }
 }

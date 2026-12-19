@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.prediction.pipeline.java;
 
 import ac.cult.cultac.checks.impl.prediction.PredictionCarry;
+import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
@@ -17,6 +18,14 @@ public record JavaPredictionCarry(PacketEntity actor, double fallDistance, List<
     public JavaPredictionCarry {
         requireDistance(fallDistance);
         states = List.copyOf(states);
+    }
+
+    /** LocalPlayer#onGameModeChanged changes only deltaMovement.Y of every carried state. */
+    public JavaPredictionCarry withVelocityY(double y) {
+        var next = new ArrayList<State>(states.size());
+        for (var state : states)
+            addOnce(next, new State(state.velocity().with(Direction.Axis.Y, y), state.fallDistance(), state.stuckSpeed()));
+        return new JavaPredictionCarry(actor, fallDistance, next);
     }
 
     /**

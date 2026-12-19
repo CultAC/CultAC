@@ -48,7 +48,7 @@ public final class ModelBlockStates {
 
     /** Client-visible projection uses two independently proven directions; no lossy map is inverted. */
     public static ModelBlockStates project(ProtocolVersion source, ProtocolVersion target) {
-        if (source == target) return load(source, target);
+        if (source.tables() == target.tables()) return load(source, target);
         return new ModelBlockStates(
                 ModelRegistryData.load(source),
                 ModelRegistryData.load(target),

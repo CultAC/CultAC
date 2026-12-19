@@ -173,10 +173,26 @@ public final class VelocityCandidates {
             // LivingEntity#floatInWaterWhileRidden, or jumpOutOfFluid; it cannot
             // be derived directly from the full accepted packet delta.
             validPlayerStartingVels.clear();
-            validPlayerStartingVels.add(Vec3.ZERO);
+            Vec3 current = stuckResetCurrent(player, result);
+            addVelocityCandidates(validPlayerStartingVels, current, isX, isY, isZ);
+            if (!current.equals(Vec3.ZERO)
+                    && result.getSimulationContext().getWorldData().getInWater() == DesyncStatus.UNKNOWN) {
+                validPlayerStartingVels.add(Vec3.ZERO);
+            }
         }
 
         return validPlayerStartingVels;
+    }
+
+    /**
+     * The current LivingEntity#checkFallDamage adds to the deltaMovement Entity#move zeroed for the stuck-speed
+     * multiplier: the reset precedes collision and checkFallDamage in 1.21.11 and 26.3 Entity#move.
+     */
+    private static Vec3 stuckResetCurrent(CultPlayer player, PredictionResult result) {
+        if (player == null || !player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) {
+            return Vec3.ZERO;
+        }
+        return applyPostMoveLivingFluidCurrent(player, result, Vec3.ZERO);
     }
 
     private static boolean hasUnknownStuckSpeed(PredictionResult lastPrediction) {

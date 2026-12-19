@@ -16,6 +16,7 @@ import org.cloudburstmc.protocol.bedrock.data.entity.EntityDataMap;
 import org.cloudburstmc.protocol.bedrock.data.entity.EntityDataTypes;
 import org.cloudburstmc.protocol.bedrock.data.entity.EntityFlag;
 import org.cloudburstmc.protocol.bedrock.packet.*;
+import org.geysermc.geyser.entity.type.Entity;
 import org.geysermc.geyser.session.GeyserSession;
 
 /** Reads final entity transforms; the shared entity tracker remains their only consumer. */
@@ -110,6 +111,7 @@ final class GeyserEntityPositions {
                     if (entity != null && entity.bedrockRuntimeId == removedId)
                         player.compensatedEntities.removeEntity(removed.javaId());
                 }));
+            removeItem(session, player, removed, removedId);
             return;
         }
         if (packet instanceof AddEntityPacket add) {
@@ -186,6 +188,8 @@ final class GeyserEntityPositions {
         Vec3 feet = coordinates.toWorld(new Vec3(position.getX(), position.getY() - offset, position.getZ()));
         Vec3 spawnVelocity = motion == null ? null : new Vec3(motion.getX(), motion.getY(), motion.getZ());
         boolean moveLocal = forceLocal;
+        boolean item = tracker.getEntityType() == EntityTypeIds.ITEM;
+        if (item) player.compensatedEntities.clientItems.moveSent(javaId, feet.x, feet.y, feet.z, ground && !teleport);
         boolean[] begun = new boolean[1];
         if (!spawn) {
             movedSinceMarker.add(runtimeId);
@@ -204,6 +208,7 @@ final class GeyserEntityPositions {
         }
         // The marker written after the move proves the client handled it.
         pending.add(() -> player.latencyUtils.addRealTimeTask(creationTransaction, () -> {
+            if (item) player.compensatedEntities.clientItems.handled(javaId);
             PacketEntity entity = player.compensatedEntities.getEntity(javaId);
             if (entity == null || !spawn && entity.bedrockRuntimeId != runtimeId) return;
             if (spawn) entity.bedrockRuntimeId = runtimeId;
@@ -276,6 +281,24 @@ final class GeyserEntityPositions {
     }
 
     private record Position(int javaId, int creationTransaction, Vec3 world, float yaw, float pitch) {}
+
+    /** EntityCache#removeAllEntities at a login or dimension switch removes items the Java server never removed. */
+    private void removeItem(GeyserSession session, CultPlayer player, Position removed, long geyserId) {
+        int javaId;
+        if (removed != null) {
+            javaId = removed.javaId();
+        } else {
+            Entity translated = session.getEntityCache().getEntityByGeyserId(geyserId);
+            if (translated == null) return;
+            javaId = translated.getEntityId();
+        }
+        var tracker = player.compensatedEntities.getTrackedEntity(javaId);
+        if (tracker == null || tracker.getEntityType() != EntityTypeIds.ITEM) return;
+        player.compensatedEntities.clientItems.removeSent(javaId);
+        int transaction = tracker.getLastTransactionHung();
+        pending.add(() -> player.latencyUtils.addRealTimeTask(
+                transaction, () -> player.compensatedEntities.clientItems.handled(javaId)));
+    }
 
     /** The box size data in an actor's entity data; null when it carries none. */
     private static boolean isBat(CultPlayer player, int javaId) {

@@ -1,0 +1,273 @@
+package ac.cult.cultac.network;
+
+import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import ac.cult.blocksim.data.DataTables;
+import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
+import ac.cult.cultac.network.ServerUseLimitTest.Session;
+import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockChangedAck;
+import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.protocol.value.PlayerAction;
+import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.inventory.Inventory;
+import ac.cult.cultac.utils.math.Vec3;
+import io.netty.buffer.ByteBuf;
+import java.lang.reflect.Field;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Minecraft#handleKeybinds selects a hotbar key's slot before Minecraft#startAttack, and
+ * MultiPlayerGameMode#startDestroyBlock sends START before MultiPlayerGameMode#tick sends that slot in the next tick.
+ * The START is dug with the new item and the mining efficiency the client last received, here the old item's, so the
+ * client breaks dirt at once with a shovel while the server, which judges the START with the pickaxe, keeps it. The
+ * client then digs the block behind it before it applies the acknowledgement.
+ */
+class UnsentSlotStartTest {
+    private static final int LATE = 40;
+    private static final int AIR = state("air");
+    private static final int DIRT = state("dirt");
+    private static final int LEAVES = state("oak_leaves");
+    private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
+    /** At the client's eyes, east of {@link #START}, and the block behind it. */
+    private static final BlockPos AT_EYES = new BlockPos(1, FLOOR_Y + 1, 0);
+
+    private static final BlockPos BEHIND = AT_EYES.relative(Direction.EAST);
+    private static final int PICKAXE_SLOT = 1;
+    private static final int SHOVEL_SLOT = 8;
+    private static final int STICK_SLOT = 2;
+    private static final int SHEARS_SLOT = 3;
+    /** Efficiency IV's mining_efficiency, which the client holds from the pickaxe. */
+    private static final double PICKAXE_EFFICIENCY = 17;
+
+    @Test
+    void aStartDugWithTheSlotTheNextTickSendsBreaksItsBlockInTheClientsLevel() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = setUp(s, PICKAXE_EFFICIENCY);
+
+            digs.start(AT_EYES);
+            s.endTick();
+            digs.select(SHOVEL_SLOT);
+            digs.start(BEHIND);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(AIR, s.world(AT_EYES), "the client has not applied the acknowledgement");
+
+            for (int tick = 0; tick < LATE + 2; tick++) s.endTick();
+            assertEquals(DIRT, s.world(AT_EYES), "the client applied the acknowledgement");
+        }
+    }
+
+    /** Shears take leaves in one tick by their own tool rule, an empty hand does not. */
+    @Test
+    void leavesDugWithShearsTheNextTickSendsLeaveTheBlockAboveVisible() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = setUp(s, 0, LEAVES);
+            var storage = s.f.player.getInventory().inventory.getInventoryStorage();
+            storage.setItem(Inventory.HOTBAR_OFFSET + PICKAXE_SLOT, null);
+
+            digs.start(AT_EYES);
+            s.endTick();
+            digs.select(SHEARS_SLOT);
+            digs.start(BEHIND);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(AIR, s.world(AT_EYES), "the client has not applied the acknowledgement");
+        }
+    }
+
+    @Test
+    void aStartAcknowledgedAfterTheNextDigBreaksItsBlockUntilThatAcknowledgement() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = setUp(s, PICKAXE_EFFICIENCY);
+
+            digs.receive(PlayerAction.START_DESTROY_BLOCK, AT_EYES);
+            s.endTick();
+            digs.select(SHOVEL_SLOT);
+            digs.receive(PlayerAction.START_DESTROY_BLOCK, BEHIND);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertEquals(AIR, s.world(AT_EYES));
+
+            digs.acknowledge();
+            s.endTick();
+            assertEquals(AIR, s.world(AT_EYES), "the client has not applied the acknowledgement");
+            for (int tick = 0; tick < LATE + 2; tick++) s.endTick();
+            assertEquals(DIRT, s.world(AT_EYES), "the client applied the acknowledgement");
+        }
+    }
+
+    /** MouseHandler#onScroll after the START: MultiPlayerGameMode#startDestroyBlock aborts the block it destroys. */
+    @Test
+    void anAbortAfterTheSlotKeepsTheBlockAndFlagsADigThroughIt() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = setUp(s, PICKAXE_EFFICIENCY);
+
+            digs.start(AT_EYES);
+            s.endTick();
+            digs.select(SHOVEL_SLOT);
+            digs.send(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES);
+            assertEquals(DIRT, s.world(AT_EYES));
+            digs.start(BEHIND);
+            assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aDigThroughTheBlockWithNoSlotSentFlags() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = setUp(s, PICKAXE_EFFICIENCY);
+
+            digs.start(AT_EYES);
+            s.endTick();
+            digs.start(BEHIND);
+            assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+            assertEquals(DIRT, s.world(AT_EYES));
+        }
+    }
+
+    @Test
+    void aSlotWhoseItemLeavesTheBlockStandingFlagsADigThroughIt() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = setUp(s, PICKAXE_EFFICIENCY);
+
+            digs.start(AT_EYES);
+            s.endTick();
+            digs.select(STICK_SLOT);
+            digs.start(BEHIND);
+            assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+        }
+    }
+
+    /** The client holds the shovel's own efficiency: an iron shovel takes dirt in more than one tick. */
+    @Test
+    void aShovelWithoutTheStaleEfficiencyFlagsADigThroughTheBlock() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = setUp(s, 0);
+
+            digs.start(AT_EYES);
+            s.endTick();
+            digs.select(SHOVEL_SLOT);
+            digs.start(BEHIND);
+            assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+        }
+    }
+
+    /** MultiPlayerGameMode#tick sends the slot first in the tick after the START, never later. */
+    @Test
+    void aSlotSentTwoTicksAfterTheStartFlagsADigThroughTheBlock() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = setUp(s, PICKAXE_EFFICIENCY);
+
+            digs.start(AT_EYES);
+            s.endTick();
+            s.endTick();
+            digs.select(SHOVEL_SLOT);
+            digs.start(BEHIND);
+            assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aClientVersionOutsideTheModeledOnesKeepsTheBlockAndFlagsADigThroughIt() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = setUp(s, PICKAXE_EFFICIENCY);
+            Field version = CultPlayer.class.getDeclaredField("resolvedClientVersion");
+            version.setAccessible(true);
+            version.set(s.f.player, ClientVersion.V_26_2);
+
+            digs.start(AT_EYES);
+            s.endTick();
+            digs.select(SHOVEL_SLOT);
+            digs.start(BEHIND);
+            assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+        }
+    }
+
+    private static Digs setUp(Session s, double efficiency) {
+        return setUp(s, efficiency, DIRT);
+    }
+
+    private static Digs setUp(Session s, double efficiency, int block) {
+        var world = s.f.player.compensatedWorld;
+        world.updateBlock(AT_EYES, block);
+        world.updateBlock(BEHIND, block);
+        for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff(0);
+        var storage = s.f.player.getInventory().inventory.getInventoryStorage();
+        storage.setItem(
+                Inventory.HOTBAR_OFFSET + PICKAXE_SLOT, OfflineCultTestBootstrap.item("minecraft:iron_pickaxe"));
+        storage.setItem(Inventory.HOTBAR_OFFSET + SHOVEL_SLOT, OfflineCultTestBootstrap.item("minecraft:iron_shovel"));
+        storage.setItem(Inventory.HOTBAR_OFFSET + STICK_SLOT, OfflineCultTestBootstrap.item("minecraft:stick"));
+        storage.setItem(Inventory.HOTBAR_OFFSET + SHEARS_SLOT, OfflineCultTestBootstrap.item("minecraft:shears"));
+        s.readsTeleports = true;
+        s.move(START, true);
+        s.endTick();
+        s.settle();
+        var digs = new Digs(s);
+        digs.select(PICKAXE_SLOT);
+        s.endTick();
+        s.f.player.compensatedEntities.getSelf().miningEfficiency = efficiency;
+        return digs;
+    }
+
+    private static int state(String name) {
+        return DataTables.defaults().registry().block("minecraft:" + name).defaultState();
+    }
+
+    /**
+     * MultiPlayerGameMode#startDestroyBlock by hand, sent with the look from the eyes at {@link #START} on the middle of
+     * the west face. ServerGamePacketListenerImpl#handlePlayerAction acknowledges each in the tick it arrives.
+     */
+    private static final class Digs {
+        private final Session s;
+        private int sequence;
+
+        Digs(Session s) {
+            this.s = s;
+        }
+
+        void start(BlockPos pos) {
+            send(PlayerAction.START_DESTROY_BLOCK, pos);
+        }
+
+        void send(PlayerAction action, BlockPos pos) {
+            receive(action, pos);
+            acknowledge();
+        }
+
+        void select(int slot) {
+            ByteBuf frame = s.f.fixture.id(ServerboundPackets.SET_CARRIED_ITEM, "set_carried_item");
+            frame.writeShort(slot);
+            s.f.fixture.channel.writeInbound(frame);
+        }
+
+        void receive(PlayerAction action, BlockPos pos) {
+            Direction face = Direction.WEST;
+            double x = pos.getX() + 0.5 + 0.5 * face.getStepX() - START.x;
+            double y = pos.getY() + 0.5 - (START.y + 1.62F);
+            double z = pos.getZ() + 0.5 - START.z;
+            s.f.player.xRot = (float) Math.toDegrees(Math.atan2(-x, z));
+            s.f.player.yRot = (float) Math.toDegrees(Math.atan2(-y, Math.sqrt(x * x + z * z)));
+            ByteBuf frame = s.f.fixture.id(ServerboundPackets.PLAYER_ACTION, "player_action");
+            Wire.writeVarInt(frame, action.ordinal());
+            Wire.writeBlockPos(frame, pos);
+            frame.writeByte(face.ordinal());
+            Wire.writeVarInt(frame, action == PlayerAction.ABORT_DESTROY_BLOCK ? 0 : ++sequence);
+            s.f.fixture.channel.writeInbound(frame);
+        }
+
+        void acknowledge() {
+            var ack = new ClientboundBlockChangedAck(sequence);
+            var event = new PacketSendEvent<>(
+                    s.f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.BLOCK_CHANGED_ACK, ack, false);
+            new BasePacketWorldReader().onBlockChangedAck(event, s.f.player, ack);
+            event.getTasksAfterSend().forEach(Runnable::run);
+        }
+    }
+}

@@ -2,6 +2,7 @@ package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedChunk;
@@ -11,6 +12,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongSets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -216,6 +218,61 @@ class WorldBookkeepingTest {
                 }
             }
             assertTrue(bounded > 100, "bound never set: " + bounded);
+        }
+    }
+
+    @Test
+    void columnRemovalLeavesThePendingSectionsOfEveryOtherColumn() throws Exception {
+        try (var services = new RecordConsumerServices();
+                var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
+            var player = fixture.player;
+            var world = player.compensatedWorld;
+            int stone = DataTables.defaults()
+                    .registry()
+                    .block("minecraft:stone")
+                    .defaultState();
+            int sections = world.getLastClientboundSectionCount();
+            for (int x = 0; x < 4; x++) world.ensureValidationChunkLoaded(x, 0);
+            var pending = (Map<?, ?>) field(world, "pendingReinternSections");
+            var random = new Random(11);
+            int scanned = 0, indexed = 0;
+            for (int step = 0; step < 4000; step++) {
+                if (random.nextInt(4) != 0) {
+                    world.applyBlockChangeRawDANGER(
+                            random.nextInt(64),
+                            world.getMinHeight() + random.nextInt(sections * 16),
+                            random.nextInt(16),
+                            random.nextBoolean() ? stone : 0);
+                    continue;
+                }
+                if (random.nextInt(8) == 0) {
+                    processPendingReinterns(world);
+                    continue;
+                }
+                int range = (int) field(world, "highestPendingSectionIndex")
+                        - (int) field(world, "lowestPendingSectionIndex");
+                if (!pending.isEmpty() && range >= pending.size()) scanned++;
+                else if (!pending.isEmpty()) indexed++;
+                List<Object> before = new ArrayList<>(pending.keySet());
+                int transaction = player.lastTransactionReceived.get() + 1;
+                int x = random.nextInt(4);
+                CachedChunk loaded = null;
+                if (random.nextInt(3) == 0) {
+                    world.removeChunkLater(world.getVisibleDimension(), x, 0, transaction);
+                } else {
+                    // Overlapping and shrinking columns: any count up to the dimension's.
+                    loaded = new CachedChunk(new CachedSection[1 + random.nextInt(sections)], transaction);
+                    world.addToCache(loaded, world.getVisibleDimension(), transaction, x, 0, List.of());
+                }
+                player.latencyUtils.handleNettySyncTransaction(transaction);
+                boolean applied = loaded == null ? world.getChunk(x, 0) == null : world.getChunk(x, 0) == loaded;
+                List<Object> expected = new ArrayList<>();
+                for (Object key : before) if (!applied || (int) field(key, "chunkX") != x) expected.add(key);
+                assertEquals(expected, new ArrayList<>(pending.keySet()), "step " + step);
+                world.ensureValidationChunkLoaded(x, 0);
+            }
+            assertTrue(scanned > 20, "scanned " + scanned);
+            assertTrue(indexed > 40, "indexed " + indexed);
         }
     }
 

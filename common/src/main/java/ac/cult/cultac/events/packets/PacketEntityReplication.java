@@ -42,6 +42,7 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveMinecart;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerPosition;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundProjectilePower;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveEntities;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRemoveMobEffect;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRotateHead;
@@ -72,6 +73,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
 import ac.cult.cultac.utils.inventory.Inventory;
+import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
@@ -81,12 +83,21 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 import org.jetbrains.annotations.Nullable;
 
 public class PacketEntityReplication extends CultProcessor implements CheckListener, ClientTickEndListener {
     private static final int VIA_INTERPOLATION_STEP_TICKS = 3;
     private static final Vec3 SELF_DISMOUNT_VELOCITY = Vec3.ZERO;
-    private static final double VEHICLE_MOVE_RESYNC_SNAP_EPSILON = 2.0E-5D;
+    /**
+     * Per-axis size of the mount resync's snap nudge. Its length, about 1.21E-5, is past the 1.0E-5F at which
+     * ClientPacketListener#handleMoveVehicle snaps. Each axis stays under the 1.0E-5F by which Paper's
+     * ServerGamePacketListenerImpl#isEntityCollidingWithAnythingNew shrinks the box, so the client's echo of the
+     * nudge reaches no block the vehicle rests against.
+     */
+    private static final double VEHICLE_MOVE_RESYNC_SNAP_NUDGE = 7.0E-6D;
+    /** The snap nudge's axes to turn toward the target (bit 0 x, 1 y, 2 z), fewest first. */
+    private static final int[] SNAP_NUDGE_FLIPS = {0, 1, 2, 4, 3, 5, 6, 7};
     private static final int MOVEMENT_SLOTS = Long.SIZE;
     private static final int MAX_BURST_MOVEMENT_SLOTS = 7 * Long.SIZE;
     // Times in a row no slot is in flight, with no burst slot taken since the last, before the burst slots go.
@@ -132,6 +143,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         private DeltaMovementChange deltaMovement;
         private boolean relativeToClientPosition;
         private int proofTransaction;
+        // A position sent for a dropped item, which ClientItemPositions holds until this proof.
+        private boolean clientItem;
         // Whether the player rode this entity when the client's handler ran, in packet order.
         private boolean ridingWhenHandled;
         // What a position sync does to the head; set after set(), which clears it.
@@ -176,6 +189,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             if (this.deltaMovement != deltaMovement) this.deltaMovement = deltaMovement;
             this.relativeToClientPosition = relativeToClientPosition;
             this.proofTransaction = 0;
+            this.clientItem = false;
             this.ridingWhenHandled = false;
             if (headSync != HeadSync.NONE) headSync = HeadSync.NONE;
             return this;
@@ -546,8 +560,14 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         transformTick++;
     }
 
+    /**
+     * The pushers of the last travel's client tick. While LocalPlayer#tick waits for the level to load, the pushes of the
+     * ticks without a travel are the loading-level pushes, and the last travel's carried pushers stay in its velocity.
+     */
     private void recountPushersAfterPlayer() {
         if (player.isBedrockMovement()) return;
+        if (!player.packetStateData.playerLoadedIntoLevel
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_4)) return;
         PredictionResult lastPrediction =
                 player.checkManager.getSimulationProcessor().getLastPrediction();
         if (lastPrediction != null) WorldStageBuilder.recountCollidingTickingAfterPlayer(player, lastPrediction);
@@ -556,16 +576,28 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     private void tickEntityInterpolationAtClientTickEnd() {
         player.compensatedEntities.onClientTick();
         boolean tickingReliably = receivedClientTickEnd() || player.isTickingReliablyFor(3);
-        PacketEntity velocityVehicle = player.compensatedEntities.vehicles.getVelocityMovementVehicle();
-        java.util.function.Consumer<PacketEntity> tick = entity -> {
-            if (!player.isBedrockMovement()) JavaFallDistance.tickKept(player, entity);
-            if (entity instanceof PacketEntityHorse horse && !player.isBedrockMovement()) {
-                tickHorseAtClientTickEnd(horse, velocityVehicle, tickingReliably);
+        if (player.isBedrockMovement()) {
+            PacketEntity controlledVehicle = BedrockVehicleControl.controlledVehicle(player);
+            player.compensatedEntities.forEachTrackedEntity(
+                    entity -> tickBedrockEntityAtClientTickEnd(entity, controlledVehicle, tickingReliably));
+            return;
+        }
+        CompensatedVehicleState vehicles = player.compensatedEntities.vehicles;
+        PacketEntity velocityVehicle = vehicles.getVelocityMovementVehicle();
+        PacketEntity locallyTickedRoot = velocityVehicle != null
+                        && velocityVehicle == player.compensatedEntities.selfRidingRoot()
+                        && vehicles.isLocallyTickedVelocityRoot(velocityVehicle)
+                ? velocityVehicle
+                : null;
+        Consumer<PacketEntity> tick = entity -> {
+            if (entity.keptFallDistance != 0.0) JavaFallDistance.tickKept(player, entity);
+            if (entity instanceof PacketEntityHorse horse) {
+                tickHorseAtClientTickEnd(horse, vehicles, velocityVehicle, locallyTickedRoot, tickingReliably);
             } else {
-                tickEntityAtClientTickEnd(entity, velocityVehicle, tickingReliably);
+                tickJavaEntityAtClientTickEnd(entity, vehicles, velocityVehicle, locallyTickedRoot, tickingReliably);
             }
         };
-        if (!player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)) {
+        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)) {
             player.compensatedEntities.tickClientEntities(tick);
         } else {
             player.compensatedEntities.forEachTrackedEntity(tick);
@@ -579,22 +611,30 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 && player.user.getCultConnection().runtime().supports(ServerboundPackets.CLIENT_TICK_END);
     }
 
+    private void tickBedrockEntityAtClientTickEnd(
+            PacketEntity entity, @Nullable PacketEntity controlledVehicle, boolean highBound) {
+        if (entity == controlledVehicle) return;
+        entity.recordAiStepInterpolation();
+        if (player.compensatedEntities.isInBedrockLimbo(entity)) return;
+        entity.onMovement(player, highBound);
+    }
+
     /** Whether the entity took its interpolation step here. */
-    private boolean tickEntityAtClientTickEnd(PacketEntity entity, PacketEntity velocityVehicle, boolean highBound) {
-        if (player.isBedrockMovement()
-                && entity
-                        == ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl.controlledVehicle(
-                                player)) return false;
+    private boolean tickJavaEntityAtClientTickEnd(
+            PacketEntity entity,
+            CompensatedVehicleState vehicles,
+            @Nullable PacketEntity velocityVehicle,
+            @Nullable PacketEntity locallyTickedRoot,
+            boolean highBound) {
         entity.recordAiStepInterpolation();
         // Entity#commonTick steps a root the player rides only from LocalPlayer's travel, once the client seats it.
-        if (entity == velocityVehicle
-                && entity == player.compensatedEntities.selfRidingRoot()
-                && player.compensatedEntities.vehicles.isLocallyTickedVelocityRoot(entity)) {
+        if (entity == locallyTickedRoot) {
             return false;
         }
-        if (player.isBedrockMovement() && player.compensatedEntities.isInBedrockLimbo(entity)) return false;
         entity.onMovement(player, highBound);
-        player.compensatedEntities.vehicles.tickRemoteLivingVelocity(entity, velocityVehicle);
+        if (entity.deltaMovement != Vec3.ZERO) {
+            vehicles.tickRemoteLivingVelocity(entity, velocityVehicle);
+        }
         return true;
     }
 
@@ -604,7 +644,12 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
      * player's yaw at that tick is the one its Rot reports in the same tick. Entity#setOldPosAndRot takes xo and zo
      * before the tick, and Mob#tickHeadTurn reads them after the interpolation step.
      */
-    private void tickHorseAtClientTickEnd(PacketEntityHorse horse, PacketEntity velocityVehicle, boolean highBound) {
+    private void tickHorseAtClientTickEnd(
+            PacketEntityHorse horse,
+            CompensatedVehicleState vehicles,
+            @Nullable PacketEntity velocityVehicle,
+            @Nullable PacketEntity locallyTickedRoot,
+            boolean highBound) {
         PacketEntity first = horse.passengers.isEmpty() ? null : horse.passengers.get(0);
         boolean local = first == player.compensatedEntities.playerEntity;
         boolean controlled = horse.hasSaddle && (local || first instanceof PacketEntityPlayer);
@@ -618,7 +663,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 controlled && !controllerYawKnown,
                 controlled && !local);
         Vec3 old = horse.clientPhysicalPositionExact ? horse.clientPhysicalPosition : null;
-        boolean stepped = tickEntityAtClientTickEnd(horse, velocityVehicle, highBound);
+        boolean stepped =
+                tickJavaEntityAtClientTickEnd(horse, vehicles, velocityVehicle, locallyTickedRoot, highBound);
         boolean refuses = horse instanceof PacketEntityCamel camel
                 && camel.refuseToMove(player.compensatedWorld.endedTickGameTime());
         float maxHeadYRot = horse instanceof PacketEntityCamel ? 30.0F : 75.0F;
@@ -723,7 +769,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 PacketCodecUtil.clientVelocityFromObserved(
                         event.getDecodedProtocol(),
                         player.getClientVersion(),
-                        new Vec3(
+                        Vec3.of(
                                 packet.velocity().x(),
                                 packet.velocity().y(),
                                 packet.velocity().z())));
@@ -733,6 +779,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     public void onSetEntityMotion(
             PacketSendEvent<ClientboundEntityMotion> event, CultPlayer player, ClientboundEntityMotion packet) {
         ClientboundEntityMotion motion = packet;
+        player.compensatedEntities.clientItems.motionSent(
+                motion.entityId(), motion.velocity().x(), motion.velocity().y(), motion.velocity().z());
         if (player.isBedrockMovement() && motion.entityId() != player.entityID) return;
         int velocityTransaction = player.checkManager.getKnockbackHandler().handleEntityVelocity(event, packet);
         if (velocityTransaction <= 0 && readsVelocityOnReceipt(motion.entityId())) {
@@ -744,7 +792,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         Vec3 movement = PacketCodecUtil.clientVelocityFromObserved(
                 event.getDecodedProtocol(),
                 player.getClientVersion(),
-                new Vec3(
+                Vec3.of(
                         motion.velocity().x(),
                         motion.velocity().y(),
                         motion.velocity().z()));
@@ -772,7 +820,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     public void onAddEntityMotion(
             PacketSendEvent<ClientboundAddEntityMotion> event, CultPlayer player, ClientboundAddEntityMotion packet) {
         int entityId = packet.entityId();
-        if (entityId == player.entityID || player.isBedrockMovement()) return;
+        if (entityId == player.entityID) return;
+        player.compensatedEntities.clientItems.motionSent(
+                entityId, packet.impulse().x(), packet.impulse().y(), packet.impulse().z());
+        if (player.isBedrockMovement()) return;
         Vec3 impulse = new Vec3(
                 packet.impulse().x(), packet.impulse().y(), packet.impulse().z());
         PacketEntity controlled = player.compensatedEntities.vehicles.getVelocityMovementVehicle();
@@ -790,6 +841,26 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 entity.deltaMovement = entity.deltaMovement.add(impulse);
             }
             clearPacketHandlerDeltaMovement(entityId, packetHandlerDeltaSequence);
+        });
+    }
+
+    /**
+     * ClientPacketListener#handleProjectilePowerPacket: an AbstractHurtingProjectile takes the sent acceleration power,
+     * which applyInertia adds along its delta movement each tick. ServerEntity#sendChanges bundles it after the
+     * projectile's set_entity_motion.
+     */
+    @CultPacketHandler
+    public void onProjectilePower(
+            PacketSendEvent<ClientboundProjectilePower> event, CultPlayer player, ClientboundProjectilePower packet) {
+        if (player.isBedrockMovement()) return;
+        ClientVersion version = player.getClientVersion();
+        if (version != ClientVersion.V_1_21_11 && version.isOlderThan(ClientVersion.V_26_2)) return;
+        int entityId = packet.entityId();
+        double accelerationPower = packet.accelerationPower();
+        whenHandled(event, entityProof(), () -> {
+            if (player.compensatedEntities.getEntity(entityId) instanceof PacketEntityHurtingProjectile projectile) {
+                projectile.setAccelerationPower(accelerationPower);
+            }
         });
     }
 
@@ -994,6 +1065,13 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                         deltaMovementChange,
                         relativeToClientPosition),
                 data);
+        // After the teleport's own position, which alone would show a held item at rest.
+        if (packetFlags.getMask() != 0) {
+            player.compensatedEntities.clientItems.movingSent(teleport.entityId());
+        } else {
+            player.compensatedEntities.clientItems.motionSent(
+                    teleport.entityId(), teleport.delta().x(), teleport.delta().y(), teleport.delta().z());
+        }
     }
 
     private void handleRemovedPlayerVehicleTeleport(
@@ -1476,6 +1554,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         boolean mountsLocalPlayer = packet.passengers().contains(player.entityID);
         int[] passengers =
                 packet.passengers().stream().mapToInt(Integer::intValue).toArray();
+        for (int passenger : passengers) player.compensatedEntities.clientItems.movingSent(passenger);
         PacketEntity vehicle = player.compensatedEntities.getEntity(packet.vehicleId());
         Integer immediateVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
         boolean delayedVehicleCanStillBeCurrent = immediateVehicle == null
@@ -1610,6 +1689,13 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         List<CultWrite> resyncPackets = player.isObserveOnly()
                 ? List.of()
                 : resyncPackets(mountResyncState, dismountResyncState);
+        if (mountResyncState != null && !resyncPackets.isEmpty()) {
+            // ClientPacketListener#handleMoveVehicle answers each resync MoveVehicle. A ping earlier in the flush
+            // bundle is answered before those answers, so only a ping of its own after them proves them.
+            CultPlayer.TrackedTransaction proof = player.appendResponseProofTransaction(event, resyncPackets);
+            if (proof != null && !event.isInsideBundle()) event.bundle();
+            return proof;
+        }
         return trailingProof(event, resyncPackets);
     }
 
@@ -1617,7 +1703,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             @Nullable VehicleMountResyncState mountResyncState, @Nullable SelfDismountResyncState dismountResyncState) {
         var packets = new ArrayList<CultWrite>();
         if (mountResyncState != null && !isBedrockVehicleResync(mountResyncState.vehicleId())) {
-            packets.add(vehicleMovePacket(mountResyncState));
+            Vec3 snapNudge = mountResyncState.snapNudge();
+            if (snapNudge != null) packets.add(vehicleMovePacket(mountResyncState, snapNudge));
+            packets.add(vehicleMovePacket(mountResyncState, mountResyncState.position()));
             packets.add(entityMotion(mountResyncState.vehicleId(), mountResyncState.velocity()));
         }
         if (dismountResyncState != null) {
@@ -1633,12 +1721,12 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 new ClientboundEntityMotion(entityId, new Vec3d(velocity.x, velocity.y, velocity.z)), false);
     }
 
-    private CultWrite vehicleMovePacket(VehicleMountResyncState resyncState) {
-        Vec3 position = resyncState.position();
+    // queueVehicleProtocolResync records this packet's answer, so PacketServerTeleport must not record it again.
+    private CultWrite vehicleMovePacket(VehicleMountResyncState resyncState, Vec3 position) {
         return new CultWrite(
                 new ClientboundMoveVehicle(
                         new Vec3d(position.x, position.y, position.z), resyncState.yaw(), resyncState.pitch()),
-                false);
+                true);
     }
 
     private CultWrite selfDismountTeleportPacket(int teleportId, Vec3 position, Vec3 velocity) {
@@ -1658,15 +1746,17 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             player.getSetbackTeleportUtil()
                     .vehicleTeleports()
                     .addBedrockVehicleTeleport(resyncState.vehicleId(), transaction, resyncState.position());
-        } else if (player.isBedrockMovement() || player.getClientVersion() != ClientVersion.V_1_21_2) {
+        } else {
+            // ClientPacketListener#handleMoveVehicle answers each packet, the snap nudge first.
+            if (resyncState.snapNudge() != null) {
+                player.getSetbackTeleportUtil()
+                        .vehicleTeleports()
+                        .addSnapNudge(resyncState.vehicleId(), transaction, resyncState.snapNudge());
+            }
             player.getSetbackTeleportUtil()
                     .vehicleTeleports()
                     .addVehicleTeleport(resyncState.vehicleId(), transaction, resyncState.position());
         }
-        // Protocol 768's generated MoveVehicle packet goes through the outbound
-        // PacketServerTeleport listener, which records its exact echo. A second
-        // entry here consumes the following real vehicle tick at the same
-        // position, losing its gravity/ground carry (no onGround wire field).
         player.getSetbackTeleportUtil()
                 .updateSafeVehiclePosition(resyncState.vehicleId(), transaction, resyncState.position());
     }
@@ -1728,16 +1818,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         }
 
         Vec3 position = new Vec3(trackedPosition.getX(), trackedPosition.getY(), trackedPosition.getZ());
-        PacketEntity vehicle = player.compensatedEntities.getEntity(vehicleId);
-        if (!isBedrockVehicleResync(vehicleId) && vehicleMoveWouldNotSnap(vehicle, position)) {
-            position = nudgeVehicleMoveResyncPosition(vehicle, position);
-            if (position == null) {
-                return null;
-            }
-        }
-
         return new VehicleMountResyncState(
                 position,
+                snapNudge(player.compensatedEntities.getEntity(vehicleId), position),
                 trackedPosition.getXRot(),
                 trackedPosition.getYRot(),
                 null,
@@ -1746,31 +1829,40 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 false);
     }
 
-    private boolean vehicleMoveWouldNotSnap(@Nullable PacketEntity vehicle, Vec3 packetPosition) {
-        Vec3 serializedPosition = currentSerializedVehiclePosition(vehicle);
-        return serializedPosition != null && packetPosition.distanceTo(serializedPosition) <= 1.0E-5F;
-    }
-
+    /**
+     * ClientPacketListener#handleMoveVehicle snaps, cancelling the vehicle's interpolation, only for a packet more
+     * than 1.0E-5F from the vehicle's interpolation target or position. When the resync position is closer, a first
+     * packet at the returned nudge forces that snap, and the resync packet behind it in the same bundle snaps the
+     * vehicle back before its next tick, so no tick runs at the nudge. The nudged box is clear of every block, so a
+     * client that applies the nudge and not the resync is not inside one; with no clear nudge the resync goes alone.
+     * Geyser's JavaMoveVehicleTranslator applies every MoveVehicle, so a Bedrock client never needs one.
+     */
     @Nullable
-    private Vec3 nudgeVehicleMoveResyncPosition(@Nullable PacketEntity vehicle, Vec3 position) {
-        long xBucket = Math.round(position.x / VEHICLE_MOVE_RESYNC_SNAP_EPSILON);
-        double offset = (xBucket & 1L) == 0L ? VEHICLE_MOVE_RESYNC_SNAP_EPSILON : -VEHICLE_MOVE_RESYNC_SNAP_EPSILON;
-        Vec3 nudged = position.add(offset, 0.0D, 0.0D);
-        if (vehicle == null) {
-            return nudged;
-        }
-        for (Vec3 candidate : List.of(
-                nudged,
-                position.add(-offset, 0.0D, 0.0D),
-                position.add(0.0D, 0.0D, offset),
-                position.add(0.0D, 0.0D, -offset))) {
-            SimpleCollisionBox box =
-                    GetBoundingBox.getPacketEntityBoundingBox(player, candidate.x, candidate.y, candidate.z, vehicle);
-            if (Collisions.isEmpty(player, box, candidate.y)) {
-                return candidate;
-            }
+    private Vec3 snapNudge(@Nullable PacketEntity vehicle, Vec3 position) {
+        if (player.isBedrockMovement()) return null;
+        Vec3 target = currentSerializedVehiclePosition(vehicle);
+        if (target == null || position.distanceTo(target) > 1.0E-5F) return null;
+        // With every axis pointing away from the target, the nudge is at least its own length from it.
+        double x = snapNudgeAwayFrom(position.x, target.x);
+        double y = snapNudgeAwayFrom(position.y, target.y);
+        double z = snapNudgeAwayFrom(position.z, target.z);
+        for (int flipped : SNAP_NUDGE_FLIPS) {
+            Vec3 nudge = new Vec3(
+                    position.x + ((flipped & 1) == 0 ? x : -x),
+                    position.y + ((flipped & 2) == 0 ? y : -y),
+                    position.z + ((flipped & 4) == 0 ? z : -z));
+            if (nudge.distanceTo(target) > 1.0E-5F && snapNudgeIsClear(vehicle, nudge)) return nudge;
         }
         return null;
+    }
+
+    private boolean snapNudgeIsClear(PacketEntity vehicle, Vec3 nudge) {
+        SimpleCollisionBox box = GetBoundingBox.getPacketEntityBoundingBox(player, nudge.x, nudge.y, nudge.z, vehicle);
+        return Collisions.isEmpty(player, box, nudge.y);
+    }
+
+    private static double snapNudgeAwayFrom(double coordinate, double target) {
+        return coordinate < target ? -VEHICLE_MOVE_RESYNC_SNAP_NUDGE : VEHICLE_MOVE_RESYNC_SNAP_NUDGE;
     }
 
     @Nullable
@@ -1787,6 +1879,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
 
     private record VehicleMountResyncState(
             Vec3 position,
+            @Nullable Vec3 snapNudge,
             float yaw,
             float pitch,
             @Nullable Boolean onGround,
@@ -1828,6 +1921,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             }
             TrackerData tracked = player.compensatedEntities.serverPositionsMap.remove(entityID);
             if (tracked != null) player.compensatedEntities.onRemovalSent(entityID, tracked, removedAt);
+            player.compensatedEntities.clientItems.removeSent(entityID);
         }
 
         // A Java login clears entities; an older level's removal must not remove a reused ID in the new one.
@@ -1841,6 +1935,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             boolean hadRideTick = player.checkManager.getSimulationProcessor().hasRideTick();
             for (int integer : destroyEntityIds) {
                 player.compensatedEntities.onRemovalProven(integer, removedAt);
+                player.compensatedEntities.clientItems.handled(integer);
                 if (!player.isBedrockMovement() && level == player.compensatedWorld.level())
                     player.compensatedEntities.removeEntity(integer);
             }
@@ -2138,6 +2233,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             // Later relative packets may advance that base before this task runs.
             movement.decodedTo(absoluteX, absoluteY, absoluteZ);
         }
+        if (movement.hasPosition && isItem(data)) {
+            player.compensatedEntities.clientItems.moveSent(
+                    movement.entityId, absoluteX, absoluteY, absoluteZ, Boolean.TRUE.equals(movement.onGround));
+            movement.clientItem = true;
+        }
         movement.proofTransaction = proof;
         player.latencyUtils.addRealTimeTask(proof, movement);
     }
@@ -2154,6 +2254,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             case TELEPORT_ENTITY -> teleportsSetCodecBase() || isItemFrame(entityType);
             case MINECART -> teleportsSetCodecBase();
         };
+    }
+
+    private static boolean isItem(@Nullable TrackerData data) {
+        return data != null && data.getEntityType() == EntityTypeIds.ITEM;
     }
 
     private static boolean isItemFrame(int entityType) {
@@ -2181,6 +2285,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
      * its next tick.
      */
     private void applyAtProof(EntityMovement movement) {
+        if (movement.clientItem) player.compensatedEntities.clientItems.handled(movement.entityId);
         PacketEntity entity = applicableMovementEntity(movement);
         if (entity == null) {
             return;
@@ -2400,6 +2505,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         int spawnTransaction = transaction >= 0 ? transaction : player.lastTransactionSent.get();
         TrackerData tracked = new TrackerData(position.x, position.y, position.z, xRot, yRot, type, spawnTransaction);
         player.compensatedEntities.serverPositionsMap.put(entityID, tracked);
+        boolean item = type == EntityTypeIds.ITEM;
+        if (item) player.compensatedEntities.clientItems.addSent(entityID, position.x, position.y, position.z);
         // ClientPacketListener#handleAddEntity: Entity#recreateFromPacket places the entity and sets its delta
         // movement, which later handlers in the same client tick start from.
         tracked.setHandlerTransform(position.x, position.y, position.z, xRot, yRot, transformTick);
@@ -2407,12 +2514,14 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         // A Java login clears entities; Bedrock actors leave at Geyser's own removals.
         int level = player.compensatedWorld.level();
         Runnable addTask = () -> {
+            if (item) player.compensatedEntities.clientItems.handled(entityID);
             if (!player.isBedrockMovement() && level != player.compensatedWorld.level()) return;
             player.compensatedEntities.addEntity(entityID, type, position, xRot, yRot, extraData);
             // Entity#recreateFromPacket sets the spawn's delta movement.
             PacketEntity spawned = player.compensatedEntities.getEntity(entityID);
             if (spawned != null) {
                 spawned.deltaMovement = velocity;
+                if (spawned instanceof PacketEntityHurtingProjectile projectile) projectile.recreatedFromPacket();
                 if (spawned instanceof PacketEntityHorse horse && !player.isBedrockMovement())
                     horse.head.spawn(headYaw, yRot);
             }

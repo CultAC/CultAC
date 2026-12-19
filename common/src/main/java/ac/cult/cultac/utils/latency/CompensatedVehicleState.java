@@ -148,14 +148,16 @@ public final class CompensatedVehicleState implements Debuggable {
      * A root the client is not yet seated on takes its single aiStep from {@link #onClientTickEnd}.
      */
     public void tickRemoteLivingVelocity(PacketEntity entity, @Nullable PacketEntity velocityVehicle) {
-        if (entity.deltaMovement.equals(Vec3.ZERO)
-                || player.isBedrockMovement()
+        Vec3 velocity = entity.deltaMovement;
+        if (velocity == Vec3.ZERO
                 || !entity.isLivingEntity()
                 || entity.type == EntityTypeIds.PLAYER
+                || player.isBedrockMovement()
+                || velocity.equals(Vec3.ZERO)
                 || entity.getRiding() != null
                 || !entity.passengers.isEmpty()
                 || (entity == velocityVehicle && decaysAsUncontrolledRoot(entity))) return;
-        entity.deltaMovement = uncontrolledLivingAiStep(entity.deltaMovement, aiStepInterpolates(entity));
+        entity.deltaMovement = uncontrolledLivingAiStep(velocity, aiStepInterpolates(entity));
     }
 
     /** Through 26.2 aiStep tests the active path BEFORE stepping it; 26.3 tests AFTER Entity#commonTick. */
@@ -173,6 +175,7 @@ public final class CompensatedVehicleState implements Debuggable {
         if (Math.abs(x) < 0.003D) x = 0.0D;
         if (Math.abs(y) < 0.003D) y = 0.0D;
         if (Math.abs(z) < 0.003D) z = 0.0D;
+        if (x == 0.0D && y == 0.0D && z == 0.0D) return Vec3.ZERO;
         return Double.compare(x, velocity.x) == 0
                         && Double.compare(y, velocity.y) == 0
                         && Double.compare(z, velocity.z) == 0
@@ -529,7 +532,7 @@ public final class CompensatedVehicleState implements Debuggable {
      * has no tickRidden.
      */
     public float saddleHandOverTravelYaw(@Nullable PacketEntity vehicle, float reportedYaw) {
-        return isSaddleHandOverActiveFor(vehicle) && !isAiStepBoat(vehicle) && hasActiveServerPath(vehicle)
+        return isSaddleHandOverActiveFor(vehicle) && !isHandOverBoat(vehicle) && hasActiveServerPath(vehicle)
                 ? player.xRot
                 : reportedYaw;
     }
@@ -573,15 +576,26 @@ public final class CompensatedVehicleState implements Debuggable {
         saddleHandOverTravel = new Vec3(travel.x, travel.y, travel.z);
         saddleHandOverPhysicalEnd = start.add(saddleHandOverTravel);
         saddleHandOverBoatYaw =
-                isAiStepBoat(vehicle) ? BoatTransform.predictedBoatYaw(player, result) : Float.NaN;
+                isHandOverBoat(vehicle) ? BoatTransform.predictedBoatYaw(player, result) : Float.NaN;
     }
 
     /**
-     * A 1.21.11 to 26.2 boat: AbstractBoat#tick steps its InterpolationHandler before floatBoat, and controlBoat turns
-     * the interpolated yaw by deltaRotation while the move reports the target's.
+     * A boat whose InterpolationHandler steps before floatBoat: from AbstractBoat#tick on 1.21.11 to 26.2, from
+     * Entity#commonTick on 26.3. controlBoat turns the interpolated yaw by deltaRotation while the move reports the
+     * target's.
      */
-    private static boolean isAiStepBoat(PacketEntity vehicle) {
-        return vehicle.isBoat() && vehicle.usesAiStepInterpolationHandler();
+    private boolean isHandOverBoat(PacketEntity vehicle) {
+        return vehicle.isBoat() && (vehicle.usesAiStepInterpolationHandler() || isLinearHandlerBoat(vehicle));
+    }
+
+    /**
+     * A 26.3 boat: AbstractBoat#createInterpolationHandler gives it a three-step LinearInterpolationHandler, which
+     * ClientLevel#tickNonPassenger steps through Entity#commonTick also while its rider controls it.
+     */
+    private boolean isLinearHandlerBoat(PacketEntity vehicle) {
+        return vehicle.isBoat()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
+                && player.getClientVersion().isOlderThan(ClientVersion.V_26_4);
     }
 
     private boolean isSaddleHandOverTravelFor(PacketEntity vehicle) {
@@ -1124,6 +1138,9 @@ public final class CompensatedVehicleState implements Debuggable {
                 && (vehicle.newPacketLocation.usesSteppedInterpolation()
                         || (vehicle.usesLinearInterpolationHandler()
                                 && vehicle.newPacketLocation.followsInterpolationHandler())
+                        || (isLinearHandlerBoat(vehicle)
+                                && vehicle.newPacketLocation.followsInterpolationHandler()
+                                && !vehicle.holdsSpawnLocation())
                         || vehicle.hasActiveAiStepInterpolation());
     }
 }

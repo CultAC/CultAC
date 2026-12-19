@@ -17,13 +17,23 @@ final class ConvexRegion {
         }
     }
 
-    /** a*x + b*y + c <= 0, or < 0 when strict. */
-    record HalfPlane(ExactFraction a, ExactFraction b, ExactFraction c, boolean strict) {
+    /** a*x + b*y + c <= 0, or < 0 when strict; flipped negates the left side, as -(a*x + b*y + c). */
+    record HalfPlane(ExactFraction a, ExactFraction b, ExactFraction c, boolean strict, boolean flipped) {
+        HalfPlane(ExactFraction a, ExactFraction b, ExactFraction c, boolean strict) {
+            this(a, b, c, strict, false);
+        }
+
         ExactFraction value(Point point) {
-            return a.multiply(point.x).add(b.multiply(point.y)).add(c);
+            ExactFraction value = a.multiply(point.x).add(b.multiply(point.y)).add(c);
+            return flipped ? value.negate() : value;
         }
 
         int signum(Point point) {
+            int sign = unflippedSignum(point);
+            return flipped ? -sign : sign;
+        }
+
+        private int unflippedSignum(Point point) {
             double ax0 = a.lowerBound() * point.x.lowerBound(), ax1 = a.lowerBound() * point.x.upperBound();
             double ax2 = a.upperBound() * point.x.lowerBound(), ax3 = a.upperBound() * point.x.upperBound();
             double by0 = b.lowerBound() * point.y.lowerBound(), by1 = b.lowerBound() * point.y.upperBound();
@@ -37,11 +47,11 @@ final class ConvexRegion {
             if (low > 0) return 1;
             if (high < 0) return -1;
             // Rounded bounds straddle the plane, including exact edge/corner hits.
-            return value(point).signum();
+            return ExactFraction.signumOfSum(a, point.x, b, point.y, c);
         }
 
         HalfPlane complement() {
-            return new HalfPlane(a.negate(), b.negate(), c.negate(), !strict);
+            return new HalfPlane(a, b, c, !strict, !flipped);
         }
     }
 
@@ -86,16 +96,17 @@ final class ConvexRegion {
             minSign = Math.min(minSign, sign);
             maxSign = Math.max(maxSign, sign);
         }
+        boolean strict = plane.strict != flipped;
         if (maxSign <= 0) {
-            if (!plane.strict || maxSign < 0) return this;
+            if (!strict || maxSign < 0) return this;
             if (minSign == 0) return null;
             // The closed polygon is unchanged. Retain only the new open edge;
             // the existing boundaries are already valid on these same vertices.
             List<HalfPlane> boundaries = new ArrayList<>(openBoundaries);
-            boundaries.add(plane);
+            boundaries.add(flipped ? plane.complement() : plane);
             return new ConvexRegion(vertices, boundaries);
         }
-        if (minSign > 0 || (plane.strict && minSign == 0)) return null;
+        if (minSign > 0 || (strict && minSign == 0)) return null;
         List<Point> output = new ArrayList<>();
         Point previous = vertices.get(vertices.size() - 1);
         int previousSign = flipped ? -signs[signs.length - 1] : signs[signs.length - 1];
@@ -126,9 +137,9 @@ final class ConvexRegion {
         if (output.isEmpty()) return null;
         close(output);
         List<HalfPlane> boundaries = openBoundaries;
-        if (plane.strict) {
+        if (strict) {
             boundaries = new ArrayList<>(boundaries);
-            boundaries.add(plane);
+            boundaries.add(flipped ? plane.complement() : plane);
         }
         ConvexRegion result = new ConvexRegion(output, boundaries);
         // All vertices already satisfy the closed version of every retained
@@ -155,7 +166,7 @@ final class ConvexRegion {
             // Negating the plane changes their signs, not their intersections.
             int[] signs = remaining.signs(plane);
             Point[] crossings = new Point[signs.length];
-            ConvexRegion part = remaining.clip(plane.complement(), signs, true, crossings);
+            ConvexRegion part = remaining.clip(plane, signs, true, crossings);
             if (part != null) outside.add(part);
             remaining = remaining.clip(plane, signs, false, crossings);
             if (remaining == null) break;

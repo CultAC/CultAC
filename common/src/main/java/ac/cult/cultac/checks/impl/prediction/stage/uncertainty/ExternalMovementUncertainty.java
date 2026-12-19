@@ -11,6 +11,18 @@ import ac.cult.cultac.utils.math.Vec3;
 public final class ExternalMovementUncertainty {
     private ExternalMovementUncertainty() {}
 
+    /**
+     * Whether every push in {@code pushes} follows this packet's travel, which then starts from the Entity#onGround of
+     * the last packet: from 26.3 Minecraft#tick runs Level#tickBlockEntities after the travel and before
+     * LocalPlayer#sendChanges, while a shulker's Shulker#onPeekAmountChange runs among the entity ticks.
+     */
+    public static boolean pushesFollowTravel(CultPlayer player, PistonPushes pushes) {
+        return !player.isBedrockMovement()
+                && player.compensatedWorld.pistons.reportsAfterBlockEntities()
+                && pushes.getShulkerPush().isEmpty()
+                && !pushes.isShulkerBoxShoveBeforeTravel();
+    }
+
     public static Snapshot capture(PredictionResult result, PredictionResult lastResult) {
         return capture(result.getPlayer(), result.getSimulationContext(), lastResult);
     }

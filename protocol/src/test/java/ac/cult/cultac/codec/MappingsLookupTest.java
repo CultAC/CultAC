@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ModelIdMappings;
 import java.lang.reflect.Field;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -21,6 +23,8 @@ class MappingsLookupTest {
             Field field = PrivateCodecService.class.getDeclaredField("mappings");
             field.setAccessible(true);
             var computed = (Map<?, ?>) field.get(service);
+            // Versions that read the same tables have one mapping between them.
+            var distinct = Collections.newSetFromMap(new IdentityHashMap<ModelIdMappings, Boolean>());
             int succeeded = 0, failed = 0;
             for (var source : ProtocolVersion.values()) {
                 for (var target : ProtocolVersion.values()) {
@@ -33,11 +37,13 @@ class MappingsLookupTest {
                         assertTrue(
                                 computed.values().stream().anyMatch(value -> value == mapping),
                                 source + " -> " + target);
+                        assertSame(mapping, service.mappings(source.tables(), target.tables()));
+                        distinct.add(mapping);
                         succeeded++;
                     } else failed++;
                 }
             }
-            assertEquals(computed.size(), succeeded);
+            assertEquals(computed.size(), distinct.size());
             assertTrue(succeeded > 0, "succeeded " + succeeded + ", failed " + failed);
             String unknown = outcome(service, null, ProtocolVersion.V26_3);
             assertEquals(unknown, outcome(service, null, ProtocolVersion.V26_3));

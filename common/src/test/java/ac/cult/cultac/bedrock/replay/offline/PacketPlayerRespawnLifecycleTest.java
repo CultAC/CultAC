@@ -8,6 +8,7 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.*;
 
+import ac.cult.blocksim.data.Box;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.bedrock.player.BedrockPlayerState;
@@ -421,6 +422,34 @@ public final class PacketPlayerRespawnLifecycleTest {
             assertTrue(entities.serverPositionsMap.isEmpty());
             assertFalse(player.compensatedWorld.isRaining);
             assertSame(entities.getSelf(), entities.playerEntity);
+        } finally {
+            OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
+        }
+    }
+
+    /** Geyser's login dimension switch runs EntityCache#removeAllEntities, items the Java server never removed too. */
+    @Test
+    public void aBedrockLoginDropsTheDroppedItemsOfTheOldLevelAtItsPing() throws Exception {
+        OfflineCultTestBootstrap.installConfig();
+        CultPlayer player = offlinePlayer(true);
+        try {
+            var items = player.compensatedEntities.clientItems;
+            var near = new Box(0, 64, 0, 2, 66, 2);
+            items.addSent(9, 1, 64, 1);
+            items.handled(9);
+            items.moveSent(9, 1, 64, 1, true);
+            items.handled(9);
+            assertTrue(items.mayIntersect(near));
+            ClientboundLogin login = loginPacket(true);
+            var loginEvent = sendEvent(player, ClientboundPackets.LOGIN, login);
+            int receipt = player.lastTransactionSent.get() + 1;
+            new PacketPlayerRespawn().onLogin(loginEvent, player, login);
+            loginEvent.tasksAfter().forEach(Runnable::run);
+            assertTrue("The client holds the item until the ping after LOGIN", items.mayIntersect(near));
+            player.lastTransactionReceived.set(receipt);
+            player.latencyUtils.handleNettySyncTransaction(receipt);
+            assertFalse(items.mayIntersect(near));
+            assertFalse(items.mayIntersect(new Box(1000, 0, 1000, 1001, 1, 1001)));
         } finally {
             OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
         }

@@ -160,6 +160,12 @@ class CheckPolicyTest {
         assertEquals(List.of(new Action("/cbredan", 5)), policy.status(SPRINT_D).actions());
     }
 
+    @Test
+    void aBanMarkerIsNotShownAsTheCommand() {
+        CheckPolicy policy = policy(group(List.of("Sprint"), "5:0 [ban] moderate remove %player%"));
+        assertEquals(List.of(new Action("/moderate", 5)), policy.status(SPRINT_D).actions());
+    }
+
     private static CheckPolicy policy(Object... groups) {
         return CheckPolicy.parse(List.of(groups));
     }

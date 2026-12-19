@@ -187,6 +187,31 @@ class VelocityClientAdmissionTest {
         }
     }
 
+    /** 26.4.1 has 26.4's tables under its own two numbers; its players stay 26.4.1 players. */
+    @Test
+    void a26_4_1PlayerIsAdmittedAndReadAsItsOwnVersion() {
+        var version = ac.cult.cultac.protocol.ProtocolVersion.V26_4_1;
+        int second = ac.cult.cultac.protocol.ProtocolVersion.V26_4_1_SECOND_PROTOCOL;
+        for (int protocol : new int[] {second, version.protocol()}) {
+            Player behindVia = player(774);
+            var via = viaChannel(protocol);
+            try {
+                assertFalse(VelocityProtocols.disconnectUnsupportedClient(behindVia, via));
+                verify(behindVia, never()).disconnect(VelocityTransport.REFUSED);
+            } finally {
+                via.finishAndReleaseAll();
+            }
+            var channel = codecChannel(second);
+            try {
+                var versions = VelocityProtocols.read(velocityPlayer(protocol), channel);
+                assertEquals(version, versions.observed());
+                assertEquals(version, versions.client());
+            } finally {
+                channel.finishAndReleaseAll();
+            }
+        }
+    }
+
     @Test
     void aPlayerOfAnotherVersionThanItsCodecsIsNotRead() {
         var channel = codecChannel(ac.cult.cultac.protocol.ProtocolVersion.V26_4_SECOND_PROTOCOL);

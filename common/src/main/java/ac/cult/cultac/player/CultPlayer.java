@@ -52,6 +52,7 @@ import ac.cult.cultac.utils.data.BoatData;
 import ac.cult.cultac.utils.data.ClientAttackStrength;
 import ac.cult.cultac.utils.data.ClientBundleDrops;
 import ac.cult.cultac.utils.data.ClientCombatAttributes;
+import ac.cult.cultac.utils.data.ClientCrystalOptimizer;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.ClientSprintState;
 import ac.cult.cultac.utils.data.ClientSwimState;
@@ -128,7 +129,11 @@ public class CultPlayer implements GrimUser {
 
     /** A transaction and the ping that carries it; a {@code null} packet shares a ping already written. */
     public record TrackedTransaction(
-            int transaction, @Nullable CultWrite packet) {
+            int transaction, @Nullable CultWrite packet, int kind) {
+        public TrackedTransaction(int transaction, @Nullable CultWrite packet) {
+            this(transaction, packet, 0);
+        }
+
         public int id() {
             return ((ClientboundPing) packet.packet()).id();
         }
@@ -165,6 +170,7 @@ public class CultPlayer implements GrimUser {
     public volatile @Nullable String listedProfile;
     /** The profile name this player's backend gives them, when it is not their account; null while there is none. */
     public volatile @Nullable String backendName;
+
     private final Object naming = new Object();
     public @NotNull MovementPlatform movementPlatform = MovementPlatform.JAVA;
     public @Nullable BedrockPlayerState bedrockState;
@@ -302,6 +308,7 @@ public class CultPlayer implements GrimUser {
     public final ClientSwimState swimState = new ClientSwimState();
     public final ClientAttackStrength attackStrength = new ClientAttackStrength();
     public final ClientCombatAttributes combatAttributes = new ClientCombatAttributes();
+    public final ClientCrystalOptimizer crystalOptimizer = new ClientCrystalOptimizer();
     public final ServerSwingEcho serverSwingEcho = new ServerSwingEcho();
     public final VisibilityDebug visibilityDebug = new VisibilityDebug(this);
     public boolean isFlying;
@@ -379,6 +386,7 @@ public class CultPlayer implements GrimUser {
     public @MonotonicNonNull GameMode gamemode;
     /** The mode of the last packet the server sent, which the client only adopts once it acknowledges that packet. */
     public @MonotonicNonNull GameMode serverGamemode;
+
     public @MonotonicNonNull String dimension;
     public @Nullable String world;
     public @Nullable Vec3 bedPosition;
@@ -432,6 +440,32 @@ public class CultPlayer implements GrimUser {
                 && (packetStateData.playerLoadedIntoLevel || getClientVersion().isOlderThan(ClientVersion.V_1_21_4));
     }
 
+    /**
+     * Whether the client may hold a look no packet reported. Until ClientPacketListener#hasClientLoaded,
+     * LocalPlayer#sendChanges sends nothing, while MouseHandler#turnPlayer turns the player whenever no screen holds
+     * the mouse: a server packet that replaced the LevelLoadingScreen lets the player close it and turn. A client
+     * whose LevelLoadTracker passed its timeout has sent player_loaded before the dig of that tick.
+     */
+    public boolean lookUnreported() {
+        return !isBedrockMovement()
+                && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && !packetStateData.playerLoadedIntoLevel
+                && !openWindow.levelLoadingScreenShown()
+                && !(packetStateData.levelChunksLoadStarted
+                        && packetStateData.acceptedClientTick - packetStateData.levelChunksLoadStartTick
+                                >= LEVEL_LOAD_TIMEOUT_TICKS);
+    }
+
+    /**
+     * ClientPacketListener#handleGameEvent moves a LevelLoadTracker in WaitingForServer to WaitingForPlayerChunk, whose
+     * timeoutAfter is at most 30 s away; a tracker past WaitingForServer ignores it.
+     */
+    public void levelChunksLoadStarted() {
+        if (packetStateData.levelChunksLoadStarted || packetStateData.playerLoadedIntoLevel) return;
+        packetStateData.levelChunksLoadStarted = true;
+        packetStateData.levelChunksLoadStartTick = packetStateData.acceptedClientTick;
+    }
+
     /** LocalPlayer#tickDeath reaches deathTime 20 in this client tick, whose LivingEntity#tick then skips aiStep. */
     public boolean localPlayerRemovedThisTick() {
         return localPlayerTicks()
@@ -467,6 +501,7 @@ public class CultPlayer implements GrimUser {
         localPortalProcess.onLocalPlayerCreated(portalCooldown);
         openWindow.onLocalPlayerCreated();
         packetStateData.localPlayerTickedSinceSpawn = false;
+        packetStateData.levelChunksLoadStarted = false;
         packetStateData.localPlayerDeathTime = 0;
         packetStateData.localPlayerRemoved = false;
         packetStateData.lastSentTickYaw = 0;
@@ -641,6 +676,9 @@ public class CultPlayer implements GrimUser {
 
     private static final String DISABLED_PERMISSION = "cult.disabled";
     private static final int RECENT_WIRE_IDS = 128;
+    // Client ticks after LEVEL_CHUNKS_LOAD_START by which LevelLoadTracker's 30 s timeout has passed: a client tick
+    // takes at least 50 ms (Minecraft#getTickTargetMillis, DeltaTracker.Timer#advanceGameTime).
+    private static final int LEVEL_LOAD_TIMEOUT_TICKS = 30_000 / 50 + 1;
     /** The kinds of ping CultAC writes: at the end of a server tick, after and before a packet it proves. */
     public static final int PING_END_OF_TICK = 1;
 
@@ -754,13 +792,17 @@ public class CultPlayer implements GrimUser {
                 && (answered == null ? sequence != writtenPings.headSequence() : transactionsSent.peek() != answered)) {
             // Count how many unacknowledged transactions this response jumps past. Each is acknowledged below.
             int skipped = 0;
-            if (answered == null) skipped = writtenPings.before(sequence);
-            else
+            String detail = null;
+            if (answered == null) {
+                skipped = writtenPings.before(sequence);
+                if (skipped > 0)
+                    detail = SkippedPings.describe(writtenPings, sequence, user.getCultConnection(), System.nanoTime());
+            } else
                 for (SentTransaction pending : transactionsSent) {
                     if (pending == answered) break;
                     skipped++;
                 }
-            checkManager.getCheck(TransactionOrder.class).skipped(skipped);
+            checkManager.getCheck(TransactionOrder.class).skipped(skipped, detail);
         }
 
         boolean acknowledged =
@@ -1046,6 +1088,13 @@ public class CultPlayer implements GrimUser {
         return writeTrailingProofTransaction(event, List.of());
     }
 
+    /** As {@link #appendResponseProofTransaction(PacketSendEvent)}, after {@code packetsBeforeProof}. */
+    @Nullable
+    public TrackedTransaction appendResponseProofTransaction(
+            PacketSendEvent<?> event, List<CultWrite> packetsBeforeProof) {
+        return writeTrailingProofTransaction(event, packetsBeforeProof);
+    }
+
     @Nullable
     private TrackedTransaction writeTrailingProofTransaction(
             PacketSendEvent<?> event, List<CultWrite> packetsBeforeProof) {
@@ -1082,7 +1131,7 @@ public class CultPlayer implements GrimUser {
     private synchronized TrackedTransaction createTrackedTransaction(int kind, int serverTick) {
         int transactionID = nextTransactionId();
         CultWrite packet = new CultWrite(new ClientboundPing(transactionID), false);
-        TrackedTransaction transaction = new TrackedTransaction(lastTransactionSent.incrementAndGet(), packet);
+        TrackedTransaction transaction = new TrackedTransaction(lastTransactionSent.incrementAndGet(), packet, kind);
         transactionsPendingSend.put(transactionID, transaction);
         if (pingsRetired) user.getCultConnection().retirePing(transactionID);
         if (recordProvenance) {
@@ -1167,7 +1216,12 @@ public class CultPlayer implements GrimUser {
             bedrockTransactions().add(sent);
             transactionsSentById.put(sent.id(), sent);
         } else if (transactionsSent == null) {
-            writtenPings.add(transaction.transaction(), transaction.id(), System.nanoTime());
+            writtenPings.add(
+                    transaction.transaction(),
+                    transaction.id(),
+                    System.nanoTime(),
+                    transaction.kind(),
+                    user.getEncoderState());
         } else {
             sent = new SentTransaction(transaction.transaction(), transaction.id(), System.nanoTime());
             transactionsSent.add(sent);
@@ -1394,9 +1448,7 @@ public class CultPlayer implements GrimUser {
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         fitBox, x, y, z, newPose.width * getScale(), newPose.height * getScale())
                 .expand(-1.0E-7D);
-        return Collisions.isEmpty(this, box, y)
-                && hasNoEntityCollision(box)
-                && !outsideBorderCollides(box, x, z);
+        return Collisions.isEmpty(this, box, y) && hasNoEntityCollision(box) && !outsideBorderCollides(box, x, z);
     }
 
     /**
@@ -1544,7 +1596,10 @@ public class CultPlayer implements GrimUser {
 
     /** Whether the entity collides with this player in {@code playerBox}, which HappyGhast#canBeCollidedWith limits. */
     private static boolean collidesWithPoseBox(
-            PacketEntity entity, SimpleCollisionBox playerBox, SimpleCollisionBox entityBox, SimpleCollisionBox scratch) {
+            PacketEntity entity,
+            SimpleCollisionBox playerBox,
+            SimpleCollisionBox entityBox,
+            SimpleCollisionBox scratch) {
         if (!(entity instanceof PacketEntityHappyGhast ghast)) return true;
         Vec3 position = new Vec3(
                 (playerBox.minX + playerBox.maxX) / 2.0D, playerBox.minY, (playerBox.minZ + playerBox.maxZ) / 2.0D);
@@ -1697,7 +1752,7 @@ public class CultPlayer implements GrimUser {
 
     public boolean noModifyPacketPermission = false;
     public boolean noSetbackPermission = false;
-    public boolean immunePermission = false;
+    public volatile boolean immunePermission = false;
     public boolean chatBypass = false;
     public boolean healthPermission = false;
 
@@ -1736,7 +1791,9 @@ public class CultPlayer implements GrimUser {
     /** The network's observe-only value for this player's backend server; null where the instance's own mode applies. */
     private volatile @Nullable Boolean observeOnlySet;
     /** The mode last applied, against which a change of mode is told. */
-    private volatile boolean observeOnly = NetworkModule.setting(NetSettings.OBSERVE).on();
+    private volatile boolean observeOnly =
+            NetworkModule.setting(NetSettings.OBSERVE).on();
+
     private volatile boolean punishmentsPaused;
     public boolean spoofHealth = false;
     public boolean throwError = false;
@@ -1785,6 +1842,11 @@ public class CultPlayer implements GrimUser {
     /** Whether the punishment commands of punishments.yml are withheld for this player. */
     public boolean isPunishmentsPaused() {
         return punishmentsPaused;
+    }
+
+    /** Whether this player is checked as usual but the punishment commands of punishments.yml never run for them. */
+    public boolean isImmune() {
+        return immunePermission;
     }
 
     /**
@@ -2070,6 +2132,9 @@ public class CultPlayer implements GrimUser {
         return user.getCultConnection().getClientProtocol();
     }
 
+    private static final ClientVersion MODEL_CLIENT_VERSION =
+            ClientVersion.fromProtocolVersion(ProtocolVersion.MODEL.protocol());
+
     public ClientVersion getClientVersion() {
         ClientVersion resolved = resolvedClientVersion;
         return resolved != null ? resolved : resolveClientVersion();
@@ -2087,7 +2152,7 @@ public class CultPlayer implements GrimUser {
         }
         // Offline fixtures and pre-authentication callers may have no identity.
         // Never cache this fallback or resolve a different session by account UUID.
-        return ClientVersion.fromProtocolVersion(ProtocolVersion.MODEL.protocol());
+        return MODEL_CLIENT_VERSION;
     }
 
     @Override

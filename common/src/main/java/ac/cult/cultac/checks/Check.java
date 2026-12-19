@@ -14,6 +14,7 @@ import ac.grim.grimac.api.storage.verbose.VerboseBuf;
 import ac.grim.grimac.api.storage.verbose.VerboseRenderContext;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -29,6 +30,9 @@ public class Check extends CultProcessor implements AbstractCheck {
             CultAPI.INSTANCE.getEventBus().get(FlagEvent.class);
 
     public static final String SKIP_UNHELD_KEY = "skip-unheld-checks";
+
+    /** Counts the changes of any check's {@link #runs()}, which a cache of the running checks compares. */
+    private static final AtomicInteger RUNS_CHANGES = new AtomicInteger();
 
     // violations
     public double violations;
@@ -75,6 +79,9 @@ public class Check extends CultProcessor implements AbstractCheck {
 
     @Getter(AccessLevel.NONE)
     private boolean runs = true;
+
+    @Getter(AccessLevel.NONE)
+    private boolean feedsRunning;
 
     /** A network check switch holds this check off: no flags, setbacks or packet changes, whatever punishments.yml says. */
     @Setter
@@ -144,6 +151,11 @@ public class Check extends CultProcessor implements AbstractCheck {
         return runs;
     }
 
+    /** How many times any check's {@link #runs()} has changed; it changes only on a hold. */
+    public static int runsChanges() {
+        return RUNS_CHANGES.get();
+    }
+
     /**
      * Holds or releases the check as a punishments.yml group does, {@value #SKIP_UNHELD_KEY} unchanged. While the key
      * is on the hold applies on the player's packet owner, where the check starts and stops.
@@ -164,14 +176,24 @@ public class Check extends CultProcessor implements AbstractCheck {
      * hold.
      */
     public final void hold(boolean held, boolean skipUnheld) {
+        hold(held, skipUnheld, feedsRunning);
+    }
+
+    /**
+     * {@link #hold(boolean, boolean)}, where {@code feedsRunning} says whether a check this one {@link Feeds} runs; while
+     * it does, this check runs too.
+     */
+    public final void hold(boolean held, boolean skipUnheld, boolean feedsRunning) {
         boolean recorded = records();
         this.isEnabled = held;
         this.skipUnheld = skipUnheld;
+        this.feedsRunning = feedsRunning;
         boolean records = records();
         if (runsUnheld && records && !recorded) violations = 0;
-        boolean running = records || runsUnheld;
+        boolean running = records || runsUnheld || feedsRunning;
         if (running == runs) return;
         runs = running;
+        RUNS_CHANGES.incrementAndGet();
         if (running) onResume();
         else onStop();
     }

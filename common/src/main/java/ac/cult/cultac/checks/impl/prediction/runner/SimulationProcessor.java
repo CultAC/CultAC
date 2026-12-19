@@ -56,8 +56,10 @@ import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.utils.anticheat.LogUtil;
@@ -69,6 +71,7 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.ClientSprintState;
 import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.HeadRotation;
+import ac.cult.cultac.utils.data.ItemUseInventory;
 import ac.cult.cultac.utils.data.LastInstance;
 import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.data.StuckSpeedData;
@@ -123,10 +126,17 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     boolean couldPotentiallyTickSkip = false;
     Set<Vec3> validPlayerStartingVels = new HashSet<>();
     PredictionResult lastPrediction = null;
+    /**
+     * The squared length of the largest carried starting velocity, recorded by a commit whose prediction was neither
+     * flagged nor exempt, else zero: a carry derived from a move the prediction refused never lengthens the next move.
+     */
+    private double trustedCarrySqr;
     /** The supporting block an accepted correction set after {@link #lastPrediction}; null when none did. */
     private MainSupportingBlockData supportAfterCorrection;
     /** The committed tick's LivingEntity#checkAutoSpinAttack certainly hit, so the next tick starts from the rebound. */
     private boolean certainSpinHit;
+    /** The committed tick whose LivingEntity#checkAutoSpinAttack may have touched a LivingEntity. */
+    private PredictionResult touchAttackTick;
 
     boolean lastWorldEyeInWater = false;
     PredCheckRunner flagger = new PredCheckRunner(this.player);
@@ -147,9 +157,22 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     SimpleCollisionBox pushesWhileLoadingLevel = null;
     int ticksWhileLoadingLevel = 0;
     PredictionCarry profileCarry;
+    // Whether the prediction under way runs at ClientTickEndTimeout's synthetic tick end rather than a client's.
+    private boolean predictingSyntheticTickEnd;
+    // Whether lastPrediction ran at a synthetic tick end; read only by the cloud capture.
+    private boolean lastPredictionSynthetic;
     /** The carry a stuck-speed block changed on along its move, re-resolved once the world holds the change. */
     @Nullable
     private JavaPredictionCarry carryWithChangedStuckBlock;
+    /**
+     * A stuck-speed block that changed after the client ended the tick of {@link #lastPrediction}, held until a client
+     * tick ends without committing a prediction.
+     */
+    @Nullable
+    private Vec3 stuckSpeedChangedAfterTick;
+    /** The prediction {@link #stuckSpeedChangedAfterTick} changed after. */
+    @Nullable
+    private PredictionResult stuckSpeedChangedAfterPrediction;
     /** Whether the last client tick ended with the local player a passenger. */
     private boolean rideTicked;
     /** The on-foot candidates a mount temporarily replaces before the first actual passenger tick. */
@@ -359,6 +382,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     public void onPlayerTickEnd(PacketReceiveEvent event) {
+        // LocalPlayer#tick skips LivingEntity#aiStep while removed, in its deathTime-20 tick, and before the level loads.
+        boolean aiStepSkipped = !this.player.packetStateData.receivedMovementThisClientTick
+                && (!this.player.localPlayerTicks() || this.player.localPlayerRemovedThisTick());
         if (!this.player.isBedrockMovement()) {
             if (!this.player.compensatedEntities.vehicles.hasClientPlayerPassengerState()
                     && !this.player.packetStateData.hasPassengerRotationThisClientTick()) {
@@ -370,8 +396,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     if (this.player.localPlayerTicks()) {
                         Vec3 from = new Vec3(this.player.x, this.player.y, this.player.z);
                         this.player.checkManager.getExplosionHandler().beforeNoPositionTravel(from);
-                        PredictionResult result =
-                                this.advanceNoPositionClientTick(from, this.player.xRot, this.player.yRot);
+                        PredictionResult result;
+                        this.predictingSyntheticTickEnd = event.isSynthetic();
+                        try {
+                            result = this.advanceNoPositionClientTick(from, this.player.xRot, this.player.yRot);
+                        } finally {
+                            this.predictingSyntheticTickEnd = false;
+                        }
                         if (this.isAcceptedNoPositionTick(result)) {
                             this.couldPotentiallyTickSkip = true;
                         }
@@ -403,7 +434,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 // in the carried ground state, including across handleMovePlayer's
                 // position corrections, which do not assign Entity#onGround.
                 // Do this after idle travel too, so it affects the following tick.
+                // From 26.3 Minecraft#tick sends changes after block entities, so a shove that changes onGround
+                // always sends a movement packet.
                 if (this.currentPredictionVehicle() == null
+                        && !this.player.compensatedWorld.pistons.reportsAfterBlockEntities()
                         && this.player.compensatedWorld.pistons.mayHavePushedOnLastClientTick(
                                 GetBoundingBox.getCollisionBoxForPlayer(
                                         this.player, this.player.x, this.player.y, this.player.z))) {
@@ -415,6 +449,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.stopFlyingAfterTravel();
         }
         this.player.checkManager.getExplosionHandler().afterLocalTravel();
+        this.endTickForChangedStuckSpeed(aiStepSkipped);
     }
 
     private void handleMovePlayer(ServerboundMovePlayer packet, boolean teleport) {
@@ -457,6 +492,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         // PlayerInput precedes the passenger Rot each riding tick, even
                         // when this passenger never commits a vehicle prediction.
                         this.lastSneaking = this.player.isSneaking;
+                        // Entity#rideTick runs LivingEntity#tick, and its updatingUsingItem, before the passenger Rot.
+                        if (this.player.usesModernJavaItemUse()) ItemUseInventory.prepare(this.player);
                     }
                 }
             }
@@ -1066,6 +1103,40 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.player.packetStateData.clientSidePosition = clampedPosition;
     }
 
+    /**
+     * The squared length of the largest delta movement the client can start this move with: a trusted carried
+     * velocity or a pending set_entity_motion, plus a pending explosion push. Entity#move takes the whole delta, so a
+     * move this long is a vanilla move the prediction judges.
+     */
+    private double maxKnownDeltaMovementSqr() {
+        double replacedSqr = Math.max(
+                maxPacketVelocitySqr(this.player.checkManager.getKnockbackHandler()),
+                Math.min(this.trustedCarrySqr, maxLengthSqr(this.validPlayerStartingVels)));
+        double speed = Math.sqrt(replacedSqr)
+                + Math.sqrt(maxPacketVelocitySqr(this.player.checkManager.getExplosionHandler()));
+        return speed * speed;
+    }
+
+    private static double maxLengthSqr(Set<Vec3> velocities) {
+        double max = 0.0;
+        for (Vec3 velocity : velocities) {
+            max = Math.max(max, velocity.lengthSqr());
+        }
+        return max;
+    }
+
+    private static double maxPacketVelocitySqr(PacketModHandler handler) {
+        double max = Math.max(lengthSqr(handler.firstBread), lengthSqr(handler.secondBread));
+        for (TransactionVel velocity : handler.overriddenVels) {
+            max = Math.max(max, lengthSqr(velocity));
+        }
+        return max;
+    }
+
+    private static double lengthSqr(TransactionVel velocity) {
+        return velocity == null ? 0.0 : velocity.getVel().lengthSqr();
+    }
+
     private boolean movementStartOnGround(boolean packetOnGround) {
         PacketEntity vehicle = this.player.compensatedEntities.vehicles.getVelocityMovementVehicle();
         if (vehicle == null) {
@@ -1097,7 +1168,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             crashCheck.debug(() -> "length=" + length);
         }
 
-        if (length > 400.0) {
+        if (length > 400.0 && length - this.maxKnownDeltaMovementSqr() > 400.0) {
             Check crashCheck = (Check) this.player.checkManager.getListener(CrashF.class);
             if (this.player.getSetbackTeleportUtil().hasFullyLoaded()) {
                 crashCheck.flag("len " + diff.length());
@@ -1255,6 +1326,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 }
             }
             this.applyProfileCommit(commit);
+            PredictionResult previous = this.lastPrediction;
             if (!this.player.isBedrockMovement()
                     && result.getSimulationContext().stopsFallFlyingAfterTravel()) {
                 PacketEntity vehicle = result.getSimulationContext().getVehicle();
@@ -1263,6 +1335,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 else vehicle.actionSharedFlags &= ~0x80;
             }
             this.lastPrediction = result;
+            this.lastPredictionSynthetic = this.predictingSyntheticTickEnd;
             this.supportAfterCorrection = null;
             this.carriedPush = CarriedPush.IDENTITY;
             this.rideTicksSinceLastPrediction = false;
@@ -1282,7 +1355,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             }
 
             this.lastSneaking = this.player.isSneaking;
-            if (!this.player.isBedrockMovement()) this.endSpinAttack(result);
+            if (!this.player.isBedrockMovement()) this.endSpinAttack(result, previous);
             this.player.packetStateData.riptideLevel = 0;
             this.player.packetStateData.riptideAlternativeLevel = 0;
             this.player.packetStateData.riptideReleaseCertain = false;
@@ -1297,6 +1370,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         } else {
             this.applyProfileCommit(preparedCommit);
         }
+        this.trustedCarrySqr = !result.isExempt() && result.getFlags().isEmpty()
+                ? maxLengthSqr(this.validPlayerStartingVels)
+                : 0.0;
     }
 
     /**
@@ -1304,22 +1380,51 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * rebound ran no check, as the last tick's hit ended the spin. A hit on a LivingEntity the travel certainly
      * touched ends it now and leaves the next tick only the rebound.
      */
-    private void endSpinAttack(PredictionResult result) {
+    private void endSpinAttack(PredictionResult result, PredictionResult previous) {
         this.certainSpinHit = false;
-        if (this.player.riptideSpinAttackTicks <= 0) return;
         SimulationContext context = result.getSimulationContext();
-        boolean spinStarted = this.player.packetStateData.riptideLevel > 0;
         PredVector start = result.getInitialStartingVel();
-        if (!spinStarted
-                && (context.getSpinRebound() == SpinRebound.ONLY
-                        || start != null && start.hasReason(MovementModifiers.RIPTIDE_ATTACK))) {
+        boolean rebounded = context.getSpinRebound() == SpinRebound.ONLY
+                || start != null && start.hasReason(MovementModifiers.RIPTIDE_ATTACK);
+        this.settleTouchAttack(result, previous, rebounded);
+        if (this.player.riptideSpinAttackTicks <= 0) return;
+        boolean spinStarted = this.player.packetStateData.riptideLevel > 0;
+        if (!spinStarted && rebounded) {
             this.player.riptideSpinAttackTicks = 0;
-        } else if (this.player.riptideSpinCertain && WorldStageBuilder.certainlySpinAttacks(this.player, context)) {
+            return;
+        }
+        // Player#attack calls onAttack from LivingEntity#checkAutoSpinAttack's doAutoAttackOnTouch since 1.21.11.
+        if (context.getVehicle() == null
+                && context.getWorldData().isSpinAttackTarget()
+                && this.player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) {
+            this.player.attackStrength.onPossibleTouchAttack();
+            this.touchAttackTick = result;
+        }
+        if (this.player.riptideSpinCertain && WorldStageBuilder.certainlySpinAttacks(this.player, context)) {
             this.player.riptideSpinAttackTicks = 0;
             this.certainSpinHit = true;
         } else if (context.getWorldData().isSpinAttackTarget() || !this.certainlyMissesWalls(result)) {
             this.player.riptideSpinCertain = false;
         }
+    }
+
+    /**
+     * The movement after a possible spin touch proves it when it starts from the touch's -0.2 rebound, which
+     * MovementModifiers#RIPTIDE_ATTACK and SpinRebound.ONLY contexts offer only on foot after that tick. The rebound of
+     * a still start is that start, which proves nothing.
+     */
+    private void settleTouchAttack(PredictionResult result, PredictionResult previous, boolean rebounded) {
+        PredictionResult touchTick = this.touchAttackTick;
+        this.touchAttackTick = null;
+        if (touchTick == null) return;
+        SimulationContext context = result.getSimulationContext();
+        PredVector start = result.getInitialStartingVel();
+        this.player.attackStrength.settleTouchAttack(previous == touchTick
+                && rebounded
+                && start != null
+                && (start.x != 0.0 || start.y != 0.0 || start.z != 0.0)
+                && context.getVehicle() == null
+                && !context.isTestingPointThree());
     }
 
     private boolean certainlyMissesWalls(PredictionResult result) {
@@ -1399,6 +1504,31 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.profileCarry = commit.carry();
             JavaFallDistance.keepOnVehicle(this.player, this.profileCarry);
         }
+    }
+
+    /** ClientPacketListener#applyPlayerInfoUpdate -> LocalPlayer#onGameModeChanged(SPECTATOR), at the packet proof. */
+    public void applyPlayerInfoSpectatorReset(long sequence) {
+        var self = this.player.compensatedEntities.getSelf();
+        // The packet writes the local player's deltaMovement, never its mount's.
+        if (self.getRiding() == null) {
+            this.validPlayerStartingVels = withZeroY(this.validPlayerStartingVels);
+            if (this.profileCarry instanceof JavaPredictionCarry carry && carry.actor() == self)
+                this.profileCarry = carry.withVelocityY(0);
+        }
+        if (this.startingVelsBeforeRide != null) this.startingVelsBeforeRide = withZeroY(this.startingVelsBeforeRide);
+        self.deltaMovement = self.deltaMovement.with(Direction.Axis.Y, 0);
+        this.player.checkManager.getKnockbackHandler().resetVerticalBefore(sequence);
+        this.player.checkManager.getExplosionHandler().resetVerticalBefore(sequence);
+    }
+
+    private static Set<Vec3> withZeroY(Set<Vec3> velocities) {
+        Set<Vec3> next = new HashSet<>();
+        for (var velocity : velocities)
+            next.add(
+                    velocity instanceof PredVector vector
+                            ? vector.withY(0, "PlayerInfo spectator")
+                            : velocity.with(Direction.Axis.Y, 0));
+        return next;
     }
 
     public void seedVehicleStartingVelocity(Vec3 velocity) {
@@ -1617,7 +1747,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 }
                 this.commitPlayerPosition(end);
             }
-            this.callPredictionEndListeners(committed, null);
+            this.callPredictionEndListeners(committed, null, end == position ? null : end);
             this.commitPredictionState(committed, end, movement, xRot, yRot, movementProfile);
         } else if (!result.isExempt()) {
             // LocalPlayer#sendPosition withholds a position only within 2.0E-4 of xLast and before the 20th tick, so
@@ -1744,8 +1874,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     private void callPredictionEndListeners(PredictionResult result, PredictionCommit preparedCommit) {
+        this.callPredictionEndListeners(result, preparedCommit, null);
+    }
+
+    private void callPredictionEndListeners(
+            PredictionResult result, PredictionCommit preparedCommit, Vec3 withheldPosition) {
         this.player.compensatedEntities.vehicles.consumeVehicleSwitchPredictionOffset(result);
-        PredictionComplete complete = new PredictionComplete(result, preparedCommit);
+        PredictionComplete complete = new PredictionComplete(result, preparedCommit, withheldPosition);
         this.player.checkManager.onPredictionFinish(complete);
         // The state a Cult Log reads moves on from here.
         if (result != null) result.closeLog();
@@ -2047,7 +2182,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                             authoredMovementFrame,
                             movementProfile,
                             memoise);
-                    if (!acceptedInFlight(engine)) world.handledInFlightThrough(held);
+                    if (!acceptedInFlight(engine) && !this.groundHold.keepsEarlierGround(engine)) {
+                        world.handledInFlightThrough(held);
+                    }
                 } finally {
                     border.setUncertainGather(gather);
                 }
@@ -2073,7 +2210,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     movementProfile,
                     memoise);
             other.setInFlightWorld(!preferred);
-            if (JavaMovementEngine.INSTANCE.isBetterCandidate(other, selected)) {
+            PredictionResult engine = preferred ? other : selected;
+            if (this.groundHold.keepsEarlierGround(engine)) {
+                selected = engine;
+                chosen = false;
+            } else if (JavaMovementEngine.INSTANCE.isBetterCandidate(other, selected)) {
                 selected = other;
                 chosen = !preferred;
             }
@@ -3195,21 +3336,62 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         Vec3 stuckSpeed = Collisions.getStuckSpeedForBlock(
                                 this.player, to, this.changedBlockCanApplyPowderSnowStuckSpeed(context, pos, to));
                         if (stuckSpeed != null && this.couldChangedStuckSpeedBlockAffectLastMovement(context, pos)) {
-                            this.lastPrediction
-                                    .getSimulationContext()
-                                    .getWorldData()
-                                    .setStuckSpeed(new StuckSpeedData(null, stuckSpeed));
-                            this.validPlayerStartingVels.add(Vec3.ZERO);
-                            if (JavaMovementEngine.contextUsesExactEffects(context)
-                                    && !this.player.isBedrockMovement()
-                                    && this.profileCarry instanceof JavaPredictionCarry carry
-                                    && carry.actor() == this.player.compensatedEntities.getSelf()) {
-                                this.carryWithChangedStuckBlock = carry;
+                            // LivingEntity#aiStep resolves the next move's multiplier in applyEffectsFromBlocks before
+                            // LocalPlayer#sendPosition, and Minecraft#runTick handles packets only between ticks: a
+                            // change answered after the last tick's move reaches no tick that has ended.
+                            if (this.clientEndsEveryTick()) {
+                                this.stuckSpeedChangedAfterTick = stuckSpeed;
+                                this.stuckSpeedChangedAfterPrediction = this.lastPrediction;
+                            } else {
+                                this.applyChangedStuckSpeed(stuckSpeed);
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    private void applyChangedStuckSpeed(Vec3 stuckSpeed) {
+        SimulationContext context = this.lastPrediction.getSimulationContext();
+        context.getWorldData().setStuckSpeed(new StuckSpeedData(null, stuckSpeed));
+        this.validPlayerStartingVels.add(Vec3.ZERO);
+        if (JavaMovementEngine.contextUsesExactEffects(context)
+                && !this.player.isBedrockMovement()
+                && this.profileCarry instanceof JavaPredictionCarry carry
+                && carry.actor() == this.player.compensatedEntities.getSelf()) {
+            this.carryWithChangedStuckBlock = carry;
+        }
+    }
+
+    /**
+     * Whether the client is one known to handle packets only between its ticks (Minecraft#runTick), to send a tick's
+     * movement after LivingEntity#aiStep's applyEffectsFromBlocks, and to end every tick with
+     * ServerboundClientTickEndPacket.
+     */
+    private boolean clientEndsEveryTick() {
+        ClientVersion version = this.player.getClientVersion();
+        return !this.player.isBedrockMovement()
+                && (version == ClientVersion.V_1_21_11 || version.isNewerThanOrEquals(ClientVersion.V_26_3))
+                && CultAPI.INSTANCE
+                        .getNetworkManager()
+                        .dispatcher()
+                        .runtime()
+                        .supports(ServerboundPackets.CLIENT_TICK_END);
+    }
+
+    /**
+     * A client tick that ran LivingEntity#aiStep and committed no prediction ran applyEffectsFromBlocks in the world
+     * holding the held change, and a tick that committed one resolved it from that world itself.
+     */
+    private void endTickForChangedStuckSpeed(boolean aiStepSkipped) {
+        if (aiStepSkipped && this.stuckSpeedChangedAfterPrediction == this.lastPrediction) return;
+        Vec3 stuckSpeed = this.stuckSpeedChangedAfterTick;
+        PredictionResult changedAfter = this.stuckSpeedChangedAfterPrediction;
+        this.stuckSpeedChangedAfterTick = null;
+        this.stuckSpeedChangedAfterPrediction = null;
+        if (stuckSpeed != null && changedAfter != null && changedAfter == this.lastPrediction) {
+            this.applyChangedStuckSpeed(stuckSpeed);
         }
     }
 
@@ -3257,6 +3439,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return this.lastPrediction;
     }
 
+    /** Whether {@link #getLastPrediction()} is the idle tick ClientTickEndTimeout's synthetic tick end predicted. */
+    public boolean isLastPredictionSynthetic() {
+        return this.lastPredictionSynthetic;
+    }
+
     /** The eye fluid of the last simulated movement start, whether or not its prediction was committed. */
     public boolean isLastWorldEyeInWater() {
         return this.lastWorldEyeInWater;
@@ -3264,6 +3451,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     public CarriedPush getCarriedPush() {
         return this.carriedPush;
+    }
+
+    /** The delta movement that carried the last travel's pushes is gone. */
+    public void dropCarriedPush() {
+        this.carriedPush = CarriedPush.NONE;
     }
 
     /**

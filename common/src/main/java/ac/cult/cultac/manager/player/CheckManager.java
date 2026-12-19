@@ -33,6 +33,10 @@ import ac.cult.cultac.checks.impl.combat.PlayerHitboxes;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
 import ac.cult.cultac.checks.impl.combat.SelfInteract;
 import ac.cult.cultac.checks.impl.crash.*;
+import ac.cult.cultac.checks.impl.crystal.CrystalA;
+import ac.cult.cultac.checks.impl.crystal.CrystalB;
+import ac.cult.cultac.checks.impl.crystal.CrystalC;
+import ac.cult.cultac.checks.impl.crystal.CrystalD;
 import ac.cult.cultac.checks.impl.elytra.*;
 import ac.cult.cultac.checks.impl.exploit.ExploitA;
 import ac.cult.cultac.checks.impl.exploit.ExploitB;
@@ -66,6 +70,7 @@ import ac.cult.cultac.checks.impl.prediction.checks.NoSlow;
 import ac.cult.cultac.checks.impl.prediction.checks.Phase;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.*;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAutoJump;
+import ac.cult.cultac.checks.impl.prediction.profile.MovementProfile;
 import ac.cult.cultac.checks.impl.prediction.profile.MovementProfiles;
 import ac.cult.cultac.checks.impl.prediction.runner.ExplosionHandler;
 import ac.cult.cultac.checks.impl.prediction.runner.KnockbackHandler;
@@ -118,6 +123,7 @@ import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 import com.google.common.collect.ClassToInstanceMap;
 import com.google.common.collect.ImmutableClassToInstanceMap;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -167,6 +173,15 @@ public class CheckManager {
     private final BlockPlaceCheck[] blockPlaceListeners;
     private final PostPredictionListener[] predictionListeners;
     private final PostPredictionListener[] pseudoListeners;
+    // The listeners of the arrays above that the movement loops call, as of the key below.
+    private CheckListener[] runningPositionUpdateListeners;
+    private RotationListener[] runningRotationListeners;
+    private VehicleListener[] runningVehicleListeners;
+    private PostPredictionListener[] runningPredictionListeners;
+    private PostPredictionListener[] runningPseudoListeners;
+    private int runningChanges;
+    private boolean runningSkips;
+    private boolean runningBedrock;
     private final Map<Class<?>, CheckListener> listenersByClass;
     private final PacketWorldBorder worldBorder;
     private final SetbackBlocker setbackBlocker;
@@ -397,7 +412,6 @@ public class CheckManager {
                 new BadPacketsWindow(player),
                 new BadPacketsZ(player),
                 player.packetOrderProcessor,
-                new PacketOrderA(player),
                 new PacketOrderB(player),
                 new PacketOrderC(player),
                 new PacketOrderD(player),
@@ -426,6 +440,9 @@ public class CheckManager {
                 new MultiActionsS(player),
                 new MultiActionsT(player),
                 new MultiInteractA(player),
+                new CrystalB(player),
+                new CrystalC(player),
+                new CrystalD(player),
                 new MultiInteractB(player),
                 player.openWindow,
                 new VehicleGround(player),
@@ -533,6 +550,7 @@ public class CheckManager {
                 new AirLiquidPlace(player),
                 new MultiPlace(player),
                 new MultiActionsF(player),
+                new CrystalA(player),
                 new MultiActionsG(player),
                 new MultiActionsK(player),
                 new CrashG(player),
@@ -692,7 +710,6 @@ public class CheckManager {
         // receive dispatch would throw in registerReceive at CheckManager construction.
 
         for (Class<? extends CheckListener> type : List.of(
-                PacketOrderA.class,
                 PacketOrderE.class,
                 PacketOrderF.class,
                 PacketOrderG.class,
@@ -991,6 +1008,41 @@ public class CheckManager {
     }
 
     /**
+     * Rebuilds the running movement listeners when a check started or stopped running, {@link #skipsUnheld()} changed
+     * or the player's movement platform did; each keeps its dispatch array's order.
+     */
+    private void refreshRunningListeners() {
+        int changes = Check.runsChanges();
+        boolean skips = skipsUnheld;
+        boolean bedrock = player.isBedrockMovement();
+        if (runningPositionUpdateListeners != null
+                && changes == runningChanges
+                && skips == runningSkips
+                && bedrock == runningBedrock) return;
+        runningChanges = changes;
+        runningSkips = skips;
+        runningBedrock = bedrock;
+        runningPositionUpdateListeners = running(positionUpdateListeners, skips, bedrock, null);
+        runningRotationListeners = running(rotationListeners, skips, bedrock, null);
+        runningVehicleListeners = running(vehicleListeners, skips, bedrock, null);
+        runningPredictionListeners = running(predictionListeners, skips, bedrock, null);
+        runningPseudoListeners = running(pseudoListeners, skips, bedrock, MovementProfiles.forPlayer(player));
+    }
+
+    /** The listeners a loop over {@code listeners} calls, in order; {@code pseudo} also filters pseudo checks. */
+    private static <T extends CheckListener> T[] running(
+            T[] listeners, boolean skips, boolean bedrock, MovementProfile pseudo) {
+        T[] running = Arrays.copyOf(listeners, listeners.length);
+        int size = 0;
+        for (T listener : listeners) {
+            if (skips && !runs(listener) || bedrock && !dispatchesOnBedrock(listener)) continue;
+            if (pseudo != null && !pseudo.shouldRunPseudoCheck(listener.getClass())) continue;
+            running[size++] = listener;
+        }
+        return Arrays.copyOf(running, size);
+    }
+
+    /**
      * {@link #shouldDispatch} of {@code listener} as a route gate, and while {@link #skipsUnheld()} whether it runs;
      * null where that is true whatever the player.
      */
@@ -1076,9 +1128,9 @@ public class CheckManager {
         if (packet.getPacketType() == ac.cult.cultac.protocol.packet.ServerboundPackets.CLIENT_TICK_END) {
             // MCP-Reborn Minecraft#tick sends ServerboundClientTickEndPacket only
             // after ClientLevel#tickEntities and Level#tickBlockEntities have
-            // both finished. Tick-end handlers that simulate the completed client
-            // tick therefore must see the post-block-entity piston phase and the
-            // post-entity interpolation state, not the stale pre-tick-end cache.
+            // both finished. Tick-end handlers see the post-block-entity piston
+            // phase and the post-entity interpolation state; the block entities'
+            // own tick follows the travel they simulate.
             player.compensatedWorld.onClientTickEnd();
             dispatchingTickEnd = !packet.isSynthetic();
             try {
@@ -1086,6 +1138,7 @@ public class CheckManager {
                 for (TickEndHandlerRegistration handler : tickEndHandlers) {
                     if (!skips || runs(handler.listener)) handler.handle(packet, player);
                 }
+                player.compensatedWorld.tickClientBlockEntities();
                 PlayerObserver observer = player.observer;
                 if (observer != null && !packet.isSynthetic()) observer.tickEnded();
             } finally {
@@ -1192,33 +1245,22 @@ public class CheckManager {
     }
 
     public void onPositionUpdate(final PositionUpdate position) {
-        boolean bedrock = player.isBedrockMovement();
-        boolean skips = skipsUnheld;
-        for (CheckListener check : positionUpdateListeners) {
-            if (skips && !runs(check) || bedrock && !dispatchesOnBedrock(check)) {
-                continue;
-            }
+        refreshRunningListeners();
+        for (CheckListener check : runningPositionUpdateListeners) {
             check.onPositionUpdate(position);
         }
     }
 
     public void onRotationUpdate(final RotationUpdate rotation) {
-        boolean bedrock = player.isBedrockMovement();
-        boolean skips = skipsUnheld;
-        for (RotationListener check : rotationListeners) {
-            if (skips && !runs(check) || bedrock && !dispatchesOnBedrock(check)) {
-                continue;
-            }
+        refreshRunningListeners();
+        for (RotationListener check : runningRotationListeners) {
             check.process(rotation);
         }
     }
 
     public void onVehiclePositionUpdate(final VehiclePositionUpdate update) {
-        boolean skips = skipsUnheld;
-        for (VehicleListener check : vehicleListeners) {
-            if (skips && !runs(check) || !shouldDispatch(check)) {
-                continue;
-            }
+        refreshRunningListeners();
+        for (VehicleListener check : runningVehicleListeners) {
             check.process(update);
         }
     }
@@ -1228,21 +1270,11 @@ public class CheckManager {
         // A tick predicted without a movement packet is the client's movement for that tick as well.
         setbacks.movementReceived();
         try {
-            boolean bedrock = player.isBedrockMovement();
-            boolean skips = skipsUnheld;
-            for (PostPredictionListener check : predictionListeners) {
-                if (skips && !runs(check) || bedrock && !dispatchesOnBedrock(check)) {
-                    continue;
-                }
+            refreshRunningListeners();
+            for (PostPredictionListener check : runningPredictionListeners) {
                 check.onPredictionComplete(complete);
             }
-            for (PostPredictionListener check : pseudoListeners) {
-                if (skips && !runs(check) || bedrock && !dispatchesOnBedrock(check)) {
-                    continue;
-                }
-                if (!MovementProfiles.forPlayer(player).shouldRunPseudoCheck(check.getClass())) {
-                    continue;
-                }
+            for (PostPredictionListener check : runningPseudoListeners) {
                 check.onPredictionComplete(complete);
             }
         } finally {

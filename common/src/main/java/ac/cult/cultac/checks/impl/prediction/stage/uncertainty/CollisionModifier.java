@@ -1,5 +1,6 @@
 package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 
+import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.cultac.checks.impl.prediction.ClientHorizontalCollision;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -63,10 +64,14 @@ public class CollisionModifier implements UncertaintyHandler {
     // The pose boxes, by bit in CEILING_POSES, whose ceiling faces the running probe records.
     private int probeCeilingPoses;
     private float probeCeilingScale;
+    private final List<SimpleCollisionBox> probeCeilingColliders = new ArrayList<>();
     private final SimpleCollisionBox probeShortFallBox = new SimpleCollisionBox();
     private final List<SimpleCollisionBox> probeShortFallShapes = new ArrayList<>();
     private final AxisResult positiveResult = new AxisResult(0, false);
     private final AxisResult negativeResult = new AxisResult(0, false);
+    // The Y step's two direction tests grow the same pose box against the same colliders.
+    private boolean stepHeadroomKnown;
+    private double stepHeadroom;
     // An axis step's tests and move depend only on its axis, position and movements within one probe.
     private final ResolvedSteps resolvedSteps = new ResolvedSteps();
     private final CollideAxisData.Reusable reusableResult = new CollideAxisData.Reusable();
@@ -170,7 +175,7 @@ public class CollisionModifier implements UncertaintyHandler {
      * The inputs {@link ReportedKeyInput#travelInputs} gives, or no input for no keys held, which
      * Entity#getInputVector leaves at zero at any speed; null when the tick's state leaves the input undecided.
      */
-    private static List<Vec3> travelInputs(
+    static List<Vec3> travelInputs(
             CultPlayer player, SimulationContext context, PredictionResult result, PredictionResult lastResult) {
         List<Vec3> inputs = ReportedKeyInput.travelInputs(player, result, lastResult);
         if (inputs != null || context.getVehicle() != null) return inputs;
@@ -1034,6 +1039,7 @@ public class CollisionModifier implements UncertaintyHandler {
                     moved = step.moved;
                 } else {
                     double requested = movement;
+                    stepHeadroomKnown = false;
                     pos = testInAxisAndDirection(
                             context,
                             collisions,
@@ -1362,15 +1368,44 @@ public class CollisionModifier implements UncertaintyHandler {
             ProbeDimensions dimensions) {
         double reach = positiveMovement + axisEpsilon(dimensions.epsilon(), Collisions.Axis.Y);
         float scale = probeCeilingScale;
+        List<SimpleCollisionBox> colliders = ceilingColliders(collisions, x, y, z, reach, dimensions.width(), scale);
         for (int pose = 0; pose < CEILING_POSES.length; pose++) {
             if ((probeCeilingPoses & 1 << pose) == 0) continue;
             float height = CEILING_POSES[pose].height * scale;
             SimpleCollisionBox box =
                     GetBoundingBox.getBoundingBoxFromPosAndSize(probePoseBox, x, y, z, dimensions.width(), height);
             double face =
-                    Collisions.collideAxisEachShape(reach, box, collisions, Collisions.Axis.Y, dimensions.epsilon());
+                    Collisions.collideAxisEachShape(reach, box, colliders, Collisions.Axis.Y, dimensions.epsilon());
             result.combineCeilingFace(pose, Double.compare(face, reach) != 0 ? face * multiplier : Double.NaN);
         }
+    }
+
+    /**
+     * {@code collisions}, for two or more pose boxes without the unit cubes whose bottom face lies at or below every
+     * pose box's top less Shapes.EPSILON: each of them returns {@code reach} to every pose box.
+     */
+    private List<SimpleCollisionBox> ceilingColliders(
+            List<SimpleCollisionBox> collisions, double x, double y, double z, double reach, float width, float scale) {
+        // A unit cube answers 0.0 to a distance under Shapes.EPSILON and throws on a box with bad bounds.
+        if (Integer.bitCount(probeCeilingPoses) < 2 || !(reach >= Shapes.EPSILON)) return collisions;
+        double lowestTop = Double.POSITIVE_INFINITY;
+        for (int pose = 0; pose < CEILING_POSES.length; pose++) {
+            if ((probeCeilingPoses & 1 << pose) == 0) continue;
+            SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                    probePoseBox, x, y, z, width, CEILING_POSES[pose].height * scale);
+            if (!(box.minX <= box.maxX && box.minY <= box.maxY && box.minZ <= box.maxZ)) return collisions;
+            lowestTop = Math.min(lowestTop, box.maxY);
+        }
+        double face = lowestTop - Shapes.EPSILON;
+        List<SimpleCollisionBox> kept = probeCeilingColliders;
+        kept.clear();
+        for (int i = 0; i < collisions.size(); i++) {
+            SimpleCollisionBox collider = collisions.get(i);
+            if (!(collider instanceof VoxelShapeCollisionBox voxel && voxel.isUnitCubeWithBottomAtOrBelow(face))) {
+                kept.add(collider);
+            }
+        }
+        return kept;
     }
 
     /**
@@ -1552,7 +1587,17 @@ public class CollisionModifier implements UncertaintyHandler {
         // TODO: Define minimum bounding box extent (for 1.8 players and such to not by 0.6)
         // Expand the player box upwards by their unknown hitbox amount
         double axisAmount = axis == Collisions.Axis.Y ? amount : 0;
-        double result = Collisions.collideAxis(axisAmount, playerBox, collisions, axis, collisionEpsilon);
+        double result;
+        if (axis != Collisions.Axis.Y) {
+            // Every collider clips a zero move to +0.0.
+            result = 0.0D;
+        } else if (stepHeadroomKnown) {
+            result = stepHeadroom;
+        } else {
+            result = Collisions.collideAxis(axisAmount, playerBox, collisions, axis, collisionEpsilon);
+            stepHeadroom = result;
+            stepHeadroomKnown = true;
+        }
         boolean collided = Double.compare(result, axisAmount) != 0;
         double x = axis == Collisions.Axis.X ? result : 0;
         double y = axis == Collisions.Axis.Y ? result : amount;

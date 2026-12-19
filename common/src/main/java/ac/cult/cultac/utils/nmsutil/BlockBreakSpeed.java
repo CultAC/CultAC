@@ -1,6 +1,7 @@
 package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.blocksim.interaction.MiningSpeed;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -29,6 +30,11 @@ public class BlockBreakSpeed {
 
     /** BlockBehaviour#getDestroyProgress with the bundled simulator's Player#getDestroySpeed. */
     public static double getBlockDamage(CultPlayer player, SimItemStack tool, int block) {
+        return getBlockDamage(player, tool, block, ClientMiningState.of(player));
+    }
+
+    /** {@link #getBlockDamage(CultPlayer, SimItemStack, int)} with the client's mining inputs of {@code mining}. */
+    public static double getBlockDamage(CultPlayer player, SimItemStack tool, int block, MiningSpeed.State mining) {
         if (player.gamemode == GameMode.CREATIVE) {
             if (tool != null && ItemUtil.isSword(tool.getItem())) {
                 return 0;
@@ -42,7 +48,7 @@ public class BlockBreakSpeed {
                 .progress(
                         tool,
                         binding.states().toModel(block),
-                        ClientMiningState.of(player),
+                        mining,
                         ClientMiningState.fatigueForm(player, binding));
     }
 }

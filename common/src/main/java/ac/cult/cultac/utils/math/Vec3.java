@@ -17,6 +17,15 @@ public class Vec3 {
         this.z = z;
     }
 
+    public static Vec3 of(double x, double y, double z) {
+        return (Double.doubleToRawLongBits(x)
+                        | Double.doubleToRawLongBits(y)
+                        | Double.doubleToRawLongBits(z))
+                == 0L
+                ? ZERO
+                : new Vec3(x, y, z);
+    }
+
     public Vec3 add(Vec3 other) {
         return add(other.x, other.y, other.z);
     }

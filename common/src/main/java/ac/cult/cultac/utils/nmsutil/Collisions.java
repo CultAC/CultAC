@@ -8,6 +8,7 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.blocksim.engine.shapes.VoxelShape;
+import ac.cult.cultac.checks.impl.prediction.runner.PredictionScratch;
 import ac.cult.cultac.events.packets.PacketWorldBorder;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -389,14 +390,27 @@ public class Collisions {
             Axis axis,
             SimpleCollisionBox.AxisEpsilon epsilon,
             boolean vanillaShapeIteration) {
-        for (int i = 0; i < colliders.size(); i++) {
-            if (vanillaShapeIteration && Math.abs(distance) < COLLISION_EPSILON) return 0.0D;
-            var collider = colliders.get(i);
-            distance = switch (axis) {
-                case X -> collider.collideX(actor, distance, epsilon);
-                case Y -> collider.collideY(actor, distance, epsilon);
-                case Z -> collider.collideZ(actor, distance, epsilon);
-            };
+        int size = colliders.size();
+        if (size == 0) return distance;
+        switch (axis) {
+            case X -> {
+                for (int i = 0; i < size; i++) {
+                    if (vanillaShapeIteration && Math.abs(distance) < COLLISION_EPSILON) return 0.0D;
+                    distance = colliders.get(i).collideX(actor, distance, epsilon);
+                }
+            }
+            case Y -> {
+                for (int i = 0; i < size; i++) {
+                    if (vanillaShapeIteration && Math.abs(distance) < COLLISION_EPSILON) return 0.0D;
+                    distance = colliders.get(i).collideY(actor, distance, epsilon);
+                }
+            }
+            case Z -> {
+                for (int i = 0; i < size; i++) {
+                    if (vanillaShapeIteration && Math.abs(distance) < COLLISION_EPSILON) return 0.0D;
+                    distance = colliders.get(i).collideZ(actor, distance, epsilon);
+                }
+            }
         }
         return distance;
     }
@@ -1027,7 +1041,10 @@ public class Collisions {
 
         Vec3 stuckSpeed = null;
         SimpleCollisionBox stepFrom = fromAabb;
-        SimpleCollisionBox spare = null;
+        // A copy of a plain box is a plain box, which the scratch boxes reproduce.
+        PredictionScratch scratch =
+                fromAabb.getClass() == SimpleCollisionBox.class ? PredictionScratch.of(player) : null;
+        SimpleCollisionBox spare = scratch == null ? null : scratch.stuckStepA;
         // MCP-Reborn Entity#move stores the clipped delta plus the original movement.
         // Entity#checkInsideBlocks then replays the clipped delta one axis at a time
         // using Direction.axisStepOrder(originalMovement), so corner-only diagonal
@@ -1050,7 +1067,7 @@ public class Collisions {
             if (stepStuckSpeed != null) {
                 stuckSpeed = stepStuckSpeed;
             }
-            spare = stepFrom == fromAabb ? null : stepFrom;
+            spare = stepFrom != fromAabb ? stepFrom : scratch == null ? null : scratch.stuckStepB;
             stepFrom = stepTo;
         }
 
@@ -1953,7 +1970,7 @@ public class Collisions {
     }
 
     public static boolean hasState(CultPlayer player, SimpleCollisionBox checkBox, StatePredicate searchingFor) {
-        return hasState(player, checkBox, state -> true, searchingFor);
+        return hasState(player, checkBox, null, searchingFor, null);
     }
 
     /** {@code searchingFor} sees only states passing {@code stateFilter} and must be false for every other state. */
@@ -1963,7 +1980,13 @@ public class Collisions {
     }
 
     public static boolean hasState(CultPlayer player, SimpleCollisionBox checkBox, StateAtPredicate searchingFor) {
-        return hasState(player, checkBox, state -> true, null, searchingFor);
+        return hasState(player, checkBox, null, null, searchingFor);
+    }
+
+    /** {@code searchingFor} sees only states passing {@code stateFilter} and must be false for every other state. */
+    public static boolean hasState(
+            CultPlayer player, SimpleCollisionBox checkBox, IntPredicate stateFilter, StateAtPredicate searchingFor) {
+        return hasState(player, checkBox, stateFilter, null, searchingFor);
     }
 
     /** Exactly one of {@code positioned} and {@code at} is non-null. */
@@ -1984,14 +2007,18 @@ public class Collisions {
         final int minBlock = minSection << 4;
         final int maxBlock = player.compensatedWorld.getMaxHeight() - 1;
 
+        int minYIterate = Math.max(minBlock, minBlockY);
+        int maxYIterate = Math.min(maxBlock, maxBlockY);
+        if (minYIterate > maxYIterate) return false;
+
         int minChunkX = minBlockX >> 4;
         int maxChunkX = maxBlockX >> 4;
 
         int minChunkZ = minBlockZ >> 4;
         int maxChunkZ = maxBlockZ >> 4;
 
-        int minYIterate = Math.max(minBlock, minBlockY);
-        int maxYIterate = Math.min(maxBlock, maxBlockY);
+        int minSectionY = minYIterate >> 4;
+        int maxSectionY = maxYIterate >> 4;
 
         int firstChunkX = minChunkX;
         int lastChunkX = maxChunkX;
@@ -2019,25 +2046,26 @@ public class Collisions {
                 CachedChunk chunk = player.compensatedWorld.getChunk(currChunkX, currChunkZ);
 
                 if (chunk == null) continue;
-                for (int y = minYIterate; y <= maxYIterate; ++y) {
-                    CachedSection section = chunk.getSection((y >> 4) - minSection);
+                for (int sectionY = minSectionY; sectionY <= maxSectionY; ++sectionY) {
+                    CachedSection section = chunk.getSection(sectionY - minSection);
 
-                    if (section == null || (IS_FOURTEEN && section.isEmpty())) { // Check for empty on 1.13+ servers
-                        // empty
-                        // skip to next section
-                        y = (y & ~(15)) + 15; // increment by 15: iterator loop increments by the extra one
-                        continue;
-                    }
+                    if (section == null || (IS_FOURTEEN && section.isEmpty())) continue;
+                    if (stateFilter != null && !section.maybeHas(stateFilter)) continue;
 
-                    for (int currZ = minZ; currZ <= maxZ; ++currZ) {
-                        for (int currX = minX; currX <= maxX; ++currX) {
-                            int x = currX | chunkXGlobalPos;
+                    int startY = sectionY == minSectionY ? minYIterate : sectionY << 4;
+                    int endY = sectionY == maxSectionY ? maxYIterate : (sectionY << 4) + 15;
+                    for (int y = startY; y <= endY; ++y) {
+                        int localY = y & 0xF;
+                        for (int currZ = minZ; currZ <= maxZ; ++currZ) {
                             int z = currZ | chunkZGlobalPos;
+                            for (int currX = minX; currX <= maxX; ++currX) {
+                                int x = currX | chunkXGlobalPos;
 
-                            int data = section.getStateId(CachedChunk.index(x & 0xF, y & 0xF, z & 0xF));
-                            if (!stateFilter.test(data)) continue;
-                            if (at != null ? at.test(data, x, y, z) : positioned.test(data, new BlockPos(x, y, z)))
-                                return true;
+                                int data = section.getStateId(CachedChunk.index(currX, localY, currZ));
+                                if (stateFilter != null && !stateFilter.test(data)) continue;
+                                if (at != null ? at.test(data, x, y, z) : positioned.test(data, new BlockPos(x, y, z)))
+                                    return true;
+                            }
                         }
                     }
                 }

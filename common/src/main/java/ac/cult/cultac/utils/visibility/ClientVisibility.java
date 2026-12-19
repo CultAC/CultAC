@@ -13,6 +13,7 @@ import ac.cult.cultac.utils.collisions.ClientBlockShapes;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.TransactionVel;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityHurtingProjectile;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
@@ -389,10 +390,22 @@ public final class ClientVisibility {
         return hiddenForEverySelection(() -> entityHidden(target, positionError, 0, null));
     }
 
+    /**
+     * Whether no selection makes Minecraft#startUseItem interact with {@code entity}. A fresh wind charge may also be
+     * where it stood one client tick earlier.
+     */
     public boolean entityInteractionHidden(PacketEntity entity, double positionError) {
         double pickRadius = EntityTypeUtil.modelType(entity.type).has(EntityTypes.PROJECTILE) ? 1.0F : 0;
+        if (!entityInteractionHidden(pickedBox(entity), positionError, pickRadius)) return false;
+        SimpleCollisionBox previous =
+                entity instanceof PacketEntityHurtingProjectile projectile ? projectile.previousTickBox() : null;
+        return previous == null
+                || entityInteractionHidden(entity.toBoundingBox(player, previous), positionError, pickRadius);
+    }
+
+    private boolean entityInteractionHidden(SimpleCollisionBox picked, double positionError, double pickRadius) {
         return hiddenForEverySelection(() -> {
-            var target = pickedBox(entity);
+            var target = picked.copy();
             var self = player.compensatedEntities.getSelf();
             double range = self.getEntityInteractionRange();
             if (!(range > 0)) return true;

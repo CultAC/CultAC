@@ -14,6 +14,7 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -29,7 +30,7 @@ class CheckNameStampFileTest {
             + "    commands:\n"
             + "      - \"20:40 [alert]\"\n"
             + "\n"
-            + "cult-config-version: 6\n";
+            + "cult-config-version: 7\n";
 
     @TempDir
     Path directory;
@@ -75,6 +76,19 @@ class CheckNameStampFileTest {
         config.reload();
         assertThrows(IllegalStateException.class, () -> CheckNames.validate(config));
         assertThrows(IllegalStateException.class, () -> new BaseConfigManager().load(config));
+    }
+
+    @Test
+    void namedPunishmentGroupsMatchTheRulesReadByTheManager() throws Exception {
+        ConfigManagerFileImpl config = load();
+        Path file = directory.resolve("punishments.yml");
+        Files.writeString(file, Files.readString(file).replace("  Simulation:", "  Custom group:"));
+        config.reload();
+
+        Map<?, ?> named = (Map<?, ?>) CheckNames.written(config, "Punishments");
+        List<?> rules = config.getStringListElse("Punishments", List.of());
+        assertEquals(rules.get(0), named.get("Custom group"));
+        assertEquals(rules, List.copyOf(named.values()));
     }
 
     private ConfigManagerFileImpl load() {

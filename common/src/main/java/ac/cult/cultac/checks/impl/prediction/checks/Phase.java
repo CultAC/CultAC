@@ -84,7 +84,13 @@ public class Phase extends Check implements PostPredictionListener {
             }
             return;
         }
-        if (!player.isBedrockMovement()) return;
+        if (!player.isBedrockMovement()) {
+            // LocalPlayer#sendPosition withholds a position within 2.0E-4 of xLast, which
+            // ClientPacketListener#handleMovePlayer leaves where the last tick sent it: such a tick still moves the box.
+            Vec3 withheld = complete.getWithheldPosition();
+            if (withheld != null) checkMovement(withheld, false, complete.isExempt());
+            return;
+        }
         var context = result.getSimulationContext();
         if (context == null || !context.hasTrustedAuthoredInput() || context.getBedrockInput() == null) return;
 

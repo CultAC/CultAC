@@ -6,10 +6,15 @@ import static org.mockito.Mockito.*;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.checks.impl.prediction.PredVector;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.checks.ItemUseAnalyzer;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.InventoryPackets;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -20,13 +25,20 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerAction;
+import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
+import ac.cult.cultac.utils.data.ClientItemUseState;
+import ac.cult.cultac.utils.data.CollideAxisData;
+import ac.cult.cultac.utils.data.CollideAxisData.CollideResult;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 import ac.cult.cultac.utils.latency.CompensatedInventory;
+import ac.cult.cultac.utils.math.Vec3;
 import com.google.gson.JsonParser;
 import io.netty.channel.embedded.EmbeddedChannel;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -388,6 +400,68 @@ class ItemUseBurstTest {
             assertEquals(0, f.check.violations);
             verify(f.setbacks, never()).executeNonSimulatingSetback();
         });
+    }
+
+    @Test
+    void slowedDiagonalTicksAgainstAWallOweNothing() {
+        run(f -> {
+            f.start();
+            for (int i = 0; i < 24; i++) {
+                f.check.onPredictionComplete(wallMove(f.player, WALL_MOVE_TARGET_X));
+                f.ticks(1);
+            }
+            f.check.onPlayerAction(null, f.player, f.release());
+            assertEquals(0, f.check.violations);
+            verify(f.setbacks, never()).executeNonSimulatingSetback();
+        });
+    }
+
+    @Test
+    void unslowedTicksAlongAWallAreStillFlagged() {
+        run(f -> {
+            f.start();
+            for (int i = 0; i < 24; i++) {
+                // LocalPlayer#modifyInput without the 0.2 use scale: a full 0.98 strafe at speed 0.1.
+                f.check.onPredictionComplete(wallMove(f.player, WALL_MOVE_START_X - 0.98 * 0.1));
+                f.ticks(1);
+            }
+            f.check.onPlayerAction(null, f.player, f.release());
+            assertEquals(1, f.check.violations);
+            verify(f.setbacks).executeNonSimulatingSetback();
+        });
+    }
+
+    // A 26.3 ground move along X flush against a +Z wall, yaw 188.45331, speed 0.1: the previous move times the
+    // ground friction, and the move the client sent.
+    private static final double WALL_MOVE_START_X = -0.048740943226221134 * (double) (0.6F * 0.91F);
+    private static final double WALL_MOVE_TARGET_X = -0.04887950258489582;
+
+    private static PredictionComplete wallMove(CultPlayer player, double targetX) {
+        var context = mock(SimulationContext.class);
+        when(context.getItemUse()).thenReturn(ClientItemUseState.Snapshot.NONE);
+        when(context.isServerUseTracked()).thenReturn(true);
+        when(context.getVersion()).thenReturn(ClientVersion.V_26_3);
+        when(context.getXRot()).thenReturn(188.45331F);
+        when(context.getMaxSprintInputSpeed(any(), any())).thenReturn(0.1);
+        var realities = new ArrayList<PredictionResult>();
+        var result = new PredictionResult(
+                player,
+                new PredVector(new Vec3(WALL_MOVE_START_X, -0.0784000015258789, 0)),
+                context,
+                new Vec3(targetX, 0, 0),
+                null,
+                realities,
+                realities);
+        result.setProfilePredictionVector(new Vec3(WALL_MOVE_START_X, 0, 0));
+        result.setCollideAxisData(new CollideAxisData(
+                new CollideResult(false, targetX, 0),
+                new CollideResult(false, 0),
+                new CollideResult(true, 0),
+                new CollideResult(true, 0, 1),
+                List.of()));
+        realities.add(result);
+        new ItemUseAnalyzer().handleResult(player, result, null);
+        return new PredictionComplete(result);
     }
 
     private static final class Fixture {

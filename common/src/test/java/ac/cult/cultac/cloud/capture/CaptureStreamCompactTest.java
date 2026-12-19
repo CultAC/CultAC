@@ -12,6 +12,7 @@ import ac.cult.cultac.cloud.wire.IntakeWire;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -263,5 +264,125 @@ class CaptureStreamCompactTest {
         for (List<Record> frame : frames(second)) for (Record record : frame) micros += record.getAdvanceNanos();
         assertEquals(2, frames(second).size());
         assertEquals(CaptureStream.micros(2_500_600), micros);
+    }
+
+    @Test
+    void pendingPingRingMatchesReferenceAcrossWraparoundOutOfOrderPongsAndRefusedFrames() {
+        TestSink sink = new TestSink(PROTOCOL_5);
+        CaptureStream stream = joined(sink);
+        List<Integer> model = new ArrayList<>();
+        Random random = new Random(29);
+        int nextPingId = 1000;
+        long nanos = 1_000_000L;
+        long tickIndex = 0;
+
+        // Seed >256 pending pings so the ring wraps around before testing refused rollbacks.
+        for (int i = 0; i < IntakeWire.MAX_PENDING_PINGS + 40; i++) {
+            int id = nextPingId++;
+            ping(stream, id, nanos += 1_000);
+            if (model.size() == IntakeWire.MAX_PENDING_PINGS) model.remove(0);
+            model.add(id);
+        }
+        tick(stream, ++tickIndex, nanos += 50_000);
+        int checkedFrames = 1;
+
+        for (int round = 0; round < 200; round++) {
+            boolean refuse = round % 5 == 0;
+            List<Integer> candidate = new ArrayList<>(model);
+            List<Record.BodyCase> expectedKinds = new ArrayList<>();
+            List<Integer> expectedSkipped = new ArrayList<>();
+
+            int ops;
+            if (round == 10) {
+                // Single refused frame that wraps the entire 256-slot ring and overwrites slots twice.
+                ops = IntakeWire.MAX_PENDING_PINGS + 30;
+            } else if (round == 15) {
+                // Answer several pings and immediately push new ones into the freed slots in one refused frame.
+                ops = 40;
+            } else {
+                ops = 1 + random.nextInt(16);
+            }
+
+            for (int op = 0; op < ops; op++) {
+                boolean doPing;
+                if (round == 10) doPing = true;
+                else if (round == 15) doPing = op >= 15;
+                else doPing = random.nextInt(10) < 5;
+
+                if (doPing) {
+                    int id = random.nextInt(10) == 0 && !candidate.isEmpty()
+                            ? candidate.get(random.nextInt(candidate.size()))
+                            : nextPingId++;
+                    ping(stream, id, nanos += 1_000);
+                    if (candidate.size() == IntakeWire.MAX_PENDING_PINGS) candidate.remove(0);
+                    candidate.add(id);
+                    expectedKinds.add(Record.BodyCase.PING);
+                    expectedSkipped.add(0);
+                } else {
+                    int probeId;
+                    int mode = random.nextInt(10);
+                    if (candidate.isEmpty() || mode < 2) {
+                        probeId = -999_999 - random.nextInt(1000);
+                    } else if (mode < 7) {
+                        probeId = candidate.get(0);
+                    } else {
+                        probeId = candidate.get(random.nextInt(candidate.size()));
+                    }
+                    pong(stream, probeId, nanos += 1_000);
+                    int idx = candidate.indexOf(probeId);
+                    if (idx >= 0) candidate.subList(0, idx + 1).clear();
+                    if (idx == 0) {
+                        expectedKinds.add(Record.BodyCase.PONG);
+                        expectedSkipped.add(0);
+                    } else {
+                        expectedKinds.add(Record.BodyCase.SERVERBOUND);
+                        expectedSkipped.add(idx > 0 ? idx : 0);
+                    }
+                }
+            }
+
+            if (refuse) sink.refuse = 1;
+            tick(stream, ++tickIndex, nanos += 50_000);
+            if (!refuse) {
+                model = candidate;
+                List<List<Record>> all = frames(sink);
+                assertEquals(checkedFrames + 1, all.size());
+                List<Record> records = all.get(checkedFrames++);
+                int offset = records.get(0).getBodyCase() == Record.BodyCase.GAP ? 1 : 0;
+                for (int i = 0; i < expectedKinds.size(); i++) {
+                    Record rec = records.get(offset + i);
+                    assertEquals(expectedKinds.get(i), rec.getBodyCase(), "round " + round + " op " + i);
+                    assertEquals(expectedSkipped.get(i), rec.getSkippedPings(), "round " + round + " op " + i);
+                }
+            }
+        }
+    }
+
+    @Test
+    void microsRoundsPositiveZeroAndNegativeNanos() {
+        long[] samples = {
+            Long.MIN_VALUE + 1000,
+            -10_000_001L,
+            -1_501L,
+            -1_500L,
+            -1_499L,
+            -501L,
+            -500L,
+            -499L,
+            -1L,
+            0L,
+            1L,
+            499L,
+            500L,
+            501L,
+            1_499L,
+            1_500L,
+            1_501L,
+            50_000_000L,
+            1_000_000_000_000L
+        };
+        for (long nanos : samples) {
+            assertEquals(Math.floorDiv(nanos + 500, 1000), CaptureStream.micros(nanos), "nanos=" + nanos);
+        }
     }
 }

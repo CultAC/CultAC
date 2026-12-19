@@ -108,6 +108,8 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
 
     /** Attack packets this tick, every check's targets counted, so each attack's index is its place in the tick. */
     private int attacks;
+    /** Client tick ends at which this check measured its attacks. */
+    private int measures;
 
     protected ReachCheck(CultPlayer player, ClientVisibilityProcessor visibility, CheckInfo info) {
         super(player, info);
@@ -289,6 +291,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
         tickYaw = nextYaw;
         tickPitch = nextPitch;
         attacks = 0;
+        measures++;
     }
 
     // The pick of a Bedrock client's attack sent since its last tick end, from its eye's path over its last two ticks.
@@ -310,6 +313,16 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
 
     private List<BedrockEye> bedrockEyes() {
         return BedrockEye.of(player).eyes();
+    }
+
+    /** The attacks this check indexed since it last measured: the index its next attack takes. */
+    public int pendingAttacks() {
+        return attacks;
+    }
+
+    /** How many times this check measured its pending attacks; each measure indexes the next attacks from 0. */
+    public int measures() {
+        return measures;
     }
 
     /** The attacks this check measured at the client's last tick end, in packet order; kept while observed. */

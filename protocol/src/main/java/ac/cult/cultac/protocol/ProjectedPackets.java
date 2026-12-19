@@ -20,6 +20,7 @@ public final class ProjectedPackets implements AutoCloseable {
     private static final Object NO_MODEL_TYPE = new Object();
 
     private final ProtocolRuntime observed, model;
+    private final boolean translated;
     private final Supplier<PacketValueAdapter> adapter;
     private final byte[][] bundleDelimiters = new byte[ConnectionPhase.values().length][];
     private final Object[][][] modelTypes;
@@ -30,6 +31,7 @@ public final class ProjectedPackets implements AutoCloseable {
     public ProjectedPackets(ProtocolRuntime observed, ProtocolRuntime model, Supplier<PacketValueAdapter> adapter) {
         this.observed = Objects.requireNonNull(observed);
         this.model = Objects.requireNonNull(model);
+        this.translated = observed.data().version() != model.data().version();
         this.adapter = Objects.requireNonNull(adapter);
         modelTypes = new Object[ConnectionPhase.values().length][PacketDirection.values().length][];
         readContexts = new ProtocolContext[ConnectionPhase.values().length][PacketDirection.values().length][];
@@ -51,13 +53,16 @@ public final class ProjectedPackets implements AutoCloseable {
     }
 
     public boolean translated() {
-        return observed.data().version() != model.data().version();
+        return translated;
     }
 
     /** The model family of observed wire packet {@code id}; null when the model has none. */
     public PacketType<?> type(ConnectionPhase phase, PacketDirection direction, int id) {
         var bound = observed.binding(phase, direction, id);
-        if (bound != null) return bound.type();
+        return bound != null ? bound.type() : unboundType(phase, direction, id);
+    }
+
+    private PacketType<?> unboundType(ConnectionPhase phase, PacketDirection direction, int id) {
         Object[] types = modelTypes[phase.ordinal()][direction.ordinal()];
         if (id < 0 || id >= types.length) return modelType(phase, direction, id);
         Object type = types[id];
@@ -143,20 +148,26 @@ public final class ProjectedPackets implements AutoCloseable {
         try {
             var input = physical;
             int id = Wire.readVarInt(input);
-            PacketType<?> type = type(phase, direction, id);
+            var bound = observed.binding(phase, direction, id);
+            PacketType<?> type = bound != null ? bound.type() : unboundType(phase, direction, id);
             if (type == null || !consumed.test(type)) return null;
-            if (type.codec().forwardsUndecoded(input, input.readerIndex())) return null;
+            if ((bound != null ? bound.checksForwardsUndecoded() : type.checksForwardsUndecoded())
+                    && type.codec().forwardsUndecoded(input, input.readerIndex())) return null;
             Object packet;
-            if (translated() && type.codec().requiresModelValues()) {
+            if (translated && (bound != null ? bound.requiresModelValues() : type.requiresModelValues())) {
                 var context = readContext(type, phase, direction, id, state);
                 var values = Objects.requireNonNull(adapter.get(), "Missing observed value decoder");
                 packet = observation ? values.readForObservation(input, context) : values.read(input, context);
                 if (packet == null) return unavailable(type, state);
                 if (!type.recordClass().isInstance(packet))
                     throw new ProtocolResolutionException("Wrong observed value record for " + type);
-                if (type.codec().readsEntirePayload() && input.isReadable())
+                if (type.readsEntirePayload() && input.isReadable())
                     throw new MalformedPacketException("Trailing bytes on " + type);
-            } else packet = observed.decode(phase, direction, id, input, state);
+            } else if (bound != null) {
+                packet = observed.decode(bound, input, state);
+            } else {
+                throw new ProtocolResolutionException("No consumed codec for " + direction + "/" + id);
+            }
             if (packet == null) return unavailable(type, state);
             return packet;
         } finally {
@@ -164,6 +175,19 @@ public final class ProjectedPackets implements AutoCloseable {
             // Restore even when the codec, adapter, or consumed predicate throws.
             physical.readerIndex(readerIndex);
         }
+    }
+
+    /**
+     * Decodes an untranslated frame whose {@code input} is already positioned after {@code bound}'s wire ID.
+     * Caller owns restoring {@code input}'s reader index.
+     */
+    public Object decodeBound(ProtocolRuntime.ResolvedPacket<?> bound, ByteBuf input, CodecState state) {
+        if (closed) throw new IllegalStateException("Packet values are closed");
+        if (bound.checksForwardsUndecoded() && bound.type().codec().forwardsUndecoded(input, input.readerIndex()))
+            return null;
+        Object packet = observed.decode(bound, input, state);
+        if (packet == null) return unavailable(bound.type(), state);
+        return packet;
     }
 
     /** The context of a translated read of wire packet {@code id}, which {@link #type} resolved to {@code type}. */
@@ -216,7 +240,7 @@ public final class ProjectedPackets implements AutoCloseable {
         if (closed) throw new IllegalStateException("Packet values are closed");
         ByteBuf output = allocator.buffer();
         try {
-            if (translated() && type.codec().requiresModelValues()) {
+            if (translated && type.requiresModelValues()) {
                 if (!type.writable()) throw new UnsupportedOnVersionException("Read-only packet " + type);
                 List<String> names = type.wireNames();
                 String name = null;

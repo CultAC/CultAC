@@ -15,6 +15,7 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundCustomPayload;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
+import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
@@ -258,10 +259,41 @@ public final class CultDecoder extends ChannelInboundHandlerAdapter {
             connection.observePacket(PacketDirection.SERVERBOUND, phase, frame);
             PacketType<?> forwardedType = null;
             ServerboundPacket forwardedPacket = null;
-            var value = connection.packets().readOne(phase, PacketDirection.SERVERBOUND, frame, connection, routed);
+            var packets = connection.packets();
+            PacketDispatcher.Route route = null;
+            PacketType<?> valueType = null;
+            Object value = null;
+            if (!packets.translated() && packets.observed() == connection.dispatcher().runtime()) {
+                if (packets.closed()) throw new IllegalStateException("Packet values are closed");
+                int readerIndex = frame.readerIndex();
+                boolean fallback = false;
+                try {
+                    int id = Wire.readVarInt(frame);
+                    var bound = packets.observed().binding(phase, PacketDirection.SERVERBOUND, id);
+                    if (bound != null) {
+                        route = connection.dispatcher().get(bound);
+                        if (route != null) {
+                            valueType = bound.type();
+                            value = packets.decodeBound(bound, frame, connection);
+                        }
+                    } else {
+                        PacketType<?> unbound = packets.type(phase, PacketDirection.SERVERBOUND, id);
+                        if (unbound != null && connection.dispatcher().get(unbound) != null) fallback = true;
+                    }
+                } finally {
+                    frame.readerIndex(readerIndex);
+                }
+                if (fallback) {
+                    value = packets.readOne(phase, PacketDirection.SERVERBOUND, frame, connection, routed);
+                    route = probed;
+                    valueType = probedType;
+                }
+            } else {
+                value = packets.readOne(phase, PacketDirection.SERVERBOUND, frame, connection, routed);
+                route = probed;
+                valueType = probedType;
+            }
             if (value != null) {
-                var route = probed;
-                var valueType = probedType;
                 var type = (PacketType<ServerboundPacket>) route.type();
                 var original = (ServerboundPacket) value;
                 originalType = type;

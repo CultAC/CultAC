@@ -4,7 +4,9 @@ import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.CultWrite;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerInfoRemove;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerInfoUpdate;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerInfoUpdate.Action;
@@ -72,8 +74,26 @@ public class PlayerInfoListener {
                 || !packet.actions().contains(Action.ADD_PLAYER)
                         && !packet.actions().contains(Action.UPDATE_GAME_MODE)) return;
         Set<UUID> visibleModes = visibleEntries.stream().map(Entry::profileId).collect(Collectors.toUnmodifiableSet());
+        // ClientPacketListener#applyPlayerInfoUpdate calls LocalPlayer#onGameModeChanged only while a local player
+        // exists; the impulse order is taken where the packet goes out.
+        long sequence = event.getPhase() == ConnectionPhase.PLAY
+                        && receiver.packetStateData.javaLocalPlayerPresent
+                        && receiver.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                        && entersSpectator(receiver, packet, visibleModes)
+                ? receiver.nextImpulseSequence()
+                : Long.MIN_VALUE;
         prove(event, receiver, () -> receiver.compensatedEntities.clientPlayerModes.update(
-                packet, visibleModes, receiver.compensatedEntities.entityMap.values()));
+                packet, visibleModes, receiver.compensatedEntities.entityMap.values(), (id, mode) -> {
+                    if (sequence != Long.MIN_VALUE && receiver.playerUUID.equals(id) && mode == GameMode.SPECTATOR)
+                        receiver.checkManager.getSimulationProcessor().applyPlayerInfoSpectatorReset(sequence);
+                }));
+    }
+
+    private static boolean entersSpectator(CultPlayer receiver, ClientboundPlayerInfoUpdate packet, Set<UUID> visible) {
+        if (!packet.actions().contains(Action.UPDATE_GAME_MODE) || !visible.contains(receiver.playerUUID)) return false;
+        for (Entry entry : packet.entries())
+            if (receiver.playerUUID.equals(entry.profileId()) && entry.gameMode() == GameMode.SPECTATOR) return true;
+        return false;
     }
 
     /** Applies {@code task} once the client has handled the event's packet, at its flush proof. */

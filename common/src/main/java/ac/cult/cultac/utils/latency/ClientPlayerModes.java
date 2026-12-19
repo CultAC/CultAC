@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import org.jetbrains.annotations.Nullable;
 
 /** Received PlayerInfo identities and immutable modes, including references cached by remote players. */
@@ -42,6 +43,15 @@ public final class ClientPlayerModes {
     }
 
     public void update(ClientboundPlayerInfoUpdate packet, Set<UUID> visibleModes, Iterable<PacketEntity> entities) {
+        update(packet, visibleModes, entities, (id, mode) -> {});
+    }
+
+    /** {@code onModeChanged} runs for each profile whose mode the update changes, before the new mode is stored. */
+    public void update(
+            ClientboundPlayerInfoUpdate packet,
+            Set<UUID> visibleModes,
+            Iterable<PacketEntity> entities,
+            BiConsumer<UUID, GameMode> onModeChanged) {
         var actions = packet.actions();
         if (actions.contains(ClientboundPlayerInfoUpdate.Action.ADD_PLAYER))
             for (var entry : packet.entries())
@@ -50,6 +60,7 @@ public final class ClientPlayerModes {
         for (var entry : packet.entries()) {
             var previous = profiles.get(entry.profileId());
             if (previous == null || !visibleModes.contains(entry.profileId())) continue;
+            if (previous.mode() != entry.gameMode()) onModeChanged.accept(entry.profileId(), entry.gameMode());
             var next = new Entry(previous.identity(), entry.gameMode(), previous.name());
             profiles.put(entry.profileId(), next);
             for (var entity : entities)

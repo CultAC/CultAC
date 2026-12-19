@@ -23,6 +23,7 @@ class ClientTickEndTimeoutTest {
     @Test
     void closesOneTickAtSixtySecondsAndReleasesConnectionTasksAndSelectionSnapshots() throws Exception {
         try (var f = new JavaTickFixture()) {
+            f.player.nettyScheduler.removeScheduler();
             f.place(STANDING, Vec3.ZERO);
             f.tick(STANDING, true);
             var timeout = f.player.clientTickEndTimeout;
@@ -71,6 +72,7 @@ class ClientTickEndTimeoutTest {
     @Test
     void aLongStallClosesOnlyOneTickAndDoesNotCatchUp() throws Exception {
         try (var f = new JavaTickFixture()) {
+            f.player.nettyScheduler.removeScheduler();
             f.place(STANDING, Vec3.ZERO);
             f.tick(STANDING, true);
             f.player.clientTickEndTimeout.onTickEnd(0);
@@ -87,6 +89,7 @@ class ClientTickEndTimeoutTest {
     @Test
     void aRealTickEndRestartsTheDeadline() throws Exception {
         try (var f = new JavaTickFixture()) {
+            f.player.nettyScheduler.removeScheduler();
             f.place(STANDING, Vec3.ZERO);
             f.player.clientTickEndTimeout.onTickEnd(System.nanoTime() - MINUTE);
             f.tickEnd();
@@ -103,6 +106,7 @@ class ClientTickEndTimeoutTest {
     @Test
     void answeringTransactionsDoesNotPostponeRecovery() throws Exception {
         try (var f = new JavaTickFixture()) {
+            f.player.nettyScheduler.removeScheduler();
             f.place(STANDING, Vec3.ZERO);
             f.tick(STANDING, true);
             f.player.clientTickEndTimeout.onTickEnd(0);
@@ -118,6 +122,7 @@ class ClientTickEndTimeoutTest {
     @Test
     void configurationPausesRecoveryAndReturningToPlayStartsAFreshDeadline() throws Exception {
         try (var f = new JavaTickFixture()) {
+            f.player.nettyScheduler.removeScheduler();
             f.place(STANDING, Vec3.ZERO);
             f.player.clientTickEndTimeout.onTickEnd(0);
             long ticks = f.player.packetStateData.acceptedClientTick;
@@ -141,6 +146,7 @@ class ClientTickEndTimeoutTest {
     @Test
     void bedrockAndClosedConnectionsDoNotReceiveSyntheticJavaTicks() throws Exception {
         try (var f = new JavaTickFixture()) {
+            f.player.nettyScheduler.removeScheduler();
             f.player.clientTickEndTimeout.onTickEnd(0);
             long ticks = f.player.packetStateData.acceptedClientTick;
             f.player.movementPlatform = MovementPlatform.BEDROCK;
@@ -180,6 +186,7 @@ class ClientTickEndTimeoutTest {
     @Test
     void syntheticRecoveryDoesNotReportAClientPacketOrCutARecordedFrame() throws Exception {
         try (var f = new JavaTickFixture()) {
+            f.player.nettyScheduler.removeScheduler();
             f.place(STANDING, Vec3.ZERO);
             f.tick(STANDING, true);
             PlayerObserver observer = Mockito.mock(PlayerObserver.class);

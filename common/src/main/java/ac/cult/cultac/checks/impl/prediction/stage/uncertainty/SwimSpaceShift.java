@@ -5,12 +5,15 @@ import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 
 public class SwimSpaceShift implements UncertaintyHandler {
     private static final String THRESHOLD_REASON = "Inertia threshold";
+    private static final String LIQUID_JUMP_REASON = "LivingEntity#jumpInLiquid";
 
     @Override
     public boolean skipsContext(CultPlayer player, SimulationContext context, PredictionResult lastResult) {
@@ -34,7 +37,7 @@ public class SwimSpaceShift implements UncertaintyHandler {
             double baseY = applyLivingEntityThresholdBeforeWaterJump(start.y);
             return start.withY(CultMath.clamp(end.y, baseY, baseY + 0.04F), "swim space");
         } else if (context.isSneaking()) {
-            double sinkY = sunk(start.y + carryCutBeforeSink(context, start));
+            double sinkY = sunk(player, context, start.y, carryCutBeforeSink(context, start), start);
             return start.withY(CultMath.clamp(end.y, start.y, sinkY), "swim sneak");
         }
 
@@ -62,14 +65,42 @@ public class SwimSpaceShift implements UncertaintyHandler {
             double baseY = applyLivingEntityThresholdBeforeWaterJump(y);
             xyz[1] = CultMath.clamp(endY, baseY, baseY + 0.04F);
         } else if (context.isSneaking()) {
-            xyz[1] = CultMath.clamp(endY, y, sunk(y + carryCutBeforeSink(context, carrier)));
+            xyz[1] = CultMath.clamp(endY, y, sunk(player, context, y, carryCutBeforeSink(context, carrier), carrier));
         }
     }
 
-    /** LivingEntity#goDownInWater's sink from {@code y}, then the LivingEntity#aiStep movement threshold after it. */
-    private static double sunk(double y) {
-        double sinkY = y - 0.04F;
-        return Math.abs(sinkY) < 0.003D ? 0.0D : sinkY;
+    /**
+     * LivingEntity#goDownInWater's sink from {@code y} plus {@code carry}, then the LivingEntity#aiStep movement threshold
+     * after it, without the fluid current, which FluidPush adds. That threshold tests the delta Entity#baseTick has
+     * already pushed by the current, so a zeroed delta is the current's opposite here. LivingEntity#aiStep adds
+     * jumpInLiquid's impulse in {@code vector}'s lineage after that threshold.
+     */
+    private static double sunk(
+            CultPlayer player, SimulationContext context, double y, double carry, PredVector vector) {
+        double jump = vector.additionOfReason(LIQUID_JUMP_REASON).y;
+        double sinkY = y - jump + carry - 0.04F;
+        double current = currentY(player, context, vector, sinkY);
+        return (Math.abs(sinkY + current) < 0.003D ? -current : sinkY) + jump;
+    }
+
+    /** The y of the water and lava currents Entity#baseTick adds to the delta {@code vector} carried into this tick. */
+    private static double currentY(CultPlayer player, SimulationContext context, PredVector vector, double sinkY) {
+        // A water current adds at most 0.014 and a lava current at most 0.007 to an axis.
+        if (Math.abs(sinkY) >= 0.003D + 0.014D + 0.007D || context.getStart() == null) return 0.0D;
+        if (context.getWorldData().getInFlowingLiquid() != DesyncStatus.TRUE) return 0.0D;
+        ClientVersion version = context.getVersion();
+        if (version != ClientVersion.V_1_21_11 && version != ClientVersion.V_26_3) return 0.0D;
+        if (player.isBedrockMovement()) return 0.0D;
+        Vec3 velocity = vector.carriedStart();
+        double y = 0.0D;
+        Vec3 water = WaterCurrent.calculateWaterCurrent(player, context, context.getStart(), velocity);
+        if (water != null && Double.isFinite(water.y)) {
+            y += water.y;
+            velocity = velocity.add(water);
+        }
+        Vec3 lava = WaterCurrent.calculateLavaCurrent(player, context, context.getStart(), velocity);
+        if (lava != null && Double.isFinite(lava.y)) y += lava.y;
+        return y;
     }
 
     /**

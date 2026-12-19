@@ -37,9 +37,14 @@ public abstract class AbstractPlatformPlayerFactory<T> implements PlatformPlayer
     /** The attached wrapper when it wraps this native, otherwise a wrapper the cache never holds. */
     private PlatformPlayer lookup(T nativePlayer) {
         PlatformPlayer cachedPlayer = cache.getPlayer(getPlayerUUID(nativePlayer));
-        return cachedPlayer != null && cachedPlayer.getNative() == nativePlayer
+        return cachedPlayer != null && wraps(cachedPlayer, nativePlayer)
                 ? cachedPlayer
                 : createPlatformPlayer(nativePlayer);
+    }
+
+    /** Whether {@code player} stands for {@code nativePlayer}; a host that replaces a player's object says so here. */
+    protected boolean wraps(PlatformPlayer player, T nativePlayer) {
+        return player.getNative() == nativePlayer;
     }
 
     @Override

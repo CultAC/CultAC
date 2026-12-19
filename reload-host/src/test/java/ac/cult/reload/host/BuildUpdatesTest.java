@@ -121,7 +121,9 @@ class BuildUpdatesTest {
     }
 
     BuildUpdates updates(String bundled, Duration timeout) {
-        return new BuildUpdates(settings(), bundled, endpoints(), Duration.ofSeconds(2), timeout, timeout);
+        var updates = new BuildUpdates(settings(), bundled, endpoints(), Duration.ofSeconds(2), timeout, timeout);
+        updates.retries(BuildUpdates.ATTEMPTS, Duration.ofMillis(10));
+        return updates;
     }
 
     Path boot(BuildUpdates updates, Duration limit, List<String> info, List<String> warnings) {
@@ -305,6 +307,88 @@ class BuildUpdatesTest {
                 install(updates(Duration.ofMillis(300)), 142));
         assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(2));
         assertUnchanged();
+    }
+
+    /** Serves {@code path} with {@code failures} answers of {@code status} first; counts every request. */
+    java.util.concurrent.atomic.AtomicInteger failFirst(String path, int failures, int status, String retryAfter) {
+        var served = routes.get(path);
+        var count = new java.util.concurrent.atomic.AtomicInteger();
+        routes.put(path, exchange -> {
+            if (count.incrementAndGet() > failures) {
+                served.accept(exchange);
+                return;
+            }
+            if (retryAfter != null) exchange.getResponseHeaders().add("Retry-After", retryAfter);
+            respond(exchange, status, new byte[0]);
+        });
+        return count;
+    }
+
+    @Test
+    void transientFailuresAreRetried() throws Exception {
+        publish(142, manifest -> {});
+        var listing = failFirst("/api/repos/" + REPOSITORY + "/releases", 1, 502, null);
+        var manifest = failFirst(releasePath(142, "manifest.json"), 2, 503, null);
+        var jar = failFirst(releasePath(142, "cultac-velocity.jar"), 1, 429, "0");
+        var updates = updates();
+        assertEquals(
+                "b141 → b142 (main bbbbbbb), 0 players draining",
+                updates.latest(engine, "main", Runnable::run)
+                        .toCompletableFuture()
+                        .get(20, TimeUnit.SECONDS));
+        assertEquals(2, listing.get());
+        assertEquals(3, manifest.get());
+        assertEquals(2, jar.get());
+    }
+
+    @Test
+    void aFailureThatPersistsNamesItsAttemptsAndOneThatCannotPassIsNotRetried() throws Exception {
+        publish(142, manifest -> {});
+        var manifest = failFirst(releasePath(142, "manifest.json"), 5, 500, null);
+        assertEquals(
+                "update refused: 127.0.0.1 answered HTTP 500 for the manifest (3 attempts)", install(updates(), 142));
+        assertEquals(3, manifest.get());
+        assertUnchanged();
+
+        var signature = failFirst(releasePath(142, "manifest.json.sig"), 5, 403, null);
+        manifest.set(100);
+        assertEquals("update refused: 127.0.0.1 answered HTTP 403 for the manifest signature", install(updates(), 142));
+        assertEquals(1, signature.get());
+
+        signature.set(100);
+        var jar = failFirst(releasePath(142, "cultac-velocity.jar"), 5, 429, "3600");
+        assertEquals("update refused: 127.0.0.1 answered HTTP 429 for the jar", install(updates(), 142));
+        assertEquals(1, jar.get());
+        assertUnchanged();
+    }
+
+    @Test
+    void readsDeltaSecondsRetryAfter() {
+        assertEquals(2000, BuildUpdates.retryAfter("2"));
+        assertEquals(0, BuildUpdates.retryAfter(""));
+        assertEquals(0, BuildUpdates.retryAfter("Wed, 21 Oct 2026 07:28:00 GMT"));
+        assertEquals(1500, UpdateWebhook.retryAfter("1.5"));
+        assertEquals(0, UpdateWebhook.retryAfter("NaN"));
+    }
+
+    @Test
+    void anUpdateWithoutRoomInTheHeapIsRefusedBeforeItLoads() throws Exception {
+        var jvm = new MemoryGateTest.FakeJvm();
+        jvm.used = 11L << 30;
+        engine.memoryGate(new MemoryGate(jvm, ignored -> {}, Duration.ofSeconds(1), Duration.ofMillis(100)));
+        publish(142, manifest -> {});
+        String line = install(updates(), 142);
+        assertTrue(
+                line.startsWith("update refused: not enough memory for another runtime: 11264 of 12288 MiB heap in use"
+                        + " after a full collection"),
+                line);
+        // A collection first, then the last one past the wait.
+        assertEquals(List.of("collect", "usage", "collect", "usage"), jvm.calls);
+        assertFalse(events.contains("next:load"));
+        assertUnchanged();
+
+        jvm.used = 2L << 30;
+        assertEquals("b141 → b142 (main bbbbbbb), 0 players draining", install(updates(), 142));
     }
 
     @Test

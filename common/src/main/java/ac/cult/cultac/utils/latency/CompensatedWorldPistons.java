@@ -81,13 +81,30 @@ public final class CompensatedWorldPistons {
 
         boolean extending = triggerType == 0;
         boolean sticky = BlockIds.is(pistonState, BlockIds.STICKY_PISTON);
+        boolean pistonPiece = false;
+        if (!extending && finishesMovingBlocksOnRetract()) {
+            // PistonBaseBlock#triggerEvent finishes the head's PistonMovingBlockEntity, then a sticky
+            // piston finishes an extending block two ahead moving its way and leaves it there.
+            finalTickMovingPiston(pos.relative(direction));
+            if (sticky) {
+                BlockPos twoPos = pos.relative(direction, 2);
+                MovingPistonState two = movingPistonStates.get(twoPos.asLong());
+                if (two != null
+                        && two.extending
+                        && two.direction == direction
+                        && BlockIds.is(world.getBlockStateIdAt(twoPos), BlockIds.MOVING_PISTON)) {
+                    finalTickMovingPiston(twoPos);
+                    pistonPiece = true;
+                }
+            }
+        }
         PistonStructure structure = PistonStructure.unresolved();
         if (extending) {
             structure = resolvePistonStructure(pos, direction, true);
             if (!structure.resolved()) {
                 return;
             }
-        } else if (sticky && triggerType == 1) {
+        } else if (sticky && triggerType == 1 && !pistonPiece) {
             BlockPos pullPos = pos.relative(direction, 2);
             int pullState = world.getBlockStateIdAt(pullPos);
             if (canStickyPistonPull(pullState, pullPos, direction)) {
@@ -105,7 +122,7 @@ public final class CompensatedWorldPistons {
             }
         }
 
-        applyClientPistonBlockEvent(pos, pistonState, direction, triggerType, triggerData, structure);
+        applyClientPistonBlockEvent(pos, pistonState, direction, triggerType, triggerData, structure, pistonPiece);
 
         Direction movementDirection = extending ? direction : direction.getOpposite();
 
@@ -167,7 +184,8 @@ public final class CompensatedWorldPistons {
             Direction direction,
             int triggerType,
             int triggerData,
-            PistonStructure structure) {
+            PistonStructure structure,
+            boolean pistonPiece) {
         boolean extending = triggerType == 0;
         boolean sticky = BlockIds.is(sourcePistonState, BlockIds.STICKY_PISTON);
 
@@ -192,6 +210,9 @@ public final class CompensatedWorldPistons {
         trackMovingPiston(pos, movedSourceState, direction, false, true);
         world.updateBlock(pos.getX(), pos.getY(), pos.getZ(), movingSourceState);
 
+        if (pistonPiece) {
+            return;
+        }
         if (sticky && triggerType == 1 && structure.resolved()) {
             applyClientPistonMoveBlocks(pos, direction, false, structure);
         } else {
@@ -359,7 +380,39 @@ public final class CompensatedWorldPistons {
                         .isEmpty();
     }
 
+    /**
+     * Whether this pass's PistonMovingBlockEntity#moveCollidedEntities shoves {@code box} along a direction other
+     * than down, and none shoves it down: each shove is an Entity#move with MoverType.PISTON, which sets
+     * Entity#onGround from verticalCollisionBelow, false without a downward move. Only for clients that report after
+     * block entities.
+     */
+    public boolean shovesWithoutDownwardMove(SimpleCollisionBox box) {
+        if (!reportsAfterBlockEntities() || activePistons.isEmpty()) return false;
+        boolean shoved = false;
+        for (PistonData data : activePistons) {
+            Direction direction = data.getMovementDirection();
+            if (!data.retractingSourceFixBoxes.isEmpty()
+                    && direction.getOppositeFace() == Direction.DOWN
+                    && intersectsAny(box, data.retractingSourceFixBoxes)) {
+                return false;
+            }
+            if (!intersectsAny(box, collectCurrentMovingPistonMovementBoxes(data.getMovingPositions()))) continue;
+            if (direction == Direction.DOWN) return false;
+            shoved = true;
+        }
+        return shoved;
+    }
+
     public PistonPushes tickPlayerInPistonPushingArea(SimpleCollisionBox playerBox) {
+        return tickPlayerInPistonPushingArea(playerBox, null);
+    }
+
+    /**
+     * {@code reportedEnd}, for 26.3, is the box the movement packet reports, after this pass's shoves: a shove leaves
+     * the travel's end 0.01 past the sweep it intersected, so a reported box whose trailing face sits there may have
+     * been shoved from anywhere up to a full shove behind it.
+     */
+    public PistonPushes tickPlayerInPistonPushingArea(SimpleCollisionBox playerBox, SimpleCollisionBox reportedEnd) {
         Set<Direction> launches = null;
         SimpleCollisionBox pistonPushes = new SimpleCollisionBox();
         boolean currentPass = reportsAfterBlockEntities();
@@ -380,6 +433,10 @@ public final class CompensatedWorldPistons {
                 if (playerBox.isIntersected(box)) {
                     movementAmount =
                             Math.max(movementAmount, movementNeededToExit(box, data.getMovementDirection(), playerBox));
+                } else if (currentPass
+                        && reportedEnd != null
+                        && landedPastSweep(box, data.getMovementDirection(), reportedEnd)) {
+                    movementAmount = Math.max(movementAmount, PISTON_PROGRESS_PER_CLIENT_TICK);
                 }
             }
 
@@ -467,6 +524,20 @@ public final class CompensatedWorldPistons {
             case NORTH -> entityBox.maxZ - area.minZ;
             default -> 0.0D;
         };
+    }
+
+    /**
+     * Whether PistonMovingBlockEntity#moveCollidedEntities can have left {@code end} where it is: the box strictly
+     * overlaps {@code area} across the movement and its trailing face is getMovement's 0.01 past the area's far face.
+     */
+    private static boolean landedPastSweep(SimpleCollisionBox area, Direction direction, SimpleCollisionBox end) {
+        double eps = SimpleCollisionBox.COLLISION_EPSILON;
+        boolean x = direction.getModX() != 0, y = direction.getModY() != 0, z = direction.getModZ() != 0;
+        if (!x && (end.maxX - eps <= area.minX || end.minX + eps >= area.maxX)) return false;
+        if (!y && (end.maxY - eps <= area.minY || end.minY + eps >= area.maxY)) return false;
+        if (!z && (end.maxZ - eps <= area.minZ || end.minZ + eps >= area.maxZ)) return false;
+        double past = -movementNeededToExit(area, direction, end);
+        return Math.abs(past - PISTON_ENTITY_PUSH_EPSILON) <= eps;
     }
 
     private static boolean intersectsAny(SimpleCollisionBox playerBox, List<SimpleCollisionBox> boxes) {
@@ -559,6 +630,22 @@ public final class CompensatedWorldPistons {
         }
 
         world.updateBlock(pos.getX(), pos.getY(), pos.getZ(), finalState);
+    }
+
+    private void finalTickMovingPiston(BlockPos pos) {
+        MovingPistonState state = movingPistonStates.remove(pos.asLong());
+        if (state == null || !BlockIds.is(world.getBlockStateIdAt(pos), BlockIds.MOVING_PISTON)) {
+            return;
+        }
+
+        // PistonMovingBlockEntity#finalTick runs on the client whatever its progress: a source piston
+        // leaves air, any other block its moved state.
+        int finalState = state.source ? AIR_STATE : state.movedState;
+        world.updateBlock(pos.getX(), pos.getY(), pos.getZ(), finalState);
+    }
+
+    private boolean finishesMovingBlocksOnRetract() {
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
     }
 
     private void captureClientTickPistonMovement() {

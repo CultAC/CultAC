@@ -54,7 +54,7 @@ public class Sneaking implements UncertaintyHandler {
 
             // Player#maybeBackOffFromEdge leaves a rising delta whole.
             PredVector initial = result.getInitialStartingVel();
-            if (initial != null && initial.y > 0) return start;
+            if (initial != null && SneakEdgeBackoff.deltaRises(player, context, initial)) return start;
 
             boolean isNorth = thisEdge.isNorth() || (lastOnEdge != null && lastOnEdge.isNorth());
             boolean isSouth = thisEdge.isSouth() || (lastOnEdge != null && lastOnEdge.isSouth());

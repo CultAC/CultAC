@@ -55,9 +55,10 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
         }
     }
 
-    private static boolean isDropClick(InventoryClick click) {
+    private boolean isDropClick(InventoryClick click) {
         return switch (click.clickType()) {
-            case PICKUP, QUICK_MOVE -> click.slot() == -999;
+            case PICKUP -> click.slot() == -999;
+            case QUICK_MOVE -> click.slot() == -999 || player.getInventory().clickMayDropFromResultSlot(click);
             case THROW -> true;
             default -> false;
         };

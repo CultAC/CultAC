@@ -148,4 +148,26 @@ class ClientAttackStrengthTest {
                 honey.components().with("minecraft:use_remainder", new JsonPrimitive("minecraft:honey_bottle")));
         assertFalse(ClientAttackStrength.changesItemOnUseCompletion(honey, false));
     }
+
+    @Test
+    void onlyAProvenSpinTouchResets() {
+        SimItemStack sword = item("minecraft:diamond_sword");
+        // Player#onAttack resets before Player#tick increments, so one tick after the touch the ticker is 1.
+        ClientAttackStrength touched = holding(sword, 20);
+        touched.onPossibleTouchAttack();
+        touched.onClientTick(sword, false);
+        assertTrue(touched.isFullStrength(SWORD_DELAY));
+        touched.settleTouchAttack(true);
+        assertFalse(touched.canBeFullStrength(SWORD_DELAY));
+        for (int i = 0; i < 9; i++) touched.onClientTick(sword, false);
+        assertFalse(touched.canBeFullStrength(SWORD_DELAY));
+        touched.onClientTick(sword, false);
+        assertTrue(touched.isFullStrength(SWORD_DELAY));
+
+        ClientAttackStrength untouched = holding(sword, 20);
+        untouched.onPossibleTouchAttack();
+        untouched.onClientTick(sword, false);
+        untouched.settleTouchAttack(false);
+        assertTrue(untouched.isFullStrength(SWORD_DELAY));
+    }
 }

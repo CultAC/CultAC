@@ -91,6 +91,10 @@ import ac.cult.cultac.checks.impl.crash.CrashF;
 import ac.cult.cultac.checks.impl.crash.CrashG;
 import ac.cult.cultac.checks.impl.crash.CrashH;
 import ac.cult.cultac.checks.impl.crash.CrashI;
+import ac.cult.cultac.checks.impl.crystal.CrystalA;
+import ac.cult.cultac.checks.impl.crystal.CrystalB;
+import ac.cult.cultac.checks.impl.crystal.CrystalC;
+import ac.cult.cultac.checks.impl.crystal.CrystalD;
 import ac.cult.cultac.checks.impl.elytra.ElytraA;
 import ac.cult.cultac.checks.impl.elytra.ElytraB;
 import ac.cult.cultac.checks.impl.elytra.ElytraC;
@@ -134,7 +138,6 @@ import ac.cult.cultac.checks.impl.multiactions.MultiActionsQ;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsR;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsS;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsT;
-import ac.cult.cultac.checks.impl.packetorder.PacketOrderA;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderB;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderC;
 import ac.cult.cultac.checks.impl.packetorder.PacketOrderD;
@@ -273,6 +276,10 @@ public final class CheckCatalog {
             check(MultiActionsF.class, COMBAT),
             check(MultiInteractA.class, COMBAT),
             check(MultiInteractB.class, COMBAT),
+            check(CrystalA.class, COMBAT),
+            check(CrystalB.class, COMBAT),
+            check(CrystalC.class, COMBAT),
+            check(CrystalD.class, COMBAT),
             check(PlayerHitboxes.class, COMBAT),
             check(PlayerReach.INFO, COMBAT),
             check(SelfInteract.class, COMBAT),
@@ -393,7 +400,6 @@ public final class CheckCatalog {
             check(BadPacketsY.class, PACKETS),
             check(BadPacketsZ.class, PACKETS),
             check(ExploitF.class, PACKETS),
-            check(PacketOrderA.class, PACKETS),
             check(PacketOrderB.class, PACKETS),
             check(PacketOrderC.class, PACKETS),
             check(PacketOrderD.class, PACKETS),

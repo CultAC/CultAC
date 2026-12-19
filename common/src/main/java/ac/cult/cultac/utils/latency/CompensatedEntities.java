@@ -54,6 +54,8 @@ public class CompensatedEntities {
     private long clientTicks;
     public final EntityMap entityMap = new EntityMap();
     public final Int2ObjectOpenHashMap<TrackerData> serverPositionsMap = new Int2ObjectOpenHashMap<>(40, 0.7f);
+    // Dropped items stay out of entityMap: action queries read only where the client may hold them.
+    public final ClientItemPositions clientItems = new ClientItemPositions();
     // Removed spawns the client had not proven: it may hold them from its spawn until it proves the removal.
     private final Int2ObjectOpenHashMap<UnprovenRemoval> unprovenRemovals = new Int2ObjectOpenHashMap<>();
     public final CompensatedVehicleState vehicles;
@@ -65,8 +67,6 @@ public class CompensatedEntities {
     // entityMap value at its id; every addOrder write unsets addOrderMapped.
     private boolean addOrderMapped;
     private int addOrderMappedAt;
-    // Keeps the reads of preloadTickLines live.
-    private int tickLineDigest;
     // The sum of passengers.size() over entityMap values.
     private int trackedPassengers;
     // Working space of one positionPassenger or recordRideTickSeat call.
@@ -92,6 +92,7 @@ public class CompensatedEntities {
     // ClientboundLogin packets sent; ClientPacketListener#handleLogin discards every entity the earlier ones made.
     public int loginsSent;
     private Vec3 rideTickSeat;
+    private boolean seatReplacedByTeleport;
     private List<Vec3> pickSeats = List.of();
     private PacketEntity pickSeatsVehicle;
     // Until the client answers this transaction, it may hold no passenger on the local player.
@@ -133,6 +134,7 @@ public class CompensatedEntities {
     public void clearEntityMap() {
         for (PacketEntity entity : entityMap.values()) untrack(entity);
         entityMap.clear();
+        clientItems.levelDropHandled();
         addOrder.clear();
         addOrderMapped = false;
         player.compensatedFireworks.clearLevel();
@@ -845,6 +847,7 @@ public class CompensatedEntities {
      * computed from the compensated vehicle alone; a position packet the client sends while riding never reaches it.
      */
     public void recordRideTickSeat() {
+        seatReplacedByTeleport = false;
         PacketEntity riding = playerEntity.getRiding();
         rideTickSeat = riding == null
                 ? null
@@ -904,7 +907,14 @@ public class CompensatedEntities {
         }
     }
 
-    /** The seat the last client tick's Entity#rideTick ended on, or null when it ended off a vehicle. */
+    // ClientPacketListener#handleMovePlayer replaces the dismounted position before the next ride tick.
+    public void onAcceptedPosition() {
+        if (rideTickSeat == null) return;
+        seatReplacedByTeleport = true;
+        rideTickSeat = null;
+    }
+
+    /** The last ride tick's seat while it still supplies the player's position. */
     public Vec3 lastRideTickSeat() {
         return rideTickSeat;
     }
@@ -920,7 +930,7 @@ public class CompensatedEntities {
 
     /** Whether the local player was a passenger at the end of the last client tick. */
     public boolean rodeLastClientTick() {
-        return rideTickSeat != null;
+        return rideTickSeat != null || seatReplacedByTeleport;
     }
 
     /**
@@ -972,8 +982,7 @@ public class CompensatedEntities {
 
     /** Adds the entity and replays its held attributes; returns the greatest replayed proof, or Integer.MIN_VALUE. */
     public void addEntity(int entityID, int entityType, Vec3 position, float xRot, float yRot, int data) {
-        // Dropped items are all server sided and players can't interact with them (except create them!), save the
-        // performance
+        // ClientItemPositions holds dropped items: nothing collides with, pushes, picks or reaches them.
         if (entityType == EntityTypeIds.ITEM) return;
 
         PacketEntity packetEntity = createTrackedEntity(entityID, entityType, position, xRot, data);
@@ -1083,6 +1092,12 @@ public class CompensatedEntities {
 
     public PacketEntitySelf getSelf() {
         return playerEntity;
+    }
+
+    /** Replaces the player's own entity, as a login or respawn does. */
+    public void setSelf(PacketEntitySelf self) {
+        playerEntity = self;
+        player.cameraEntity.selfReplaced();
     }
 
     public TrackerData getTrackedEntity(int id) {
@@ -1301,7 +1316,11 @@ public class CompensatedEntities {
             entity.isBaby = (boolean) value;
         } else if (value instanceof Byte) {
             entity.isBaby = ((Byte) value) < 0;
+        } else {
+            return;
         }
+        // AgeableMob#onSyncedDataUpdated refreshes dimensions on DATA_BABY_ID.
+        if (!player.isBedrockMovement()) entity.refreshDimensions(player);
     }
 
     private void applySizeMetadata(
@@ -1477,19 +1496,8 @@ public class CompensatedEntities {
 
     /** Runs {@code tick} for every entity this player tracks except untracked riders, in entity map order. */
     public void forEachTrackedEntity(Consumer<PacketEntity> tick) {
-        preloadTickLines();
-        PacketEntity selfRoot = selfRidingRoot();
-        PacketEntity serverRoot = serverVehicleRoot();
-        for (PacketEntity entity : entityMap.values()) {
-            if (!isUntrackedRider(entity, selfRoot, serverRoot)) tick.accept(entity);
-        }
-    }
-
-    /** Reads the first tick lines of each add-order entry in one pass of independent loads, changing nothing. */
-    private void preloadTickLines() {
-        int digest = 0;
-        for (int i = 0, size = addOrder.size(); i < size; i++) digest += addOrder.get(i).touchTickLines();
-        tickLineDigest = digest;
+        if (entityMap.isEmpty()) return;
+        entityMap.forEachTracked(this, tick);
     }
 
     /**
@@ -1583,6 +1591,41 @@ public class CompensatedEntities {
 
         int viewCount(int view) {
             return viewCounts[view];
+        }
+
+        // Walks Int2ObjectOpenHashMap's backing table in values() order without allocating an iterator.
+        void forEachTracked(CompensatedEntities owner, Consumer<PacketEntity> tick) {
+            final int[] keys = this.key;
+            final Object[] values = this.value;
+            PacketEntity selfRoot = null;
+            PacketEntity serverRoot = null;
+            boolean rootsResolved = false;
+            if (this.containsNullKey) {
+                PacketEntity entity = (PacketEntity) values[this.n];
+                if (entity.getRiding() != null) {
+                    selfRoot = owner.selfRidingRoot();
+                    serverRoot = owner.serverVehicleRoot();
+                    rootsResolved = true;
+                    if (!owner.isUntrackedRider(entity, selfRoot, serverRoot)) {
+                        tick.accept(entity);
+                    }
+                } else {
+                    tick.accept(entity);
+                }
+            }
+            for (int pos = this.n; pos-- != 0; ) {
+                if (keys[pos] == 0) continue;
+                PacketEntity entity = (PacketEntity) values[pos];
+                if (entity.getRiding() != null) {
+                    if (!rootsResolved) {
+                        selfRoot = owner.selfRidingRoot();
+                        serverRoot = owner.serverVehicleRoot();
+                        rootsResolved = true;
+                    }
+                    if (owner.isUntrackedRider(entity, selfRoot, serverRoot)) continue;
+                }
+                tick.accept(entity);
+            }
         }
 
         /** {@code entity}'s view mask, after adding {@code delta} to the count of each view in it. */

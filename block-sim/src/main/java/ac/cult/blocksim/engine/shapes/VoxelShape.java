@@ -17,14 +17,31 @@ public final class VoxelShape {
     private final boolean cubeShape;
     private final BitSet cells;
     private final int xSize, ySize, zSize;
+    private final boolean empty;
+    private final boolean singleCell;
+    final double singleMinX, singleMinY, singleMinZ, singleMaxX, singleMaxY, singleMaxZ;
 
     VoxelShape(double[][] coords, int cubeCoordinateAxes, boolean cubeShape, BitSet cells) {
         this.coords = coords; this.cubeCoordinateAxes = cubeCoordinateAxes; this.cubeShape = cubeShape; this.cells = cells;
         xSize = coords[0].length - 1; ySize = coords[1].length - 1; zSize = coords[2].length - 1;
+        empty = cells.isEmpty();
+        if (!empty && xSize == 1 && ySize == 1 && zSize == 1
+                && Double.isFinite(coords[0][0]) && Double.isFinite(coords[0][1])
+                && Double.isFinite(coords[1][0]) && Double.isFinite(coords[1][1])
+                && Double.isFinite(coords[2][0]) && Double.isFinite(coords[2][1])) {
+            singleCell = true;
+            singleMinX = coords[0][0]; singleMaxX = coords[0][1];
+            singleMinY = coords[1][0]; singleMaxY = coords[1][1];
+            singleMinZ = coords[2][0]; singleMaxZ = coords[2][1];
+        } else {
+            singleCell = false;
+            singleMinX = singleMinY = singleMinZ = singleMaxX = singleMaxY = singleMaxZ = 0.0;
+        }
     }
     /** This shape over cells that no read resizes, so threads may share it and every shape moved from it. */
     public VoxelShape shared() { return new VoxelShape(coords, cubeCoordinateAxes, cubeShape, BitSet.valueOf(cells.toLongArray())); }
-    public boolean isEmpty() { return cells.isEmpty(); }
+    public boolean isEmpty() { return empty; }
+    boolean isSingleCell() { return singleCell; }
     public double[] coordinates(int axis) { return coords[axis].clone(); }
     /** Read-only scalar access, including every internal grid face used by stepping. */
     public int coordinateCount(int axis) { return coords[axis].length; }
@@ -43,13 +60,16 @@ public final class VoxelShape {
 
     /** Vanilla VoxelShape.collideX scans occupied cells past the actor's leading face. */
     public double collide(int axis, Box moving, double distance) {
-        if (isEmpty()) return distance;
+        if (empty) return distance;
         if (Math.abs(distance) < Shapes.EPSILON) return 0.0;
         return collide(axis, moving.minX(), moving.minY(), moving.minZ(), moving.maxX(), moving.maxY(), moving.maxZ(), distance);
     }
 
     public double collide(int axis, double minX, double minY, double minZ, double maxX, double maxY, double maxZ, double distance) {
-        return collide(axis, minX, minY, minZ, maxX, maxY, maxZ, distance, 0, 0, 0, false);
+        Box.validateBounds(minX, minY, minZ, maxX, maxY, maxZ);
+        if (empty) return distance;
+        if (Math.abs(distance) < Shapes.EPSILON) return 0.0;
+        return collideMultiCell(axis, minX, minY, minZ, maxX, maxY, maxZ, distance, 0, 0, 0, false);
     }
 
     /**
@@ -59,18 +79,99 @@ public final class VoxelShape {
      */
     public double collideTranslated(int axis, double minX, double minY, double minZ, double maxX, double maxY,
                                     double maxZ, double distance, double offsetX, double offsetY, double offsetZ) {
-        return collide(axis, minX, minY, minZ, maxX, maxY, maxZ, distance, offsetX, offsetY, offsetZ, true);
+        return switch (axis) {
+            case 0 -> collideTranslatedX(minX, minY, minZ, maxX, maxY, maxZ, distance, offsetX, offsetY, offsetZ);
+            case 1 -> collideTranslatedY(minX, minY, minZ, maxX, maxY, maxZ, distance, offsetX, offsetY, offsetZ);
+            case 2 -> collideTranslatedZ(minX, minY, minZ, maxX, maxY, maxZ, distance, offsetX, offsetY, offsetZ);
+            default -> {
+                Box.validateBounds(minX, minY, minZ, maxX, maxY, maxZ);
+                if (empty) yield distance;
+                if (Math.abs(distance) < Shapes.EPSILON) yield 0.0;
+                yield collideMultiCell(axis, minX, minY, minZ, maxX, maxY, maxZ, distance, offsetX, offsetY, offsetZ, true);
+            }
+        };
     }
 
-    private double collide(int axis, double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
-                           double distance, double offsetX, double offsetY, double offsetZ, boolean translated) {
+    public double collideTranslatedX(double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
+                                     double distance, double offsetX, double offsetY, double offsetZ) {
         Box.validateBounds(minX, minY, minZ, maxX, maxY, maxZ);
-        if (isEmpty()) return distance;
+        if (empty) return distance;
         if (Math.abs(distance) < Shapes.EPSILON) return 0.0;
-        if (translated && xSize == 1 && ySize == 1 && zSize == 1
-                && Double.isFinite(offsetX) && Double.isFinite(offsetY) && Double.isFinite(offsetZ)) {
-            return collideSingleCell(axis, minX, minY, minZ, maxX, maxY, maxZ, distance, offsetX, offsetY, offsetZ);
+        if (singleCell && Double.isFinite(offsetX) && Double.isFinite(offsetY) && Double.isFinite(offsetZ)) {
+            if (minY + Shapes.EPSILON >= singleMaxY + offsetY
+                    || maxY - Shapes.EPSILON < singleMinY + offsetY
+                    || minZ + Shapes.EPSILON >= singleMaxZ + offsetZ
+                    || maxZ - Shapes.EPSILON < singleMinZ + offsetZ) return distance;
+            if (distance > 0) {
+                double face = singleMinX + offsetX;
+                if (!(maxX - Shapes.EPSILON < face)) return distance;
+                double gap = face - maxX;
+                return gap >= -Shapes.EPSILON ? Math.min(distance, gap) : distance;
+            } else if (distance < 0) {
+                double face = singleMaxX + offsetX;
+                if (!(minX + Shapes.EPSILON >= face)) return distance;
+                double gap = face - minX;
+                return gap <= Shapes.EPSILON ? Math.max(distance, gap) : distance;
+            }
+            return distance;
         }
+        return collideMultiCell(0, minX, minY, minZ, maxX, maxY, maxZ, distance, offsetX, offsetY, offsetZ, true);
+    }
+
+    public double collideTranslatedY(double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
+                                     double distance, double offsetX, double offsetY, double offsetZ) {
+        Box.validateBounds(minX, minY, minZ, maxX, maxY, maxZ);
+        if (empty) return distance;
+        if (Math.abs(distance) < Shapes.EPSILON) return 0.0;
+        if (singleCell && Double.isFinite(offsetX) && Double.isFinite(offsetY) && Double.isFinite(offsetZ)) {
+            if (minZ + Shapes.EPSILON >= singleMaxZ + offsetZ
+                    || maxZ - Shapes.EPSILON < singleMinZ + offsetZ
+                    || minX + Shapes.EPSILON >= singleMaxX + offsetX
+                    || maxX - Shapes.EPSILON < singleMinX + offsetX) return distance;
+            if (distance > 0) {
+                double face = singleMinY + offsetY;
+                if (!(maxY - Shapes.EPSILON < face)) return distance;
+                double gap = face - maxY;
+                return gap >= -Shapes.EPSILON ? Math.min(distance, gap) : distance;
+            } else if (distance < 0) {
+                double face = singleMaxY + offsetY;
+                if (!(minY + Shapes.EPSILON >= face)) return distance;
+                double gap = face - minY;
+                return gap <= Shapes.EPSILON ? Math.max(distance, gap) : distance;
+            }
+            return distance;
+        }
+        return collideMultiCell(1, minX, minY, minZ, maxX, maxY, maxZ, distance, offsetX, offsetY, offsetZ, true);
+    }
+
+    public double collideTranslatedZ(double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
+                                     double distance, double offsetX, double offsetY, double offsetZ) {
+        Box.validateBounds(minX, minY, minZ, maxX, maxY, maxZ);
+        if (empty) return distance;
+        if (Math.abs(distance) < Shapes.EPSILON) return 0.0;
+        if (singleCell && Double.isFinite(offsetX) && Double.isFinite(offsetY) && Double.isFinite(offsetZ)) {
+            if (minX + Shapes.EPSILON >= singleMaxX + offsetX
+                    || maxX - Shapes.EPSILON < singleMinX + offsetX
+                    || minY + Shapes.EPSILON >= singleMaxY + offsetY
+                    || maxY - Shapes.EPSILON < singleMinY + offsetY) return distance;
+            if (distance > 0) {
+                double face = singleMinZ + offsetZ;
+                if (!(maxZ - Shapes.EPSILON < face)) return distance;
+                double gap = face - maxZ;
+                return gap >= -Shapes.EPSILON ? Math.min(distance, gap) : distance;
+            } else if (distance < 0) {
+                double face = singleMaxZ + offsetZ;
+                if (!(minZ + Shapes.EPSILON >= face)) return distance;
+                double gap = face - minZ;
+                return gap <= Shapes.EPSILON ? Math.max(distance, gap) : distance;
+            }
+            return distance;
+        }
+        return collideMultiCell(2, minX, minY, minZ, maxX, maxY, maxZ, distance, offsetX, offsetY, offsetZ, true);
+    }
+
+    private double collideMultiCell(int axis, double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
+                                    double distance, double offsetX, double offsetY, double offsetZ, boolean translated) {
         int b = (axis + 1) % 3, c = (axis + 2) % 3;
         double offsetA = coordinate(axis, offsetX, offsetY, offsetZ);
         double offsetB = coordinate(b, offsetX, offsetY, offsetZ);
@@ -102,31 +203,6 @@ public final class VoxelShape {
                     return distance;
                 }
             }
-        }
-        return distance;
-    }
-
-    /** Paper's single-AABB shortcut, using vanilla's exact grid-index comparisons at epsilon ties. */
-    private double collideSingleCell(int axis, double minX, double minY, double minZ, double maxX, double maxY,
-                                     double maxZ, double distance, double offsetX, double offsetY, double offsetZ) {
-        int b = (axis + 1) % 3, c = (axis + 2) % 3;
-        double offsetB = coordinate(b, offsetX, offsetY, offsetZ), offsetC = coordinate(c, offsetX, offsetY, offsetZ);
-        if (coordinate(b, minX, minY, minZ) + Shapes.EPSILON >= coords[b][1] + offsetB
-                || coordinate(b, maxX, maxY, maxZ) - Shapes.EPSILON < coords[b][0] + offsetB
-                || coordinate(c, minX, minY, minZ) + Shapes.EPSILON >= coords[c][1] + offsetC
-                || coordinate(c, maxX, maxY, maxZ) - Shapes.EPSILON < coords[c][0] + offsetC) return distance;
-        double offsetA = coordinate(axis, offsetX, offsetY, offsetZ);
-        double min = coordinate(axis, minX, minY, minZ), max = coordinate(axis, maxX, maxY, maxZ);
-        if (distance > 0) {
-            double face = coords[axis][0] + offsetA;
-            if (!(max - Shapes.EPSILON < face)) return distance;
-            double gap = face - max;
-            return gap >= -Shapes.EPSILON ? Math.min(distance, gap) : distance;
-        } else if (distance < 0) {
-            double face = coords[axis][1] + offsetA;
-            if (!(min + Shapes.EPSILON >= face)) return distance;
-            double gap = face - min;
-            return gap <= Shapes.EPSILON ? Math.max(distance, gap) : distance;
         }
         return distance;
     }

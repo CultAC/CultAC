@@ -54,7 +54,7 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
         // LocalPlayer#sendChanges sends a passenger's Rot every tick, changed or not, where sendPosition only sends a
         // Rot that changed. A look that did not change is not a rotation.
         if (rotationUpdate.getFrom().equals(rotationUpdate.getTo())) return;
-        if (!player.openWindow.mustBeOpen() || player.openWindow.getTicksOpen() == 0) return;
+        if (!player.openWindow.mustBeOpen() || player.openWindow.getLocalPlayerTicksOpen() == 0) return;
         // positionRider runs once per client tick, so only a tick's first Rot can carry a boat's turn.
         if (!boatLookSeen && ridesBoat()) {
             boatLookSeen = true;

@@ -3,8 +3,11 @@ package ac.cult.cultac.checks.impl.prediction.stage.world;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.BlockProps;
 import ac.cult.blocksim.data.BlockRegistry;
+import ac.cult.blocksim.data.Box;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.StateFacts;
+import ac.cult.blocksim.engine.shapes.Shapes;
+import ac.cult.blocksim.engine.shapes.VoxelShape;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -13,6 +16,7 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext.HardCollidingEnti
 import ac.cult.cultac.checks.impl.prediction.runner.PredictionScratch;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CarriedPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPush;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -22,6 +26,7 @@ import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.utils.collisions.ClientBlockShapes;
 import ac.cult.cultac.utils.collisions.datatypes.CollisionBox;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.collisions.datatypes.VoxelShapeCollisionBox;
 import ac.cult.cultac.utils.data.*;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityArmorStand;
@@ -37,26 +42,23 @@ import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.nmsutil.BlockProperties;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
+import ac.cult.cultac.utils.nmsutil.ClientShapeBoxes;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.FluidTypeFlowing;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
+import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
 import ac.cult.cultac.utils.nmsutil.RiptideUtil;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.IntPredicate;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import org.jetbrains.annotations.Nullable;
 
 public class WorldStageBuilder {
-    // Temporary Bedrock push-out approximation, inset on every face.
-    // prevents exploits due to incomplete phase check
-    // bedrock client sends pos as (minX + maxX) / 2 and doesn't rebase bounding box on position like java client
-    // causing floating point inaccuracies. Yes, this causes falses, but I'm not sure how to fix bedrock's
-    // floating point inprecision is any decent way... perhaps looking at the many bounding boxes that can send
-    // the position and picking the one at the end of the tick that doesn't intersect with any new block collisions?
-    private static final double BEDROCK_PUSH_OUT_INSET = 0.002D;
     private static final BlockRegistry BLOCKS = DataTables.defaults().registry();
     private static final Direction[] HORIZONTAL_ESCAPES = {
         Direction.WEST, Direction.EAST, Direction.NORTH, Direction.SOUTH
@@ -96,6 +98,7 @@ public class WorldStageBuilder {
     private int ridersTickingAfterPlayer;
     private int closestSpaceStepX;
     private int closestSpaceStepZ;
+    private int closestSpaceEscapes;
 
     public WorldData generateWorldData(
             CultPlayer player,
@@ -282,7 +285,7 @@ public class WorldStageBuilder {
             desyncLastOnGround = DesyncStatus.FALSE;
         } else if (groundAfterShove != null) {
             desyncLastOnGround = DesyncStatus.fromBoolean(groundAfterShove);
-        } else if (!push.getPush().isEmpty()) {
+        } else if (!push.getPush().isEmpty() && !ExternalMovementUncertainty.pushesFollowTravel(player, push)) {
             desyncLastOnGround = DesyncStatus.UNKNOWN;
         }
         if (simulationContext.getVehicle() != null
@@ -318,6 +321,7 @@ public class WorldStageBuilder {
                 isSuffocating,
                 closestSpaceStepX,
                 closestSpaceStepZ,
+                closestSpaceEscapes,
                 canJump,
                 canFluidHop,
                 canFloatWhileRidden,
@@ -512,6 +516,7 @@ public class WorldStageBuilder {
     private boolean mightBeSuffocating(CultPlayer player, SimulationContext context) {
         closestSpaceStepX = 0;
         closestSpaceStepZ = 0;
+        closestSpaceEscapes = 0;
         if (player.compensatedEntities.getSelf().inVehicle()) return false;
         Vec3 oldPos = context.getStart();
         if (player.isBedrockMovement()) return false;
@@ -524,8 +529,13 @@ public class WorldStageBuilder {
         return pushed;
     }
 
-    public static boolean moveTowardsClosestSpaceBedrock(SimpleCollisionBox box, List<SimpleCollisionBox> shapes) {
-        box = box.copy().expand(-BEDROCK_PUSH_OUT_INSET);
+    /**
+     * The horizontal direction that leaves the shapes the box overlaps, or null when nothing pushes it. Each axis
+     * points away from their mean center, turns around when only the opposite corridor is free and is dropped when
+     * neither is. A box centered on them leaves towards +x and +z. The boxes are in the float coordinates collision
+     * uses, and a box no more than one float step inside a face only touches it.
+     */
+    public static Vec3 moveTowardsClosestSpaceBedrock(SimpleCollisionBox box, List<SimpleCollisionBox> shapes) {
         List<SimpleCollisionBox> surrounding = new ArrayList<>();
         SimpleCollisionBox search = box.copy().expand(1.0, 0.0, 1.0);
         float centerX = 0.0F;
@@ -533,7 +543,7 @@ public class WorldStageBuilder {
         int overlaps = 0;
         for (SimpleCollisionBox shape : shapes) {
             if (!search.isIntersected(shape)) continue;
-            if (box.isIntersected(shape)) {
+            if (overlapsPastContact(box, shape)) {
                 centerX += (float) ((shape.minX + shape.maxX) * 0.5);
                 centerZ += (float) ((shape.minZ + shape.maxZ) * 0.5);
                 overlaps++;
@@ -541,7 +551,7 @@ public class WorldStageBuilder {
                 surrounding.add(shape);
             }
         }
-        if (overlaps == 0) return false;
+        if (overlaps == 0) return null;
         centerX *= 1.0F / overlaps;
         centerZ *= 1.0F / overlaps;
         float dx = (float) ((box.minX + box.maxX) * 0.5) - centerX;
@@ -554,13 +564,37 @@ public class WorldStageBuilder {
         // unlike java, anything with a collision box can push the player
         SimpleCollisionBox centered =
                 box.copy().offset(centerX - (box.minX + box.maxX) * 0.5, 0.0, centerZ - (box.minZ + box.maxZ) * 0.5);
-        for (Direction direction : HORIZONTAL_ESCAPES) {
-            if (direction.getModX() != 0 ? dx == 0.0F : dz == 0.0F) continue;
-            SimpleCollisionBox corridor =
-                    centered.copy().expandToCoordinate(direction.getModX(), 0.0, direction.getModZ());
-            if (surrounding.stream().noneMatch(corridor::isIntersected)) return true;
+        float pushX = dx * freeCorridor(centered, surrounding, Math.signum(dx), 0.0F);
+        float pushZ = dz * freeCorridor(centered, surrounding, 0.0F, Math.signum(dz));
+        return pushX == 0.0F && pushZ == 0.0F ? null : new Vec3(pushX, 0.0, pushZ);
+    }
+
+    /**
+     * Whether the box is more than one float step inside the shape through every face. A box carried from a reported
+     * position can sit a step past a face it was left flush with, so an overlap that shallow is not one to leave.
+     */
+    private static boolean overlapsPastContact(SimpleCollisionBox box, SimpleCollisionBox shape) {
+        return pastContact(shape.maxX - box.minX, shape.maxX)
+                && pastContact(box.maxX - shape.minX, shape.minX)
+                && pastContact(shape.maxY - box.minY, shape.maxY)
+                && pastContact(box.maxY - shape.minY, shape.minY)
+                && pastContact(shape.maxZ - box.minZ, shape.maxZ)
+                && pastContact(box.maxZ - shape.minZ, shape.minZ);
+    }
+
+    private static boolean pastContact(double depth, double face) {
+        return depth > Math.max(SimpleCollisionBox.COLLISION_EPSILON, Math.ulp((float) face));
+    }
+
+    /** 1 when the corridor along the direction is free, -1 when only the opposite one is, else 0. */
+    private static float freeCorridor(
+            SimpleCollisionBox centered, List<SimpleCollisionBox> surrounding, float x, float z) {
+        if (x == 0.0F && z == 0.0F) return 0.0F;
+        for (float side = 1.0F; side >= -1.0F; side -= 2.0F) {
+            SimpleCollisionBox corridor = centered.copy().expandToCoordinate(x * side, 0.0, z * side);
+            if (surrounding.stream().noneMatch(corridor::isIntersected)) return side;
         }
-        return false;
+        return 0.0F;
     }
 
     // Does minY to maxY exist in a block?
@@ -618,7 +652,14 @@ public class WorldStageBuilder {
                     break;
             }
 
-            if (d6 >= lowestValue || doesSuffocate) continue;
+            if (doesSuffocate) continue;
+            closestSpaceEscapes |= switch (direction2) {
+                case WEST -> WorldData.ESCAPE_WEST;
+                case EAST -> WorldData.ESCAPE_EAST;
+                case NORTH -> WorldData.ESCAPE_NORTH;
+                default -> WorldData.ESCAPE_SOUTH;
+            };
+            if (d6 >= lowestValue) continue;
             lowestValue = d6;
             direction = direction2;
         }
@@ -1326,10 +1367,35 @@ public class WorldStageBuilder {
         try {
             scan.start(player, minX, minY, minZ, maxX, maxY, maxZ);
             Collisions.hasState(player, scan.cells, scan);
-            return scan.best;
+            return scan.best();
         } finally {
             scan.clear();
         }
+    }
+
+    /** Exact equivalent of {@code new VoxelShapeCollisionBox(shape, false).offset(x, y, z).isIntersected(query)}. */
+    private static boolean intersectsNonFullVoxel(
+            VoxelShape shape, int x, int y, int z, SimpleCollisionBox query) {
+        if (shape.hasFiniteCoordinates()) {
+            List<Box> boxes = ClientShapeBoxes.cached(shape);
+            if (boxes != null) {
+                for (int i = 0; i < boxes.size(); i++) {
+                    Box box = boxes.get(i);
+                    double x1 = box.minX() + x, y1 = box.minY() + y, z1 = box.minZ() + z;
+                    double x2 = box.maxX() + x, y2 = box.maxY() + y, z2 = box.maxZ() + z;
+                    if (query.maxX - SimpleCollisionBox.COLLISION_EPSILON > Math.min(x1, x2)
+                            && query.minX + SimpleCollisionBox.COLLISION_EPSILON < Math.max(x1, x2)
+                            && query.maxY - SimpleCollisionBox.COLLISION_EPSILON > Math.min(y1, y2)
+                            && query.minY + SimpleCollisionBox.COLLISION_EPSILON < Math.max(y1, y2)
+                            && query.maxZ - SimpleCollisionBox.COLLISION_EPSILON > Math.min(z1, z2)
+                            && query.minZ + SimpleCollisionBox.COLLISION_EPSILON < Math.max(z1, z2)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+        return new VoxelShapeCollisionBox(shape, false).offset(x, y, z).isIntersected(query);
     }
 
     /** The per-block test of {@link #findSupportingBlock}: never matches, it keeps the closest supporting block. */
@@ -1339,14 +1405,23 @@ public class WorldStageBuilder {
         private final SimpleCollisionBox cells = new SimpleCollisionBox();
         private boolean inUse;
         private CultPlayer player;
+        private boolean bedrock;
+        private boolean resolvedDirect;
+        private boolean direct;
+        private double entityBottom;
         private double playerX, playerY, playerZ;
-        private BlockPos best;
+        private boolean hasBest;
+        private int bestX, bestY, bestZ;
         private double bestDistance;
 
         private SupportScan start(
                 CultPlayer player, double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
             inUse = true;
             this.player = player;
+            bedrock = player.isBedrockMovement();
+            resolvedDirect = false;
+            direct = false;
+            entityBottom = player.y;
             searchBox.set(minX, minY, minZ, maxX, maxY, maxZ);
             // The cells BlockCollisions visits: one layer past the search box on each axis.
             cells.set(
@@ -1359,48 +1434,100 @@ public class WorldStageBuilder {
             playerX = player.x;
             playerY = player.y;
             playerZ = player.z;
-            best = null;
+            hasBest = false;
             bestDistance = Double.MAX_VALUE;
             return this;
         }
 
+        private BlockPos best() {
+            return hasBest ? new BlockPos(bestX, bestY, bestZ) : null;
+        }
+
         private void clear() {
             player = null;
-            best = null;
+            hasBest = false;
             inUse = false;
+        }
+
+        private boolean beatsBest(int x, int y, int z, double distance) {
+            // CollisionGetter#findSupportingBlock keeps the greatest BlockPos#compareTo among equal distances.
+            return distance < bestDistance
+                    || (distance == bestDistance
+                            && (!hasBest || (bestY != y ? bestY - y : bestZ != z ? bestZ - z : bestX - x) < 0));
         }
 
         @Override
         public boolean test(int block, int x, int y, int z) {
+            var facts = BLOCKS.facts(block);
+            if (facts.has(StateFacts.AIR)) return false;
+
             // BlockCollisions#computeNext: an outer cell on one axis holds only a block with a large collision
             // shape, on two axes only a moving piston, and on all three none.
             int outer = (x == cells.minX || x == cells.maxX ? 1 : 0)
                     + (y == cells.minY || y == cells.maxY ? 1 : 0)
                     + (z == cells.minZ || z == cells.maxZ ? 1 : 0);
             if (outer == 3
-                    || outer == 1 && !BLOCKS.facts(block).has(StateFacts.LARGE_COLLISION)
+                    || outer == 1 && !facts.has(StateFacts.LARGE_COLLISION)
                     || outer == 2 && !BlockIds.is(block, BlockIds.MOVING_PISTON)) return false;
-
-            CollisionBox collision = ClientBlockShapes.movement(player, block, x, y, z);
-            if (!collision.isIntersected(searchBox)) return false;
 
             double distanceX = x + 0.5 - playerX;
             double distanceY = y + 0.5 - playerY;
             double distanceZ = z + 0.5 - playerZ;
             double distance = distanceX * distanceX + distanceY * distanceY + distanceZ * distanceZ;
+            if (!beatsBest(x, y, z, distance)) return false;
 
-            if (distance < bestDistance) {
-                best = new BlockPos(x, y, z);
-                bestDistance = distance;
-            } else if (distance == bestDistance) {
-                // CollisionGetter#findSupportingBlock keeps the greatest BlockPos#compareTo among equal distances.
-                BlockPos blockPos = new BlockPos(x, y, z);
-                if (best == null || best.compareTo(blockPos) < 0) {
-                    best = blockPos;
-                    bestDistance = distance;
+            boolean intersects;
+            if (!bedrock) {
+                if (!resolvedDirect) {
+                    direct = !ClientBlockShapes.hasMovementAlternatives(player);
+                    resolvedDirect = true;
                 }
+                Optional<CollisionBox> alternative = direct
+                        ? Optional.empty()
+                        : ClientBlockShapes.movementAlternative(player, block, x, y, z, entityBottom);
+                if (alternative.isEmpty()) {
+                    VoxelShape shape = NativeBlockCollisionHelper.getCollisionShape(
+                            player,
+                            block,
+                            x,
+                            y,
+                            z,
+                            entityBottom,
+                            BlockIds.is(block, BlockIds.POWDER_SNOW) ? JavaCollisionState.current(player) : null);
+                    if (shape.isEmpty()) return false;
+                    intersects = shape == Shapes.block()
+                            ? searchBox.maxX - SimpleCollisionBox.COLLISION_EPSILON > x
+                                    && searchBox.minX + SimpleCollisionBox.COLLISION_EPSILON < x + 1.0
+                                    && searchBox.maxY - SimpleCollisionBox.COLLISION_EPSILON > y
+                                    && searchBox.minY + SimpleCollisionBox.COLLISION_EPSILON < y + 1.0
+                                    && searchBox.maxZ - SimpleCollisionBox.COLLISION_EPSILON > z
+                                    && searchBox.minZ + SimpleCollisionBox.COLLISION_EPSILON < z + 1.0
+                            : intersectsNonFullVoxel(shape, x, y, z, searchBox);
+                } else {
+                    intersects = ClientBlockShapes.movement(
+                                    player,
+                                    block,
+                                    x,
+                                    y,
+                                    z,
+                                    entityBottom,
+                                    BlockIds.is(block, BlockIds.POWDER_SNOW)
+                                            ? JavaCollisionState.current(player)
+                                            : null,
+                                    alternative)
+                            .isIntersected(searchBox);
+                }
+            } else {
+                intersects = ClientBlockShapes.movement(player, block, x, y, z, entityBottom, null, false)
+                        .isIntersected(searchBox);
             }
+            if (!intersects) return false;
 
+            bestX = x;
+            bestY = y;
+            bestZ = z;
+            bestDistance = distance;
+            hasBest = true;
             return false;
         }
     }

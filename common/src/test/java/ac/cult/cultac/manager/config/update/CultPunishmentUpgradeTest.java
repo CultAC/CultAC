@@ -45,14 +45,15 @@ class CultPunishmentUpgradeTest {
         var data = read(file);
         assertTrue(result.migrated);
         assertEquals(1, result.oldVersion);
-        assertEquals(5, result.newVersion);
-        assertEquals(5, data.get("cult-config-version"));
+        assertEquals(6, result.newVersion);
+        assertEquals(6, data.get("cult-config-version"));
         assertEquals(List.of("Knockback", "Explosion", "KeepSprint"), checks(data, "Knockback"));
         assertEquals(
                 List.of("Interact", "Aim", "AttackPlayerVisibility", "AttackMobVisibility"), checks(data, "Combat"));
         assertEquals(List.of("NoSlow", "NoSneakSlow", "Sprint", "Place", "Break", "SkinBlinker"), checks(data, "Misc"));
         assertEquals(List.of("Cloud"), checks(data, "Cloud"));
         assertEquals(1800, group(data, "Cloud").get("remove-violations-after"));
+        assertEquals(List.of("Crystal"), checks(data, "Crystal"));
         assertEquals(77, group(data, "Knockback").get("remove-violations-after"));
         assertEquals(
                 List.of("17:4 custom-knockback %player%"),
@@ -60,7 +61,8 @@ class CultPunishmentUpgradeTest {
         assertEquals(
                 List.of("9:2 custom-combat %player%"), group(data, "Combat").get("commands"));
         assertEquals("keep-me", data.get("custom-setting"));
-        assertTrue(Files.readString(file).startsWith("# Operator comment\n"));
+        // The updater writes the platform's line separator.
+        assertTrue(Files.readString(file).replace("\r\n", "\n").startsWith("# Operator comment\n"));
         assertEquals(ORIGINAL, Files.readString(directory.resolve("punishments.yml.cult-v1.bak")));
     }
 
@@ -166,7 +168,7 @@ class CultPunishmentUpgradeTest {
         var result = upgrade(file);
         assertTrue(result.migrated);
         assertEquals(2, result.oldVersion);
-        assertEquals(5, result.newVersion);
+        assertEquals(6, result.newVersion);
         assertEquals(List.of("Vehicle", "NoSlow", "NoSneakSlow", "Sprint", "SkinBlinker"), checks(read(file), "Misc"));
     }
 
@@ -176,7 +178,7 @@ class CultPunishmentUpgradeTest {
         try (var source = CultConfigSpecs.class.getResourceAsStream("/punishments/" + language + ".yml")) {
             assertNotNull(source);
             Map<String, Object> data = new Yaml().load(source);
-            assertEquals(5, data.get("cult-config-version"));
+            assertEquals(6, data.get("cult-config-version"));
             assertTrue(checks(data, "Knockback").contains("KeepSprint"));
             assertTrue(checks(data, "Combat").containsAll(List.of("AttackPlayerVisibility", "AttackEntityVisibility")));
             List<?> misc = checks(data, "Misc");
@@ -184,6 +186,7 @@ class CultPunishmentUpgradeTest {
             assertEquals("SkinBlinker", misc.get(misc.indexOf("Exploit") + 1));
             assertTrue(misc.contains("!Cloud"));
             assertEquals(List.of("Cloud"), checks(data, "Cloud"));
+            assertEquals(List.of("Crystal"), checks(data, "Crystal"));
         }
     }
 
@@ -279,7 +282,7 @@ class CultPunishmentUpgradeTest {
         upgrade(file);
         var data = read(file);
         Map<?, ?> groups = (Map<?, ?>) data.get("Punishments");
-        assertEquals(Set.of("Misc.Java", "Cloud"), groups.keySet());
+        assertEquals(Set.of("Misc.Java", "Cloud", "Crystal"), groups.keySet());
         assertEquals(List.of("Chat", "Exploit", "SkinBlinker", "Vehicle"), checks(data, "Misc.Java"));
         assertEquals(List.of("10:5 [alert]"), group(data, "Misc.Java").get("commands"));
         // PunishmentManager reads the groups as Configuralize's list of their values.
@@ -322,7 +325,7 @@ class CultPunishmentUpgradeTest {
         assertEquals(List.of("KeepSprint"), checks(data, "Knockback"));
         assertEquals(List.of("Cloud"), checks(data, "Cloud"));
         assertEquals(1800, group(data, "Cloud").get("remove-violations-after"));
-        assertEquals(5, data.get("cult-config-version"));
+        assertEquals(6, data.get("cult-config-version"));
         assertTrue(Files.readString(file).contains("# compact"));
     }
 
@@ -346,7 +349,7 @@ class CultPunishmentUpgradeTest {
         Path file = write("cult-config-version: 3\n" + punishments);
         assertTrue(upgrade(file).migrated);
         var data = read(file);
-        assertEquals(5, data.get("cult-config-version"));
+        assertEquals(6, data.get("cult-config-version"));
         assertEquals(List.of("Exploit", "SkinBlinker"), checks(data, "Misc"));
         assertEquals(List.of("1:1 [alert]"), group(data, "Misc").get("commands"));
     }
@@ -364,7 +367,7 @@ class CultPunishmentUpgradeTest {
                 """);
         assertTrue(upgrade(file).migrated);
         var data = read(file);
-        assertEquals(5, data.get("cult-config-version"));
+        assertEquals(6, data.get("cult-config-version"));
         assertEquals(List.of("Exploit", "SkinBlinker", "Vehicle"), checks(data, "Misc"));
         assertEquals(List.of("1:1 [alert]"), group(data, "Misc").get("commands"));
         // The anchor and the other group naming it keep their own selectors.
@@ -412,6 +415,48 @@ class CultPunishmentUpgradeTest {
         Path decay = write(REVISION_4.replace("remove-violations-after: 300", "remove-violations-after: 600"));
         upgrade(decay);
         assertFalse(checks(read(decay), "Misc").contains("!Cloud"));
+    }
+
+    private static final String REVISION_5 = """
+            cult-config-version: 5
+            Punishments:
+              Misc:
+                checks: [MultiActions, PacketOrder]
+                commands: ['10:5 [alert]']
+              Combat:
+                checks: [Interact, Aim]
+                commands: ['20:40 [alert]']
+            """;
+
+    @Test
+    void addsTheCrystalGroupWithoutABanCommand() throws Exception {
+        Path file = write(REVISION_5);
+        var result = upgrade(file);
+        assertTrue(result.migrated);
+        assertEquals(5, result.oldVersion);
+        assertEquals(6, result.newVersion);
+        var data = read(file);
+        assertEquals(List.of("Crystal"), checks(data, "Crystal"));
+        assertEquals(
+                List.of("10:5 [alert]", "1:1 [log]", "20:10 [webhook]", "20:10 [proxy]"),
+                group(data, "Crystal").get("commands"));
+        assertEquals(300, group(data, "Crystal").get("remove-violations-after"));
+        assertEquals(List.of("MultiActions", "PacketOrder"), checks(data, "Misc"));
+        assertEquals(List.of("Interact", "Aim"), checks(data, "Combat"));
+        for (String check : List.of("CrystalA", "CrystalB", "CrystalC", "CrystalD")) {
+            assertTrue(PunishmentRules.holds(List.of("Crystal"), check, null), check);
+        }
+    }
+
+    @Test
+    void keepsAnOperatorsCrystalSelectorAsItIs() throws Exception {
+        Path held = write(REVISION_5 + "  Bans:\n    checks: [Crystal]\n    commands: ['5:0 ban %player%']\n");
+        upgrade(held);
+        assertNull(group(read(held), "Crystal"));
+
+        Path excluded = write(REVISION_5.replace("[MultiActions, PacketOrder]", "[MultiActions, PacketOrder, '!Crystal']"));
+        upgrade(excluded);
+        assertNull(group(read(excluded), "Crystal"));
     }
 
     private Path write(String content) throws Exception {

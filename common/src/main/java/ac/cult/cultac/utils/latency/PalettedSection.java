@@ -316,6 +316,23 @@ public final class PalettedSection {
                 registrySize);
     }
 
+    /**
+     * As {@link #readCanonicalBiomes(ByteBuf, int)}, sharing immutable local multi-entry biome sections through
+     * {@link SectionStore}. Callers must never mutate the returned section.
+     */
+    @ApiStatus.Internal
+    public static PalettedSection readSharedBiomes(ByteBuf input, int registrySize) {
+        return readSharedBiomes(
+                input,
+                biomeCells(ProtocolVersion.MODEL),
+                biomeLocalBits(ProtocolVersion.MODEL),
+                registrySize,
+                false,
+                false,
+                null,
+                registrySize);
+    }
+
     private static PalettedSection countedFullRead(PalettedSection read) {
         if (read.bits != 0) SectionPool.multiValueFullReadCounter.increment();
         return read;
@@ -343,6 +360,59 @@ public final class PalettedSection {
                 true,
                 mapper,
                 targetRegistrySize);
+    }
+
+    /**
+     * As {@link #readCanonicalBiomes(ByteBuf, ProtocolVersion, int, IntUnaryOperator, int)}, sharing immutable local
+     * multi-entry biome sections through {@link SectionStore}. Callers must never mutate the returned section.
+     */
+    @ApiStatus.Internal
+    public static PalettedSection readSharedBiomes(
+            ByteBuf input, ProtocolVersion version, int registrySize, IntUnaryOperator mapper, int targetRegistrySize) {
+        return readSharedBiomes(
+                input,
+                biomeCells(version),
+                biomeLocalBits(version),
+                registrySize,
+                !version.atLeast(ProtocolVersion.V1_21_5),
+                true,
+                mapper,
+                targetRegistrySize);
+    }
+
+    private static PalettedSection readSharedBiomes(
+            ByteBuf input,
+            int size,
+            int maximumLocalBits,
+            int registrySize,
+            boolean lengthPrefixed,
+            boolean remap,
+            IntUnaryOperator mapper,
+            int targetRegistrySize) {
+        if (!input.isReadable() || input.getByte(input.readerIndex()) == 0) {
+            return readCanonical(
+                    input, size, 1, maximumLocalBits, registrySize, lengthPrefixed, remap, mapper, targetRegistrySize);
+        }
+        long fingerprint = SectionStore.biomeFingerprint(input, size, maximumLocalBits, lengthPrefixed);
+        if (fingerprint != SectionStore.NOT_STORED) {
+            IntUnaryOperator effectiveMapper = remap ? mapper : IntUnaryOperator.identity();
+            if (effectiveMapper != null) {
+                var stored = SectionStore.sharedBiome(
+                        input,
+                        size,
+                        maximumLocalBits,
+                        lengthPrefixed,
+                        fingerprint,
+                        registrySize,
+                        effectiveMapper,
+                        targetRegistrySize);
+                if (stored != null) return stored;
+            }
+        }
+        var read = read(input, size, 1, maximumLocalBits, registrySize, lengthPrefixed);
+        if (remap) read = read.remap(mapper, targetRegistrySize, true);
+        var stored = SectionStore.offerBiome(fingerprint, read);
+        return stored != null ? stored : read;
     }
 
     /**
@@ -550,7 +620,7 @@ public final class PalettedSection {
             }
             return result;
         }
-        var result = reuseStorage && !canonical
+        var result = reuseStorage && !canonical && !sharedStorage
                 ? this
                 : new PalettedSection(
                         size,
@@ -800,6 +870,76 @@ public final class PalettedSection {
         return view;
     }
 
+    /**
+     * Marks this own, unpublished, valid local multi-entry biome section as a shared {@link SectionStore} entry; null
+     * when it does not qualify.
+     */
+    PalettedSection biomeStoreEntry() {
+        if (canonical
+                || stored
+                || sharedStorage
+                || minimumBits != 1
+                || isGlobal()
+                || bits == 0
+                || paletteSize == 0
+                || paletteSize > 1 << bits
+                || palette.length > 1 << maximumLocalBits
+                || words.length != (size + 64 / bits - 1) / (64 / bits)
+                || firstInvalidCode() >= 0) return null;
+        sharedStorage = true;
+        stored = true;
+        return this;
+    }
+
+    /** Whether this biome section is canonical or stored in {@link SectionStore} and therefore immutable. */
+    boolean isImmutableBiome() {
+        return canonical || stored;
+    }
+
+    /** Fails exactly as reading every cell in order fails when any cell holds a code without an entry. */
+    @ApiStatus.Internal
+    public void validateCodes() {
+        if (minimumBits == 1 && isImmutableBiome()) return;
+        int invalid = firstInvalidCode();
+        if (invalid >= 0) {
+            throw new IllegalStateException(
+                    (isGlobal() ? "Missing section registry ID " : "Missing section palette entry ") + invalid);
+        }
+    }
+
+    /** Returns the first out-of-range code in index order, or -1 when every cell's code has an entry. */
+    private int firstInvalidCode() {
+        if (size == 0) return -1;
+        int limit = isGlobal() ? registrySize : paletteSize;
+        if (bits == 0) return limit <= 0 ? 0 : -1;
+        if (bits <= 30 && limit >= 1 << bits) return -1;
+        int perWord = VALUES_PER_WORD[bits];
+        if (words.length < (size + perWord - 1) / perWord) {
+            for (int i = 0; i < size; i++) {
+                int code = codeAt(i);
+                if (code >= limit) return code;
+            }
+            return -1;
+        }
+        long mask = (1L << bits) - 1;
+        int full = size / perWord;
+        for (int wordIndex = 0; wordIndex < full; wordIndex++) {
+            long word = words[wordIndex];
+            for (int slot = 0; slot < perWord; slot++, word >>>= bits) {
+                int code = (int) (word & mask);
+                if (code >= limit) return code;
+            }
+        }
+        if (full * perWord < size) {
+            long word = words[full];
+            for (int index = full * perWord; index < size; index++, word >>>= bits) {
+                int code = (int) (word & mask);
+                if (code >= limit) return code;
+            }
+        }
+        return -1;
+    }
+
     private void ownStorage() {
         if (canonical) throw new IllegalStateException("A canonical section is never written");
         if (stored) throw new IllegalStateException(STORED_WRITE);
@@ -1019,12 +1159,27 @@ public final class PalettedSection {
 
     int contentHash() {
         int hash = 31 * (31 + bits) + size;
-        hash = 31 * hash + Arrays.hashCode(words);
+        hash = 31 * hash + wordsHash(words);
         hash = 31 * hash + (isGlobal() ? 3 : bits == 0 ? 0 : bits <= 4 ? 1 : 2);
         if (!isGlobal()) {
             hash = 31 * hash + paletteSize;
             for (int i = 0; i < paletteSize; i++) hash = 31 * hash + palette[i];
         }
+        return hash;
+    }
+
+    /** {@link Arrays#hashCode(long[])} of {@code words}, summed in four independent lanes of 31^4 steps. */
+    static int wordsHash(long[] words) {
+        int lane0 = 0, lane1 = 0, lane2 = 0, lane3 = 1;
+        int full = words.length & ~3;
+        for (int i = 0; i < full; i += 4) {
+            lane0 = 923521 * lane0 + Long.hashCode(words[i]);
+            lane1 = 923521 * lane1 + Long.hashCode(words[i + 1]);
+            lane2 = 923521 * lane2 + Long.hashCode(words[i + 2]);
+            lane3 = 923521 * lane3 + Long.hashCode(words[i + 3]);
+        }
+        int hash = 31 * (31 * (31 * lane0 + lane1) + lane2) + lane3;
+        for (int i = full; i < words.length; i++) hash = 31 * hash + Long.hashCode(words[i]);
         return hash;
     }
 
@@ -1043,10 +1198,53 @@ public final class PalettedSection {
             IntUnaryOperator mapper,
             int targetRegistrySize,
             int copiedAt) {
+        return skipIfEncodes(input, 4096, 4, 8, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize, copiedAt);
+    }
+
+    int skipIfEncodesBiome(
+            ByteBuf input,
+            int expectedSize,
+            int expectedMaximumLocalBits,
+            boolean lengthPrefixed,
+            int sourceRegistrySize,
+            IntUnaryOperator mapper,
+            int targetRegistrySize,
+            int copiedAt) {
+        return skipIfEncodes(
+                input,
+                expectedSize,
+                1,
+                expectedMaximumLocalBits,
+                lengthPrefixed,
+                sourceRegistrySize,
+                mapper,
+                targetRegistrySize,
+                copiedAt);
+    }
+
+    private int skipIfEncodes(
+            ByteBuf input,
+            int expectedSize,
+            int expectedMinimumBits,
+            int expectedMaximumLocalBits,
+            boolean lengthPrefixed,
+            int sourceRegistrySize,
+            IntUnaryOperator mapper,
+            int targetRegistrySize,
+            int copiedAt) {
         int start = input.readerIndex();
         int result = NO_WORD_COPY;
         try {
-            result = encodedAt(input, lengthPrefixed, sourceRegistrySize, mapper, targetRegistrySize, copiedAt);
+            result = encodedAt(
+                    input,
+                    expectedSize,
+                    expectedMinimumBits,
+                    expectedMaximumLocalBits,
+                    lengthPrefixed,
+                    sourceRegistrySize,
+                    mapper,
+                    targetRegistrySize,
+                    copiedAt);
             if (result == MATCHED) return MATCHED;
         } catch (RuntimeException rejected) {
             // The full read that follows raises the same failure from the same reader index.
@@ -1057,14 +1255,17 @@ public final class PalettedSection {
 
     private int encodedAt(
             ByteBuf input,
+            int expectedSize,
+            int expectedMinimumBits,
+            int expectedMaximumLocalBits,
             boolean lengthPrefixed,
             int sourceRegistrySize,
             IntUnaryOperator mapper,
             int targetRegistrySize,
             int copiedAt) {
-        if (size != 4096
-                || minimumBits != 4
-                || maximumLocalBits != 8
+        if (size != expectedSize
+                || minimumBits != expectedMinimumBits
+                || maximumLocalBits != expectedMaximumLocalBits
                 || registrySize != targetRegistrySize
                 || isGlobal()
                 || bits == 0

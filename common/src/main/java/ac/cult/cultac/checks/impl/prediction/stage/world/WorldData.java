@@ -35,6 +35,17 @@ public class WorldData implements DebugText.Recordable {
     /** The z step of the deltaMovement LocalPlayer#moveTowardsClosestSpace sets before travel; 0 if it sets none. */
     int closestSpaceStepZ;
 
+    /**
+     * The neighbors LocalPlayer#moveTowardsClosestSpace may step towards: one bit per {@link #ESCAPE_WEST},
+     * {@link #ESCAPE_EAST}, {@link #ESCAPE_NORTH} and {@link #ESCAPE_SOUTH} free beside a suffocating corner.
+     */
+    int closestSpaceEscapes;
+
+    public static final int ESCAPE_WEST = 1;
+    public static final int ESCAPE_EAST = 2;
+    public static final int ESCAPE_NORTH = 4;
+    public static final int ESCAPE_SOUTH = 8;
+
     boolean canJump;
     boolean canFluidHop;
     boolean canFloatWhileRidden;
@@ -119,6 +130,7 @@ public class WorldData implements DebugText.Recordable {
         sb.append(", mightBeInBlock=").append(mightBeInBlock);
         sb.append(", closestSpaceStepX=").append(closestSpaceStepX);
         sb.append(", closestSpaceStepZ=").append(closestSpaceStepZ);
+        sb.append(", closestSpaceEscapes=").append(closestSpaceEscapes);
         sb.append(", canJump=").append(canJump);
         sb.append(", canFluidHop=").append(canFluidHop);
         sb.append(", canFloatWhileRidden=").append(canFloatWhileRidden);
@@ -169,6 +181,7 @@ public class WorldData implements DebugText.Recordable {
                 mightBeInBlock,
                 closestSpaceStepX,
                 closestSpaceStepZ,
+                closestSpaceEscapes,
                 canJump,
                 canFluidHop,
                 canFloatWhileRidden,

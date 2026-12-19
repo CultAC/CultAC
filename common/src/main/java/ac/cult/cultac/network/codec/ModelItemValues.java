@@ -24,6 +24,7 @@ import java.util.function.Supplier;
 
 /** Owned item values for every supported wire schema, including the native model version. */
 public final class ModelItemValues {
+    private static final NbtValue.Compound EMPTY_COMPOUND = new NbtValue.Compound(Map.of());
     private final WireValueDecoder decoder;
     private final ProtocolVersion version;
     private final WireValueDecoder.Registries registries;
@@ -399,37 +400,43 @@ public final class ModelItemValues {
     }
 
     public static ComponentPatch patch(WireValueDecoder.ItemValue value) {
-        var patch = ComponentPatch.fromNetwork(value.components(), value.componentLayouts());
-        if (value.componentEncodings().isEmpty()) return patch;
-        var encodings = new HashMap<String, ComponentWireEncoding>();
-        value.componentEncodings().forEach((key, encoding) -> encodings.put(key, encoding(encoding)));
-        return new ComponentPatch(patch.added().withWireEncodings(encodings), patch.removed());
+        byte[] components = value.components();
+        if (components == null) return ComponentPatch.EMPTY;
+        var rawEncodings = value.componentEncodings();
+        if (rawEncodings.isEmpty()) return ComponentPatch.fromNetwork(components, value.componentLayouts());
+        return ComponentPatch.fromNetwork(components, value.componentLayouts(), encodings(rawEncodings));
     }
 
     private static ComponentPatch patch(WireValueDecoder.DecodedItem<NbtValue> value) {
-        var patch = value.components() == null
-                ? ComponentPatch.EMPTY
-                : ComponentPatch.fromNbt(
-                        (NbtValue.Compound) value.components(),
-                        value.componentLayouts() == null
-                                ? new NbtValue.Compound(Map.of())
-                                : (NbtValue.Compound) value.componentLayouts());
-        if (value.componentEncodings().isEmpty()) return patch;
-        var encodings = new HashMap<String, ComponentWireEncoding>();
-        value.componentEncodings().forEach((key, encoding) -> encodings.put(key, encoding(encoding)));
-        return new ComponentPatch(patch.added().withWireEncodings(encodings), patch.removed());
+        if (value.components() == null) return ComponentPatch.EMPTY;
+        var layouts = value.componentLayouts() == null
+                ? EMPTY_COMPOUND
+                : (NbtValue.Compound) value.componentLayouts();
+        var rawEncodings = value.componentEncodings();
+        if (rawEncodings.isEmpty())
+            return ComponentPatch.fromNbt((NbtValue.Compound) value.components(), layouts);
+        return ComponentPatch.fromNbt((NbtValue.Compound) value.components(), layouts, encodings(rawEncodings));
+    }
+
+    private static Map<String, ComponentWireEncoding> encodings(
+            Map<String, WireValueDecoder.ComponentEncoding> raw) {
+        var encodings = HashMap.<String, ComponentWireEncoding>newHashMap(raw.size());
+        raw.forEach((key, encoding) -> encodings.put(key, encoding(encoding)));
+        return encodings;
     }
 
     private static ComponentWireEncoding encoding(WireValueDecoder.ComponentEncoding value) {
         if (value.items().isEmpty())
-            return ComponentWireEncoding.adopting(value.protocol(), value.bytes(), value.references(), Map.of());
-        var children = new HashMap<String, Map<String, ComponentWireEncoding>>();
+            return ComponentWireEncoding.adopting(
+                    value.protocol(), value.sharedBytes(), value.references(), Map.of());
+        var children = HashMap.<String, Map<String, ComponentWireEncoding>>newHashMap(value.items().size());
         value.items().forEach((slot, components) -> {
-            var encodings = new HashMap<String, ComponentWireEncoding>();
+            var encodings = HashMap.<String, ComponentWireEncoding>newHashMap(components.size());
             components.forEach((key, child) -> encodings.put(key, encoding(child)));
             children.put(slot, Map.copyOf(encodings));
         });
-        return ComponentWireEncoding.adopting(value.protocol(), value.bytes(), value.references(), children);
+        return ComponentWireEncoding.adopting(
+                value.protocol(), value.sharedBytes(), value.references(), Map.copyOf(children));
     }
 
     public SimItemStack item(WireValueDecoder.DecodedItem<NbtValue> value) {

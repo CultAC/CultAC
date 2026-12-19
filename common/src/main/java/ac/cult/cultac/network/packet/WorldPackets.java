@@ -152,6 +152,8 @@ public final class WorldPackets {
      * resolved dimension; a native column that does not decode keeps its bytes. Read-only views never retain the frame,
      * and each caller gets its own index. The consumer supplies its existing dimension's section count.
      *
+     * @param motionBlocking the MOTION_BLOCKING heightmap words, or null; this constructor takes the array and its caller
+     *     must not write it afterwards; the shorter constructors copy theirs
      * @param decodedSections the decoded sections, or null when the chunk carries section bytes; the world reader takes
      *     the block storage of natively decoded sections, see {@link SectionSnapshot#takeBlocks}
      */
@@ -171,7 +173,14 @@ public final class WorldPackets {
                 List<BlockPos> tickerCandidates,
                 List<BlockEntityUpdate> blockEntities,
                 long[] motionBlocking) {
-            this(x, z, sections, tickerCandidates, blockEntities, motionBlocking, null);
+            this(
+                    x,
+                    z,
+                    sections,
+                    tickerCandidates,
+                    blockEntities,
+                    motionBlocking == null ? null : motionBlocking.clone(),
+                    null);
         }
 
         public Chunk(int x, int z, ByteBuffer sections, List<BlockPos> tickerCandidates) {
@@ -185,7 +194,6 @@ public final class WorldPackets {
                 throw new IllegalArgumentException("One section representation required");
             tickerCandidates = List.copyOf(tickerCandidates);
             blockEntities = List.copyOf(blockEntities);
-            motionBlocking = motionBlocking == null ? null : motionBlocking.clone();
         }
 
         /**

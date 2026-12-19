@@ -35,7 +35,7 @@ public class VelocityTransformer {
 
     /** The reason of the step that adds LivingEntity#jumpFromGround's sprint boost to the jump before it. */
     public static final String SPRINT_JUMP_REASON = "Jumping sprinting";
-    private static final String LIQUID_JUMP_REASON = "LivingEntity#jumpInLiquid";
+    public static final String LIQUID_JUMP_REASON = "LivingEntity#jumpInLiquid";
 
     public List<PredVector> generateMovementVectors(CultPlayer player, List<PredVector> input) {
         if (simulationContext.getVehicle() != null

@@ -4,6 +4,10 @@
 # %group_flags% - the flags in the group's window by check, e.g. SprintD x15, Timer x2
 # %verbose% - extra information
 # %player% - player name
+# A command whose name contains "ban" (ban, tempban, ipban, litebans:ban ...) is a ban; unban never is,
+# and a message that mentions a ban (say, broadcast, kick ... banned) is none.
+# With the cloud upload on, each ban is reported with the group's flags by check.
+# For any other command that bans (cmi ban ...), put [ban] before it; the marker is removed before it runs.
 # [alert] - special command to alert
 # [alert:<key>] - [alert] with the message <key> from messages.yml instead of alerts-format,
 #                 e.g. [alert:alerts-format-suspected]
@@ -112,6 +116,15 @@ Punishments:
       - "1:1 [log]"
       - "20:10 [webhook]"
       - "20:10 [proxy]"
+  Crystal:
+    remove-violations-after: 300
+    checks:
+      - "Crystal"
+    commands:
+      - "10:5 [alert]"
+      - "1:1 [log]"
+      - "20:10 [webhook]"
+      - "20:10 [proxy]"
   Combat:
     remove-violations-after: 300
     checks:
@@ -154,4 +167,4 @@ Punishments:
 # A file without this line is read as version 1.
 punishment-check-name-version: 4
 
-cult-config-version: 5
+cult-config-version: 6

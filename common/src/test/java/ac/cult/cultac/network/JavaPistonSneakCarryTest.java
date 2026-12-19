@@ -1,0 +1,147 @@
+package ac.cult.cultac.network;
+
+import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
+import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
+import static ac.cult.cultac.network.JavaTickFixture.describe;
+import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import ac.cult.blocksim.data.BlockRegistry;
+import ac.cult.blocksim.data.DataTables;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.utils.math.VanillaMath;
+import ac.cult.cultac.utils.math.Vec3;
+import org.junit.jupiter.api.Test;
+
+/**
+ * A crouching 26.3 client walks away from a west piston as it fires. Minecraft#tick runs Level#tickBlockEntities
+ * after the travel and before LocalPlayer#sendChanges, so each packet holds a travel and then a
+ * PistonMovingBlockEntity#moveCollidedEntities shove that leaves the box 0.01 past the head's face. Entity#move with
+ * MoverType.PISTON keeps the travel's input in Entity#deltaMovement and clears Entity#onGround.
+ */
+class JavaPistonSneakCarryTest {
+    private static final ServerboundPlayerInput SHIFT =
+            new ServerboundPlayerInput(false, false, false, false, false, true, false);
+    private static final ServerboundPlayerInput RIGHT_SHIFT =
+            new ServerboundPlayerInput(false, false, false, true, false, true, false);
+    private static final ServerboundPlayerInput LEFT_SHIFT =
+            new ServerboundPlayerInput(false, false, true, false, false, true, false);
+    private static final ServerboundPlayerInput FORWARD_LEFT_SHIFT =
+            new ServerboundPlayerInput(true, false, true, false, false, true, false);
+    private static final BlockRegistry REGISTRY = DataTables.defaults().registry();
+    private static final double HALF_WIDTH = 0.6F / 2.0F;
+    // LocalPlayer#modifyInput: the right key's strafe, scaled by 0.98F and the 0.3 sneaking speed.
+    private static final double SNEAK_RIGHT = -1.0F * 0.98F * 0.3F;
+    private static final double GROUND_FRICTION = 0.6F * 0.91F;
+
+    @Test
+    void theTravelInputBeforeAShoveCarriesIntoTheNextTravel() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            double x = shove(f);
+            PredictionResult landed = f.tick(new Vec3(x + carry(f), FLOOR_Y, 0.5), true);
+            assertTrue(exact(landed), describe(landed));
+        }
+    }
+
+    @Test
+    void unslowedAirInputAfterAShoveStillFlags() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            double x = shove(f);
+            double unslowed = (-1.0F * 0.98F) * 0.02F;
+            assertRejected(f.tick(new Vec3(x + velocity * 0.91F + unslowed, FLOOR_Y, 0.5), true), "NoSneakSlow");
+        }
+    }
+
+    @Test
+    void aShoveAgainstTheTravelInputIsSizedWhereTheTravelEnds() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            fire(f, FORWARD_LEFT_SHIFT);
+            f.player.xRot = 30.0F;
+            // Entity#getInputVector turns the left and forward input by the yaw; its X runs against the shove.
+            float radians = 30.0F * 0.017453292F;
+            double sin = VanillaMath.sin(f.player.getClientVersion(), radians);
+            double cos = VanillaMath.cos(f.player.getClientVersion(), radians);
+            double input = -SNEAK_RIGHT * 0.1F;
+            double x = pushedPast(0.5 + (input * cos - input * sin), 0.5);
+            double z = 0.5 + (input * cos + input * sin);
+            assertExact(f.tick(new Vec3(x, FLOOR_Y, z), false));
+        }
+    }
+
+    @Test
+    void aShovePastTheOneFromTheTravelsEndStillFlags() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            fire(f, LEFT_SHIFT);
+            double x = pushedPast(0.5 - SNEAK_RIGHT * 0.1F, 0.5) - 0.03;
+            assertRejected(f.tick(new Vec3(x, FLOOR_Y, 0.5), false), "NoSneakSlow");
+        }
+    }
+
+    @Test
+    void unslowedInputAcrossAShoveStillFlags() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            fire(f, FORWARD_LEFT_SHIFT);
+            double x = pushedPast(0.5 - SNEAK_RIGHT * 0.1F, 0.5);
+            double unslowed = 0.98F * 0.1F;
+            assertRejected(f.tick(new Vec3(x, FLOOR_Y, 0.5 + unslowed), false), "NoSneakSlow");
+        }
+    }
+
+    private double velocity;
+
+    /** Plays the two shoves from rest and returns the X they leave; {@link #velocity} holds the carried X. */
+    private double shove(JavaTickFixture f) throws Exception {
+        fire(f, RIGHT_SHIFT);
+        // On the ground LivingEntity#getFrictionInfluencedSpeed is the 0.1 movement speed at friction 0.6.
+        double travel = SNEAK_RIGHT * 0.1F;
+        double x = pushedPast(0.5 + travel, 0.5);
+        velocity = travel * GROUND_FRICTION;
+        assertExact(f.tick(new Vec3(x, FLOOR_Y, 0.5), false));
+
+        // The shove cleared Entity#onGround, so the travel moves Player#getFlyingSpeed and keeps 0.91 of it.
+        travel = velocity + SNEAK_RIGHT * 0.02F;
+        x = pushedPast(x + travel, 0.0);
+        velocity = travel * 0.91F;
+        assertExact(f.tick(new Vec3(x, FLOOR_Y, 0.5), false));
+        return x;
+    }
+
+    /** A crouching player at rest at the head's path while a west piston fires, holding {@code keys}. */
+    private static void fire(JavaTickFixture f, ServerboundPlayerInput keys) throws Exception {
+        BlockPos base = new BlockPos(1, FLOOR_Y, 0);
+        int piston = REGISTRY.with(REGISTRY.block("minecraft:piston").defaultState(), "facing", "west");
+        f.player.compensatedWorld.updateBlock(base, piston);
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+
+        Vec3 rest = new Vec3(0.5, FLOOR_Y, 0.5);
+        f.place(rest, new Vec3(0, -0.0784000015258789, 0));
+        f.player.onGround = true;
+        f.player.lastOnGround = true;
+        f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
+        f.player.xRot = 0.0F;
+        f.player.yRot = 0.0F;
+        f.input(SHIFT);
+        assertExact(f.tick(rest, true));
+        assertExact(f.tick(rest, true));
+
+        JavaPistonSlimeLaunchTest.blockEvent(f, base, 0, Direction.WEST.get3DDataValue(), piston);
+        f.input(keys);
+    }
+
+    private double carry(JavaTickFixture f) {
+        return velocity + SNEAK_RIGHT * 0.02F;
+    }
+
+    /** Where a shove against the head's face at {@code face} leaves the travel's end {@code x}. */
+    private static double pushedPast(double x, double face) {
+        return x - (Math.min(x + HALF_WIDTH - face, 0.5) + 0.01);
+    }
+
+    private static void assertExact(PredictionResult result) {
+        assertTrue(exact(result), describe(result));
+    }
+}

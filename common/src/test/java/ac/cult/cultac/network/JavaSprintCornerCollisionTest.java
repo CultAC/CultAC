@@ -43,6 +43,8 @@ class JavaSprintCornerCollisionTest {
             new ServerboundPlayerInput(true, false, false, false, true, false, true);
     private static final ServerboundPlayerInput SPRINT =
             new ServerboundPlayerInput(true, false, false, false, false, false, true);
+    private static final ServerboundPlayerInput STILL =
+            new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final ServerboundPlayerInput FORWARD_RIGHT_SPRINT =
@@ -373,6 +375,78 @@ class JavaSprintCornerCollisionTest {
 
             tickSkip.getInitialStartingVel().setTickSkip(false);
             assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hard(selected));
+        }
+    }
+
+    /**
+     * A 1.21.11 client in a sweet berry bush sprint-jumps into the wall at z = -84 at its recorded coordinates. The
+     * bush scales each move by (0.8, 0.75, 0.8) and zeroes deltaMovement after it. The collided movement (0.0090,
+     * 0.0540) lies 7.46 degrees from the forward input at yaw 1438.0403, a minor collision, so the client keeps
+     * sprinting on the next tick and stops after the fall along the wall.
+     */
+    @Test
+    void jumpingInABerryBushIntoAWallUnder8DegreesKeepsTheSprint() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            f.player.compensatedWorld.ensureValidationChunkLoaded(6, -6);
+            for (int x = 96; x <= 104; x++) {
+                for (int z = -88; z <= -81; z++) stone(f, x, 98, z);
+                for (int y = 99; y <= 101; y++) stone(f, x, y, -84);
+                f.player.compensatedWorld.updateBlock(
+                        new BlockPos(x, 99, -85), BlockIds.SWEET_BERRY_BUSH.defaultState());
+            }
+            Client c = client(f);
+            c.groundStart(100.22096415012189, -84.54817712338514, 100.22096415012189, 99.0, -84.54817712338514);
+            f.player.xRot = 1404.1603F;
+            f.player.yRot = 25.800774F;
+            f.input(STILL);
+            c.move(100.22096415012189, 99.0, -84.54817712338514, true);
+
+            f.input(SPRINT);
+            c.command(PlayerCommandAction.START_SPRINTING);
+            c.move(1417.1742F, 24.678938F, 100.26050825916775, 99.0, -84.45424122734875, true);
+            c.move(1429.5148F, 23.407524F, 100.2790580061384, 99.0, -84.35402348355905, true);
+            f.input(JUMP_SPRINT);
+            PredictionResult jump =
+                    c.move(1438.0403F, 22.659634F, 100.28802097799145, 99.31499999016523, -84.30000001192093, false);
+            assertEquals(DesyncStatus.FALSE, ClientHorizontalCollision.hard(jump), describe(jump));
+            c.move(1439.8357F, 22.584845F, 100.28807960665566, 99.25619998902083, -84.30000001192093, false);
+            c.command(PlayerCommandAction.STOP_SPRINTING);
+            c.move(1439.7609F, 22.659634F, 100.28814575170861, 99.19739998787642, -84.30000001192093, false);
+        }
+    }
+
+    @Test
+    void sprintingOnAfterAHardWallCollisionInABerryBushIsFlagged() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            for (int x = -8; x <= 8; x++) {
+                stone(f, x, FLOOR_Y, 1);
+                stone(f, x, FLOOR_Y + 1, 1);
+                f.player.compensatedWorld.updateBlock(
+                        new BlockPos(x, FLOOR_Y, 0), BlockIds.SWEET_BERRY_BUSH.defaultState());
+            }
+            Client c = client(f);
+            float yaw = 22.5F;
+            f.player.xRot = yaw;
+            f.player.yRot = 0.0F;
+            Vec3 position = new Vec3(0.5, FLOOR_Y, 1.0 - 0.3F);
+            f.place(position, Vec3.ZERO);
+            f.input(STILL);
+            assertTrue(exact(f.tick(position, true)));
+            Vec3 input = ClientMoveInput.of(f, SPRINT, 1.0F, CANONICAL, yaw);
+            double stuck = 0.8F;
+
+            f.input(SPRINT);
+            c.command(PlayerCommandAction.START_SPRINTING);
+            position = position.add(input.x * stuck, 0.0, 0.0);
+            PredictionResult blocked = f.tick(position, true);
+            assertTrue(exact(blocked), describe(blocked));
+            assertEquals(DesyncStatus.TRUE, ClientHorizontalCollision.hard(blocked), describe(blocked));
+            assertEquals(0.0, c.sprintE.violations);
+
+            position = position.add(input.x * stuck, 0.0, 0.0);
+            PredictionResult kept = f.tick(position, true);
+            assertTrue(exact(kept), describe(kept));
+            assertEquals(1.0, c.sprintE.violations);
         }
     }
 
