@@ -114,8 +114,8 @@ checks:
     summary: "Placed a TNT minecart with a rail or shot, or on two blocks, in a tick"
     details: "A tick aims at one block and a hand holds one item, so the game can't place a rail and a cart, or a cart and a crossbow shot, from one hand in a tick, nor use two blocks. Auto cart cheats do this to place and fire a TNT minecart at once."
   AutoCartCycle:
-    summary: "How soon a crossbow shot follows a TNT minecart"
-    details: "Records how many ticks pass from a rail and a TNT minecart to the crossbow shot that sets it off, and how far the player turned on the way. Normal play does this too. Evidence only, not proof of a cheat."
+    summary: "Feeds TNT minecart uses to AutoCart"
+    details: "Groups uses by client tick for AutoCart. Timing between ticks never raises a flag."
   PlayerHitboxes:
     summary: "Hit a player without aiming at them"
     details: "Your crosshair has to be on a player to hit them. Hitbox cheats make other players' hitboxes bigger so they're easier to hit, and KillAura can hit without aiming at all."
