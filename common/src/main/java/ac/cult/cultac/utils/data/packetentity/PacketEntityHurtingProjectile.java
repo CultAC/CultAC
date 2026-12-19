@@ -24,6 +24,8 @@ import org.jetbrains.annotations.Nullable;
  * tick between server positions.
  */
 public final class PacketEntityHurtingProjectile extends PacketEntity {
+    private static final int WIND_CHARGE_NO_DEFLECT_TICKS = 5;
+
     private double accelerationPower;
     private final float inertia;
     private final float liquidInertia;
@@ -114,13 +116,17 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
      * {@code MultiPlayerGameMode#attack} outside spectator runs {@code Player#attack}, whose {@code deflectProjectile}
      * applies {@code ProjectileDeflection.AIM_DEFLECT} to a {@code redirectable_projectile} on 1.21.2 to 1.21.11
      * clients as well ({@code Projectile#deflect} gates only the owner change on the server side); from 26.1 the
-     * client skips the deflection.
+     * client skips the deflection. On 1.21.11, {@code WindCharge#deflect} refuses while its {@code noDeflectTicks}
+     * (5, one fewer after each {@code WindCharge#tick}) is above zero.
      */
     public void onLocalAttack(CultPlayer player) {
         if (player.gamemode == GameMode.SPECTATOR) return;
         if (!isWindCharge(type) && type != EntityTypeIds.FIREBALL) return;
         if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21_2)
                 || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_1)) return;
+        if (type == EntityTypeIds.WIND_CHARGE
+                && tickCount < WIND_CHARGE_NO_DEFLECT_TICKS
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) return;
         aimDeflectPending = true;
     }
 
