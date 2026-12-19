@@ -14,6 +14,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityInteraction;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPolarBear;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityPufferfish;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySizeable;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
@@ -72,6 +73,8 @@ public class BoundingBoxSize {
             return 0.7F;
         }
         float exactWidth = baseDimensions(packetEntity).width();
+        if (scalesPuff(packetEntity, version, bedrock))
+            return exactWidth * ((PacketEntityPufferfish) packetEntity).scale();
         return Float.isNaN(exactWidth) ? 0.6f : exactWidth;
     }
 
@@ -360,6 +363,8 @@ public class BoundingBoxSize {
             return legacyHeight;
         }
         float exactHeight = baseDimensions(packetEntity).height();
+        if (scalesPuff(packetEntity, version, bedrock))
+            return exactHeight * ((PacketEntityPufferfish) packetEntity).scale();
         if (!bedrock && packetEntity instanceof PacketEntityPolarBear bear && bear.standAnimation() > 0)
             return exactHeight * (1.0F + bear.standAnimation() / 6.0F);
         return Float.isNaN(exactHeight) ? 1.95f : exactHeight;
@@ -507,6 +512,12 @@ public class BoundingBoxSize {
         if (version.isNewerThanOrEquals(ClientVersion.V_26_1)) return Float.NaN;
         if (entity.type == EntityTypeIds.BEE) return 0.6F;
         return EntityTypeUtil.isType(entity.type, "rabbit") ? 0.5F : Float.NaN;
+    }
+
+    private static boolean scalesPuff(PacketEntity entity, ClientVersion version, boolean bedrock) {
+        return !bedrock
+                && entity instanceof PacketEntityPufferfish
+                && version.isNewerThanOrEquals(ClientVersion.V_1_21_11);
     }
 
     private static EntityTypes.Type baseDimensions(PacketEntity packetEntity) {

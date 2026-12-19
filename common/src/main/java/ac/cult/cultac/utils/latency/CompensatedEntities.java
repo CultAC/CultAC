@@ -1109,6 +1109,8 @@ public class CompensatedEntities {
             return new PacketEntityInteraction(player, entityID, entityType, position);
         if (typeKey.equals("minecraft:spider") || typeKey.equals("minecraft:cave_spider"))
             return new PacketEntitySpider(player, entityID, entityType, position);
+        if (typeKey.equals("minecraft:pufferfish"))
+            return new PacketEntityPufferfish(player, entityID, entityType, position);
         if (typeKey.equals("minecraft:polar_bear"))
             return new PacketEntityPolarBear(player, entityID, entityType, position.x, position.y, position.z);
         if (EntityTypeUtil.isCamelFamily(entityType)) {
@@ -1325,6 +1327,13 @@ public class CompensatedEntities {
         }
         if (entity instanceof PacketEntityCreaking creaking) {
             if (WatchableIndexUtil.value(watchableObjects, 16) instanceof Boolean value) creaking.actionCanMove = value;
+        }
+        if (entity instanceof PacketEntityPufferfish pufferfish
+                && WatchableIndexUtil.value(watchableObjects, WatchableIndexUtil.PUFFERFISH_PUFF_STATE)
+                        instanceof Integer value) {
+            pufferfish.puffState = value;
+            // Pufferfish#onSyncedDataUpdated refreshes its dimensions on PUFF_STATE.
+            pufferfish.refreshDimensions(player);
         }
         if (entity instanceof PacketEntitySpider spider) {
             if (WatchableIndexUtil.value(watchableObjects, 16) instanceof Byte value)
