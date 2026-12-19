@@ -159,6 +159,11 @@ public final class ClientBlockActions {
         var prediction = predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot);
         var result = prediction.result();
         if (result.decline() != null) return prediction;
+        // MultiPlayerGameMode#useItem sets the held item the use transformed to until the correction restores it.
+        var storage = player.getInventory().inventory.getInventoryStorage();
+        prediction
+                .inventory()
+                .forEach((slot, stack) -> storage.setItem(BlockSimulatorInventory.storageSlot(slot), stack));
         applyPlayerState(player, prediction);
         if (!wasUsingItem && result.interaction().swing() == SimInteraction.Swing.PREDICTED) {
             player.checkManager.getCheck(MultiActionsE.class).onPredictedUseSwing(hand);

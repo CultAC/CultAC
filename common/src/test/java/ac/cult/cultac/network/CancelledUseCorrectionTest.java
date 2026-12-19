@@ -109,6 +109,7 @@ class CancelledUseCorrectionTest {
             serverSlot(f, Inventory.HOTBAR_OFFSET, ItemUtil.modelItems().stack("minecraft:bucket", 1));
             drainOutput(f);
             use(f, -1);
+            assertEquals("minecraft:lava_bucket", f.player.getInventory().getHandItem(Hand.MAIN_HAND).itemKey());
             assertTrue(drainOutput(f).stream().anyMatch(InventoryPackets.Slot.class::isInstance));
             f.pongThrough(f.player.lastTransactionSent.get());
             assertEquals("minecraft:bucket", f.player.getInventory().getHandItem(Hand.MAIN_HAND).itemKey());

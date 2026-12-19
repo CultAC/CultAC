@@ -26,7 +26,7 @@ public class PlaceHandler {
 
     /**
      * The prediction of a use the server does not receive, or {@code null} when none was made. The simulation world
-     * and the inventory keep the server's blocks and stacks.
+     * keeps the server's blocks; the hand holds the stack the use transformed it to until the correction.
      */
     public static @Nullable ClientBlockActions.Prediction handleWithheldUseItem(
             CultPlayer player, ServerboundUseItem place) {

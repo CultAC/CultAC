@@ -1367,7 +1367,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             if (commit == null) {
                 // The movement's end state is resolved in the world it was predicted in.
                 this.player.compensatedWorld.setInFlightView(result.isInFlightWorld());
-                this.player.compensatedWorld.setClientOnlyView(result.isClientOnlyWorld());
+                this.player.compensatedWorld.setClientOnlyView(result.isClientOnlyWorld() || result.isClientLevelEnd());
                 this.player.compensatedWorld.setRestView(result.isClientRestWorld());
                 this.player.compensatedWorld.setServerStateView(result.isServerStateWorld());
                 try {
@@ -1794,6 +1794,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         : null;
                 if (withheld != null) {
                     withheld.setClientOnlyWorld(travelled.isClientOnlyWorld());
+                    withheld.setClientLevelEnd(travelled.isClientLevelEnd());
                     withheld.setClientRestWorld(travelled.isClientRestWorld());
                     withheld.setServerStateWorld(travelled.isServerStateWorld());
                     this.handlePossibleRealities(withheld);
@@ -2097,10 +2098,27 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         CompensatedWorld world = player.compensatedWorld;
         if (testing && !this.judgesProbe
                 || player.isBedrockMovement()
-                || selected.getFlags().isEmpty()
                 || selected.isExempt()
-                || this.isExempt(movementProfile, selected.getSimulationContext())
-                || !player.getSetbackTeleportUtil().resyncsClient()) return selected;
+                || this.isExempt(movementProfile, selected.getSimulationContext())) return selected;
+        if (selected.getFlags().isEmpty()) {
+            if (!world.holdsClientOnlyMeeting(start, end)) return selected;
+            return continueInClientLevel(
+                    player,
+                    selected,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    lastTickSkip,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile,
+                    memoise);
+        }
+        if (!player.getSetbackTeleportUtil().resyncsClient()) return selected;
         boolean pending = world.hasPendingBlockPredictions()
                 && player.getGhostBlockMitigator().meetsPendingPlacement(start, end);
         boolean preferred = this.preferInFlight;
@@ -2148,6 +2166,61 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             }
         }
         return selected;
+    }
+
+    /**
+     * The movement {@code selected} the engine's world accepts, predicted again in the ClientLevel with the states only
+     * the client holds: Entity#baseTick, LivingEntity#travel and Entity#applyEffectsFromBlocks read the ClientLevel, so a
+     * movement both levels accept ends in the state the client reached in its own. A movement only the ClientLevel
+     * rejects keeps the engine's world.
+     */
+    private PredictionResult continueInClientLevel(
+            CultPlayer player,
+            PredictionResult selected,
+            Set<Vec3> startingVel,
+            PredictionResult lastPrediction,
+            Vec3 target,
+            Vec3 start,
+            Vec3 end,
+            LastInstance lastTickSkip,
+            boolean testing,
+            float xRot,
+            float yRot,
+            AuthoredMovementFrame authoredMovementFrame,
+            MovementProfile movementProfile,
+            boolean memoise) {
+        CompensatedWorld world = player.compensatedWorld;
+        boolean preferred = this.preferInFlight;
+        // Both memos hold colliders gathered in the other world.
+        stepCollisionMemo.open(memoise);
+        collisionProbe.openGatherMemo(memoise);
+        world.setClientOnlyView(true);
+        try {
+            PredictionResult client = predictInFlightColumns(
+                    player,
+                    startingVel,
+                    lastPrediction,
+                    target,
+                    start,
+                    end,
+                    lastTickSkip,
+                    testing,
+                    xRot,
+                    yRot,
+                    authoredMovementFrame,
+                    movementProfile,
+                    memoise);
+            if (client.getFlags().isEmpty() && !client.isExempt()) {
+                client.setClientLevelEnd(true);
+                return client;
+            }
+            this.preferInFlight = preferred;
+            return selected;
+        } finally {
+            world.setClientOnlyView(false);
+            stepCollisionMemo.open(memoise);
+            collisionProbe.openGatherMemo(memoise);
+        }
     }
 
     /**

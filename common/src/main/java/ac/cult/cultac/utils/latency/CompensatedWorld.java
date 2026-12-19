@@ -1176,6 +1176,19 @@ public class CompensatedWorld {
         return met.toLongArray();
     }
 
+    /** Whether a state only the client holds lies in a block the movement from {@code from} to {@code to} meets. */
+    public boolean holdsClientOnlyMeeting(Vec3 from, Vec3 to) {
+        if (clientOnly.isEmpty()) return false;
+        SimpleCollisionBox movement = movementBox(from, to);
+        return clientOnly.holdsWithin(
+                (int) Math.floor(movement.minX),
+                (int) Math.floor(movement.minY),
+                (int) Math.floor(movement.minZ),
+                (int) Math.floor(movement.maxX),
+                (int) Math.floor(movement.maxY),
+                (int) Math.floor(movement.maxZ));
+    }
+
     /** A movement met the block of {@link ClientOnlyBlocks#placed} at {@code position}. */
     public void restOn(long position) {
         rests = true;
