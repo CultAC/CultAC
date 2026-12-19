@@ -71,6 +71,25 @@ public final class ModProbe {
         return result;
     }
 
+    /** Why {@link #result()} is still {@link ModProbeResult#UNKNOWN}. */
+    public enum Wait {
+        /** client-mod-probe is off. */
+        OFF,
+        /** A Bedrock or pre-1.20.5 client, or an observe-only player, which the probe never asks. */
+        UNSUPPORTED,
+        /** The probe may still run this connection, or is waiting for the client's answer. */
+        PENDING,
+        /** The probe's window closed without an answer; it does not run again this connection. */
+        MISSED
+    }
+
+    /** Why nothing is known yet, on the player's packet thread. */
+    public Wait waiting() {
+        if (!CultAPI.INSTANCE.getConfigManager().isClientModProbe()) return Wait.OFF;
+        if (!supported()) return Wait.UNSUPPORTED;
+        return done ? Wait.MISSED : Wait.PENDING;
+    }
+
     /**
      * A movement's look. MouseHandler#turnPlayer turns the player only while no screen holds the mouse, so a tick whose
      * look changed had no chat, pause menu, inventory or loading screen open, which the server does not track.
@@ -150,11 +169,15 @@ public final class ModProbe {
     /** Whether a probe bundle may go out now: nothing the server knows of is on the client's screen. */
     private boolean mayProbe() {
         return CultAPI.INSTANCE.getConfigManager().isClientModProbe()
-                && !player.isBedrockMovement()
-                && !player.isObserveOnly()
-                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_20_5)
+                && supported()
                 && player.canSendPlayPackets()
                 && player.openWindow.screenFree();
+    }
+
+    private boolean supported() {
+        return !player.isBedrockMovement()
+                && !player.isObserveOnly()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_20_5);
     }
 
     private boolean send(List<Name> names) {
