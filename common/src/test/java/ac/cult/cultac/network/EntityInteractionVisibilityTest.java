@@ -512,6 +512,7 @@ class EntityInteractionVisibilityTest {
             try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
                 JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", client);
                 setup.spawn(42, "minecraft:wind_charge", new Vec3d(.5, 65.5, 1), Vec3d.ZERO);
+                for (int tick = 0; tick < 5; tick++) setup.clientTick();
                 setup.look(0, 0);
                 setup.attack(42);
                 setup.clientTick();
@@ -521,6 +522,62 @@ class EntityInteractionVisibilityTest {
                 assertEquals(65.5, charge.y, 1.0E-9);
                 assertEquals(deflects, setup.route(42, InteractAction.INTERACT_AT).isCancelled(), client.toString());
             }
+        }
+    }
+
+    @Test
+    void aWindChargeTheClientAttacksInItsFirstFiveTicksKeepsItsCourseOn1_21_11() throws Exception {
+        for (int age = 0; age <= 5; age++) {
+            try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+                JavaTickFixture.setField(
+                        CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_1_21_11);
+                setup.spawn(42, "minecraft:wind_charge", new Vec3d(.5, 65.5, 1), new Vec3d(0, .1, 0));
+                for (int tick = 0; tick < age; tick++) setup.clientTick();
+                setup.look(0, 0);
+                setup.attack(42);
+                setup.clientTick();
+                var charge = setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition;
+                assertEquals(age < 5 ? 1 : 2, charge.z, 1.0E-9, "age " + age);
+            }
+        }
+    }
+
+    @Test
+    void aSecondHitOnAWindChargeInItsFirstFiveTicksIsJudgedOnItsCourse() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_1_21_11);
+            var check = setup.player.checkManager.getCheck(AttackEntityVisibility.class);
+            check.setEnabled(true);
+            // Rising 1 a tick beside the player: a deflection along the look (+z) would carry it 3 away by the
+            // second hit, past the reach of its grown box.
+            setup.spawn(42, "minecraft:wind_charge", new Vec3d(.5, 64.5, 1.5), new Vec3d(0, 1, 0));
+            setup.look(0, 0);
+            setup.attack(42);
+            assertEquals(0, check.violations);
+            for (int tick = 0; tick < 3; tick++) setup.clientTick();
+            setup.look(0, -39);
+            setup.attack(42);
+            assertEquals(0, check.violations);
+            var charge = setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition;
+            assertEquals(1.5, charge.z, 1.0E-9);
+            assertEquals(67.5, charge.y, 1.0E-9);
+        }
+    }
+
+    @Test
+    void aSecondHitOnAFreshWindChargeBeyondItsCourseStillFlags() throws Exception {
+        try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+            JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_1_21_11);
+            var check = setup.player.checkManager.getCheck(AttackEntityVisibility.class);
+            check.setEnabled(true);
+            // Flying away along +z at 1.5 a tick: the first hit leaves it on that course, 6 ahead by the second.
+            setup.spawn(42, "minecraft:wind_charge", new Vec3d(.5, 65.5, 1.5), new Vec3d(0, 0, 1.5));
+            setup.look(0, 0);
+            setup.attack(42);
+            assertEquals(0, check.violations);
+            for (int tick = 0; tick < 3; tick++) setup.clientTick();
+            setup.attack(42);
+            assertEquals(1, check.violations);
         }
     }
 
@@ -604,6 +661,7 @@ class EntityInteractionVisibilityTest {
             var attacks = setup.player.checkManager.getCheck(AttackEntityVisibility.class);
             attacks.setEnabled(true);
             setup.spawn(42, "minecraft:wind_charge", new Vec3d(.5, 65.5, 6), Vec3d.ZERO);
+            for (int tick = 0; tick < 5; tick++) setup.clientTick();
             // Facing away, so the deflection brings the charge back toward the player.
             setup.look(180, 0);
             assertTrue(setup.attack(42).isCancelled());
