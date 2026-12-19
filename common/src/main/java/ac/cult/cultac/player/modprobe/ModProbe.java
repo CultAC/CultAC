@@ -56,6 +56,7 @@ public final class ModProbe {
     private float lastYaw = Float.NaN;
     private float lastPitch;
     private boolean turned;
+    private boolean eligible;
     private volatile ModProbeResult result = ModProbeResult.UNKNOWN;
 
     public ModProbe(CultPlayer player) {
@@ -75,7 +76,7 @@ public final class ModProbe {
     public enum Wait {
         /** client-mod-probe is off. */
         OFF,
-        /** A Bedrock client, a pre-1.21.2 client that ended no tick, or an observe-only player: never asked. */
+        /** A Bedrock or pre-1.20.5 client, a pre-1.21.2 client that ended no tick, or an observe-only player. */
         UNSUPPORTED,
         /** The probe may still run this connection, or is waiting for the client's answer. */
         PENDING,
@@ -86,8 +87,8 @@ public final class ModProbe {
     /** Why nothing is known yet, on the player's packet thread. */
     public Wait waiting() {
         if (!CultAPI.INSTANCE.getConfigManager().isClientModProbe()) return Wait.OFF;
-        if (done) return Wait.MISSED;
-        return supported() ? Wait.PENDING : Wait.UNSUPPORTED;
+        if (!(done && eligible) && !supported()) return Wait.UNSUPPORTED;
+        return done ? Wait.MISSED : Wait.PENDING;
     }
 
     /**
@@ -124,6 +125,7 @@ public final class ModProbe {
         turned = false;
         if (done || pending != null) return;
         if (++ticks < FIRST_TICK) return;
+        if (!eligible) eligible = supported();
         if (ticks > LAST_TICK) {
             if (retry != null) finishAnswered();
             done = true;

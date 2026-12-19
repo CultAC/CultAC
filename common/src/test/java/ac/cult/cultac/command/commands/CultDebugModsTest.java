@@ -237,4 +237,13 @@ class CultDebugModsTest {
         });
         assertTrue(line.contains(": not run, or the client gave no answer"), line);
     }
+
+    @Test
+    void aClientNeverAskedStaysUnsupportedAfterTheWindow() throws Exception {
+        String line = probeLine(true, player -> {
+            version(player, ClientVersion.V_1_20_3);
+            for (int tick = 0; tick < 1300; tick++) player.modProbe.clientTickEnded();
+        });
+        assertTrue(line.contains("Mod check cannot ask"), line);
+    }
 }
