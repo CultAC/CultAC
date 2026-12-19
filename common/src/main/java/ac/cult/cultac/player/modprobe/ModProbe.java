@@ -156,12 +156,12 @@ public final class ModProbe {
         CultPlayer.TrackedTransaction proof = player.createTrackedTransactionPacketForBundle();
         if (proof == null) return false;
         List<CultWrite> writes = new ArrayList<>(names.size() + 3);
-        writes.add(new CultWrite(new ClientboundOpenScreen(WINDOW, MENU), false));
+        writes.add(new CultWrite(new ClientboundOpenScreen(WINDOW, MENU), true));
         for (int index = 0; index < names.size(); index++) {
             writes.add(new CultWrite(
-                    new InventoryPackets.Slot(WINDOW, 0, 0, item(prefix(index), names.get(index).keys)), false));
+                    new InventoryPackets.Slot(WINDOW, 0, 0, item(prefix(index), names.get(index).keys)), true));
         }
-        writes.add(new CultWrite(new ClientboundContainerClose(WINDOW), false));
+        writes.add(new CultWrite(new ClientboundContainerClose(WINDOW), true));
         writes.add(proof.packet());
         pending = names;
         player.latencyUtils.addRealTimeTask(proof.transaction(), this::answered);

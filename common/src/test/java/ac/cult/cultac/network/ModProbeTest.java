@@ -207,6 +207,8 @@ class ModProbeTest {
         assertEquals("minecraft:anvil", open.menuType());
         int last = writes.size() - 1;
         assertInstanceOf(ClientboundPing.class, writes.get(last).packet());
+        // A send handler answering a write with its own transaction gets a pong ahead of this round's proof.
+        for (CultWrite write : writes.subList(0, last)) assertTrue(write.silent());
         assertEquals(
                 new ClientboundContainerClose(open.containerId()),
                 writes.get(last - 1).packet());
