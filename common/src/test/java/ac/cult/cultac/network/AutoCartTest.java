@@ -62,8 +62,7 @@ class AutoCartTest {
             w.useItem(Hand.MAIN_HAND);
             w.tickEnd();
         });
-        assertShapes(observed, "cart_and_switch", "cycle");
-        assertTrue(observed.get(1).contains("cartToShot=0,"), observed.toString());
+        assertShapes(observed, "cart_and_switch");
     }
 
     @Test
@@ -76,9 +75,8 @@ class AutoCartTest {
             w.useItem(Hand.OFF_HAND);
             w.tickEnd();
         });
-        assertShapes(observed, "cart_and_switch", "cycle");
+        assertShapes(observed, "cart_and_switch");
         assertTrue(observed.getFirst().contains("hand=OFF_HAND"), observed.toString());
-        assertTrue(observed.get(1).contains("cartHand=OFF_HAND, shotHand=OFF_HAND"), observed.toString());
     }
 
     @Test
@@ -143,15 +141,13 @@ class AutoCartTest {
      * whose use_item_on passes before its use_item. Only the cycle is observed.
      */
     @Test
-    void aRailACartAndAShotOnThreeTicksAreObservedAsACycleOnly() throws Exception {
+    void aRailACartAndAShotOnThreeTicksAreSilent() throws Exception {
         var observed = withAndWithout(AutoCartTest::vanillaCycle);
-        assertShapes(observed, "cycle");
-        assertTrue(observed.getFirst().startsWith("shape=cycle, railToCart=1, cartToShot=1,"), observed.toString());
-        assertTrue(observed.getFirst().contains("cartHand=MAIN_HAND, shotHand=MAIN_HAND"), observed.toString());
+        assertShapes(observed);
     }
 
     @Test
-    void theCyclesLookChangeAndLargestTurnAreObserved() throws Exception {
+    void turningDuringACycleIsSilent() throws Exception {
         var observed = withAndWithout(w -> {
             w.look(0, 0);
             w.useOnFloor();
@@ -165,13 +161,11 @@ class AutoCartTest {
             w.useItem(Hand.MAIN_HAND);
             w.tickEnd();
         });
-        assertShapes(observed, "cycle");
-        assertTrue(observed.getFirst().contains("look=10"), observed.toString());
-        assertTrue(observed.getFirst().contains("maxTurn=30"), observed.toString());
+        assertShapes(observed);
     }
 
     @Test
-    void aShotAfterTwoCartsIsTimedFromTheLatest() throws Exception {
+    void aShotAfterTwoCartsOnEarlierTicksIsSilent() throws Exception {
         var observed = withAndWithout(w -> {
             w.select(CART_SLOT);
             w.useOnRail();
@@ -182,24 +176,23 @@ class AutoCartTest {
             w.useItem(Hand.MAIN_HAND);
             w.tickEnd();
         });
-        assertShapes(observed, "cycle");
-        assertTrue(observed.getFirst().startsWith("shape=cycle, railToCart=-1, cartToShot=1,"), observed.toString());
+        assertShapes(observed);
     }
 
     @Test
-    void aShotTwentyTicksAfterACartIsACycleAndOneMoreIsNot() throws Exception {
-        assertShapes(withAndWithout(w -> cartThenShotAfter(w, 20)), "cycle");
+    void bothSidesOfTheFormerCycleLimitAreSilent() throws Exception {
+        assertShapes(withAndWithout(w -> cartThenShotAfter(w, 20)));
         assertShapes(withAndWithout(w -> cartThenShotAfter(w, 21)));
     }
 
     @Test
-    void aCartEndsOneCycleOnly() throws Exception {
+    void twoShotsAfterACartAreSilent() throws Exception {
         var observed = withAndWithout(w -> {
             vanillaCycle(w);
             w.useItem(Hand.MAIN_HAND);
             w.tickEnd();
         });
-        assertShapes(observed, "cycle");
+        assertShapes(observed);
     }
 
     @Test
@@ -329,8 +322,7 @@ class AutoCartTest {
             w.useItem(Hand.MAIN_HAND);
             w.tickEnd();
         });
-        assertShapes(observed, "cycle");
-        assertTrue(observed.getFirst().startsWith("shape=cycle, railToCart=1, cartToShot=1,"), observed.toString());
+        assertShapes(observed);
     }
 
     @Test
@@ -386,7 +378,7 @@ class AutoCartTest {
             w.useItem(Hand.MAIN_HAND);
             w.tickEnd();
         });
-        assertShapes(observed, "cycle");
+        assertShapes(observed);
     }
 
     @Test
@@ -425,9 +417,9 @@ class AutoCartTest {
         assertEquals(without.flagEvents, off.flagEvents);
     }
 
-    /** AutoCart stops while no punishments.yml group holds it under skip-unheld-checks; the cycle still runs. */
+    /** AutoCart stops while no punishments.yml group holds it under skip-unheld-checks; the feeder still runs. */
     @Test
-    void anUnheldAutoCartLeavesTheCycleObserved() throws Exception {
+    void anUnheldAutoCartIsSilent() throws Exception {
         var observed = withAndWithout(w -> {
             autoCart(w).hold(false, true, false);
             railThenCart(w);
@@ -435,7 +427,7 @@ class AutoCartTest {
             w.useItem(Hand.MAIN_HAND);
             w.tickEnd();
         });
-        assertShapes(observed, "cycle");
+        assertShapes(observed);
     }
 
     @Test
@@ -451,6 +443,14 @@ class AutoCartTest {
             railThenCart(w);
             w.tickEnd();
         }), "cart_and_switch");
+    }
+
+    @Test
+    void repeatedFastAndIdenticalDelaysNeverRaiseLocalEvidence() throws Exception {
+        assertShapes(withAndWithout(w -> {
+            for (int i = 0; i < 16; i++) cartThenShotAfter(w, 2);
+            for (int i = 0; i < 16; i++) cartThenShotAfter(w, 5);
+        }));
     }
 
     private static void railThenCart(CartTickFixture w) {
