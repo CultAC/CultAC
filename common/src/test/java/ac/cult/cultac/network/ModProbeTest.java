@@ -64,7 +64,34 @@ class ModProbeTest {
         try (var f = new JavaTickFixture();
                 var on = enabled()) {
             for (int tick = 0; tick < SETTLE_TICKS; tick++) {
-                f.player.modProbe.looked(0, 0);
+                f.player.modProbe.looked(0, 0, false);
+                f.tickEnd();
+            }
+            assertNull(sent(f));
+        }
+    }
+
+    @Test
+    void aRiderTurnedOnlyByItsVehicleIsNotProbed() throws Exception {
+        try (var f = new JavaTickFixture();
+                var on = enabled()) {
+            for (int tick = 0; tick < SETTLE_TICKS; tick++) {
+                f.player.modProbe.looked(tick, 0, true);
+                f.tickEnd();
+            }
+            assertNull(sent(f));
+        }
+    }
+
+    @Test
+    void aLookTheServerSetIsNotATurn() throws Exception {
+        try (var f = new JavaTickFixture();
+                var on = enabled()) {
+            for (int tick = 0; tick < SETTLE_TICKS; tick++) {
+                f.player.modProbe.looked(0, 0, false);
+                if (tick % 2 == 0) f.player.modProbe.lookSet(tick, 0);
+                else f.player.modProbe.lookUnknown();
+                f.player.modProbe.looked(tick, 0, false);
                 f.tickEnd();
             }
             assertNull(sent(f));
@@ -164,7 +191,7 @@ class ModProbeTest {
     /** The probe's writes after the client turns through enough ticks, or null when none went out. */
     private List<CultWrite> settled(JavaTickFixture f) {
         for (int tick = 0; tick < SETTLE_TICKS; tick++) {
-            f.player.modProbe.looked(tick, 0);
+            f.player.modProbe.looked(tick, 0, false);
             f.tickEnd();
         }
         return sent(f);

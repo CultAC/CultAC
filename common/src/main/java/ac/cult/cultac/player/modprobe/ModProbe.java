@@ -75,10 +75,24 @@ public final class ModProbe {
      * A movement's look. MouseHandler#turnPlayer turns the player only while no screen holds the mouse, so a tick whose
      * look changed had no chat, pause menu, inventory or loading screen open, which the server does not track.
      */
-    public void looked(float yaw, float pitch) {
-        if (!Float.isNaN(lastYaw) && (yaw != lastYaw || pitch != lastPitch)) turned = true;
+    public void looked(float yaw, float pitch, boolean riding) {
+        // Entity#positionRider turns a rider's yaw with its vehicle; no vehicle moves the pitch.
+        if (!Float.isNaN(lastYaw) && ((!riding && yaw != lastYaw) || pitch != lastPitch)) turned = true;
         lastYaw = yaw;
         lastPitch = pitch;
+    }
+
+    /** A look the server set: a teleport's acknowledged look, or the start of the next movement's look. */
+    public void lookSet(float yaw, float pitch) {
+        lastYaw = yaw;
+        lastPitch = pitch;
+        turned = false;
+    }
+
+    /** The client turned to a look the server does not know yet; the next movement's look is not the mouse's. */
+    public void lookUnknown() {
+        lastYaw = Float.NaN;
+        turned = false;
     }
 
     public void clientTickEnded() {
