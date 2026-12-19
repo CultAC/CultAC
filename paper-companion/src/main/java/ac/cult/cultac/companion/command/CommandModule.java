@@ -6,6 +6,7 @@ import ac.cult.cultac.bridge.protocol.ServerCapability;
 import ac.cult.cultac.companion.api.ApiModule;
 import ac.cult.cultac.companion.bridge.CompanionBridge;
 import com.destroystokyo.paper.event.server.AsyncTabCompleteEvent;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -17,16 +18,18 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.command.BlockCommandSender;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.command.RemoteConsoleCommandSender;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.scheduler.BukkitTask;
 import org.jetbrains.annotations.Nullable;
 
 /** Registers the /cult command family and forwards it to the proxy. */
@@ -37,12 +40,13 @@ public final class CommandModule {
     static final Component SENT_TO_LOG =
             Component.text("Sent to the CultAC proxy; the output goes to this server's log");
     private static final long SWEEP_TICKS = 20;
+    private static final long MILLIS_PER_TICK = 50;
 
     private static List<String> roots = CommandRoots.DEFAULT;
 
     private static CommandRelay relay;
     private static Listener completions;
-    private static BukkitTask sweeper;
+    private static ScheduledTask sweeper;
 
     private CommandModule() {}
 
@@ -86,8 +90,13 @@ public final class CommandModule {
         relay = created;
         completions = listener;
         if (bridge.isEnabled()) {
-            sweeper =
-                    Bukkit.getScheduler().runTaskTimerAsynchronously(plugin, created::sweep, SWEEP_TICKS, SWEEP_TICKS);
+            sweeper = Bukkit.getAsyncScheduler()
+                    .runAtFixedRate(
+                            plugin,
+                            scheduled -> created.sweep(),
+                            SWEEP_TICKS * MILLIS_PER_TICK,
+                            SWEEP_TICKS * MILLIS_PER_TICK,
+                            TimeUnit.MILLISECONDS);
         }
     }
 
@@ -137,7 +146,8 @@ public final class CommandModule {
 
     /**
      * Console output is thread-safe; RCON output goes to the server log, as the RCON reply is already sent when the proxy
-     * answers; every other sender hears back on the main thread, in order.
+     * answers; every other sender hears back in order on the thread that owns it: an entity's own, a command block's
+     * region, else the global region.
      */
     private static Consumer<Component> output(Plugin plugin, CommandSender sender) {
         if (sender instanceof ConsoleCommandSender) return sender::sendMessage;
@@ -147,8 +157,19 @@ public final class CommandModule {
                     logger.info(PlainTextComponentSerializer.plainText().serialize(message));
         }
         return message -> {
-            if (Bukkit.isPrimaryThread()) sender.sendMessage(message);
-            else if (plugin.isEnabled()) Bukkit.getScheduler().runTask(plugin, () -> sender.sendMessage(message));
+            Runnable send = () -> sender.sendMessage(message);
+            if (sender instanceof Entity entity) {
+                if (Bukkit.isOwnedByCurrentRegion(entity)) send.run();
+                else if (plugin.isEnabled()) entity.getScheduler().run(plugin, scheduled -> send.run(), null);
+            } else if (sender instanceof BlockCommandSender block) {
+                Location location = block.getBlock().getLocation();
+                if (Bukkit.isOwnedByCurrentRegion(location)) send.run();
+                else if (plugin.isEnabled()) Bukkit.getRegionScheduler().execute(plugin, location, send);
+            } else if (Bukkit.isGlobalTickThread()) {
+                send.run();
+            } else if (plugin.isEnabled()) {
+                Bukkit.getGlobalRegionScheduler().execute(plugin, send);
+            }
         };
     }
 
