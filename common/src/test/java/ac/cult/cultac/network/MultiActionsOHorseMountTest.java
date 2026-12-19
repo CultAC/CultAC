@@ -2,10 +2,13 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsO;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.modprobe.ModProbe;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -21,6 +24,7 @@ import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -264,6 +268,28 @@ class MultiActionsOHorseMountTest {
         f.pongThrough(f.player.lastTransactionSent.get());
     }
 
+    @Test
+    void theLookAServerMountGivesIsNoMouseTurnForTheModProbe() throws Exception {
+        try (var f = inventoryOpen()) {
+            f.player.modProbe.lookSet(YAW, PITCH);
+            mount(f);
+            mount(f);
+            look(f, 90.0f, 0.0f);
+            assertFalse(probeSawATurn(f));
+        }
+    }
+
+    @Test
+    void aRidersPitchTurnPastTheMountLookIsAMouseTurnForTheModProbe() throws Exception {
+        try (var f = inventoryOpen()) {
+            f.player.modProbe.lookSet(YAW, PITCH);
+            mount(f);
+            mount(f);
+            look(f, 90.0f, 5.0f);
+            assertTrue(probeSawATurn(f));
+        }
+    }
+
     private static JavaTickFixture inventoryOpen() throws Exception {
         return inventoryOpen(SUMMONED, false);
     }
@@ -318,6 +344,12 @@ class MultiActionsOHorseMountTest {
     private static void look(JavaTickFixture f, float yaw, float pitch) {
         var rot = new ServerboundMovePlayer(0, 0, 0, yaw, pitch, false, false, false, true);
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+    }
+
+    private static boolean probeSawATurn(JavaTickFixture f) throws Exception {
+        Field turned = ModProbe.class.getDeclaredField("turned");
+        turned.setAccessible(true);
+        return turned.getBoolean(f.player.modProbe);
     }
 
     private static double violations(JavaTickFixture f) {
