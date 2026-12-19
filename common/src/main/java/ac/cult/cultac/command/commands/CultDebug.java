@@ -359,10 +359,29 @@ public class CultDebug implements BuildableCommand {
         ModProbeResult probe = target.modProbe.result();
         switch (probe.state()) {
             case UNKNOWN ->
-                sender.sendMessage(line(
-                        target,
-                        "debug-mods-probe-unknown",
-                        "%prefix% &bMod check for &f%player%&b: not run, or the client gave no answer"));
+                sender.sendMessage(
+                        switch (target.modProbe.waiting()) {
+                            case OFF ->
+                                line(
+                                        target,
+                                        "debug-mods-probe-off",
+                                        "%prefix% &bMod check is off on this server (client-mod-probe in config.yml)");
+                            case UNSUPPORTED ->
+                                line(
+                                        target,
+                                        "debug-mods-probe-unsupported",
+                                        "%prefix% &bMod check cannot ask &f%player%&b: Bedrock, a client older than 1.21.2, or observe-only");
+                            case PENDING ->
+                                line(
+                                        target,
+                                        "debug-mods-probe-pending",
+                                        "%prefix% &bMod check for &f%player%&b: pending. It runs once they turn the camera with no screen open, within a minute of joining");
+                            case MISSED ->
+                                line(
+                                        target,
+                                        "debug-mods-probe-unknown",
+                                        "%prefix% &bMod check for &f%player%&b: not run, or the client gave no answer");
+                        });
             case UNRELIABLE ->
                 sender.sendMessage(line(
                         target,

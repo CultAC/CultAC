@@ -56,6 +56,7 @@ public final class ModProbe {
     private float lastYaw = Float.NaN;
     private float lastPitch;
     private boolean turned;
+    private boolean eligible;
     private volatile ModProbeResult result = ModProbeResult.UNKNOWN;
 
     public ModProbe(CultPlayer player) {
@@ -69,6 +70,25 @@ public final class ModProbe {
 
     public ModProbeResult result() {
         return result;
+    }
+
+    /** Why {@link #result()} is still {@link ModProbeResult#UNKNOWN}. */
+    public enum Wait {
+        /** client-mod-probe is off. */
+        OFF,
+        /** A Bedrock or pre-1.20.5 client, a pre-1.21.2 client that ended no tick, or an observe-only player. */
+        UNSUPPORTED,
+        /** The probe may still run this connection, or is waiting for the client's answer. */
+        PENDING,
+        /** The probe's window closed without an answer; it does not run again this connection. */
+        MISSED
+    }
+
+    /** Why nothing is known yet, on the player's packet thread. */
+    public Wait waiting() {
+        if (!CultAPI.INSTANCE.getConfigManager().isClientModProbe()) return Wait.OFF;
+        if (!(done && eligible) && !supported()) return Wait.UNSUPPORTED;
+        return done ? Wait.MISSED : Wait.PENDING;
     }
 
     /**
@@ -105,6 +125,7 @@ public final class ModProbe {
         turned = false;
         if (done || pending != null) return;
         if (++ticks < FIRST_TICK) return;
+        if (!eligible) eligible = supported();
         if (ticks > LAST_TICK) {
             if (retry != null) finishAnswered();
             done = true;
@@ -150,11 +171,17 @@ public final class ModProbe {
     /** Whether a probe bundle may go out now: nothing the server knows of is on the client's screen. */
     private boolean mayProbe() {
         return CultAPI.INSTANCE.getConfigManager().isClientModProbe()
-                && !player.isBedrockMovement()
-                && !player.isObserveOnly()
-                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_20_5)
+                && supported()
                 && player.canSendPlayPackets()
                 && player.openWindow.screenFree();
+    }
+
+    /** The probe counts its window in client tick ends, which a client before 1.21.2 may never send. */
+    private boolean supported() {
+        return !player.isBedrockMovement()
+                && !player.isObserveOnly()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_20_5)
+                && (ticks > 0 || player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2));
     }
 
     private boolean send(List<Name> names) {

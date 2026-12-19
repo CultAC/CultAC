@@ -8,16 +8,20 @@ import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.ClientMod;
 import ac.cult.cultac.bridge.protocol.BridgeMessage.ClientMods;
 import ac.cult.cultac.checks.impl.misc.ClientBrand;
+import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.network.TestUsers;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.network.routing.PlainPlaceholders;
 import ac.cult.cultac.platform.api.sender.Sender;
 import ac.cult.cultac.player.CultPlayer;
 import ac.grim.grimac.api.GrimUser;
 import io.netty.channel.embedded.EmbeddedChannel;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
@@ -150,5 +154,96 @@ class CultDebugModsTest {
         assertTrue(all.stream().anyMatch(s -> s.contains("Sodium")));
         assertTrue(all.stream().anyMatch(s -> s.contains("Example")));
         assertFalse(all.stream().anyMatch(s -> s.contains("hidden")));
+    }
+
+    private static String probeLine(boolean enabled, Consumer<CultPlayer> setup) throws Exception {
+        OfflineCultTestBootstrap.installConfig();
+        BaseConfigManager manager = CultAPI.INSTANCE.getConfigManager();
+        Field field = BaseConfigManager.class.getDeclaredField("clientModProbe");
+        field.setAccessible(true);
+        boolean before = field.getBoolean(manager);
+        field.setBoolean(manager, enabled);
+        var channel = new EmbeddedChannel();
+        try (var placeholders = new PlainPlaceholders()) {
+            CultPlayer player = new CultPlayer(TestUsers.create(new User.Profile(UUID.randomUUID(), "Alice"), channel));
+            setup.accept(player);
+            Sender sender = mock(Sender.class);
+            var method = CultDebug.class.getDeclaredMethod("sendProbe", Sender.class, CultPlayer.class);
+            method.setAccessible(true);
+            method.invoke(null, sender, player);
+            var message = ArgumentCaptor.forClass(Component.class);
+            verify(sender).sendMessage(message.capture());
+            return PlainTextComponentSerializer.plainText().serialize(message.getValue());
+        } finally {
+            field.setBoolean(manager, before);
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    @Test
+    void aProbeThatIsOffSaysSo() throws Exception {
+        assertTrue(probeLine(false, player -> {}).contains("Mod check is off on this server"));
+    }
+
+    @Test
+    void aProbeThatMayStillRunIsPending() throws Exception {
+        assertTrue(probeLine(true, player -> {}).contains(": pending. It runs once"));
+    }
+
+    @Test
+    void aProbeWhoseWindowClosedUnansweredWasNotRun() throws Exception {
+        String line = probeLine(true, player -> {
+            for (int tick = 0; tick < 1300; tick++) player.modProbe.clientTickEnded();
+        });
+        assertTrue(line.contains(": not run, or the client gave no answer"), line);
+    }
+
+    private static void version(CultPlayer player, ClientVersion version) {
+        try {
+            Field field = CultPlayer.class.getDeclaredField("resolvedClientVersion");
+            field.setAccessible(true);
+            field.set(player, version);
+        } catch (ReflectiveOperationException exception) {
+            throw new AssertionError(exception);
+        }
+    }
+
+    @Test
+    void aClientOlderThan1_20_5IsNeverAsked() throws Exception {
+        String line = probeLine(true, player -> version(player, ClientVersion.V_1_20_3));
+        assertTrue(line.contains("Mod check cannot ask"), line);
+    }
+
+    @Test
+    void aClientBefore1_21_2ThatEndsNoTickIsNeverAsked() throws Exception {
+        String line = probeLine(true, player -> version(player, ClientVersion.V_1_21));
+        assertTrue(line.contains("Mod check cannot ask"), line);
+    }
+
+    @Test
+    void aClientBefore1_21_2WhoseTicksEndIsPending() throws Exception {
+        String line = probeLine(true, player -> {
+            version(player, ClientVersion.V_1_21);
+            player.modProbe.clientTickEnded();
+        });
+        assertTrue(line.contains(": pending. It runs once"), line);
+    }
+
+    @Test
+    void aClosedWindowStaysNotRunWhateverTheClient() throws Exception {
+        String line = probeLine(true, player -> {
+            for (int tick = 0; tick < 1300; tick++) player.modProbe.clientTickEnded();
+            version(player, ClientVersion.V_1_20_3);
+        });
+        assertTrue(line.contains(": not run, or the client gave no answer"), line);
+    }
+
+    @Test
+    void aClientNeverAskedStaysUnsupportedAfterTheWindow() throws Exception {
+        String line = probeLine(true, player -> {
+            version(player, ClientVersion.V_1_20_3);
+            for (int tick = 0; tick < 1300; tick++) player.modProbe.clientTickEnded();
+        });
+        assertTrue(line.contains("Mod check cannot ask"), line);
     }
 }
