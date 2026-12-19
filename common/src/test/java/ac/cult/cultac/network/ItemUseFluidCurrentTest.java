@@ -24,6 +24,7 @@ import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.ClientVersionFixtures;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -52,6 +53,8 @@ class ItemUseFluidCurrentTest {
      * fluid stands above 0.4 of the box, and the player's mean of one cell scales by 0.014.
      */
     private static final Vec3 WEST_CURRENT = new Vec3(-0.014, 0.0, 0.0);
+    /** A carry {@link #WEST_CURRENT} leaves at (-0.002, 0, 0.001), under LivingEntity#aiStep's movement threshold. */
+    private static final Vec3 CARRY = new Vec3(0.012, 0.0, 0.001);
 
     /** Its move this tick beside an unknown world: the shield's input with a current of unknown direction. */
     @Test
@@ -183,6 +186,105 @@ class ItemUseFluidCurrentTest {
         }
     }
 
+    /**
+     * Without Depth Strider, carrying (0.012, 0, 0.001) into the westward current: Entity#baseTick pushes it to
+     * (-0.002, 0, 0.001), under LivingEntity#aiStep's 9.0E-6 squared horizontal threshold, so aiStep zeroes the
+     * current with the carried velocity and travel moves by the shield's input alone.
+     */
+    @Test
+    void theCurrentZeroedByTheMovementThresholdLeavesTheShieldsInputAlone() {
+        try (var fixture = fixture()) {
+            var player = blocking(fixture);
+            flowingWest(player);
+            assertFalse(fromThresholdedCarry(player, forward(0.02 * 0.98F * 0.2F)));
+        }
+    }
+
+    /** The same zeroed carry beside the full input, as a client that ignores the shield's slowdown moves. */
+    @Test
+    void anUnslowedMoveAfterTheCurrentIsZeroedIsNoSlow() {
+        try (var fixture = fixture()) {
+            var player = blocking(fixture);
+            flowingWest(player);
+            assertTrue(fromThresholdedCarry(player, forward(0.02 * 0.98F)));
+        }
+    }
+
+    /** Input past the shield's square after the zeroed carry still flags. */
+    @Test
+    void aPartialNoSlowAfterTheCurrentIsZeroedIsNoSlow() {
+        try (var fixture = fixture()) {
+            var player = blocking(fixture);
+            flowingWest(player);
+            assertTrue(fromThresholdedCarry(player, forward(0.02 * 0.98F * 0.2F + 0.012)));
+        }
+    }
+
+    /**
+     * A zeroed carry of (0.02, 0, 0) the current leaves at (0.006, 0, 0), above the threshold: the current stays in the
+     * measure, so the shield's input alone, missing it, flags.
+     */
+    @Test
+    void aCarryTheCurrentLeavesAboveTheThresholdKeepsTheCurrent() {
+        try (var fixture = fixture()) {
+            var player = blocking(fixture);
+            flowingWest(player);
+            assertTrue(fromZeroedCarry(player, new Vec3(0.02, 0.0, 0.0), forward(0.02 * 0.98F * 0.2F)));
+        }
+    }
+
+    /**
+     * A 1.21.4 client's zeroed carry keeps the current in the measure: the shield's input with the current is not
+     * NoSlow, and the shield's input alone is.
+     */
+    @Test
+    void aClientBefore1215KeepsTheCurrentAfterAZeroedCarry() {
+        try (var fixture = fixture()) {
+            var player = blocking(fixture);
+            flowingWest(player);
+            Vec3 slowed = forward(0.02 * 0.98F * 0.2F);
+            assertFalse(fromZeroedCarry(player, ClientVersion.V_1_21_4, CARRY, slowed.add(WEST_CURRENT)));
+            assertTrue(fromZeroedCarry(player, ClientVersion.V_1_21_4, CARRY, slowed));
+        }
+    }
+
+    /** A 26.4 client's summed impulses keep the current in the measure after a zeroed carry. */
+    @Test
+    void aSummedImpulseClientKeepsTheCurrentAfterAZeroedCarry() {
+        try (var fixture = fixture()) {
+            var player = blocking(fixture);
+            flowingWest(player);
+            Vec3 slowed = forward(0.02 * 0.98F * 0.2F);
+            assertFalse(fromZeroedCarry(player, ClientVersion.V_26_4, CARRY, slowed.add(WEST_CURRENT)));
+            assertTrue(fromZeroedCarry(player, ClientVersion.V_26_4, CARRY, slowed));
+        }
+    }
+
+    private static boolean fromThresholdedCarry(CultPlayer player, Vec3 target) {
+        return fromZeroedCarry(player, CARRY, target);
+    }
+
+    private static boolean fromZeroedCarry(CultPlayer player, Vec3 carried, Vec3 target) {
+        return fromZeroedCarry(player, ClientVersion.V_1_21_11, carried, target);
+    }
+
+    /**
+     * One tick of a {@code version} client at getSpeed() 0.02 from {@code carried}, zeroed by aiStep's movement
+     * threshold; Entity#updateFluidHeightAndDoFluidPushing adds one mean current before 26.4.
+     */
+    private static boolean fromZeroedCarry(CultPlayer player, ClientVersion version, Vec3 carried, Vec3 target) {
+        ClientVersionFixtures.setClientVersion(player, version);
+        var start = new PredVector(carried).withXYZ(0.0, 0.0, 0.0, "Inertia threshold");
+        return flags(player, target, FEET, DesyncStatus.TRUE, 0.02, start, version, result -> {});
+    }
+
+    /** The forward key's LivingEntity#moveRelative at {@code speed}. */
+    private static Vec3 forward(double speed) {
+        double f = Math.sin(YAW * 0.017453292F);
+        double g = Math.cos(YAW * 0.017453292F);
+        return new Vec3(-speed * f, 0.0, speed * g);
+    }
+
     private static void pongThrough(CultPlayer player) {
         for (int id = player.lastTransactionReceived.get() + 1; id <= player.lastTransactionSent.get(); id++) {
             player.lastTransactionReceived.set(id);
@@ -258,6 +360,19 @@ class ItemUseFluidCurrentTest {
             DesyncStatus lastFlowing,
             double speed,
             Consumer<PredictionResult> trace) {
+        return flags(
+                player, target, start, lastFlowing, speed, new PredVector(Vec3.ZERO), ClientVersion.V_1_21_11, trace);
+    }
+
+    private static boolean flags(
+            CultPlayer player,
+            Vec3 target,
+            Vec3 start,
+            DesyncStatus lastFlowing,
+            double speed,
+            PredVector velocity,
+            ClientVersion version,
+            Consumer<PredictionResult> trace) {
         var check = player.checkManager.getListener(NoSlow.class);
         double before = check.violations;
         player.packetStateData.acceptedClientTick++;
@@ -266,7 +381,7 @@ class ItemUseFluidCurrentTest {
         when(world.getInFlowingLiquid()).thenReturn(DesyncStatus.TRUE);
         var context = mock(SimulationContext.class);
         when(context.getItemUse()).thenReturn(snapshot);
-        when(context.getVersion()).thenReturn(ClientVersion.V_1_21_11);
+        when(context.getVersion()).thenReturn(version);
         when(context.getXRot()).thenReturn(YAW);
         when(context.getWorldData()).thenReturn(world);
         when(context.getMaxSprintInputSpeed(any(), any())).thenReturn(speed);
@@ -280,7 +395,6 @@ class ItemUseFluidCurrentTest {
         var last = mock(PredictionResult.class);
         when(last.getSimulationContext()).thenReturn(lastContext);
         var realities = new ArrayList<PredictionResult>();
-        var velocity = new PredVector(Vec3.ZERO);
         var result = new PredictionResult(player, velocity, context, target, null, realities, realities);
         trace.accept(result);
         result.setProfilePredictionVector(

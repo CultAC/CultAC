@@ -3,12 +3,14 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 import ac.cult.cultac.checks.impl.prediction.ItemUseBurstResult;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.FluidPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.InsideBlock;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.UncertaintyHelper;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
+import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -16,6 +18,7 @@ import java.util.List;
 public final class ItemUseInput {
     private static final double INVERSE_GOLDEN_RATIO = (Math.sqrt(5) - 1) / 2;
     private static final int GOLDEN_SECTION_STEPS = 80;
+    private static final String INERTIA_THRESHOLD = "Inertia threshold";
 
     private ItemUseInput() {}
 
@@ -47,9 +50,28 @@ public final class ItemUseInput {
         double z = before.z - disks[1];
         Vec3 push = FluidPush.resolvedCurrent(result.getPlayer(), result.getSimulationContext(), current);
         if (push == null) return new Base(x, z, 0, 0, disks[2] + current.radius());
-        double pushX = unclipped(result, Collisions.Axis.X, push.x);
-        double pushZ = unclipped(result, Collisions.Axis.Z, push.z);
+        Vec3 kept = unthresholded(result, before, push);
+        double pushX = unclipped(result, Collisions.Axis.X, kept.x);
+        double pushZ = unclipped(result, Collisions.Axis.Z, kept.z);
         return new Base(x + pushX, z + pushZ, pushX, pushZ, disks[2] + current.carriedReach());
+    }
+
+    /**
+     * The push less what LivingEntity#aiStep zeroes: Entity#baseTick adds the current to the carried velocity before
+     * aiStep's movement threshold, which from 1.21.5 zeroes x and z together for a player whose pushed velocity is
+     * under it, so a start {@code before}'s lineage zeroed there holds none of the current.
+     */
+    private static Vec3 unthresholded(PredictionResult result, PredVector before, Vec3 push) {
+        ClientVersion version = result.getSimulationContext().getVersion();
+        if (version.isOlderThan(ClientVersion.V_1_21_5) || WaterCurrent.sumsImpulses(result.getPlayer())) return push;
+        if (!before.reasonMovedAxisSince(INERTIA_THRESHOLD, null, true)
+                && !before.reasonMovedAxisSince(INERTIA_THRESHOLD, null, false)) {
+            return push;
+        }
+        Vec3 carried = before.vectorBeforeFirstReason(INERTIA_THRESHOLD);
+        PredVector tested =
+                VelocityTransformer.applyMovementThreshold(new PredVector(carried.add(push)), version, true);
+        return tested.x == 0 && tested.z == 0 ? new Vec3(0, push.y, 0) : push;
     }
 
     /**
