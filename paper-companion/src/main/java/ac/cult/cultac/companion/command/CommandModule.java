@@ -18,8 +18,6 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
-import org.bukkit.Location;
-import org.bukkit.command.BlockCommandSender;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.ConsoleCommandSender;
 import org.bukkit.command.RemoteConsoleCommandSender;
@@ -146,8 +144,7 @@ public final class CommandModule {
 
     /**
      * Console output is thread-safe; RCON output goes to the server log, as the RCON reply is already sent when the proxy
-     * answers; every other sender hears back in order on the thread that owns it: an entity's own, a command block's
-     * region, else the global region.
+     * answers; a player hears back in order on its own thread, any other sender on the global region.
      */
     private static Consumer<Component> output(Plugin plugin, CommandSender sender) {
         if (sender instanceof ConsoleCommandSender) return sender::sendMessage;
@@ -161,10 +158,6 @@ public final class CommandModule {
             if (sender instanceof Entity entity) {
                 if (Bukkit.isOwnedByCurrentRegion(entity)) send.run();
                 else if (plugin.isEnabled()) entity.getScheduler().run(plugin, scheduled -> send.run(), null);
-            } else if (sender instanceof BlockCommandSender block) {
-                Location location = block.getBlock().getLocation();
-                if (Bukkit.isOwnedByCurrentRegion(location)) send.run();
-                else if (plugin.isEnabled()) Bukkit.getRegionScheduler().execute(plugin, location, send);
             } else if (Bukkit.isGlobalTickThread()) {
                 send.run();
             } else if (plugin.isEnabled()) {

@@ -3,7 +3,8 @@ version: ${version}
 main: ac.cult.cultac.companion.CompanionPlugin
 api-version: '1.13'
 load: STARTUP
-# Every task runs on Paper's region-aware schedulers; FoliaSafetyTest guards it.
+# Tasks run on Paper's region-aware schedulers, on the thread that owns what they touch; FoliaSafetyTest guards
+# against the legacy scheduler.
 folia-supported: true
 author: CultAC
 website: https://github.com/CultAC/CultAC

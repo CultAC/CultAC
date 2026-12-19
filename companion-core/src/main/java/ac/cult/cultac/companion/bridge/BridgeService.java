@@ -210,10 +210,10 @@ final class BridgeService implements CompanionBridge {
             return;
         }
         session.state = BridgeSession.AUTHENTICATED;
-        platform.runMain(() -> open(session));
+        platform.runOnPlayerThread(session.playerId(), () -> open(session));
     }
 
-    /** Main thread; handlers see the session before READY goes out. */
+    /** On the player's thread, so it never overlaps the player's quit; handlers see the session before READY goes out. */
     private void open(BridgeSession session) {
         if (session.state != BridgeSession.AUTHENTICATED) return;
         byte[] proof = BridgeAuth.backendHmac(secret, session.playerId(), session.backendNonce, session.proxyNonce);
@@ -264,7 +264,7 @@ final class BridgeService implements CompanionBridge {
         }
         CloudFacts facts = platform.cloudFacts();
         if (facts != null) session.send(facts);
-        platform.runForPlayer(session, () -> sendPlayerFacts(session));
+        sendPlayerFacts(session);
         if (!announcedActive) {
             announcedActive = true;
             logger.info("proxy bridge active");
@@ -337,7 +337,7 @@ final class BridgeService implements CompanionBridge {
                 ready = shrunk;
             }
         }
-        platform.runMain(() -> notifyClosed(session));
+        platform.runOnPlayerThread(session.playerId(), () -> notifyClosed(session));
     }
 
     private void notifyClosed(BridgeSession session) {
