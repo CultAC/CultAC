@@ -13,6 +13,7 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
@@ -21,6 +22,8 @@ import java.util.Set;
 
 public final class VelocityCandidates {
     private static final Vec3 NO_STUCK_SPEED = new Vec3(1.0D, 1.0D, 1.0D);
+    /** How far past the end of a move the box is tested for a block it was stopped against. */
+    private static final double CLIENT_ONLY_CONTACT = 1.0E-7D;
 
     private VelocityCandidates() {}
 
@@ -78,6 +81,7 @@ public final class VelocityCandidates {
             Vec3 diff,
             Set<Vec3> validPlayerStartingVels,
             boolean commit) {
+        Vec3 committed = diff;
         Vec3 positionOnlyDelta = result.getValidMovements().getPositionOnlyDelta();
         if (positionOnlyDelta.lengthSqr() > 1.0E-14) {
             // MCP-Reborn has a few packet-visible Entity#move paths that do not
@@ -123,6 +127,10 @@ public final class VelocityCandidates {
                         && result.getCollideAxisData().getYNeg().isLikelyCollide()
                 || result.getValidMovements().isCanStep();
         boolean isZ = result.getCollideAxisData().getZ().isLikelyCollide();
+        if (player != null && !result.isClientOnlyWorld()) {
+            isX |= meetsClientOnlyBlock(player, result, committed, true);
+            isZ |= meetsClientOnlyBlock(player, result, committed, false);
+        }
 
         // Before 1.21.2, BouncyBlock handles vertical bounce uncertainty. Do not
         // replace its falling/zero carry with a mandatory bounce from a probe.
@@ -543,6 +551,38 @@ public final class VelocityCandidates {
 
         Vec3 lastStuckSpeed = context.getLastStuckSpeed();
         return lastStuckSpeed != null && lastStuckSpeed.distanceToSqr(NO_STUCK_SPEED) > 1.0E-14;
+    }
+
+    /**
+     * Whether the box {@code movement} moved ends against a block only the client holds, on one horizontal axis in the
+     * direction it moved there. Entity#move collides in the ClientLevel, which keeps the states
+     * MultiPlayerGameMode#useItemOn predicted until the client applies the server's answer, and zeroes the deltaMovement
+     * of each axis Entity#collide shortened. Entity#collide never stops a box against a shape it already overlaps, so
+     * the box must end clear of the client's blocks and meet one only past its end.
+     */
+    private static boolean meetsClientOnlyBlock(
+            CultPlayer player, PredictionResult result, Vec3 movement, boolean xAxis) {
+        double along = xAxis ? movement.x : movement.z;
+        CompensatedWorld world = player.compensatedWorld;
+        SimulationContext context = result.getSimulationContext();
+        if (along == 0.0D
+                || context.getVehicle() != null
+                || !world.holdsClientOnly()
+                || !player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) return false;
+        Vec3 start = context.getStart();
+        Vec3 end = context.getEnd();
+        double step = Math.copySign(CLIENT_ONLY_CONTACT, along);
+        SimpleCollisionBox ended = context.getToActualPose(new SimpleCollisionBox())
+                .offset(start.x + movement.x - end.x, start.y + movement.y - end.y, start.z + movement.z - end.z);
+        SimpleCollisionBox touching = ended.copy().offset(xAxis ? step : 0.0D, 0.0D, xAxis ? 0.0D : step);
+        if (!world.showClientLevel(touching)) return false;
+        boolean clientHit;
+        try {
+            clientHit = !Collisions.isEmpty(player, touching) && Collisions.isEmpty(player, ended);
+        } finally {
+            world.setClientOnlyView(false);
+        }
+        return clientHit && Collisions.isEmpty(player, touching);
     }
 
     private static void addVelocityCandidates(
