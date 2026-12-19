@@ -273,6 +273,134 @@ class MultiActionsEBundleDropTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void theDropSwingOfAUseThatStaleServerFlagsRestartAfterAReleaseIsNotFlagged(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundleFromFullHotbar(f, 3);
+            releasedThenRestarted(f);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(0, check.violations);
+            assertEquals(1, bundleItems(hotbar(f, 1)).size());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aSecondSwingInTheTickOfAServerRestartIsFlagged(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundleFromFullHotbar(f, 3);
+            releasedThenRestarted(f);
+            swing(f, check, Hand.MAIN_HAND);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(1, check.violations);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aSwingAfterAServerRestartOfAnEmptyBundleIsFlagged(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundleFromFullHotbar(f, 1);
+            releasedThenRestarted(f);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(1, check.violations);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aSwingAfterAServerRestartOfAnotherItemIsFlagged(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundleFromFullHotbar(f, 3);
+            f.releaseUsingItem();
+            f.tick(STANDING, true);
+            f.selectHotbarSlot(4);
+            f.tick(STANDING, true);
+            SpinAttackDamageTest.livingFlags(f, (byte) 1, true);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(1, check.violations);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aSwingAfterSwitchingAwayFromAServerRestartedBundleIsFlagged(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundleFromFullHotbar(f, 3);
+            releasedThenRestarted(f);
+            f.selectHotbarSlot(0);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(1, check.violations);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void serverFlagsWhileTheClientStillUsesTheBundleRestartNothing(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            var check = useBundleFromFullHotbar(f, 3);
+            holdThrough(f, 1, 3);
+            SpinAttackDamageTest.livingFlags(f, (byte) 1, true);
+            swing(f, check, Hand.MAIN_HAND);
+            f.tick(STANDING, true);
+            assertEquals(1, check.violations);
+            assertEquals(2, bundleItems(hotbar(f, 1)).size());
+        }
+    }
+
+    /**
+     * A full hotbar with a {@code stacks}-stack bundle selected in slot 1, used in this client tick with its use swing
+     * and its drop swing, then the tick's movement.
+     */
+    private static MultiActionsE useBundleFromFullHotbar(JavaTickFixture f, int stacks) {
+        f.player.setExperimentalChecks(true);
+        f.place(STANDING, Vec3.ZERO);
+        var storage = f.player.getInventory().inventory.getInventoryStorage();
+        String[] hotbar = {
+            "minecraft:iron_sword",
+            null,
+            "minecraft:iron_axe",
+            "minecraft:iron_pickaxe",
+            "minecraft:golden_carrot",
+            "minecraft:iron_shovel",
+            "minecraft:iron_pickaxe",
+            "minecraft:paper",
+            "minecraft:torch"
+        };
+        for (int slot = 0; slot < hotbar.length; slot++) {
+            storage.setItem(
+                    Inventory.HOTBAR_OFFSET + slot,
+                    hotbar[slot] == null
+                            ? bundle("minecraft:bundle", stacks)
+                            : ItemUtil.modelItems().stack(hotbar[slot], 1));
+        }
+        f.selectHotbarSlot(1);
+        var check = f.player.checkManager.getCheck(MultiActionsE.class);
+        f.useItem(Hand.MAIN_HAND, f.player.xRot, f.player.yRot);
+        assertTrue(f.player.isClientUsingItem());
+        swing(f, check, Hand.MAIN_HAND);
+        swing(f, check, Hand.MAIN_HAND);
+        f.tick(STANDING, true);
+        assertEquals(0, check.violations);
+        return check;
+    }
+
+    /**
+     * The client releases its use; the server's using flags, sent for the use before the release reached it, reach the
+     * client after its release.
+     */
+    private static void releasedThenRestarted(JavaTickFixture f) {
+        f.releaseUsingItem();
+        f.tick(STANDING, true);
+        SpinAttackDamageTest.livingFlags(f, (byte) 1, true);
+    }
+
     /** A bundle holding {@code stacks} different stacks in {@code hand}, used in this client tick. */
     private static MultiActionsE useBundle(JavaTickFixture f, Hand hand, int stacks) {
         return useBundle(f, hand, "minecraft:bundle", stacks);

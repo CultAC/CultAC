@@ -86,11 +86,16 @@ public final class ItemUseInventory {
     }
 
     public static void metadata(CultPlayer player, byte flags) {
+        boolean active = (flags & 1) != 0;
+        Hand hand = (flags & 2) != 0 ? Hand.OFF_HAND : Hand.MAIN_HAND;
+        boolean clientUsing = player.clientItemUse.holdsCandidate();
         player.clientItemUse.serverFlags(
-                (flags & 1) != 0,
-                (flags & 2) != 0 ? Hand.OFF_HAND : Hand.MAIN_HAND,
+                active,
+                hand,
                 player.getInventory().getHandItem(Hand.MAIN_HAND),
                 player.getInventory().getHandItem(Hand.OFF_HAND),
                 hotbar(player));
+        // LocalPlayer#onSyncedDataUpdated starts a use of the flagged hand only while the client holds none.
+        if (active && !clientUsing) player.bundleDrops.serverStarted(player, hand);
     }
 }

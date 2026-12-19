@@ -343,6 +343,11 @@ public final class ClientItemUseState {
         return !inactive && !candidates.isEmpty() || obligation != null;
     }
 
+    /** Whether the client may hold a local use: LocalPlayer.startedUsingItem may be set. */
+    public boolean holdsCandidate() {
+        return !candidates.isEmpty();
+    }
+
     public boolean definitelyUsing() {
         return !inactive && !candidates.isEmpty();
     }
