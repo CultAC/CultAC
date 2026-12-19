@@ -11,6 +11,7 @@ import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.events.packets.listeners.ModProbeListener;
 import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.network.packet.InventoryPackets;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.player.modprobe.ModProbeCatalog;
 import ac.cult.cultac.player.modprobe.ModProbeResult;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
@@ -43,6 +44,16 @@ class ModProbeTest {
     @Test
     void offByDefault() throws Exception {
         try (var f = new JavaTickFixture()) {
+            assertNull(probe(f));
+            assertEquals(ModProbeResult.UNKNOWN, f.player.modProbe.result());
+        }
+    }
+
+    @Test
+    void anObserveOnlyPlayerIsNotProbed() throws Exception {
+        try (var f = new JavaTickFixture();
+                var on = enabled()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "observeOnlySet", true);
             assertNull(probe(f));
             assertEquals(ModProbeResult.UNKNOWN, f.player.modProbe.result());
         }

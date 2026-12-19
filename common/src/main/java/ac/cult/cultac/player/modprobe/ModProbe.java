@@ -74,6 +74,7 @@ public final class ModProbe {
             return;
         }
         if (!CultAPI.INSTANCE.getConfigManager().isClientModProbe() || player.isBedrockMovement()) return;
+        if (player.isObserveOnly()) return;
         if (!player.canSendPlayPackets() || !player.openWindow.screenFree()) return;
         List<Name> names = new ArrayList<>();
         names.add(new Name(
