@@ -4,11 +4,15 @@ import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.cloud.CloudCapture;
 import ac.cult.cultac.cloud.CloudService;
 import ac.cult.cultac.cloud.SegmentBinder;
+import ac.cult.cultac.platform.api.scheduler.PlatformScheduler;
 import ac.cult.cultac.platform.bukkit.BukkitRuntimeRegistrations;
+import ac.cult.cultac.platform.bukkit.entity.BukkitCultEntity;
 import ac.cult.cultac.platform.bukkit.player.BukkitPlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
+import ac.grim.grimac.api.plugin.GrimPlugin;
 import java.util.UUID;
 import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.HandlerList;
@@ -19,31 +23,43 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * The upload's server side while it is on: binds every capture segment to this server, and reads each player's facts
- * on the server thread a tick after they join, once join handlers have set them, and sends them to their capture.
+ * on the thread that owns them a tick after they join, once join handlers have set them, and sends them to their
+ * capture. Tasks go through the platform scheduler: Folia rejects Bukkit's legacy scheduler outright.
  */
 public final class BukkitCloudFacts implements Listener {
     private static @Nullable BukkitCloudFacts running;
 
     private final Plugin plugin;
+    private final GrimPlugin owner;
+    private final PlatformScheduler scheduler;
 
-    private BukkitCloudFacts(Plugin plugin) {
+    private BukkitCloudFacts(Plugin plugin, GrimPlugin owner, PlatformScheduler scheduler) {
         this.plugin = plugin;
+        this.owner = owner;
+        this.scheduler = scheduler;
     }
 
     /** The upload turned on: segments bind here, and the server's facts and every online player's are read. */
-    public static synchronized void turnedOn(Plugin plugin) {
-        if (running == null) {
-            BukkitCloudFacts facts = new BukkitCloudFacts(plugin);
-            running = facts;
+    public static void turnedOn(Plugin plugin) {
+        turnedOn(plugin, CultAPI.INSTANCE.getGrimPlugin(), CultAPI.INSTANCE.getScheduler());
+    }
+
+    static synchronized void turnedOn(Plugin plugin, GrimPlugin owner, PlatformScheduler scheduler) {
+        BukkitCloudFacts facts = running;
+        if (facts == null) {
+            BukkitCloudFacts created = new BukkitCloudFacts(plugin, owner, scheduler);
+            running = facts = created;
             CloudCapture.segmentBinder((player, bind, playing) -> {
                 String name = CloudService.ownServerName();
                 if (name != null) bind.accept(name);
             });
-            Bukkit.getScheduler().runTask(plugin, () -> BukkitRuntimeRegistrations.registerEvents(facts, plugin));
+            scheduler.getGlobalRegionScheduler()
+                    .run(owner, () -> BukkitRuntimeRegistrations.registerEvents(created, plugin));
         }
-        Bukkit.getScheduler().runTask(plugin, () -> {
+        BukkitCloudFacts reading = facts;
+        scheduler.getGlobalRegionScheduler().run(owner, () -> {
             CultAPI.INSTANCE.getPlatformServer().cloudFacts();
-            readOnline();
+            reading.readOnline();
         });
     }
 
@@ -53,19 +69,24 @@ public final class BukkitCloudFacts implements Listener {
         if (facts == null) return;
         running = null;
         CloudCapture.segmentBinder(SegmentBinder.NONE);
-        Bukkit.getScheduler().runTask(facts.plugin, () -> HandlerList.unregisterAll(facts));
+        facts.scheduler.getGlobalRegionScheduler().run(facts.owner, () -> HandlerList.unregisterAll(facts));
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onJoin(PlayerJoinEvent event) {
         if (!CloudService.enabled()) return;
-        var id = event.getPlayer().getUniqueId();
-        Bukkit.getScheduler().runTaskLater(plugin, () -> read(id), 1);
+        Player joined = event.getPlayer();
+        UUID id = joined.getUniqueId();
+        scheduler.getEntityScheduler().execute(new BukkitCultEntity(joined), owner, () -> read(id), null, 1);
     }
 
-    private static void readOnline() {
+    /** Each online player's facts are read on the thread that owns that player. */
+    private void readOnline() {
         if (!CloudService.enabled()) return;
-        for (var online : Bukkit.getOnlinePlayers()) read(online.getUniqueId());
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            UUID id = online.getUniqueId();
+            scheduler.getEntityScheduler().run(new BukkitCultEntity(online), owner, () -> read(id), null);
+        }
     }
 
     private static void read(UUID id) {
