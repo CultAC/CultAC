@@ -8,8 +8,10 @@ import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
 import ac.cult.cultac.utils.anticheat.StringReturner;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.RidingJumpCharge;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
@@ -40,6 +42,8 @@ public final class CompensatedVehicleState implements Debuggable {
 
     private final CultPlayer player;
     private final CompensatedEntities entities;
+    private final SimpleCollisionBox pushBox = new SimpleCollisionBox();
+    private final SimpleCollisionBox pushOtherBox = new SimpleCollisionBox();
     private double vehicleSwitchBuffer;
     private double vehicleSwitchBufferSpentThisClientTick;
     private int lastVehicleSwitchClientTick = Integer.MIN_VALUE;
@@ -158,6 +162,63 @@ public final class CompensatedVehicleState implements Debuggable {
                 || !entity.passengers.isEmpty()
                 || (entity == velocityVehicle && decaysAsUncontrolledRoot(entity))) return;
         entity.deltaMovement = uncontrolledLivingAiStep(velocity, aiStepInterpolates(entity));
+    }
+
+    /**
+     * LivingEntity#pushEntities at the end of a riderless horse's aiStep this client tick, after
+     * {@link #tickRemoteLivingVelocity}, with {@code unpushed} its delta movement before that step without the local
+     * player's pushes, or null when they are the same. ClientLevel#getPushableEntities offers only the local player,
+     * whose box must intersect the horse's, and Entity#push gives the horse (AbstractHorse#isPushable: not a vehicle)
+     * its share of the impulse.
+     * EntitySelector#pushableBy's team rules are not tracked, so the delta without these pushes stays possible.
+     */
+    public void pushRiderlessHorseByLocalPlayer(
+            PacketEntity entity, @Nullable Vec3 unpushed, @Nullable PacketEntity velocityVehicle) {
+        if (!(entity instanceof PacketEntityHorse)
+                || player.isBedrockMovement()
+                || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)) return;
+        if (entity.getRiding() != null || !entity.passengers.isEmpty() || entity == velocityVehicle || entity.isDead) {
+            entity.setPushedDeltaMovement(entity.deltaMovement, entity.deltaMovement);
+            return;
+        }
+        Vec3 unpushedAfterStep = unpushed == null
+                ? entity.deltaMovement
+                : uncontrolledLivingAiStep(unpushed, aiStepInterpolates(entity));
+        Vec3 push = localPlayerPushOn(entity);
+        Vec3 pushed = push == null ? entity.deltaMovement : entity.deltaMovement.add(push);
+        entity.setPushedDeltaMovement(pushed, unpushedAfterStep);
+    }
+
+    /**
+     * Entity#push(Entity) of the local player against {@code entity} as {@code entity}'s pushEntities runs it: the
+     * impulse on {@code entity}, or null when the boxes do not intersect or neither takes it. The player is where its
+     * last travel left it when {@code entity} ticks after it in ClientLevel#tickEntities, else where it began the
+     * tick.
+     */
+    private @Nullable Vec3 localPlayerPushOn(PacketEntity entity) {
+        if (!entity.clientPhysicalPositionExact
+                || player.isDead()
+                || player.gamemode == GameMode.SPECTATOR
+                || entities.getSelf().getRiding() != null) return null;
+        boolean before = entities.clientTickOrder(entity) < entities.getSelf().getClientTickOrder()
+                && player.packetStateData.receivedMovementThisClientTick;
+        double px = before ? player.lastX : player.x;
+        double py = before ? player.lastY : player.y;
+        double pz = before ? player.lastZ : player.z;
+        Vec3 at = entity.clientPhysicalPosition;
+        SimpleCollisionBox self = GetBoundingBox.getPlayerBoundingBox(pushBox, player, px, py, pz);
+        SimpleCollisionBox box =
+                GetBoundingBox.getPacketEntityBoundingBox(pushOtherBox, player, at.x, at.y, at.z, entity);
+        if (!self.intersects(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ)) return null;
+        double x = at.x - px;
+        double z = at.z - pz;
+        double max = Math.max(Math.abs(x), Math.abs(z));
+        if (max < 0.01F) return null;
+        max = Math.sqrt(max);
+        x /= max;
+        z /= max;
+        double scale = Math.min(1.0D, 1.0D / max);
+        return new Vec3(x * scale * 0.05F, 0.0D, z * scale * 0.05F);
     }
 
     /** Through 26.2 aiStep tests the active path BEFORE stepping it; 26.3 tests AFTER Entity#commonTick. */
@@ -998,7 +1059,13 @@ public final class CompensatedVehicleState implements Debuggable {
         markVehicleSwitchBufferWindow(currentRoot == null ? previousRoot : currentRoot);
         keepLeftRootVelocity(previousRoot);
         Vec3 rootDeltaMovement = currentRoot == null ? entities.playerEntity.deltaMovement : currentRoot.deltaMovement;
-        player.checkManager.getSimulationProcessor().seedStartingVelocity(rootDeltaMovement);
+        Vec3 unpushed = currentRoot == null ? rootDeltaMovement : currentRoot.unpushedDeltaMovement();
+        player.checkManager
+                .getSimulationProcessor()
+                .seedStartingVelocities(
+                        unpushed == rootDeltaMovement
+                                ? List.of(rootDeltaMovement)
+                                : List.of(rootDeltaMovement, unpushed));
         if (player.isBedrockMovement() && previousRoot != null && currentRoot == null) {
             player.getSetbackTeleportUtil()
                     .vehicleTeleports()

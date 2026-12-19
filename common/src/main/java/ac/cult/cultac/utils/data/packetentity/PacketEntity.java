@@ -130,6 +130,10 @@ public class PacketEntity {
     private int dataProvenAt = Integer.MIN_VALUE;
     public boolean onGround = false;
     public Vec3 deltaMovement = Vec3.ZERO;
+    // Delta movement as it would be were the local player's pushes refused by EntitySelector#pushableBy's team rules;
+    // valid while deltaMovement is still pushedDeltaMovement.
+    private @Nullable Vec3 unpushedDeltaMovement;
+    private @Nullable Vec3 pushedDeltaMovement;
     public Vec3 clientPhysicalPosition;
     public boolean clientPhysicalPositionExact = true;
     public float clientPhysicalYaw = 0.0F;
@@ -319,6 +323,21 @@ public class PacketEntity {
         if (width != null) bedrockWidth = width;
         if (height != null) bedrockHeight = height;
         if (scale != null) bedrockScale = scale;
+    }
+
+    /** The delta movement the entity holds had the local player's pushes on it been refused by team rules. */
+    public Vec3 unpushedDeltaMovement() {
+        return unpushedDeltaMovement != null && deltaMovement == pushedDeltaMovement
+                ? unpushedDeltaMovement
+                : deltaMovement;
+    }
+
+    /** Sets the delta movement to {@code pushed}, and to {@code unpushed} where team rules refuse the pushes. */
+    public void setPushedDeltaMovement(Vec3 pushed, Vec3 unpushed) {
+        deltaMovement = pushed;
+        boolean differs = !pushed.equals(unpushed);
+        pushedDeltaMovement = differs ? pushed : null;
+        unpushedDeltaMovement = differs ? unpushed : null;
     }
 
     /** The type test a push or collision with the player applies before any position or riding test. */

@@ -660,9 +660,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             return false;
         }
         entity.onMovement(player, highBound);
+        Vec3 unpushed = entity.unpushedDeltaMovement() == entity.deltaMovement ? null : entity.unpushedDeltaMovement();
         if (entity.deltaMovement != Vec3.ZERO) {
             vehicles.tickRemoteLivingVelocity(entity, velocityVehicle);
         }
+        vehicles.pushRiderlessHorseByLocalPlayer(entity, unpushed, velocityVehicle);
         return true;
     }
 
