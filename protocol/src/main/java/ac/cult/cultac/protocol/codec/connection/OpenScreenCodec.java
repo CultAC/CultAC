@@ -6,18 +6,30 @@
  */
 package ac.cult.cultac.protocol.codec.connection;
 
-import ac.cult.cultac.protocol.PacketCodec;
 import ac.cult.cultac.protocol.ProtocolContext;
+import ac.cult.cultac.protocol.ProtocolResolutionException;
+import ac.cult.cultac.protocol.WritablePacketCodec;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
 import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.ByteBuf;
 
-public final class OpenScreenCodec implements PacketCodec<ClientboundOpenScreen> {
+public final class OpenScreenCodec implements WritablePacketCodec<ClientboundOpenScreen> {
     @Override
     public ClientboundOpenScreen read(ByteBuf input, ProtocolContext context) {
         return new ClientboundOpenScreen(
                 Wire.readVarInt(input),
                 context.data().registry("minecraft:menu").name(Wire.readVarInt(input)));
+    }
+
+    /** An authored screen has an empty title: the component's network NBT is one empty StringTag. */
+    @Override
+    public void write(ByteBuf output, ProtocolContext context, ClientboundOpenScreen packet) {
+        int menu = context.data().registry("minecraft:menu").id(packet.menuType());
+        if (menu < 0) throw new ProtocolResolutionException("Unknown wire menu " + packet.menuType());
+        Wire.writeVarInt(output, packet.containerId());
+        Wire.writeVarInt(output, menu);
+        output.writeByte(8);
+        output.writeShort(0);
     }
 
     // The title is unused; forwarding retains its original bytes without parsing a component.

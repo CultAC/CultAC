@@ -10,6 +10,7 @@ import ac.cult.cultac.cloud.intake.v3.IntakeMessage;
 import ac.cult.cultac.cloud.intake.v3.Join;
 import ac.cult.cultac.cloud.intake.v3.Leave;
 import ac.cult.cultac.cloud.intake.v3.Meta;
+import ac.cult.cultac.cloud.intake.v3.ModProbe;
 import ac.cult.cultac.cloud.intake.v3.PortalRole;
 import ac.cult.cultac.cloud.intake.v3.Profile;
 import ac.cult.cultac.cloud.intake.v3.Registry;
@@ -324,6 +325,13 @@ public final class IntakeWire {
         if (profile.fastMath() != null) built.setFastMath(profile.fastMath());
         built.addAllChannels(profileNames(profile.channels()));
         built.addAllMods(profileNames(profile.mods()));
+        built.addAllProbedMods(profileNames(profile.probedMods()));
+        built.setModProbe(
+                switch (profile.modProbe()) {
+                    case UNKNOWN -> ModProbe.MOD_PROBE_UNKNOWN;
+                    case ANSWERED -> ModProbe.MOD_PROBE_ANSWERED;
+                    case UNRELIABLE -> ModProbe.MOD_PROBE_UNRELIABLE;
+                });
         return entry(IntakeMessage.newBuilder().setProfile(built).build());
     }
 
