@@ -317,7 +317,6 @@ class ObserveOnlyCallSiteTest {
             cloud/transport/CloudConnection.java#onNext(List) cancel
             companion/api/ApiModule.java#disable() cancel
             companion/api/ApiModule.java#disable() shutdown
-            companion/bridge/BridgeModule.java#disable() cancel
             companion/command/CommandModule.java#disable() cancel
             manager/portal/PortalSyncService.java#stop() cancel
             platform/bukkit/scheduler/bukkit/BukkitTaskHandle.java#cancel() cancel
@@ -361,7 +360,8 @@ class ObserveOnlyCallSiteTest {
             companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) clearActiveItem
             companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) closeInventory
             companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) setGameMode
-            companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) teleportAsync x2
+            companion/bridge/ServerActions.java#onMessage(CompanionSession,BridgeMessage) teleportAsync
+            companion/bridge/ServerActions.java#teleportToPlayer(CompanionSession,TeleportToPlayer) teleportAsync
             companion/bridge/ServerActions.java#validationBlock(Player,ValidationBlock) sendBlockChange
             companion/bridge/ServerActions.java#validationBlock(Player,ValidationBlock) setBlockData
             [] closes an HTTP connection
