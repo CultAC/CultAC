@@ -96,6 +96,7 @@ public class BasePacketWorldReader {
             PacketSendEvent<ClientboundBlockChangedAck> event, CultPlayer player, ClientboundBlockChangedAck packet) {
         player.getGhostBlockMitigator().onServerAckSent(packet.sequence());
         player.itemUseBurst.serverAck(packet.sequence());
+        player.clientSideProjectiles.serverAnswerSent(packet.sequence());
         CultPlayer.TrackedTransaction transaction = player.appendTrailingProofTransaction(event);
         boolean refusedUnderClient;
         if (transaction != null) {
@@ -103,12 +104,16 @@ public class BasePacketWorldReader {
             player.latencyUtils.addRealTimeTask(transaction.transaction(), () -> {
                 player.clientItemUse.serverAnswered(packet.sequence());
                 player.clientSideCrystals.serverAnswered(packet.sequence());
+                player.clientSideProjectiles.serverAnswered(
+                        packet.sequence(), player.compensatedEntities.clientTicks());
             });
         } else {
             refusedUnderClient = player.compensatedWorld.handlePredictionConfirmation(packet.sequence());
             player.latencyUtils.addRealTimeTask(player.lastTransactionSent.get(), () -> {
                 player.clientItemUse.serverAnswered(packet.sequence());
                 player.clientSideCrystals.serverAnswered(packet.sequence());
+                player.clientSideProjectiles.serverAnswered(
+                        packet.sequence(), player.compensatedEntities.clientTicks());
             });
         }
         event.getTasksAfterSend().add(() -> player.blockActionReconciler.serverAckSent(packet.sequence()));

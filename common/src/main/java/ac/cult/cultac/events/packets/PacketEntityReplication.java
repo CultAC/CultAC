@@ -773,6 +773,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         // A removal and a respawn of one id in the same flush share its ping and apply in packet order.
         int transaction = proveHandled(event, Proof.SAME_TASK);
         if (changesSelfPassengers) player.compensatedEntities.markSelfPassengersChange(transaction);
+        if (packet.data() == player.entityID
+                && (packet.entityType().equals("minecraft:wind_charge")
+                        || packet.entityType().equals("minecraft:ender_pearl"))) {
+            player.clientSideProjectiles.projectileSent(packet.entityId());
+        }
         var model =
                 player.user.getCultConnection().dispatcher().runtime().data().version();
         var client = player.getClientProtocol();
@@ -1958,6 +1963,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         int level = player.compensatedWorld.level();
         Runnable removeTask = () -> {
             player.compensatedFireworks.removalHandled(destroyEntityIds, removedAt);
+            player.clientSideProjectiles.removalHandled(destroyEntityIds);
             PacketEntity riding = player.compensatedEntities.playerEntity.getRiding();
             Vec3 dismountSeat = riding == null || !destroyEntityIds.contains(riding.getEntityId())
                     ? null
