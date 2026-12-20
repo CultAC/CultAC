@@ -2249,7 +2249,6 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             boolean memoise) {
         if (player.isBedrockMovement() || !this.groundHold.inFlightWorld()) {
             this.preferInFlight = false;
-            if (!testing) player.compensatedWorld.forgetHandledInFlight();
             return predictBorderGathers(
                     player,
                     startingVel,

@@ -2714,18 +2714,6 @@ public class CompensatedWorld {
         chunksChanged();
     }
 
-    /** Every view shows the stored column again for each sent column {@link #handledInFlightThrough} marked. */
-    public void forgetHandledInFlight() {
-        if (!handledInFlight) return;
-        handledInFlight = false;
-        for (var entry : inFlight.long2ObjectEntrySet()) {
-            InFlightColumn sent = entry.getValue();
-            if (!sent.handled()) continue;
-            entry.setValue(sent.withHandled(false));
-        }
-        chunksChanged();
-    }
-
     /** Whether a read since {@link #watchInFlight} touched a position whose sent column is in flight. */
     public boolean readInFlight() {
         return readInFlight;
