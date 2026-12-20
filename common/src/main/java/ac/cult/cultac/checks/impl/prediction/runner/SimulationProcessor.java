@@ -3493,6 +3493,32 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     /**
+     * The client handled the column at the chunk position, sent while {@code lastBeforeSend} was the last move, by the
+     * time it answered the column's proof. A column sent before the last move can be in the world that tick's
+     * LivingEntity#aiStep applyEffectsFromBlocks ran in, so the next move may take a stuck block it holds; one sent
+     * after it cannot.
+     */
+    public void handleColumnLanded(int chunkX, int chunkZ, PredictionResult lastBeforeSend) {
+        PredictionResult last = this.lastPrediction;
+        if (last == null || last == lastBeforeSend || last.isInFlightWorld()) return;
+        if (this.player.isBedrockMovement() || this.player.compensatedEntities.getSelf().inVehicle()) return;
+        SimulationContext context = last.getSimulationContext();
+        if (context == null || !JavaMovementEngine.contextUsesExactEffects(context)) return;
+        SimpleCollisionBox reach = context.getToMaximumExtent(changedBlockReachScratch);
+        reach.expand(1.0);
+        int minX = chunkX << 4;
+        int minZ = chunkZ << 4;
+        if (reach.maxX < minX || reach.minX > minX + 16 || reach.maxZ < minZ || reach.minZ > minZ + 16) return;
+        if (this.profileCarry instanceof JavaPredictionCarry carry
+                && carry.actor() == this.player.compensatedEntities.getSelf()) {
+            JavaPredictionCarry carried = JavaMovementEngine.withStuckStatesFromCurrentWorld(this.player, last, carry);
+            if (carried == carry) return;
+            if (this.carryWithChangedStuckBlock == carry) this.carryWithChangedStuckBlock = carried;
+            this.profileCarry = carried;
+        }
+    }
+
+    /**
      * Whether the client is one known to handle packets only between its ticks (Minecraft#runTick), to send a tick's
      * movement after LivingEntity#aiStep's applyEffectsFromBlocks, and to end every tick with
      * ServerboundClientTickEndPacket.
