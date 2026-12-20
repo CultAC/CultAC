@@ -431,6 +431,64 @@ class ItemUseBurstTest {
         });
     }
 
+    @Test
+    void aUseContinuedWithTheSameItemThatAllowsSprintingOwesNothingForItsUnslowedTicks() {
+        // The server resends the used sword mid-use with use effects that allow sprinting, and the client sprints.
+        run(f -> {
+            f.blockingUse(f.sword(null));
+            f.ticks(26);
+            f.serverSlot(f.sword(SPRINTING_USE));
+            f.unslowedTicks(34);
+            f.check.onPlayerAction(null, f.player, f.release());
+            assertEquals(0, f.check.violations);
+            verify(f.setbacks, never()).executeNonSimulatingSetback();
+        });
+    }
+
+    @Test
+    void unslowedTicksBeforeTheClientProcessesTheResentItemAreStillFlagged() {
+        run(f -> {
+            f.blockingUse(f.sword(null));
+            f.ticks(26);
+            var slot = new InventoryPackets.Slot(0, 1, HOTBAR_0, f.sword(SPRINTING_USE));
+            var event = f.send(slot);
+            event.receiptProof(90);
+            f.inventory().onContainerSetSlot(event, f.original, slot);
+            f.unslowedTicks(34);
+            f.check.onPlayerAction(null, f.player, f.release());
+            assertEquals(1, f.check.violations);
+            verify(f.setbacks).executeNonSimulatingSetback();
+        });
+    }
+
+    @Test
+    void aSameItemThatAllowsSprintingOnlyTheClientHoldsIsStillFlagged() {
+        run(f -> {
+            f.blockingUse(f.sword(null));
+            f.ticks(26);
+            f.inventory().inventory.getInventoryStorage().setItem(HOTBAR_0, f.sword(SPRINTING_USE));
+            f.unslowedTicks(34);
+            f.check.onPlayerAction(null, f.player, f.release());
+            assertEquals(1, f.check.violations);
+            verify(f.setbacks).executeNonSimulatingSetback();
+        });
+    }
+
+    @Test
+    void aUseStartedWithoutSlowdownStaysUnjudgedAfterTheServerSendsASlowingStack() {
+        run(f -> {
+            f.blockingUse(f.sword(SPRINTING_USE));
+            f.ticks(26);
+            f.serverSlot(f.sword(null));
+            f.unslowedTicks(34);
+            f.check.onPlayerAction(null, f.player, f.release());
+            assertEquals(0, f.check.violations);
+        });
+    }
+
+    private static final String SPRINTING_USE =
+            "{\"can_sprint\":true,\"interact_vibrations\":false,\"speed_multiplier\":1.0}";
+
     // A 26.3 ground move along X flush against a +Z wall, yaw 188.45331, speed 0.1: the previous move times the
     // ground friction, and the move the client sent.
     private static final double WALL_MOVE_START_X = -0.048740943226221134 * (double) (0.6F * 0.91F);
@@ -479,6 +537,31 @@ class ItemUseBurstTest {
         void start() {
             check.onUseItem(null, player, new ServerboundUseItem(Hand.MAIN_HAND, 1, 0, 0));
             check.serverFlags(USING_MAIN_HAND, null);
+        }
+
+        /** A diamond sword that blocks attacks, with {@code useEffects} as its use effects when not null. */
+        SimItemStack sword(String useEffects) {
+            var sword = ItemUtil.modelItems().stack("minecraft:diamond_sword", 1);
+            var components = sword.components().with("minecraft:blocks_attacks", JsonParser.parseString("{}"));
+            if (useEffects != null)
+                components = components.with("minecraft:use_effects", JsonParser.parseString(useEffects));
+            sword.components(components);
+            return sword;
+        }
+
+        /** A 1.21.11 client starts blocking with {@code sword} in the main hand. */
+        void blockingUse(SimItemStack sword) {
+            doReturn(ClientVersion.V_1_21_11).when(player).getClientVersion();
+            inventory().inventory.getInventoryStorage().setItem(HOTBAR_0, sword);
+            start();
+        }
+
+        /** Ticks moving along a wall with LocalPlayer#modifyInput's full 0.98 input. */
+        void unslowedTicks(int count) {
+            for (int i = 0; i < count; i++) {
+                check.onPredictionComplete(wallMove(player, WALL_MOVE_START_X - 0.98 * 0.1));
+                ticks(1);
+            }
         }
 
         void ticks(int count) {
