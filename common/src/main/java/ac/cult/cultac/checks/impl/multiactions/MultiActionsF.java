@@ -145,6 +145,11 @@ public class MultiActionsF extends BlockPlaceCheck implements BlockBreakListener
         }
     }
 
+    /** A tick end or tick movement a timer rejects still ends the client tick its actions were made in. */
+    public void onRejectedTickEnd() {
+        block = entity = crystal = crystalUse = false;
+    }
+
     public void onBlockBreak(BlockBreak blockBreak) {
         if (blockBreak.action == PlayerAction.START_DESTROY_BLOCK
                 || blockBreak.action == PlayerAction.STOP_DESTROY_BLOCK) {
