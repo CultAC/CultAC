@@ -1494,6 +1494,49 @@ class InteractionVisibilityTest {
         }
     }
 
+    /** A recorded attack on a player suffocating in obsidian, its box's north face flush with the block's. */
+    @Test
+    void aTargetFlushWithTheFaceOfTheBlockItIsInsideStaysSelectable() throws Exception {
+        attackThePlayerInsideObsidian("chest[facing=west]", 0, true);
+        attackThePlayerInsideObsidian("obsidian", 0, false);
+    }
+
+    @Test
+    void aTargetBehindTheFaceOfTheBlockItIsInsideStaysHidden() throws Exception {
+        attackThePlayerInsideObsidian("chest[facing=west]", 1.0E-7, false);
+        attackThePlayerInsideObsidian("chest[facing=west]", 0.01, false);
+    }
+
+    private static void attackThePlayerInsideObsidian(String front, double depth, boolean open) throws Exception {
+        try (var setup = new Setup()) {
+            var player = setup.fixture.player;
+            player.compensatedWorld.ensureValidationChunkLoaded(-1, -2);
+            player.x = -14.24538479317988;
+            player.y = 79.1212968405392;
+            player.z = -19.10505506408117;
+            player.isSneaking = true;
+            player.refreshPlayerPose();
+            assertEquals(Pose.CROUCHING, player.pose);
+            setup.block(-13, 78, -20, front);
+            setup.block(-13, 77, -20, "obsidian");
+            setup.block(-13, 79, -20, "dark_oak_log");
+            setup.block(-14, 78, -19, "dark_oak_planks");
+            setup.block(-13, 79, -19, "oak_planks");
+            setup.block(-13, 78, -19, "obsidian");
+            setup.block(-13, 77, -19, "stone");
+            setup.block(-12, 78, -19, "dark_oak_log");
+            setup.block(-12, 77, -19, "dark_oak_log");
+            setup.block(-13, 78, -18, "water");
+            setup.block(-13, 77, -18, "dirt");
+            var target = new Vec3(-12.645044062178158, 77, -18.69999998807907 + depth);
+            player.compensatedEntities.addEntity(42, EntityTypeIds.PLAYER, target, 0, 0, 0);
+            assertEquals(depth == 0, -19 == player.compensatedEntities.getEntity(42).getPossibleCollisionBoxes().minZ);
+            var check = setup.check(AttackPlayerVisibility.class);
+            assertEquals(!open, setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled(), front);
+            assertEquals(open ? 0 : 1, check.violations, front);
+        }
+    }
+
     private static int state(String key) {
         var registry = DataTables.defaults().registry();
         int bracket = key.indexOf('[');

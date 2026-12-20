@@ -487,8 +487,7 @@ public final class ClientVisibility {
         SimpleCollisionBox envelope = target.copy().expand(margin);
         if (!(range > 0) || !withinRange(eye, envelope, range)) return false;
         if (contains(envelope, eye, 0)) return true;
-        return OcclusionGeometry.hasVisiblePoint(
-                eye, envelope, null, blockers(eye, envelope, null, range), null, range);
+        return OcclusionGeometry.hasEntityVisiblePoint(eye, envelope, blockers(eye, envelope, null, range), range);
     }
 
     private ItemComponents.AttackRange selectionAttackRange() {
