@@ -103,7 +103,7 @@ public class BasePacketWorldReader {
             refusedUnderClient = player.compensatedWorld.handlePredictionConfirmation(packet.sequence(), transaction);
             player.latencyUtils.addRealTimeTask(transaction.transaction(), () -> {
                 player.clientItemUse.serverAnswered(packet.sequence());
-                player.clientSideCrystals.serverAnswered(packet.sequence());
+                player.crystalPlacementsAnswered(packet.sequence());
                 player.clientSideProjectiles.serverAnswered(
                         packet.sequence(), player.compensatedEntities.clientTicks());
             });
@@ -111,7 +111,7 @@ public class BasePacketWorldReader {
             refusedUnderClient = player.compensatedWorld.handlePredictionConfirmation(packet.sequence());
             player.latencyUtils.addRealTimeTask(player.lastTransactionSent.get(), () -> {
                 player.clientItemUse.serverAnswered(packet.sequence());
-                player.clientSideCrystals.serverAnswered(packet.sequence());
+                player.crystalPlacementsAnswered(packet.sequence());
                 player.clientSideProjectiles.serverAnswered(
                         packet.sequence(), player.compensatedEntities.clientTicks());
             });

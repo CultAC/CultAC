@@ -418,6 +418,13 @@ public class CultPlayer implements GrimUser {
         return movementPlatform == MovementPlatform.BEDROCK;
     }
 
+    /** The client handled the server's acknowledgement of every block prediction up to {@code sequence}. */
+    public void crystalPlacementsAnswered(int sequence) {
+        // A Java client's acceptedClientTick advances only on CLIENT_TICK_END, which clients send from 1.21.2.
+        boolean ticksCounted = !isBedrockMovement() && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
+        clientSideCrystals.serverAnswered(sequence, packetStateData.acceptedClientTick, ticksCounted);
+    }
+
     /** Whether every client tick ends with CLIENT_TICK_END, so the engine sees each pose the client acts from. */
     public boolean knowsActingPose() {
         return !isBedrockMovement() && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);

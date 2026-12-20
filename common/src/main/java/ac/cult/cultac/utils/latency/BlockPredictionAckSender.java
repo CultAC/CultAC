@@ -76,7 +76,7 @@ public final class BlockPredictionAckSender {
             refusedUnderClient = player.compensatedWorld.handlePredictionConfirmation(sequence, transaction);
             player.clientSideProjectiles.serverAnswerSent(sequence);
             player.latencyUtils.addRealTimeTask(transaction.transaction(), () -> {
-                player.clientSideCrystals.serverAnswered(sequence);
+                player.crystalPlacementsAnswered(sequence);
                 player.clientSideProjectiles.serverAnswered(sequence, player.compensatedEntities.clientTicks());
             });
         }
