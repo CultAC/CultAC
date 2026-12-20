@@ -445,7 +445,7 @@ message Flag {
   string check = 1;
   // The violation level after the flag, times 100.
   uint32 violations_hundredths = 2;
-  // The check's verbose, for the checks that send one; at most 64 bytes, and at most 4 flags of a verdict carry one.
+  // The check's verbose, for the checks that send one; at most 256 bytes, and at most 4 flags of a verdict carry one.
   string verbose = 3;
 }
 
