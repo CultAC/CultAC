@@ -84,6 +84,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.IntUnaryOperator;
 import net.kyori.adventure.text.Component;
 import org.junit.jupiter.api.Test;
 
@@ -1614,39 +1615,47 @@ class InteractionVisibilityTest {
         }
     }
 
-    /** A recorded attack on a player suffocating in obsidian, its box's north face flush with the block's. */
+    /**
+     * A recorded attack on a player suffocating in obsidian, its box's north face flush with the block's; mirrored, the
+     * south face.
+     */
     @Test
     void aTargetFlushWithTheFaceOfTheBlockItIsInsideStaysSelectable() throws Exception {
-        for (String front : new String[] {"chest[facing=west]", "obsidian"}) {
-            try (var setup = new Setup()) {
-                var player = setup.fixture.player;
-                player.compensatedWorld.ensureValidationChunkLoaded(-31, -28);
-                player.x = -494.2453847931799;
-                player.y = 79.1212968405392;
-                player.z = -435.10505506408117;
-                player.isSneaking = true;
-                player.refreshPlayerPose();
-                assertEquals(Pose.CROUCHING, player.pose);
-                setup.block(-493, 78, -436, front);
-                setup.block(-493, 77, -436, "obsidian");
-                setup.block(-493, 79, -436, "dark_oak_log");
-                setup.block(-494, 78, -435, "dark_oak_planks");
-                setup.block(-493, 79, -435, "oak_planks");
-                setup.block(-493, 78, -435, "obsidian");
-                setup.block(-493, 77, -435, "stone");
-                setup.block(-492, 78, -435, "dark_oak_log");
-                setup.block(-492, 77, -435, "dark_oak_log");
-                setup.block(-493, 78, -434, "water");
-                setup.block(-493, 77, -434, "dirt");
-                player.compensatedEntities.addEntity(
-                        42, EntityTypeIds.PLAYER, new Vec3(-492.64504406217816, 77, -434.69999998807907), 0, 0, 0);
-                assertEquals(-435, player.compensatedEntities.getEntity(42).getPossibleCollisionBoxes().minZ);
-                var check = setup.check(AttackPlayerVisibility.class);
-                boolean open = front.startsWith("chest");
-                assertEquals(!open, setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled(), front);
-                assertEquals(open ? 0 : 1, check.violations, front);
+        for (boolean mirrored : new boolean[] {false, true})
+            for (String front : new String[] {"chest[facing=west]", "obsidian"}) {
+                try (var setup = new Setup()) {
+                    var player = setup.fixture.player;
+                    player.compensatedWorld.ensureValidationChunkLoaded(-31, -28);
+                    player.x = -494.2453847931799;
+                    player.y = 79.1212968405392;
+                    player.z = mirrored ? -870 - -435.10505506408117 : -435.10505506408117;
+                    player.isSneaking = true;
+                    player.refreshPlayerPose();
+                    assertEquals(Pose.CROUCHING, player.pose);
+                    IntUnaryOperator z = cell -> mirrored ? -871 - cell : cell;
+                    setup.block(-493, 78, z.applyAsInt(-436), front);
+                    setup.block(-493, 77, z.applyAsInt(-436), "obsidian");
+                    setup.block(-493, 79, z.applyAsInt(-436), "dark_oak_log");
+                    setup.block(-494, 78, z.applyAsInt(-435), "dark_oak_planks");
+                    setup.block(-493, 79, z.applyAsInt(-435), "oak_planks");
+                    setup.block(-493, 78, z.applyAsInt(-435), "obsidian");
+                    setup.block(-493, 77, z.applyAsInt(-435), "stone");
+                    setup.block(-492, 78, z.applyAsInt(-435), "dark_oak_log");
+                    setup.block(-492, 77, z.applyAsInt(-435), "dark_oak_log");
+                    setup.block(-493, 78, z.applyAsInt(-434), "water");
+                    setup.block(-493, 77, z.applyAsInt(-434), "dirt");
+                    double targetZ = mirrored ? -870 - -434.69999998807907 : -434.69999998807907;
+                    player.compensatedEntities.addEntity(
+                            42, EntityTypeIds.PLAYER, new Vec3(-492.64504406217816, 77, targetZ), 0, 0, 0);
+                    var box = player.compensatedEntities.getEntity(42).getPossibleCollisionBoxes();
+                    assertEquals(-435, mirrored ? box.maxZ : box.minZ);
+                    var check = setup.check(AttackPlayerVisibility.class);
+                    boolean open = front.startsWith("chest");
+                    String label = front + (mirrored ? " mirrored" : "");
+                    assertEquals(!open, setup.route(ServerboundPackets.INTERACT, attack(42)).isCancelled(), label);
+                    assertEquals(open ? 0 : 1, check.violations, label);
+                }
             }
-        }
     }
 
     private static int state(String key) {
