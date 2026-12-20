@@ -226,9 +226,15 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
         // client-view inventory mirrors its own clicks and drops, and server slots at their proofs.
         for (Hand hand : HANDS) {
             String used = view.activeItem(hand == Hand.OFF_HAND);
-            if (used != null)
-                view.clientHolds(
-                        used.equals(player.getInventory().getHandItem(hand).itemKey()));
+            if (used == null) continue;
+            SimItemStack held = player.getInventory().getHandItem(hand);
+            boolean holds = used.equals(held.itemKey());
+            view.clientHolds(holds);
+            SimItemStack server = player.getInventory().serverViewSlot(storageSlot(hand));
+            view.heldEffects(
+                    holds && server != null && used.equals(server.itemKey())
+                            ? Math.min(heldMultiplier(held), heldMultiplier(server))
+                            : Float.NaN);
         }
         var tickEvidence = evidenceTick == player.packetStateData.acceptedClientTick ? evidence : null;
         evidence = null;
@@ -271,6 +277,10 @@ public final class ItemUseBurst extends Check implements PostPredictionListener,
         SimItemStack local =
                 player.getInventory().inventory.getInventoryStorage().getItem(slot);
         return local == null ? SimItemStack.EMPTY : local;
+    }
+
+    private float heldMultiplier(SimItemStack stack) {
+        return ServerItemUseView.profile(List.of(stack), player.getClientVersion()).multiplier();
     }
 
     private int storageSlot(Hand hand) {

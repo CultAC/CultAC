@@ -184,6 +184,8 @@ public final class ServerItemUseView {
         long stallFrom = Long.MIN_VALUE;
         long stallTo;
         long stallCharged;
+        // The used hand's same-item stack this tick, NaN when unknown (LivingEntity#updatingUsingItem uses it).
+        float heldMultiplier = Float.NaN;
 
         Session(boolean offhand, Profile profile, long start, long period) {
             this.offhand = offhand;
@@ -199,6 +201,10 @@ public final class ServerItemUseView {
 
         boolean tracked() {
             return profile.multiplier() < 1;
+        }
+
+        float multiplier() {
+            return Float.isNaN(heldMultiplier) ? profile.multiplier() : Math.max(profile.multiplier(), heldMultiplier);
         }
 
         boolean stoppedLocally() {
@@ -629,6 +635,15 @@ public final class ServerItemUseView {
     }
 
     /**
+     * The slowdown of the stack the used hand holds in both the client view and the server's view before this tick,
+     * or NaN when they hold no same-item stack. LivingEntity#updatingUsingItem continues the use with the hand's
+     * same-item stack, and LocalPlayer#modifyInput scales by its {@code UseEffects}.
+     */
+    public void heldEffects(float multiplier) {
+        if (session != null && session.serverActive()) session.heldMultiplier = multiplier;
+    }
+
+    /**
      * The server sent the used item into the used hand, or never received the click that
      * removed it: it is still using the item, so the client's local stop is refuted.
      */
@@ -866,7 +881,8 @@ public final class ServerItemUseView {
 
     private void count(Session session, Evidence evidence) {
         session.ticks++;
-        double offset = session.tracked() && evidence != null ? evidence.offset(session.profile.multiplier()) : 0;
+        float multiplier = session.multiplier();
+        double offset = session.tracked() && evidence != null ? evidence.offset(multiplier) : 0;
         session.lastUnslowed = offset > threshold;
         if (!session.lastUnslowed) return;
         session.unslowed++;
@@ -875,7 +891,7 @@ public final class ServerItemUseView {
                 "tick unslowed: offset=%.5f above %.5f at x%.2f (ticks=%d unslowed=%d)",
                 offset,
                 threshold,
-                session.profile.multiplier(),
+                multiplier,
                 session.ticks,
                 session.unslowed));
     }
