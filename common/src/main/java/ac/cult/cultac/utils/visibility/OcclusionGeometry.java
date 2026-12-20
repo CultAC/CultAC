@@ -24,7 +24,7 @@ public final class OcclusionGeometry {
     public static List<Vec3> visiblePoints(
             Vec3 eye, SimpleCollisionBox target, Direction face, List<SimpleCollisionBox> occluders) {
         List<Vec3> points = new ArrayList<>();
-        findVisible(eye, target, face, occluders, null, null, Double.POSITIVE_INFINITY, points);
+        findVisible(eye, target, face, occluders, null, null, Double.POSITIVE_INFINITY, points, false);
         return points;
     }
 
@@ -37,7 +37,18 @@ public final class OcclusionGeometry {
             List<SimpleCollisionBox> masks,
             double range) {
         Boolean proof = OcclusionProofs.visible(eye, target, face, occluders, masks, range);
-        return proof != null ? proof : findVisible(eye, target, face, occluders, masks, null, range, null);
+        return proof != null ? proof : findVisible(eye, target, face, occluders, masks, null, range, null, false);
+    }
+
+    /**
+     * {@link #hasVisiblePoint} for an entity pick, where a target face lying in an occluder's near face counts as
+     * visible: ProjectileUtil#getEntityHitResult needs the entity's hit strictly nearer than the block's, and the two
+     * distances are rounded separately, so the client can resolve that tie either way.
+     */
+    public static boolean hasEntityVisiblePoint(
+            Vec3 eye, SimpleCollisionBox target, List<SimpleCollisionBox> occluders, double range) {
+        Boolean proof = OcclusionProofs.visible(eye, target, null, occluders, null, range);
+        return proof != null ? proof : findVisible(eye, target, null, occluders, null, null, range, null, true);
     }
 
     /**
@@ -50,7 +61,7 @@ public final class OcclusionGeometry {
             List<SimpleCollisionBox> occluders,
             List<ExactFraction[]> rays,
             double range) {
-        return findVisible(eye, target, null, occluders, null, rays, range, null);
+        return findVisible(eye, target, null, occluders, null, rays, range, null, false);
     }
 
     /** A null output requests only existence, avoiding later faces and witness construction. */
@@ -62,7 +73,8 @@ public final class OcclusionGeometry {
             List<SimpleCollisionBox> masks,
             List<ExactFraction[]> rays,
             double range,
-            List<Vec3> visible) {
+            List<Vec3> visible,
+            boolean touchingVisible) {
         ExactFraction[] origin = {ExactFraction.of(eye.x), ExactFraction.of(eye.y), ExactFraction.of(eye.z)};
         ExactFraction[] low = relative(target, origin, false);
         ExactFraction[] high = relative(target, origin, true);
@@ -72,8 +84,15 @@ public final class OcclusionGeometry {
         }
 
         List<List<Row>> shadows = new ArrayList<>(occluders.size());
-        for (SimpleCollisionBox box : occluders)
-            shadows.add(shadow(relative(box, origin, false), relative(box, origin, true)));
+        List<ExactFraction[]> nearLow = new ArrayList<>(occluders.size());
+        List<ExactFraction[]> nearHigh = new ArrayList<>(occluders.size());
+        for (SimpleCollisionBox box : occluders) {
+            ExactFraction[] boxLow = relative(box, origin, false);
+            ExactFraction[] boxHigh = relative(box, origin, true);
+            nearLow.add(boxLow);
+            nearHigh.add(boxHigh);
+            shadows.add(shadow(boxLow, boxHigh));
+        }
         boolean found = false;
         for (int axis = 0; axis < 3; axis++) {
             boolean positive;
@@ -120,7 +139,12 @@ public final class OcclusionGeometry {
                 }
                 regions = bounded;
             }
-            for (List<Row> shadow : shadows) {
+            for (int i = 0; i < shadows.size(); i++) {
+                if (touchingVisible
+                        && (positive
+                                ? nearHigh.get(i)[axis].compareTo(coordinate) <= 0
+                                : nearLow.get(i)[axis].compareTo(coordinate) >= 0)) continue;
+                List<Row> shadow = shadows.get(i);
                 List<ConvexRegion.HalfPlane> planes = new ArrayList<>(shadow.size());
                 for (Row row : shadow)
                     planes.add(new ConvexRegion.HalfPlane(
