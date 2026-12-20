@@ -2891,6 +2891,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             if (spawned != null) {
                 spawned.deltaMovement = velocity;
                 if (uuid != null) spawned.scoreboardName = uuid.toString();
+                if (spawned instanceof PacketEntityHurtingProjectile projectile) projectile.recreatedFromPacket();
                 if (spawned instanceof PacketEntityHorse horse && !player.isBedrockMovement())
                     horse.head.spawn(headYaw, yRot);
             }
