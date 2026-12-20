@@ -30,7 +30,7 @@ import lombok.*;
 @RequiredArgsConstructor
 public class PredictionResult {
     private static final MathContext THREE_DIGITS = new MathContext(3);
-    /** The longest verbose a flag upload carries. */
+    /** The longest verbose the prediction engine records for a flag. */
     static final int RECORDED_VERBOSE_BYTES = 64;
 
     final CultPlayer player;

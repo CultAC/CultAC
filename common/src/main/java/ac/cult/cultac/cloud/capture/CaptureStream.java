@@ -1506,9 +1506,10 @@ public final class CaptureStream {
      */
     private static int maxVerdictBytes() {
         String wide = "x".repeat(256);
+        String verbose = "x".repeat(Math.max(256, IntakeWire.MAX_VERBOSE_BYTES));
         List<IntakeWire.Flag> flags = new ArrayList<>(IntakeWire.MAX_FLAGS);
         for (int i = 0; i < IntakeWire.MAX_FLAGS; i++) {
-            flags.add(new IntakeWire.Flag(wide, Long.MAX_VALUE, i < IntakeWire.MAX_VERBOSE_FLAGS ? wide : null));
+            flags.add(new IntakeWire.Flag(wide, Long.MAX_VALUE, i < IntakeWire.MAX_VERBOSE_FLAGS ? verbose : null));
         }
         List<IntakeWire.Setback> setbacks = Collections.nCopies(
                 IntakeWire.MAX_SETBACKS, new IntakeWire.Setback(IntakeWire.SETBACK_RESEND, wide, wide));
