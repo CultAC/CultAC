@@ -182,10 +182,10 @@ class CompensatedWorldCacheParityTest {
         world.watchInFlight();
         assertSame(incoming, world.getChunk(0, 0));
         assertFalse(world.readInFlight());
-        world.forgetHandledInFlight();
         world.watchInFlight();
-        assertSame(base, world.getChunk(0, 0));
-        assertTrue(world.readInFlight());
+        assertSame(other, world.getChunk(2, 0));
+        assertSame(incoming, world.getChunk(0, 0));
+        assertFalse(world.readInFlight());
         world.stopWatchingInFlight();
     }
 

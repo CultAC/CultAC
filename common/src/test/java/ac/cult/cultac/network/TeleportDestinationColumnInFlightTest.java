@@ -641,19 +641,44 @@ class TeleportDestinationColumnInFlightTest {
         return distance;
     }
 
+    /**
+     * A client that stood on the sent column holds it until its unload, as it handles packets in order: past the window
+     * it keeps standing on that floor, with movement packets and on ticks that send none, before and after the proof.
+     */
     @Test
-    void theSentColumnIsNotStoodOnAfterTheWindow() throws Exception {
+    void aSentColumnStoodOnIsStoodOnAfterTheWindow() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            int proof = sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> true);
+            move(f, FAR, false);
+            for (int tick = 1; tick <= TeleportGroundHold.MAX_TICKS + 3; tick++) {
+                PredictionResult result = move(f, FAR, true).result();
+                assertTrue(result.getFlags().isEmpty(), "tick " + tick + " " + describe(result));
+            }
+            for (int tick = 0; tick < 3; tick++) {
+                f.tickEnd();
+                PredictionResult idle = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                assertTrue(idle.getFlags().isEmpty(), "idle tick " + tick + " " + describe(idle));
+            }
+            assertEquals(0, f.player.checkManager.getNoFallPseudo().violations);
+            assertEquals(0, f.player.checkManager.getVerticalOffset().violations);
+            prove(f, proof);
+            PredictionResult proven = move(f, FAR, true).result();
+            assertTrue(proven.getFlags().isEmpty(), describe(proven));
+        }
+    }
+
+    /** Past the window, a client that stood on the sent floor still collides with it while its proof is in flight. */
+    @Test
+    void fallingIntoASentFloorStoodOnFlagsAfterTheWindow() throws Exception {
         try (var f = teleportedTo(FAR)) {
             sendColumn(f, chunk(FAR.x), chunk(FAR.z), (x, z) -> true);
             move(f, FAR, false);
-            for (int tick = 1; tick < TeleportGroundHold.MAX_TICKS; tick++) {
+            for (int tick = 1; tick <= TeleportGroundHold.MAX_TICKS; tick++) {
                 PredictionResult result = move(f, FAR, true).result();
                 assertTrue(result.getFlags().isEmpty(), "tick " + tick + " " + describe(result));
-                assertTrue(result.isInFlightWorld(), "tick " + tick + " " + describe(result));
             }
-            PredictionResult after = move(f, FAR, true).result();
-            assertFalse(after.isInFlightWorld(), describe(after));
-            assertRejected(after, "GroundSpoof");
+            PredictionResult fall = move(f, FAR.add(0, fall(1), 0), false).result();
+            assertFalse(fall.getFlags().isEmpty(), describe(fall));
         }
     }
 
