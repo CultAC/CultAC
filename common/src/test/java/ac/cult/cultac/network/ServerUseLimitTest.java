@@ -290,7 +290,7 @@ class ServerUseLimitTest {
     }
 
     @Test
-    void aWithheldBucketLeavesTheWorldAndTheStackAsTheServerHasThem() throws Exception {
+    void aWithheldBucketLeavesTheWorldAsTheServerHasItAndEmptiesTheHand() throws Exception {
         try (var s = new Session(2)) {
             s.plains();
             s.settle();
@@ -307,13 +307,35 @@ class ServerUseLimitTest {
 
             assertEquals(9, s.usesHandled);
             assertEquals(AIR, s.world(PLACED));
-            assertEquals(
-                    "minecraft:water_bucket",
-                    s.f.player.getInventory().getHeldItem().itemKey());
+            assertEquals("minecraft:bucket", s.f.player.getInventory().getHeldItem().itemKey());
             for (int tick = 0; tick < 3; tick++) s.endTick();
             List<Object> sent = s.sent();
             assertTrue(sent.contains(new BlockUpdate(PLACED, AIR)), sent.toString());
             assertTrue(sent.contains(new ClientboundBlockChangedAck(emptied)), sent.toString());
+        }
+    }
+
+    @Test
+    void aWithheldPickupOfTheWaterOnlyTheClientHoldsEndsIt() throws Exception {
+        try (var s = new Session(2)) {
+            s.plains();
+            s.settle();
+            s.move(START, true);
+            s.endTick();
+            for (int use = 0; use < 9; use++) s.use();
+            s.endTick();
+            s.f.player
+                    .getInventory()
+                    .inventory
+                    .setHeldItem(ItemUtil.modelItems().stack("minecraft:water_bucket", 1));
+            s.use();
+            assertEquals(WATER, s.clientLevel(PLACED));
+            s.use();
+
+            assertEquals(9, s.usesHandled);
+            assertEquals(AIR, s.world(PLACED));
+            assertEquals(AIR, s.clientLevel(PLACED));
+            assertEquals("minecraft:water_bucket", s.f.player.getInventory().getHeldItem().itemKey());
         }
     }
 
@@ -594,6 +616,15 @@ class ServerUseLimitTest {
 
         int world(BlockPos pos) {
             return f.player.compensatedWorld.getBlockStateIdAt(pos);
+        }
+
+        int clientLevel(BlockPos pos) {
+            f.player.compensatedWorld.setClientOnlyView(true);
+            try {
+                return f.player.compensatedWorld.getBlockStateIdAt(pos);
+            } finally {
+                f.player.compensatedWorld.setClientOnlyView(false);
+            }
         }
 
         /** Plains in the column of {@link #START}: BucketItem#emptyContents reads the biome's environment. */

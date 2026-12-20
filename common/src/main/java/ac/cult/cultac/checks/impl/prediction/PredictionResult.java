@@ -152,6 +152,14 @@ public class PredictionResult {
     @Setter
     boolean clientOnlyWorld;
 
+    /**
+     * Whether the tick, which the engine's world accepts as well, was predicted with the block states only the client
+     * holds, so the next tick starts from the state the client reached in its own level.
+     */
+    @Getter
+    @Setter
+    boolean clientLevelEnd;
+
     /** Whether the tick was predicted with the one block only the client holds that it rests on. */
     @Getter
     @Setter
