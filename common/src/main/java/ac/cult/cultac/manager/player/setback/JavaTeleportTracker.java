@@ -234,8 +234,13 @@ public final class JavaTeleportTracker {
                 return teleportData;
             }
 
+            // The client answers the rotation's leading ping before handleRotatePlayer runs, so every Rot before
+            // that pong is a tick's own.
+            boolean handled = player.lastTransactionReceived.get() >= teleportPos.getBundleTransaction();
+            if (!handled && teleportPos.getBundleTransaction() != Integer.MAX_VALUE) return teleportData;
+
             // The first Rot after a ping that handleRotatePlayer's bundle task answered first is its echo.
-            TeleportData resolved = player.lastTransactionReceived.get() >= teleportPos.getBundleTransaction()
+            TeleportData resolved = handled
                     ? teleportPos.resolvePlayerRotationEcho(yaw, pitch, player.xRot, player.yRot)
                     : teleportPos.resolvePlayerRotation(player.xRot, player.yRot);
             if (matchesRotationTeleport(resolved, yaw, pitch)) {
