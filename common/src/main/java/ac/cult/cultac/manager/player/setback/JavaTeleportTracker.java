@@ -164,8 +164,6 @@ public final class JavaTeleportTracker {
                     : null;
             if (pistonTeleport != null && pistonTeleport.matched()) clamped = pistonTeleport.position();
 
-            // TODO: Investigate vehicle teleports working for players too on 26.1?
-
             double xDiff = Math.abs(clamped.x - physicalFeetPosition.x);
             double yDiff = Math.abs(clamped.y - physicalFeetPosition.y);
             double zDiff = Math.abs(clamped.z - physicalFeetPosition.z);

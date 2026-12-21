@@ -26,8 +26,6 @@ final class YamlMapImpl implements YamlMap {
         this.writeLog = writeLog;
     }
 
-    // ----- reads -----
-
     @Override
     public @Nullable Object get(@NotNull String dottedPath) {
         return get(YamlMap.keys(dottedPath));
@@ -71,8 +69,6 @@ final class YamlMapImpl implements YamlMap {
         return v instanceof Map<?, ?> m ? (Map<String, Object>) m : null;
     }
 
-    // ----- writes -----
-
     @Override
     public @NotNull YamlMap put(@NotNull String dottedPath, @NotNull Object value) {
         return put(YamlMap.keys(dottedPath), value);
@@ -84,8 +80,6 @@ final class YamlMapImpl implements YamlMap {
         writeLog.recordPut(List.copyOf(keys), value);
         return this;
     }
-
-    // ----- internals -----
 
     @SuppressWarnings("unchecked")
     private static @Nullable Object walkRead(Map<String, Object> root, List<String> keys) {

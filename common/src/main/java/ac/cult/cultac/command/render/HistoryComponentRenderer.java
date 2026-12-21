@@ -561,8 +561,6 @@ public final class HistoryComponentRenderer {
                 survivors);
     }
 
-    // ---- helpers ----
-
     private static final UnaryOperator<String> AS_IS = UnaryOperator.identity();
 
     /** A record's string: plain text when {@code origin} says so, else {@code local}'s template text for it. */

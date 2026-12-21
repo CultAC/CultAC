@@ -71,7 +71,7 @@ public final class SetbackPolicy {
 
     public void executeForceResync(String cause) {
         if (!resyncs()) return;
-        if (corrections.isPending()) return; // Don't spam setbacks // TODO: Remove plugin teleport status
+        if (corrections.isPending()) return; // Don't spam setbacks
         if (debug.getAsBoolean()) {
             LogUtil.warn("Setback sent to " + player.getName() + ", resync: " + cause);
         }
@@ -90,7 +90,7 @@ public final class SetbackPolicy {
         if (!player.shouldEnforceMovementSetbacks()) return;
         if (player.isDisabled() || player.gamemode == GameMode.SPECTATOR)
             return; // We don't care about spectators, they don't flag
-        if (corrections.isPending()) return; // Don't spam setbacks // TODO: Remove plugin teleport status
+        if (corrections.isPending()) return; // Don't spam setbacks
         if (safePositions.current() == null) return; // Player hasn't spawned yet
         if (debug.getAsBoolean()) {
             LogUtil.warn("Setback sent to " + player.getName() + ", non simulating");
@@ -122,7 +122,7 @@ public final class SetbackPolicy {
     /** As {@link #executeViolationSetback(PredictionResult)}, for a violation of {@code check}, or null. */
     public boolean executeViolationSetback(PredictionResult flagged, Check check) {
         if (isExempt() || (check != null && check.isSwitchedOff())) return false;
-        if (corrections.isPending()) { // Don't spam setbacks // TODO: Remove plugin teleport status
+        if (corrections.isPending()) { // Don't spam setbacks
             return false;
         }
         if (debug.getAsBoolean()) {

@@ -35,7 +35,6 @@ public final class MovementGate {
     // A teleport is used to end the loading screen.  Some cheats pretend to never end the loading screen
     // in an attempt to disable the anticheat.  Be careful.
     // We fix this by blocking serverbound movements until the player is out of the loading screen.
-    // TODO: Inspect the join packets to ensure that the player has sent player loaded packet
     private boolean hasFullyLoaded = false;
     /** ClientPacketListener#handleRespawn: until the Java client reads a respawn, its old LocalPlayer ticks and moves. */
     private boolean respawnUnread = false;

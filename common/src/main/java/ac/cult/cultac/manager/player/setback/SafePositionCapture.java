@@ -156,8 +156,6 @@ public final class SafePositionCapture {
                 uncommittedSafeState = answered;
             }
         } else if (!player.isBedrockMovement() || profileState != null) {
-            // TODO: When flagging immediately after a setback, we don't give uncertainty or allow inputs. This is too
-            // strict.
             // No simulation... we can do that later. We just need to know the valid position.
             // As we didn't setback here, the new position is safe unless a check that runs later sets it back.
             SimulationContext moved = completedPrediction == null || predictionComplete.isTeleport()
