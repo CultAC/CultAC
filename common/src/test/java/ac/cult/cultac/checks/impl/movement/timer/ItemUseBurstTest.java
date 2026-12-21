@@ -38,7 +38,6 @@ import ac.cult.cultac.utils.math.Vec3;
 import com.google.gson.JsonParser;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
