@@ -27,6 +27,8 @@ import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * Player#getDestroySpeed reads isEyeInFluid in Minecraft#handleKeybinds, before the tick's Entity#baseTick samples the
@@ -105,13 +107,17 @@ class LastTickEyeDigTest {
 
     /**
      * Diag bundle 01a29154 (1.21.11): blocks, moves, keys and digs of seqs 24292 to 24297, at the bundle's x and z and
-     * with its feet on {@link JavaTickFixture#FLOOR_Y} instead of y 61. The move of seq 24295 crosses x -195 into the
+     * with its feet on {@link JavaTickFixture#FLOOR_Y} (y 61 in the bundle). The move of seq 24295 crosses x -195 into the
      * column whose cell at the eyes holds water; the START of seq 24296 (sequence 437) is mined with the eye the 24294
      * position left, dry, and breaks the gravel at once; the START of seq 24297 (sequence 438) digs the gravel behind it
-     * through its east face.
+     * through its east face. Every client from 1.21.2 through 1.21.11 runs Minecraft#handleKeybinds before
+     * ClientLevel#tickEntities and samples the eye only in Entity#baseTick.
      */
-    @Test
-    void theBundlesStepIntoTheWaterColumnLeavesItsStartAnInstantBreak() throws Exception {
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_2", "V_1_21_4", "V_1_21_5", "V_1_21_6", "V_1_21_7", "V_1_21_9", "V_1_21_11"})
+    void theBundlesStepIntoTheWaterColumnLeavesItsStartAnInstantBreak(ClientVersion version) throws Exception {
         Vec3 from = bundle(-194.81079975122177, -411.6290792569286);
         try (var s = new Session(LATE, from, 62.337524F, 14.824219F)) {
             var world = s.f.player.compensatedWorld;
@@ -126,7 +132,7 @@ class LastTickEyeDigTest {
                 }
             }
             for (int tick = 0; tick < 3; tick++) world.removeInvalidPistonLikeStuff();
-            JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", ClientVersion.V_1_21_11);
+            JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", version);
             s.f.player.getInventory().inventory.setHeldItem(OfflineCultTestBootstrap.item("minecraft:stone_shovel"));
             s.readsTeleports = true;
             var digs = new Digs(s);
@@ -162,7 +168,7 @@ class LastTickEyeDigTest {
                     .onPlayerCommand(s.f.event(ServerboundPackets.PLAYER_COMMAND, sprint), s.f.player, sprint);
             assertEquals(GRAVEL, s.world(behind), "the eye the move of seq 24295 left is submerged");
             walk(s, -195.12706956644533, -411.9887679070464, 100.868774F, 30.960938F, true, true);
-            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertTrue(s.flags.isEmpty(), version + " " + s.flags);
         }
     }
 
