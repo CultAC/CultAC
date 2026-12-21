@@ -251,6 +251,7 @@ public class CompensatedEntities {
         addOrder.clear();
         addOrderMapped = false;
         player.compensatedFireworks.clearLevel();
+        player.clientSideProjectiles.clearLevel();
     }
 
     /** The entities passing {@link PacketEntity#mayPushOrCollide()}, in entityMap iteration order. Read only. */

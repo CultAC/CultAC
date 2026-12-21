@@ -1303,6 +1303,10 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         player.lookPlaceRecheck.yawKnown(packet.yaw());
         player.compensatedWorld.advanceClientPredictionSequence(packet.sequence());
         breakPassengerRotationPair(event, player);
+        SimItemStack used = player.getInventory().getHandItem(packet.hand());
+        if (used.getItem() == ItemTypes.WIND_CHARGE || used.getItem() == ItemTypes.ENDER_PEARL) {
+            player.clientSideProjectiles.thrown(packet.sequence());
+        }
         try {
             player.checkManager.dispatchPrePredictionReceive(event);
             withholdDroppedAction(event, player);

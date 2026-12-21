@@ -61,6 +61,7 @@ import ac.cult.cultac.utils.data.ClientCombatAttributes;
 import ac.cult.cultac.utils.data.ClientCrystalOptimizer;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.ClientSideCrystals;
+import ac.cult.cultac.utils.data.ClientSideProjectiles;
 import ac.cult.cultac.utils.data.ClientSprintState;
 import ac.cult.cultac.utils.data.ClientSwimState;
 import ac.cult.cultac.utils.data.LocalPortalProcess;
@@ -326,6 +327,7 @@ public class CultPlayer implements GrimUser {
     public final ClientCombatAttributes combatAttributes = new ClientCombatAttributes();
     public final ClientCrystalOptimizer crystalOptimizer = new ClientCrystalOptimizer();
     public final ClientSideCrystals clientSideCrystals = new ClientSideCrystals();
+    public final ClientSideProjectiles clientSideProjectiles = new ClientSideProjectiles();
     public final ServerSwingEcho serverSwingEcho = new ServerSwingEcho();
     public final VisibilityDebug visibilityDebug = new VisibilityDebug(this);
     public boolean isFlying;

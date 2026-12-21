@@ -28,6 +28,7 @@ public final class ItemTypes {
     public static final ItemDefinition CROSSBOW = item("minecraft:crossbow");
     public static final ItemDefinition ELYTRA = item("minecraft:elytra");
     public static final ItemDefinition END_CRYSTAL = item("minecraft:end_crystal");
+    public static final ItemDefinition ENDER_PEARL = item("minecraft:ender_pearl");
     public static final ItemDefinition FIRE_CHARGE = item("minecraft:fire_charge");
     public static final ItemDefinition GOAT_HORN = item("minecraft:goat_horn");
     public static final ItemDefinition LEATHER_BOOTS = item("minecraft:leather_boots");
@@ -44,5 +45,6 @@ public final class ItemTypes {
     public static final ItemDefinition TROPICAL_FISH_BUCKET = item("minecraft:tropical_fish_bucket");
     public static final ItemDefinition WARPED_FUNGUS_ON_A_STICK = item("minecraft:warped_fungus_on_a_stick");
     public static final ItemDefinition WATER_BUCKET = item("minecraft:water_bucket");
+    public static final ItemDefinition WIND_CHARGE = item("minecraft:wind_charge");
     public static final ItemDefinition WRITABLE_BOOK = item("minecraft:writable_book");
 }
