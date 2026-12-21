@@ -7,7 +7,6 @@ import ac.cult.shaded.vialib.api.minecraft.item.Item;
 import ac.cult.shaded.vialib.api.minecraft.item.data.*;
 import ac.cult.shaded.vialib.api.minecraft.item.data.consumable.Consumable1_21_2;
 import ac.cult.shaded.vialib.api.type.Type;
-import ac.cult.shaded.vialib.api.type.types.version.VersionedTypes;
 import ac.cult.shaded.vialib.codec.nbt.NbtOps;
 import ac.cult.shaded.vialib.nbt.tag.*;
 import ac.cult.shaded.vialib.util.Key;
