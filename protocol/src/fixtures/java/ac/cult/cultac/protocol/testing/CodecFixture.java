@@ -2,6 +2,7 @@ package ac.cult.cultac.protocol.testing;
 
 import ac.cult.cultac.protocol.*;
 import io.netty.buffer.ByteBuf;
+import java.util.Objects;
 
 /** Test-only phase selection and index-preserving access to production codecs. */
 public final class CodecFixture {
@@ -19,7 +20,7 @@ public final class CodecFixture {
     }
 
     public void phase(PacketDirection direction, ConnectionPhase phase) {
-        java.util.Objects.requireNonNull(phase);
+        Objects.requireNonNull(phase);
         if (direction == PacketDirection.SERVERBOUND) serverboundPhase = phase;
         else clientboundPhase = phase;
     }

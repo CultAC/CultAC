@@ -11,6 +11,8 @@ import ac.cult.shaded.vialib.api.type.Type;
 import ac.cult.shaded.vialib.nbt.tag.*;
 import ac.cult.shaded.vialib.util.Key;
 import ac.cult.shaded.vialib.util.Unit;
+import java.util.Arrays;
+import java.util.List;
 
 /** Portable consume records; effect execution remains in the existing simulation. */
 final class ComponentConsumeValues {
@@ -27,7 +29,7 @@ final class ComponentConsumeValues {
         int animation = 1;
         if (fields.contains("animation")) {
             String nameValue = string(fields.get("animation"));
-            var names = java.util.List.of(EnumTypes.ITEM_USE_ANIMATION.names());
+            var names = List.of(EnumTypes.ITEM_USE_ANIMATION.names());
             animation = names.indexOf(nameValue);
             if (animation < 0 || (!version.atLeast(ProtocolVersion.V1_21_11) && animation >= 11))
                 throw new ProtocolResolutionException("Unknown consume animation in " + version + ": " + nameValue);
@@ -119,13 +121,13 @@ final class ComponentConsumeValues {
     }
 
     static PotionEffect[] potions(PotionEffect[] values, boolean hidden) {
-        return java.util.Arrays.stream(values)
+        return Arrays.stream(values)
                 .map(value -> new PotionEffect(value.effect(), effectData(value.effectData(), hidden)))
                 .toArray(PotionEffect[]::new);
     }
 
     static ConsumeEffect<?>[] normalized(ConsumeEffect<?>[] values) {
-        return java.util.Arrays.stream(values)
+        return Arrays.stream(values)
                 .map(value -> value.value() instanceof ApplyStatusEffects applied
                         ? new ConsumeEffect<>(
                                 value.id(),

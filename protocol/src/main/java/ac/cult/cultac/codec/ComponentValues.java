@@ -1,6 +1,8 @@
 package ac.cult.cultac.codec;
 
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.WireValueDecoder;
+import ac.cult.cultac.protocol.data.ModelRegistryData;
 import ac.cult.shaded.vialib.api.minecraft.codec.CodecContext;
 import ac.cult.shaded.vialib.api.minecraft.data.StructuredData;
 import ac.cult.shaded.vialib.api.minecraft.item.Item;
@@ -182,11 +184,11 @@ final class ComponentValues {
                 parent.version().protocol(), bytes, context.references(), itemEncodings(data.value(), parent, scratch));
     }
 
-    private static java.util.Map<String, java.util.Map<String, WireValueDecoder.ComponentEncoding>> itemEncodings(
+    private static Map<String, Map<String, WireValueDecoder.ComponentEncoding>> itemEncodings(
             Object value, ValueContext context, ByteBuf scratch) {
         if (!(value instanceof Item) && !(value instanceof Item[]) && !(value instanceof PotDecorations26_3))
             return Map.of();
-        var result = new java.util.HashMap<String, java.util.Map<String, WireValueDecoder.ComponentEncoding>>();
+        var result = new HashMap<String, Map<String, WireValueDecoder.ComponentEncoding>>();
         if (value instanceof Item item) itemEncodings(result, "0", item, context, scratch);
         else if (value instanceof Item[] items)
             for (int index = 0; index < items.length; index++)
@@ -197,21 +199,21 @@ final class ComponentValues {
             itemEncodings(result, "right", pot.right(), context, scratch);
             itemEncodings(result, "front", pot.front(), context, scratch);
         }
-        return java.util.Map.copyOf(result);
+        return Map.copyOf(result);
     }
 
     private static void itemEncodings(
-            java.util.Map<String, java.util.Map<String, WireValueDecoder.ComponentEncoding>> target,
+            Map<String, Map<String, WireValueDecoder.ComponentEncoding>> target,
             String slot,
             Item item,
             ValueContext context,
             ByteBuf scratch) {
         if (!present(item)) return;
-        var components = new java.util.HashMap<String, WireValueDecoder.ComponentEncoding>();
+        var components = new HashMap<String, WireValueDecoder.ComponentEncoding>();
         for (var data : item.dataContainer().data().values())
             if (!data.isEmpty())
                 components.put(Key.namespaced(data.key().identifier()), wireEncoding(data, context, scratch));
-        if (!components.isEmpty()) target.put(slot, java.util.Map.copyOf(components));
+        if (!components.isEmpty()) target.put(slot, Map.copyOf(components));
     }
 
     /** ItemContainerContents equality includes optional slots omitted by its persistent asSlots codec. */
@@ -346,12 +348,12 @@ final class ComponentValues {
         // including network-only values, for every item-bearing component instead.
         if (value instanceof Item item) return stack(item, context);
         if (value instanceof Item[] items && !name.equals("container")) {
-            var contents = new java.util.ArrayList<CompoundTag>();
+            var contents = new ArrayList<CompoundTag>();
             for (var item : items) contents.add(stack(item, context));
             return new ListTag<>(contents);
         }
         if (name.equals("container")) {
-            var contents = new java.util.ArrayList<CompoundTag>();
+            var contents = new ArrayList<CompoundTag>();
             var items = (Item[]) value;
             for (int slot = 0; slot < items.length; slot++) {
                 var item = items[slot];
@@ -443,7 +445,7 @@ final class ComponentValues {
                     .toString());
         if (value instanceof Equippable equipment && context instanceof ValueContext source) {
             // Wire schemas before 1.21.6 have no shearing fields; their record's shearing sound is a placeholder.
-            boolean shears = source.version().atLeast(ac.cult.cultac.protocol.ProtocolVersion.V1_21_6);
+            boolean shears = source.version().atLeast(ProtocolVersion.V1_21_6);
             var equip = ModelSounds.modelled(equipment.soundEvent(), source);
             var shearing = shears ? ModelSounds.modelled(equipment.shearingSound(), source) : null;
             Tag result = NbtOps.serialize(
@@ -476,10 +478,10 @@ final class ComponentValues {
     /** The model's type of component {@code name}, whose persistent form a projected value takes. */
     @SuppressWarnings("rawtypes")
     private static Type modelType(String name) {
-        int id = ac.cult.cultac.protocol.data.ModelRegistryData.load(ac.cult.cultac.protocol.ProtocolVersion.MODEL)
+        int id = ModelRegistryData.load(ProtocolVersion.MODEL)
                 .registry("minecraft:data_component_type")
                 .id(Key.namespaced(name));
-        var key = PrivateCodecService.types(ac.cult.cultac.protocol.ProtocolVersion.MODEL)
+        var key = PrivateCodecService.types(ProtocolVersion.MODEL)
                 .structuredData()
                 .key(id);
         if (key == null) throw new IllegalArgumentException("Missing model component " + name);

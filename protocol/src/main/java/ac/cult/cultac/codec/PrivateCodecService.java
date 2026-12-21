@@ -7,7 +7,14 @@ import ac.cult.cultac.protocol.wire.RegistryValueCodec;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.shaded.vialib.ViaManagerImpl;
 import ac.cult.shaded.vialib.api.data.MappingData;
+import ac.cult.shaded.vialib.api.minecraft.BlockPosition;
 import ac.cult.shaded.vialib.api.minecraft.RegistryType;
+import ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_11;
+import ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_2;
+import ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_5;
+import ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_9;
+import ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes26_1;
+import ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes26_3;
 import ac.cult.shaded.vialib.api.minecraft.item.Item;
 import ac.cult.shaded.vialib.api.protocol.ProtocolPathEntry;
 import ac.cult.shaded.vialib.api.type.Type;
@@ -730,7 +737,7 @@ public final class PrivateCodecService implements WireValueDecoder {
 
     static MetadataTypes metadataTypes(VersionedTypesHolder types) {
         return switch (types.entityDataTypes()) {
-            case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_2 values ->
+            case EntityDataTypes1_21_2 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
                         values.poseType.typeId(),
@@ -739,7 +746,7 @@ public final class PrivateCodecService implements WireValueDecoder {
                         values.particleType.typeId(),
                         values.particlesType.typeId(),
                         values.optionalUUIDType.typeId());
-            case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_5 values ->
+            case EntityDataTypes1_21_5 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
                         values.poseType.typeId(),
@@ -748,7 +755,7 @@ public final class PrivateCodecService implements WireValueDecoder {
                         values.particleType.typeId(),
                         values.particlesType.typeId(),
                         values.optionalUUIDType.typeId());
-            case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_9 values ->
+            case EntityDataTypes1_21_9 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
                         values.poseType.typeId(),
@@ -757,7 +764,7 @@ public final class PrivateCodecService implements WireValueDecoder {
                         values.particleType.typeId(),
                         values.particlesType.typeId(),
                         values.optionalUUIDType.typeId());
-            case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes1_21_11 values ->
+            case EntityDataTypes1_21_11 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
                         values.poseType.typeId(),
@@ -766,7 +773,7 @@ public final class PrivateCodecService implements WireValueDecoder {
                         values.particleType.typeId(),
                         values.particlesType.typeId(),
                         values.optionalUUIDType.typeId());
-            case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes26_1 values ->
+            case EntityDataTypes26_1 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
                         values.poseType.typeId(),
@@ -775,7 +782,7 @@ public final class PrivateCodecService implements WireValueDecoder {
                         values.particleType.typeId(),
                         values.particlesType.typeId(),
                         values.optionalUUIDType.typeId());
-            case ac.cult.shaded.vialib.api.minecraft.entitydata.types.EntityDataTypes26_3 values ->
+            case EntityDataTypes26_3 values ->
                 new MetadataTypes(
                         values.floatType.typeId(),
                         values.poseType.typeId(),
@@ -892,7 +899,7 @@ public final class PrivateCodecService implements WireValueDecoder {
             } else {
                 value = values[id].type().read(input);
                 if (kind.equals("optional_position") && value != null) {
-                    var position = (ac.cult.shaded.vialib.api.minecraft.BlockPosition) value;
+                    var position = (BlockPosition) value;
                     value = new int[] {position.x(), position.y(), position.z()};
                 }
             }
