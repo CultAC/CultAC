@@ -12,7 +12,6 @@ import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.BlockEntityData;
 import ac.cult.blocksim.engine.BlockPos;
 import ac.cult.blocksim.engine.SimLevel;
-import com.google.gson.JsonPrimitive;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -69,28 +68,9 @@ final class AnalogSignalsFixtures {
         return wrap(new BlockRegistry(blocks, facts, source.maxValidChunkCoordinate()));
     }
 
-    /** Same item data, with stone's received default max stack size replaced. */
-    static ItemRegistry itemsWithStoneStack(int maxStackSize) {
-        Components stone = ITEMS.defaults("minecraft:stone").with("minecraft:max_stack_size", new JsonPrimitive(maxStackSize));
-        return new ItemRegistry(DATA, key -> key.equals("minecraft:stone") ? stone : null);
-    }
-
-    /** Default interaction registries with one received jukebox song's comparator output replaced. */
-    static InteractionRegistries songOutput(String song, int output) {
-        var entries = new HashMap<>(REGISTRIES.entries("jukebox_song"));
-        var entry = REGISTRIES.resolve("jukebox_song", new JsonPrimitive(song)).getAsJsonObject();
-        entry.addProperty("comparator_output", output);
-        entries.put(song, entry);
-        return REGISTRIES.withRegistry("jukebox_song", entries);
-    }
-
     static BlockEntityData entity(String type, String json) { return new BlockEntityData(type, Components.parse(json)); }
 
     static SimLevel level(World world) { return new SimLevel(world, DATA.registry(), Behaviors.VALUE); }
-    /** Levels whose analog reads use only the registry and world; any behavior query fails. */
-    static SimLevel bareLevel(World world, BlockRegistry registry) {
-        return new SimLevel(world, registry, state -> { throw new AssertionError("Unexpected behavior query for state " + state); });
-    }
 
     /** "v:value" or "e:exception class[:message]"; NPE messages name source variables and are omitted. */
     static String outcome(IntSupplier output) {
