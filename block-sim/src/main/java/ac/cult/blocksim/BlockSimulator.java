@@ -2,11 +2,15 @@ package ac.cult.blocksim;
 
 import ac.cult.blocksim.behavior.*;
 import ac.cult.blocksim.data.*;
+import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.engine.SimLevel;
 import ac.cult.blocksim.engine.SimWorldView;
+import ac.cult.blocksim.entity.BlockEntityComponentApplication;
 import ac.cult.blocksim.interaction.*;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
 
 /** One portable entry point for use, placement and tick-resolved breaking. */
 public final class BlockSimulator {
@@ -18,7 +22,7 @@ public final class BlockSimulator {
     private final BreakDriver breaks;
     private final MiningSpeed mining;
     private final HolderSets.Overlay tags;
-    private final java.util.function.Function<HolderSets.Overlay, BlockSimulator> snapshots;
+    private final Function<HolderSets.Overlay, BlockSimulator> snapshots;
 
     public BlockSimulator(DataTables data, ItemBehaviorRegistry items, ItemTemplates templates) {
         this(data, new BehaviorRegistry(data), items, templates);
@@ -27,10 +31,10 @@ public final class BlockSimulator {
         this(data, blocks, items, templates, HolderSets.Overlay.EMPTY, null);
     }
     private BlockSimulator(DataTables data, BehaviorRegistry blocks, ItemBehaviorRegistry items, ItemTemplates templates,
-                           HolderSets.Overlay tags, java.util.function.Function<HolderSets.Overlay, BlockSimulator> snapshots) {
-        this.data = java.util.Objects.requireNonNull(data);
-        this.blocks = blocks; this.items = java.util.Objects.requireNonNull(items);
-        this.templates = java.util.Objects.requireNonNull(templates);
+                           HolderSets.Overlay tags, Function<HolderSets.Overlay, BlockSimulator> snapshots) {
+        this.data = Objects.requireNonNull(data);
+        this.blocks = blocks; this.items = Objects.requireNonNull(items);
+        this.templates = Objects.requireNonNull(templates);
         this.tags = tags; this.snapshots = snapshots;
         adventure = new AdventurePredicates(data); breaks = new BreakDriver(items, adventure); mining = new MiningSpeed(data);
     }
@@ -48,7 +52,7 @@ public final class BlockSimulator {
         var transforms = new BlockTransformerBehavior(data, registries);
         var equipment = new EquipmentBehavior(data, registries);
         var general = new GeneralItemBehavior(consumables, transforms::useOn, equipment::swap, new LegacyToolBehavior(data));
-        var itemBehaviors = new ItemBehaviorRegistry(data, items, general, obstruction, new ac.cult.blocksim.entity.BlockEntityComponentApplication(templates),
+        var itemBehaviors = new ItemBehaviorRegistry(data, items, general, obstruction, new BlockEntityComponentApplication(templates),
             Map.of("net.minecraft.world.item.InstrumentItem", new InstrumentItemBehavior(general, registries)));
         return new BlockSimulator(data, new BehaviorRegistry(data, items, registries), itemBehaviors, templates, tags,
             received -> create(defaults, items, registries, obstruction, consumables, received));
@@ -68,7 +72,7 @@ public final class BlockSimulator {
      * The client Level for writes no player action makes, such as a received block event's PistonBaseBlock#triggerEvent,
      * with {@code tags} deciding its shape updates' tag predicates as an action's input would.
      */
-    public SimLevel level(SimWorldView world, HolderSets.Overlay tags, ac.cult.blocksim.engine.BlockSimClientVersion clientVersion) {
+    public SimLevel level(SimWorldView world, HolderSets.Overlay tags, BlockSimClientVersion clientVersion) {
         if (!this.tags.equals(tags)) return withTags(tags).level(world, tags, clientVersion);
         return new SimLevel(world, data.registry(), blocks, clientVersion);
     }

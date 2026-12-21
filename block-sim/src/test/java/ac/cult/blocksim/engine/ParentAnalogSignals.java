@@ -2,8 +2,12 @@ package ac.cult.blocksim.engine;
 
 import ac.cult.blocksim.data.*;
 import com.google.gson.JsonElement;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 
 /** Client comparator inputs, bound once to generated block families. No redstone ticks run here. */
 public final class ParentAnalogSignals {
@@ -17,7 +21,7 @@ public final class ParentAnalogSignals {
 
     public ParentAnalogSignals(DataTables data, ItemRegistry items, InteractionRegistries registries) {
         templates = new ItemTemplates(items); this.registries = registries;
-        var families = new java.util.HashMap<String, Kind>();
+        var families = new HashMap<String, Kind>();
         for (String name : new String[]{"AbstractFurnaceBlock", "BarrelBlock", "BrewingStandBlock", "DecoratedPotBlock", "DispenserBlock", "HopperBlock", "ShulkerBoxBlock"})
             families.put(name, Kind.CONTAINER);
         families.put("ChestBlock", Kind.CHEST); families.put("CakeBlock", Kind.CAKE);
@@ -67,7 +71,7 @@ public final class ParentAnalogSignals {
             case COMMAND -> fields.integer("SuccessCount", 0);
             case SENSOR -> level.registry().value(state, "sculk_sensor_phase").equals("active") ? fields.integer("last_vibration_frequency", 0) : 0;
             case CRAFTER -> {
-                var occupied = new java.util.HashSet<Integer>();
+                var occupied = new HashSet<Integer>();
                 var disabled = fields.get("disabled_slots");
                 if (disabled != null) for (var slot : disabled.getAsJsonArray()) occupied.add(slot.getAsInt());
                 var items = fields.get("Items");
@@ -95,7 +99,7 @@ public final class ParentAnalogSignals {
         if (first == null) return 0;
         String type = level.registry().value(state, "type");
         if (type.equals("single")) return containerOutput(first);
-        Direction facing = Direction.valueOf(level.registry().value(state, "facing").toUpperCase(java.util.Locale.ROOT));
+        Direction facing = Direction.valueOf(level.registry().value(state, "facing").toUpperCase(Locale.ROOT));
         BlockPos otherPos = pos.relative(type.equals("left") ? facing.clockwise() : facing.counterClockwise());
         int other = level.stateAt(otherPos);
         if (!level.registry().sameBlock(state, other) || level.registry().value(other, "type").equals("single")
@@ -130,7 +134,7 @@ public final class ParentAnalogSignals {
         if (entity.type().equals("minecraft:decorated_pot")) return total + stackFill(fields.get("item"));
         var items = fields.get("Items");
         if (items != null) {
-            var slots = new java.util.TreeMap<Integer, JsonElement>();
+            var slots = new TreeMap<Integer, JsonElement>();
             for (var item : items.getAsJsonArray()) slots.put(item.getAsJsonObject().get("Slot").getAsInt(), item);
             for (var item : slots.values()) total += stackFill(item);
         }

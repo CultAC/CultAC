@@ -3,6 +3,7 @@ package ac.cult.blocksim.behavior;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.*;
 import ac.cult.blocksim.interaction.*;
+import java.util.Locale;
 
 /** Shared shelf hit-slot geometry. Storage changes are server-only in both families. */
 final class SlotContainerUse {
@@ -13,7 +14,7 @@ final class SlotContainerUse {
         if (entity == null || !entity.type().equals(bookshelf ? "minecraft:chiseled_bookshelf" : "minecraft:shelf")) return SimInteraction.PASS;
         if (!bookshelf && context.hand() == Hand.OFF_HAND) return SimInteraction.PASS;
         if (bookshelf && withItem && !data.tags().get("item:minecraft:bookshelf_books").contains(context.stack().itemKey())) return SimInteraction.TRY_WITH_EMPTY_HAND;
-        int slot = hitSlot(context, Direction.valueOf(context.level().registry().value(state, "facing").toUpperCase(java.util.Locale.ROOT)), bookshelf ? 2 : 1);
+        int slot = hitSlot(context, Direction.valueOf(context.level().registry().value(state, "facing").toUpperCase(Locale.ROOT)), bookshelf ? 2 : 1);
         if (slot < 0) return SimInteraction.PASS;
         if (!bookshelf) return context.player().hand(Hand.MAIN_HAND).isEmpty() ? SimInteraction.PASS : SimInteraction.CONSUME;
         boolean occupied = Boolean.parseBoolean(context.level().registry().value(state, "slot_" + slot + "_occupied"));

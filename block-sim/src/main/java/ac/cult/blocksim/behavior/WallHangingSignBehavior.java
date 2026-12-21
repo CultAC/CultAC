@@ -3,6 +3,7 @@ package ac.cult.blocksim.behavior;
 import ac.cult.blocksim.data.BlockDefinition;
 import ac.cult.blocksim.engine.*;
 import ac.cult.blocksim.interaction.PlacementContext;
+import java.util.Locale;
 import java.util.Set;
 
 public final class WallHangingSignBehavior extends SignBehavior {
@@ -22,7 +23,7 @@ public final class WallHangingSignBehavior extends SignBehavior {
         var level = context.level();
         for (Direction direction : context.nearestLookingDirections()) {
             if (!direction.horizontal() || direction.axisName().equals(context.clickedFace().axisName())) continue;
-            int state = level.registry().with(block.defaultState(), "facing", direction.opposite().name().toLowerCase(java.util.Locale.ROOT));
+            int state = level.registry().with(block.defaultState(), "facing", direction.opposite().name().toLowerCase(Locale.ROOT));
             if (canSurvive(level, state, context.clickedPos()) && canPlace(level, state, context.clickedPos())) return level.registry().with(state, "waterlogged", Boolean.toString(level.fluidAt(context.clickedPos()).isSourceOfType("minecraft:water")));
         }
         return -1;

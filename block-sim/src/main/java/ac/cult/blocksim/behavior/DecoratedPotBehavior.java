@@ -2,20 +2,22 @@ package ac.cult.blocksim.behavior;
 
 import ac.cult.blocksim.data.*;
 import ac.cult.blocksim.engine.*;
+import ac.cult.blocksim.interaction.Hand;
 import ac.cult.blocksim.interaction.PlacementContext;
 import ac.cult.blocksim.interaction.UseContext;
 import ac.cult.blocksim.interaction.SimInteraction;
 import java.util.Locale;
+import java.util.Set;
 
 public final class DecoratedPotBehavior extends BlockBehavior {
-    private final java.util.Set<String> breaksPots, preventsShattering;
+    private final Set<String> breaksPots, preventsShattering;
     public DecoratedPotBehavior(DataTables data) {
         breaksPots = data.tags().get("item:minecraft:breaks_decorated_pots");
         preventsShattering = data.tags().get("enchantment:minecraft:prevents_decorated_pot_shattering");
     }
     @Override
     public void playerWillDestroy(SimLevel level, int state, BlockPos pos, SimPlayer player) {
-        var stack = player.hand(ac.cult.blocksim.interaction.Hand.MAIN_HAND);
+        var stack = player.hand(Hand.MAIN_HAND);
         var enchantments = stack.components().get("minecraft:enchantments");
         boolean protectedPot = enchantments != null && enchantments.getAsJsonObject().keySet().stream().anyMatch(preventsShattering::contains);
         if (breaksPots.contains(stack.itemKey()) && !protectedPot) level.setBlock(pos, level.registry().with(state, "cracked", "true"), 260);

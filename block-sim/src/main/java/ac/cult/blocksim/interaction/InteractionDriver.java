@@ -1,6 +1,7 @@
 package ac.cult.blocksim.interaction;
 
 import ac.cult.blocksim.engine.*;
+import java.util.Objects;
 import java.util.Set;
 
 /** The client use driver. Packet sending and acknowledgement belong to the adapter. */
@@ -9,8 +10,8 @@ public final class InteractionDriver {
     private final StackActions stacks;
     private final SimCooldowns cooldowns;
     public InteractionDriver(Set<String> enabledFeatures, StackActions stacks, SimCooldowns cooldowns) {
-        this.enabledFeatures = Set.copyOf(enabledFeatures); this.stacks = java.util.Objects.requireNonNull(stacks);
-        this.cooldowns = java.util.Objects.requireNonNull(cooldowns);
+        this.enabledFeatures = Set.copyOf(enabledFeatures); this.stacks = Objects.requireNonNull(stacks);
+        this.cooldowns = Objects.requireNonNull(cooldowns);
     }
     public SimInteraction useItemOn(SimLevel level, SimPlayer player, Hand hand, BlockHit hit) {
         if (!level.isWithinBorder(hit.pos())) return SimInteraction.FAIL;

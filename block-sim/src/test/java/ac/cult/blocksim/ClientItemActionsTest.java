@@ -1,12 +1,21 @@
 package ac.cult.blocksim;
 
+import ac.cult.blocksim.behavior.BehaviorRegistry;
 import ac.cult.blocksim.behavior.ConsumableBehavior;
 import ac.cult.blocksim.data.*;
 import ac.cult.blocksim.data.nbt.NbtValue;
 import ac.cult.blocksim.engine.*;
+import ac.cult.blocksim.entity.EntityTypes;
+import ac.cult.blocksim.entity.PaintingSize;
 import ac.cult.blocksim.interaction.*;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -166,7 +175,7 @@ class ClientItemActionsTest {
     }
     @Test void receivedNoiseTransformersChooseClientBlocksAndKeepTheirSnapshot() {
         for (String key : new String[]{"minecraft:flower_flower_forest", "minecraft:flower_meadow"}) {
-            var provider = InteractionRegistries.defaults().resolve("block_state_provider", new com.google.gson.JsonPrimitive(key)).getAsJsonObject();
+            var provider = InteractionRegistries.defaults().resolve("block_state_provider", new JsonPrimitive(key)).getAsJsonObject();
             provider.addProperty("scale", .005F);
             var rules = JsonParser.parseString("[{\"block_state_provider\":\"test:noise\",\"update_from_neighbors\":false}]");
             var received = InteractionRegistries.defaults().withRegistry("block_state_provider", Map.of("test:noise", provider))
@@ -177,7 +186,7 @@ class ClientItemActionsTest {
             rules.getAsJsonArray().get(0).getAsJsonObject().addProperty("block_state_provider", "test:missing");
             var owner = player("stick", 3, false);
             var stack = owner.hand(Hand.MAIN_HAND);
-            stack.components(stack.components().with("minecraft:block_transformer", new com.google.gson.JsonPrimitive("test:transform")));
+            stack.components(stack.components().with("minecraft:block_transformer", new JsonPrimitive("test:transform")));
             var world = new World(state("stone"));
             world.states.put(POS.relative(Direction.DOWN), state("dirt"));
             var result = simulator.simulate(new SimAction.UseOn(Hand.MAIN_HAND,
@@ -195,8 +204,8 @@ class ClientItemActionsTest {
     @Test void adventurePredicatesRequireEveryReceivedMatcherAndPreserveTypedNbt() {
         var state = new NbtValue.Compound(Map.of("axis", new NbtValue.Text("y")));
         var predicate = new NbtValue.Compound(Map.of("state", state));
-        var value = new NbtValue.Compound(Map.of("minecraft:can_place_on", new NbtValue.Sequence(java.util.List.of(predicate))));
-        var matchers = new NbtValue.Sequence(java.util.List.of(
+        var value = new NbtValue.Compound(Map.of("minecraft:can_place_on", new NbtValue.Sequence(List.of(predicate))));
+        var matchers = new NbtValue.Sequence(List.of(
                 new NbtValue.Compound(Map.of("name", new NbtValue.Text("axis"), "value", new NbtValue.Text("x"))),
                 new NbtValue.Compound(Map.of("name", new NbtValue.Text("axis"), "value", new NbtValue.Text("y")))));
         var layout = new NbtValue.Compound(Map.of("minecraft:can_place_on", new NbtValue.Compound(Map.of(
@@ -204,16 +213,16 @@ class ClientItemActionsTest {
         var stack = ITEMS.stack("minecraft:stone", 1, ComponentPatch.fromNbt(value, layout));
         var matcher = new AdventurePredicates(DATA);
         var world = new World(state("oak_log"));
-        var level = new SimLevel(world, DATA.registry(), new ac.cult.blocksim.behavior.BehaviorRegistry(DATA));
+        var level = new SimLevel(world, DATA.registry(), new BehaviorRegistry(DATA));
         assertFalse(matcher.test(stack, "minecraft:can_place_on", level, POS));
 
         var expected = new NbtValue.Compound(Map.of("test", new NbtValue.Numeric(NbtValue.Kind.BYTE, (byte)7)));
-        var nbtPatch = new NbtValue.Compound(Map.of("minecraft:can_place_on", new NbtValue.Sequence(java.util.List.of(
+        var nbtPatch = new NbtValue.Compound(Map.of("minecraft:can_place_on", new NbtValue.Sequence(List.of(
                 new NbtValue.Compound(Map.of("nbt", expected))))));
         stack = ITEMS.stack("minecraft:stone", 1, ComponentPatch.fromNbt(nbtPatch));
         world = new World(state("chest"));
         world.entities.put(POS, new BlockEntityData("minecraft:chest", Components.EMPTY, expected));
-        level = new SimLevel(world, DATA.registry(), new ac.cult.blocksim.behavior.BehaviorRegistry(DATA));
+        level = new SimLevel(world, DATA.registry(), new BehaviorRegistry(DATA));
         assertTrue(matcher.test(stack, "minecraft:can_place_on", level, POS));
         var authored = ITEMS.stack("minecraft:stone", 1, ComponentPatch.fromJson(JsonParser.parseString(
                 "{\"minecraft:can_place_on\":{\"nbt\":{\"test\":7}}}").getAsJsonObject()));
@@ -247,18 +256,18 @@ class ClientItemActionsTest {
         public int itemFrameOutputAt(BlockPos pos, Direction direction) { return Integer.MIN_VALUE; }
         public int detectorRailOutputAt(BlockPos pos) { return 0; }
         public boolean hasSittingCatAt(BlockPos pos) { return false; }
-        public boolean canSpawn(ac.cult.blocksim.entity.EntityTypes.Type type) { return type.canSpawn(DATA.enabledFeatures(), peaceful); }
+        public boolean canSpawn(EntityTypes.Type type) { return type.canSpawn(DATA.enabledFeatures(), peaceful); }
         public boolean hasFeature(String key) { return experimentalMinecarts && key.equals("minecraft:minecart_improvements"); }
         public boolean hasMinecartIn(Box box) { minecartQuery = box; return occupied; }
         public boolean hasEntityIn(Box box) { return occupied; }
         public boolean hasEntityCollision(Box box, boolean boatSource) { return colliding; }
         public boolean hasPickableEntityAtEye(SimPlayer player) { return entityHit; }
         public boolean hasBorderCollision(Box box, Vec3 source) { return false; }
-        public java.util.List<ac.cult.blocksim.entity.PaintingSize> placeablePaintings() { return paintingVariants; }
-        public ac.cult.blocksim.entity.PaintingSize paintingSize(com.google.gson.JsonElement holder) { return new ac.cult.blocksim.entity.PaintingSize(
+        public List<PaintingSize> placeablePaintings() { return paintingVariants; }
+        public PaintingSize paintingSize(JsonElement holder) { return new PaintingSize(
             holder.getAsJsonObject().get("width").getAsInt(), holder.getAsJsonObject().get("height").getAsInt()); }
         public boolean hasHangingEntityOverlap(Box box, Direction direction, String type, boolean allowSameType) { return occupied; }
-        private java.util.List<ac.cult.blocksim.entity.PaintingSize> paintingVariants = java.util.List.of(new ac.cult.blocksim.entity.PaintingSize(1, 1));
+        private List<PaintingSize> paintingVariants = List.of(new PaintingSize(1, 1));
     }
     private static SimResult use(World world, SimPlayer player, Direction face, HolderSets.Overlay tags) {
         return SIM.simulate(new SimAction.UseOn(Hand.MAIN_HAND, new BlockHit(POS, face, new Vec3(.5, 65, .5), false)),
@@ -296,7 +305,7 @@ class ClientItemActionsTest {
     }
 
     @Test void equipmentReadsReceivedEnchantmentEffectsIncludingAnOmittedEffectsMap() {
-        var entries = new java.util.LinkedHashMap<String, com.google.gson.JsonElement>();
+        var entries = new LinkedHashMap<String, JsonElement>();
         entries.put("test:ordinary", JsonParser.parseString("{}"));
         entries.put("test:binding", JsonParser.parseString("{\"effects\":{\"minecraft:prevent_armor_change\":{}}}"));
         var received = InteractionRegistries.defaults().withRegistry("enchantment", entries);
@@ -307,9 +316,9 @@ class ClientItemActionsTest {
         for (boolean creative : new boolean[]{false, true}) for (String enchantment : new String[]{"test:ordinary", "test:binding"})
                 for (int level : new int[]{0, 1, 255}) {
             var owner = player("diamond_helmet", 1, creative);
-            var slots = new java.util.ArrayList<>(owner.inventory().slots());
+            var slots = new ArrayList<>(owner.inventory().slots());
             var worn = ITEMS.stack("minecraft:iron_helmet", 1);
-            var levels = new com.google.gson.JsonObject(); levels.addProperty(enchantment, level);
+            var levels = new JsonObject(); levels.addProperty(enchantment, level);
             worn.components(worn.components().with("minecraft:enchantments", levels));
             slots.set(39, worn);
             owner = new SimPlayer(owner.state(), new SimInventory(slots, 0, creative, ITEMS.empty()), null);
@@ -408,7 +417,7 @@ class ClientItemActionsTest {
         assertEquals(2, tooLarge.player().hand(Hand.MAIN_HAND).count());
         for (int y = 60; y < 70; y++) for (int z = -5; z <= 5; z++) world.states.put(new BlockPos(0, y, z), state("stone"));
         assertEquals(InteractionKind.SUCCESS, use(world, owner, Direction.EAST, HolderSets.Overlay.EMPTY).interaction().kind());
-        world.paintingVariants = java.util.List.of();
+        world.paintingVariants = List.of();
         assertEquals(InteractionKind.CONSUME, use(world, owner, Direction.EAST, HolderSets.Overlay.EMPTY).interaction().kind());
     }
 
@@ -711,9 +720,9 @@ class ClientItemActionsTest {
         var lecternPos = POS.relative(Direction.NORTH);
         world.states.put(lecternPos, DATA.registry().with(state("lectern"), "has_book", "true"));
         for (int[] input : new int[][]{{3, 0, 1, 1}, {3, 1, 1, 8}, {3, 2, 1, 15}, {0, -1, 1, 15}, {0, -1, 0, 14}}) {
-            var fields = Components.EMPTY.with("page_count", new com.google.gson.JsonPrimitive(input[0]))
-                    .with("Page", new com.google.gson.JsonPrimitive(input[1]))
-                    .with("has_book_content", new com.google.gson.JsonPrimitive(input[2]));
+            var fields = Components.EMPTY.with("page_count", new JsonPrimitive(input[0]))
+                    .with("Page", new JsonPrimitive(input[1]))
+                    .with("has_book_content", new JsonPrimitive(input[2]));
             world.entities.put(lecternPos, new BlockEntityData("minecraft:lectern", fields));
             assertEquals(input[3], use(world, owner).blockEntities().get(POS).data().integer("OutputSignal", -1));
         }

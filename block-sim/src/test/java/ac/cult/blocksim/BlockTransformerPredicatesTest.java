@@ -3,6 +3,7 @@ package ac.cult.blocksim;
 import ac.cult.blocksim.behavior.ConsumableBehavior;
 import ac.cult.blocksim.data.Box;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.data.HolderSets;
 import ac.cult.blocksim.data.InteractionRegistries;
 import ac.cult.blocksim.data.ItemRegistry;
 import ac.cult.blocksim.engine.*;
@@ -82,17 +83,17 @@ class BlockTransformerPredicatesTest {
         world.biome = "test:custom";
         assertTransform(transform(world, pos, "{\"type\":\"matching_biomes\",\"biomes\":[\"plains\",\"test:custom\"]}"), true);
         assertTransform(transform(world, pos, "{\"type\":\"matching_biomes\",\"biomes\":\"#minecraft:is_overworld\"}"), false);
-        var tags = ac.cult.blocksim.data.HolderSets.Overlay.differingFrom(DATA,
+        var tags = HolderSets.Overlay.differingFrom(DATA,
                 Map.of("worldgen/biome:minecraft:is_overworld", Set.of("test:custom")));
         assertTransform(transform(world, pos, "{\"type\":\"matching_biomes\",\"biomes\":\"#minecraft:is_overworld\"}", tags), true);
         assertTransform(transform(world, pos, "{\"type\":\"matching_biomes\",\"biomes\":\"#minecraft:is_overworld\"}"), false);
     }
 
     private static SimResult transform(World world, BlockPos pos, String predicate) {
-        return transform(world, pos, predicate, ac.cult.blocksim.data.HolderSets.Overlay.EMPTY);
+        return transform(world, pos, predicate, HolderSets.Overlay.EMPTY);
     }
 
-    private static SimResult transform(World world, BlockPos pos, String predicate, ac.cult.blocksim.data.HolderSets.Overlay tags) {
+    private static SimResult transform(World world, BlockPos pos, String predicate, HolderSets.Overlay tags) {
         world.states.put(pos, state("dirt"));
         var stack = ITEMS.stack("minecraft:stick", 3);
         stack.components(stack.components().with("minecraft:block_transformer", JsonParser.parseString("""

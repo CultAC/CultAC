@@ -3,6 +3,7 @@ package ac.cult.blocksim;
 import ac.cult.blocksim.behavior.BehaviorRegistry;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.ItemRegistry;
+import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.*;
 import ac.cult.blocksim.interaction.*;
 import java.util.Map;
@@ -30,7 +31,7 @@ class SupportPlacementTest {
 
     @Test void mushroomsUseSolidRenderRatherThanLegacySolidityBefore26_4() {
         var level = level(Map.of(POS.relative(Direction.DOWN), state("glass")), BlockSimClientVersion.V26_3);
-        assertTrue(DATA.registry().facts(state("glass")).has(ac.cult.blocksim.data.StateFacts.SOLID));
+        assertTrue(DATA.registry().facts(state("glass")).has(StateFacts.SOLID));
         assertFalse(level.behavior(state("brown_mushroom")).canSurvive(level, state("brown_mushroom"), POS));
         level = level(Map.of(POS.relative(Direction.DOWN), state("stone")), BlockSimClientVersion.V26_3);
         assertTrue(level.behavior(state("brown_mushroom")).canSurvive(level, state("brown_mushroom"), POS));
@@ -103,10 +104,10 @@ class SupportPlacementTest {
             public boolean isSectionEmpty(BlockPos pos) { return false; }
             public int minY() { return -64; }
             public int height() { return 384; }
-            public boolean isWithinBorder(ac.cult.blocksim.engine.BlockPos pos) { return true; }
-            public boolean creakingActiveAt(ac.cult.blocksim.engine.BlockPos pos) { return false; }
-            public boolean waterEvaporatesAt(ac.cult.blocksim.engine.BlockPos pos) { return false; }
-        public ac.cult.blocksim.engine.BlockEntityData blockEntityAt(ac.cult.blocksim.engine.BlockPos pos) { return null; }
+            public boolean isWithinBorder(BlockPos pos) { return true; }
+            public boolean creakingActiveAt(BlockPos pos) { return false; }
+            public boolean waterEvaporatesAt(BlockPos pos) { return false; }
+            public BlockEntityData blockEntityAt(BlockPos pos) { return null; }
         };
         return new SimLevel(view, DATA.registry(), new BehaviorRegistry(DATA), version);
     }
