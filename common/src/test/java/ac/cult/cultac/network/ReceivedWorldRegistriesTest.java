@@ -9,9 +9,14 @@ import ac.cult.cultac.network.packet.RegistryTags;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.WireValueDecoder.RegistryEntry;
 import ac.cult.cultac.utils.latency.ClientWorldRegistries;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 class ReceivedWorldRegistriesTest {
@@ -44,7 +49,7 @@ class ReceivedWorldRegistriesTest {
 
     private static int id(ClientWorldRegistries.Data data, String registry, String name) {
         var entries = data.registries().get(registry);
-        return java.util.stream.IntStream.range(0, entries.size())
+        return IntStream.range(0, entries.size())
                 .filter(index -> entries.get(index).key().equals(name))
                 .findFirst()
                 .orElseThrow();
@@ -53,13 +58,13 @@ class ReceivedWorldRegistriesTest {
     // Fixture framing only; production registry entries retain their original wire bytes.
     private static byte[] wire(NbtValue value) {
         try {
-            var bytes = new java.io.ByteArrayOutputStream();
-            var output = new java.io.DataOutputStream(bytes);
+            var bytes = new ByteArrayOutputStream();
+            var output = new DataOutputStream(bytes);
             output.writeByte(type(value));
             write(output, value);
             return bytes.toByteArray();
-        } catch (java.io.IOException exception) {
-            throw new java.io.UncheckedIOException(exception);
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
         }
     }
 
@@ -76,7 +81,7 @@ class ReceivedWorldRegistriesTest {
         };
     }
 
-    private static void write(java.io.DataOutputStream output, NbtValue value) throws java.io.IOException {
+    private static void write(DataOutputStream output, NbtValue value) throws IOException {
         if (value instanceof NbtValue.Numeric number) {
             switch (number.kind()) {
                 case BYTE -> output.writeByte(number.value().byteValue());

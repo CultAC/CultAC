@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
@@ -155,6 +156,6 @@ class JavaStriderPassiveFloatTest {
 
     private static void select(JavaTickFixture f, int slot) {
         var packet = new ServerboundSetCarriedItem(slot);
-        ac.cult.cultac.events.packets.listeners.CheckManagerListener.receiveGeneric(f.event(ServerboundPackets.SET_CARRIED_ITEM, packet), f.player);
+        CheckManagerListener.receiveGeneric(f.event(ServerboundPackets.SET_CARRIED_ITEM, packet), f.player);
     }
 }

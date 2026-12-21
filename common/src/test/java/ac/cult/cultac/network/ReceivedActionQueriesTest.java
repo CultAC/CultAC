@@ -10,24 +10,29 @@ import ac.cult.blocksim.engine.SimPlayer;
 import ac.cult.blocksim.engine.SimWorldView;
 import ac.cult.blocksim.engine.Vec3;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.blocksim.entity.EntityTypes;
+import ac.cult.cultac.events.packets.PacketWorldBorder;
 import ac.cult.cultac.network.packet.EntityMetadata;
+import ac.cult.cultac.network.packet.RegistryTags;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ModelBlockStates;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.blockplace.BlockSimulatorWorldView;
-import ac.cult.cultac.utils.latency.ClientItemPositions;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.latency.ClientComponentRegistries;
+import ac.cult.cultac.utils.latency.ClientItemPositions;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class ReceivedActionQueriesTest {
     private static BlockSimulatorWorldView view(RecordReceiveFixture fixture) {
         return new BlockSimulatorWorldView(
                 fixture.player.compensatedWorld,
-                fixture.player.checkManager.getListener(ac.cult.cultac.events.packets.PacketWorldBorder.class),
+                fixture.player.checkManager.getListener(PacketWorldBorder.class),
                 ModelBlockStates.project(ProtocolVersion.MODEL, ProtocolVersion.MODEL));
     }
 
@@ -46,15 +51,7 @@ class ReceivedActionQueriesTest {
             var entities = player.compensatedEntities;
             var pos = new ac.cult.cultac.utils.math.Vec3(1.5, 64, 1.5);
             var query = new Box(1, 64, 1, 2, 65, 2);
-            entities.addEntity(
-                    42,
-                    ac.cult.blocksim.entity.EntityTypes.defaults()
-                            .byKey("minecraft:cat")
-                            .id(),
-                    pos,
-                    0,
-                    0,
-                    0);
+            entities.addEntity(42, EntityTypes.defaults().byKey("minecraft:cat").id(), pos, 0, 0, 0);
             assertFalse(view(fixture).hasEntityCollision(query, false));
             assertTrue(view(fixture).hasEntityCollision(query, true));
             var feet = new BlockPos(1, 64, 1);
@@ -62,11 +59,9 @@ class ReceivedActionQueriesTest {
                     feet,
                     DataTables.defaults().registry().block("minecraft:ladder").defaultState());
             assertFalse(view(fixture).hasEntityCollision(query, true));
-            player.registryState = new ac.cult.cultac.utils.latency.ClientComponentRegistries();
-            player.registryState.appendTags(new ac.cult.cultac.network.packet.RegistryTags(java.util.Map.of(
-                    "minecraft:block",
-                    new ac.cult.cultac.network.packet.RegistryTags.Payload(
-                            java.util.Map.of("minecraft:climbable", List.of())))));
+            player.registryState = new ClientComponentRegistries();
+            player.registryState.appendTags(new RegistryTags(
+                    Map.of("minecraft:block", new RegistryTags.Payload(Map.of("minecraft:climbable", List.of())))));
             assertTrue(
                     view(fixture).hasEntityCollision(query, true),
                     "The received empty climbable tag replaces the default membership");
@@ -84,14 +79,7 @@ class ReceivedActionQueriesTest {
             assertFalse(view(fixture).hasEntityCollision(query, false));
             entities.removeEntity(43);
             entities.addEntity(
-                    44,
-                    ac.cult.blocksim.entity.EntityTypes.defaults()
-                            .byKey("minecraft:creaking")
-                            .id(),
-                    pos,
-                    0,
-                    0,
-                    0);
+                    44, EntityTypes.defaults().byKey("minecraft:creaking").id(), pos, 0, 0, 0);
             assertTrue(view(fixture).hasEntityCollision(query, true));
             entities.updateEntityMetadata(44, List.of(field(16, false)));
             assertFalse(view(fixture).hasEntityCollision(query, true));
@@ -101,14 +89,7 @@ class ReceivedActionQueriesTest {
                     feet,
                     DataTables.defaults().registry().block("minecraft:ladder").defaultState());
             entities.addEntity(
-                    45,
-                    ac.cult.blocksim.entity.EntityTypes.defaults()
-                            .byKey("minecraft:spider")
-                            .id(),
-                    pos,
-                    0,
-                    0,
-                    0);
+                    45, EntityTypes.defaults().byKey("minecraft:spider").id(), pos, 0, 0, 0);
             assertTrue(
                     view(fixture).hasEntityCollision(query, true),
                     "Spiders read their climbing flag, even when inside a ladder");
@@ -177,9 +158,7 @@ class ReceivedActionQueriesTest {
                     inventory,
                     null,
                     new SimPlayer.Sight(from, 4.5));
-            var type = ac.cult.blocksim.entity.EntityTypes.defaults()
-                    .byKey("minecraft:interaction")
-                    .id();
+            var type = EntityTypes.defaults().byKey("minecraft:interaction").id();
             var entities = player.compensatedEntities;
             entities.addEntity(42, type, new ac.cult.cultac.utils.math.Vec3(.5, 65, 2), 0, 0, 0);
             assertTrue(view(fixture).hasPickableEntityHit(from, new Vec3(.5, 65.62, 3), owner));

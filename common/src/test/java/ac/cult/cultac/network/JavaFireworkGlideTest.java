@@ -11,6 +11,7 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ElytraTransform;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityFirework;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.nmsutil.ReachUtils;
@@ -129,7 +130,7 @@ class JavaFireworkGlideTest {
     private static void attachRocket(JavaTickFixture f) {
         var entities = f.player.compensatedEntities;
         entities.addEntity(ROCKET, EntityTypeIds.FIREWORK_ROCKET, new Vec3(f.player.x, f.player.y, f.player.z), 0, 0, 0);
-        var rocket = (ac.cult.cultac.utils.data.packetentity.PacketEntityFirework) entities.getEntity(ROCKET);
+        var rocket = (PacketEntityFirework) entities.getEntity(ROCKET);
         rocket.attachment = f.player.entityID;
         f.player.compensatedFireworks.addNewFirework(ROCKET);
     }

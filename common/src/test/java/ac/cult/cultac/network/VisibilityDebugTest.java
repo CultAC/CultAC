@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
+import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
@@ -92,7 +93,7 @@ class VisibilityDebugTest {
         Setup() throws Exception {
             var player = fixture.player;
             player.platformPlayer = mock(PlatformPlayer.class);
-            var platformWorld = mock(ac.cult.cultac.platform.api.world.PlatformWorld.class);
+            var platformWorld = mock(PlatformWorld.class);
             when(player.platformPlayer.getWorld()).thenReturn(platformWorld);
             when(platformWorld.getName()).thenReturn("world");
             doAnswer(invocation -> {

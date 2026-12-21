@@ -52,6 +52,7 @@ import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -806,7 +807,7 @@ class JavaEntityPushTest {
             double first = rider.getPossibleMovementCollisionBoxes().minX - seat;
             assertEquals(0.51 - seat, first, 1.0E-6, "the first stroke shoves the rider clear of its face");
 
-            f.player.compensatedWorld.applyClientTime(new WorldPackets.TimeUpdate(gameTime, java.util.Map.of()));
+            f.player.compensatedWorld.applyClientTime(new WorldPackets.TimeUpdate(gameTime, Map.of()));
             f.tick(START.add(0, FIRST_FALL + SECOND_FALL, 0), false);
             // The second stroke's face reaches x 1, which would shove the rider 1.01 - 0.51 = 0.5 more.
             double shoved = rider.getPossibleMovementCollisionBoxes().minX - seat;

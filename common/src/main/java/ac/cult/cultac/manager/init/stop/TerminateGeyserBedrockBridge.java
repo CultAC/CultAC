@@ -2,11 +2,12 @@ package ac.cult.cultac.manager.init.stop;
 
 import ac.cult.cultac.bedrock.bridge.GeyserBedrockBridgeRuntime;
 import ac.cult.cultac.utils.anticheat.LogUtil;
+import ac.cult.cultac.utils.floodgate.GeyserPresence;
 
 public class TerminateGeyserBedrockBridge implements StoppableInitable {
     @Override
     public void stop() {
-        if (!ac.cult.cultac.utils.floodgate.GeyserPresence.installed()) return;
+        if (!GeyserPresence.installed()) return;
         try {
             GeyserBedrockBridgeRuntime.stop();
         } catch (LinkageError error) {

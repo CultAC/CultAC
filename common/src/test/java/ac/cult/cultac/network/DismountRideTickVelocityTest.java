@@ -27,10 +27,12 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateMobEffect;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityHook;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
@@ -636,10 +638,9 @@ class DismountRideTickVelocityTest {
     private static Vec3 pull(JavaTickFixture f) {
         Vec3 owner = new Vec3(f.player.x + 3, f.player.y, f.player.z);
         Vec3 bobber = new Vec3(f.player.x, f.player.y + 0.5, f.player.z);
-        f.addRemotePlayer(HOOK_OWNER, owner, ac.cult.cultac.protocol.value.GameMode.SURVIVAL);
+        f.addRemotePlayer(HOOK_OWNER, owner, GameMode.SURVIVAL);
         f.player.compensatedEntities.addEntity(HOOK, EntityTypeIds.FISHING_BOBBER, bobber, 0, 0, HOOK_OWNER);
-        var hook = (ac.cult.cultac.utils.data.packetentity.PacketEntityHook)
-                f.player.compensatedEntities.getEntity(HOOK);
+        var hook = (PacketEntityHook) f.player.compensatedEntities.getEntity(HOOK);
         hook.setAttached(f.player, f.player.entityID);
         f.player.compensatedEntities.fishingPulls.receive(
                 f.player, HOOK, f.player.lastTransactionReceived.get(), f.player.nextImpulseSequence());

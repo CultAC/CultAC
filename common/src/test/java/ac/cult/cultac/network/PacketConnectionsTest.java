@@ -28,7 +28,7 @@ class PacketConnectionsTest {
 
     private CultConnection session(UUID uuid) throws Exception {
         var channel = new EmbeddedChannel();
-        var platform = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.platformConnection();
+        var platform = OfflineCultTestBootstrap.platformConnection();
         when(platform.authenticatedProfile()).thenReturn(new User.Profile(uuid, "ConnectionTest"));
         var session = new CultConnection(
                 platform, channel, CultAPI.INSTANCE.getNetworkManager().dispatcher(), ignored -> null);
@@ -261,7 +261,7 @@ class PacketConnectionsTest {
     void platformBindingWaitsForCurrentConnectionAndNotifiesOnce() throws Exception {
         var uuid = UUID.randomUUID();
         var session = session(uuid);
-        var player = mock(ac.cult.cultac.platform.api.player.PlatformPlayer.class);
+        var player = mock(PlatformPlayer.class);
         when(player.getUniqueId()).thenReturn(uuid);
         Object nativePlayer = new Object();
         when(player.getNative()).thenReturn(nativePlayer);
@@ -272,7 +272,7 @@ class PacketConnectionsTest {
         AtomicInteger joins = new AtomicInteger();
         connections.hooks(new UserLifecycleHooks() {
             @Override
-            public void onLogin(User user, ac.cult.cultac.platform.api.player.PlatformPlayer joined) {
+            public void onLogin(User user, PlatformPlayer joined) {
                 assertSame(player, joined);
                 assertSame(player, user.getPlayer());
                 assertSame(player, user.getCultPlayer().platformPlayer);

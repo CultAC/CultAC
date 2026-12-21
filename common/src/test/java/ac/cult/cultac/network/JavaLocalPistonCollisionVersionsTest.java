@@ -22,6 +22,7 @@ import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.ClientBlockEntityPass;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
+import java.util.Locale;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -80,7 +81,7 @@ class JavaLocalPistonCollisionVersionsTest {
         int head = BLOCKS.with(
                 BLOCKS.block("minecraft:piston_head").defaultState(),
                 "facing",
-                direction.name().toLowerCase(java.util.Locale.ROOT));
+                direction.name().toLowerCase(Locale.ROOT));
         var pass = new ClientBlockEntityPass(
                 List.of(new ClientBlockEntityPass.Piston(pos, head, direction, true, true, 0)), 10);
         var state = new JavaPassState(

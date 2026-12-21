@@ -13,10 +13,12 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.OmniSprint;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Speed;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.Strafe;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.events.packets.PacketChangeGameState;
+import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
@@ -27,6 +29,7 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundGameEvent;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHealth;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.AttributeModifier;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
@@ -259,14 +262,10 @@ class InputKeysTest {
     }
 
     private static int health(JavaTickFixture f, float health) {
-        var packet = new ac.cult.cultac.protocol.packet.clientbound.ClientboundSetHealth(health, 20, 5);
+        var packet = new ClientboundSetHealth(health, 20, 5);
         var event = new PacketSendEvent<>(
-                f.fixture.user,
-                ConnectionPhase.PLAY,
-                ac.cult.cultac.protocol.packet.ClientboundPackets.SET_HEALTH,
-                packet,
-                false);
-        new ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn().onSetHealth(event, f.player, packet);
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_HEALTH, packet, false);
+        new PacketPlayerRespawn().onSetHealth(event, f.player, packet);
         event.tasksAfter().forEach(Runnable::run);
         return f.player.lastTransactionSent.get();
     }
@@ -1030,9 +1029,7 @@ class InputKeysTest {
     private static void assertRunFlagged(JavaTickFixture f, double[][] run) {
         for (int row = 2; row < run.length; row++) {
             PredictionResult result = replay(f, run[row]);
-            assertTrue(
-                    result.hasFlag(ac.cult.cultac.checks.impl.prediction.checks.psuedo.OmniSprint.class),
-                    "row " + row + " " + describe(result));
+            assertTrue(result.hasFlag(OmniSprint.class), "row " + row + " " + describe(result));
         }
     }
 

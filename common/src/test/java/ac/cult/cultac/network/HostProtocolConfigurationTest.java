@@ -17,6 +17,7 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.channel.local.LocalChannel;
 import io.netty.util.concurrent.DefaultEventExecutor;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -76,19 +77,19 @@ class HostProtocolConfigurationTest {
             owner.submit(() -> {}).get(5, TimeUnit.SECONDS);
             channel.runPendingTasks();
             assertFalse(enteredUnconfiguredProtocol.get());
-            assertEquals(java.util.List.of(1), received);
+            assertEquals(List.of(1), received);
             // ByteToMessageDecoder can request another read while its terminal codec
             // is being replaced. That request must not deliver to inbound_config.
             channel.read();
             channel.runPendingTasks();
             assertFalse(enteredUnconfiguredProtocol.get());
-            assertEquals(java.util.List.of(1), received);
+            assertEquals(List.of(1), received);
             channel.pipeline().remove("inbound_config");
             // Installing the next native codec resumes reads; queued frames follow it.
             channel.config().setAutoRead(true);
             channel.read();
             channel.runPendingTasks();
-            assertEquals(java.util.List.of(1, 2), received);
+            assertEquals(List.of(1, 2), received);
         } finally {
             channel.finishAndReleaseAll();
             owner.shutdownGracefully(0, 5, TimeUnit.SECONDS).sync();

@@ -13,6 +13,7 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
@@ -76,7 +77,7 @@ class JavaPassengerSnapSeatTest {
             dismount(f);
             // ServerPlayer#dismountTo's teleport onto the new seat keeps Entity#stuckSpeedMultiplier.
             Vec3 newSeat = target.add(0, -0.6, 0);
-            f.teleport(newSeat, new ac.cult.cultac.network.protocol.teleport.RelativeFlag(0));
+            f.teleport(newSeat, new RelativeFlag(0));
 
             Vec3 from = new Vec3(f.player.x, f.player.y, f.player.z);
             f.pongThrough(f.velocity(new Vec3(PUSH, 0, 0)));

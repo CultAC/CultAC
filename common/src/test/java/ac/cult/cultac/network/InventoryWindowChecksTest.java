@@ -6,6 +6,8 @@ import static org.mockito.Mockito.*;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.ItemDefinition;
 import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.StampedConfig;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsP;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsWindow;
@@ -16,6 +18,7 @@ import ac.cult.cultac.checks.impl.multiactions.MultiActionsS;
 import ac.cult.cultac.checks.impl.sprint.SprintH;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerWindow;
+import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -30,6 +33,7 @@ import ac.cult.cultac.protocol.data.ModelRegistryData;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundContainerClose;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundShowDialog;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundChat;
@@ -51,6 +55,7 @@ import ac.cult.cultac.utils.inventory.ItemTypes;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.inventory.inventory.MenuType;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
+import ac.cult.cultac.utils.lists.CorrectingPlayerInventoryStorage;
 import io.netty.buffer.ByteBuf;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -103,7 +108,7 @@ class InventoryWindowChecksTest {
         try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             serverOpen(f, 7);
             acknowledge(f, 2);
-            var packet = new ac.cult.cultac.protocol.packet.clientbound.ClientboundContainerClose(7);
+            var packet = new ClientboundContainerClose(7);
             var event = new PacketSendEvent<>(
                     f.user, ConnectionPhase.PLAY, ClientboundPackets.CONTAINER_CLOSE, packet, true);
             f.player.openWindow.onServerWindow(event, 0, null);
@@ -129,7 +134,7 @@ class InventoryWindowChecksTest {
             new PacketPlayerWindow().onContainerClick(event, f.player, click);
             assertTrue(state.mustBeOpen());
             var check = spy(new BadPacketsWindow(f.player));
-            doReturn(true).when(check).alert(any(java.util.function.Supplier.class));
+            doReturn(true).when(check).alert(any(Supplier.class));
             doReturn(true).when(check).shouldModifyPackets();
             check.onContainerClick(event, f.player, click);
             assertFalse(event.isCancelled());
@@ -524,7 +529,7 @@ class InventoryWindowChecksTest {
     void rateLimitedClickStillCarriesValidatedClientPrediction() {
         try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var inventory = f.player.getInventory();
-            var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
+            var stone = OfflineCultTestBootstrap.item("minecraft:stone");
             inventory.inventory.getInventoryStorage().setItem(36, stone.copy());
             int[] slots = {36, 37, 37, 38};
             PacketReceiveEvent<InventoryClick> last = null;
@@ -557,7 +562,7 @@ class InventoryWindowChecksTest {
             f.user.bind(platform);
             f.player.platformPlayer = platform;
             var inventory = f.player.getInventory();
-            var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
+            var stone = OfflineCultTestBootstrap.item("minecraft:stone");
             var authoritative = new ArrayList<SimItemStack>();
             for (int i = 0; i < inventory.menu.getSlots().size(); i++) authoritative.add(SimItemStack.EMPTY);
             authoritative.set(36, stone.copy());
@@ -615,7 +620,7 @@ class InventoryWindowChecksTest {
         try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var inventory = f.player.getInventory();
-            var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
+            var stone = OfflineCultTestBootstrap.item("minecraft:stone");
             inventory.inventory.getInventoryStorage().setItem(36, stone.copy());
             int sent = f.player.lastTransactionSent.get();
             inventory.resyncCancelledClick(new InventoryClick(
@@ -632,7 +637,7 @@ class InventoryWindowChecksTest {
         try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var inventory = f.player.getInventory();
-            var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
+            var stone = OfflineCultTestBootstrap.item("minecraft:stone");
             var authoritative = new ArrayList<SimItemStack>();
             for (int i = 0; i < inventory.menu.getSlots().size(); i++) authoritative.add(SimItemStack.EMPTY);
             var two = stone.copy();
@@ -644,10 +649,9 @@ class InventoryWindowChecksTest {
             // A local placement consumed one; the server rejected it and never echoes its unchanged slot.
             var one = stone.copy();
             one.setCount(1);
-            var storage = (ac.cult.cultac.utils.lists.CorrectingPlayerInventoryStorage)
-                    inventory.inventory.getInventoryStorage();
+            var storage = (CorrectingPlayerInventoryStorage) inventory.inventory.getInventoryStorage();
             storage.setItem(36, one);
-            var ticks = ac.cult.cultac.CultAPI.INSTANCE.getTickManager();
+            var ticks = CultAPI.INSTANCE.getTickManager();
             int start = ticks.currentTick;
             try {
                 storage.tickServerView();
@@ -671,7 +675,7 @@ class InventoryWindowChecksTest {
         try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var inventory = f.player.getInventory();
-            var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
+            var stone = OfflineCultTestBootstrap.item("minecraft:stone");
             var authoritative = new ArrayList<SimItemStack>();
             for (int i = 0; i < inventory.menu.getSlots().size(); i++) authoritative.add(SimItemStack.EMPTY);
             var two = stone.copy();
@@ -687,9 +691,8 @@ class InventoryWindowChecksTest {
                     f.player,
                     drop);
             int remaining = action == PlayerAction.DROP_ALL_ITEMS ? 0 : 1;
-            var storage = (ac.cult.cultac.utils.lists.CorrectingPlayerInventoryStorage)
-                    inventory.inventory.getInventoryStorage();
-            var ticks = ac.cult.cultac.CultAPI.INSTANCE.getTickManager();
+            var storage = (CorrectingPlayerInventoryStorage) inventory.inventory.getInventoryStorage();
+            var ticks = CultAPI.INSTANCE.getTickManager();
             int start = ticks.currentTick;
             int sent = f.player.lastTransactionSent.get();
             try {
@@ -715,9 +718,7 @@ class InventoryWindowChecksTest {
     private static void writeClickItem(ByteBuf output, SimItemStack item) {
         output.writeBoolean(!item.isEmpty());
         if (item.isEmpty()) return;
-        Wire.writeVarInt(
-                output,
-                ac.cult.cultac.network.codec.ModelRegistryNamesState.defaults().id("minecraft:item", item.itemKey()));
+        Wire.writeVarInt(output, ModelRegistryNamesState.defaults().id("minecraft:item", item.itemKey()));
         Wire.writeVarInt(output, item.count());
         Wire.writeVarInt(output, 0); // Added component hashes.
         Wire.writeVarInt(output, 0); // Removed components.

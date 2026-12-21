@@ -26,6 +26,7 @@ import ac.cult.cultac.utils.data.ClientFluidHeights;
 import ac.cult.blocksim.engine.SimItemStack;
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -56,7 +57,9 @@ class JavaStriderStateVersionsTest {
             var result = f.rideTick(START.add(0, 0, version == ClientVersion.V_1_21_5 ? 0 : distance), true);
             assertTrue(exact(result), describe(result));
             if (version == ClientVersion.V_1_21_5)
-                assertEquals(java.util.Set.of(Vec3.ZERO), f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels());
+                assertEquals(
+                        Set.of(Vec3.ZERO),
+                        f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels());
             assertFalse(strider.isSuffocating());
             assertEquals(BASE, strider.movementSpeedAttribute);
         }

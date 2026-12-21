@@ -17,6 +17,7 @@ import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class OlderClientActionsTest {
@@ -76,8 +77,7 @@ class OlderClientActionsTest {
                     ProtocolVersion.V1_21_11,
                     fixture.player.compensatedWorld.clientFeatures(),
                     data);
-            assertEquals(
-                    java.util.Set.of("minecraft:stone"), first.tags().tags().get("block:test:received"));
+            assertEquals(Set.of("minecraft:stone"), first.tags().tags().get("block:test:received"));
             assertSame(
                     first,
                     state.blockSimulatorActions(
@@ -92,8 +92,7 @@ class OlderClientActionsTest {
                     fixture.player.compensatedWorld.clientFeatures(),
                     data);
             assertFalse(next.tags().tags().containsKey("block:test:received"));
-            assertEquals(
-                    java.util.Set.of("minecraft:stone"), first.tags().tags().get("block:test:received"));
+            assertEquals(Set.of("minecraft:stone"), first.tags().tags().get("block:test:received"));
             assertNotSame(first, next);
         }
     }

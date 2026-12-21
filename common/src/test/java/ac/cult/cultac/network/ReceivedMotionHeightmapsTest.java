@@ -3,6 +3,7 @@ package ac.cult.cultac.network;
 import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.network.packet.RegistryTags;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
@@ -16,7 +17,7 @@ import org.junit.jupiter.api.Test;
 class ReceivedMotionHeightmapsTest {
     @Test
     void rainCoverFollowsReceivedHeightsBlockChangesAndTagGenerations() throws Exception {
-        ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.installConfig();
+        OfflineCultTestBootstrap.installConfig();
         try (var services = new RecordConsumerServices();
                 var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;

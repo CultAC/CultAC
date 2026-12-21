@@ -4,16 +4,19 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.runner.PacketModHandler;
 import ac.cult.cultac.events.packets.PacketChangeGameState;
 import ac.cult.cultac.events.packets.PacketPlayerAbilities;
 import ac.cult.cultac.events.packets.listeners.PlayerInfoListener;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.*;
 import ac.cult.cultac.protocol.value.*;
+import ac.cult.cultac.utils.data.TransactionVel;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.*;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -234,7 +237,7 @@ class JavaPlayerInfoSpectatorResetTest {
     void teleportAndTabResetKeepTheirActualPacketOrder(ClientVersion version) throws Exception {
         for(boolean resetLast:new boolean[]{false,true}) try(var f=new JavaTickFixture()) {
             prepare(f,version);
-            Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(ac.cult.cultac.platform.api.world.PlatformWorld.class));
+            Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
             Vec3 to=new Vec3(2.5,72,2.5),delta=new Vec3(.0625,.375,.125);
             if(!resetLast) spectator(f);
             f.playerPosition(to,delta,Set.of(Relative.DELTA_X,Relative.DELTA_Y,Relative.DELTA_Z));
@@ -252,27 +255,25 @@ class JavaPlayerInfoSpectatorResetTest {
             prepare(f,version);
             var handler=f.player.checkManager.getExplosionHandler();
             Vec3 original=new Vec3(.125,.5,.0625),later=new Vec3(.0625,.375,.125);
-            var earlier=new ac.cult.cultac.utils.data.TransactionVel(original,1,false,false,-1,100);
-            var newer=new ac.cult.cultac.utils.data.TransactionVel(later,1,false,false,-1,102);
+            var earlier=new TransactionVel(original,1,false,false,-1,100);
+            var newer=new TransactionVel(later,1,false,false,-1,102);
             handler.firstBread=earlier;
             handler.secondBread=newer;
             handler.resetVerticalBefore(101);
             assertEquals(original.with(Direction.Axis.Y,0),earlier.getVel());
             assertEquals(later,newer.getVel());
             for(String method:List.of("makeVelocityPossible","confirmVelocity")) {
-                var callback=ac.cult.cultac.checks.impl.prediction.runner.PacketModHandler.class.getDeclaredMethod(
-                        method,ac.cult.cultac.utils.data.TransactionVel.class,Vec3.class);
+                var callback=PacketModHandler.class.getDeclaredMethod(method,TransactionVel.class,Vec3.class);
                 callback.setAccessible(true);
                 callback.invoke(handler,earlier,original);
                 assertEquals(original.with(Direction.Axis.Y,0).add(later),earlier.getVel(),method);
                 assertEquals(later,newer.getVel(),"the later independent packet remains unchanged");
             }
             // A still-later packet adds normally; a subsequent source reset then overwrites BOTH prior Ys.
-            var confirm=ac.cult.cultac.checks.impl.prediction.runner.PacketModHandler.class.getDeclaredMethod(
-                    "confirmVelocity",ac.cult.cultac.utils.data.TransactionVel.class,Vec3.class);
+            var confirm=PacketModHandler.class.getDeclaredMethod("confirmVelocity",TransactionVel.class,Vec3.class);
             confirm.setAccessible(true);
             Vec3 last=new Vec3(.03125,.125,.03125);
-            var newest=new ac.cult.cultac.utils.data.TransactionVel(last,1,false,false,-1,103);
+            var newest=new TransactionVel(last,1,false,false,-1,103);
             confirm.invoke(handler,newest,last);
             assertEquals(.5,newest.getVel().y,0);
             handler.resetVerticalBefore(104);

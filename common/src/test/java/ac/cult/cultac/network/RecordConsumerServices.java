@@ -1,20 +1,30 @@
 package ac.cult.cultac.network;
 
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.manager.config.BaseConfigManager;
+import ac.cult.cultac.manager.datastore.DataStoreLifecycle;
+import ac.cult.cultac.platform.api.PlatformLoader;
+import ac.cult.cultac.platform.api.manager.MessagePlaceHolderManager;
+import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.data.ProtocolData;
+import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
+import java.util.concurrent.CompletableFuture;
 
 /** Actual consumer fixtures need loaded messages and platform services without a running plugin. */
 final class RecordConsumerServices implements AutoCloseable {
-    private final java.lang.reflect.Field network = CultAPI.class.getDeclaredField("networkManager");
+    private final Field network = CultAPI.class.getDeclaredField("networkManager");
     private final CultNetworkManager originalNetwork;
-    private final java.lang.reflect.Field loader = CultAPI.class.getDeclaredField("loader");
-    private final java.lang.reflect.Field dataStore = CultAPI.class.getDeclaredField("dataStoreLifecycle");
-    private final java.lang.reflect.Field config = CultAPI.class.getDeclaredField("configManager");
+    private final Field loader = CultAPI.class.getDeclaredField("loader");
+    private final Field dataStore = CultAPI.class.getDeclaredField("dataStoreLifecycle");
+    private final Field config = CultAPI.class.getDeclaredField("configManager");
     private final Object originalLoader;
     private final Object originalStore;
-    private final ac.cult.cultac.manager.config.BaseConfigManager originalConfig;
+    private final BaseConfigManager originalConfig;
 
     RecordConsumerServices() throws Exception {
-        ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.installConfig();
+        OfflineCultTestBootstrap.installConfig();
         network.setAccessible(true);
         originalNetwork = CultAPI.INSTANCE.getNetworkManager();
         loader.setAccessible(true);
@@ -23,31 +33,30 @@ final class RecordConsumerServices implements AutoCloseable {
         originalLoader = loader.get(CultAPI.INSTANCE);
         originalStore = dataStore.get(CultAPI.INSTANCE);
         originalConfig = CultAPI.INSTANCE.getConfigManager();
-        var loadedConfig = new ac.cult.cultac.manager.config.BaseConfigManager();
+        var loadedConfig = new BaseConfigManager();
         loadedConfig.load(originalConfig.getConfig());
         config.set(CultAPI.INSTANCE, loadedConfig);
-        ac.cult.cultac.platform.api.manager.MessagePlaceHolderManager placeholders = (player, text) -> text;
+        MessagePlaceHolderManager placeholders = (player, text) -> text;
         loader.set(
                 CultAPI.INSTANCE,
-                java.lang.reflect.Proxy.newProxyInstance(
+                Proxy.newProxyInstance(
                         getClass().getClassLoader(),
-                        new Class<?>[] {ac.cult.cultac.platform.api.PlatformLoader.class},
+                        new Class<?>[] {PlatformLoader.class},
                         (proxy, method, args) -> method.getName().equals("getMessagePlaceHolderManager")
                                 ? placeholders
                                 : method.invoke(originalLoader, args)));
         dataStore.set(
                 CultAPI.INSTANCE,
-                new ac.cult.cultac.manager.datastore.DataStoreLifecycle(
-                        CultAPI.INSTANCE.getGrimPlugin(), CultAPI.INSTANCE.getBackendRegistry()));
+                new DataStoreLifecycle(CultAPI.INSTANCE.getGrimPlugin(), CultAPI.INSTANCE.getBackendRegistry()));
     }
 
-    RecordConsumerServices(ac.cult.cultac.protocol.ProtocolVersion version) throws Exception {
+    RecordConsumerServices(ProtocolVersion version) throws Exception {
         this();
         var manager = new CultNetworkManager();
         manager.configureTransport(
-                TestProtocolRuntime.create(ac.cult.cultac.protocol.data.ProtocolData.load(version)),
+                TestProtocolRuntime.create(ProtocolData.load(version)),
                 () -> {},
-                () -> java.util.concurrent.CompletableFuture.completedFuture(null));
+                () -> CompletableFuture.completedFuture(null));
         network.set(CultAPI.INSTANCE, manager);
     }
 

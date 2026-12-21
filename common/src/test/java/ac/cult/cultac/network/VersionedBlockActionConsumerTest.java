@@ -3,6 +3,7 @@ package ac.cult.cultac.network;
 import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.blocksim.SimAction;
+import ac.cult.blocksim.data.BlockRegistry;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.nbt.CanonicalSnbt;
 import ac.cult.blocksim.data.nbt.NbtValue;
@@ -10,6 +11,7 @@ import ac.cult.blocksim.interaction.BlockHit;
 import ac.cult.blocksim.interaction.InteractionKind;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.events.packets.blockplace.PlaceHandler;
+import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
@@ -36,8 +38,7 @@ import org.mockito.Mockito;
 class VersionedBlockActionConsumerTest {
     private static final int[] PROTOCOLS = {768, 769, 770, 771, 772, 773, 774, 775, 776, 777};
     private static final List<Collisions.Axis> AXES = List.of(Collisions.Axis.Y, Collisions.Axis.X, Collisions.Axis.Z);
-    private static final ac.cult.blocksim.data.BlockRegistry REGISTRY =
-            DataTables.defaults().registry();
+    private static final BlockRegistry REGISTRY = DataTables.defaults().registry();
 
     @Test
     void bedHeadCollisionStartsWhenTheClientActuallyPlacesTheHead() throws Exception {
@@ -312,8 +313,7 @@ class VersionedBlockActionConsumerTest {
             world.ensureValidationChunkLoaded(0, 0);
             world.ensureValidationChunkLoaded(0, -1);
             var palettes = new int[world.getLastClientboundSectionCount()][64];
-            int plains = ac.cult.cultac.network.codec.ModelRegistryNamesState.defaults()
-                    .id("minecraft:worldgen/biome", "minecraft:plains");
+            int plains = ModelRegistryNamesState.defaults().id("minecraft:worldgen/biome", "minecraft:plains");
             for (var palette : palettes) Arrays.fill(palette, plains);
             world.applyClientBiomes("minecraft:overworld", 0, 0, palettes);
             world.applyClientBiomes("minecraft:overworld", 0, -1, palettes);

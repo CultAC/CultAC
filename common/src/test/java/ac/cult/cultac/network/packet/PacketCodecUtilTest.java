@@ -4,7 +4,10 @@ import static org.junit.Assert.assertEquals;
 
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.math.Vec3;
+import io.netty.buffer.Unpooled;
+import org.junit.Assert;
 import org.junit.Test;
 
 public final class PacketCodecUtilTest {
@@ -49,13 +52,13 @@ public final class PacketCodecUtilTest {
 
     @Test
     public void decodedLegacyVelocityKeepsEverySignedShortWithoutEncodingItAgain() {
-        var bytes = io.netty.buffer.Unpooled.buffer(6);
+        var bytes = Unpooled.buffer(6);
         try {
             for (int value = Short.MIN_VALUE; value <= Short.MAX_VALUE; value++) {
                 bytes.clear().writeShort(value).writeShort(-32763).writeShort(123);
-                var decoded = ac.cult.cultac.protocol.wire.Wire.readShortVelocity(bytes);
+                var decoded = Wire.readShortVelocity(bytes);
                 Vec3 movement = new Vec3(decoded.x(), decoded.y(), decoded.z());
-                org.junit.Assert.assertSame(
+                Assert.assertSame(
                         movement,
                         PacketCodecUtil.clientVelocityFromObserved(
                                 ProtocolVersion.V1_21_3, ClientVersion.V_1_21_2, movement));

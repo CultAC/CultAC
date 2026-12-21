@@ -445,7 +445,7 @@ final class JavaTickFixture implements AutoCloseable {
         var packet = new ServerboundSetCarriedItem(slot);
         var event = event(ServerboundPackets.SET_CARRIED_ITEM, packet);
         digging.onSetCarriedItem(event, player, packet);
-        ac.cult.cultac.events.packets.listeners.CheckManagerListener.receiveGeneric(event, player);
+        CheckManagerListener.receiveGeneric(event, player);
     }
 
     /** MultiPlayerGameMode#releaseUsingItem's RELEASE_USE_ITEM through PacketPlayerDigging, then the check listeners. */

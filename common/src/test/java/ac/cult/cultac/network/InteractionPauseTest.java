@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 
 import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
@@ -30,7 +31,7 @@ class InteractionPauseTest {
         try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             f.user.bind(mock(PlatformPlayer.class));
             var inventory = f.player.getInventory();
-            var stone = ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item("minecraft:stone");
+            var stone = OfflineCultTestBootstrap.item("minecraft:stone");
             var authoritative = new ArrayList<SimItemStack>();
             for (int i = 0; i < inventory.menu.getSlots().size(); i++) authoritative.add(SimItemStack.EMPTY);
             authoritative.set(36, stone.copy());

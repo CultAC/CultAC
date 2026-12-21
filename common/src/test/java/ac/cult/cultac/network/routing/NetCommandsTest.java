@@ -18,7 +18,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.jetbrains.annotations.NotNull;
@@ -61,7 +63,7 @@ class NetCommandsTest {
         volatile NetCommands.Options options = NetCommands.Options.DEFAULT;
         volatile int dormant;
         /** How many status lines this instance made. */
-        final java.util.concurrent.atomic.AtomicInteger statuses = new java.util.concurrent.atomic.AtomicInteger();
+        final AtomicInteger statuses = new AtomicInteger();
 
         @Override
         public String build() {
@@ -370,7 +372,7 @@ class NetCommandsTest {
     }
 
     /** Whether {@code text} carries a message of {@code type}. */
-    private static java.util.function.Predicate<String> ofType(String type) {
+    private static Predicate<String> ofType(String type) {
         return text -> text.contains("\"type\":\"" + type + "\"");
     }
 

@@ -14,6 +14,7 @@ import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
@@ -406,9 +407,7 @@ class JavaRiptideSpinAttackTest {
             for (int tick = 0; tick < 3; tick++) {
                 PredictionResult ridden = f.rideTick(boat, true);
                 JavaTickFixture.assertVehicleExact(ridden, tick);
-                blocked |= ridden.getCollideAxisData()
-                                instanceof ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision move
-                        && move.horizontalCollision();
+                blocked |= ridden.getCollideAxisData() instanceof JavaMoveCollision move && move.horizontalCollision();
             }
             assertTrue(blocked, "the boat's thrust never met the wall");
             assertEquals(17, f.player.riptideSpinAttackTicks);

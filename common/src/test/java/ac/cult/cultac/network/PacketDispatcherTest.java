@@ -3,9 +3,16 @@ package ac.cult.cultac.network;
 import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.cultac.network.event.PacketListenerPriority;
+import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.protocol.*;
 import ac.cult.cultac.protocol.data.ProtocolData;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
+import io.netty.channel.embedded.EmbeddedChannel;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class PacketDispatcherTest {
@@ -44,7 +51,7 @@ class PacketDispatcherTest {
 
     @Test
     void publishedRoutesKeepPriorityAndTieOrderAcrossLaterBatches() {
-        var calls = new java.util.ArrayList<String>();
+        var calls = new ArrayList<String>();
         dispatcher.register(batch -> {
             batch.receiveConnection(ServerboundPackets.PONG, PacketListenerPriority.HIGH, (e, p) -> calls.add("high"));
             batch.receiveConnection(
@@ -56,22 +63,17 @@ class PacketDispatcherTest {
                     ServerboundPackets.PONG, PacketListenerPriority.NORMAL, (e, p) -> calls.add("second"));
             batch.receiveConnection(ServerboundPackets.PONG, PacketListenerPriority.LOW, (e, p) -> calls.add("low"));
         });
-        var channel = new io.netty.channel.embedded.EmbeddedChannel();
+        var channel = new EmbeddedChannel();
         var session = new CultConnection(channel, dispatcher, ignored -> null);
-        var user = new ac.cult.cultac.network.protocol.player.User(
-                new ac.cult.cultac.network.protocol.player.User.Profile(java.util.UUID.randomUUID(), "RouteTest"),
-                session);
-        var event = new ac.cult.cultac.network.event.PacketReceiveEvent<>(
-                user,
-                ConnectionPhase.PLAY,
-                ServerboundPackets.PONG,
-                new ac.cult.cultac.protocol.packet.serverbound.ServerboundPong(1));
+        var user = new User(new User.Profile(UUID.randomUUID(), "RouteTest"), session);
+        var event =
+                new PacketReceiveEvent<>(user, ConnectionPhase.PLAY, ServerboundPackets.PONG, new ServerboundPong(1));
         try {
             dispatcher.receive(event, previous.receive());
-            assertEquals(java.util.List.of("first", "high"), calls);
+            assertEquals(List.of("first", "high"), calls);
             calls.clear();
             dispatcher.receive(event, pong().receive());
-            assertEquals(java.util.List.of("low", "first", "second", "high"), calls);
+            assertEquals(List.of("low", "first", "second", "high"), calls);
         } finally {
             channel.finishAndReleaseAll();
         }

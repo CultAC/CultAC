@@ -16,7 +16,9 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPlayerTeam;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundUpdateAttributes;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
+import ac.cult.cultac.protocol.value.EntityPose;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
@@ -110,20 +112,20 @@ class JavaLivingPushCarryRegressionTest {
             f.addRemotePlayer(100, new Vec3(.7, 79, .5), GameMode.SURVIVAL);
             var remote = f.player.compensatedEntities.getEntity(100);
             var localBox = GetBoundingBox.getPlayerBoundingBox(f.player, position.x, position.y, position.z);
-            remote.onPose(ac.cult.cultac.protocol.value.EntityPose.FALL_FLYING, 0);
+            remote.onPose(EntityPose.FALL_FLYING, 0);
             var small = JavaLivingEntityPushes.physicalBox(f.player, remote, remote.getExactMovementCollisionBox());
             assertEquals(79 + (double) .6F, small.maxY);
             assertEquals(Vec3.ZERO, JavaLivingEntityPushes.push(small, localBox, position));
-            remote.onPose(ac.cult.cultac.protocol.value.EntityPose.STANDING, 0);
+            remote.onPose(EntityPose.STANDING, 0);
             var tall = JavaLivingEntityPushes.physicalBox(f.player, remote, remote.getExactMovementCollisionBox());
             assertTrue(JavaLivingEntityPushes.push(tall, localBox, position).x < -.02);
         }
     }
 
-    @org.junit.jupiter.api.Test
+    @Test
     void tinyRealOverlapStillAppliesTheWholeLivingPush() {
-        var pusher = new ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox(0, 0, 0, 1, 1, 1);
-        var player = new ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox(1 - 1e-10, 0, 0, 1.6, 1.8, 0.6);
+        var pusher = new SimpleCollisionBox(0, 0, 0, 1, 1, 1);
+        var player = new SimpleCollisionBox(1 - 1e-10, 0, 0, 1.6, 1.8, 0.6);
         assertTrue(JavaLivingEntityPushes.intersects(pusher, player));
         assertTrue(JavaLivingEntityPushes.push(pusher, player, new Vec3(1.3, 0, 0.5)).x > 0.04);
     }

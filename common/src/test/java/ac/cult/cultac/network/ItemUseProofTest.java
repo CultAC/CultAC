@@ -8,8 +8,10 @@ import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.checks.ItemUseAnalyzer;
+import ac.cult.cultac.checks.impl.prediction.checks.ItemUseDesync;
 import ac.cult.cultac.checks.impl.prediction.checks.NoSlow;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
+import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -134,9 +136,9 @@ class ItemUseProofTest {
         try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             fixture.user.bind(mock(PlatformPlayer.class));
             var player = spy(fixture.player);
-            var setbacks = mock(ac.cult.cultac.manager.player.SetbackTeleportUtil.class);
+            var setbacks = mock(SetbackTeleportUtil.class);
             doReturn(setbacks).when(player).getSetbackTeleportUtil();
-            var policy = new ac.cult.cultac.checks.impl.prediction.checks.ItemUseDesync(player);
+            var policy = new ItemUseDesync(player);
             policy.reload();
             var check = player.checkManager.getListener(NoSlow.class);
             double before = check.violations;
@@ -219,7 +221,7 @@ class ItemUseProofTest {
         return offset;
     }
 
-    private static PredictionComplete evidence(ac.cult.cultac.player.CultPlayer player, ItemUseTickResult row) {
+    private static PredictionComplete evidence(CultPlayer player, ItemUseTickResult row) {
         var realities = new ArrayList<PredictionResult>();
         var result =
                 new PredictionResult(player, new PredVector(Vec3.ZERO), null, Vec3.ZERO, null, realities, realities);

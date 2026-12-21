@@ -3,7 +3,10 @@ package ac.cult.cultac.network;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import ac.cult.blocksim.data.Components;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.data.nbt.NbtValue;
+import ac.cult.blocksim.engine.BlockEntityData;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.impl.scaffolding.AirLiquidPlace;
 import ac.cult.cultac.checks.impl.scaffolding.FabricatedPlace;
@@ -30,6 +33,8 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 import ac.cult.cultac.utils.math.Vec3;
+import com.google.gson.JsonPrimitive;
+import java.util.Map;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -133,12 +138,12 @@ class PlacementSelectionSnapshotTest {
             setup.block(TARGET, "shulker_box[facing=up]");
             world.applyPredictedBlockEntityData(
                     TARGET,
-                    new ac.cult.blocksim.engine.BlockEntityData(
+                    new BlockEntityData(
                             "minecraft:shulker_box",
-                            new ac.cult.blocksim.data.Components(java.util.Map.of(
-                                    "animation_status", new com.google.gson.JsonPrimitive("OPENED"),
-                                    "progress", new com.google.gson.JsonPrimitive(1.0F))),
-                            new ac.cult.blocksim.data.nbt.NbtValue.Compound(java.util.Map.of())));
+                            new Components(Map.of(
+                                    "animation_status", new JsonPrimitive("OPENED"),
+                                    "progress", new JsonPrimitive(1.0F))),
+                            new NbtValue.Compound(Map.of())));
             world.beginSelectionSnapshot();
 
             assertFalse(setup.use(Direction.NORTH, new Vec3(.5, 1.2, 0)).isCancelled());

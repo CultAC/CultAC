@@ -6,8 +6,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.FluidTags;
+import ac.cult.blocksim.engine.BlockSimClientVersion;
+import ac.cult.blocksim.engine.VanillaMath;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.environment.ClientWorldDefaults;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaLivingEntityPushes;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.RegistryTags;
@@ -28,10 +31,13 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.ClientFluidTagOrder;
 import ac.cult.cultac.utils.nmsutil.FluidCurrent;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /** Release boundaries found by the all-version source audit; each assertion observes a native movement invariant. */
@@ -53,8 +59,7 @@ class JavaReleaseGapRegressionTest {
             horse.isDead = true;
             var first = f.tick(at, true);
             assertTrue(exact(first), describe(first));
-            Vec3 push = ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaLivingEntityPushes.impulse(
-                    horse.getExactMovementCollisionBox(), at);
+            Vec3 push = JavaLivingEntityPushes.impulse(horse.getExactMovementCollisionBox(), at);
             assertTrue(push.x < -.04);
             var carry = (JavaPredictionCarry)
                     f.player.checkManager.getSimulationProcessor().getCurrentPredictionCarry();
@@ -71,10 +76,10 @@ class JavaReleaseGapRegressionTest {
         try (var f = fixture(version)) {
             float yaw = -222.995F, radians = yaw * ((float) Math.PI / 180F);
             var mathVersion = version.isOlderThan(ClientVersion.V_1_21_11)
-                    ? ac.cult.blocksim.engine.BlockSimClientVersion.V1_21_4
-                    : ac.cult.blocksim.engine.BlockSimClientVersion.V1_21_11;
-            float sin = ac.cult.blocksim.engine.VanillaMath.sin(mathVersion, radians);
-            float cos = ac.cult.blocksim.engine.VanillaMath.cos(mathVersion, radians);
+                    ? BlockSimClientVersion.V1_21_4
+                    : BlockSimClientVersion.V1_21_11;
+            float sin = VanillaMath.sin(mathVersion, radians);
+            float cos = VanillaMath.cos(mathVersion, radians);
             Vec3 start = new Vec3(.5, 64, .5);
             f.player.xRot = yaw;
             f.place(start, new Vec3(0, -.0784000015258789, 0));
@@ -271,12 +276,11 @@ class JavaReleaseGapRegressionTest {
         }
     }
 
-    static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> combinedFluidCases() {
+    static Stream<Arguments> combinedFluidCases() {
         return JavaPistonReleaseCases.releases()
                 .filter(args -> ((ClientVersion) args.get()[1]).isNewerThanOrEquals(ClientVersion.V_26_1))
-                .flatMap(args -> java.util.Arrays.stream(ClientFluidTagOrder.values())
-                        .map(order ->
-                                org.junit.jupiter.params.provider.Arguments.of(args.get()[0], args.get()[1], order)));
+                .flatMap(args -> Arrays.stream(ClientFluidTagOrder.values())
+                        .map(order -> Arguments.of(args.get()[0], args.get()[1], order)));
     }
 
     private static JavaTickFixture fixture(ClientVersion version) throws Exception {

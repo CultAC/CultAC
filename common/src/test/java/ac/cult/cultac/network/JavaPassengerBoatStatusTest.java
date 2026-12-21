@@ -23,6 +23,7 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -79,8 +80,8 @@ class JavaPassengerBoatStatusTest {
             for (int tick = 0; tick < 3; tick++) f.rideTick();
 
             Vec3 to = BOAT_AT.add(0, 0, DZ);
-            var move = new ClientboundTeleportEntity(
-                    BOAT, new Vec3d(to.x, to.y, to.z), Vec3d.ZERO, 0, 0, java.util.Set.of(), false);
+            var move =
+                    new ClientboundTeleportEntity(BOAT, new Vec3d(to.x, to.y, to.z), Vec3d.ZERO, 0, 0, Set.of(), false);
             var event = new PacketSendEvent<>(
                     f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.TELEPORT_ENTITY, move, false);
             f.player.packetEntityReplication.onTeleportEntity(event, f.player, move);

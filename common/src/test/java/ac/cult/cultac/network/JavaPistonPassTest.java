@@ -12,6 +12,7 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.elytra.ElytraF;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ElytraTransform;
@@ -118,7 +119,7 @@ class JavaPistonPassTest {
             }
             assertTrue(f.player.onGround);
             assertEquals(
-                    ac.cult.cultac.checks.impl.prediction.DesyncStatus.TRUE,
+                    DesyncStatus.TRUE,
                     f.player.checkManager.getSimulationProcessor().getLastOnGround());
             f.input(new ServerboundPlayerInput(false, false, true, false, false, false, false));
             assertExact(f.tick(position.add((double) (0.98F * 0.1F), 0, 0), true));

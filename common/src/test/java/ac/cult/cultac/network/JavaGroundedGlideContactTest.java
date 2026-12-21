@@ -4,12 +4,14 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ElytraTransform;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
+import ac.cult.cultac.utils.nmsutil.ReachUtils;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -44,12 +46,8 @@ class JavaGroundedGlideContactTest {
             // RemotePlayer#pushEntities has now added its one exact late impulse to deltaMovement.
             double distance = 0.5 - 0.0019486597283403166;
             double pushedX = 0.0019486597283403166 - Math.sqrt(distance) * (double) 0.05F;
-            var next = ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ElytraTransform.getElytraMovement(
-                    f.player,
-                    new Vec3(pushedX, 0, 0),
-                    ac.cult.cultac.utils.nmsutil.ReachUtils.getLook(f.player, -90, 13),
-                    13,
-                    0.08);
+            var next = ElytraTransform.getElytraMovement(
+                    f.player, new Vec3(pushedX, 0, 0), ReachUtils.getLook(f.player, -90, 13), 13, 0.08);
             var result = f.tick(start.add(next.x, 0, next.z), true);
             assertTrue(JavaTickFixture.exact(result), JavaTickFixture.describe(result));
             var move = assertInstanceOf(JavaMoveCollision.class, result.getCollideAxisData());
