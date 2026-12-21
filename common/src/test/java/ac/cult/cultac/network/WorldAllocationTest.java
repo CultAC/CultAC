@@ -3,8 +3,6 @@ package ac.cult.cultac.network;
 import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.cultac.protocol.ProtocolVersion;
-import ac.cult.cultac.protocol.value.BlockPos;
-import ac.cult.cultac.utils.latency.CompensatedWorld;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -40,17 +38,5 @@ class WorldAllocationTest {
                 assertNull(geometry.staticCollision(registry.block(dynamic).defaultState()), dynamic);
             }
         }
-    }
-
-    private static Object field(CompensatedWorld world, String name) throws Exception {
-        var field = CompensatedWorld.class.getDeclaredField(name);
-        field.setAccessible(true);
-        return field.get(world);
-    }
-
-    private static void invoke(CompensatedWorld world, String name) throws Exception {
-        var method = CompensatedWorld.class.getDeclaredMethod(name);
-        method.setAccessible(true);
-        method.invoke(world);
     }
 }

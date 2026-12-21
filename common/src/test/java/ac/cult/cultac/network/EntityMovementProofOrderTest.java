@@ -29,7 +29,6 @@ import org.mockito.Mockito;
 /** Packet-order decoding and the observable order of real movement tasks and their proof continuations. */
 class EntityMovementProofOrderTest {
     private static final int FIRST = 3000;
-    private static final int SECOND = 3001;
 
     @Test
     void movementsSharingABundleProofApplyAndSettleInPacketOrder() throws Exception {

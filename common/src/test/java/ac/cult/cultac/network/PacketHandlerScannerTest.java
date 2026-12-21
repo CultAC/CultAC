@@ -9,7 +9,6 @@ import ac.cult.cultac.protocol.ProtocolRuntime;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ProtocolData;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
-import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
@@ -241,17 +240,4 @@ class PacketHandlerScannerTest {
         @CultPacketHandler
         void second(PacketReceiveEvent<ServerboundMovePlayer> event, CultPlayer player, ServerboundMovePlayer packet) {}
     }
-
-    static class Loaded {
-        @CultPacketHandler("serverbound.player_loaded")
-        void loaded(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {
-            assertSame(ServerboundPackets.PLAYER_LOADED, packet.type());
-        }
-    }
-
-    static class Unknown {
-        @CultPacketHandler("serverbound.unknown")
-        void unknown(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {}
-    }
-
 }

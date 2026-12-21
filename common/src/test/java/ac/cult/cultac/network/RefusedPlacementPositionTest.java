@@ -347,12 +347,6 @@ class RefusedPlacementPositionTest {
         return client;
     }
 
-    private static void assertAt(Vec3 expected, Vec3 actual) {
-        assertEquals(expected.x, actual.x, 1.0E-6, actual.toString());
-        assertEquals(expected.y, actual.y, 1.0E-6, actual.toString());
-        assertEquals(expected.z, actual.z, 1.0E-6, actual.toString());
-    }
-
     private static double jumpHeight() {
         double height = 0;
         for (double velocity = 0.42F; velocity > 0; velocity = (velocity - 0.08) * (double) 0.98F) height += velocity;

@@ -13,7 +13,6 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.network.packet.WorldPackets;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
@@ -37,8 +36,6 @@ class JavaRiddenShulkerPeekTest {
     private static final Vec3 SHULKER_AT = new Vec3(0.5, FLOOR_Y, 0.5);
     /** The horse's west face 0.001 east of the closed shell, so the first peek step already reaches it. */
     private static final Vec3 HORSE_AT = new Vec3(1.001 + 1.3964844F / 2.0, FLOOR_Y, 0.5);
-    private static final ServerboundPlayerInput NONE =
-            new ServerboundPlayerInput(false, false, false, false, false, false, false);
 
     @ParameterizedTest
     @EnumSource(

@@ -224,10 +224,4 @@ class EntityTrackingParityTest {
         }
         return copy;
     }
-
-    private static Object field(ReachInterpolationData data, String name) throws Exception {
-        Field field = ReachInterpolationData.class.getDeclaredField(name);
-        field.setAccessible(true);
-        return field.get(data);
-    }
 }

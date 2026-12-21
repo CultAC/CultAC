@@ -82,31 +82,6 @@ class RouteChainEquivalenceTest {
         }
     }
 
-    private static Throwable failure(Random random, int id) {
-        return switch (random.nextInt(30)) {
-            case 0 -> new Exception("checked " + id);
-            case 1 -> new IllegalArgumentException("runtime " + id);
-            case 2 -> new AssertionError("error " + id);
-            default -> null;
-        };
-    }
-
-    /** Nothing, or a change of state a later gate or handler reads. */
-    private static Consumer<Object> action(Random random, Trace trace) {
-        int flag = random.nextInt(trace.open.length);
-        return switch (random.nextInt(6)) {
-            case 0 -> event -> trace.open[flag] ^= true;
-            case 1 -> event -> trace.open[flag] = false;
-            case 2 -> RouteChainEquivalenceTest::flipCancelled;
-            default -> null;
-        };
-    }
-
-    private static void flipCancelled(Object event) {
-        if (event instanceof PacketReceiveEvent<?> receive) receive.setCancelled(!receive.isCancelled());
-        else ((PacketSendEvent<?>) event).setCancelled(!((PacketSendEvent<?>) event).isCancelled());
-    }
-
     private static void receive(PacketRouteBuilder builder, PacketReceiveHandler<? super ServerboundPong> handler) {
         builder.receive(ServerboundPackets.PONG, PacketListenerPriority.NORMAL, handler);
     }

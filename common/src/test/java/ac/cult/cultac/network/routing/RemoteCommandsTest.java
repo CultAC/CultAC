@@ -203,16 +203,6 @@ class RemoteCommandsTest {
         return bodies;
     }
 
-    private static JsonObject done(String id, boolean ok, Component... output) {
-        JsonObject body = new JsonObject();
-        body.addProperty("id", id);
-        body.addProperty("ok", ok);
-        JsonArray lines = new JsonArray();
-        for (Component component : output) lines.add(GsonComponentSerializer.gson().serialize(component));
-        body.add("output", lines);
-        return body;
-    }
-
     /** The envelopes published on {@code channel} as {@code type}. */
     private List<JsonObject> envelopes(String channel, String type) {
         List<JsonObject> envelopes = new ArrayList<>();
