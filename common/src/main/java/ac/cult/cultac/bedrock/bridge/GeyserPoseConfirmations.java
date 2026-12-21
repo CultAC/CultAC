@@ -45,7 +45,6 @@ final class GeyserPoseConfirmations {
         var desired = entity.getDesiredPose();
         session.setPose(desired);
         // Keep Geyser's collision manager in sync, but let Bedrock resize its own box.
-        // TODO: Does this alternative box trigger a rewind? Why does geyser care about this.
         entity.setDimensionsFromPose(desired);
         if (desired == org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.Pose.SNEAKING) {
             entity.setBoundingBoxHeight(1.49F);
