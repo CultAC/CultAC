@@ -127,7 +127,6 @@ public class PluginChannelManager extends CultProcessor implements CheckListener
         // handle the brand
         if (isBrand(channelName) && payload.length > 0) {
             if (this.brand != null) {
-                // TODO: Brand spoof check again
                 return;
             }
             updateBrand(readBrandPayload(payload));

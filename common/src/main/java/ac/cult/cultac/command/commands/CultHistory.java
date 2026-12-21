@@ -843,8 +843,6 @@ public class CultHistory implements BuildableCommand {
         return lifecycle.sessionTracker().currentSessionId(player);
     }
 
-    // ---- suggestion providers ----
-
     /**
      * Online players, here and on the network roster, + offline name-prefix
      * matches from the datastore (sorted by {@code last_seen} desc). Empty

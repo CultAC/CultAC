@@ -151,7 +151,6 @@ public class PacketPlayerWindow {
         player.latencyUtils.addRealTimeTaskNow(closeInventory);
     }
 
-    // TODO: Is this still an issue?
     private boolean isDesynced(CultPlayer cultPlayer) {
         if (nearNetherPortal(cultPlayer)) {
             final PacketEntitySelf playerEntity = cultPlayer.compensatedEntities.getSelf();

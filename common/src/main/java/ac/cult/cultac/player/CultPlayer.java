@@ -1706,7 +1706,6 @@ public class CultPlayer implements GrimUser {
     public volatile boolean immunePermission = false;
     public boolean healthPermission = false;
 
-    // TODO: Create a configurable timer for this
     @Override
     public void updatePermissions() {
         if (platformPlayer == null) return;

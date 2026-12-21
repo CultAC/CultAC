@@ -402,7 +402,6 @@ public class PacketPlayerRespawn {
             player.checkManager.getListener(BadPacketsM.class).onRespawn();
             player.checkManager.getListener(AutoCartCycle.class).onNewLocalPlayer();
 
-            // TODO: Perhaps make this an event, make this more OOP
             final SimulationProcessor simulation = player.checkManager.getListener(SimulationProcessor.class);
             simulation.handleRespawn();
             // ClientPacketListener#handleRespawn copies the old delta movement only with KEEP_ENTITY_DATA.
