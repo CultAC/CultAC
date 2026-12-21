@@ -26,9 +26,9 @@ import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
 
 /**
- * The move, position sync and attribute codecs against their list-building form before this change, on generated
- * packets and on every truncation of them: equal packets with the same list classes at every level, or the same
- * exception.
+ * {@link UpdateAttributesCodec} against a direct list-building decoder on generated packets and every truncation (equal
+ * packets with the same list classes at every level, or the same exception), plus shared reference decoders for the
+ * move and position-sync sink tests.
  */
 class EntityListCodecEquivalenceTest {
     private static final ProtocolVersion[] VERSIONS = {

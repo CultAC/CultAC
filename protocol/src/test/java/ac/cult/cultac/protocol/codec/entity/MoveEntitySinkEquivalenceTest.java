@@ -20,10 +20,10 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 /**
- * A move read into a sink against the record read before sinks existed, on generated packets and every truncation of
- * them: a sunk move's values, its steps in order included, are the record's components, and a malformed move fails
- * with the same exception at the same reader index without completing a sunk move. A sink that declines the move or
- * its step count, or a state that is no sink, gets the same record.
+ * A move read into a sink against the record decoder on generated packets and every truncation of them: a sunk move's
+ * values, its steps in order included, are the record's components, and a malformed move fails with the same exception
+ * at the same reader index without completing a sunk move. A sink that declines the move or its step count, or a state
+ * that is no sink, gets the same record.
  */
 class MoveEntitySinkEquivalenceTest {
     private static final ProtocolVersion[] VERSIONS = {

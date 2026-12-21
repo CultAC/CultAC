@@ -18,10 +18,10 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 /**
- * A position sync read into a sink against the record read before sinks existed, on generated packets and every
- * truncation of them: a linear sync's sunk values are the record's components, a stepped sync is the same record, and a
- * malformed sync fails with the same exception at the same reader index without reaching the sink. A sink that
- * declines, or a state that is no sink, gets the same record.
+ * A position sync read into a sink against the record decoder on generated packets and every truncation of them: a
+ * linear sync's sunk values are the record's components, a stepped sync is the same record, and a malformed sync fails
+ * with the same exception at the same reader index without reaching the sink. A sink that declines, or a state that is
+ * no sink, gets the same record.
  */
 class PositionSyncSinkEquivalenceTest {
     private static final ProtocolVersion[] VERSIONS = {
