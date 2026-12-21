@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -64,7 +65,7 @@ class SourceScannerTest {
             }
             """);
         var audited = SourceScanner.scan(root).stream().map(e -> e.owner() + "#" + e.method()).toList();
-        assertEquals(java.util.List.of("net.minecraft.client.Minecraft#pauseGame", "net.minecraft.client.Minecraft#continueAttack",
+        assertEquals(List.of("net.minecraft.client.Minecraft#pauseGame", "net.minecraft.client.Minecraft#continueAttack",
             "net.minecraft.world.entity.player.Player#interactOn", "net.minecraft.world.entity.player.Player#attack"), audited);
     }
 
