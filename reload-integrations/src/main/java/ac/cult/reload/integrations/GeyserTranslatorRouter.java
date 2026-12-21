@@ -5,10 +5,10 @@ import java.util.*;
 import org.geysermc.geyser.registry.Registries;
 import org.geysermc.geyser.session.GeyserSession;
 import org.geysermc.geyser.translator.protocol.PacketTranslator;
+import org.geysermc.mcprotocollib.network.packet.Packet;
 
 /** The native registry only retains this host class, with one scoped route per generation. */
-public final class GeyserTranslatorRouter<P extends org.geysermc.mcprotocollib.network.packet.Packet>
-        extends PacketTranslator<P> {
+public final class GeyserTranslatorRouter<P extends Packet> extends PacketTranslator<P> {
     private static final Map<Class<?>, GeyserTranslatorRouter<?>> ROUTERS = new HashMap<>();
     private final PacketTranslator<P> original;
     private final Map<String, Route<P>> routes = new LinkedHashMap<>();
@@ -18,7 +18,7 @@ public final class GeyserTranslatorRouter<P extends org.geysermc.mcprotocollib.n
     }
 
     @SuppressWarnings("unchecked")
-    public static synchronized <P extends org.geysermc.mcprotocollib.network.packet.Packet> PacketTranslator<P> install(
+    public static synchronized <P extends Packet> PacketTranslator<P> install(
             Class<P> type, HostContext host, PacketTranslator<P> implementation) {
         Object installed = Registries.JAVA_PACKET_TRANSLATORS.get(type);
         GeyserTranslatorRouter<P> router;
@@ -37,7 +37,7 @@ public final class GeyserTranslatorRouter<P extends org.geysermc.mcprotocollib.n
         return router.original;
     }
 
-    public static synchronized <P extends org.geysermc.mcprotocollib.network.packet.Packet> boolean installed(
+    public static synchronized <P extends Packet> boolean installed(
             Class<P> type, HostContext host, Object implementation) {
         var router = ROUTERS.get(type);
         var route = router == null ? null : router.routes.get(host.generationId());
@@ -46,8 +46,7 @@ public final class GeyserTranslatorRouter<P extends org.geysermc.mcprotocollib.n
                 && route.implementation == implementation;
     }
 
-    public static synchronized <P extends org.geysermc.mcprotocollib.network.packet.Packet> void remove(
-            Class<P> type, HostContext host, Object implementation) {
+    public static synchronized <P extends Packet> void remove(Class<P> type, HostContext host, Object implementation) {
         var router = ROUTERS.get(type);
         if (router == null) return;
         var route = router.routes.get(host.generationId());
@@ -74,6 +73,5 @@ public final class GeyserTranslatorRouter<P extends org.geysermc.mcprotocollib.n
         else original.translate(session, packet);
     }
 
-    private record Route<P extends org.geysermc.mcprotocollib.network.packet.Packet>(
-            HostContext host, PacketTranslator<P> implementation) {}
+    private record Route<P extends Packet>(HostContext host, PacketTranslator<P> implementation) {}
 }

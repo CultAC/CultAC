@@ -6,6 +6,8 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Native events a bootstrap registers once, for hosts whose event buses cannot unregister a listener (Fabric). Each
@@ -31,8 +33,7 @@ public final class HostEvents {
                 if (subscription.host == null) subscription.callback.accept(value);
                 else subscription.host.resources().run(() -> subscription.callback.accept(value));
             } catch (Throwable failure) {
-                java.util.logging.Logger.getLogger("CultAC")
-                        .log(java.util.logging.Level.SEVERE, "CultAC " + topic + " callback failed", failure);
+                Logger.getLogger("CultAC").log(Level.SEVERE, "CultAC " + topic + " callback failed", failure);
             }
         }
     }

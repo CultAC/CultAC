@@ -10,6 +10,7 @@ import ac.grim.grimac.api.GrimUser;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
@@ -388,7 +389,7 @@ class GenerationManagerTest {
     void hungStartIsFencedWithoutBlockingLaterUpdates() throws Exception {
         var manager = start();
         try {
-            manager.lifecycleTimeout(java.time.Duration.ofMillis(300));
+            manager.lifecycleTimeout(Duration.ofMillis(300));
             var hung = new CompletableFuture<Void>();
             controls.put("start:hung", hung);
             artifact("hung.jar", "2", "hung", "paper");
@@ -413,7 +414,7 @@ class GenerationManagerTest {
         var release = new CompletableFuture<Void>();
         var entered = new CompletableFuture<Void>();
         try {
-            manager.lifecycleTimeout(java.time.Duration.ofMillis(300));
+            manager.lifecycleTimeout(Duration.ofMillis(300));
             controls.put("superseded:initial", release);
             controls.put("entered:superseded:initial", entered);
             artifact("next.jar", "2", "next", "paper");
@@ -439,7 +440,7 @@ class GenerationManagerTest {
     void hungStopKeepsLoaderOpenUntilItFinishes() throws Exception {
         var manager = start();
         try {
-            manager.lifecycleTimeout(java.time.Duration.ofMillis(300));
+            manager.lifecycleTimeout(Duration.ofMillis(300));
             var stopping = new CompletableFuture<Void>();
             controls.put("close:initial", stopping);
             artifact("v2.jar", "2", "v2", "paper");

@@ -2,20 +2,23 @@ package ac.cult.reload.host;
 
 import ac.grim.grimac.api.plugin.*;
 import java.io.File;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
 /** Native plugin metadata has no dependency on a generation's platform implementation. */
 public record SharedPlugin(File getDataFolder, Logger getLogger, GrimPluginDescription getDescription)
         implements GrimPlugin {
-    public static SharedPlugin create(java.nio.file.Path directory, Object nativeLogger, String build) {
+    public static SharedPlugin create(Path directory, Object nativeLogger, String build) {
         Logger logger;
         if (nativeLogger instanceof Logger jdk) logger = jdk;
         else {
             logger = new Logger("CultAC", null) {};
             logger.setUseParentHandlers(false);
-            logger.addHandler(new java.util.logging.Handler() {
-                public void publish(java.util.logging.LogRecord record) {
+            logger.addHandler(new Handler() {
+                public void publish(LogRecord record) {
                     String method = record.getLevel().intValue() >= 1000
                             ? "error"
                             : record.getLevel().intValue() >= 900 ? "warn" : "info";

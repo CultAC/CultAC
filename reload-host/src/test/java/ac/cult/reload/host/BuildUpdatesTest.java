@@ -29,6 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -310,9 +311,9 @@ class BuildUpdatesTest {
     }
 
     /** Serves {@code path} with {@code failures} answers of {@code status} first; counts every request. */
-    java.util.concurrent.atomic.AtomicInteger failFirst(String path, int failures, int status, String retryAfter) {
+    AtomicInteger failFirst(String path, int failures, int status, String retryAfter) {
         var served = routes.get(path);
-        var count = new java.util.concurrent.atomic.AtomicInteger();
+        var count = new AtomicInteger();
         routes.put(path, exchange -> {
             if (count.incrementAndGet() > failures) {
                 served.accept(exchange);

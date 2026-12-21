@@ -1,5 +1,6 @@
 package ac.cult.cultac.manager.datastore;
 
+import ac.grim.grimac.api.storage.verbose.Verbose;
 import ac.grim.grimac.api.storage.verbose.VerboseSchema;
 import ac.grim.grimac.api.storage.verbose.VerboseTags;
 import java.util.*;
@@ -17,7 +18,7 @@ public final class SharedVerboseTags {
 
     /** GrimAPI 1.6 caches declaration owners strongly; release only this stopped runtime. */
     public static void releaseDeclarations(ClassLoader owner) throws ReflectiveOperationException {
-        var field = ac.grim.grimac.api.storage.verbose.Verbose.class.getDeclaredField("DECLARED_BY_CLASS");
+        var field = Verbose.class.getDeclaredField("DECLARED_BY_CLASS");
         field.setAccessible(true);
         var declarations = (Map<?, ?>) field.get(null);
         declarations.keySet().removeIf(key -> key instanceof Class<?> type && type.getClassLoader() == owner);
