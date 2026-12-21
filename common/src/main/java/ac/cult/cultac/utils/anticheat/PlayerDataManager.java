@@ -15,6 +15,7 @@ import ac.cult.cultac.platform.api.player.PlatformPlayerCache;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.floodgate.FloodgateUtil;
+import ac.cult.cultac.utils.floodgate.GeyserPresence;
 import ac.cult.cultac.utils.floodgate.GeyserUtil;
 import ac.grim.grimac.api.event.events.GrimJoinEvent;
 import ac.grim.grimac.api.event.events.GrimQuitEvent;
@@ -337,7 +338,7 @@ public class PlayerDataManager {
     public boolean isKnownBedrockPlayer(UUID uuid) {
         return FloodgateUtil.isFloodgatePlayer(uuid)
                 || isGeyserFormattedUuid(uuid)
-                || (ac.cult.cultac.utils.floodgate.GeyserPresence.enabled() && GeyserUtil.isGeyserPlayer(uuid));
+                || (GeyserPresence.enabled() && GeyserUtil.isGeyserPlayer(uuid));
     }
 
     private boolean isGeyserFormattedUuid(UUID uuid) {

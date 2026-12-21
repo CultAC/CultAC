@@ -1952,7 +1952,7 @@ public class CompensatedWorld {
         if (ordered.isEmpty() && orderedLids.isEmpty()) return new ClientBlockEntityPass(List.of(), clientGameTime);
         // Only a mover's replay reads a settled block.
         if (!ordered.isEmpty()) pistons.addPassFinals(orderedFinals);
-        ordered.sort(java.util.Comparator.comparingLong(OrderedMover::order));
+        ordered.sort(Comparator.comparingLong(OrderedMover::order));
         List<ClientBlockEntityPass.Mover> movers = new ArrayList<>(ordered.size());
         for (OrderedMover mover : ordered) movers.add(mover.mover());
         List<ClientBlockEntityPass.Lid> lids = new ArrayList<>(orderedLids.size());
@@ -1963,7 +1963,7 @@ public class CompensatedWorld {
             lids.add(new ClientBlockEntityPass.Lid(lid.pos(), lid.before(), lid.after(), before));
         }
         // A settling ticker replaces its MOVING_PISTON between the moves of the tickers either side of it.
-        orderedFinals.sort(java.util.Comparator.comparingLong(OrderedFinal::order));
+        orderedFinals.sort(Comparator.comparingLong(OrderedFinal::order));
         List<ClientBlockEntityPass.Final> finals = new ArrayList<>(orderedFinals.size());
         before = 0;
         for (OrderedFinal settled : orderedFinals) {
