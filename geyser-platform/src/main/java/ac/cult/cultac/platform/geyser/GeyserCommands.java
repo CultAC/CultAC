@@ -5,6 +5,7 @@ import ac.cult.cultac.platform.api.manager.cloud.CloudPlatformCommandArguments;
 import ac.cult.cultac.platform.api.sender.Sender;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import org.geysermc.geyser.api.GeyserApi;
 import org.geysermc.geyser.api.command.CommandSource;
@@ -65,7 +66,7 @@ final class GeyserCommands implements CloudPlatformCommandArguments {
     public SuggestionProvider<Sender> onlinePlayerSuggestions() {
         return (context, input) -> CompletableFuture.completedFuture(GeyserApi.api().onlineConnections().stream()
                 .map(connection -> connection.javaUsername())
-                .filter(java.util.Objects::nonNull)
+                .filter(Objects::nonNull)
                 .map(Suggestion::suggestion)
                 .toList());
     }

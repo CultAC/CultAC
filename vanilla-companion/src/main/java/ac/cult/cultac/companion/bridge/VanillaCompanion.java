@@ -11,6 +11,7 @@ import java.lang.invoke.VarHandle;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
@@ -54,7 +55,7 @@ public final class VanillaCompanion {
     /** Connections the handler was placed on or is about to be. Main thread only. */
     private final Map<Connection, VanillaBridgeHandler> handlers = new WeakHashMap<>();
     /** Each READY session's last reported level. Main thread only. */
-    private final Map<UUID, UUID> levels = new java.util.HashMap<>();
+    private final Map<UUID, UUID> levels = new HashMap<>();
 
     private volatile boolean stopped;
     private int ticks;
