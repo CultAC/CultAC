@@ -19,8 +19,6 @@ class PalettedSectionGlobalRemapTest {
     private static final int[] BIOME_REGISTRIES = {2, 5, 8, 9, 16, 65, 100, 128, 300};
     private static final ProtocolVersion[] VERSIONS = {ProtocolVersion.V1_21_4, ProtocolVersion.V26_3};
 
-    private static long sink;
-
     @Test
     void readAndRemapMatchesCopyRemapInValuesBytesMapperCallsAndFailures() {
         var random = new SplittableRandom(0x6C0BA1L);
@@ -67,14 +65,6 @@ class PalettedSectionGlobalRemapTest {
             assertArrayEquals(before, written(section), "round " + round);
             assertArrayEquals(before, written(shared), "round " + round);
             for (int i = 0; i < size; i++) assertEquals(table[section.get(i)], remapped.get(i));
-        }
-    }
-
-    private static void readAndRemap(byte[][] wires, int operations, int source, IntUnaryOperator mapper, int target) {
-        for (int i = 0; i < operations; i++) {
-            var section = PalettedSection.readBlocks(
-                    Unpooled.wrappedBuffer(wires[i % wires.length]), ProtocolVersion.V26_3, source, mapper, target);
-            sink += section.get(i & 4095);
         }
     }
 

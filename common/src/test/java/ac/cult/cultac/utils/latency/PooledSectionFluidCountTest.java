@@ -30,7 +30,6 @@ class PooledSectionFluidCountTest {
     private static final int WATER = BlockIds.WATER.defaultState();
     /** A sea floor section: stone below y 8, still water from y 8 to 14, air at y 15. */
     private static final int[] SEA = sea();
-    private static final int NON_EMPTY = 15 * 256;
     private static final int FLUIDS = 7 * 256;
 
     @Test
