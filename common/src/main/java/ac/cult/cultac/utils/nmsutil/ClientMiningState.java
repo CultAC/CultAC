@@ -82,7 +82,7 @@ public final class ClientMiningState {
     private static boolean readsLastTickEye(CultPlayer player) {
         ClientVersion version = player.getClientVersion();
         return !player.isBedrockMovement()
-                && version.isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && version.isNewerThanOrEquals(ClientVersion.V_1_21_2)
                 && version.isOlderThanOrEquals(ClientVersion.V_26_3);
     }
 
