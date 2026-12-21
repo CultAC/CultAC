@@ -22,8 +22,6 @@ import java.util.List;
 import java.util.Objects;
 
 final class OfflineBedrockReplayEvents {
-    static final double DEFAULT_SPEED_MULTIPLIER = 20.0D;
-
     private OfflineBedrockReplayEvents() {}
 
     static ReplayScript load(OfflineBedrockReplayScenario scenario) throws IOException {
@@ -48,13 +46,6 @@ final class OfflineBedrockReplayEvents {
         }
         events.sort(Comparator.comparingLong(TimedEvent::tick).thenComparingLong(TimedEvent::sequence));
         return new ReplayScript(List.copyOf(events));
-    }
-
-    static long scaledDelayNanos(long captureDelayNanos) {
-        if (captureDelayNanos <= 0L) {
-            return 0L;
-        }
-        return Math.max(0L, Math.round(captureDelayNanos / DEFAULT_SPEED_MULTIPLIER));
     }
 
     static void apply(CultPlayer player, JsonObject event) throws IOException {

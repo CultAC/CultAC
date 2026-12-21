@@ -66,7 +66,6 @@ import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundChatCommand;
-import java.util.OptionalInt;
 
 public final class PacketPlayerRespawnLifecycleTest {
     @Test
