@@ -15,25 +15,40 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
+import java.util.Random;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
- * A held use key repeating bone meal onto a crop, through the receive listeners: BoneMealItem#useOn succeeds on a
- * crop that can grow and Minecraft#startUseItem swings, and it passes on stone without a swing.
+ * A held use key repeating bone meal onto a crop or cave vines, through the receive listeners: BoneMealItem#useOn
+ * succeeds on a crop or cave vines that can grow and Minecraft#startUseItem swings, and it passes on stone without a
+ * swing.
  */
 class AutoclickerLimitHeldUseKeyRouteTest {
     private static final String REPEAT_USES_PER_TICK =
             "2121212121211221212112121212121212121212121212121212121212121212121212121121212121212121212121212121"
                     + "2121212121211212121212121212121212121212121212112122121121212121212121212121212121212121211212122";
+    // Uses per client tick of a 26.2 client's held use key repeating bone meal onto cave vines.
+    private static final String REPEAT_USES_PER_TICK_26_2 =
+            "2121221122121212121212121212121212122112211221122121212121212122112211221122112212121212121212211221"
+                    + "12211221122112212121212121212121221211221211221211221212121212211212122112212112212121212121212"
+                    + "1221121221121221";
     private static final Vec3 STANDING = new Vec3(.5, JavaTickFixture.FLOOR_Y, .5);
     private static final BlockPos CROP = new BlockPos(0, JavaTickFixture.FLOOR_Y, 2);
     private static final BlockPos STONE = new BlockPos(0, JavaTickFixture.FLOOR_Y - 1, -2);
+    private static final BlockPos VINES = new BlockPos(-2, JavaTickFixture.FLOOR_Y + 1, 0);
+    private static final Vec3d TOP_FACE = new Vec3d(0.5, 1.0, 0.5);
+    private static final Vec3d VINES_EAST_FACE = new Vec3d(0.9375, 0.29797714948654175, 0.5908486247062683);
 
     @Test
     void aHeldUseKeyOnACropIsNotAnAutoclicker() throws Exception {
@@ -55,6 +70,28 @@ class AutoclickerLimitHeldUseKeyRouteTest {
         }
     }
 
+    /** 26.1 and 26.2 KeyboardHandler#keyPress click the use mapping on every key repeat, as 26.3 does. */
+    @ParameterizedTest
+    @CsvSource({"V26_1, V_26_1", "V26_2, V_26_2"})
+    void aHeldUseKeyOfAnOlder26ClientIsNotAnAutoclicker(ProtocolVersion decoded, ClientVersion client)
+            throws Exception {
+        try (var f = fixture(decoded, client)) {
+            holdUse(f, VINES, Direction.EAST, VINES_EAST_FACE, true, REPEAT_USES_PER_TICK_26_2.toCharArray());
+            assertEquals(0, f.player.checkManager.getCheck(AutoclickerLimit.class).violations);
+        }
+    }
+
+    @Test
+    void anIrregularUseMacroOfA26_2ClientStillCounts() throws Exception {
+        try (var f = fixture(ProtocolVersion.V26_2, ClientVersion.V_26_2)) {
+            var random = new Random(7);
+            var uses = new char[REPEAT_USES_PER_TICK_26_2.length()];
+            for (int tick = 0; tick < uses.length; tick++) uses[tick] = (char) ('1' + random.nextInt(2));
+            holdUse(f, VINES, Direction.EAST, VINES_EAST_FACE, false, uses);
+            assertTrue(f.player.checkManager.getCheck(AutoclickerLimit.class).violations > 0);
+        }
+    }
+
     @Test
     void swingsAfterUsesThatPassStillCount() throws Exception {
         try (var f = fixture()) {
@@ -64,8 +101,14 @@ class AutoclickerLimitHeldUseKeyRouteTest {
     }
 
     private static void holdUse(JavaTickFixture f, BlockPos target, boolean animates) throws Exception {
+        holdUse(f, target, Direction.UP, TOP_FACE, animates, REPEAT_USES_PER_TICK.toCharArray());
+    }
+
+    private static void holdUse(
+            JavaTickFixture f, BlockPos target, Direction face, Vec3d cursor, boolean animates, char[] chars)
+            throws Exception {
         var storage = f.player.getInventory().inventory.getInventoryStorage();
-        var chars = REPEAT_USES_PER_TICK.toCharArray();
+        int sequence = 0;
         for (int tick = 0; tick < chars.length; tick++) {
             storage.setItem(Inventory.HOTBAR_OFFSET, OfflineCultTestBootstrap.item("minecraft:bone_meal", 64));
             f.resetTimerBalances();
@@ -74,7 +117,8 @@ class AutoclickerLimitHeldUseKeyRouteTest {
                 echo(f);
             }
             for (int i = 0; i < chars[tick] - '0'; i++) {
-                f.useItemOn(target, Direction.UP);
+                var packet = new ServerboundUseItemOn(Hand.MAIN_HAND, target, face, cursor, false, false, ++sequence);
+                f.listener.onUseItemOn(f.event(ServerboundPackets.USE_ITEM_ON, packet), f.player, packet);
                 swing(f);
             }
             // LocalPlayer#sendPosition sends the unchanged position every 20 ticks.
@@ -138,6 +182,11 @@ class AutoclickerLimitHeldUseKeyRouteTest {
         var registry = DataTables.defaults().registry();
         f.player.compensatedWorld.updateBlock(CROP.offset(0, -1, 0), BlockIds.FARMLAND.defaultState());
         f.player.compensatedWorld.updateBlock(CROP, registry.block("minecraft:wheat").defaultState());
+        f.player.compensatedWorld.updateBlock(VINES.offset(0, 1, 0), BlockIds.STONE.defaultState());
+        f.player.compensatedWorld.updateBlock(
+                VINES, registry.block("minecraft:cave_vines_plant").defaultState());
+        f.player.compensatedWorld.updateBlock(
+                VINES.offset(0, -1, 0), registry.block("minecraft:cave_vines").defaultState());
         f.place(STANDING, Vec3.ZERO);
         f.pongThrough(f.player.lastTransactionSent.get());
         return f;
