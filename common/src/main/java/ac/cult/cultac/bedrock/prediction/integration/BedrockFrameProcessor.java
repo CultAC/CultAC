@@ -46,7 +46,6 @@ public final class BedrockFrameProcessor {
         player.bedrockState.pistonBlocks.tick(player.compensatedWorld::getBlockStateIdAt);
         // Key input is independent of position, including while a teleport or
         // passenger transition blocks movement. Count and admit the tick first.
-        // TODO: Check timer interactions with blocking sneaking and blocking teleports
         if (player.checkManager.getCheck(TimerCheck.class).onBedrockAuthInput()
                         == TimerCheck.BedrockAuthInputDecision.REJECT
                 || player.checkManager.getListener(DumbTimer.class).onBedrockAuthInput()) return null;
