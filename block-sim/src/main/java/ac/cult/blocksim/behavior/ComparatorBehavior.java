@@ -5,6 +5,7 @@ import ac.cult.blocksim.data.*;
 import ac.cult.blocksim.data.nbt.NbtValue;
 import ac.cult.blocksim.interaction.*;
 import com.google.gson.JsonPrimitive;
+import java.util.HashMap;
 
 public final class ComparatorBehavior extends DiodeBehavior {
     private final AnalogSignals analog;
@@ -27,7 +28,7 @@ public final class ComparatorBehavior extends DiodeBehavior {
             var fields = entity.data().with("OutputSignal", new JsonPrimitive(output));
             NbtValue.Compound saved = entity.savedData();
             if (saved != null) {
-                var values = new java.util.HashMap<>(saved.values());
+                var values = new HashMap<>(saved.values());
                 values.put("OutputSignal", new NbtValue.Numeric(NbtValue.Kind.INT, output));
                 saved = new NbtValue.Compound(values);
             }

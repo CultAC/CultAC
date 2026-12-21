@@ -4,9 +4,13 @@ import ac.cult.blocksim.data.BlockDefinition;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.*;
+import ac.cult.blocksim.engine.shapes.Shapes;
+import ac.cult.blocksim.engine.shapes.VoxelShape;
 import ac.cult.blocksim.interaction.*;
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -55,7 +59,7 @@ public final class BasicBlockRules extends BlockBehavior {
                 if (row.length != 7) throw new IllegalArgumentException("Invalid block rule: " + line);
                 rules.put("net.minecraft.world.level.block." + row[0], new BasicBlockRules(data, row));
             }
-        } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+        } catch (IOException e) { throw new UncheckedIOException(e); }
         return rules;
     }
 
@@ -108,10 +112,10 @@ public final class BasicBlockRules extends BlockBehavior {
         String tag = support.startsWith("@") ? level.registry().block(state).bindings().get(support.substring(1)) : "minecraft:" + support;
         return data.tags().get("block:" + tag).contains(level.registry().block(below).key());
     }
-    @Override public ac.cult.blocksim.engine.shapes.VoxelShape outlineShape(SimLevel level, int state, BlockPos pos, EntityCollisionContext context) {
+    @Override public VoxelShape outlineShape(SimLevel level, int state, BlockPos pos, EntityCollisionContext context) {
         if (useRule != ClientUse.CONSUME) return super.outlineShape(level, state, pos, context);
         return context.isHoldingItem("minecraft:light")
-            ? ac.cult.blocksim.engine.shapes.Shapes.block() : ac.cult.blocksim.engine.shapes.Shapes.empty();
+            ? Shapes.block() : Shapes.empty();
     }
 
     @Override public int updateShape(SimLevel level, int state, BlockPos pos, Direction direction, BlockPos neighborPos, int neighborState) {

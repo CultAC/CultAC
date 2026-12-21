@@ -5,10 +5,11 @@ import ac.cult.blocksim.data.Box;
 import ac.cult.blocksim.engine.*;
 import ac.cult.blocksim.engine.shapes.*;
 import ac.cult.blocksim.interaction.*;
+import java.util.Locale;
 
 public final class ShulkerBoxBehavior extends BlockBehavior {
     @Override
-    public int placementState(BlockDefinition block, PlacementContext context) { return context.level().registry().with(block.defaultState(), "facing", context.clickedFace().name().toLowerCase(java.util.Locale.ROOT)); }
+    public int placementState(BlockDefinition block, PlacementContext context) { return context.level().registry().with(block.defaultState(), "facing", context.clickedFace().name().toLowerCase(Locale.ROOT)); }
     @Override
     public SimInteraction useWithoutItem(int state, UseContext context) { return SimInteraction.SUCCESS; }
     @Override

@@ -4,6 +4,7 @@ import ac.cult.blocksim.engine.*;
 import ac.cult.blocksim.data.StateFacts;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /** MultiPlayerGameMode's tick-resolved breaking state. Packets describe the
  * client's actions; prediction does not send packets or infer elapsed ticks. */
@@ -25,9 +26,9 @@ public final class BreakSession {
     private State state;
 
     public BreakSession(BreakDriver driver, MiningSpeed mining, State state) {
-        this.driver = java.util.Objects.requireNonNull(driver);
-        this.mining = java.util.Objects.requireNonNull(mining);
-        this.state = java.util.Objects.requireNonNull(state);
+        this.driver = Objects.requireNonNull(driver);
+        this.mining = Objects.requireNonNull(mining);
+        this.state = Objects.requireNonNull(state);
     }
     private boolean sameTarget(SimPlayer player, BlockPos pos) {
         return state.pos().equals(pos) && player.hand(Hand.MAIN_HAND).sameItemSameComponents(state.item());

@@ -3,6 +3,7 @@ package ac.cult.blocksim.behavior;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.*;
+import ac.cult.blocksim.entity.HangingBounds;
 import ac.cult.blocksim.entity.PaintingSize;
 import ac.cult.blocksim.interaction.AdventurePredicates;
 import ac.cult.blocksim.interaction.SimInteraction;
@@ -35,8 +36,8 @@ public final class HangingItemBehavior implements ItemBehavior {
         return SimInteraction.SUCCESS;
     }
     private boolean survives(SimLevel level, BlockPos target, Direction direction, String type, PaintingSize painting) {
-        var box = painting == null ? ac.cult.blocksim.entity.HangingBounds.frame(target, direction, false)
-            : ac.cult.blocksim.entity.HangingBounds.painting(target, direction, painting);
+        var box = painting == null ? HangingBounds.frame(target, direction, false)
+            : HangingBounds.painting(target, direction, painting);
         if (BlockCollisions.hasCollision(level, box, new EntityCollisionContext(box.minY(), false, 0, false, false))
             || level.hasBorderCollision(box, box.center())) return false;
         if (painting == null) {

@@ -1,10 +1,13 @@
 package ac.cult.blocksim;
 
+import ac.cult.blocksim.behavior.BehaviorRegistry;
 import ac.cult.blocksim.behavior.ConsumableBehavior;
 import ac.cult.blocksim.data.*;
 import ac.cult.blocksim.data.nbt.CanonicalSnbt;
 import ac.cult.blocksim.engine.*;
+import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.blocksim.interaction.*;
+import com.google.gson.JsonParser;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -139,7 +142,7 @@ class ClientRulesFrom26_4Test {
             var world = new World(); world.states.put(FLOOR, state("grass_block"));
             var player = owner("stick", 3);
             player.hand(Hand.MAIN_HAND).components(player.hand(Hand.MAIN_HAND).components()
-                    .with("minecraft:block_transformer", com.google.gson.JsonParser.parseString("\"minecraft:shovel\"")));
+                    .with("minecraft:block_transformer", JsonParser.parseString("\"minecraft:shovel\"")));
             var result = run(world, player, version, click(FLOOR, Direction.UP));
             assertEquals(InteractionKind.SUCCESS, result.interaction().kind(), version.toString());
             assertEquals(2, result.player().hand(Hand.MAIN_HAND).count(), version.toString());
@@ -168,7 +171,7 @@ class ClientRulesFrom26_4Test {
             world.states.put(ABOVE, state("honey_block"));
             var onSide = run(world, owner("ladder", 1), version, click(ABOVE, Direction.NORTH));
             assertEquals(from26_4(version) ? 1 : 0, onSide.writes().size(), version.toString());
-            var level = new SimLevel(world, DATA.registry(), new ac.cult.blocksim.behavior.BehaviorRegistry(DATA), version);
+            var level = new SimLevel(world, DATA.registry(), new BehaviorRegistry(DATA), version);
             for (Direction face : Direction.values())
                 assertEquals(from26_4(version), level.isFaceSturdy(state("honey_block"), ABOVE, face), version + " " + face);
         }
@@ -323,10 +326,10 @@ class ClientRulesFrom26_4Test {
     @Test void aLilyPadNeedsSourceWaterOnEveryClient() {
         // LilyPadBlock#mayPlaceOn: is(SUPPORTS_LILY_PAD) named the source fluid before 26.4, isSourceOfType after.
         for (var version : BlockSimClientVersion.values()) {
-            var level = new SimLevel(new World(), DATA.registry(), new ac.cult.blocksim.behavior.BehaviorRegistry(DATA), version);
+            var level = new SimLevel(new World(), DATA.registry(), new BehaviorRegistry(DATA), version);
             int pad = state("lily_pad");
             var world = new World(); world.states.put(FLOOR, state("water"));
-            level = new SimLevel(world, DATA.registry(), new ac.cult.blocksim.behavior.BehaviorRegistry(DATA), version);
+            level = new SimLevel(world, DATA.registry(), new BehaviorRegistry(DATA), version);
             assertTrue(level.behavior(pad).canSurvive(level, pad, ABOVE), version.toString());
             world.states.put(FLOOR, with(state("water"), "level", "3"));
             assertFalse(level.behavior(pad).canSurvive(level, pad, ABOVE), version.toString());
@@ -370,7 +373,7 @@ class ClientRulesFrom26_4Test {
         world.states.put(FLOOR, state("dirt"));
         var player = owner("stick", 1);
         player.hand(Hand.MAIN_HAND).components(player.hand(Hand.MAIN_HAND).components().with("minecraft:block_transformer",
-                com.google.gson.JsonParser.parseString("""
+                JsonParser.parseString("""
                 [{"update_from_neighbors":false,"block_state_provider":{"type":"rule_based",
                   "rules":[{"if_true":%s,"then":{"id":"stone"}}]}}]
                 """.formatted(predicate))));
@@ -431,7 +434,7 @@ class ClientRulesFrom26_4Test {
             int state = stateAt(pos);
             return BlockEntityPrototypes.create(DATA.registry().block(state), state);
         }
-        @Override public boolean canSpawn(ac.cult.blocksim.entity.EntityTypes.Type type) { return check(); }
+        @Override public boolean canSpawn(EntityTypes.Type type) { return check(); }
         @Override public boolean hasFeature(String key) { check(); return false; }
         @Override public boolean hasPickableEntityAtEye(SimPlayer player) { check(); return false; }
         @Override public boolean hasEntityCollision(Box box, boolean boatSource) { check(); return false; }

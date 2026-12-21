@@ -2,6 +2,8 @@ package ac.cult.blocksim;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import ac.cult.blocksim.data.BlockDefinition;
+import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.data.nbt.NbtJson;
@@ -13,6 +15,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
 import org.junit.jupiter.api.Test;
@@ -20,10 +23,10 @@ import org.junit.jupiter.api.Test;
 class DataTablesTest {
     @Test void everyGeneratedBlockHandleNamesItsOwnBlock() throws Exception {
         int handles = 0;
-        for (var field : ac.cult.blocksim.data.BlockIds.class.getFields()) {
-            if (field.getType() != ac.cult.blocksim.data.BlockDefinition.class) continue;
-            var block = (ac.cult.blocksim.data.BlockDefinition) field.get(null);
-            assertEquals("minecraft:" + field.getName().toLowerCase(java.util.Locale.ROOT), block.key());
+        for (var field : BlockIds.class.getFields()) {
+            if (field.getType() != BlockDefinition.class) continue;
+            var block = (BlockDefinition) field.get(null);
+            assertEquals("minecraft:" + field.getName().toLowerCase(Locale.ROOT), block.key());
             handles++;
         }
         assertTrue(handles > 60);

@@ -5,6 +5,7 @@ import ac.cult.blocksim.engine.Direction;
 import ac.cult.blocksim.engine.SimLevel;
 import ac.cult.blocksim.data.BlockDefinition;
 import ac.cult.blocksim.interaction.*;
+import java.util.Locale;
 import java.util.Set;
 
 public final class LecternBehavior extends BlockBehavior {
@@ -13,7 +14,7 @@ public final class LecternBehavior extends BlockBehavior {
 
     @Override
     public int placementState(BlockDefinition block, PlacementContext context) {
-        int state = context.level().registry().with(block.defaultState(), "facing", context.horizontalDirection().opposite().name().toLowerCase(java.util.Locale.ROOT));
+        int state = context.level().registry().with(block.defaultState(), "facing", context.horizontalDirection().opposite().name().toLowerCase(Locale.ROOT));
         // Vanilla reads the book only server-side (!isClientSide).
         return context.level().registry().with(state, "has_book", "false");
     }

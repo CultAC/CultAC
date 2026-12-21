@@ -8,6 +8,7 @@ import ac.cult.blocksim.interaction.*;
 import com.google.gson.JsonParser;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -150,7 +151,7 @@ class VersionedClientActionsTest {
             if (version.atLeast(BlockSimClientVersion.V26_3)) continue;
             var world = new World(); world.states.put(FLOOR, DATA.registry().with(state("oak_log"), "axis", "x"));
             var player = owner("diamond_axe", 2);
-            player.hand(Hand.MAIN_HAND).components(player.hand(Hand.MAIN_HAND).components().overlay(Components.EMPTY, java.util.Set.of("minecraft:block_transformer"))
+            player.hand(Hand.MAIN_HAND).components(player.hand(Hand.MAIN_HAND).components().overlay(Components.EMPTY, Set.of("minecraft:block_transformer"))
                     .with("minecraft:max_stack_size", JsonParser.parseString("8")));
             var result = run(custom, world, player, version, new SimCooldowns(0, Map.of()), click(FLOOR, Direction.UP));
             assertEquals(InteractionKind.SUCCESS, result.interaction().kind(), version.toString());
@@ -176,7 +177,7 @@ class VersionedClientActionsTest {
             var player = owner("diamond_axe", 1);
             var offhand = ITEMS.stack(removedShieldComponent ? "minecraft:shield" : "minecraft:stick", 1);
             offhand.components(removedShieldComponent
-                    ? offhand.components().overlay(Components.EMPTY, java.util.Set.of("minecraft:blocks_attacks"))
+                    ? offhand.components().overlay(Components.EMPTY, Set.of("minecraft:blocks_attacks"))
                     : offhand.components().with("minecraft:blocks_attacks", JsonParser.parseString("{}")));
             player.hand(Hand.OFF_HAND, offhand);
             var result = run(world, player, version, click(FLOOR, Direction.UP));

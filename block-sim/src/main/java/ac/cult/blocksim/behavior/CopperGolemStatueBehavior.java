@@ -4,6 +4,7 @@ import ac.cult.blocksim.data.*;
 import ac.cult.blocksim.engine.*;
 import ac.cult.blocksim.interaction.*;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 public final class CopperGolemStatueBehavior extends BlockBehavior {
@@ -18,7 +19,7 @@ public final class CopperGolemStatueBehavior extends BlockBehavior {
     @Override
     public int placementState(BlockDefinition block, PlacementContext context) {
         var registry = context.level().registry();
-        int state = registry.with(block.defaultState(), "facing", context.horizontalDirection().opposite().name().toLowerCase(java.util.Locale.ROOT));
+        int state = registry.with(block.defaultState(), "facing", context.horizontalDirection().opposite().name().toLowerCase(Locale.ROOT));
         return registry.with(state, "waterlogged", Boolean.toString(context.level().fluidAt(context.clickedPos()).isSourceOfType("minecraft:water")));
     }
     @Override

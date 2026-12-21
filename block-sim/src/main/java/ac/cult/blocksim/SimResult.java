@@ -2,6 +2,9 @@ package ac.cult.blocksim;
 
 import ac.cult.blocksim.engine.*;
 import ac.cult.blocksim.interaction.*;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -11,9 +14,9 @@ public record SimResult(SimInteraction interaction, boolean accepted, List<Block
                         SimPlayer player, SimCooldowns cooldowns, BreakSession.State breaking,
                         List<BreakSession.Packet> breakActions, Decline decline) {
     public SimResult {
-        writes = List.copyOf(writes); retained = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(retained));
+        writes = List.copyOf(writes); retained = Collections.unmodifiableMap(new LinkedHashMap<>(retained));
         // A null entity value denotes removal.
-        blockEntities = java.util.Collections.unmodifiableMap(new java.util.HashMap<>(blockEntities));
+        blockEntities = Collections.unmodifiableMap(new HashMap<>(blockEntities));
         breakActions = List.copyOf(breakActions);
     }
 }

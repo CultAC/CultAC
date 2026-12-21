@@ -1,21 +1,24 @@
 package ac.cult.blocksim.behavior;
 
 import ac.cult.blocksim.data.Box;
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.StateFacts;
 import ac.cult.blocksim.engine.*;
 import ac.cult.blocksim.engine.shapes.BooleanOp;
 import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.blocksim.interaction.*;
+import java.util.List;
+import java.util.Set;
 
 /** Client-side cushion support; entity creation and consumption belong to the server. */
 public final class CushionItemBehavior implements ItemBehavior {
     private final ItemBehavior fallback;
     private final EntityTypes.Type cushion;
-    private final java.util.Set<String> collisionShapeTargets;
-    public CushionItemBehavior(ac.cult.blocksim.data.DataTables data, ItemBehavior fallback, EntityTypes types) {
+    private final Set<String> collisionShapeTargets;
+    public CushionItemBehavior(DataTables data, ItemBehavior fallback, EntityTypes types) {
         this.fallback = fallback; cushion = types.byKey("minecraft:cushion");
-        collisionShapeTargets = data.tags().getOrDefault("block:minecraft:cushion_uses_collision_shape", java.util.Set.of());
+        collisionShapeTargets = data.tags().getOrDefault("block:minecraft:cushion_uses_collision_shape", Set.of());
     }
     @Override public SimInteraction use(UseContext context) { return fallback.use(context); }
     @Override public SimInteraction useOn(UseContext context) {
@@ -71,7 +74,7 @@ public final class CushionItemBehavior implements ItemBehavior {
         }
         return true;
     }
-    private static Box bounds(java.util.List<Box> boxes) {
+    private static Box bounds(List<Box> boxes) {
         double x0 = Double.POSITIVE_INFINITY, y0 = x0, z0 = x0, x1 = Double.NEGATIVE_INFINITY, y1 = x1, z1 = x1;
         for (var box : boxes) {
             x0 = Math.min(x0, box.minX()); y0 = Math.min(y0, box.minY()); z0 = Math.min(z0, box.minZ());

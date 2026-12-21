@@ -3,9 +3,15 @@ package ac.cult.blocksim;
 import ac.cult.blocksim.behavior.*;
 import ac.cult.blocksim.data.*;
 import ac.cult.blocksim.engine.*;
+import ac.cult.blocksim.entity.BlockEntityComponentApplication;
 import ac.cult.blocksim.interaction.*;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -26,7 +32,7 @@ class BlockSimulatorTest {
                 public SimInteraction use(UseContext context) { return SimInteraction.PASS; }
             };
             SIM = new BlockSimulator(DATA, new ItemBehaviorRegistry(DATA, unused, (context, state, shape) -> true,
-                new ac.cult.blocksim.entity.BlockEntityComponentApplication(templates)), templates);
+                new BlockEntityComponentApplication(templates)), templates);
         } catch (Exception e) { throw new ExceptionInInitializerError(e); }
     }
     private int state(String key) { return DATA.registry().block("minecraft:" + key).defaultState(); }
@@ -51,7 +57,7 @@ class BlockSimulatorTest {
         };
     }
     @Test void sharedFactoryUsesReceivedDefaultsForReplacementBucketsAndPottedItems() throws Exception {
-        var marker = com.google.gson.JsonParser.parseString("\"Client registry default\"");
+        var marker = JsonParser.parseString("\"Client registry default\"");
         var items = new ItemRegistry(DATA, key -> ITEMS.defaults(key).with("minecraft:custom_name", marker));
         var simulator = BlockSimulator.create(DATA, items, InteractionRegistries.load(DataTables.VERSION), (context, state, shape) -> true,
             new ConsumableBehavior(context -> { throw new AssertionError("These actions do not consume food"); }));
@@ -69,7 +75,7 @@ class BlockSimulatorTest {
     }
     @Test void repeatedPlacementPreservesInputsAndCascadeRollbackOrder() {
         var player = player("snow_block");
-        var cooldown = new com.google.gson.JsonObject(); cooldown.addProperty("seconds", 1);
+        var cooldown = new JsonObject(); cooldown.addProperty("seconds", 1);
         var stack = player.hand(Hand.MAIN_HAND);
         stack.components(stack.components().with("minecraft:use_cooldown", cooldown));
         var input = new SimInput(world(true), player, new SimCooldowns(20, Map.of()), MINING, BreakSession.State.initial(ITEMS.empty()));
@@ -77,8 +83,8 @@ class BlockSimulatorTest {
         var first = SIM.simulate(action, input); var second = SIM.simulate(action, input);
         assertNull(first.decline()); assertEquals(InteractionKind.SUCCESS, first.interaction().kind());
         assertEquals(first.writes(), second.writes());
-        assertEquals(java.util.List.of(TOP, GROUND), first.writes().stream().map(BlockWrite::pos).toList());
-        assertEquals(java.util.List.of(GROUND, TOP), new ArrayList<>(first.retained().keySet()));
+        assertEquals(List.of(TOP, GROUND), first.writes().stream().map(BlockWrite::pos).toList());
+        assertEquals(List.of(GROUND, TOP), new ArrayList<>(first.retained().keySet()));
         assertEquals(2, stack.count()); assertEquals(1, first.player().hand(Hand.MAIN_HAND).count());
         assertFalse(input.cooldowns().isOnCooldown(stack)); assertTrue(first.cooldowns().isOnCooldown(stack));
     }
@@ -92,7 +98,7 @@ class BlockSimulatorTest {
         assertEquals(0, breaking.progress()); assertTrue(result.breaking().progress() > 0);
     }
     @Test void receivedFeatureReplacementControlsBlockAndItemUseWithoutChangingSharedDefaults() {
-        var noFeatures = DATA.withEnabledFeatures(java.util.Set.of());
+        var noFeatures = DATA.withEnabledFeatures(Set.of());
         var disabled = BlockSimulator.create(noFeatures, ITEMS, InteractionRegistries.defaults(), (context, state, shape) -> true,
             new ConsumableBehavior(context -> { throw new AssertionError("Not a consumable"); }));
         var action = new SimAction.UseOn(Hand.MAIN_HAND, new BlockHit(GROUND, Direction.UP, new Vec3(.5, 65, .5), false));
@@ -113,12 +119,12 @@ class BlockSimulatorTest {
             null, BreakSession.State.initial(ITEMS.empty()));
         var result = simulator.simulate(action, input);
         assertTrue(result.interaction().consumesAction());
-        assertEquals(java.util.List.of(TOP), result.writes().stream().map(BlockWrite::pos).toList());
+        assertEquals(List.of(TOP), result.writes().stream().map(BlockWrite::pos).toList());
         assertEquals(state("dirt"), result.writes().getFirst().newState());
         assertEquals(2, result.player().hand(Hand.MAIN_HAND).count());
         assertEquals(3, owner.hand(Hand.MAIN_HAND).count());
         assertEquals(state("air"), input.world().stateAt(TOP));
-        for (String item : java.util.List.of("white_bed", "sunflower")) {
+        for (String item : List.of("white_bed", "sunflower")) {
             result = simulator.simulate(action, new SimInput(world(true), player(item),
                 new SimCooldowns(0, Map.of()), null, BreakSession.State.initial(ITEMS.empty())));
             assertTrue(result.interaction().consumesAction(), item);
@@ -141,7 +147,7 @@ class BlockSimulatorTest {
             var stack = owner.hand(Hand.MAIN_HAND); stack.count(1);
             if (variant == 1) stack.removeComponent("minecraft:block_transformer");
             if (variant == 2) stack.components(stack.components().with("minecraft:block_transformer",
-                new com.google.gson.JsonPrimitive("minecraft:shovel")));
+                new JsonPrimitive("minecraft:shovel")));
             var result = simulator.simulate(action, new SimInput(world(true), owner,
                 new SimCooldowns(0, Map.of()), null, BreakSession.State.initial(ITEMS.empty()),
                 HolderSets.Overlay.EMPTY, BlockSimClientVersion.V26_3));
