@@ -5,7 +5,6 @@ import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.PacketType;
-import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPacket;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
 import java.util.ArrayList;
@@ -39,20 +38,6 @@ public final class PacketRouteBuilder {
         EARLY,
         ORDINARY,
         CONNECTION
-    }
-
-    public void receiveOpaque(
-            List<PacketType<Opaque>> types, PacketListenerPriority priority, PacketReceiveHandler<Opaque> handler) {
-        Objects.requireNonNull(handler);
-        for (var type : types) {
-            if (!type.isOpaque()) throw new IllegalArgumentException("Not an opaque family: " + type);
-            if (type.direction() != PacketDirection.SERVERBOUND)
-                throw new IllegalArgumentException("Not a serverbound family: " + type);
-            scanner.supports(type);
-        }
-        for (var type : types) {
-            receive(type, priority, handler);
-        }
     }
 
     public PacketHandlerScanner scanner() {
