@@ -115,7 +115,6 @@ public class NettyScheduler {
         } else if (player.inVehicle() || player.getSetbackTeleportUtil().isPendingSetback()) return false;
         if (player.checkManager.getSimulationProcessor().getLastMovementTime().isEmpty()) return false;
 
-        // TODO: Configurable max ping
         int allowedLatencyMs = CultAPI.INSTANCE.getConfigManager().getMaxPingKnockback() + 50;
         return knockbackLatencyMs(now) > allowedLatencyMs;
     }

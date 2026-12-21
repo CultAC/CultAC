@@ -1485,8 +1485,8 @@ public class CompensatedWorld {
     /** ClientLevel#syncBlockState left {@code state} at {@code vector3i} in place of the client's prediction. */
     private void clientSyncedBlock(BlockPos vector3i, int state, Vec3 playerPosition, boolean snapsBack) {
         if (playerPosition == null) {
-            // Fuck you player. You tried teleporting and then causing an illegal block change to try to validate
-            // your illegal teleport.
+            // A null position means a teleport preceded this block ack; resync so an illegal block change cannot
+            // validate it.
             final SetbackTeleportUtil setbackUtil = player.getSetbackTeleportUtil();
             setbackUtil.executeForceResync("block ack");
         } else if (snapsBack

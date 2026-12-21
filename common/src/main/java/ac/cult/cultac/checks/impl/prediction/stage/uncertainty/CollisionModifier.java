@@ -139,7 +139,6 @@ public final class CollisionModifier {
         // The player wouldn't hit the collision yet with their regular velocity
         if (Math.abs(start) < Math.abs(data.getResult())) return false;
         // The signs are correct for a collision to occur in this direction
-        // TODO: Differentiate between positive and negative collisions
         return true;
     }
 }

@@ -150,8 +150,6 @@ public class MovementModifiers {
             start.add(overriddenVel);
         }
 
-        // TODO: This is too brute forcey, we don't need duplicates in certain situations.
-        // TODO: This should just be refactored for 1.20.4+ clients with tick end and bundle packet!
         for (int eventIndex = 0, eventCount = packetEventsInOrder.size(); eventIndex < eventCount; eventIndex++) {
             TransactionVel vel = packetEventsInOrder.get(eventIndex);
             if (vel instanceof ClientFishingPulls.Impulse pull) {

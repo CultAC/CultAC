@@ -981,7 +981,6 @@ public class CompensatedEntities {
         return false;
     }
 
-    // TODO: This doesn't belong here at all
     public double getPlayerMovementSpeed() {
         double speed = player.compensatedEntities.getSelf().playerSpeed;
         return CultMath.clampFloat((float) speed, 0.0F, 1024.0F);

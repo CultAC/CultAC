@@ -1284,12 +1284,8 @@ public class ReachInterpolationData {
         clearSettled();
         if (interpolationQueue != null) return;
         invalidateBounds();
-        // CultACBukkitLoaderPlugin.staticGetLogger().info(ChatColor.BLUE + "Updated new starting location as second
-        // trans hasn't arrived " + startingLocation);
         combineCollisionBox(startingLocation, possibleLocationCombined, startingLocation);
         heldStep = -1;
-        // CultAC.staticGetLogger().info(ChatColor.BLUE + "Finished updating new starting location as second trans
-        // hasn't arrived " + startingLocation);
     }
 
     private void clearSettled() {

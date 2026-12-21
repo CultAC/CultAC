@@ -891,7 +891,6 @@ public class SimulationContext implements Cloneable, DebugText.Recordable {
         }
 
         if (player.isFlying) {
-            // TODO: Lunar support (FUCK LUNAR)
             return player.flySpeed * 20 * (player.isSprinting ? 0.1f : 0.05f);
         }
 

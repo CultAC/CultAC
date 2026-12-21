@@ -176,8 +176,6 @@ public class PacketModHandler extends Check implements EngineCheck, PostPredicti
                 && !beforePendingCorrection
                 && !player.compensatedEntities.getSelf().isDead
                 && player.gamemode != GameMode.SPECTATOR) {
-            // TODO: Perhaps if the velocity overrode other velocities, we flag multiple times?
-            // TODO: Perhaps add maximum latency for velocity.
             if (player.getSetbackTeleportUtil().isDebug()) {
                 LogUtil.info("Velocity flag: " + this.secondBread.getOffset());
             }
