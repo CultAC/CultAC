@@ -22,9 +22,4 @@ public final class AnalogProofRegistries {
         }
         return new BlockRegistry(blocks, facts, source.maxValidChunkCoordinate(), source.shapes());
     }
-
-    /** A new registry object holding the source's own definition instances. */
-    public static BlockRegistry sameDefinitions(BlockRegistry source, List<StateFacts> facts) {
-        return new BlockRegistry(source.blocks(), facts, source.maxValidChunkCoordinate(), source.shapes());
-    }
 }
