@@ -2,6 +2,7 @@ package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.engine.BlockSimClientVersion;
 import ac.cult.blocksim.interaction.MiningSpeed;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
@@ -73,8 +74,25 @@ public final class ClientMiningState {
         return level == null ? -1 : level;
     }
 
-    // GetBoundingBox#getBoundingBoxFromPosAndSize's bounds, sorted as SimpleCollisionBox#sort orders them.
+    /**
+     * Player#getDestroySpeed reads isEyeInFluid in Minecraft#handleKeybinds, before this tick's Entity#baseTick: the eye
+     * the last client tick left, sampled by its Entity#baseTick (from 26.1 also by LivingEntity#checkFallDamage's fluid
+     * interaction update in its travel).
+     */
+    private static boolean readsLastTickEye(CultPlayer player) {
+        ClientVersion version = player.getClientVersion();
+        return !player.isBedrockMovement()
+                && version.isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && version.isOlderThanOrEquals(ClientVersion.V_26_3);
+    }
+
     private static boolean eyeInWater(CultPlayer player) {
+        if (readsLastTickEye(player)) return player.checkManager.getSimulationProcessor().isLastWorldEyeInWater();
+        return eyeInWaterAtPosition(player);
+    }
+
+    // GetBoundingBox#getBoundingBoxFromPosAndSize's bounds, sorted as SimpleCollisionBox#sort orders them.
+    private static boolean eyeInWaterAtPosition(CultPlayer player) {
         float halfWidth = player.pose.width * player.dimensionScale / 2.0F;
         float height = player.pose.height * player.dimensionScale;
         double x = player.x, y = player.y, z = player.z;
