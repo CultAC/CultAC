@@ -13,7 +13,10 @@ import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.scheduler.ScheduledTask;
 import java.nio.file.*;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 
@@ -23,9 +26,9 @@ public final class HandoffReplayObserver {
     private final ProxyServer proxy;
     private final Logger logger;
     private final Path directory;
-    private final java.util.concurrent.ConcurrentMap<String, Run> runs = new java.util.concurrent.ConcurrentHashMap<>();
-    private final java.util.Map<Path,String> lastRequests = new java.util.HashMap<>();
-    private final java.util.Map<Path,String> channels = new java.util.HashMap<>();
+    private final ConcurrentMap<String, Run> runs = new ConcurrentHashMap<>();
+    private final Map<Path,String> lastRequests = new HashMap<>();
+    private final Map<Path,String> channels = new HashMap<>();
     private ScheduledTask task;
     private VelocityCultAccess cult;
 

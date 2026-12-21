@@ -2,6 +2,8 @@ package ac.cultac.bedrockreplay.regression;
 
 import ac.cultac.bedrockreplay.protocol.*;
 import com.google.gson.*;
+import org.cloudburstmc.math.vector.Vector2f;
+import org.cloudburstmc.math.vector.Vector3f;
 import org.cloudburstmc.protocol.bedrock.packet.*;
 import org.cloudburstmc.protocol.bedrock.data.PlayerAuthInputData;
 import java.net.InetSocketAddress;
@@ -173,7 +175,7 @@ public final class LiveHandoffReplay {
                                 // No source frame is dropped or exempted; subsequent tick numbers shift by one.
                                 Thread.sleep(50);session.processServerTickBoundary();
                                 PlayerAuthInputPacket ack=teleportAcknowledgement(original,tick+1,
-                                    org.cloudburstmc.math.vector.Vector3f.from(teleport.x(),teleport.y(),teleport.z()));
+                                    Vector3f.from(teleport.x(),teleport.y(),teleport.z()));
                                 session.sendCapturedAuthInput(ack);lastSend=System.nanoTime();shift++;
                                 control.awaitStatus(st -> integer(st,"processedTick")>=tick+1 && integer(st,"pendingTeleports")==0
                                         && !required(st,"pendingSetback").getAsBoolean() && !required(st,"blocking").getAsBoolean(),Duration.ofSeconds(2));
@@ -292,7 +294,7 @@ public final class LiveHandoffReplay {
         return moves.subList(cursor,moves.size()).stream().filter(m -> m.mode().equals("TELEPORT") || m.mode().equals("RESET")).toList();
     }
     static PlayerAuthInputPacket teleportAcknowledgement(PlayerAuthInputPacket source,long tick,
-            org.cloudburstmc.math.vector.Vector3f target) {
+            Vector3f target) {
         // Cloudburst clone() shares the mutable flag set; control packets need their own.
         PlayerAuthInputPacket ack=new PlayerAuthInputPacket();ack.setTick(tick);ack.setPosition(target);
         ack.setRotation(source.getRotation());ack.setInputMode(source.getInputMode());
@@ -302,10 +304,10 @@ public final class LiveHandoffReplay {
         ack.getInputData().add(PlayerAuthInputData.HANDLE_TELEPORT);
         // MovePlayer TELEPORT resets motion and filters MobTravel for this actor tick.
         // AuthInput delta is future velocity, so the recorded gameplay gravity is not an echo.
-        ack.setDelta(org.cloudburstmc.math.vector.Vector3f.ZERO);
-        ack.setMotion(org.cloudburstmc.math.vector.Vector2f.ZERO);
-        ack.setAnalogMoveVector(org.cloudburstmc.math.vector.Vector2f.ZERO);
-        ack.setRawMoveVector(org.cloudburstmc.math.vector.Vector2f.ZERO);
+        ack.setDelta(Vector3f.ZERO);
+        ack.setMotion(Vector2f.ZERO);
+        ack.setAnalogMoveVector(Vector2f.ZERO);
+        ack.setRawMoveVector(Vector2f.ZERO);
         ack.setItemUseTransaction(null);ack.setItemStackRequest(null);
         return ack;
     }
