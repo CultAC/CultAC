@@ -37,6 +37,10 @@ import org.junit.jupiter.api.Test;
  * gives it the swimming box at the end of that tick.
  */
 class JavaSprintSwimStartTest {
+    private static final ClientVersion[] SWIM_VERSIONS = {
+        ClientVersion.V_1_21_11, ClientVersion.V_26_3, ClientVersion.V_26_4
+    };
+
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final ServerboundPlayerInput FORWARD_SPRINT =
@@ -295,6 +299,114 @@ class JavaSprintSwimStartTest {
                 assertEquals(0, sprintG.violations, "a sprint restarted with the standing eye wet is SprintG");
             }
         }
+    }
+
+    /**
+     * BucketItem#use picks up the water in Minecraft#handleKeybinds, before the tick's Entity#baseTick, so the swim
+     * ends on the swimming box the client's own pickup leaves dry.
+     */
+    @Test
+    void aSwimmerWhoseOwnPickupDriesItsSwimmingBoxStandsUp() throws Exception {
+        for (ClientVersion version : SWIM_VERSIONS) {
+            try (var f = pool(FLOOR_Y + 2, version)) {
+                SprintG sprintG = sprintG(f);
+                float yaw = 0.0F;
+                Vec3[] state = startSwim(f, yaw);
+
+                pickUpFloor(f);
+                groundTick(f, state, yaw);
+                assertFalse(f.player.swimState.swimming(), "the swim outlived the box its own pickup dried");
+                assertEquals(Pose.STANDING, f.player.pose);
+                assertEquals(0, sprintG.violations, "a swimmer out of the water is SprintG");
+
+                command(f, PlayerCommandAction.STOP_SPRINTING);
+                wadeTick(f, state, yaw);
+                command(f, PlayerCommandAction.START_SPRINTING);
+                waterTick(f, state, yaw);
+                waterTick(f, state, yaw);
+                assertEquals(0, sprintG.violations, "a sprint restarted with the standing eye wet is SprintG");
+            }
+        }
+    }
+
+    /** The server's confirmation of the client's own pickup leaves the floor dry, then the wader's sprint is SprintG. */
+    @Test
+    void aSprinterWadingIntoRefilledWaterAfterItsOwnPickupIsSprintG() throws Exception {
+        for (ClientVersion version : SWIM_VERSIONS) {
+            try (var f = pool(FLOOR_Y + 2, version)) {
+                SprintG sprintG = sprintG(f);
+                float yaw = 0.0F;
+                Vec3[] state = startSwim(f, yaw);
+
+                int sequence = pickUpFloor(f);
+                groundTick(f, state, yaw);
+                assertFalse(f.player.swimState.swimming(), "the swim outlived the box its own pickup dried");
+                assertEquals(Pose.STANDING, f.player.pose);
+                assertEquals(0, sprintG.violations, "a swimmer out of the water is SprintG");
+
+                confirmFloor(f, sequence);
+                fillFloorLayer(f, FLOOR_Y, BlockIds.WATER.defaultState());
+                fillFloorLayer(f, FLOOR_Y + 1, BlockIds.AIR.defaultState());
+                fillFloorLayer(f, FLOOR_Y + 2, BlockIds.AIR.defaultState());
+                settleRecentChanges(f);
+                for (int tick = 0; tick < 4; tick++) waterTick(f, state, yaw);
+                assertTrue(sprintG.violations > 0, "a sprinting wader is not SprintG");
+            }
+        }
+    }
+
+    /** A drain the server sends reaches the client at a tick the world does not hold, so the swim stays open. */
+    @Test
+    void aServerDrainUnderASwimmerKeepsTheSwimOpen() throws Exception {
+        try (var f = pool(FLOOR_Y + 2, ClientVersion.V_1_21_11)) {
+            float yaw = 0.0F;
+            Vec3[] state = startSwim(f, yaw);
+
+            fillFloorLayer(f, FLOOR_Y, BlockIds.AIR.defaultState());
+            groundTick(f, state, yaw);
+            assertTrue(f.player.swimState.swimming(), "a drain of unknown timing ended the swim");
+        }
+    }
+
+    /** A sprinter on the pool floor under three ticks of forward swimming, in the swimming pose. */
+    private static Vec3[] startSwim(JavaTickFixture f, float yaw) {
+        f.player.xRot = yaw;
+        f.player.yRot = 0.0F;
+        Vec3[] state = {new Vec3(0.5, FLOOR_Y, -7.0), Vec3.ZERO};
+        f.place(state[0], Vec3.ZERO);
+        assertExact(f.tick(state[0], true), "standing");
+        command(f, PlayerCommandAction.START_SPRINTING);
+        f.input(FORWARD_SPRINT);
+        for (int tick = 1; tick < 4; tick++) waterTick(f, state, yaw);
+        assertEquals(Pose.SWIMMING, f.player.pose);
+        return state;
+    }
+
+    private static void fillFloorLayer(JavaTickFixture f, int y, int blockState) {
+        for (int x = -8; x <= 8; x++) {
+            for (int z = -8; z <= 8; z++) f.player.compensatedWorld.updateBlock(new BlockPos(x, y, z), blockState);
+        }
+    }
+
+    private static void settleRecentChanges(JavaTickFixture f) {
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+    }
+
+    /** The client's own use empties the floor layer of the pool in the tick before its movement. */
+    private static int pickUpFloor(JavaTickFixture f) {
+        var world = f.player.compensatedWorld;
+        int sequence = world.clientPredictionSequence() + 1;
+        world.advanceClientPredictionSequence(sequence);
+        world.startPredicting();
+        fillFloorLayer(f, FLOOR_Y, BlockIds.AIR.defaultState());
+        world.stopPredicting(sequence);
+        return sequence;
+    }
+
+    /** The server's own air for the floor layer, then the acknowledgement of the client's use. */
+    private static void confirmFloor(JavaTickFixture f, int sequence) {
+        fillFloorLayer(f, FLOOR_Y, BlockIds.AIR.defaultState());
+        f.player.compensatedWorld.handlePredictionConfirmation(sequence, f.player.lastTransactionReceived.get());
     }
 
     // LivingEntity#travelInWater on the floor without the sprint: speed 0.02F and the 0.8F slowDown.

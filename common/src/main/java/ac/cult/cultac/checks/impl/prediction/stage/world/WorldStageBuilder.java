@@ -138,7 +138,9 @@ public class WorldStageBuilder {
 
         boolean poseBandOnly = isInWater == DesyncStatus.UNKNOWN && player.packetStateData.riptideLevel <= 0;
         if (minFluidState.isWaterTimingUncertain() || maxFluidState.isWaterTimingUncertain()) {
-            poseBandOnly = false;
+            poseBandOnly = player.packetStateData.riptideLevel <= 0
+                    && !minFluidState.isWaterUntimed()
+                    && !maxFluidState.isWaterUntimed();
             isInWater = DesyncStatus.UNKNOWN;
             isInFlowingFluid = DesyncStatus.UNKNOWN;
         }
@@ -397,7 +399,8 @@ public class WorldStageBuilder {
 
     /**
      * Entity#updateSwimming keeps a swim on Entity#isInWater, which this Entity#baseTick read from the box of the pose
-     * Player#updatePlayerPose left last tick. Where only the pose band splits the in-water state, that box decides.
+     * Player#updatePlayerPose left last tick. Where only the pose band or a block change the client made for its own
+     * action leaves the in-water state open, that box decides.
      * The pose box decides for 1.21.11 and from 26.3, whose Entity#getFluidInteractionBox is that box deflated 0.001.
      */
     private boolean swimInWater(
@@ -419,7 +422,7 @@ public class WorldStageBuilder {
                         pose.height * player.dimensionScale)
                 .expand(-0.001);
         FluidState state = getFluidState(player, box, from.y);
-        return state.isWaterTimingUncertain() || state.isInWater();
+        return state.isWaterUntimed() || state.isInWater();
     }
 
     // EntityFluidInteraction#update finds the eye only among the fluids inside Entity#getFluidInteractionBox.
@@ -478,6 +481,7 @@ public class WorldStageBuilder {
         double maxWaterHeight;
         double maxLavaHeight;
         boolean waterTimingUncertain;
+        boolean waterUntimed;
         boolean lavaTimingUncertain;
 
         /** Whether a shallow fluid leaves the ground jump; with {@code everyFluid}, only while no fluid is deep. */
@@ -489,8 +493,10 @@ public class WorldStageBuilder {
     }
 
     private FluidState getFluidState(CultPlayer player, SimpleCollisionBox box, double entityBoundingBoxMinY) {
-        FluidState state = new FluidState(false, false, false, 0.0D, 0.0D, false, false);
+        FluidState state = new FluidState(false, false, false, 0.0D, 0.0D, false, false, false);
         state.setWaterTimingUncertain(player.compensatedWorld.hasRecentClientWaterChanges(box));
+        state.setWaterUntimed(
+                state.isWaterTimingUncertain() && player.compensatedWorld.hasUntimedRecentClientWaterChanges(box));
         state.setLavaTimingUncertain(player.compensatedWorld.hasRecentClientLavaChanges(box));
         // Collisions#hasState visits floor(min) to floor(max) on each axis.
         if (!player.compensatedWorld.mayHaveFluid(

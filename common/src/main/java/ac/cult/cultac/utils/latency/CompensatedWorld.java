@@ -68,6 +68,7 @@ public class CompensatedWorld {
             Comparator.comparingLong(PendingReinternCandidate::lastMutatedNanos);
     private static final byte RECENT_FLUID_WATER = 1;
     private static final byte RECENT_FLUID_LAVA = 1 << 1;
+    private static final byte RECENT_FLUID_UNTIMED = 1 << 2;
     private static final long[] NO_POSITIONS = {};
     public final CultPlayer player;
     private final Long2ObjectMap<CachedChunk> chunks;
@@ -1820,7 +1821,20 @@ public class CompensatedWorld {
         return hasRecentClientFluidChanges(queryBox, RECENT_FLUID_LAVA);
     }
 
+    /**
+     * Whether a recent water change in the box reached the client at a tick this world does not hold. A change the
+     * client predicted for its own action in the current tick applies in Minecraft#handleKeybinds, before that tick's
+     * Entity#baseTick, so it alone leaves the timing held.
+     */
+    public boolean hasUntimedRecentClientWaterChanges(SimpleCollisionBox queryBox) {
+        return hasRecentClientFluidChanges(queryBox, RECENT_FLUID_WATER, RECENT_FLUID_UNTIMED);
+    }
+
     private boolean hasRecentClientFluidChanges(SimpleCollisionBox queryBox, byte mask) {
+        return hasRecentClientFluidChanges(queryBox, mask, (byte) 0);
+    }
+
+    private boolean hasRecentClientFluidChanges(SimpleCollisionBox queryBox, byte mask, byte required) {
         int minX = CultMath.floor(queryBox.minX);
         int minY = CultMath.floor(queryBox.minY);
         int minZ = CultMath.floor(queryBox.minZ);
@@ -1833,8 +1847,10 @@ public class CompensatedWorld {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
                     long key = mutablePos.set(x, y, z).asLong();
+                    byte kinds = recentClientFluidChangeKinds.get(key);
                     if (recentClientFluidChanges.containsKey(key)
-                            && (recentClientFluidChangeKinds.get(key) & mask) != 0) {
+                            && (kinds & mask) != 0
+                            && (kinds & required) == required) {
                         return true;
                     }
                 }
@@ -1896,6 +1912,11 @@ public class CompensatedWorld {
         }
 
         long key = pos.asLong();
+        if (!isCurrentlyPredicting || predictingEarlierTick) {
+            kinds |= RECENT_FLUID_UNTIMED;
+        } else if (recentClientFluidChanges.containsKey(key)) {
+            kinds |= (byte) (recentClientFluidChangeKinds.get(key) & RECENT_FLUID_UNTIMED);
+        }
         recentClientFluidChanges.put(key, RECENT_CLIENT_FLUID_CHANGE_TICKS);
         recentClientFluidChangeKinds.put(key, kinds);
     }
