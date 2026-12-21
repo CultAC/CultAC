@@ -15,7 +15,6 @@ public final class RotationUpdate {
     private float deltaYRot, deltaXRot;
     // The rotation a teleport answer set, not one the player turned to.
     private final boolean teleport;
-    private double sensitivityX, sensitivityY;
 
     public RotationUpdate(HeadRotation from, HeadRotation to, float deltaXRot, float deltaYRot) {
         this(from, to, deltaXRot, deltaYRot, false);

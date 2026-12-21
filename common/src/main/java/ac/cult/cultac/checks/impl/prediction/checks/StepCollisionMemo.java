@@ -14,7 +14,6 @@ import java.util.Arrays;
 public final class StepCollisionMemo {
     private static final int KEY_LONGS = 10;
     private static final long BELOW = 2L;
-    private static final long ON_GROUND = 8L;
     private static final long FULL_BLOCK = 16L;
     private static final long EMPTY = 32L;
 
