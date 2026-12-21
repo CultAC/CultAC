@@ -60,16 +60,16 @@ import java.util.function.Supplier;
  * debt; it never becomes credit.
  *
  * <p>Minecraft#runTick runs at most 10 due client ticks per frame and drops the rest, so tick ends arriving more than
- * 10 periods apart are a stall in which the client's use advanced only by the ticks it sends. The wall time of such
- * a stall within the server's use is not charged; the late tick end and every counted tick end after it each charge
- * back one period less the part of its own gap the use already charges, so ticks withheld and sent later pay for the
- * time they cover however they are spaced. A release, swap or slot change sent before the late tick end opens that
- * tick's stall itself. A client sends a release only while it still uses (Minecraft#handleKeybinds), and
- * LivingEntity#completeUsingItem changes nothing on a client that stopped, so a release that arrives after an end the
- * server sent inside the stall, before the client acknowledged that end, ends the client's use at the release. A swap
- * or slot change is sent whether or not the client uses, and the client keeps using after a swap (only the server
- * swaps) or a change to a same-item stack (LivingEntity#updatingUsingItem), so after the server's end it leaves the
- * use open until the end's proof.
+ * 10 periods apart are a stall in which the client's use advanced only by the ticks it sends. The wall time of such a
+ * stall within the server's use is not charged; the late tick end and every counted tick end after it each charge back
+ * one period less the part of its own gap the use already charges, so ticks withheld and sent later pay for the time
+ * they cover however they are spaced. A use the server confirms after some of its ticks arrived replays them at their
+ * arrival times. A release, swap or slot change sent before the late tick end opens that tick's stall itself. A client
+ * sends a release only while it still uses (Minecraft#handleKeybinds), and LivingEntity#completeUsingItem changes
+ * nothing on a client that stopped, so a release that arrives after an end the server sent inside the stall, before the
+ * client acknowledged that end, ends the client's use at the release. A swap or slot change is sent whether or not the
+ * client uses, and the client keeps using after a swap (only the server swaps) or a change to a same-item stack
+ * (LivingEntity#updatingUsingItem), so after the server's end it leaves the use open until the end's proof.
  *
  * <p>Owner-thread only. Times are local nanoseconds at this connection, never client claims.
  */
@@ -78,6 +78,8 @@ public final class ServerItemUseView {
     // The end's proof is the flag clear the server sends after it.
     private static final int AWAITING_CLEAR = Integer.MIN_VALUE + 1;
     private static final int HISTORY = 64;
+    // Tick ends kept for replaying a late-confirmed use; older ones replay without their arrival times.
+    private static final int ARRIVALS = 256;
     private static final int MAX_CANDIDATES = 8;
     private static final int STALL_PERIODS = 10;
 
@@ -309,6 +311,7 @@ public final class ServerItemUseView {
     }
 
     private final Evidence[] history = new Evidence[HISTORY];
+    private final long[] arrivals = new long[ARRIVALS];
     private final ArrayDeque<Candidate> candidates = new ArrayDeque<>();
     private final Resolver resolver;
     private final Consumer<Outcome> onFinished;
@@ -341,6 +344,7 @@ public final class ServerItemUseView {
         this.onFinished = onFinished;
         this.onProgress = onProgress;
         this.trace = trace;
+        Arrays.fill(arrivals, Long.MIN_VALUE);
     }
 
     public void threshold(double threshold) {
@@ -529,6 +533,11 @@ public final class ServerItemUseView {
         for (int i = candidate.firstTick + 1; i <= end; i++) {
             if (stalePause && i == candidate.pausedTick + 1)
                 session.pause(candidate.pausedAt, candidate.pauseClearSentAt);
+            if (!session.paused() && i - 1 > tick - ARRIVALS) {
+                long previous = arrivals[Math.floorMod(i - 1, ARRIVALS)];
+                long arrived = arrivals[Math.floorMod(i, ARRIVALS)];
+                session.arrival(previous, arrived - previous, arrived);
+            }
             count(session, i > tick - HISTORY ? history[Math.floorMod(i, HISTORY)] : null);
         }
         if (stalePause && !session.paused()) session.pause(candidate.pausedAt, candidate.pauseClearSentAt);
@@ -749,6 +758,7 @@ public final class ServerItemUseView {
         tick++;
         lastTickEnd = now;
         history[Math.floorMod(tick, HISTORY)] = evidence;
+        arrivals[Math.floorMod(tick, ARRIVALS)] = now;
         for (Session open : ended) {
             if (open.paused()) continue;
             open.arrival(previous, gap, now);
@@ -786,6 +796,7 @@ public final class ServerItemUseView {
         clearProof = NO_PROOF;
         serverSlot = -1;
         Arrays.fill(history, null);
+        Arrays.fill(arrivals, Long.MIN_VALUE);
         lastTickEnd = Long.MIN_VALUE;
     }
 
