@@ -19,6 +19,7 @@ import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -58,7 +59,7 @@ class PlayerActionCodecTest {
     void everyWireReadsAndWritesItsOwnOrdinals() {
         assertWire(ProtocolVersion.V1_21_3, V1_21_3);
         assertWire(ProtocolVersion.V1_21_9, V1_21_3);
-        var withStab = new java.util.ArrayList<>(V1_21_3);
+        var withStab = new ArrayList<>(V1_21_3);
         withStab.add(PlayerAction.STAB);
         assertWire(ProtocolVersion.V1_21_11, withStab);
         assertWire(ProtocolVersion.V26_2, withStab);

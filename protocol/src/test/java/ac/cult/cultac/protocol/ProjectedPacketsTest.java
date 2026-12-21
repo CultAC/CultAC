@@ -8,6 +8,7 @@ import ac.cult.cultac.protocol.data.ProtocolData;
 import ac.cult.cultac.protocol.packet.*;
 import ac.cult.cultac.protocol.packet.clientbound.*;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
 import io.netty.buffer.*;
 import java.lang.reflect.Array;
@@ -90,12 +91,7 @@ class ProjectedPacketsTest {
                             values.get(0).type());
                     assertEquals(
                             new ServerboundAcceptTeleportation(
-                                    42,
-                                    version.atLeast(ProtocolVersion.V26_3)
-                                            ? new ac.cult.cultac.protocol.value.Vec3d(0, 0, 0)
-                                            : null,
-                                    0,
-                                    0),
+                                    42, version.atLeast(ProtocolVersion.V26_3) ? new Vec3d(0, 0, 0) : null, 0, 0),
                             values.get(0).packet());
                     assertEquals(0, input.readerIndex());
                     assertEquals(1, input.refCnt());

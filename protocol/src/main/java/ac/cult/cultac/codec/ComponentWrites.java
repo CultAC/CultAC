@@ -9,6 +9,7 @@ import ac.cult.shaded.vialib.api.minecraft.item.data.*;
 import ac.cult.shaded.vialib.api.type.Type;
 import ac.cult.shaded.vialib.nbt.tag.*;
 import ac.cult.shaded.vialib.util.Key;
+import ac.cult.shaded.vialib.util.Unit;
 import io.netty.buffer.ByteBuf;
 import java.util.LinkedHashMap;
 
@@ -30,12 +31,12 @@ final class ComponentWrites {
             case "custom_data", "bucket_entity_data" -> compound(tag);
             case "custom_name", "item_name" -> tag;
             case "container_loot" -> containerLoot(compound(tag));
-            case "creative_slot_lock", "glider" -> ac.cult.shaded.vialib.util.Unit.INSTANCE;
+            case "creative_slot_lock", "glider" -> Unit.INSTANCE;
             case "minimum_attack_charge", "potion_duration_scale" -> number(tag).asFloat();
             case "enchantment_glint_override" -> number(tag).asDouble() != 0.0;
             case "unbreakable" ->
                 version.atLeast(ProtocolVersion.V1_21_5)
-                        ? ac.cult.shaded.vialib.util.Unit.INSTANCE
+                        ? Unit.INSTANCE
                         : new Unbreakable(
                                 tag instanceof CompoundTag object ? bool(object, "show_in_tooltip", true) : true);
             case "intangible_projectile" -> new CompoundTag();

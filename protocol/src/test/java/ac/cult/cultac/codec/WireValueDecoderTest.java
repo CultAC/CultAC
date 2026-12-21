@@ -2,11 +2,14 @@ package ac.cult.cultac.codec;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import ac.cult.blocksim.data.nbt.BinaryNbt;
 import ac.cult.cultac.protocol.*;
 import ac.cult.cultac.protocol.data.*;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.shaded.vialib.api.minecraft.*;
 import ac.cult.shaded.vialib.api.minecraft.data.*;
+import ac.cult.shaded.vialib.api.minecraft.data.predicate.DataComponentMatchers;
+import ac.cult.shaded.vialib.api.minecraft.data.predicate.DataComponentPredicate;
 import ac.cult.shaded.vialib.api.minecraft.entitydata.EntityData;
 import ac.cult.shaded.vialib.api.minecraft.entitydata.EntityDataType;
 import ac.cult.shaded.vialib.api.minecraft.item.*;
@@ -14,10 +17,12 @@ import ac.cult.shaded.vialib.api.minecraft.item.data.*;
 import ac.cult.shaded.vialib.api.minecraft.item.data.consumable.*;
 import ac.cult.shaded.vialib.api.type.Types;
 import ac.cult.shaded.vialib.nbt.tag.*;
+import ac.cult.shaded.vialib.util.Either;
 import ac.cult.shaded.vialib.util.Unit;
 import io.netty.buffer.*;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import org.junit.jupiter.api.*;
@@ -271,8 +276,7 @@ class WireValueDecoderTest {
     @Test
     void adventureStateMatchersKeepOrderAndRepeatedNamesAcrossWireVersions() {
         var properties = new StatePropertyMatcher[] {
-            new StatePropertyMatcher("axis", ac.cult.shaded.vialib.util.Either.left("x")),
-            new StatePropertyMatcher("axis", ac.cult.shaded.vialib.util.Either.left("y"))
+            new StatePropertyMatcher("axis", Either.left("x")), new StatePropertyMatcher("axis", Either.left("y"))
         };
         for (var version : ProtocolVersion.values()) {
             var types = PrivateCodecService.types(version);
@@ -287,12 +291,7 @@ class WireValueDecoderTest {
                     data(types.structuredData().key(damage), 8, damage)
                 };
                 predicate = new BlockPredicate(
-                        null,
-                        properties,
-                        null,
-                        new ac.cult.shaded.vialib.api.minecraft.data.predicate.DataComponentMatchers(
-                                exact,
-                                new ac.cult.shaded.vialib.api.minecraft.data.predicate.DataComponentPredicate[0]));
+                        null, properties, null, new DataComponentMatchers(exact, new DataComponentPredicate[0]));
             }
             var value = new AdventureModePredicate(new BlockPredicate[] {predicate});
             for (String component : List.of("can_break", "can_place_on"))
@@ -472,8 +471,8 @@ class WireValueDecoderTest {
                             if (!creative) {
                                 var fixture = Path.of(
                                         System.getProperty("wireValueFixtures"), version.name(), component + ".nbt");
-                                java.nio.file.Files.createDirectories(fixture.getParent());
-                                java.nio.file.Files.write(fixture, decoded.components());
+                                Files.createDirectories(fixture.getParent());
+                                Files.write(fixture, decoded.components());
                             }
                             assertFalse(input.isReadable(), version + "/" + component);
                             assertEquals(stack.identifier(), decoded.id());
@@ -646,7 +645,7 @@ class WireValueDecoderTest {
     /** TamableAnimal's DATA_OWNERUUID_ID: an optional UUID, an optional living entity reference from 1.21.5. */
     @Test
     void metadataOptionalUuidsAreDecoded() throws Exception {
-        var owner = new java.util.UUID(0x0123456789abcdefL, -2L);
+        var owner = new UUID(0x0123456789abcdefL, -2L);
         for (var version : ProtocolVersion.values()) {
             var types = PrivateCodecService.types(version);
             var uuid = field(types.entityDataTypes(), "optionalUUIDType");
@@ -1318,13 +1317,11 @@ class WireValueDecoderTest {
         assertEquals(original.id(), direct.id());
         assertEquals(original.count(), direct.count());
         assertEquals(
-                original.components() == null ? null : ac.cult.blocksim.data.nbt.BinaryNbt.read(original.components()),
+                original.components() == null ? null : BinaryNbt.read(original.components()),
                 direct.components(),
                 version + "/components");
         assertEquals(
-                original.componentLayouts() == null
-                        ? null
-                        : ac.cult.blocksim.data.nbt.BinaryNbt.read(original.componentLayouts()),
+                original.componentLayouts() == null ? null : BinaryNbt.read(original.componentLayouts()),
                 direct.componentLayouts(),
                 version + "/layouts");
         for (var entry : original.componentEncodings().entrySet())
