@@ -1969,7 +1969,7 @@ public class CompensatedEntities {
 
     private Vec3 passLocalPlayerPosition;
     // The position boxes a replayed block-entity pass has moved remote roots to so far, or null outside one.
-    private java.util.Map<PacketEntity, SimpleCollisionBox> passCollisionBoxes;
+    private Map<PacketEntity, SimpleCollisionBox> passCollisionBoxes;
     private JavaBlockEntityPath localBlockEntityPath;
     private long[] localBlockEntitySectionEntries;
     // localPathMoverIndexes for the last local path and replayed pass.
@@ -1994,11 +1994,11 @@ public class CompensatedEntities {
         return passCollisionBoxes == null ? null : passCollisionBoxes.get(entity);
     }
 
-    public java.util.Map<PacketEntity, SimpleCollisionBox> passCollisionBoxes() {
+    public Map<PacketEntity, SimpleCollisionBox> passCollisionBoxes() {
         return passCollisionBoxes;
     }
 
-    public void setPassCollisionBoxes(java.util.Map<PacketEntity, SimpleCollisionBox> boxes) {
+    public void setPassCollisionBoxes(Map<PacketEntity, SimpleCollisionBox> boxes) {
         passCollisionBoxes = boxes;
     }
 

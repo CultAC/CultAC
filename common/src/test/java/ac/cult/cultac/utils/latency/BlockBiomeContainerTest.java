@@ -14,6 +14,7 @@ import ac.cult.cultac.utils.latency.CompensatedWorld.CachedChunk;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedSection;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.IntUnaryOperator;
 import org.junit.jupiter.api.Test;
@@ -146,7 +147,7 @@ class BlockBiomeContainerTest {
         int[] mixed = new int[4096];
         for (int cell = 0; cell < 4096; cell++) mixed[cell] = pattern(cell, 9);
         int[] flat = new int[4096];
-        java.util.Arrays.fill(flat, 12);
+        Arrays.fill(flat, 12);
         var chunk = new CachedChunk(sections, 0, List.of(), new int[][] {mixed, flat});
         assertTrue(chunk.holdsBlockBiomes());
         mixed[0] = 99; // The column keeps its own copy.

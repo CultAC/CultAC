@@ -3,6 +3,7 @@ package ac.cult.cultac.utils.latency;
 import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.blocksim.data.Box;
+import com.sun.management.ThreadMXBean;
 import java.lang.management.ManagementFactory;
 import org.junit.jupiter.api.Test;
 
@@ -106,7 +107,7 @@ class ClientItemPositionsTest {
         var items = new ClientItemPositions();
         items.addSent(1, .5, 0, .5);
         items.handled(1);
-        var threads = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+        var threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
         long thread = Thread.currentThread().threadId();
         for (int warm = 0; warm < 3; warm++) {
             long before = threads.getThreadAllocatedBytes(thread);
