@@ -26,8 +26,10 @@ import ac.cult.cultac.utils.nmsutil.BlockBreakSpeed;
 import ac.cult.cultac.utils.nmsutil.Ray;
 import ac.cult.cultac.utils.nmsutil.ReachUtils;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Set;
 import org.jetbrains.annotations.Nullable;
 
 /*
@@ -51,6 +53,13 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     private static final double REPEAT_BAND = 2;
     /** Client ticks of one repeat rate that tell a held key from a run of single presses. */
     private static final int REPEAT_PROOF_TICKS = 40;
+    /** Versions whose KeyboardHandler#keyPress clicks the use mapping on every key repeat. */
+    private static final Set<ClientVersion> REPEATS_USE_KEY = EnumSet.of(
+            ClientVersion.V_1_21_11,
+            ClientVersion.V_26_1,
+            ClientVersion.V_26_2,
+            ClientVersion.V_26_3,
+            ClientVersion.V_26_4);
 
     private final LinkedList<Long> samples = new LinkedList<>();
 
@@ -181,7 +190,7 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     private boolean repeatsUseKey() {
         if (player.isBedrockMovement()) return false;
         ClientVersion version = player.getClientVersion();
-        return version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_3 || version == ClientVersion.V_26_4;
+        return REPEATS_USE_KEY.contains(version);
     }
 
     private void breakRepeatRun() {
