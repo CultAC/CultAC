@@ -1,7 +1,6 @@
 package ac.cult.cultac.network.codec;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -43,21 +42,15 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.ListIterator;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Random;
 import java.util.UUID;
 import java.util.function.Function;
-import java.util.function.IntFunction;
-import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -145,251 +138,6 @@ class CompactEntityMetadataTest {
         for (int i = 0; i < 40; i++) paintings.add(new WireValueDecoder.RegistryEntry("p" + i, null));
         registries.append(new WireValueDecoder.RegistryValues("minecraft:painting_variant", paintings));
         return registries;
-    }
-
-    private record Lists(
-            List<List<EntityMetadata.Entry>> bases,
-            List<Supplier<List<EntityMetadata.Entry>>> packs,
-            List<EntityMetadata.Entry> absents) {}
-
-    /** A {@link List#of} list or view, the same view of a fresh packed list on each call, and an absent entry. */
-    private record View(
-            String where,
-            List<EntityMetadata.Entry> base,
-            Supplier<List<EntityMetadata.Entry>> packed,
-            EntityMetadata.Entry absent) {}
-
-    private static List<View> views(Lists lists) {
-        var views = new ArrayList<View>();
-        for (int i = 0; i < lists.bases().size(); i++) {
-            var base = lists.bases().get(i);
-            var packed = lists.packs().get(i);
-            var absent = lists.absents().get(i);
-            int size = base.size();
-            views.add(new View("list " + size, base, packed, absent));
-            for (int[] range : new int[][] {{0, 2}, {1, 1}, {1, size}, {0, size}}) {
-                String where = "list " + size + " subList" + Arrays.toString(range);
-                views.add(new View(
-                        where,
-                        base.subList(range[0], range[1]),
-                        () -> packed.get().subList(range[0], range[1]),
-                        absent));
-                views.add(new View(
-                        where + " subList[0, 0]",
-                        base.subList(range[0], range[1]).subList(0, 0),
-                        () -> packed.get().subList(range[0], range[1]).subList(0, 0),
-                        absent));
-            }
-            views.add(new View(
-                    "list " + size + " reversed", base.reversed(), () -> packed.get().reversed(), absent));
-        }
-        return views;
-    }
-
-    private static Lists lists() {
-        var random = new Random(17);
-        var bases = new ArrayList<List<EntityMetadata.Entry>>();
-        var packs = new ArrayList<Supplier<List<EntityMetadata.Entry>>>();
-        var absents = new ArrayList<EntityMetadata.Entry>();
-        for (int size : new int[] {3, 4, 9, 80}) {
-            int[] indices = new int[size], offsets = new int[size], lengths = new int[size];
-            Object[] values = new Object[size];
-            for (int i = 0; i < size; i++) {
-                indices[i] = i % 3 == 2 ? indices[i - 1] : index(random);
-                values[i] = i % 4 == 0 ? null : (byte) random.nextInt();
-                offsets[i] = 2 * i + 1;
-                lengths[i] = 2;
-            }
-            byte[] payload = new byte[2 * size + 3];
-            random.nextBytes(payload);
-            var plain = new EntityMetadata.Entry[size];
-            for (int i = 0; i < size; i++)
-                plain[i] = EntityMetadata.Entry.of(indices[i], values[i], payload, offsets[i], lengths[i]);
-            List<EntityMetadata.Entry> base = List.of(plain);
-            var absent = EntityMetadata.Entry.of(300, null, payload, 0, 1);
-            bases.add(base);
-            packs.add(() -> assertInstanceOf(
-                    EntityMetadata.Entries.class,
-                    EntityMetadata.entries(size, indices, values, offsets, lengths, payload, 0)));
-            absents.add(absent);
-        }
-        return new Lists(bases, packs, absents);
-    }
-
-    private static Map<String, Function<List<EntityMetadata.Entry>, Object>> operations(
-            List<EntityMetadata.Entry> base, EntityMetadata.Entry absent) {
-        int size = base.size();
-        var any = size == 0 ? absent : base.get(0);
-        List<EntityMetadata.Entry> copy = new ArrayList<>(base);
-        Map<String, Function<List<EntityMetadata.Entry>, Object>> operations = new LinkedHashMap<>();
-        operations.put("add", l -> l.add(any));
-        operations.put("add(0)", l -> run(() -> l.add(0, any)));
-        operations.put("add(-1)", l -> run(() -> l.add(-1, any)));
-        operations.put("addFirst", l -> run(() -> l.addFirst(any)));
-        operations.put("addLast", l -> run(() -> l.addLast(any)));
-        operations.put("addAll empty", l -> l.addAll(List.of()));
-        operations.put("addAll", l -> l.addAll(List.of(any)));
-        operations.put("addAll null", l -> l.addAll(null));
-        operations.put("addAll(0) empty", l -> l.addAll(0, List.of()));
-        operations.put("addAll(9) empty", l -> l.addAll(9, List.of()));
-        operations.put("clear", l -> run(l::clear));
-        operations.put("remove element", l -> l.remove(any));
-        operations.put("remove absent", l -> l.remove(absent));
-        operations.put("remove null", l -> l.remove((Object) null));
-        operations.put("remove(0)", l -> l.remove(0));
-        operations.put("remove(-1)", l -> l.remove(-1));
-        operations.put("removeFirst", List::removeFirst);
-        operations.put("removeLast", List::removeLast);
-        operations.put("removeAll empty", l -> l.removeAll(List.of()));
-        operations.put("removeAll absent", l -> l.removeAll(List.of(absent)));
-        operations.put("removeAll all", l -> l.removeAll(copy));
-        operations.put("removeAll null", l -> l.removeAll(null));
-        operations.put("retainAll empty", l -> l.retainAll(List.of()));
-        operations.put("retainAll superset", l -> l.retainAll(copy));
-        operations.put("retainAll null", l -> l.retainAll(null));
-        operations.put("removeIf none", l -> l.removeIf(entry -> false));
-        operations.put("removeIf all", l -> l.removeIf(entry -> true));
-        operations.put("removeIf null", l -> l.removeIf(null));
-        operations.put("replaceAll identity", l -> run(() -> l.replaceAll(entry -> entry)));
-        operations.put("replaceAll null", l -> run(() -> l.replaceAll(null)));
-        operations.put("set(0)", l -> l.set(0, any));
-        operations.put("set(-1)", l -> l.set(-1, any));
-        operations.put("sort null", l -> run(() -> l.sort(null)));
-        operations.put("sort id", l -> run(() -> l.sort(Comparator.comparingInt(EntityMetadata.Entry::id))));
-        operations.put("size", List::size);
-        operations.put("isEmpty", List::isEmpty);
-        operations.put("get(0)", l -> l.get(0));
-        operations.put("get(last)", l -> l.get(size - 1));
-        operations.put("getFirst", List::getFirst);
-        operations.put("getLast", List::getLast);
-        for (Object probe : new Object[] {any, absent, null, "text"}) {
-            String name = probe == any ? "element" : probe == absent ? "absent" : String.valueOf(probe);
-            operations.put("indexOf " + name, l -> l.indexOf(probe));
-            operations.put("lastIndexOf " + name, l -> l.lastIndexOf(probe));
-            operations.put("contains " + name, l -> l.contains(probe));
-        }
-        operations.put("containsAll all", l -> l.containsAll(copy));
-        operations.put("containsAll absent", l -> l.containsAll(List.of(absent)));
-        operations.put("containsAll with null", l -> l.containsAll(Arrays.asList(any, null)));
-        operations.put("containsAll null", l -> l.containsAll(null));
-        operations.put("equals ListOf", l -> l.equals(List.copyOf(copy)));
-        operations.put("equals ArrayList", l -> l.equals(copy));
-        operations.put("ArrayList equals", copy::equals);
-        operations.put("equals shorter", l -> l.equals(copy.subList(0, Math.max(0, size - 1))));
-        operations.put("equals null", l -> l.equals(null));
-        operations.put("equals text", l -> l.equals("text"));
-        operations.put("hashCode", List::hashCode);
-        operations.put("toString", List::toString);
-        operations.put("toArray", l -> describe(l.toArray()));
-        operations.put("toArray empty", l -> describe(l.toArray(new EntityMetadata.Entry[0])));
-        operations.put("toArray Object", l -> describe(l.toArray(new Object[0])));
-        operations.put("toArray larger", l -> {
-            var into = new EntityMetadata.Entry[size + 2];
-            Arrays.fill(into, absent);
-            return describe(l.toArray(into)) + " same " + (l.toArray(into) == into);
-        });
-        operations.put("toArray exact", l -> {
-            var into = new EntityMetadata.Entry[size];
-            return describe(l.toArray(into)) + " same " + (l.toArray(into) == into);
-        });
-        operations.put("toArray String", l -> describe(l.toArray(new String[0])));
-        operations.put("toArray String larger", l -> describe(l.toArray(new String[size + 1])));
-        operations.put("toArray null", l -> describe(l.toArray((Object[]) null)));
-        operations.put("toArray generator", l -> describe(l.toArray(EntityMetadata.Entry[]::new)));
-        operations.put("toArray null generator", l -> describe(l.toArray((IntFunction<Object[]>) null)));
-        operations.put("forEach", l -> {
-            var seen = new ArrayList<EntityMetadata.Entry>();
-            l.forEach(seen::add);
-            return seen;
-        });
-        operations.put("forEach null", l -> run(() -> l.forEach(null)));
-        operations.put("stream", l -> l.stream().toList());
-        operations.put("spliterator", l -> {
-            var spliterator = l.spliterator();
-            var seen = new ArrayList<EntityMetadata.Entry>();
-            var prefix = spliterator.trySplit();
-            if (prefix != null) prefix.forEachRemaining(seen::add);
-            spliterator.forEachRemaining(seen::add);
-            return spliterator.characteristics() + " " + spliterator.estimateSize() + " "
-                    + spliterator.getExactSizeIfKnown() + " " + (prefix == null) + " " + seen;
-        });
-        operations.put("copyOf", l -> List.copyOf(l).equals(copy));
-        operations.put("reversed", l -> l.reversed().toString());
-        operations.put("reversed removeIf none", l -> l.reversed().removeIf(entry -> false));
-        operations.put("reversed add", l -> l.reversed().add(any));
-        operations.put("subList(-1, 1)", l -> l.subList(-1, 1));
-        operations.put("subList(0, size + 1)", l -> l.subList(0, size + 1));
-        operations.put("subList(1, 0)", l -> l.subList(1, 0));
-        operations.put("subList(size, size)", l -> l.subList(size, size));
-        operations.put("subList clear empty", l -> run(() -> l.subList(0, 0).clear()));
-        operations.put("subList removeIf none", l -> l.subList(0, size).removeIf(entry -> false));
-        operations.put("subList removeAll empty", l -> l.subList(0, size).removeAll(List.of()));
-        operations.put("subList retainAll superset", l -> l.subList(0, size).retainAll(copy));
-        operations.put("subList get(-1)", l -> l.subList(0, size).get(-1));
-        operations.put("listIterator(-1)", l -> l.listIterator(-1));
-        operations.put("listIterator(size + 1)", l -> l.listIterator(size + 1));
-        for (int start : new int[] {0, size}) {
-            for (String step : new String[] {"", "next", "previous", "next next", "next previous"})
-                for (String act : new String[] {
-                    "remove", "set", "add", "next", "previous", "hasNext", "hasPrevious", "nextIndex", "previousIndex"
-                }) {
-                    String name = "listIterator(" + start + ") " + step + " then " + act;
-                    operations.put(name, l -> iterate(l.listIterator(start), step + " " + act));
-                }
-        }
-        for (String step : new String[] {"", "next", "all"})
-            for (String act : new String[] {
-                "remove",
-                "next",
-                "hasNext",
-                "set",
-                "add",
-                "previous",
-                "hasPrevious",
-                "nextIndex",
-                "previousIndex",
-                "forEachRemaining",
-                "forEachRemainingNull"
-            }) operations.put("iterator " + step + " then " + act, l -> iterate(l.iterator(), step + " " + act));
-        return operations;
-    }
-
-    /** Takes each step of {@code script} on {@code iterator}, as far as a {@link ListIterator} cast allows. */
-    @SuppressWarnings("unchecked")
-    private static Object iterate(Iterator<EntityMetadata.Entry> iterator, String script) {
-        var trace = new StringBuilder();
-        for (String step : script.trim().split(" ")) {
-            var list = (ListIterator<EntityMetadata.Entry>) iterator;
-            trace.append(step).append('=');
-            switch (step) {
-                case "next" -> trace.append(iterator.next());
-                case "previous" -> trace.append(list.previous());
-                case "all" ->
-                    iterator.forEachRemaining(entry -> trace.append(entry).append(';'));
-                case "remove" -> iterator.remove();
-                case "set" -> list.set(null);
-                case "add" -> list.add(null);
-                case "hasNext" -> trace.append(iterator.hasNext());
-                case "hasPrevious" -> trace.append(list.hasPrevious());
-                case "nextIndex" -> trace.append(list.nextIndex());
-                case "previousIndex" -> trace.append(list.previousIndex());
-                case "forEachRemaining" ->
-                    iterator.forEachRemaining(entry -> trace.append(entry).append(';'));
-                case "forEachRemainingNull" -> iterator.forEachRemaining(null);
-                default -> throw new AssertionError(step);
-            }
-            trace.append(' ');
-        }
-        return trace;
-    }
-
-    private static Object run(Runnable operation) {
-        operation.run();
-        return "done";
-    }
-
-    private static String describe(Object[] array) {
-        return array.getClass().getName() + " " + Arrays.toString(array);
     }
 
     /**
