@@ -70,7 +70,6 @@ public class Ladder implements UncertaintyHandler {
             PredictionResult lastResult,
             PredVector start,
             Vec3 end) {
-        // TODO: Stop people in lava from climbing ladders
         boolean previousClimbBoost = lastResult != null
                 && !VelocityCandidates.carriesClimbBoost(lastResult)
                 && lastResult

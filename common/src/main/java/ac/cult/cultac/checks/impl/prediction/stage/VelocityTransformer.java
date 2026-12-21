@@ -848,7 +848,6 @@ public class VelocityTransformer {
         return input;
     }
 
-    // TODO: fix camel dashing
     private PredVector applyCamelDash(CultPlayer player, PredVector baseVel, double dashFactor) {
         final PacketEntityHorse horse = (PacketEntityHorse) simulationContext.getVehicle();
         if (simulationContext.getLastOnGround().determineOptimistically() && horse.horseJump > 0.0F) {
@@ -900,7 +899,6 @@ public class VelocityTransformer {
         for (boolean onHoney :
                 simulationContext.getWorldData().getOnHoneyBlock().getStates()) {
             for (boolean isSprinting : simulationContext.getIsSprinting().getStates()) {
-                // To keep shit clean, we'll just do horse jumping separately
                 final PacketEntity vehicle = simulationContext.getVehicle();
                 if (vehicle instanceof PacketEntityHorse && !vehicle.actionAlive) continue;
                 if (vehicle instanceof PacketEntityCamel) {
@@ -939,7 +937,6 @@ public class VelocityTransformer {
                             simulationContext.getTrig().toggleShitMath();
                     }
                 } else {
-                    // no sprinting, fastmath can't fuck this up
                     outputs.add(modified);
                 }
             }

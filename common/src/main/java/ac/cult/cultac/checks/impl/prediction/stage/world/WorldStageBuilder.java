@@ -538,7 +538,6 @@ public class WorldStageBuilder {
         if (player.compensatedEntities.getSelf().inVehicle()) return false;
         Vec3 oldPos = context.getStart();
         if (player.isBedrockMovement()) return false;
-        // TODO: Does 0.03 affect this and if so, how?
         float bbWidth = context.getPose().width * context.getScale();
         // LocalPlayer#suffocatesAt reads this actor's current body. A release lift or earlier mover already
         // changed the context's start, independently of the packet's player position.

@@ -26,7 +26,6 @@ public class AutoclickerLimit extends AutoClickCheck {
     public void handle(LinkedList<Long> samples) {
         final double cps = CultMath.getCps(samples);
 
-        // Not going to make this cloud-based - too stupid to do that
         if (cps > maxCps) {
             increaseBuffer(() -> "cps " + (int) Math.round(cps));
         } else {

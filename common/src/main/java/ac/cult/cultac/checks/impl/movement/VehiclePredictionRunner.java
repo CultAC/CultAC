@@ -373,8 +373,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         }
 
         VehicleC vehicleC = player.checkManager.getCheck(VehicleC.class);
-        // mojang is stupid and sends held item a tick behind
-        // TODO: just buffer this?
+        // Vanilla sends the held-item slot change a tick behind.
         if (player.getInventory().hasClientSelectableHandItem(requiredItem)) {
             vehicleC.reward();
         } else {
