@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 
 class MemoryGateTest {
@@ -163,7 +164,7 @@ class MemoryGateTest {
     void aStoppingHostEndsTheWait() {
         var jvm = new FakeJvm();
         jvm.used = 11 * GIB;
-        var stopping = new java.util.concurrent.atomic.AtomicBoolean();
+        var stopping = new AtomicBoolean();
         var gate = new MemoryGate(jvm, reports::add, Duration.ofSeconds(1), Duration.ofSeconds(30));
         long started = System.nanoTime();
         Thread.ofPlatform().start(() -> {

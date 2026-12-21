@@ -3,6 +3,7 @@ package ac.cult.cultac.fixture;
 import ac.cult.reload.api.*;
 import ac.grim.grimac.api.GrimAbstractAPI;
 import ac.grim.grimac.api.GrimUser;
+import ac.grim.grimac.api.storage.verbose.Verbose;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
@@ -34,7 +35,7 @@ public final class FixtureEntrypoint implements RuntimeEntrypoint, RuntimeInstan
         }
         variant = properties.getProperty("variant");
         if (controls.containsKey("unlinked:" + variant)) throw new NoClassDefFoundError("Unlinked fixture");
-        ac.grim.grimac.api.storage.verbose.Verbose.of("fixture={str}");
+        Verbose.of("fixture={str}");
         controls.put("loader:" + variant, new WeakReference<>(getClass().getClassLoader()));
         controls.put("host:" + variant, new WeakReference<>(host));
         events.add(variant + ":load");

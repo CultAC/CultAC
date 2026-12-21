@@ -1,7 +1,10 @@
 package ac.cult.reload.host;
 
+import ac.grim.grimac.api.GrimUser;
 import java.lang.reflect.*;
 import java.util.*;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /** Public API wrappers belong to the bootstrap and sever delegates when a generation retires. */
 final class HostApiRouter {
@@ -90,10 +93,9 @@ final class HostApiRouter {
     }
 
     synchronized Object wrap(String owner, Object value, Object suppliedUser) {
-        final Object user = suppliedUser == null && value instanceof ac.grim.grimac.api.GrimUser ? value : suppliedUser;
+        final Object user = suppliedUser == null && value instanceof GrimUser ? value : suppliedUser;
         if (value == null) return null;
-        if (value instanceof java.util.function.Supplier<?> supplier)
-            return new TextSupplier(String.valueOf(supplier.get()));
+        if (value instanceof Supplier<?> supplier) return new TextSupplier(String.valueOf(supplier.get()));
         if (value instanceof Set<?> values) {
             var result = new LinkedHashSet<Object>();
             for (var element : values) result.add(wrap(owner, element, user));
@@ -114,7 +116,7 @@ final class HostApiRouter {
         }
         var contracts = new LinkedHashSet<Class<?>>();
         collect(value.getClass(), contracts);
-        if (value instanceof java.util.function.Function<?, ?>) contracts.add(java.util.function.Function.class);
+        if (value instanceof Function<?, ?>) contracts.add(Function.class);
         if (contracts.isEmpty()) {
             if (value.getClass().getClassLoader() instanceof RuntimeClassLoader)
                 throw new IllegalArgumentException("Implementation objects cannot cross the public API boundary");
@@ -175,10 +177,10 @@ final class HostApiRouter {
 
     private void register(String owner, Method method, Object[] arguments) throws Exception {
         var copied = arguments.clone();
-        if (copied[1] instanceof java.util.function.Function<?, ?> function) {
+        if (copied[1] instanceof Function<?, ?> function) {
             @SuppressWarnings("unchecked")
-            var callback = (java.util.function.Function<Object, Object>) function;
-            copied[1] = (java.util.function.Function<Object, Object>) value -> callback.apply(wrap(owner, value, null));
+            var callback = (Function<Object, Object>) function;
+            copied[1] = (Function<Object, Object>) value -> callback.apply(wrap(owner, value, null));
         }
         manager.call(owner, runtime -> method.invoke(runtime.api(), copied));
     }
@@ -252,7 +254,7 @@ final class HostApiRouter {
         }
     }
 
-    private record TextSupplier(String text) implements java.util.function.Supplier<String> {
+    private record TextSupplier(String text) implements Supplier<String> {
         public String get() {
             return text;
         }

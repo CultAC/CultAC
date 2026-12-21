@@ -6,13 +6,18 @@ import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.local.LocalChannel;
+import io.netty.util.ReferenceCountUtil;
 import java.lang.reflect.Field;
 import java.lang.reflect.ParameterizedType;
 import java.util.AbstractList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import sun.misc.Unsafe;
 
 /**
  * Finds every connection a vanilla server accepts, for hosts with no channel initializer API (Fabric, Sponge). It
@@ -29,7 +34,7 @@ public final class VanillaChannelHook implements AutoCloseable {
     private final List<Object> original;
     private final List<Object> installed;
     private final Consumer<Channel> accepted;
-    private final sun.misc.Unsafe unsafe;
+    private final Unsafe unsafe;
 
     @SuppressWarnings("unchecked")
     private VanillaChannelHook(Object listener, Field field, Consumer<Channel> accepted)
@@ -38,9 +43,9 @@ public final class VanillaChannelHook implements AutoCloseable {
         this.field = field;
         this.accepted = accepted;
         original = (List<Object>) field.get(listener);
-        var access = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+        var access = Unsafe.class.getDeclaredField("theUnsafe");
         access.setAccessible(true);
-        unsafe = (sun.misc.Unsafe) access.get(null);
+        unsafe = (Unsafe) access.get(null);
         installed = Collections.synchronizedList(new Hooked());
         synchronized (original) {
             for (Object future : original) hook(future);
@@ -100,7 +105,7 @@ public final class VanillaChannelHook implements AutoCloseable {
                     boolean local = ctx.channel() instanceof LocalChannel && localGeyser.getAsBoolean();
                     runtimes.attach(ctx.channel(), null, local);
                 } catch (Throwable failure) {
-                    io.netty.util.ReferenceCountUtil.release(frame);
+                    ReferenceCountUtil.release(frame);
                     ctx.close();
                     failed.accept(failure);
                     return;
@@ -144,8 +149,7 @@ public final class VanillaChannelHook implements AutoCloseable {
                 try {
                     accepted.accept(child);
                 } catch (Throwable failure) {
-                    java.util.logging.Logger.getLogger("CultAC")
-                            .log(java.util.logging.Level.SEVERE, "CultAC connection hook failed", failure);
+                    Logger.getLogger("CultAC").log(Level.SEVERE, "CultAC connection hook failed", failure);
                 }
             }
             ctx.fireChannelRead(message);
@@ -182,7 +186,7 @@ public final class VanillaChannelHook implements AutoCloseable {
         }
 
         @Override
-        public java.util.Iterator<Object> iterator() {
+        public Iterator<Object> iterator() {
             return original.iterator();
         }
     }

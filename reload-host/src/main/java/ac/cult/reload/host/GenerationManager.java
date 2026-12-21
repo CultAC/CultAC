@@ -1,16 +1,27 @@
 package ac.cult.reload.host;
 
+import ac.cult.cultac.manager.datastore.SharedVerboseTags;
 import ac.cult.reload.api.*;
 import ac.cult.reload.integrations.GeyserConnections;
+import ac.grim.grimac.api.config.ConfigManager;
+import ac.grim.grimac.api.event.EventBus;
+import ac.grim.grimac.api.event.events.GrimReloadEvent;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.lang.ref.WeakReference;
 import java.nio.file.*;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 /** Admissions and publication share one lock; engine callbacks never execute under that lock. */
 public final class GenerationManager implements AutoCloseable {
@@ -32,7 +43,7 @@ public final class GenerationManager implements AutoCloseable {
     private final String loaderVersion;
     private final Object plugin, server, logger;
     private final ClassLoader parent;
-    private java.util.function.UnaryOperator<byte[]> classTransformer;
+    private UnaryOperator<byte[]> classTransformer;
     private final Consumer<String> report;
     private final ExecutorService management;
     private final Map<String, Generation> generations = new LinkedHashMap<>();
@@ -41,7 +52,7 @@ public final class GenerationManager implements AutoCloseable {
     private final Map<UUID, List<UserBinding>> usersByUuid = new HashMap<>();
     private final IdentityHashMap<Object, UserBinding> nativeUsers = new IdentityHashMap<>();
     private final IdentityHashMap<Object, Object> connectionsByPlayer = new IdentityHashMap<>();
-    private java.util.function.Function<Object, Object> upstream = ignored -> null;
+    private Function<Object, Object> upstream = ignored -> null;
     private Function<Object, CompletionStage<?>> closures = GeyserConnections::closed;
     private volatile Runnable activated = () -> {};
     private volatile BuildInstaller installer;
@@ -53,8 +64,8 @@ public final class GenerationManager implements AutoCloseable {
     private boolean initialBundled;
     private boolean closing;
     private final CompletableFuture<Void> shutdown = new CompletableFuture<>();
-    private final java.util.concurrent.atomic.AtomicInteger ticks = new java.util.concurrent.atomic.AtomicInteger();
-    private volatile java.time.Duration lifecycleTimeout = java.time.Duration.ofMinutes(2);
+    private final AtomicInteger ticks = new AtomicInteger();
+    private volatile Duration lifecycleTimeout = Duration.ofMinutes(2);
     private volatile MemoryGate memoryGate;
     /** Runs the memory check of one update at a time, off the manager thread; its thread ends when idle. */
     private final ExecutorService checking;
@@ -138,7 +149,7 @@ public final class GenerationManager implements AutoCloseable {
     }
 
     /** Bounds hot load, start, supersede and stop calls; a call past it is fenced, never interrupted. */
-    void lifecycleTimeout(java.time.Duration timeout) {
+    void lifecycleTimeout(Duration timeout) {
         lifecycleTimeout = Objects.requireNonNull(timeout);
     }
 
@@ -427,7 +438,7 @@ public final class GenerationManager implements AutoCloseable {
             deleteHome(home);
             throw failure;
         }
-        java.util.function.UnaryOperator<byte[]> transformer;
+        UnaryOperator<byte[]> transformer;
         synchronized (this) {
             transformer = classTransformer;
         }
@@ -478,12 +489,12 @@ public final class GenerationManager implements AutoCloseable {
     }
 
     /** Rewrites the classes of every runtime loaded after this call, for hosts that relocate libraries it links. */
-    public synchronized void classTransformer(java.util.function.UnaryOperator<byte[]> transformer) {
+    public synchronized void classTransformer(UnaryOperator<byte[]> transformer) {
         classTransformer = Objects.requireNonNull(transformer);
     }
 
     /** Native integrations resolve the physical upstream once, before downstream admission. */
-    public synchronized void connectionResolver(java.util.function.Function<Object, Object> resolver) {
+    public synchronized void connectionResolver(Function<Object, Object> resolver) {
         upstream = Objects.requireNonNull(resolver);
     }
 
@@ -703,7 +714,7 @@ public final class GenerationManager implements AutoCloseable {
         try {
             if (failure != null) throw new CompletionException(failure);
             api.detach(generation.id);
-            ac.cult.cultac.manager.datastore.SharedVerboseTags.releaseDeclarations(generation.loader);
+            SharedVerboseTags.releaseDeclarations(generation.loader);
             generation.loader.close();
             RecordMethodCaches.release();
             if (!generation.preserveArtifact) deleteHome(generation.home);
@@ -716,7 +727,7 @@ public final class GenerationManager implements AutoCloseable {
                         generation.id,
                         generation.artifact.display(),
                         System.currentTimeMillis(),
-                        new java.lang.ref.WeakReference<>(generation.loader)));
+                        new WeakReference<>(generation.loader)));
             }
             report.accept("Unloaded CultAC runtime " + generation.id);
             generation.closed.complete(null);
@@ -750,9 +761,8 @@ public final class GenerationManager implements AutoCloseable {
                 StandardCopyOption.ATOMIC_MOVE);
     }
 
-    private static final java.time.format.DateTimeFormatter CREATED = java.time.format.DateTimeFormatter.ofPattern(
-                    "yyyy-MM-dd HH:mm:ss")
-            .withZone(java.time.ZoneId.systemDefault());
+    private static final DateTimeFormatter CREATED =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault());
 
     public synchronized List<String> status() {
         return generations.values().stream().map(GenerationManager::describe).toList();
@@ -985,7 +995,7 @@ public final class GenerationManager implements AutoCloseable {
                     var applied = new ArrayList<Generation>();
                     boolean success = false;
                     try {
-                        if (configuration instanceof ac.grim.grimac.api.config.ConfigManager config) config.reload();
+                        if (configuration instanceof ConfigManager config) config.reload();
                         for (var generation : live) {
                             leases.add(generation.resources.acquire());
                             old.put(generation, generation.runtime.currentConfiguration());
@@ -1028,9 +1038,8 @@ public final class GenerationManager implements AutoCloseable {
                         }
                         synchronized (shared) {
                             var bus = shared.get("event-bus");
-                            if (bus instanceof ac.grim.grimac.api.event.EventBus events)
-                                events.get(ac.grim.grimac.api.event.events.GrimReloadEvent.class)
-                                        .fire(success);
+                            if (bus instanceof EventBus events)
+                                events.get(GrimReloadEvent.class).fire(success);
                         }
                     }
                     return success;
@@ -1350,7 +1359,7 @@ public final class GenerationManager implements AutoCloseable {
         int leases;
         int handoffs;
         final long order;
-        final java.time.Instant created = java.time.Instant.now();
+        final Instant created = Instant.now();
         boolean preserveArtifact;
 
         Generation(String id, Path home, RuntimeArtifact artifact, RuntimeClassLoader loader, long order) {

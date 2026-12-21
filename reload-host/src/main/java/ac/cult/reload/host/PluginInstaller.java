@@ -3,6 +3,8 @@ package ac.cult.reload.host;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.zip.*;
 
 /** Promotes an engine into the installed bootstrap without adding another native plugin. */
@@ -52,13 +54,13 @@ final class PluginInstaller {
                                         .readAllBytes(),
                                 platform)
                         .equals(artifact.build())) throw new IOException("Staged plugin version mismatch");
-                var digest = java.security.MessageDigest.getInstance("SHA-256");
+                var digest = MessageDigest.getInstance("SHA-256");
                 try (var input = staged.getInputStream(staged.getEntry(ENGINE))) {
                     byte[] bytes = new byte[65536];
                     int read;
                     while ((read = input.read(bytes)) != -1) digest.update(bytes, 0, read);
                 }
-                if (!java.util.HexFormat.of().formatHex(digest.digest()).equals(artifact.digest()))
+                if (!HexFormat.of().formatHex(digest.digest()).equals(artifact.digest()))
                     throw new IOException("Staged engine hash mismatch");
             }
             try (var channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
