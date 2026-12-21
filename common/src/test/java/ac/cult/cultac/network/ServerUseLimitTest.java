@@ -12,6 +12,7 @@ import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.StampedConfig;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
 import ac.cult.cultac.checks.impl.groundspoof.NoFallExecutor;
+import ac.cult.cultac.checks.impl.scaffolding.AirLiquidPlace;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
@@ -76,6 +77,7 @@ class ServerUseLimitTest {
     private static final int AIR = state("air");
     private static final int STONE = state("stone");
     private static final int WATER = state("water");
+    private static final int LAVA = state("lava");
     private static final BlockPos SUPPORT = new BlockPos(0, FLOOR_Y - 1, 0);
     private static final BlockPos PLACED = SUPPORT.relative(Direction.UP);
     private static final BlockPos BESIDE = SUPPORT.relative(Direction.EAST);
@@ -204,8 +206,18 @@ class ServerUseLimitTest {
 
     @Test
     void aPlacementOnABlockOnlyTheClientHoldsIsWithheldWithoutAFlag() throws Exception {
+        assertClientOnlySupportWithheld(false);
+    }
+
+    @Test
+    void aPlacementOnABlockTheClientHoldsOverTheServersLavaIsWithheldWithoutAFlag() throws Exception {
+        assertClientOnlySupportWithheld(true);
+    }
+
+    private void assertClientOnlySupportWithheld(boolean serverHoldsLava) throws Exception {
         BlockPos onClients = PLACED_BESIDE.relative(Direction.UP);
         try (var s = new Session(12)) {
+            if (serverHoldsLava) s.f.player.compensatedWorld.updateBlock(PLACED_BESIDE, LAVA);
             s.settle();
             s.f.player.yRot = PITCH_AT_BESIDE;
             s.move(START, true);
@@ -213,6 +225,7 @@ class ServerUseLimitTest {
             for (int use = 0; use < 9; use++) s.use();
             s.endTick();
             s.place(BESIDE, Direction.UP);
+            if (serverHoldsLava) assertEquals(LAVA, s.world(PLACED_BESIDE));
             s.endTick();
             s.sent();
             int placement = s.place(PLACED_BESIDE, Direction.UP);
@@ -224,6 +237,54 @@ class ServerUseLimitTest {
             assertTrue(sent.contains(new BlockUpdate(onClients, AIR)), sent.toString());
             assertTrue(sent.contains(new ClientboundBlockChangedAck(placement)), sent.toString());
             assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aPlacementOnTheServersLavaIsFlagged() throws Exception {
+        try (var s = new Session(12)) {
+            s.f.player.checkManager.getCheck(AirLiquidPlace.class).setEnabled(true);
+            s.f.player.compensatedWorld.updateBlock(PLACED_BESIDE, LAVA);
+            s.settle();
+            s.f.player.yRot = PITCH_AT_BESIDE;
+            s.move(START, true);
+            s.endTick();
+            s.place(PLACED_BESIDE, Direction.UP);
+            s.endTick();
+            assertTrue(s.flags.containsKey("AirLiquidPlace"), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aClickOnTheBlockOfAFlaggedPlacementOnLavaIsWithheld() throws Exception {
+        try (var s = new Session(12)) {
+            s.f.player.checkManager.getCheck(AirLiquidPlace.class).setEnabled(true);
+            s.f.player.compensatedWorld.updateBlock(PLACED_BESIDE, LAVA);
+            s.settle();
+            s.f.player.yRot = PITCH_AT_BESIDE;
+            s.move(START, true);
+            s.endTick();
+            s.place(PLACED_BESIDE, Direction.UP);
+            assertEquals(Integer.valueOf(1), s.flags.get("AirLiquidPlace"), s.flags.toString());
+            assertTrue(s.f.player.compensatedWorld.holdsSupportServerLacks(PLACED_BESIDE));
+            s.place(PLACED_BESIDE, Direction.UP);
+            s.endTick();
+            assertEquals(0, s.placesHandled, "neither use reaches the server");
+            assertEquals(Integer.valueOf(1), s.flags.get("AirLiquidPlace"), s.flags.toString());
+            assertEquals(LAVA, s.world(PLACED_BESIDE));
+        }
+    }
+
+    @Test
+    void onlyASolidBlockTheClientHoldsOverTheServersLavaIsASupportTheServerLacks() throws Exception {
+        try (var s = new Session(12)) {
+            var world = s.f.player.compensatedWorld;
+            world.updateBlock(PLACED_BESIDE, LAVA);
+            world.holdClientOnly(PLACED_BESIDE, AIR, 1);
+            assertFalse(world.holdsSupportServerLacks(PLACED_BESIDE));
+            world.holdClientOnly(PLACED_BESIDE, STONE, 2);
+            assertTrue(world.holdsSupportServerLacks(PLACED_BESIDE));
+            assertFalse(world.holdsBlockServerLacks(PLACED_BESIDE), "the server holds a block there");
         }
     }
 
