@@ -53,6 +53,8 @@ public class PacketStateData {
     // it are cancelled: ServerGamePacketListenerImpl#hasClientLoaded drops them on vanilla.
     public boolean localPlayerTickedSinceSpawn = true;
     public int lastSlotSelected;
+    // The block state MultiPlayerGameMode#startDestroyBlock judged for the last START_DESTROY_BLOCK, before its own break.
+    public int startDestroyBlockState;
     // Packet-ordered mirror of LocalPlayer's active item state.  Checks must not
     // read Bukkit's server-thread active item because the attack/use ordering is
     // decided on the Netty packet stream.
