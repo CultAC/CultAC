@@ -6,7 +6,9 @@ import ac.cult.reload.host.HostEvents;
 import ac.cult.reload.host.HostLogs;
 import ac.cult.reload.host.LoaderVersions;
 import ac.cult.reload.host.VanillaChannelHook;
+import ac.cult.reload.integrations.GeyserConnections;
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
@@ -88,7 +90,7 @@ public final class CultFabricBootstrap implements DedicatedServerModInitializer 
                     line -> LOGGER.info("[CultAC] " + line),
                     null,
                     LoaderVersions.read(getClass().getResourceAsStream("/cult-host.json"), "fabric"));
-            runtimes.connectionResolver(ac.cult.reload.integrations.GeyserConnections::upstream);
+            runtimes.connectionResolver(GeyserConnections::upstream);
             var running =
                     new HostBootstrap(runtimes, new FabricNatives(server), line -> LOGGER.info("[CultAC] " + line));
             running.start(getClass().getResourceAsStream("/cult-runtime/default.jar"));
@@ -145,12 +147,11 @@ public final class CultFabricBootstrap implements DedicatedServerModInitializer 
 
     /** The game's own greedy string argument from 26.4, whose command tree rejects Brigadier's; Brigadier's before. */
     @SuppressWarnings("unchecked")
-    private static com.mojang.brigadier.arguments.ArgumentType<String> greedyString() {
+    private static ArgumentType<String> greedyString() {
         try {
-            return (com.mojang.brigadier.arguments.ArgumentType<String>)
-                    Class.forName("net.minecraft.commands.arguments.StringArgument")
-                            .getMethod("greedyString")
-                            .invoke(null);
+            return (ArgumentType<String>) Class.forName("net.minecraft.commands.arguments.StringArgument")
+                    .getMethod("greedyString")
+                    .invoke(null);
         } catch (ClassNotFoundException older) {
             return StringArgumentType.greedyString();
         } catch (ReflectiveOperationException failure) {

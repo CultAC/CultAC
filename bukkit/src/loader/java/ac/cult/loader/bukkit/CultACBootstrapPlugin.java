@@ -1,13 +1,20 @@
 package ac.cult.loader.bukkit;
 
 import ac.cult.reload.host.*;
+import ac.cult.reload.integrations.GeyserConnections;
 import ac.grim.grimac.api.*;
 import io.netty.channel.*;
+import io.netty.channel.local.LocalChannel;
+import io.netty.util.ReferenceCountUtil;
 import io.papermc.paper.network.ChannelInitializeListenerHolder;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
+import java.util.logging.Level;
 import net.kyori.adventure.key.Key;
 import org.bukkit.Bukkit;
 import org.bukkit.command.*;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -33,7 +40,7 @@ public final class CultACBootstrapPlugin extends JavaPlugin implements TabExecut
                     getLogger()::info,
                     Bukkit.getMinecraftVersion(),
                     LoaderVersions.read(getResource("plugin.yml"), "paper"));
-            runtimes.connectionResolver(ac.cult.reload.integrations.GeyserConnections::upstream);
+            runtimes.connectionResolver(GeyserConnections::upstream);
             updateCompletions = new UpdateCompletions(null, runtimes.updates(), "", Runnable::run);
             runtimes.loadInitial(getResource("cult-runtime/default.jar"));
             ChannelInitializeListenerHolder.addListener(INJECTOR, channel -> {
@@ -45,14 +52,13 @@ public final class CultACBootstrapPlugin extends JavaPlugin implements TabExecut
                         try {
                             // Geyser also opens a local dummy status connection at startup.
                             // Its real downstreams already belong to a pinned Bedrock session.
-                            boolean localGeyser = ctx.channel() instanceof io.netty.channel.local.LocalChannel
+                            boolean localGeyser = ctx.channel() instanceof LocalChannel
                                     && Bukkit.getPluginManager().isPluginEnabled("Geyser-Spigot");
                             runtimes.attach(ctx.channel(), null, localGeyser);
                         } catch (Throwable failure) {
-                            io.netty.util.ReferenceCountUtil.release(frame);
+                            ReferenceCountUtil.release(frame);
                             ctx.close();
-                            getLogger()
-                                    .log(java.util.logging.Level.SEVERE, "CultAC session attachment failed", failure);
+                            getLogger().log(Level.SEVERE, "CultAC session attachment failed", failure);
                             return;
                         }
                         ctx.pipeline().remove(this);
@@ -79,7 +85,7 @@ public final class CultACBootstrapPlugin extends JavaPlugin implements TabExecut
             }
             Bukkit.getGlobalRegionScheduler().runAtFixedRate(this, ignored -> runtimes.tick(), 1, 1);
             runtimes.onActivated(() -> Bukkit.getGlobalRegionScheduler().execute(this, () -> {
-                if (registerCommandRoots()) Bukkit.getOnlinePlayers().forEach(org.bukkit.entity.Player::updateCommands);
+                if (registerCommandRoots()) Bukkit.getOnlinePlayers().forEach(Player::updateCommands);
             }));
             registerCommandRoots();
         } catch (Exception failure) {
@@ -129,11 +135,11 @@ public final class CultACBootstrapPlugin extends JavaPlugin implements TabExecut
         }
     }
 
-    private java.nio.file.Path installedPlugin() {
+    private Path installedPlugin() {
         var loaded = getFile().toPath().toAbsolutePath();
         if (loaded.getParent().getFileName().toString().equals(".paper-remapped")) {
             var source = loaded.getParent().getParent().resolve(loaded.getFileName());
-            if (java.nio.file.Files.isRegularFile(source)) return source;
+            if (Files.isRegularFile(source)) return source;
         }
         return loaded;
     }
@@ -176,8 +182,8 @@ public final class CultACBootstrapPlugin extends JavaPlugin implements TabExecut
         try {
             var names = runtimes.players(args[1]).stream()
                     .map(Bukkit::getPlayer)
-                    .filter(java.util.Objects::nonNull)
-                    .map(org.bukkit.entity.Player::getName)
+                    .filter(Objects::nonNull)
+                    .map(Player::getName)
                     .toList();
             if (args.length == 2) {
                 sender.sendMessage(runtimes.status(args[1]));

@@ -5,6 +5,7 @@ import ac.cult.cultac.runtime.EngineRuntime;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.reload.api.*;
 import io.netty.channel.Channel;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -35,7 +36,7 @@ public final class PaperRuntimeEntrypoint implements RuntimeEntrypoint {
 
             public CompletionStage<Void> close() {
                 platform.onDisable();
-                return java.util.concurrent.CompletableFuture.completedFuture(null);
+                return CompletableFuture.completedFuture(null);
             }
 
             protected Sender sender(Object source) {

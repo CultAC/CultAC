@@ -28,6 +28,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.RejectedExecutionException;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -113,7 +114,7 @@ public abstract class VanillaLoader implements PlatformLoader {
     /** A native command sender as CultAC's sender: a command source, or a player who runs as their own source. */
     public Sender sender(Object source) {
         if (source instanceof CommandSourceStack stack) return senders.wrap(stack);
-        if (source instanceof net.minecraft.server.level.ServerPlayer player) return senders.player(player);
+        if (source instanceof ServerPlayer player) return senders.player(player);
         return senders.console();
     }
 

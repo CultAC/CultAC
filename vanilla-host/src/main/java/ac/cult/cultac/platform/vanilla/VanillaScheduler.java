@@ -9,11 +9,13 @@ import ac.cult.cultac.platform.api.scheduler.RegionScheduler;
 import ac.cult.cultac.platform.api.scheduler.TaskHandle;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
+import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.reload.host.HostEvents;
 import ac.grim.grimac.api.plugin.GrimPlugin;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.PriorityQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -81,7 +83,7 @@ public final class VanillaScheduler
             try {
                 task.run.run();
             } catch (Throwable failure) {
-                ac.cult.cultac.utils.anticheat.LogUtil.warn("CultAC server task failed", failure);
+                LogUtil.warn("CultAC server task failed", failure);
             }
             if (task.period > 0 && !task.cancelled) {
                 synchronized (this) {
@@ -95,7 +97,7 @@ public final class VanillaScheduler
     }
 
     private synchronized TaskHandle sync(Runnable run, long delayTicks, long periodTicks) {
-        if (closed) throw new java.util.concurrent.RejectedExecutionException("CultAC scheduler is closed");
+        if (closed) throw new RejectedExecutionException("CultAC scheduler is closed");
         var task = new Task(RuntimeEnvironment.guard(run), tick + Math.max(1, delayTicks), periodTicks, sequence++);
         queue.add(task);
         var host = RuntimeEnvironment.host();

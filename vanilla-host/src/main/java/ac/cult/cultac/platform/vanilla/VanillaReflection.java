@@ -2,6 +2,7 @@ package ac.cult.cultac.platform.vanilla;
 
 import io.netty.channel.Channel;
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import net.minecraft.network.Connection;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerCommonPacketListenerImpl;
@@ -33,7 +34,7 @@ final class VanillaReflection {
 
     private static Field field(Class<?> owner, Class<?> type) {
         for (Field candidate : owner.getDeclaredFields()) {
-            if (candidate.getType() != type || java.lang.reflect.Modifier.isStatic(candidate.getModifiers())) continue;
+            if (candidate.getType() != type || Modifier.isStatic(candidate.getModifiers())) continue;
             candidate.setAccessible(true);
             return candidate;
         }
