@@ -97,7 +97,4 @@ class AnalogSignalsParityTest {
         }
         return text.append("]}").toString();
     }
-    private static BlockEntityData jukebox(String disc) {
-        return entity("minecraft:jukebox", "{\"RecordItem\":{\"id\":\"" + disc + "\",\"count\":1}}");
-    }
 }
