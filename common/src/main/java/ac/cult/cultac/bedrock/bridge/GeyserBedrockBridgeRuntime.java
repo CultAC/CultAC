@@ -43,6 +43,7 @@ import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.collisions.BedrockClientBlockShapeMappings;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.floodgate.GeyserPresence;
 import ac.cult.cultac.utils.floodgate.GeyserUtil;
 import ac.cult.cultac.utils.latency.KeepAliveProcessor;
 import ac.cult.cultac.utils.math.Vec3;
@@ -187,7 +188,7 @@ public final class GeyserBedrockBridgeRuntime {
     }
 
     private static String geyserVersion() {
-        return ac.cult.cultac.utils.floodgate.GeyserPresence.version();
+        return GeyserPresence.version();
     }
 
     private static void initializeBridge() {
