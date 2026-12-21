@@ -17,17 +17,14 @@ import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.*;
-import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.data.ProtocolData;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundKeepAlive;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
-import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
@@ -267,10 +264,6 @@ class RecordCheckManagerDispatchTest {
         }
     }
 
-    private static ClientboundEntityMotion motion(int id) {
-        return new ClientboundEntityMotion(id, new Vec3d(0, 0, 0));
-    }
-
     @SuppressWarnings("unchecked")
     private static void replace(PacketReceiveEvent<?> event, ServerboundMovePlayer packet) {
         ((PacketReceiveEvent<ServerboundMovePlayer>) event).replace(packet);
@@ -320,14 +313,6 @@ class RecordCheckManagerDispatchTest {
     private record Ping(BiConsumer<PacketSendEvent<ClientboundPing>, ClientboundPing> action) implements CheckListener {
         @CultPacketHandler
         void send(PacketSendEvent<ClientboundPing> e, CultPlayer p, ClientboundPing r) {
-            action.accept(e, r);
-        }
-    }
-
-    private record Motion(BiConsumer<PacketSendEvent<ClientboundEntityMotion>, ClientboundEntityMotion> action)
-            implements CheckListener {
-        @CultPacketHandler
-        void send(PacketSendEvent<ClientboundEntityMotion> e, CultPlayer p, ClientboundEntityMotion r) {
             action.accept(e, r);
         }
     }

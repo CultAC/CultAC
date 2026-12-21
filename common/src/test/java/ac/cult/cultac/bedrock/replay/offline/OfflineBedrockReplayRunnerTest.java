@@ -885,17 +885,7 @@ public final class OfflineBedrockReplayRunnerTest {
 
     private record ReplayFrames(List<BedrockAuthInputFrame> frames, ReplayInjectionPlan injection) {}
 
-    private record ReplayInjectionPlan(List<ReplayMutation> mutations) {
-
-        private ReplayMutation mutation(MutationKind kind) {
-            for (ReplayMutation mutation : mutations) {
-                if (mutation.kind() == kind) {
-                    return mutation;
-                }
-            }
-            throw new IllegalArgumentException("Missing replay mutation " + kind);
-        }
-    }
+    private record ReplayInjectionPlan(List<ReplayMutation> mutations) {}
 
     private record ReplayMutation(
             MutationKind kind, int selectedIndex, long selectedTick, long followingTick, Vec3 extra) {
