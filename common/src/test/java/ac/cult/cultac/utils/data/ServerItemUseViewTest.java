@@ -181,7 +181,7 @@ class ServerItemUseViewTest {
     }
 
     @Test
-    void aReleaseAfterTheServerCompletedTheUseInAStallExcludesNothingMore() {
+    void aLateReleaseAfterAnEndInItsStallEndsTheUseAsOneBeforeTheEnd() {
         var h = new Harness();
         h.start(1);
         h.ticks(10, SLOWED, false);
@@ -189,11 +189,143 @@ class ServerItemUseViewTest {
         h.view.serverComplete(2, stallFrom + 22 * TICK, TICK);
         h.now = stallFrom + 48 * TICK;
         h.view.release(h.now);
+        assertEquals(11, h.last().expected(), 1e-9);
+        assertEquals(10, h.last().ticks());
+        assertEquals(1, h.last().debt(), 1e-9);
         h.view.tickEnd(UNSLOWED, 0, h.now);
         h.view.tickEnd(UNSLOWED, 0, h.now);
         h.view.acknowledge(2, h.now);
-        assertEquals(12, h.last().expected(), 1e-9);
-        assertEquals(2, h.last().debt(), 1e-9);
+        assertEquals(1, h.finished.size());
+        assertEquals(releasedAfterAStall(48).last().expected(), h.last().expected(), 1e-9);
+    }
+
+    /**
+     * A use the server completes inside a stall in the client's tick ends, then the held ticks with the client's
+     * release among them, before the client acknowledges the end.
+     */
+    private static Harness releasedInTheBurstAfterAnEndInTheStall(int usingTicks, ServerItemUseView.Evidence using) {
+        return stoppedInTheBurstAfterAnEndInTheStall(usingTicks, using, h -> h.view.release(h.now), 28);
+    }
+
+    private static Harness stoppedInTheBurstAfterAnEndInTheStall(
+            int usingTicks, ServerItemUseView.Evidence using, Consumer<Harness> stop, int unslowedAfter) {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(2, SLOWED, false);
+        long stallFrom = h.now;
+        h.view.serverComplete(2, stallFrom + 30 * TICK, TICK);
+        h.now = stallFrom + 46 * TICK;
+        for (int i = 0; i < usingTicks; i++) h.view.tickEnd(using, 0, h.now);
+        stop.accept(h);
+        for (int i = 0; i < unslowedAfter; i++) h.view.tickEnd(UNSLOWED, 0, h.now);
+        h.view.acknowledge(2, h.now);
+        return h;
+    }
+
+    /** The same held ticks with no stop: the debt a swap or slot change in the burst leaves unchanged. */
+    private static ServerItemUseView.Outcome heldWithoutAStop(int usingTicks, int unslowedAfter) {
+        return stoppedInTheBurstAfterAnEndInTheStall(usingTicks, SLOWED, h -> {}, unslowedAfter)
+                .last();
+    }
+
+    private static void assertSameOutcome(ServerItemUseView.Outcome expected, Harness h) {
+        assertEquals(1, h.finished.size());
+        assertEquals(expected.expected(), h.last().expected(), 1e-9);
+        assertEquals(expected.ticks(), h.last().ticks());
+        assertEquals(expected.unslowed(), h.last().unslowed());
+        assertEquals(expected.debt(), h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aSwapOpeningTheBurstAfterAnEndInTheStallLeavesTheUnslowedTicksOwed() {
+        // Minecraft#handleKeybinds only sends the swap: the client keeps using until it processes the server's end.
+        var h = stoppedInTheBurstAfterAnEndInTheStall(0, SLOWED, s -> s.view.swapHands(s.now), 32);
+        assertSameOutcome(heldWithoutAStop(0, 32), h);
+        assertEquals(32, h.last().unslowed());
+        assertEquals(30, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aSwapAmongTheHeldTicksAfterAnEndInTheStallLeavesTheUnslowedTicksOwed() {
+        var h = stoppedInTheBurstAfterAnEndInTheStall(3, SLOWED, s -> s.view.swapHands(s.now), 28);
+        assertSameOutcome(heldWithoutAStop(3, 28), h);
+        assertEquals(28, h.last().unslowed());
+        assertTrue(h.last().debt() > 0);
+    }
+
+    @Test
+    void aSlotChangeToASameItemStackAfterAnEndInTheStallLeavesTheUnslowedTicksOwed() {
+        // LivingEntity#updatingUsingItem continues the use while the selected stack is the same item.
+        var h = stoppedInTheBurstAfterAnEndInTheStall(3, SLOWED, s -> s.view.selectSlot(3, 0, s.now), 28);
+        assertSameOutcome(heldWithoutAStop(3, 28), h);
+        assertEquals(28, h.last().unslowed());
+        assertTrue(h.last().debt() > 0);
+    }
+
+    @Test
+    void aSlotChangeOpeningTheBurstAfterAnEndInTheStallLeavesTheUnslowedTicksOwed() {
+        var h = stoppedInTheBurstAfterAnEndInTheStall(0, SLOWED, s -> s.view.selectSlot(3, 0, s.now), 32);
+        assertSameOutcome(heldWithoutAStop(0, 32), h);
+        assertEquals(30, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aReleaseOpeningTheBurstAfterAnEndInTheStallEndsItsUseThere() {
+        var h = stoppedInTheBurstAfterAnEndInTheStall(0, SLOWED, s -> s.view.release(s.now), 32);
+        assertEquals(1, h.finished.size());
+        assertEquals(3, h.last().expected(), 1e-9);
+        assertEquals(2, h.last().ticks());
+        assertEquals(0, h.last().unslowed());
+        assertEquals(1, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aReleaseBeforeTheClientProcessedAnEndInAStallEndsItsUseThere() {
+        // Minecraft#handleKeybinds releases only while the client uses; the ticks after it are not the use's.
+        var h = releasedInTheBurstAfterAnEndInTheStall(3, SLOWED);
+        assertEquals(1, h.finished.size());
+        assertEquals(5, h.last().expected(), 1e-9);
+        assertEquals(5, h.last().ticks());
+        assertEquals(0, h.last().unslowed());
+        assertEquals(0, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void anUnslowedUseHeldPastTheServersEndInAStallStillOwesItsTime() {
+        var h = releasedInTheBurstAfterAnEndInTheStall(32, UNSLOWED);
+        assertEquals(32, h.last().expected(), 1e-9);
+        assertEquals(34, h.last().ticks());
+        assertEquals(32, h.last().unslowed());
+        assertEquals(30, h.last().debt(), 1e-9);
+    }
+
+    @Test
+    void aReleaseAfterAnEndOutsideAStallLeavesTheUseOpenUntilItsProof() {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(30, SLOWED, false);
+        h.view.serverComplete(2, h.now + TICK, TICK);
+        h.ticks(2, UNSLOWED, false);
+        h.view.release(h.now);
+        assertTrue(h.finished.isEmpty());
+        h.ticks(1, UNSLOWED, false);
+        h.view.acknowledge(2, h.now);
+        assertEquals(33, h.last().ticks());
+        assertEquals(3, h.last().unslowed());
+    }
+
+    @Test
+    void aReleaseAfterAStallThatEndedBeforeTheServersEndLeavesTheUseOpen() {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(10, SLOWED, false);
+        h.now += 48 * TICK;
+        h.view.tickEnd(SLOWED, 0, h.now);
+        h.ticks(5, SLOWED, false);
+        h.view.serverComplete(2, h.now, TICK);
+        h.ticks(1, UNSLOWED, false);
+        h.view.release(h.now);
+        assertTrue(h.finished.isEmpty());
     }
 
     @Test

@@ -64,7 +64,12 @@ import java.util.function.Supplier;
  * a stall within the server's use is not charged; the late tick end and every counted tick end after it each charge
  * back one period less the part of its own gap the use already charges, so ticks withheld and sent later pay for the
  * time they cover however they are spaced. A release, swap or slot change sent before the late tick end opens that
- * tick's stall itself.
+ * tick's stall itself. A client sends a release only while it still uses (Minecraft#handleKeybinds), and
+ * LivingEntity#completeUsingItem changes nothing on a client that stopped, so a release that arrives after an end the
+ * server sent inside the stall, before the client acknowledged that end, ends the client's use at the release. A swap
+ * or slot change is sent whether or not the client uses, and the client keeps using after a swap (only the server
+ * swaps) or a change to a same-item stack (LivingEntity#updatingUsingItem), so after the server's end it leaves the
+ * use open until the end's proof.
  *
  * <p>Owner-thread only. Times are local nanoseconds at this connection, never client claims.
  */
@@ -276,6 +281,11 @@ public final class ServerItemUseView {
         long stalled(long at) {
             if (stallFrom == Long.MIN_VALUE) return stalledEarlier;
             return stalledEarlier + Math.max(0, Math.min(at, stallTo) - stallFrom - stallCharged);
+        }
+
+        /** Whether the server ended the use inside the latest stall. */
+        boolean endedInStall() {
+            return stallFrom != Long.MIN_VALUE && stallFrom < serverEnd && serverEnd <= stallTo;
         }
 
         void rebase(long at) {
@@ -574,12 +584,12 @@ public final class ServerItemUseView {
             candidate.pausedAt = Long.MIN_VALUE;
             candidate.clientCanStart = true;
         }
-        stopAtArrival("release", false, now, false);
+        stopAtArrival("release", false, now, false, true);
     }
 
     /** SWAP_ITEM_WITH_OFFHAND: the server swaps hands and stops use. */
     public void swapHands(long now) {
-        stopAtArrival("swap hands", false, now, false);
+        stopAtArrival("swap hands", false, now, false, false);
     }
 
     /** ServerboundSetCarriedItem. handleSetCarriedItem stops MAIN_HAND use on a different slot. */
@@ -587,7 +597,7 @@ public final class ServerItemUseView {
         if (slot < 0 || slot > 8) return;
         // Minecraft#tick sends the selected slot before handleKeybinds, after a scroll or key
         // selected it locally, so the client's last claimed use tick may already be unslowed.
-        if (serverSlot(fallback) != slot) stopAtArrival("select slot " + slot, true, now, true);
+        if (serverSlot(fallback) != slot) stopAtArrival("select slot " + slot, true, now, true, false);
         serverSlot = slot;
     }
 
@@ -764,7 +774,8 @@ public final class ServerItemUseView {
         lastTickEnd = Long.MIN_VALUE;
     }
 
-    private void stopAtArrival(String cause, boolean mainHandOnly, long now, boolean lastTickMayBeLocal) {
+    private void stopAtArrival(
+            String cause, boolean mainHandOnly, long now, boolean lastTickMayBeLocal, boolean sentWhileUsing) {
         if (localUse != null && !(mainHandOnly && localUse.offhand)) localUse = null;
         int ended = 0;
         for (Candidate candidate : candidates) {
@@ -778,7 +789,11 @@ public final class ServerItemUseView {
         }
         int endedCandidates = ended;
         if (ended > 0) trace(() -> cause + " ends " + endedCandidates + " unconfirmed candidate(s)");
-        if (session == null || !session.serverActive() || (mainHandOnly && session.offhand)) return;
+        if (session == null || (mainHandOnly && session.offhand)) return;
+        if (!session.serverActive()) {
+            if (sentWhileUsing) stopAfterServerEnd(cause, now, lastTickMayBeLocal);
+            return;
+        }
         pendingClear = true;
         if (session.awaitingStart()) {
             trace(() -> cause + " ends the use before the client started: charged at its start");
@@ -802,6 +817,17 @@ public final class ServerItemUseView {
         }
         trace(() -> cause + " ends the use at " + at(now));
         session.serverEnd = now;
+        finish(session, lastTickMayBeLocal);
+    }
+
+    /** A release of a use the server ended and the client has not acknowledged ending. */
+    private void stopAfterServerEnd(String cause, long now, boolean lastTickMayBeLocal) {
+        if (session.paused()) return;
+        boolean late = lastTickEnd != Long.MIN_VALUE && now - lastTickEnd > STALL_PERIODS * session.maxPeriod;
+        if (late ? session.serverEnd <= Math.max(lastTickEnd, session.start) : !session.endedInStall()) return;
+        if (late) session.arrival(lastTickEnd, now - lastTickEnd, now);
+        trace(() -> cause + " ends the client's use before it processed the server's end in a stall, after ticks="
+                + session.ticks);
         finish(session, lastTickMayBeLocal);
     }
 
