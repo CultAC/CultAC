@@ -3,21 +3,36 @@ package ac.cult.cultac.network;
 import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.data.InteractionRegistries;
 import ac.cult.blocksim.data.nbt.BinaryNbt;
+import ac.cult.blocksim.data.nbt.CanonicalSnbt;
+import ac.cult.blocksim.data.nbt.NbtJson;
 import ac.cult.blocksim.data.nbt.NbtValue;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.events.packets.PacketServerRegistries;
+import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.codec.ObservedPacketValues;
+import ac.cult.cultac.network.codec.WireRegistryState;
 import ac.cult.cultac.network.packet.RegistryData;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.*;
 import ac.cult.cultac.protocol.data.ProtocolData;
+import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.blockplace.ClientBlockActions;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.inventory.Inventory;
+import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
+import ac.cult.cultac.utils.latency.ClientWorldRegistries;
+import ac.cult.cultac.utils.math.Vec3;
+import com.google.gson.JsonPrimitive;
 import io.netty.buffer.*;
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -64,8 +79,7 @@ class ReceivedRegistryDataTest {
         finish(state);
         assertEquals(Map.of("test:replacement", List.of()), state.receivedRegistries());
         assertEquals(2, snapshot.get("test:registry").size(), "An already-published generation remains immutable");
-        var names = new ac.cult.cultac.network.codec.WireRegistryState(
-                ProtocolVersion.V1_21_3, ac.cult.cultac.network.codec.ModelRegistryNamesState::defaults);
+        var names = new WireRegistryState(ProtocolVersion.V1_21_3, ModelRegistryNamesState::defaults);
         names.append(new WireValueDecoder.RegistryValues("minecraft:enchantment", List.of(custom)));
         names.beginConfiguration();
         assertEquals(
@@ -80,8 +94,7 @@ class ReceivedRegistryDataTest {
 
     @Test
     void nativeAndOlderPacketPathsRetainCustomRawNbtAndKnownPackReferences() {
-        var world = new ac.cult.cultac.utils.latency.ClientWorldRegistries(
-                ac.cult.cultac.utils.latency.ClientWorldRegistries.modelDefaults());
+        var world = new ClientWorldRegistries(ClientWorldRegistries.modelDefaults());
         var runtime = TestProtocolRuntime.create(ProtocolData.load(ProtocolVersion.MODEL));
         var type = runtime.typeForKey("clientbound.registry_data");
         byte[] raw = BinaryNbt.write(new NbtValue.Compound(Map.of(
@@ -109,7 +122,7 @@ class ReceivedRegistryDataTest {
                         : (RegistryData) new ObservedPacketValues(
                                         ProtocolCodecs.decoder(),
                                         version,
-                                        ac.cult.cultac.network.codec.ModelRegistryNamesState::defaults,
+                                        ModelRegistryNamesState::defaults,
                                         world::painting,
                                         () -> new int[] {0, 256})
                                 .read(input, codecContext);
@@ -132,46 +145,43 @@ class ReceivedRegistryDataTest {
             player.gamemode = GameMode.SURVIVAL;
             player.registryState = new ClientComponentRegistries();
             var helmet = OfflineCultTestBootstrap.item("minecraft:iron_helmet");
-            helmet.setComponent(
-                    "minecraft:enchantments",
-                    ac.cult.blocksim.data.nbt.CanonicalSnbt.parse("{'minecraft:binding_curse':1}"));
+            helmet.setComponent("minecraft:enchantments", CanonicalSnbt.parse("{'minecraft:binding_curse':1}"));
             var storage = player.getInventory().inventory.getInventoryStorage();
             storage.setItem(Inventory.SLOT_HELMET, helmet);
             storage.setItem(Inventory.HOTBAR_OFFSET, OfflineCultTestBootstrap.item("minecraft:diamond_helmet"));
             ClientBlockActions.use(player, Hand.MAIN_HAND);
             assertSame(
-                    ac.cult.cultac.utils.inventory.ItemUtil.modelItems().item("minecraft:iron_helmet"),
+                    ItemUtil.modelItems().item("minecraft:iron_helmet"),
                     storage.getItem(Inventory.SLOT_HELMET).getItem());
             var oldBindings = player.registryState.blockSimulatorRegistries(DataTables.defaults());
-            var received = ac.cult.blocksim.data.InteractionRegistries.defaults()
-                    .resolve("enchantment", new com.google.gson.JsonPrimitive("minecraft:binding_curse"))
+            var received = InteractionRegistries.defaults()
+                    .resolve("enchantment", new JsonPrimitive("minecraft:binding_curse"))
                     .getAsJsonObject();
             received.remove("effects"); // An omitted effects field defaults to EMPTY.
             player.registryState.beginConfiguration();
-            new ac.cult.cultac.events.packets.PacketServerRegistries()
+            new PacketServerRegistries()
                     .onRegistryData(
                             null,
                             player,
                             new RegistryData(
                                     "minecraft:enchantment",
                                     List.of(new WireValueDecoder.RegistryEntry(
-                                            "minecraft:binding_curse",
-                                            BinaryNbt.write(ac.cult.blocksim.data.nbt.NbtJson.literal(received))))));
+                                            "minecraft:binding_curse", BinaryNbt.write(NbtJson.literal(received))))));
             assertSame(oldBindings, player.registryState.blockSimulatorRegistries(DataTables.defaults()));
             finish(player.registryState);
             assertNotSame(oldBindings, player.registryState.blockSimulatorRegistries(DataTables.defaults()));
             ClientBlockActions.use(player, Hand.MAIN_HAND);
             assertSame(
-                    ac.cult.cultac.utils.inventory.ItemUtil.modelItems().item("minecraft:diamond_helmet"),
+                    ItemUtil.modelItems().item("minecraft:diamond_helmet"),
                     storage.getItem(Inventory.SLOT_HELMET).getItem());
             assertSame(
-                    ac.cult.cultac.utils.inventory.ItemUtil.modelItems().item("minecraft:iron_helmet"),
+                    ItemUtil.modelItems().item("minecraft:iron_helmet"),
                     storage.getItem(Inventory.HOTBAR_OFFSET).getItem());
             assertTrue(
                     new ClientComponentRegistries()
                             .blockSimulatorRegistries(DataTables.defaults())
                             .interactions()
-                            .resolve("enchantment", new com.google.gson.JsonPrimitive("minecraft:binding_curse"))
+                            .resolve("enchantment", new JsonPrimitive("minecraft:binding_curse"))
                             .getAsJsonObject()
                             .getAsJsonObject("effects")
                             .has("minecraft:prevent_armor_change"),
@@ -180,7 +190,7 @@ class ReceivedRegistryDataTest {
     }
 
     @Test
-    void modelNbtPreservesNumericKindsArraysAndHeterogeneousListElements() throws java.io.IOException {
+    void modelNbtPreservesNumericKindsArraysAndHeterogeneousListElements() throws IOException {
         var input = Unpooled.buffer();
         NbtValue.Compound parsed;
         try {
@@ -243,10 +253,9 @@ class ReceivedRegistryDataTest {
                 player.x = .5;
                 player.y = 64;
                 player.z = -2;
-                player.boundingBox = new ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox(
-                        .2, 64, -2.3, .8, 65.8, -1.7, false);
+                player.boundingBox = new SimpleCollisionBox(.2, 64, -2.3, .8, 65.8, -1.7, false);
                 player.compensatedWorld.ensureValidationChunkLoaded(0, 0);
-                var pos = new ac.cult.cultac.protocol.value.BlockPos(1, 63, 1);
+                var pos = new BlockPos(1, 63, 1);
                 player.registryState = new ClientComponentRegistries();
                 for (boolean consume : List.of(false, true)) {
                     var rule = new NbtValue.Compound(Map.of(
@@ -270,9 +279,8 @@ class ReceivedRegistryDataTest {
                     var ownedItem = OfflineCultTestBootstrap.item("minecraft:stick", 3);
                     ownedItem.setComponent("minecraft:block_transformer", new NbtValue.Text("minecraft:shovel"));
                     player.getInventory().inventory.setHeldItem(ownedItem);
-                    var place = new ac.cult.cultac.utils.anticheat.update.BlockPlace(
-                            player, Hand.MAIN_HAND, pos, ac.cult.cultac.protocol.value.Direction.UP, ownedItem, null);
-                    place.setCursor(new ac.cult.cultac.utils.math.Vec3(.5, 1, .5));
+                    var place = new BlockPlace(player, Hand.MAIN_HAND, pos, Direction.UP, ownedItem, null);
+                    place.setCursor(new Vec3(.5, 1, .5));
                     ClientBlockActions.useOn(player, place);
                     // BlockTransformer#transform sets the block on the client before 26.4, and from it only on the
                     // server; the client consumes the stack on both.
@@ -289,7 +297,7 @@ class ReceivedRegistryDataTest {
         }
     }
 
-    private static void field(ByteBuf output, int type, String name) throws java.io.IOException {
+    private static void field(ByteBuf output, int type, String name) throws IOException {
         output.writeByte(type);
         new ByteBufOutputStream(output).writeUTF(name);
     }

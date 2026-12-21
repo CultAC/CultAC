@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsL;
+import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -13,13 +14,14 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerAction;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 class BadPacketsLTest {
-    @org.junit.jupiter.api.BeforeAll
+    @BeforeAll
     static void registerVerboseTags() {
         // The plugin registers {digging_lower} at startup through VerboseCodecs' initializer.
-        ac.cult.cultac.checks.impl.verbose.VerboseCodecs.digging(PlayerAction.DROP_ITEM);
+        VerboseCodecs.digging(PlayerAction.DROP_ITEM);
     }
 
     @Test

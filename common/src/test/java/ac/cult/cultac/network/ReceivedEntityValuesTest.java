@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.codec.ObservedPacketValues;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.InventoryPackets;
@@ -17,6 +18,7 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.math.Vec3;
+import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import org.junit.jupiter.api.Test;
 
@@ -99,11 +101,9 @@ class ReceivedEntityValuesTest {
         }
     }
 
-    private static void writeDefaultItem(io.netty.buffer.ByteBuf output, String key) {
+    private static void writeDefaultItem(ByteBuf output, String key) {
         Wire.writeVarInt(output, 1);
-        Wire.writeVarInt(
-                output,
-                ac.cult.cultac.network.codec.ModelRegistryNamesState.defaults().id("minecraft:item", key));
+        Wire.writeVarInt(output, ModelRegistryNamesState.defaults().id("minecraft:item", key));
         Wire.writeVarInt(output, 0);
         Wire.writeVarInt(output, 0);
     }

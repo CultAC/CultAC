@@ -21,13 +21,9 @@ class PacketRoutesTest {
             ProtocolData data = ProtocolData.load(version);
             PacketDispatcher routes = new PacketDispatcher(ProtocolRuntime.create(data));
             routes.register(batch -> batch.receive(
-                    ServerboundPackets.MOVE_PLAYER,
-                    ac.cult.cultac.network.event.PacketListenerPriority.NORMAL,
-                    (event, player, packet) -> {}));
+                    ServerboundPackets.MOVE_PLAYER, PacketListenerPriority.NORMAL, (event, player, packet) -> {}));
             routes.register(batch -> batch.receive(
-                    ServerboundPackets.KEEP_ALIVE,
-                    ac.cult.cultac.network.event.PacketListenerPriority.NORMAL,
-                    (event, player, packet) -> {}));
+                    ServerboundPackets.KEEP_ALIVE, PacketListenerPriority.NORMAL, (event, player, packet) -> {}));
             for (PacketType<?> type : List.of(ServerboundPackets.MOVE_PLAYER, ServerboundPackets.KEEP_ALIVE)) {
                 for (String name : type.wireNames(data)) {
                     for (ConnectionPhase phase : type.phases()) {
@@ -63,9 +59,7 @@ class PacketRoutesTest {
         PacketDispatcher.Route structural = new PacketDispatcher.Route(ClientboundPackets.BUNDLE_DELIMITER, null, null);
         assertEquals(structural, routes.get(PacketDirection.CLIENTBOUND, ConnectionPhase.PLAY, bundle));
         routes.register(batch -> batch.send(
-                ClientboundPackets.BUNDLE_DELIMITER,
-                ac.cult.cultac.network.event.PacketListenerPriority.NORMAL,
-                (event, player, packet) -> {}));
+                ClientboundPackets.BUNDLE_DELIMITER, PacketListenerPriority.NORMAL, (event, player, packet) -> {}));
         assertNotNull(routes.get(PacketDirection.CLIENTBOUND, ConnectionPhase.PLAY, bundle)
                 .send());
         routes.clear();
@@ -73,10 +67,8 @@ class PacketRoutesTest {
 
         int ping =
                 data.packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND).id("minecraft:ping");
-        routes.register(batch -> batch.send(
-                ClientboundPackets.PING,
-                ac.cult.cultac.network.event.PacketListenerPriority.NORMAL,
-                (event, player, packet) -> {}));
+        routes.register(batch ->
+                batch.send(ClientboundPackets.PING, PacketListenerPriority.NORMAL, (event, player, packet) -> {}));
         assertSame(
                 ClientboundPackets.PING,
                 routes.get(PacketDirection.CLIENTBOUND, ConnectionPhase.PLAY, ping)
@@ -100,10 +92,8 @@ class PacketRoutesTest {
                 source.codec());
         assertThrows(
                 IllegalArgumentException.class,
-                () -> routes.register(batch -> batch.receive(
-                        foreign,
-                        ac.cult.cultac.network.event.PacketListenerPriority.NORMAL,
-                        (event, player, packet) -> {})));
+                () -> routes.register(
+                        batch -> batch.receive(foreign, PacketListenerPriority.NORMAL, (event, player, packet) -> {})));
     }
 
 }

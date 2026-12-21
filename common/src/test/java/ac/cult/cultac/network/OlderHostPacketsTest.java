@@ -10,6 +10,7 @@ import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.packet.RegistryTags;
 import ac.cult.cultac.network.packet.WorldPackets;
 import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.MalformedPacketException;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.data.ModelRegistryData;
@@ -61,7 +62,7 @@ class OlderHostPacketsTest {
                     List.of(model.id(registry, source.name(0)), model.id(registry, source.name(source.size() - 1))),
                     entries.get("test:mixed"));
             assertEquals(List.of(), entries.get("test:empty"));
-            assertThrows(ac.cult.cultac.protocol.MalformedPacketException.class, () -> source.name(60));
+            assertThrows(MalformedPacketException.class, () -> source.name(60));
         }
     }
 

@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsC;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsR;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsO;
@@ -353,7 +354,7 @@ class VehiclePassengerChecksTest {
         return f;
     }
 
-    private static <T extends ac.cult.cultac.checks.Check> T enabled(JavaTickFixture f, Class<T> type) {
+    private static <T extends Check> T enabled(JavaTickFixture f, Class<T> type) {
         f.player.setExperimentalChecks(true);
         T check = f.player.checkManager.getCheck(type);
         check.setEnabled(true);

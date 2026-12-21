@@ -14,6 +14,7 @@ import ac.cult.cultac.checks.impl.prediction.checks.VehicleOffsetCheck;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
+import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.WorldPackets.TimeUpdate;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -184,7 +185,7 @@ class VehiclePassengerReceiptTest {
     @ValueSource(booleans = {false, true})
     void capturedLandingKeepsRiddenAccelerationBeforeTheUpdateReceipt(boolean rear) throws Exception {
         try (var f = mounted(rear, true)) {
-            Class.forName(ac.cult.cultac.checks.impl.verbose.VerboseCodecs.class.getName());
+            Class.forName(VerboseCodecs.class.getName());
             var p = f.player;
             p.compensatedEntities.vehicles.setServerVehicle(CAMEL, new int[] {p.entityID}, UPDATE);
             p.packetStateData.markVehicleMove(true);
@@ -207,8 +208,8 @@ class VehiclePassengerReceiptTest {
             // Captured dry, airborne carry and horizontal displacement at tick 42989. This component test supplies
             // the captured speed and compares X/Z only; it does not reconstruct the missing terrain/collision state.
             Vec3 carry = new Vec3(.17088685196839976, -.3766304982386517, .0931331663597394);
-            var method = VelocityTransformer.class.getDeclaredMethod(
-                    "applyRideableInput", ac.cult.cultac.player.CultPlayer.class, List.class);
+            var method =
+                    VelocityTransformer.class.getDeclaredMethod("applyRideableInput", CultPlayer.class, List.class);
             method.setAccessible(true);
             @SuppressWarnings("unchecked")
             var candidates =

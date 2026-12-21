@@ -12,7 +12,9 @@ import ac.cult.blocksim.interaction.Hand;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.blockplace.ClientBlockActions;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import org.junit.jupiter.api.Test;
 
 class GrowingPlantPlacementTest {
@@ -101,8 +103,8 @@ class GrowingPlantPlacementTest {
         player.x = .5;
         player.y = 64;
         player.z = -3;
-        player.gamemode = ac.cult.cultac.protocol.value.GameMode.SURVIVAL;
-        player.boundingBox = ac.cult.cultac.utils.nmsutil.GetBoundingBox.getCollisionBoxForPlayer(player, .5, 64, -3);
+        player.gamemode = GameMode.SURVIVAL;
+        player.boundingBox = GetBoundingBox.getCollisionBoxForPlayer(player, .5, 64, -3);
         player.getInventory()
                 .inventory
                 .setHeldItem(OfflineCultTestBootstrap.item(

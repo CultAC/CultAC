@@ -16,6 +16,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityFirework;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.ReachUtils;
 import java.util.List;
@@ -201,7 +202,7 @@ class JavaFireworkTickOrderTest {
         }
     }
 
-    private static Vec3 boost(Vec3 velocity, ac.cult.cultac.utils.math.Vector3dm look) {
+    private static Vec3 boost(Vec3 velocity, Vector3dm look) {
         return velocity.add(
                 look.getX() * 0.1 + (look.getX() * 1.5 - velocity.x) * 0.5,
                 look.getY() * 0.1 + (look.getY() * 1.5 - velocity.y) * 0.5,

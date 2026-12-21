@@ -4,10 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.Box;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.collisions.ClientBlockShapes;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
@@ -34,19 +36,12 @@ class JavaVoxelCollisionTest {
                 var shape = fixture.player
                         .compensatedWorld
                         .geometry()
-                        .movingPiston(
-                                state,
-                                new BlockPos(4, 64, 4),
-                                ac.cult.cultac.protocol.value.Direction.EAST,
-                                true,
-                                false,
-                                .5F,
-                                null);
+                        .movingPiston(state, new BlockPos(4, 64, 4), Direction.EAST, true, false, .5F, null);
                 // Original PistonMovingBlockEntity shifts the client's bulb half a block west.
                 // Through 1.21.4, PitcherCropBlock tests age before half; later clients return empty.
                 if (client.isOlderThan(ClientVersion.V_1_21_5)) {
                     assertEquals(
-                            List.of(new ac.cult.blocksim.data.Box(.3125, -.0625, .3125, .6875, .1875, .6875)),
+                            List.of(new Box(.3125, -.0625, .3125, .6875, .1875, .6875)),
                             fixture.player
                                     .compensatedWorld
                                     .geometry()
@@ -54,7 +49,7 @@ class JavaVoxelCollisionTest {
                                     .boxes(),
                             client.toString());
                     assertEquals(
-                            List.of(new ac.cult.blocksim.data.Box(-.1875, -.0625, .3125, .1875, .1875, .6875)),
+                            List.of(new Box(-.1875, -.0625, .3125, .1875, .1875, .6875)),
                             shape.boxes(),
                             client.toString());
                 } else assertTrue(shape.isEmpty(), client.toString());

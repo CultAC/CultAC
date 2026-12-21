@@ -441,7 +441,7 @@ class DismountRideStateTest {
             f.place(SEAT, new Vec3(0, FALL, 0));
             f.player.compensatedEntities.addEntity(VEHICLE, EntityTypeIds.ARMOR_STAND, SEAT, 0, 0, 0);
             PacketEntity tracked = f.player.compensatedEntities.getEntity(VEHICLE);
-            var boxes = new java.util.ArrayList<SimpleCollisionBox>();
+            var boxes = new ArrayList<SimpleCollisionBox>();
             boxes.add(GetBoundingBox.getPacketEntityBoundingBox(f.player, .5, FLOOR_Y, .5, tracked));
             boxes.add(GetBoundingBox.getPacketEntityBoundingBox(f.player, 4.5, FLOOR_Y, .5, tracked));
             PacketEntity vehicle = new PacketEntity(f.player, VEHICLE, EntityTypeIds.ARMOR_STAND, .5, FLOOR_Y, .5) {

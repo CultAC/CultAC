@@ -30,9 +30,11 @@ import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.ClientBlockEntityPass;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class JavaLatePistonStateTest {
     private static final BlockRegistry BLOCKS = DataTables.defaults().registry();
@@ -151,8 +153,8 @@ class JavaLatePistonStateTest {
             Vec3 first = new Vec3(0.5 + (double) (0.6F / 2) + 0.01, start.y + falling, start.z);
             var one = f.tick(first, false);
             assertTrue(exact(one), describe(one));
-            var firstCarry = java.util.Set.copyOf(
-                    f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels());
+            var firstCarry =
+                    Set.copyOf(f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels());
             Vec3 second = first.add(0.5, climb, 0);
             var two = f.tick(second, false);
             assertTrue(
@@ -222,7 +224,7 @@ class JavaLatePistonStateTest {
     }
 
     @ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @ValueSource(booleans = {false, true})
     void aPistonAcrossASneakingEdgePreservesTheUnshortenedVelocity(boolean diagonal) throws Exception {
         try (var f = new JavaTickFixture()) {
             for (int x = 1; x <= 8; x++)

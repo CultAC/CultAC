@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.BlockRegistry;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.bedrock.player.BedrockPlayerState;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -18,8 +19,7 @@ import org.junit.jupiter.api.Test;
 
 /** A Bedrock client holds the stand-in block its Geyser session sends, as an older Java client holds Via's. */
 class BedrockClientBlockStatesTest {
-    private static final ac.cult.blocksim.data.BlockRegistry REGISTRY =
-            DataTables.defaults().registry();
+    private static final BlockRegistry REGISTRY = DataTables.defaults().registry();
 
     @Test
     void theWorldHoldsTheStandInTheSessionSends() throws Exception {

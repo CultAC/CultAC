@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
@@ -45,8 +46,7 @@ class JavaEntityChunkTickOrderTest {
             names = {"V_1_21_4", "V_1_21_11", "V_26_3"})
     void anUnloadedEntityDoesNotTickAndReloadAppendsIt(ClientVersion version) throws Exception {
         try (var f = new JavaTickFixture()) {
-            JavaTickFixture.setField(
-                    ac.cult.cultac.player.CultPlayer.class, f.player, "resolvedClientVersion", version);
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
             var world = f.player.compensatedWorld;
             var entities = f.player.compensatedEntities;
             var chunk = world.getChunk(0, 1);

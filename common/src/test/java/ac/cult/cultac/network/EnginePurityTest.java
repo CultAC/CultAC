@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -16,7 +17,7 @@ class EnginePurityTest {
 
     @Test
     void sharedEngineUsesOwnedTypesAndNeverDefinesClasses() throws Exception {
-        for (String directory : System.getProperty("cult.pureClassDirectories").split(java.io.File.pathSeparator)) {
+        for (String directory : System.getProperty("cult.pureClassDirectories").split(File.pathSeparator)) {
             Path root = Path.of(directory);
             try (var paths = Files.walk(root)) {
                 var classes =

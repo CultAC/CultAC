@@ -3,6 +3,7 @@ package ac.cult.cultac.network;
 import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.manager.player.SetbackFixtures;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -101,9 +102,8 @@ class JavaGlideStopTest {
             var player = fixture.player;
             var start = new Vec3(4.5, 64.2, 4.5);
             prepare(player, start, ClientVersion.V_26_3);
-            int wetScaffold = ac.cult.blocksim.data.DataTables.defaults()
-                    .registry()
-                    .with(BlockIds.SCAFFOLDING.defaultState(), "waterlogged", "true");
+            int wetScaffold =
+                    DataTables.defaults().registry().with(BlockIds.SCAFFOLDING.defaultState(), "waterlogged", "true");
             player.compensatedWorld.updateBlock(BlockPos.containing(start.x, start.y, start.z), wetScaffold);
             // Let the fixture's block-change timing uncertainty expire at client tick boundaries.
             for (int tick = 0; tick < 3; tick++) player.compensatedWorld.removeInvalidPistonLikeStuff();

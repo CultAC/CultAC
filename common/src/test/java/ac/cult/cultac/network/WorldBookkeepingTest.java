@@ -184,12 +184,10 @@ class WorldBookkeepingTest {
                 var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
             var world = player.compensatedWorld;
-            int stone = ac.cult.blocksim.data.DataTables.defaults()
-                    .registry()
-                    .block("minecraft:stone")
-                    .defaultState();
+            int stone =
+                    DataTables.defaults().registry().block("minecraft:stone").defaultState();
             for (int x = 0; x < 3; x++) world.ensureValidationChunkLoaded(x, 0);
-            var pending = (java.util.Map<?, ?>) field(world, "pendingReinternSections");
+            var pending = (Map<?, ?>) field(world, "pendingReinternSections");
             var random = new Random(7);
             int bounded = 0;
             for (int step = 0; step < 3000; step++) {

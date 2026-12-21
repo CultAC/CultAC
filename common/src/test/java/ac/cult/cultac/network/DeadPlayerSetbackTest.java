@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
@@ -35,8 +36,10 @@ import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -179,10 +182,9 @@ class DeadPlayerSetbackTest {
 
     private static final int VEHICLE = 100;
 
-    private static ac.cult.cultac.utils.data.packetentity.PacketEntity mountArmorStand(JavaTickFixture f) {
-        f.player.compensatedEntities.addEntity(
-                VEHICLE, ac.cult.blocksim.entity.EntityTypeIds.ARMOR_STAND, STANDING, 0, 0, 0);
-        f.setPassengers(VEHICLE, java.util.List.of(f.player.entityID));
+    private static PacketEntity mountArmorStand(JavaTickFixture f) {
+        f.player.compensatedEntities.addEntity(VEHICLE, EntityTypeIds.ARMOR_STAND, STANDING, 0, 0, 0);
+        f.setPassengers(VEHICLE, List.of(f.player.entityID));
         f.pongThrough(f.player.lastTransactionSent.get());
         assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
         return f.player.compensatedEntities.getEntity(VEHICLE);

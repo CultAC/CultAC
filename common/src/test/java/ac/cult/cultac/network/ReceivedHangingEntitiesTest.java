@@ -6,8 +6,10 @@ import ac.cult.blocksim.data.Box;
 import ac.cult.blocksim.engine.BlockPos;
 import ac.cult.blocksim.engine.Direction;
 import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.events.packets.PacketWorldBorder;
+import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
@@ -20,6 +22,8 @@ import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.blockplace.BlockSimulatorWorldView;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHanging;
 import ac.cult.cultac.utils.math.Vec3;
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.ByteBufOutputStream;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import java.nio.ByteBuffer;
@@ -32,9 +36,7 @@ class ReceivedHangingEntitiesTest {
         OfflineCultTestBootstrap.installConfig();
         try (var fixture = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             var player = fixture.player;
-            var type = ac.cult.blocksim.entity.EntityTypes.defaults()
-                    .byKey("minecraft:item_frame")
-                    .id();
+            var type = EntityTypes.defaults().byKey("minecraft:item_frame").id();
             var position = new Vec3(1, 64, 1);
             player.compensatedEntities.addEntity(42, type, position, 0, 0, Direction.NORTH.ordinal());
             var frame = (PacketEntityHanging) player.compensatedEntities.getEntity(42);
@@ -48,7 +50,7 @@ class ReceivedHangingEntitiesTest {
                 metadata.writeByte(9);
                 Wire.writeVarInt(metadata, 7); // Item metadata.
                 Wire.writeVarInt(metadata, 1);
-                var names = ac.cult.cultac.network.codec.ModelRegistryNamesState.defaults();
+                var names = ModelRegistryNamesState.defaults();
                 Wire.writeVarInt(metadata, names.id("minecraft:item", "minecraft:filled_map"));
                 Wire.writeVarInt(metadata, 2);
                 Wire.writeVarInt(metadata, 0);
@@ -57,7 +59,7 @@ class ReceivedHangingEntitiesTest {
                 Wire.writeVarInt(metadata, names.id("minecraft:data_component_type", "minecraft:custom_data"));
                 // Compound {opaque: -0.0F}, retained as the received wire encoding.
                 metadata.writeByte(10).writeByte(5);
-                new io.netty.buffer.ByteBufOutputStream(metadata).writeUTF("opaque");
+                new ByteBufOutputStream(metadata).writeUTF("opaque");
                 metadata.writeFloat(-0.0F).writeByte(0);
                 metadata.writeByte(10);
                 Wire.writeVarInt(metadata, 1); // Rotation integer.
@@ -72,7 +74,7 @@ class ReceivedHangingEntitiesTest {
                 var rewritten = Unpooled.buffer();
                 try {
                     codec.write(packet, rewritten);
-                    ac.cult.cultac.protocol.wire.Wire.readVarInt(rewritten);
+                    Wire.readVarInt(rewritten);
                     assertArrayEquals(ByteBufUtil.getBytes(metadata), ByteBufUtil.getBytes(rewritten));
                 } finally {
                     rewritten.release();
@@ -92,9 +94,8 @@ class ReceivedHangingEntitiesTest {
             player.compensatedEntities.removeEntity(43);
             assertEquals(4, view.itemFrameOutputAt(new BlockPos(1, 64, 1), Direction.NORTH));
 
-            var paintingType = ac.cult.blocksim.entity.EntityTypes.defaults()
-                    .byKey("minecraft:painting")
-                    .id();
+            var paintingType =
+                    EntityTypes.defaults().byKey("minecraft:painting").id();
             player.compensatedEntities.addEntity(44, paintingType, new Vec3(-5, 64, 0), 0, 0, Direction.EAST.ordinal());
             metadata = Unpooled.buffer();
             try {
@@ -125,7 +126,7 @@ class ReceivedHangingEntitiesTest {
         }
     }
 
-    private static EntityMetadata decodedMetadata(CodecFixture codec, io.netty.buffer.ByteBuf input) {
+    private static EntityMetadata decodedMetadata(CodecFixture codec, ByteBuf input) {
         int id = ProtocolData.load(ProtocolVersion.MODEL)
                 .packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND)
                 .id("minecraft:set_entity_data");

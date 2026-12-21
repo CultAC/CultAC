@@ -6,35 +6,54 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsO;
+import ac.cult.cultac.events.packets.listeners.PacketPingListener;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.manager.player.setback.CorrectionSender;
+import ac.cult.cultac.network.event.PacketListenerPriority;
+import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.logging.PacketLogObserver;
 import ac.cult.cultac.network.protocol.player.User;
+import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.*;
 import ac.cult.cultac.protocol.data.ProtocolData;
 import ac.cult.cultac.protocol.netty.CultDecoder;
 import ac.cult.cultac.protocol.netty.CultEncoder;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.runtime.RuntimeEnvironment;
+import ac.cult.cultac.utils.latency.KeepAliveProcessor;
+import ac.cult.reload.api.HostContext;
 import io.netty.buffer.*;
 import io.netty.channel.*;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.DecoderException;
 import io.netty.handler.flow.FlowControlHandler;
 import io.netty.util.ReferenceCountUtil;
 import io.netty.util.concurrent.DefaultEventExecutor;
+import io.netty.util.concurrent.DefaultThreadFactory;
+import io.netty.util.concurrent.EventExecutor;
 import java.util.*;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Replacement contract, written before the transport implementation (D1–D7, C1/C2). */
 class CultTransportTest {
@@ -48,12 +67,12 @@ class CultTransportTest {
 
     @Test
     void engineRequestsHandoffAfterAckListenersAndBeforeNativeDecoder() throws Exception {
-        var context = ac.cult.cultac.runtime.RuntimeEnvironment.class.getDeclaredField("context");
+        var context = RuntimeEnvironment.class.getDeclaredField("context");
         context.setAccessible(true);
         Object previous = context.get(null);
         try (var f = new Fixture(false)) {
             var order = new ArrayList<String>();
-            var host = mock(ac.cult.reload.api.HostContext.class);
+            var host = mock(HostContext.class);
             when(host.platform()).thenReturn("velocity");
             when(host.handoff(f.channel, null)).thenAnswer(invocation -> {
                 f.assertOwner();
@@ -80,18 +99,18 @@ class CultTransportTest {
         }
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"false,false", "true,false", "false,true"})
+    @ParameterizedTest
+    @CsvSource({"false,false", "true,false", "false,true"})
     void aFailedHandoffClosesTheConnectionOnlyWhenNotFailingOpen(boolean observeOnly, boolean failOpen)
             throws Exception {
-        var context = ac.cult.cultac.runtime.RuntimeEnvironment.class.getDeclaredField("context");
+        var context = RuntimeEnvironment.class.getDeclaredField("context");
         context.setAccessible(true);
         Object previous = context.get(null);
         try (var f = new Fixture(false);
                 var services = new RecordConsumerServices();
                 var ignored = RecordReceiveFixture.observeOnly(observeOnly);
                 var launchSafety = RecordReceiveFixture.failOpen(failOpen)) {
-            var host = mock(ac.cult.reload.api.HostContext.class);
+            var host = mock(HostContext.class);
             when(host.platform()).thenReturn("velocity");
             when(host.handoff(f.channel, null)).thenThrow(new IllegalStateException("adopt failed"));
             f.connection.phase(CLIENTBOUND, CONFIGURATION);
@@ -113,10 +132,10 @@ class CultTransportTest {
         }
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void bedrockHandlersUseTheAssignedExecutorAndReentryKeepsItsQueuePosition(boolean encoderFirst) throws Exception {
-        var owner = new DefaultEventExecutor(new io.netty.util.concurrent.DefaultThreadFactory("test-geyser-owner"));
+        var owner = new DefaultEventExecutor(new DefaultThreadFactory("test-geyser-owner"));
         var channel = new EmbeddedChannel();
         var routes = new TestTransportRoutes(RUNTIME);
         var connection =
@@ -129,7 +148,7 @@ class CultTransportTest {
         if (!encoderFirst) channel.pipeline().addLast("encoder", new ChannelOutboundHandlerAdapter());
         CultDecoder.install(connection);
         CultEncoder.install(connection);
-        var seen = java.util.Collections.synchronizedList(new ArrayList<Integer>());
+        var seen = Collections.synchronizedList(new ArrayList<Integer>());
         routes.receive(ServerboundPackets.PONG, event -> {
             assertTrue(owner.inEventLoop());
             seen.add(event.getPacket().id());
@@ -295,7 +314,7 @@ class CultTransportTest {
                 f.routes.receive(ServerboundPackets.PONG, event -> {
                     f.assertOwner();
                     if (event.getPacket().id() == 1) event.setCancelled(true);
-                    else event.replace(new ac.cult.cultac.protocol.packet.serverbound.ServerboundPong(22));
+                    else event.replace(new ServerboundPong(22));
                 });
                 f.routes.send(ClientboundPackets.PING, event -> {
                     f.assertOwner();
@@ -371,7 +390,7 @@ class CultTransportTest {
     void reentrantUserWritesPrecedeTheOpeningGroupDelimiter() throws Exception {
         for (boolean owned : List.of(false, true))
             try (var f = new Fixture(owned)) {
-                var pre = new ArrayList<java.util.concurrent.CompletionStage<Void>>();
+                var pre = new ArrayList<CompletionStage<Void>>();
                 f.routes.send(ClientboundPackets.PING, event -> {
                     if (event.getPacket().id() != 2) return;
                     pre.add(f.user.write(new ClientboundPing(0)));
@@ -397,11 +416,7 @@ class CultTransportTest {
                 });
                 f.routes.send(ClientboundPackets.PING, event -> membership.add(event.isInsideBundle()));
                 var promise = f.connection.write(
-                        List.of(new CultWrite(
-                                new ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion(
-                                        7, new ac.cult.cultac.protocol.value.Vec3d(0, 0, 0)),
-                                false)),
-                        true);
+                        List.of(new CultWrite(new ClientboundEntityMotion(7, new Vec3d(0, 0, 0)), false)), true);
                 f.pump();
                 assertTrue(promise.isSuccess(), () -> "done=" + promise.isDone() + " cause=" + promise.cause());
                 assertEquals(List.of(false), membership);
@@ -436,7 +451,7 @@ class CultTransportTest {
             for (boolean bundled : List.of(false, true)) {
                 for (boolean inside : List.of(false, true))
                     try (var f = new Fixture(owned)) {
-                        var completions = new ArrayList<java.util.concurrent.CompletionStage<Void>>();
+                        var completions = new ArrayList<CompletionStage<Void>>();
                         var calls = new ArrayList<String>();
                         f.routes.send(ClientboundPackets.SET_PASSENGERS, event -> {
                             calls.add("mount");
@@ -444,8 +459,7 @@ class CultTransportTest {
                                     List.of(
                                             new CultWrite(
                                                     new ac.cult.cultac.protocol.packet.clientbound
-                                                            .ClientboundEntityMotion(
-                                                            7, new ac.cult.cultac.protocol.value.Vec3d(0, 0, 0)),
+                                                            .ClientboundEntityMotion(7, new Vec3d(0, 0, 0)),
                                                     false),
                                             new CultWrite(new ClientboundPing(5), false)),
                                     bundled));
@@ -520,10 +534,7 @@ class CultTransportTest {
                 var partial = f.connection.write(
                         List.of(
                                 new CultWrite(new ClientboundPing(1), false),
-                                new CultWrite(
-                                        new ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion(
-                                                7, new ac.cult.cultac.protocol.value.Vec3d(0, 0, 0)),
-                                        false)),
+                                new CultWrite(new ClientboundEntityMotion(7, new Vec3d(0, 0, 0)), false)),
                         false);
                 f.pump();
                 assertTrue(partial.isDone());
@@ -1114,11 +1125,7 @@ class CultTransportTest {
             assertEquals(count, promises.size());
             for (ChannelFuture promise : promises)
                 assertTrue(promise.isSuccess(), () -> String.valueOf(promise.cause()));
-            assertEquals(
-                    java.util.stream.IntStream.range(0, count)
-                            .mapToObj(id -> "P" + id)
-                            .toList(),
-                    f.output());
+            assertEquals(IntStream.range(0, count).mapToObj(id -> "P" + id).toList(), f.output());
             assertTrue(
                     f.connection.removeHandlers(() -> {}).toCompletableFuture().isDone());
         }
@@ -1317,8 +1324,8 @@ class CultTransportTest {
         @Override
         public void channelRead(ChannelHandlerContext context, Object message) {
             if (message instanceof ByteBuf) {
-                io.netty.util.ReferenceCountUtil.release(message);
-                throw new io.netty.handler.codec.DecoderException("Packet reached an unconfigured decoder");
+                ReferenceCountUtil.release(message);
+                throw new DecoderException("Packet reached an unconfigured decoder");
             }
             context.fireChannelRead(message);
         }
@@ -1469,8 +1476,8 @@ class CultTransportTest {
         }
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"login,false", "login,true", "respawn,false", "respawn,true"})
+    @ParameterizedTest
+    @CsvSource({"login,false", "login,true", "respawn,false", "respawn,true"})
     void structuralPacketsResumeHostBundlesAfterTheirStandaloneFrame(String name, boolean hostStartedFirst) {
         try (var f = new Fixture(false)) {
             var proofs = proveCameras(f);
@@ -1506,8 +1513,8 @@ class CultTransportTest {
         }
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({
+    @ParameterizedTest
+    @CsvSource({
         "login,false,false",
         "login,true,false",
         "respawn,false,false",
@@ -1530,7 +1537,7 @@ class CultTransportTest {
                     }
                     proofs.add(proof);
                 });
-            Consumer<ac.cult.cultac.network.event.PacketSendEvent<?>> expand = event -> {
+            Consumer<PacketSendEvent<?>> expand = event -> {
                 assertEquals(0, event.flushPing());
                 event.getWritesBeforeSend()
                         .add(new CultWrite(new ClientboundEntityMotion(1, new Vec3d(0, 0, 0)), false));
@@ -1570,8 +1577,8 @@ class CultTransportTest {
         }
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"login", "respawn"})
+    @ParameterizedTest
+    @ValueSource(strings = {"login", "respawn"})
     void reentrantUnlistenedStructuralPacketsKeepTheirWirePosition(String name) {
         try (var f = new Fixture(false)) {
             proveCameras(f);
@@ -1598,40 +1605,38 @@ class CultTransportTest {
         }
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"login,false", "login,true", "respawn,false", "respawn,true"})
+    @ParameterizedTest
+    @CsvSource({"login,false", "login,true", "respawn,false", "respawn,true"})
     void structuralTrailingProofDoesNotClaimBundleAtomicity(String name, boolean translated) throws Exception {
         try (var services = new RecordConsumerServices();
                 var f = translated
                         ? RecordReceiveFixture.olderHost(ProtocolVersion.V1_21_11)
                         : new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             services.useNetwork(f.manager);
-            f.user.bind(mock(ac.cult.cultac.platform.api.player.PlatformPlayer.class));
+            f.user.bind(mock(PlatformPlayer.class));
             f.player.nettyScheduler.removeScheduler();
             var claims = new ArrayList<Boolean>();
             var tasks = new AtomicInteger();
             f.registrar.register(routes -> {
-                routes.registerSendListener(
-                        ac.cult.cultac.network.event.PacketListenerPriority.NORMAL,
-                        new ac.cult.cultac.events.packets.listeners.PacketPingListener());
+                routes.registerSendListener(PacketListenerPriority.NORMAL, new PacketPingListener());
                 routes.send(
                         ClientboundPackets.SET_CAMERA,
-                        ac.cult.cultac.network.event.PacketListenerPriority.NORMAL,
+                        PacketListenerPriority.NORMAL,
                         (event, player, packet) -> player.appendFlushProofTransaction(event));
                 routes.send(
                         ClientboundPackets.LOGIN,
-                        ac.cult.cultac.network.event.PacketListenerPriority.NORMAL,
+                        PacketListenerPriority.NORMAL,
                         (event, player, packet) ->
                                 claims.add(player.runAtTrailingProof(event, tasks::incrementAndGet)));
                 routes.send(
                         ClientboundPackets.RESPAWN,
-                        ac.cult.cultac.network.event.PacketListenerPriority.NORMAL,
+                        PacketListenerPriority.NORMAL,
                         (event, player, packet) ->
                                 claims.add(player.runAtTrailingProof(event, tasks::incrementAndGet)));
                 // An ordinary inert packet retains the helper's bundle-atomic guarantee.
                 routes.send(
                         ClientboundPackets.ENTITY_MOTION,
-                        ac.cult.cultac.network.event.PacketListenerPriority.NORMAL,
+                        PacketListenerPriority.NORMAL,
                         (event, player, packet) ->
                                 claims.add(player.runAtTrailingProof(event, tasks::incrementAndGet)));
             });
@@ -1683,8 +1688,8 @@ class CultTransportTest {
         }
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void protocolTerminalRetiresOnlyItsKnownOldScopeDelimiter(boolean queuedOldClose) {
         try (var f = new Fixture(false)) {
             proveCameras(f);
@@ -1807,13 +1812,11 @@ class CultTransportTest {
         try (var services = new RecordConsumerServices();
                 var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             services.useNetwork(f.manager);
-            f.user.bind(mock(ac.cult.cultac.platform.api.player.PlatformPlayer.class));
+            f.user.bind(mock(PlatformPlayer.class));
             f.player.nettyScheduler.removeScheduler();
             var calls = new AtomicInteger();
             f.registrar.register(routes -> routes.send(
-                    ClientboundPackets.START_CONFIGURATION,
-                    ac.cult.cultac.network.event.PacketListenerPriority.NORMAL,
-                    (event, player, packet) -> {
+                    ClientboundPackets.START_CONFIGURATION, PacketListenerPriority.NORMAL, (event, player, packet) -> {
                         assertEquals(-1, player.appendFlushProofTransaction(event));
                         assertNull(player.appendTrailingProofTransaction(event));
                         calls.incrementAndGet();
@@ -1885,8 +1888,8 @@ class CultTransportTest {
         assertFalse(inside, "Every resumed source bundle must have its closer: " + emitted);
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void keepAliveClosesAFlushWaveAndStartsAFreshProofScope(boolean listened) {
         try (var f = new Fixture(false)) {
             var proofs = proveCameras(f);
@@ -1912,8 +1915,8 @@ class CultTransportTest {
         }
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void keepAliveResumesAHeldHostBundleOnlyAfterItsStandaloneFrame(boolean hostStartedFirst) {
         try (var f = new Fixture(false)) {
             var proofs = proveCameras(f);
@@ -1963,8 +1966,8 @@ class CultTransportTest {
         }
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void keepAliveSplitsAnExplicitlyRequestedBundleWithoutSharingAcrossTheBoundary(boolean prove) {
         try (var f = new Fixture(false)) {
             var proofs = new ArrayList<Integer>();
@@ -2131,8 +2134,8 @@ class CultTransportTest {
         }
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void productionKeepAliveProcessorKeepsItsDistinctPingBracketAroundAStandaloneChallenge(boolean translated)
             throws Exception {
         try (var services = new RecordConsumerServices();
@@ -2140,20 +2143,17 @@ class CultTransportTest {
                         ? RecordReceiveFixture.olderHost(ProtocolVersion.V1_21_11)
                         : new RecordReceiveFixture(ProtocolVersion.MODEL)) {
             services.useNetwork(f.manager);
-            f.user.bind(mock(ac.cult.cultac.platform.api.player.PlatformPlayer.class));
+            f.user.bind(mock(PlatformPlayer.class));
             f.player.nettyScheduler.removeScheduler();
-            var processor = new ac.cult.cultac.utils.latency.KeepAliveProcessor(f.player);
-            var keepAliveCheck =
-                    f.player.checkManager.getCheck(ac.cult.cultac.checks.impl.badpackets.BadPacketsO.class);
+            var processor = new KeepAliveProcessor(f.player);
+            var keepAliveCheck = f.player.checkManager.getCheck(BadPacketsO.class);
             f.registrar.register(routes -> {
-                routes.registerSendListener(ac.cult.cultac.network.event.PacketListenerPriority.NORMAL, processor);
-                routes.registerSendListener(ac.cult.cultac.network.event.PacketListenerPriority.NORMAL, keepAliveCheck);
-                routes.registerSendListener(
-                        ac.cult.cultac.network.event.PacketListenerPriority.NORMAL,
-                        new ac.cult.cultac.events.packets.listeners.PacketPingListener());
+                routes.registerSendListener(PacketListenerPriority.NORMAL, processor);
+                routes.registerSendListener(PacketListenerPriority.NORMAL, keepAliveCheck);
+                routes.registerSendListener(PacketListenerPriority.NORMAL, new PacketPingListener());
                 routes.send(
                         ClientboundPackets.SET_CAMERA,
-                        ac.cult.cultac.network.event.PacketListenerPriority.NORMAL,
+                        PacketListenerPriority.NORMAL,
                         (event, player, packet) -> player.appendFlushProofTransaction(event));
             });
             assertEquals(translated, f.connection.packets().translated());
@@ -2203,20 +2203,16 @@ class CultTransportTest {
             assertNotNull(processor.getPingMap().get(101L));
             assertTrue(sent.isSuccess());
 
-            var pendingField = ac.cult.cultac.checks.impl.badpackets.BadPacketsO.class.getDeclaredField("keepalives");
+            var pendingField = BadPacketsO.class.getDeclaredField("keepalives");
             pendingField.setAccessible(true);
-            var pending = (java.util.Collection<?>) pendingField.get(keepAliveCheck);
-            var pongListener = new ac.cult.cultac.events.packets.listeners.PacketPingListener();
-            var tickEnd = new ac.cult.cultac.protocol.packet.Opaque(ServerboundPackets.CLIENT_TICK_END);
-            var tickEvent = new ac.cult.cultac.network.event.PacketReceiveEvent<>(
-                    f.user, PLAY, ServerboundPackets.CLIENT_TICK_END, tickEnd);
+            var pending = (Collection<?>) pendingField.get(keepAliveCheck);
+            var pongListener = new PacketPingListener();
+            var tickEnd = new Opaque(ServerboundPackets.CLIENT_TICK_END);
+            var tickEvent = new PacketReceiveEvent<>(f.user, PLAY, ServerboundPackets.CLIENT_TICK_END, tickEnd);
             for (int i = 0; i < 3; i++) {
-                var pong = new ac.cult.cultac.protocol.packet.serverbound.ServerboundPong(pingIds.get(i));
+                var pong = new ServerboundPong(pingIds.get(i));
                 pongListener.onPong(
-                        new ac.cult.cultac.network.event.PacketReceiveEvent<>(
-                                f.user, PLAY, ServerboundPackets.PONG, pong),
-                        f.player,
-                        pong);
+                        new PacketReceiveEvent<>(f.user, PLAY, ServerboundPackets.PONG, pong), f.player, pong);
                 assertEquals(1, pending.size(), "a pong alone cannot retire a deferred reply");
                 if (i == 1) {
                     keepAliveCheck.onClientTickEnd(tickEvent, f.player, tickEnd);
@@ -2416,8 +2412,8 @@ class CultTransportTest {
         return buffer;
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void aReentrantWriteDuringFlushClosureGetsANewProof(boolean standalone) {
         try (var f = new Fixture(false)) {
             var proofs = proveCameras(f);
@@ -2590,7 +2586,7 @@ class CultTransportTest {
     private static final class Fixture implements AutoCloseable {
         final EmbeddedChannel channel = new EmbeddedChannel();
         final TestTransportRoutes routes = new TestTransportRoutes(RUNTIME);
-        final io.netty.util.concurrent.EventExecutor owner;
+        final EventExecutor owner;
         final AtomicInteger ownerLookups = new AtomicInteger();
         final CultConnection connection;
         final User user;

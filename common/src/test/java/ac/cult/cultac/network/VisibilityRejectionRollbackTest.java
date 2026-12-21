@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsH;
 import ac.cult.cultac.checks.impl.visibility.BreakVisibility;
 import ac.cult.cultac.checks.impl.visibility.PlaceVisibility;
@@ -15,6 +16,8 @@ import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.network.packet.WorldPackets.BlockUpdate;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
+import ac.cult.cultac.platform.api.world.PlatformWorld;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
@@ -267,15 +270,15 @@ class VisibilityRejectionRollbackTest {
     private static final class Setup implements AutoCloseable {
         final RecordConsumerServices services = new RecordConsumerServices();
         final RecordReceiveFixture fixture = new RecordReceiveFixture(ProtocolVersion.MODEL, false);
-        final ac.cult.cultac.player.CultPlayer player;
+        final CultPlayer player;
 
         Setup() throws Exception {
             services.useNetwork(fixture.manager);
-            ac.cult.cultac.CultAPI.INSTANCE.getPlayerDataManager().addUser(fixture.user);
+            CultAPI.INSTANCE.getPlayerDataManager().addUser(fixture.user);
             player = fixture.user.getCultPlayer();
             assertNotNull(player);
             player.platformPlayer = mock(PlatformPlayer.class);
-            var platformWorld = mock(ac.cult.cultac.platform.api.world.PlatformWorld.class);
+            var platformWorld = mock(PlatformWorld.class);
             when(player.platformPlayer.getWorld()).thenReturn(platformWorld);
             when(platformWorld.getName()).thenReturn("world");
             fixture.user.bind(player.platformPlayer);

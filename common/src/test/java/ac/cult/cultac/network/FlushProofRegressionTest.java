@@ -6,24 +6,36 @@ import static org.mockito.Mockito.mock;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsVehicle;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
+import ac.cult.cultac.events.packets.listeners.PacketPingListener;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerWindow;
+import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
+import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
+import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.packet.PacketCodecUtil;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
+import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.*;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
+import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Receipt batching must preserve packet identity, wire order and immediate vanilla responses. */
 class FlushProofRegressionTest {
@@ -167,10 +179,7 @@ class FlushProofRegressionTest {
             prepare(f);
             var screen = f.id(ClientboundPackets.OPEN_SCREEN, "open_screen");
             Wire.writeVarInt(screen, 7);
-            Wire.writeVarInt(
-                    screen,
-                    ac.cult.cultac.network.codec.ModelRegistryNamesState.defaults()
-                            .id("minecraft:menu", "minecraft:generic_9x3"));
+            Wire.writeVarInt(screen, ModelRegistryNamesState.defaults().id("minecraft:menu", "minecraft:generic_9x3"));
             // Anonymous NBT compound containing the screen title.
             screen.writeByte(10).writeByte(8).writeShort(4).writeBytes(new byte[] {'t', 'e', 'x', 't'});
             screen.writeShort(5)
@@ -185,9 +194,7 @@ class FlushProofRegressionTest {
                 try {
                     int id = Wire.readVarInt(frame);
                     if ("minecraft:ping"
-                            .equals(f.data.packets(
-                                            ac.cult.cultac.protocol.ConnectionPhase.PLAY,
-                                            ac.cult.cultac.protocol.PacketDirection.CLIENTBOUND)
+                            .equals(f.data.packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND)
                                     .name(id))) {
                         assertTrue(f.player.addTransactionResponse(frame.readInt()));
                         transactions.add(f.player.lastTransactionReceived.get());
@@ -196,10 +203,10 @@ class FlushProofRegressionTest {
                     frame.release();
                 }
             }
-            assertEquals(java.util.List.of(1, 2), transactions);
+            assertEquals(List.of(1, 2), transactions);
             assertEquals(f.player.lastTransactionSent.get(), f.player.lastTransactionReceived.get());
             assertEquals(7, f.player.getInventory().openWindowID);
-            var ran = new java.util.concurrent.atomic.AtomicBoolean();
+            var ran = new AtomicBoolean();
             f.player.latencyUtils.addRealTimeTask(f.player.lastTransactionSent.get(), () -> ran.set(true));
             assertTrue(ran.get(), "an already answered proof releases newly scheduled work immediately");
         }
@@ -211,7 +218,7 @@ class FlushProofRegressionTest {
             prepare(f.fixture);
             f.player.compensatedEntities.addEntity(100, EntityTypeIds.OAK_BOAT, new Vec3(.5, 64, .5), 0, 0, 0);
             var boat = f.player.compensatedEntities.getEntity(100);
-            f.setPassengers(100, java.util.List.of(f.player.entityID));
+            f.setPassengers(100, List.of(f.player.entityID));
             f.pongThrough(f.player.lastTransactionSent.get());
             f.fixture.channel.releaseOutbound();
             open(f.fixture);
@@ -237,7 +244,7 @@ class FlushProofRegressionTest {
         try (var f = new JavaTickFixture()) {
             prepare(f.fixture);
             f.player.compensatedEntities.addEntity(100, EntityTypeIds.OAK_BOAT, new Vec3(.5, 64, .5), 0, 0, 0);
-            f.setPassengers(100, java.util.List.of(f.player.entityID));
+            f.setPassengers(100, List.of(f.player.entityID));
             f.pongThrough(f.player.lastTransactionSent.get());
             f.fixture.channel.releaseOutbound();
             open(f.fixture);
@@ -268,15 +275,14 @@ class FlushProofRegressionTest {
      * before it handles a packet outside that task, so the ping that proves a wake-up shares its bundle.
      */
     @ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @ValueSource(booleans = {false, true})
     void aWakeUpIsProvenInsideItsBundle(boolean remote) throws Exception {
         try (var f = new JavaTickFixture()) {
             prepare(f.fixture);
             f.place(new Vec3(.5, 64, .5), Vec3.ZERO);
-            f.addRemotePlayer(100, new Vec3(8.5, 64, 8.5), ac.cult.cultac.protocol.value.GameMode.SURVIVAL);
-            var tracked = new ac.cult.cultac.utils.data.TrackerData(
-                    8.5, 64, 8.5, 0, 0, EntityTypeIds.PLAYER, f.player.lastTransactionSent.get());
-            tracked.setSleepingPos(new ac.cult.cultac.protocol.value.BlockPos(4, 64, 4));
+            f.addRemotePlayer(100, new Vec3(8.5, 64, 8.5), GameMode.SURVIVAL);
+            var tracked = new TrackerData(8.5, 64, 8.5, 0, 0, EntityTypeIds.PLAYER, f.player.lastTransactionSent.get());
+            tracked.setSleepingPos(new BlockPos(4, 64, 4));
             f.player.compensatedEntities.serverPositionsMap.put(100, tracked);
             f.player.isInBed = true;
             f.pongThrough(f.player.lastTransactionSent.get());
@@ -290,8 +296,7 @@ class FlushProofRegressionTest {
             f.fixture.channel.flush();
             f.fixture.channel.runPendingTasks();
 
-            var packets = f.fixture.data.packets(
-                    ac.cult.cultac.protocol.ConnectionPhase.PLAY, ac.cult.cultac.protocol.PacketDirection.CLIENTBOUND);
+            var packets = f.fixture.data.packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND);
             var written = new ArrayList<String>();
             boolean bundled = false, handled = false, proven = false;
             ByteBuf frame;
@@ -322,8 +327,7 @@ class FlushProofRegressionTest {
     private static void answerPingsBefore(RecordReceiveFixture f, String name) {
         f.channel.flush();
         f.channel.runPendingTasks();
-        var packets = f.data.packets(
-                ac.cult.cultac.protocol.ConnectionPhase.PLAY, ac.cult.cultac.protocol.PacketDirection.CLIENTBOUND);
+        var packets = f.data.packets(ConnectionPhase.PLAY, PacketDirection.CLIENTBOUND);
         ByteBuf frame;
         while ((frame = f.channel.readOutbound()) != null) {
             try {
@@ -345,8 +349,7 @@ class FlushProofRegressionTest {
             routes.send(
                     ClientboundPackets.PING,
                     PacketListenerPriority.LOW,
-                    (event, player, packet) -> new ac.cult.cultac.events.packets.listeners.PacketPingListener()
-                            .onPing(event, player, packet));
+                    (event, player, packet) -> new PacketPingListener().onPing(event, player, packet));
             routes.send(
                     ClientboundPackets.SET_CAMERA,
                     PacketListenerPriority.LOW,
@@ -364,8 +367,7 @@ class FlushProofRegressionTest {
             routes.send(
                     ClientboundPackets.MOVE_VEHICLE,
                     PacketListenerPriority.LOW,
-                    (event, player, packet) -> new ac.cult.cultac.events.packets.listeners.PacketServerTeleport()
-                            .onMoveVehicle(event, player, packet));
+                    (event, player, packet) -> new PacketServerTeleport().onMoveVehicle(event, player, packet));
             routes.send(
                     ClientboundPackets.SET_PASSENGERS,
                     PacketListenerPriority.LOW,
@@ -374,7 +376,7 @@ class FlushProofRegressionTest {
                     ClientboundPackets.TELEPORT_ENTITY,
                     PacketListenerPriority.LOW,
                     (event, player, packet) -> player.packetEntityReplication.onTeleportEntity(event, player, packet));
-            var sleep = new ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener();
+            var sleep = new PacketSelfMetadataListener();
             routes.send(
                     ClientboundPackets.ANIMATE,
                     PacketListenerPriority.LOW,

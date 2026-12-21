@@ -2,6 +2,7 @@ package ac.cult.cultac.network;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import ac.cult.blocksim.data.nbt.NbtValue;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.network.packet.InventoryPackets;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -20,10 +21,7 @@ class InventoryCorrectionEncodingTest {
         try (var fixture = RecordReceiveFixture.olderHost(version)) {
             for (int slot : new int[] {36, 44, 45}) {
                 var item = OfflineCultTestBootstrap.item("minecraft:diamond_pickaxe", 1);
-                item.setComponent(
-                        "minecraft:damage",
-                        new ac.cult.blocksim.data.nbt.NbtValue.Numeric(
-                                ac.cult.blocksim.data.nbt.NbtValue.Kind.INT, 123));
+                item.setComponent("minecraft:damage", new NbtValue.Numeric(NbtValue.Kind.INT, 123));
                 var correction = new InventoryPackets.Slot(0, 257, slot, item);
                 var type = fixture.connection.packets().writableType(correction);
                 var encoded = fixture.connection

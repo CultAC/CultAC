@@ -12,6 +12,7 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 class ClientPositionCacheTest {
@@ -72,7 +73,7 @@ class ClientPositionCacheTest {
         try (var services = new RecordConsumerServices();
                 var f = new RecordReceiveFixture(ProtocolVersion.V26_2)) {
             var check = spy(new BadPacketsV(f.player));
-            doReturn(true).when(check).alert(any(java.util.function.Supplier.class));
+            doReturn(true).when(check).alert(any(Supplier.class));
             f.player.setExperimentalChecks(true);
             f.player.lastX = 0.5;
             f.player.lastY = 64.0;

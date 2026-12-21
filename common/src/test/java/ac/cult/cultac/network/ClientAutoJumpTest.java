@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.multiactions.MultiActionsC;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsH;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
@@ -16,6 +17,7 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedChunk;
@@ -40,7 +42,7 @@ class ClientAutoJumpTest {
             f.player.packetStateData.knownInput = new KnownInput(false, false, false, false, true, false, false);
             engine.onPredictionComplete(complete);
             assertTrue(engine.jumpedThisTick());
-            assertFalse(ac.cult.cultac.checks.impl.multiactions.MultiActionsC.isVerboseInput(f.player));
+            assertFalse(MultiActionsC.isVerboseInput(f.player));
             f.player.openWindow.onClientOpenOrCloseWindow(true);
             var check = spy(new MultiActionsH(f.player));
             doReturn(true).when(check).flag();
@@ -203,11 +205,7 @@ class ClientAutoJumpTest {
         when(result.getSimulationContext()).thenReturn(context);
         when(context.getLastStuckSpeed()).thenReturn(new Vec3(1, 1, 1));
         when(result.getCollideAxisData())
-                .thenReturn(new ac.cult.cultac.utils.data.CollideAxisData(
-                        null,
-                        null,
-                        new ac.cult.cultac.utils.data.CollideAxisData.CollideResult(true, 0),
-                        null));
+                .thenReturn(new CollideAxisData(null, null, new CollideAxisData.CollideResult(true, 0), null));
         return new PredictionComplete(result);
     }
 }

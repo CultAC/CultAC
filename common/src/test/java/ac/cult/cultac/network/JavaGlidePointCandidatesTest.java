@@ -13,6 +13,7 @@ import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class JavaGlidePointCandidatesTest {
@@ -27,7 +28,7 @@ class JavaGlidePointCandidatesTest {
             when(context.getYRot()).thenReturn(-33.713F);
             var result = mock(PredictionResult.class);
             when(result.getSimulationContext()).thenReturn(context);
-            when(result.getPossibleGravity(anyDouble(), anyDouble())).thenReturn(java.util.List.of(0.08));
+            when(result.getPossibleGravity(anyDouble(), anyDouble())).thenReturn(List.of(0.08));
             var valid = mock(ValidMovements.class);
             when(valid.getCollisionIgnoredMaxStartingVelExtents())
                     .thenReturn(new SimpleCollisionBox(-0.2, -0.1, -0.2, 0.2, 0.1, 0.2));

@@ -61,6 +61,7 @@ import ac.cult.cultac.protocol.value.PlayerSpawnInfo;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
@@ -1115,7 +1116,7 @@ class ReachInteractionRangeTest {
             player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
         }
 
-        ac.cult.cultac.utils.data.packetentity.PacketEntitySelf self() {
+        PacketEntitySelf self() {
             return player.compensatedEntities.getSelf();
         }
 
@@ -1695,7 +1696,7 @@ class ReachInteractionRangeTest {
             }
             player.checkManager.getListener(ClientVisibilityProcessor.class).onPlayerTickEnd(null);
             assertMeasured(id, type);
-            List<String> flagged = new java.util.ArrayList<>();
+            List<String> flagged = new ArrayList<>();
             for (int i = 0; i < checks.size(); i++) {
                 if (checks.get(i).violations > before[i])
                     flagged.add(checks.get(i).getCheckName());

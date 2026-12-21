@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.environment.ClientWorldDefaults;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.packet.RegistryTags;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -145,7 +146,7 @@ class JavaFluidEyeRetagVersionsTest {
         return f;
     }
 
-    private static ac.cult.cultac.checks.impl.prediction.PredictionResult tick(JavaTickFixture f) {
+    private static PredictionResult tick(JavaTickFixture f) {
         // These stationary eye/tag cases have a floor, but Entity#move with zero Y is not grounded.
         // LivingEntity's .003 cutoff precedes the move; a fresh/respawned player's first zero-delta tick
         // clears onGround, and the following gravity-driven downward move lands again.
