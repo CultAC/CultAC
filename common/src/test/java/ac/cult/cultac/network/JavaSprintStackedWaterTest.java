@@ -151,8 +151,14 @@ class JavaSprintStackedWaterTest {
         boolean movement = ClientFluidQueries.eyesInWater(f.player, body, new Vec3(0.5, feetY, 0.5), eyeY);
         // 1.21.11 to 26.3 Player#getDestroySpeed reads the last tick's committed sample (LastTickEyeDigTest).
         ClientVersion version = f.player.getClientVersion();
+        boolean mining = ClientMiningState.of(f.player).eyesInWater();
         if (version.isOlderThan(ClientVersion.V_1_21_11) || !version.isOlderThanOrEquals(ClientVersion.V_26_3))
-            assertEquals(movement, ClientMiningState.of(f.player).eyesInWater(), "mining eye at " + eyeY);
+            assertEquals(movement, mining, "mining eye at " + eyeY);
+        else
+            assertEquals(
+                    f.player.checkManager.getSimulationProcessor().isLastWorldEyeInWater(),
+                    mining,
+                    "mining eye at " + eyeY + " is the last tick's");
         return movement;
     }
 
