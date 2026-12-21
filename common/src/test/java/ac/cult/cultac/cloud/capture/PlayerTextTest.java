@@ -1050,20 +1050,6 @@ class PlayerTextTest {
         });
     }
 
-    /** A damaged sword, named when {@code written}, as a 777 stack. */
-    private static void blade(ByteArrayOutputStream out, boolean written) {
-        varInt(out, 1);
-        varInt(out, 900);
-        varInt(out, written ? 2 : 1);
-        varInt(out, 0);
-        if (written) {
-            varInt(out, component(PROTOCOL, "custom_name"));
-            text(out, "Bob's blade");
-        }
-        varInt(out, component(PROTOCOL, "damage"));
-        varInt(out, 3);
-    }
-
     /**
      * A protocol 777 {@code level_chunk_with_light} with two block entities, the first a sign whose data is every NBT tag
      * type when {@code entityData}, else absent; with its light.
