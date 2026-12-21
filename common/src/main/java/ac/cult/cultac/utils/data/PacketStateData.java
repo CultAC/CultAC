@@ -50,6 +50,8 @@ public class PacketStateData {
     public int localPlayerDeathTime;
     public boolean localPlayerRemoved;
     public int lastSlotSelected;
+    // Block state MultiPlayerGameMode#startDestroyBlock reads for the last START_DESTROY_BLOCK, before its predicted break.
+    public int startDestroyBlockState;
     // Packet-ordered mirror of LocalPlayer's active item state.  Checks must not
     // read Bukkit's server-thread active item because the attack/use ordering is
     // decided on the Netty packet stream.

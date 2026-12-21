@@ -968,6 +968,10 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         try {
             player.checkManager.dispatchPrePredictionReceive(event);
             if (predictedDig) withholdDroppedAction(event, player);
+            if (action == PlayerAction.START_DESTROY_BLOCK) {
+                player.packetStateData.startDestroyBlockState =
+                        player.compensatedWorld.getBlockStateIdAt(packet.position());
+            }
             if (predictsBreak(player, packet)) {
                 player.compensatedWorld.startPredicting();
                 try {

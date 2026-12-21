@@ -185,7 +185,7 @@ public class PacketOrderI extends Check implements PostPredictionListener {
                 if (shouldCheckPlacingWhileDigging()) {
                     cancelledDigging = false; // we don't care about any cancels before this
                     startedDiggingPos = packet.position();
-                    startedDiggingState = player.compensatedWorld.getBlockStateIdAt(startedDiggingPos);
+                    startedDiggingState = player.packetStateData.startDestroyBlockState;
                 }
             }
 
