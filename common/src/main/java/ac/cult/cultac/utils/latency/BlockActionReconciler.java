@@ -191,16 +191,12 @@ public final class BlockActionReconciler {
         }
     }
 
-    /** A use-on the server does not receive. */
-    public void rejectPlace(ServerboundUseItemOn packet) {
-        // Observe-only forwards a rejected action, so the server acknowledges it.
-        if (player.isObserveOnly()) {
-            forwarded(packet.sequence());
-            return;
-        }
+    /** A use-on the server does not receive, and its client prediction. Never called in observe-only. */
+    public ClientBlockActions.Prediction rejectPlace(ServerboundUseItemOn packet) {
         ClientBlockActions.Prediction prediction = PlaceHandler.predictRejectedUseItemOn(player, packet);
         holdClientOnly(prediction, packet.sequence());
         enqueuePlace(packet, prediction);
+        return prediction;
     }
 
     /**

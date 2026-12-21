@@ -1260,6 +1260,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     && (blockPlace.isCancelled()
                             || event.isCancelled()
                             || player.getSetbackTeleportUtil().withholdsClientActions())) {
+                // Only a use the engine itself withholds reports the client's swing, not one a place check cancels.
+                boolean placeCheckRejected = blockPlace.isCancelled() && !clientsBlock;
                 // Invalid block place due to placing on a ghost block
                 blockPlace.resync();
 
@@ -1268,7 +1270,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     player.onPacketCancel();
                 }
 
-                player.blockActionReconciler.rejectPlace(packet);
+                ClientBlockActions.Prediction withheld = player.blockActionReconciler.rejectPlace(packet);
+                if (!placeCheckRejected) ClientBlockActions.useOnSwing(player, hand, withheld);
             } else { // Legit place
                 ghostBlockMitigator.handlePseudoPlace(new GhostBlock(placedAgainst, placedWith));
                 player.compensatedWorld.markForBlockPrediction(placedAgainst);

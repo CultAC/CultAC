@@ -59,12 +59,20 @@ public final class ClientBlockActions {
         var prediction = predict(player, look.action(), look.yaw(), look.pitch());
         if (look.yawIsLastSent()) player.lookPlaceRecheck.predicted(place, look.action(), prediction, look.yaw());
         apply(player, prediction, place);
-        var result = prediction.result();
-        if (result.decline() == null && result.interaction().swing() == SimInteraction.Swing.PREDICTED) {
-            player.checkManager.getCheck(AutoclickerLimit.class).onPredictedUseSwing(place.getHand());
-        }
+        useOnSwing(player, place.getHand(), prediction);
         debugPlacement(player, prediction, place.getItemStack(), place);
         return prediction;
+    }
+
+    /**
+     * Minecraft#startUseItem swings the hand of a use-on that succeeds with a client swing, whether or not the server
+     * receives its packet. Called while the use-on is predicted, before its receive handlers.
+     */
+    public static void useOnSwing(CultPlayer player, Hand hand, Prediction prediction) {
+        var result = prediction.result();
+        if (result.decline() == null && result.interaction().swing() == SimInteraction.Swing.PREDICTED) {
+            player.checkManager.getCheck(AutoclickerLimit.class).onPredictedUseSwing(hand);
+        }
     }
 
     /** Identify client-side writes without installing an action rejected by packet checks. */
