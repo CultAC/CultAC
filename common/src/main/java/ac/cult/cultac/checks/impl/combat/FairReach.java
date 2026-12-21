@@ -45,7 +45,6 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import lombok.AllArgsConstructor;
 
 // We will verify the player's reach against what a lower ping/more stable player would see
 // By doing this we defeat a lot of ping-manipulation based reach cheats
@@ -708,14 +707,6 @@ public class FairReach extends Check implements CheckListener {
         TICKED_BEFORE_MINIMUM,
         ALLOWED_TO_TICK,
         BEFORE_VALID_TICK
-    }
-
-    @AllArgsConstructor
-    static class PendingEntityMove {
-        int entityId;
-        double x;
-        double y;
-        double z;
     }
 
     class FairReachEntity {

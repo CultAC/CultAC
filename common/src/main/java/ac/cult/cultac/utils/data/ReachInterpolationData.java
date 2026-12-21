@@ -88,8 +88,7 @@ public class ReachInterpolationData {
     private @Nullable PacketEntity boundsOwner;
     private long boundsStamp;
 
-    private boolean settled;
-    // The entity that mirrors settled; told on every write that clears it.
+    // The entity that tracks whether this state is settled; told on every write that clears it.
     private @Nullable PacketEntity settledOwner;
     private Transform probeCurrent;
     private int probeYaw, probePitch, probeRemaining, probeSpeed;
@@ -1038,10 +1037,6 @@ public class ReachInterpolationData {
         return currentYaw;
     }
 
-    public float getCurrentPitch() {
-        return currentPitch;
-    }
-
     public float getTargetYaw() {
         return targetYaw;
     }
@@ -1297,16 +1292,7 @@ public class ReachInterpolationData {
         // hasn't arrived " + startingLocation);
     }
 
-    /**
-     * Whether an idle client tick has proven itself a no-op on this state and no mutator has run since. Only the idle
-     * tick paths {@link #beginIdleProbe} admits reach this.
-     */
-    public boolean isSettled() {
-        return settled;
-    }
-
     private void clearSettled() {
-        settled = false;
         PacketEntity owner = settledOwner;
         if (owner != null) owner.settledCleared(this);
     }
@@ -1367,8 +1353,7 @@ public class ReachInterpolationData {
                     && Double.doubleToRawLongBits(startingLocation.maxZ) == probeMaxZ;
         }
         probeCurrent = null;
-        if (unchanged) settled = true;
-        else clearSettled();
+        if (!unchanged) clearSettled();
         return unchanged;
     }
 
