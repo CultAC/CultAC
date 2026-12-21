@@ -223,9 +223,6 @@ tasks.test {
     // One JVM for the whole suite runs out of compressed class space part-way and silently skips the rest.
     forkEvery = 200
     jvmArgs("--add-opens", "java.base/java.lang=ALL-UNNAMED")
-    System.getProperty("exportBedrockFixtures")?.let {
-        systemProperty("exportBedrockFixtures", it)
-    }
     System.getProperty("cultac.updatePlayerTextGoldens")?.let {
         systemProperty("cultac.updatePlayerTextGoldens", it)
     }
@@ -241,9 +238,6 @@ tasks.register<Test>("offlineBedrockReplayTest") {
     useJUnitPlatform()
     maxHeapSize = "2g"
     jvmArgs("--add-opens", "java.base/java.lang=ALL-UNNAMED")
-    System.getProperty("exportBedrockFixtures")?.let {
-        systemProperty("exportBedrockFixtures", it)
-    }
     include("**/bedrock/replay/offline/**/*Test.class")
     exclude("**/*$*")
 }

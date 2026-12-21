@@ -3,14 +3,12 @@ package ac.cult.cultac.bedrock.replay.offline;
 import ac.cult.blocksim.data.nbt.BinaryNbt;
 import ac.cult.blocksim.data.nbt.NbtValue;
 import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
-import java.util.zip.GZIPOutputStream;
 
 /** Named file NBT at the offline schematic/region boundary. */
 final class OfflineNbt {
@@ -37,15 +35,6 @@ final class OfflineNbt {
             return (NbtValue.Compound) BinaryNbt.read(network);
         } catch (IllegalArgumentException failure) {
             throw new IOException("Invalid file NBT", failure);
-        }
-    }
-
-    static void writeCompressed(NbtValue.Compound root, Path path) throws IOException {
-        byte[] bytes = BinaryNbt.write(root);
-        try (var output = new DataOutputStream(new GZIPOutputStream(Files.newOutputStream(path)))) {
-            output.writeByte(bytes[0]);
-            output.writeUTF("");
-            output.write(bytes, 1, bytes.length - 1);
         }
     }
 
