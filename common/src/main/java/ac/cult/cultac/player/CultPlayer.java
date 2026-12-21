@@ -488,6 +488,9 @@ public class CultPlayer implements GrimUser {
     /** A client tick the model counts ended: a Java tick end, or a Bedrock auth-input frame. */
     public void endCountedClientTick() {
         packetStateData.acceptedClientTick++;
+        if (!isBedrockMovement() && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
+            clientSideCrystals.clientTickEnded();
+        }
         packetStateData.lastClientTickEndTransaction = lastTransactionReceived.get();
         packetStateData.carriedItemChangedThisClientTick = false;
         packetStateData.carriedItemClaimedThisClientTick = false;
