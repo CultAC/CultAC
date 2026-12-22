@@ -17,6 +17,7 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.PistonData;
 import ac.cult.cultac.utils.data.PistonPushes;
+import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -39,6 +40,8 @@ public final class CompensatedWorldPistons {
     private final CompensatedWorld world;
     private final Set<PistonData> activePistons = new HashSet<>();
     private final Long2ObjectOpenHashMap<MovingPistonState> movingPistonStates = new Long2ObjectOpenHashMap<>();
+    // PistonMovingBlockEntity#NOCLIP while a piston shove collides.
+    private Direction noClip;
 
     CompensatedWorldPistons(CultPlayer player, CompensatedWorld world) {
         this.player = player;
@@ -418,6 +421,68 @@ public final class CompensatedWorldPistons {
         }
         return shoved;
     }
+
+    /**
+     * This pass's PistonMovingBlockEntity#moveCollidedEntities for the local player whose travel left {@code box} and
+     * {@code onGround}: min(getMovement, the progress step) + 0.01 along the moving block's movement, an
+     * Entity#move(MoverType.PISTON) that Entity#collide steps from {@code onGround} against the moving blocks' shapes
+     * as PistonMovingBlockEntity#NOCLIP leaves them, and the Entity#onGround its verticalCollisionBelow sets. Null
+     * unless exactly one moving block reaches the box, none other reaches the shoved box (Level#tickBlockEntities
+     * order is not tracked), no honey block moves, and the source's fixEntityWithinPistonBase does not follow. Only
+     * for clients that report after block entities.
+     */
+    public Shove shoveAfterTravel(SimpleCollisionBox box, boolean onGround) {
+        if (!reportsAfterBlockEntities() || activePistons.isEmpty()) return null;
+        MovingPistonState shover = null;
+        List<SimpleCollisionBox> shoverAreas = null;
+        for (PistonData data : activePistons) {
+            for (BlockPos pos : data.getMovingPositions()) {
+                MovingPistonState state = movingPistonStates.get(pos.asLong());
+                if (state == null || state.progress() >= 1.0F) continue;
+                if (BlockIds.is(state.movedState, BlockIds.HONEY_BLOCK)) return null;
+                List<SimpleCollisionBox> areas = state.getCurrentMovementCollisionBoxes(world, pos);
+                if (!intersectsAny(box, areas)) continue;
+                if (shover != null && shover != state) return null;
+                shover = state;
+                shoverAreas = areas;
+            }
+        }
+        if (shover == null) return null;
+
+        Direction direction = shover.movementDirection();
+        double movement = 0.0D;
+        for (SimpleCollisionBox area : shoverAreas) {
+            if (box.isIntersected(area)) movement = Math.max(movement, movementNeededToExit(area, direction, box));
+        }
+        if (movement <= 0.0D) return null;
+        double amount = Math.min(movement, PISTON_PROGRESS_PER_CLIENT_TICK) + PISTON_ENTITY_PUSH_EPSILON;
+        double dx = amount * direction.getStepX(), dy = amount * direction.getStepY(), dz = amount * direction.getStepZ();
+
+        Vec3 collided;
+        noClip = direction;
+        try {
+            collided = Collisions.collide(player, box, dx, dy, dz, onGround);
+        } finally {
+            noClip = null;
+        }
+        Vec3 moved = Collisions.appliedMove(new Vec3(dx, dy, dz), collided);
+        SimpleCollisionBox shoved = box.copy().offset(moved.x, moved.y, moved.z);
+
+        for (PistonData data : activePistons) {
+            for (BlockPos pos : data.getMovingPositions()) {
+                MovingPistonState state = movingPistonStates.get(pos.asLong());
+                if (state == null || state == shover || state.progress() >= 1.0F) continue;
+                if (intersectsAny(shoved, state.getCurrentMovementCollisionBoxes(world, pos))) return null;
+            }
+        }
+        if (!shover.extending
+                && shover.source
+                && shoved.isIntersected(blockBox(shover.pos()))) return null;
+        return new Shove(moved, dy != collided.y && dy < 0.0D);
+    }
+
+    /** One Entity#move(MoverType.PISTON): its collided movement and the Entity#onGround it leaves. */
+    public record Shove(Vec3 movement, boolean onGround) {}
 
     public PistonPushes tickPlayerInPistonPushingArea(SimpleCollisionBox playerBox) {
         return tickPlayerInPistonPushingArea(playerBox, null);
@@ -923,7 +988,7 @@ public final class CompensatedWorldPistons {
         if (movingPiston == null) {
             return Shapes.empty();
         }
-        return movingPiston.getCollisionShape(world, pos);
+        return movingPiston.getCollisionShape(world, pos, noClip);
     }
 
     private static final class MovingPistonState {
@@ -1155,12 +1220,8 @@ public final class CompensatedWorldPistons {
             };
         }
 
-        private VoxelShape getCollisionShape(CompensatedWorld level, BlockPos pos) {
-            return getCollisionShape(level, pos, progress());
-        }
-
-        private VoxelShape getCollisionShape(CompensatedWorld level, BlockPos pos, float progress) {
-            return level.geometry().movingPiston(movedState, pos, direction, extending, source, progress);
+        private VoxelShape getCollisionShape(CompensatedWorld level, BlockPos pos, Direction noClip) {
+            return level.geometry().movingPiston(movedState, pos, direction, extending, source, progress(), noClip);
         }
     }
 }

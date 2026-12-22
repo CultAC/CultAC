@@ -4,6 +4,7 @@ import ac.cult.cultac.bedrock.prediction.BedrockPredictionResult;
 import ac.cult.cultac.bedrock.prediction.BedrockVerticalCollisionVerdict;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
@@ -11,6 +12,7 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.ShulkerBoxShoveResult;
+import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
 import ac.cult.cultac.utils.math.Vec3;
 
 public class NoFall implements EngineCheck {
@@ -45,6 +47,11 @@ public class NoFall implements EngineCheck {
             MovementTrace trace = result.getValidMovements().getClosestTrace();
             shoveEndsMove = trace == null ? null : trace.shulkerBoxShove();
             shoveMayEndMove = shoveEndsMove != null;
+        }
+        if (canCollideDown && !shoveMayEndMove && !result.getSimulationContext().isOnGround()) {
+            CompensatedWorldPistons.Shove pistonShove =
+                    JavaMovementEngine.pistonShoveAfterTravel(player, result, lastResult);
+            shoveMayEndMove = pistonShove != null && !pistonShove.onGround();
         }
 
         SimpleCollisionBox valid = result.getValidMovements().getCollisionIgnoredMaxStartingVelExtents();

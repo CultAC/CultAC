@@ -136,20 +136,22 @@ public final class ClientBlockGeometry {
                 world.player, state, level.behavior(state).collisionShape(level, state, position(pos)));
     }
 
+    /** {@code noClip}: PistonMovingBlockEntity#NOCLIP, the movement of the piston shove being collided, or null. */
     public VoxelShape movingPiston(
             int movedState,
             ac.cult.cultac.protocol.value.BlockPos pos,
             ac.cult.cultac.protocol.value.Direction facing,
             boolean extending,
             boolean source,
-            float progress) {
+            float progress,
+            ac.cult.cultac.protocol.value.Direction noClip) {
         return MovingPistonShape.collision(
                 movedState,
                 Rules.DIRECTIONS[facing.ordinal()],
                 extending,
                 source,
                 progress,
-                null,
+                noClip == null ? null : Rules.DIRECTIONS[noClip.ordinal()],
                 state -> collision(state, pos));
     }
 

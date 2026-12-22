@@ -47,6 +47,12 @@ public class Collisions {
 
     private static final boolean IS_FOURTEEN = true; // Current runtime is newer than 1.14.
 
+    /** Entity#move: the part of the {@code wanted} move it applies once collision left {@code collided} of it. */
+    public static Vec3 appliedMove(Vec3 wanted, Vec3 collided) {
+        double length = collided.lengthSqr();
+        return length > 1.0E-7D || wanted.lengthSqr() - length < 1.0E-7D ? collided : Vec3.ZERO;
+    }
+
     /** {@link #collide(CultPlayer, SimpleCollisionBox, double, double, double, boolean)} from the player's box. */
     public static Vec3 collide(
             CultPlayer player, double desiredX, double desiredY, double desiredZ, boolean onGroundForStep) {

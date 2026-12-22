@@ -177,7 +177,7 @@ public class CollisionModifier implements UncertaintyHandler {
      * The inputs {@link ReportedKeyInput#travelInputs} gives, or no input for no keys held, which
      * Entity#getInputVector leaves at zero at any speed; null when the tick's state leaves the input undecided.
      */
-    static List<Vec3> travelInputs(
+    public static List<Vec3> travelInputs(
             CultPlayer player, SimulationContext context, PredictionResult result, PredictionResult lastResult) {
         List<Vec3> inputs = ReportedKeyInput.travelInputs(player, result, lastResult);
         if (inputs != null || context.getVehicle() != null) return inputs;

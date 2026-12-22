@@ -23,8 +23,11 @@ import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.ShulkerBoxShoveResult;
 import ac.cult.cultac.utils.enums.Pose;
+import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockProperties;
+import ac.cult.cultac.utils.nmsutil.Collisions;
+import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.GeyserVelocity;
 import ac.cult.cultac.utils.nmsutil.NextTickVelocityDeriver;
 import ac.cult.cultac.utils.nmsutil.ReusableVelocitySet;
@@ -40,6 +43,8 @@ import java.util.Set;
 
 public final class JavaMovementEngine implements MovementEngine {
     public static final JavaMovementEngine INSTANCE = new JavaMovementEngine();
+    /** Java clients move in doubles, so a travel and shove that explain the reported end leave no offset above this. */
+    private static final double EXACT_END = 1.0E-5D;
     private static final CollisionModifier.ProbeDimensions PROBE_DIMENSIONS =
             new CollisionModifier.ProbeDimensions(0.6F, 0.6F, 1.8F, SimpleCollisionBox.AxisEpsilon.JAVA);
     private static final CollisionModifier.ProbeDimensions CROUCHING_PROBE_DIMENSIONS =
@@ -114,6 +119,49 @@ public final class JavaMovementEngine implements MovementEngine {
         if (result.getValidMovements() == null) return null;
         MovementTrace trace = result.getValidMovements().getClosestTrace();
         return trace == null ? null : trace.shulkerBoxShove();
+    }
+
+    /**
+     * The 26.3 piston shove that is this packet's last Entity#move: from where the closest trace's LivingEntity#travel
+     * ends with one of the inputs the client's keys give, and the Entity#onGround that travel's vertical collision below
+     * sets. Null unless that travel and shove give the reported end, or when a shulker shoves the player too.
+     */
+    public static CompensatedWorldPistons.Shove pistonShoveAfterTravel(
+            CultPlayer player, PredictionResult result, PredictionResult lastResult) {
+        SimulationContext context = result.getSimulationContext();
+        PistonPushes pushes =
+                context.getWorldData() == null ? null : context.getWorldData().getPistonPushes();
+        if (pushes == null
+                || pushes.getPistonPush().isEmpty()
+                || !pushes.getShulkerPush().isEmpty()
+                || !pushes.getShulkerBoxPush().isEmpty()
+                || context.getVehicle() != null
+                || result.getValidMovements() == null) return null;
+        MovementTrace trace = result.getValidMovements().getClosestTrace();
+        if (trace == null || trace.preCollisionMovement() == null) return null;
+        List<Vec3> inputs = CollisionModifier.travelInputs(player, context, result, lastResult);
+        if (inputs == null) return null;
+        Vec3 start = context.getStart();
+        for (Vec3 input : inputs) {
+            Vec3 delta = trace.preCollisionMovement().add(input);
+            Vec3 travel = Collisions.collide(
+                    player,
+                    context.getFromActualPose(),
+                    delta.x,
+                    delta.y,
+                    delta.z,
+                    context.getLastOnGround().determineOptimistically());
+            Vec3 end = start.add(Collisions.appliedMove(delta, travel));
+            Pose pose = player.updatedPose(context.getWorldData().isSwimming(), end.x, end.y, end.z);
+            SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                    end.x, end.y, end.z, pose.width * context.getScale(), pose.height * context.getScale());
+            CompensatedWorldPistons.Shove shove = player.compensatedWorld.pistons.shoveAfterTravel(
+                    box, delta.y < 0.0D && delta.y != travel.y);
+            if (shove != null && end.add(shove.movement()).distanceToSqr(context.getEnd()) < EXACT_END * EXACT_END) {
+                return shove;
+            }
+        }
+        return null;
     }
 
     @Override
