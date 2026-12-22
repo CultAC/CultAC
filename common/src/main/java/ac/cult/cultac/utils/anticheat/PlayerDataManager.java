@@ -42,6 +42,12 @@ public class PlayerDataManager {
     // connections may legitimately present the same UUID; carrying an exemption
     // across them would let the replacement connection evade the anticheat.
     private final Set<User> exemptUsers = new CopyOnWriteArraySet<>();
+    private volatile boolean permissionChangesAnnounced;
+
+    /** Whether a permission change reaches {@link CultPlayer#updatePermissions}, as LuckPerms' events do. */
+    public void permissionChangesAnnounced(boolean announced) {
+        permissionChangesAnnounced = announced;
+    }
 
     public boolean isExemptUser(@Nullable User user) {
         return user != null && exemptUsers.contains(user);
@@ -87,7 +93,7 @@ public class PlayerDataManager {
         }
 
         // Match CultAC: permission state belongs to the exact Cult connection.
-        if (cultPlayer != null && cultPlayer.hasPermission("cult.exempt")) {
+        if (cultPlayer != null && cultPlayer.hasExemptPermission(permissionChangesAnnounced)) {
             exemptUser(user);
             return false;
         }

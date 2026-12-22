@@ -1706,6 +1706,21 @@ public class CultPlayer implements GrimUser {
     public boolean noSetbackPermission = false;
     public volatile boolean immunePermission = false;
     public boolean healthPermission = false;
+    private static final int EXEMPT_READ_INTERVAL = 20;
+    private volatile boolean exemptPermission = false;
+    private int exemptReads;
+
+    /**
+     * Whether this player holds cult.exempt. With {@code changesAnnounced}, {@link #updatePermissions} runs on a
+     * permission change, and the permission is read here only every {@value #EXEMPT_READ_INTERVAL}th call, the first
+     * included, for a change that was not announced.
+     */
+    public boolean hasExemptPermission(boolean changesAnnounced) {
+        if (!changesAnnounced || exemptReads++ % EXEMPT_READ_INTERVAL == 0) {
+            exemptPermission = hasPermission("cult.exempt");
+        }
+        return exemptPermission;
+    }
 
     @Override
     public void updatePermissions() {
@@ -1716,6 +1731,7 @@ public class CultPlayer implements GrimUser {
             boolean immune = platformPlayer.hasPermission("cult.immune");
             boolean showHealth = platformPlayer.hasPermission("cult.showhealth");
             boolean cultDisabled = platformPlayer.hasPermission(DISABLED_PERMISSION, false);
+            boolean exempt = platformPlayer.hasPermission("cult.exempt");
 
             for (AbstractCheck check : getChecks()) {
                 if (check instanceof Check c) {
@@ -1728,6 +1744,7 @@ public class CultPlayer implements GrimUser {
             this.immunePermission = immune;
             this.healthPermission = showHealth;
             this.disabled = cultDisabled;
+            this.exemptPermission = exempt;
         } catch (Exception e) {
             LogUtil.error("Failed to update permissions for " + getName() + "!", e);
         }

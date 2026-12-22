@@ -46,6 +46,7 @@ public abstract class AbstractLuckPermsHandler implements StoppableInitable {
         subscriptions.add(subscribe(luckPerms, GroupDeleteEvent.class, this::onGroupDelete));
         subscriptions.add(subscribe(luckPerms, ContextUpdateEvent.class, this::onContextUpdate));
         CultAPI.INSTANCE.getPortalSync().offlineLookup(uuid -> portalRole(luckPerms, uuid));
+        CultAPI.INSTANCE.getPlayerDataManager().permissionChangesAnnounced(true);
         LogUtil.info("LuckPerms detected");
     }
 
@@ -75,6 +76,7 @@ public abstract class AbstractLuckPermsHandler implements StoppableInitable {
     @Override
     public void stop() {
         CultAPI.INSTANCE.getPortalSync().offlineLookup(null);
+        CultAPI.INSTANCE.getPlayerDataManager().permissionChangesAnnounced(false);
         if (subscriptions == null) {
             luckPerms = null;
             return;

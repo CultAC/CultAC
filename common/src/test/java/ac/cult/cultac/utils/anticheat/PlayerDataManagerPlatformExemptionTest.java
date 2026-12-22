@@ -1,15 +1,19 @@
 package ac.cult.cultac.utils.anticheat;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.protocol.player.User;
+import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -81,6 +85,40 @@ class PlayerDataManagerPlatformExemptionTest {
         assertFalse(manager.shouldCheck(bedrock));
         assertTrue(manager.clearExemptions(bedrock));
         assertTrue(manager.shouldCheck(bedrock));
+    }
+
+    @Test
+    void theExemptPermissionIsSeenAtOnceWhenAnnouncedAndWithinTwentyChecksOtherwise() {
+        manager.permissionChangesAnnounced(true);
+        User announced = join(javaUuid());
+        PlatformPlayer announcedPlayer = bind(announced);
+        assertTrue(manager.shouldCheck(announced));
+        when(announcedPlayer.hasPermission("cult.exempt")).thenReturn(true);
+        manager.getPlayer(announced).updatePermissions();
+        assertFalse(manager.shouldCheck(announced));
+
+        User unannounced = join(javaUuid());
+        PlatformPlayer unannouncedPlayer = bind(unannounced);
+        assertTrue(manager.shouldCheck(unannounced));
+        when(unannouncedPlayer.hasPermission("cult.exempt")).thenReturn(true);
+        int checks = 1;
+        while (manager.shouldCheck(unannounced)) checks++;
+        assertEquals(20, checks);
+    }
+
+    @Test
+    void theExemptPermissionIsReadOnEveryCheckWhenNothingAnnouncesChanges() {
+        User user = join(javaUuid());
+        PlatformPlayer player = bind(user);
+        assertTrue(manager.shouldCheck(user));
+        when(player.hasPermission("cult.exempt")).thenReturn(true);
+        assertFalse(manager.shouldCheck(user));
+    }
+
+    private PlatformPlayer bind(User user) {
+        PlatformPlayer player = mock(PlatformPlayer.class);
+        manager.getPlayer(user).platformPlayer = player;
+        return player;
     }
 
     private User join(UUID uuid) {
