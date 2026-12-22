@@ -58,6 +58,7 @@ import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.FishingRodPull;
 import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.data.ReachInterpolationData;
 import ac.cult.cultac.utils.data.TeleportAcceptData;
@@ -911,9 +912,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 || player.cameraEntity.isServerCamera(entityId)
                 || entity instanceof PacketEntityHurtingProjectile
                 || entity instanceof PacketEntityFallingBlock
+                || entity instanceof PacketEntityHook
                 || tracked != null
                         && (PacketEntityHurtingProjectile.isHurtingProjectile(tracked.getEntityType())
-                                || tracked.getEntityType() == EntityTypeIds.FALLING_BLOCK);
+                                || tracked.getEntityType() == EntityTypeIds.FALLING_BLOCK
+                                || tracked.getEntityType() == EntityTypeIds.FISHING_BOBBER);
     }
 
     @CultPacketHandler
@@ -1545,8 +1548,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     PacketEntity owner = player.compensatedEntities.getEntity(hookEntity.owner);
                     if (owner == null) return;
 
-                    player.compensatedEntities.fishingRodPulls.add(
-                            player.compensatedEntities.currentMovementBox(owner));
+                    player.compensatedEntities.fishingRodPulls.add(new FishingRodPull(
+                            player.compensatedEntities.currentMovementBox(owner),
+                            hookEntity.pullPositions(player)));
                 }
             };
             whenHandled(event, Proof.BEFORE_NEXT_TICK, applyHookPull);

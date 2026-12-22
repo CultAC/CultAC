@@ -21,6 +21,7 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityHook;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
@@ -668,6 +669,8 @@ public class ReachInterpolationData {
             // so only its spawn path, which covers no distance, is built with these steps.
             if (entity.isDisplay()) return Math.max(entity.displayTeleportDuration(), 1);
         }
+        // FishingHook interpolates over InterpolationHandler's default 3 steps.
+        if (entity.type == EntityTypeIds.FISHING_BOBBER && PacketEntityHook.modelsFlight(player)) return 3;
         if (EntityTypeUtil.isBoat(entity.type)) {
             // MCP-Reborn AbstractBoat constructs its client interpolation handler
             // with 3 steps. Older 10-step assumptions leave collision entities

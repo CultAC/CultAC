@@ -16,6 +16,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.FishingRodPull;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.List;
@@ -81,7 +82,7 @@ class JavaSneakVineEntryTest {
         double eyeY = f.player.y + 0.8 * 1.8;
         double hookZ = f.player.z + 0.405D;
         f.player.compensatedEntities.fishingRodPulls.add(
-                new SimpleCollisionBox(f.player.x, eyeY, hookZ, f.player.x, eyeY, hookZ));
+                new FishingRodPull(new SimpleCollisionBox(f.player.x, eyeY, hookZ, f.player.x, eyeY, hookZ), null));
         double[] m = MOVES[1].clone();
         m[1] = x;
         m[3] = MOVES[0][3] + (double) 0.15F;
