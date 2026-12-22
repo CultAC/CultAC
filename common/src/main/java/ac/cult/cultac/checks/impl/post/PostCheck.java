@@ -64,10 +64,8 @@ public class PostCheck extends Check implements CheckListener, PostPredictionLis
     @Override
     public void onPredictionComplete(final PredictionComplete predictionComplete) {
         if (!flags.isEmpty()) {
-            if (player.isTickingReliablyFor(3)) {
-                for (String pendingFlag : flags) {
-                    flag(pendingFlag);
-                }
+            for (String pendingFlag : flags) {
+                flag(pendingFlag);
             }
 
             flags.clear();

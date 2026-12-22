@@ -1521,10 +1521,6 @@ public class CultPlayer implements GrimUser {
         return true;
     }
 
-    private boolean hasNoEntityCollision(SimpleCollisionBox playerBox) {
-        return hasNoEntityCollision(playerBox, new Vec3(x, y, z));
-    }
-
     private boolean hasNoEntityCollision(SimpleCollisionBox playerBox, Vec3 position) {
         if (!isBedrockMovement())
             return RootVehicleInterpolationCollision.noEntityCollision(
@@ -1829,11 +1825,6 @@ public class CultPlayer implements GrimUser {
         // LocalPlayer reports coordinates only after squared displacement exceeds
         // (2.0E-4)^2; a status/rotation packet is not zero movement.
         return 0.0002;
-    }
-
-    /** Supported Java clients close every tick with CLIENT_TICK_END; Bedrock reports every authored tick. */
-    public boolean isTickingReliablyFor(int ticks) {
-        return true;
     }
 
     @Contract(pure = true)
