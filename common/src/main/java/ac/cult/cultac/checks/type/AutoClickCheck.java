@@ -151,7 +151,6 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
                 diggingLocation = null;
                 break;
             default:
-                lastDiggingAction = action.action();
                 break;
         }
     }
@@ -303,13 +302,14 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
                             playerPos.getZ(),
                             player.xRot,
                             player.yRot);
+                    Vector3dm eye = trace.getOrigin();
                     Vector3dm endVec = trace.getPointAtDistance(5);
 
                     SimpleCollisionBox hitbox = new SimpleCollisionBox(diggingLocation).expand(0.1);
-                    Vector3dm intercept = ReachUtils.calculateIntercept(hitbox, playerPos, endVec)
+                    Vector3dm intercept = ReachUtils.calculateIntercept(hitbox, eye, endVec)
                             .getFirst();
 
-                    if (ReachUtils.isVecInside(hitbox, playerPos) || intercept != null) {
+                    if (ReachUtils.isVecInside(hitbox, eye) || intercept != null) {
                         lastDigging.reset();
                         return;
                     }
