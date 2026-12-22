@@ -1,0 +1,22 @@
+# Use "5:5 [TEXT]" in a group's commands in punishments.yml.
+# Cooldown in ms per action and player in that group. Set to 0 to disable.
+TEXT:
+  enabled: true
+  cooldown: 1000
+  actions:
+    - type: CHAT
+      target: STAFF
+      message: "<red>%player%</red> <gray>»</gray> %check_name% <yellow>x%vl%</yellow>"
+    - type: DISCORD
+      template: violation
+
+WARNING:
+  actions:
+    - type: ACTIONBAR
+      target: PLAYER
+      message: "<yellow>Please check your client settings.</yellow>"
+    - type: SOUND
+      target: PLAYER
+      sound: "minecraft:block.note_block.pling"
+      pitch: 1.2
+      volume: 0.6

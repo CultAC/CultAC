@@ -1,0 +1,22 @@
+# Добавьте "5:5 [TEXT]" в commands группы в punishments.yml.
+# Пауза в мс на действие и игрока в группе. 0 отключает паузу.
+TEXT:
+  enabled: true
+  cooldown: 1000
+  actions:
+    - type: CHAT
+      target: STAFF
+      message: "<red>%player%</red> <gray>»</gray> %check_name% <yellow>x%vl%</yellow>"
+    - type: DISCORD
+      template: violation
+
+WARNING:
+  actions:
+    - type: ACTIONBAR
+      target: PLAYER
+      message: "<yellow>Проверьте настройки клиента.</yellow>"
+    - type: SOUND
+      target: PLAYER
+      sound: "minecraft:block.note_block.pling"
+      pitch: 1.2
+      volume: 0.6

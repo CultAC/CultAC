@@ -38,7 +38,8 @@ public record CompiledDiscordTemplate(Segment[] segments) {
         /**
          * No escaping (placeholder left raw for PAPI)
          */
-        NONE
+        NONE,
+        URL_VALUE
     }
 
     // Matches MessageUtil's UNIFIED_PLACEHOLDER_PATTERN.
@@ -52,6 +53,14 @@ public record CompiledDiscordTemplate(Segment[] segments) {
 
     // ──────────────────── COMPILE (once per config reload) ────────────────────
     public static CompiledDiscordTemplate compile(String template) {
+        return compile(template, null);
+    }
+
+    static CompiledDiscordTemplate compileUrl(String template) {
+        return compile(template, EscapeMode.URL_VALUE);
+    }
+
+    private static CompiledDiscordTemplate compile(String template, EscapeMode override) {
         List<Segment> parts = new ArrayList<>();
         Matcher m = PLACEHOLDER.matcher(template);
         MarkdownContext ctx = MarkdownContext.NORMAL;
@@ -68,7 +77,7 @@ public record CompiledDiscordTemplate(Segment[] segments) {
                 case NORMAL -> EscapeMode.FULL_MARKDOWN;
                 case INLINE_CODE, CODE_BLOCK -> EscapeMode.CODE_SPAN;
             };
-            parts.add(new Placeholder(m.group(0), mode));
+            parts.add(new Placeholder(m.group(0), override == null ? mode : override));
             lastEnd = m.end();
         }
 
@@ -132,6 +141,9 @@ public record CompiledDiscordTemplate(Segment[] segments) {
     }
 
     private static String escape(String value, EscapeMode mode, char backtickReplacement) {
+        if (mode == EscapeMode.URL_VALUE)
+            return java.net.URLEncoder.encode(value, java.nio.charset.StandardCharsets.UTF_8)
+                    .replace("+", "%20");
         if (mode == EscapeMode.NONE) return value;
         if (mode == EscapeMode.CODE_SPAN) return escapeCodeSpan(value, backtickReplacement);
         return escapeMarkdown(value);

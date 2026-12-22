@@ -1,3 +1,15 @@
+# Модули alerts.yml можно вызывать в commands любой группы.
+# - "5:5 [TEXT]"
+# - "10:0 [WARNING]"
+# Пример эскалации. Добавьте нужные строки в commands выбранной группы.
+# [warn] пишет игроку, [console] — в консоль, [urgent] — в Discord.
+warning-format: "<yellow>Пожалуйста, проверьте настройки клиента.</yellow>"
+console-format: "[CultAC] %player% | %check_name% | VL %vl% | %group_flags%"
+# - "5:5 [console]"
+# - "10:0 [warn]"
+# - "15:5 [webhook]"
+# - "30:0 [urgent]"
+
 # %check_name% - название проверки
 # %description% - description of the check
 # %vl% - нарушения

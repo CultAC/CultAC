@@ -149,15 +149,14 @@ final class PunishmentLedger {
 
         private boolean runsConsoleCommands() {
             for (ParsedCommand command : commands) {
-                if (!PunishmentManager.BUILTIN_ACTIONS.contains(command.action())) return true;
+                if (!command.builtin()) return true;
             }
             return false;
         }
     }
 
     /** The groups of a player with no connection whose window still holds something, by their place in the rules. */
-    private record Departed(
-            List<PunishmentRules.Group> rules, int[] groups, GroupState[] held, boolean punishable) {
+    private record Departed(List<PunishmentRules.Group> rules, int[] groups, GroupState[] held, boolean punishable) {
         private static @Nullable Departed of(List<PunishmentRules.Group> rules, List<GroupState> state, long now) {
             int[] groups = new int[state.size()];
             GroupState[] held = new GroupState[state.size()];

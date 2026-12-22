@@ -9,15 +9,15 @@ import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
 import ac.cult.cultac.checks.impl.cloud.CloudCombat;
+import ac.cult.cultac.manager.config.ConfigManagerFileImpl;
 import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.platform.api.PlatformLoader;
 import ac.cult.cultac.platform.api.PlatformServer;
-import ac.cult.cultac.platform.api.scheduler.GlobalRegionScheduler;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
+import ac.cult.cultac.platform.api.scheduler.GlobalRegionScheduler;
 import ac.cult.cultac.platform.api.scheduler.PlatformScheduler;
 import ac.cult.cultac.player.CultPlayer;
-import ac.grim.grimac.api.config.ConfigManager;
 import ac.grim.grimac.api.event.events.CommandExecuteEvent;
 import ac.grim.grimac.api.plugin.GrimPlugin;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -46,7 +46,7 @@ class ImmunePunishmentsTest {
             "2:0 banraw probe");
     private static final List<String> BUILTINS = List.of("alert", "[log]", "[webhook]", "proxy");
 
-    private final ConfigManager config = mock(ConfigManager.class);
+    private final ConfigManagerFileImpl config = mock(ConfigManagerFileImpl.class);
     private final CultPlayer player = mock(CultPlayer.class);
     private final GrimPlugin plugin = mock(GrimPlugin.class);
     private final List<String> fired = new ArrayList<>();
@@ -55,6 +55,7 @@ class ImmunePunishmentsTest {
     private final Check check;
 
     ImmunePunishmentsTest() {
+        when(config.alertModules()).thenReturn(AlertModules.EMPTY);
         when(config.getBooleanElse(anyString(), anyBoolean())).thenAnswer(invocation -> invocation.getArgument(1));
         when(config.getIntElse(anyString(), anyInt())).thenAnswer(invocation -> invocation.getArgument(1));
         when(config.getStringElse(anyString(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
@@ -87,6 +88,30 @@ class ImmunePunishmentsTest {
     @AfterEach
     void unregister() {
         CultAPI.INSTANCE.getEventBus().unregisterAllListeners(plugin);
+    }
+
+    @Test
+    void moduleExpandsAtItsThresholdAndUnknownKeysNeverReachTheConsole() throws Exception {
+        when(config.alertModules()).thenReturn(AlertModules.read("""
+                TEXT:
+                  actions:
+                    - {type: COMMAND, command: "kick probe"}
+                    - {type: LOG}
+                """, error -> {
+            throw new AssertionError(error);
+        }));
+        try (var ignored = platform()) {
+            var manager = punishments(List.of("2:1 [TEXT]", "1:1 [MISSING]"));
+            flag(manager);
+            assertTrue(fired.isEmpty());
+            when(player.isImmune()).thenReturn(true);
+            flag(manager);
+            assertEquals(List.of("[log]"), fired);
+            when(player.isImmune()).thenReturn(false);
+            flag(manager);
+            assertEquals(List.of("[log]", "kick probe", "[log]"), fired);
+            assertEquals(List.of("kick probe"), ran);
+        }
     }
 
     @Test

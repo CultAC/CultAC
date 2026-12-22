@@ -22,6 +22,10 @@ Bedrock notes
 * GeyserFloatingPoints must be installed as a Geyser addon if players are > 3000 blocks from 0,0
 * Cult must be installed on the proxy if using Geyser on the proxy
 
+## Alert modules
+
+Route punishment thresholds to staff, players and Discord with [alert modules and Discohook templates](docs/alerts.md) · [Инструкция на русском](docs/discord-ru.md).
+
 ## Pull Requests
 
 See [Contributing](CONTRIBUTING.md) for more information about contributing and what our guidelines

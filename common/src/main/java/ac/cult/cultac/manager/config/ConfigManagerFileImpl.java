@@ -1,6 +1,7 @@
 package ac.cult.cultac.manager.config;
 
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.manager.AlertModules;
 import ac.cult.cultac.manager.config.update.ConfigUpdater;
 import ac.cult.cultac.manager.config.update.CultConfigSpecs;
 import ac.cult.cultac.runtime.RuntimeEnvironment;
@@ -10,8 +11,8 @@ import ac.grim.grimac.api.config.ConfigManager;
 import alexh.weak.Dynamic;
 import github.scarsz.configuralize.DynamicConfig;
 import github.scarsz.configuralize.Language;
-import github.scarsz.configuralize.Source;
 import github.scarsz.configuralize.Provider;
+import github.scarsz.configuralize.Source;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -30,6 +31,25 @@ import org.jetbrains.annotations.Nullable;
 public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
 
     private final DynamicConfig config;
+    private volatile AlertModules alertModules = AlertModules.EMPTY;
+
+    public AlertModules alertModules() {
+        return alertModules;
+    }
+
+    // Module names are arbitrary. Keep this namespace out of Configuralize's shared key space.
+    private void loadAlerts() throws IOException {
+        Path file = getConfigFile("alerts.yml").toPath();
+        if (!Files.exists(file)) {
+            String language = "ru".equalsIgnoreCase(config.getLanguage().getCode()) ? "ru" : "en";
+            try (var defaults = CultAPI.class.getResourceAsStream("/alerts/" + language + ".yml")) {
+                if (defaults == null) throw new IOException("Missing bundled alerts.yml");
+                Files.copy(defaults, file);
+            }
+        }
+        alertModules = AlertModules.read(Files.readString(file), LogUtil::warn);
+    }
+
     private boolean initialized = false;
     private final File snapshotDirectory;
     private final Path canonicalDirectory;
@@ -70,7 +90,9 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
     }
 
     public ConfigManagerFileImpl(File snapshotDirectory) {
-        this(snapshotDirectory, snapshotDirectory == null ? null : RuntimeEnvironment.host().directory());
+        this(
+                snapshotDirectory,
+                snapshotDirectory == null ? null : RuntimeEnvironment.host().directory());
     }
 
     ConfigManagerFileImpl(File snapshotDirectory, Path canonicalDirectory) {
@@ -208,6 +230,7 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
 
         try {
             config.loadAll();
+            loadAlerts();
         } catch (Exception e) {
             throw new RuntimeException("Failed to load config", e);
         } finally {
@@ -240,14 +263,14 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         try {
             if (Files.exists(backup) && !Files.exists(published)) Files.copy(backup, published);
         } catch (IOException failure) {
-            LogUtil.warn("Cannot copy " + ConfigUpdater.CULT_MERGE_BACKUP + " to " + canonicalDirectory + ": "
-                    + failure);
+            LogUtil.warn(
+                    "Cannot copy " + ConfigUpdater.CULT_MERGE_BACKUP + " to " + canonicalDirectory + ": " + failure);
         }
     }
 
     private static List<String> configurationNames() {
         var names = new ArrayList<>(
-                List.of("config.yml", "messages.yml", "discord.yml", "punishments.yml", "database.yml"));
+                List.of("config.yml", "messages.yml", "discord.yml", "punishments.yml", "alerts.yml", "database.yml"));
         for (var id : BACKEND_IDS) names.add("databases/" + id + ".yml");
         return names;
     }

@@ -664,6 +664,14 @@ public final class AlertManagerImpl implements AlertManager, ConfigReloadable, S
         AlertType.of(kind).send(component, null, permits, covered, false);
     }
 
+    // Non-chat actions stay local, with the same subscription, scope and permission checks as chat.
+    void forEachLocalStaff(CultPlayer subject, java.util.function.Consumer<PlatformPlayer> action) {
+        AlertSubject about = AlertSubject.of(subject);
+        for (PlatformPlayer staff : AlertType.NORMAL.players) {
+            if (AlertType.NORMAL.permitted(permits, staff) && covers(staff, about.server(), true)) action.accept(staff);
+        }
+    }
+
     private boolean covers(PlatformPlayer staff, @Nullable String server, boolean local) {
         return scope(staff).covers(staff.serverName(), server, local, proxy.getAsBoolean());
     }

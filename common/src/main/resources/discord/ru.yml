@@ -1,6 +1,54 @@
 # Справка по вебхукам: https://support.discord.com/hc/ru/articles/228383668
 enabled: false
 webhook: ""
+
+# [TEXT] → alerts.yml → violation. main использует webhook выше.
+# Для замены дизайна вставьте полную ссылку из адресной строки Discohook.
+# Для бота укажите ID сервера и канала, включите staff и выберите connection: staff.
+connections:
+  staff:
+    enabled: false
+    type: BOT
+    token: "${CULT_DISCORD_TOKEN}"
+    guild-id: ""
+    channel-id: ""
+
+templates:
+  violation:
+    connection: main
+    format: DISCOHOOK
+    data: "https://discohook.org/?data=eyJtZXNzYWdlcyI6W3siZGF0YSI6eyJjb250ZW50IjpudWxsLCJlbWJlZHMiOlt7InRpdGxlIjoi4pqhINCd0LDRgNGD0YjQtdC90LjQtSDigKIgJXBsYXllciUgIC8gICVjaGVjayUiLCJkZXNjcmlwdGlvbiI6IioqJXNlcnZlciUqKiDigKIgJXdvcmxkJSIsImNvbG9yIjo1NzkzMjY2LCJmaWVsZHMiOlt7Im5hbWUiOiJWTCIsInZhbHVlIjoiYCV2bCVgIiwiaW5saW5lIjp0cnVlfSx7Im5hbWUiOiLQn9C40L3QsyIsInZhbHVlIjoiYCVwaW5nJSBtc2AiLCJpbmxpbmUiOnRydWV9LHsibmFtZSI6IlRQUyIsInZhbHVlIjoiYCV0cHMlYCIsImlubGluZSI6dHJ1ZX0seyJuYW1lIjoi0J_QvtC00YDQvtCx0L3QvtGB0YLQuCIsInZhbHVlIjoiYCV2ZXJib3NlJWAifV0sImZvb3RlciI6eyJ0ZXh0IjoiQ3VsdEFDIOKAoiAldmVyc2lvbiUifX1dLCJhdHRhY2htZW50cyI6W119fV19"
+    # buttons:
+    #   - {label: "Profile", style: PRIMARY, permission: staff, action: profile}
+    #   - {label: "Kick", style: DANGER, permission: staff, action: kick, confirm: true}
+
+permissions:
+  staff:
+    roles: []
+    actions: [profile, acknowledge, kick]
+button-actions:
+  kick: "kick %player% Unfair advantage"
+
+# [webhook] и [urgent] используют общие настройки оформления.
+# Пауза в секундах отдельно для каждого игрока, проверки и типа сообщения.
+webhook-username: ""
+webhook-avatar-url: ""
+webhook-content: ""
+webhook-cooldown-seconds: 0
+embed-image-url: ""
+include-verbose: true
+embed-fields: []
+# embed-fields:
+#   - "inline|Ping|%ping% ms"
+#   - "inline|TPS|%tps%"
+#   - "block|Check|%check% • VL %violations%"
+# [urgent] — пустой адрес использует основной вебхук.
+# ID роли укажите в кавычках. Пустая строка отключает упоминание.
+urgent-webhook: ""
+urgent-role-id: ""
+urgent-title: "⚠ %player% • %check% • VL %violations%"
+urgent-color: "#ED4245"
+urgent-content: "**%server%** | %player% • %check%"
 # Установите значение `true`, чтобы обойти проверку формата URL Discord.
 # Это разрешает любой действительный HTTPS URL (полезно для прокси или Matrix forwarder).
 disable-webhook-validation: false

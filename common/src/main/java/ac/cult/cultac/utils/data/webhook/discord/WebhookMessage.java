@@ -3,6 +3,7 @@ package ac.cult.cultac.utils.data.webhook.discord;
 import static ac.cult.cultac.utils.data.json.JsonSerializable.serializeArray;
 
 import ac.cult.cultac.utils.data.json.JsonSerializable;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.util.Objects;
 import lombok.Getter;
@@ -19,6 +20,7 @@ public class WebhookMessage implements JsonSerializable {
     public static final int MAX_CONTENT_LENGTH = 2000;
     public static final int MAX_EMBEDS = 10;
 
+    private @Nullable String allowedRole;
     private @Nullable String content;
     private @Nullable String username;
     private @Nullable String avatar;
@@ -67,9 +69,30 @@ public class WebhookMessage implements JsonSerializable {
         return embeds(newEmbeds);
     }
 
+    static JsonObject mentions(String allowedRole) {
+        JsonObject mentions = new JsonObject();
+        mentions.add("parse", new JsonArray());
+        if (allowedRole != null && allowedRole.matches("[0-9]{17,20}")) {
+            JsonArray roles = new JsonArray();
+            roles.add(allowedRole);
+            mentions.add("roles", roles);
+        }
+        return mentions;
+    }
+
+    public static WebhookMessage rendered(JsonObject payload) {
+        return new WebhookMessage() {
+            @Override
+            public @NotNull JsonObject toJson() {
+                return payload;
+            }
+        };
+    }
+
     @Override
     public @NotNull JsonObject toJson() {
         JsonObject json = new JsonObject();
+        json.add("allowed_mentions", mentions(allowedRole));
         if (content() != null) json.addProperty("content", content());
         if (username() != null) json.addProperty("username", username());
         if (avatar() != null) json.addProperty("avatar_url", avatar());
