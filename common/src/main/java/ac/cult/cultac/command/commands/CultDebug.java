@@ -738,12 +738,8 @@ public class CultDebug implements BuildableCommand {
         PlayerSelector playerSelector = context.getOrDefault("target", null);
 
         CultPlayer targetCultPlayer =
-                parseTarget(sender, playerSelector == null ? sender : playerSelector.getSinglePlayer());
-        if (targetCultPlayer == null) {
-            sender.sendMessage(MessageUtil.getParsedComponent(
-                    sender, "player-not-found", "%prefix% &cPlayer is exempt or offline!"));
-            return;
-        }
+                parseTarget(sender, playerSelector == null ? null : playerSelector.getSinglePlayer());
+        if (targetCultPlayer == null) return;
 
         if (sender.isConsole()) {
             targetCultPlayer.checkManager.getDebugHandler().toggleConsoleOutput(verbose);
@@ -801,7 +797,7 @@ public class CultDebug implements BuildableCommand {
 
         CultPlayer cultPlayer = CultAPI.INSTANCE.getPlayerDataManager().getPlayer(target.getUniqueId());
         if (cultPlayer == null) {
-            PlatformPlayer platformPlayer = sender.getPlatformPlayer();
+            PlatformPlayer platformPlayer = target.getPlatformPlayer();
             User user = platformPlayer == null
                     ? null
                     : CultAPI.INSTANCE.getPlayerDataManager().getUser(platformPlayer);
