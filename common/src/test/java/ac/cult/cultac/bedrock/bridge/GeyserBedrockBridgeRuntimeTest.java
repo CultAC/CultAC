@@ -125,7 +125,7 @@ public final class GeyserBedrockBridgeRuntimeTest {
         var reply = new NetworkStackLatencyPacket();
         reply.setFromServer(true);
         old.handlePacket(reply);
-        Mockito.verifyZeroInteractions(replacement);
+        Mockito.verifyNoInteractions(replacement);
         var detached = type.getDeclaredField("detached");
         detached.setAccessible(true);
         ((AtomicBoolean) detached.get(old)).set(true);
@@ -552,7 +552,7 @@ public final class GeyserBedrockBridgeRuntimeTest {
                 HorseEntity.class, ChestedHorseEntity.class, SkeletonHorseEntity.class, ZombieHorseEntity.class)) {
             var entity = Mockito.mock(type);
             assertTrue(GeyserBedrockBridgeRuntime.isPredictedHorse(entity));
-            Mockito.verifyZeroInteractions(entity);
+            Mockito.verifyNoInteractions(entity);
         }
         for (var type : List.of(
                 LlamaEntity.class,
@@ -562,7 +562,7 @@ public final class GeyserBedrockBridgeRuntimeTest {
                 BoatEntity.class)) {
             var entity = Mockito.mock(type);
             assertFalse(GeyserBedrockBridgeRuntime.isPredictedHorse(entity));
-            Mockito.verifyZeroInteractions(entity);
+            Mockito.verifyNoInteractions(entity);
         }
     }
 

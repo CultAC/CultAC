@@ -168,9 +168,10 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.11.4")
-    testImplementation("org.powermock:powermock-core:2.0.9")
-    testImplementation("org.powermock:powermock-api-mockito2:2.0.9")
-    testImplementation("org.powermock:powermock-module-junit4:2.0.9")
+    testImplementation("org.mockito:mockito-core:5.22.0")
+    // Under the default inline mock maker a test JVM stops part-way and silently skips the rest of its classes.
+    testRuntimeOnly("org.mockito:mockito-subclass:5.22.0")
+    testImplementation("org.objenesis:objenesis:3.3")
     testImplementation("com.google.code.gson:gson:2.13.2")
     testImplementation("com.google.guava:guava:31.1-jre")
     testImplementation(libs.netty)
