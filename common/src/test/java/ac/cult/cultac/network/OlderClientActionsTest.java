@@ -45,8 +45,7 @@ class OlderClientActionsTest {
                 world.updateBlock(support.above(), 0);
                 var held = OfflineCultTestBootstrap.item("minecraft:stone", 2);
                 player.getInventory().inventory.setHeldItem(held);
-                var place = new BlockPlace(player, Hand.MAIN_HAND, support, Direction.UP, held, null);
-                place.setCursor(new Vec3(.5, 1, .5));
+                var place = new BlockPlace(player, Hand.MAIN_HAND, support, Direction.UP, held, new Vec3(.5, 1, .5));
                 ClientBlockActions.useOn(player, place);
                 assertEquals(stone, world.getBlockStateIdAt(support.above()), "Client protocol " + protocol);
                 assertEquals(1, player.getInventory().getHeldItem().getCount());

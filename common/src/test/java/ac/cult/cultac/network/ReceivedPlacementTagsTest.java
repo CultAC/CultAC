@@ -99,8 +99,7 @@ class ReceivedPlacementTagsTest {
         var player = fixture.player;
         var stack = OfflineCultTestBootstrap.item("minecraft:sunflower");
         player.getInventory().inventory.setHeldItem(stack);
-        var place = new BlockPlace(player, Hand.MAIN_HAND, support, Direction.UP, stack, null);
-        place.setCursor(new Vec3(.5, 1, .5));
+        var place = new BlockPlace(player, Hand.MAIN_HAND, support, Direction.UP, stack, new Vec3(.5, 1, .5));
         ClientBlockActions.useOn(player, place);
     }
 }

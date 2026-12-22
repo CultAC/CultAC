@@ -20,9 +20,7 @@ import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.collisions.ClientBlockShapes;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
-import ac.cult.cultac.utils.data.HitData;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.cult.cultac.utils.math.Vector3dm;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -117,14 +115,13 @@ class OffsetBlockPickTest {
     }
 
     private static BlockPlace scaffoldingPlace(JavaTickFixture f) {
-        int state = f.player.compensatedWorld.getBlockStateIdAt(SCAFFOLDING);
         return new BlockPlace(
                 f.player,
                 Hand.MAIN_HAND,
                 SCAFFOLDING,
                 Direction.WEST,
                 OfflineCultTestBootstrap.item("minecraft:dirt"),
-                new HitData(SCAFFOLDING, new Vector3dm(0, 65.62, 0.5), Direction.WEST, state));
+                null);
     }
 
     private static BlockBreak scaffoldingDig(JavaTickFixture f) {
@@ -163,14 +160,13 @@ class OffsetBlockPickTest {
     }
 
     private static BlockPlace place(JavaTickFixture f) {
-        int state = f.player.compensatedWorld.getBlockStateIdAt(BAMBOO);
         return new BlockPlace(
                 f.player,
                 Hand.MAIN_HAND,
                 BAMBOO,
                 Direction.WEST,
                 OfflineCultTestBootstrap.item("minecraft:stone"),
-                new HitData(BAMBOO, new Vector3dm(-0.0625, 0.62, 0.25), Direction.WEST, state));
+                null);
     }
 
 }

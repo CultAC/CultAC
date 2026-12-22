@@ -279,8 +279,8 @@ class ReceivedRegistryDataTest {
                     var ownedItem = OfflineCultTestBootstrap.item("minecraft:stick", 3);
                     ownedItem.setComponent("minecraft:block_transformer", new NbtValue.Text("minecraft:shovel"));
                     player.getInventory().inventory.setHeldItem(ownedItem);
-                    var place = new BlockPlace(player, Hand.MAIN_HAND, pos, Direction.UP, ownedItem, null);
-                    place.setCursor(new Vec3(.5, 1, .5));
+                    var place = new BlockPlace(
+                            player, Hand.MAIN_HAND, pos, Direction.UP, ownedItem, new Vec3(.5, 1, .5));
                     ClientBlockActions.useOn(player, place);
                     // BlockTransformer#transform sets the block on the client before 26.4, and from it only on the
                     // server; the client consumes the stack on both.

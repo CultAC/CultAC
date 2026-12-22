@@ -131,8 +131,7 @@ class VersionedBlockActionConsumerTest {
                         new BlockPos(3, 63, 3),
                         ac.cult.cultac.protocol.value.Direction.UP,
                         player.getInventory().getHeldItem(),
-                        null);
-                place.setCursor(new Vec3(.5, 1, .5));
+                        new Vec3(.5, 1, .5));
                 ClientBlockActions.useOn(player, place);
                 assertEquals(
                         protocol < 774 ? "north" : "east",

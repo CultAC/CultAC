@@ -109,8 +109,7 @@ class ReceivedClientActionsTest {
                     edge,
                     Direction.NORTH,
                     player.getInventory().getHeldItem(),
-                    null);
-            missingPlace.setCursor(new Vec3(.5, .5, 0));
+                    new Vec3(.5, .5, 0));
             ClientBlockActions.useOn(player, missingPlace);
             assertEquals(
                     2,

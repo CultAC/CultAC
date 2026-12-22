@@ -12,10 +12,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
-import ac.cult.cultac.utils.collisions.ClientBlockShapes;
-import ac.cult.cultac.utils.collisions.datatypes.CollisionBox;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
-import ac.cult.cultac.utils.data.HitData;
 import ac.cult.cultac.utils.inventory.ItemTypes;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
@@ -56,8 +53,9 @@ public class BlockPlace {
     @Setter
     boolean isInside;
 
+    /** The clicked point the packet names, relative to the clicked block; null casts the stored look for it. */
     @Getter
-    Vec3 cursor;
+    final Vec3 cursor;
 
     @Getter
     private final boolean block;
@@ -74,8 +72,8 @@ public class BlockPlace {
             BlockPos blockPosition,
             Direction face,
             SimItemStack itemStack,
-            HitData hitData) {
-        this(player, hand, blockPosition, face, itemStack, hitData, 0);
+            Vec3 cursor) {
+        this(player, hand, blockPosition, face, itemStack, cursor, 0);
     }
 
     public BlockPlace(
@@ -84,13 +82,14 @@ public class BlockPlace {
             BlockPos blockPosition,
             Direction face,
             SimItemStack itemStack,
-            HitData hitData,
+            Vec3 cursor,
             int sequence) {
         this.player = player;
         this.hand = hand;
         this.face = face;
         this.itemStack = itemStack;
         this.blockPosition = blockPosition == null ? null : blockPosition.immutable();
+        this.cursor = cursor;
         this.sequence = sequence;
         this.clientPosition = player.packetStateData.clientSidePosition;
         this.eyeHeights = player.getPossibleEyeHeights();
@@ -114,10 +113,6 @@ public class BlockPlace {
             return DataTables.defaults().registry().block(material.block());
         }
         return null;
-    }
-
-    public void setCursor(Vec3 cursor) {
-        this.cursor = cursor == null ? null : new Vec3(cursor.x, cursor.y, cursor.z);
     }
 
     public BlockPos getPlacedAgainstBlockLocation() {
@@ -250,8 +245,6 @@ public class BlockPlace {
 
     /** Vanilla already checked placement obstruction and supplies the resulting hand count. */
     public boolean applyResolvedPrediction(BlockPos position, int state) {
-        CollisionBox box = ClientBlockShapes.movement(player, state, position.getX(), position.getY(), position.getZ());
-
         // Check for min and max bounds of world
         if (player.compensatedWorld.getMaxHeight() <= position.getY()
                 || position.getY() < player.compensatedWorld.getMinHeight()) {

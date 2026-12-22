@@ -158,6 +158,22 @@ class PlacementSelectionSnapshotTest {
         }
     }
 
+    @ParameterizedTest
+    @MethodSource("clients")
+    void aSlabSideClickIsDecidedByThePacketsCursor(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            setup.block(TARGET, "stone_slab[type=bottom]");
+            setup.player.getInventory().inventory.setHeldItem(ItemUtil.modelItems().stack("minecraft:stone_slab", 3));
+            setup.player.y = TARGET.getY() + .8 - setup.player.getBukkitHeight();
+            setup.player.xRot = setup.player.yRot = 0;
+
+            assertTrue(setup.place(Direction.NORTH, null).isReplaceClicked(), "The stored look is at the upper half");
+            var place = setup.place(Direction.NORTH, new Vec3(.5, .25, 0));
+            assertFalse(place.isReplaceClicked());
+            assertEquals(TARGET.north(), place.getPlacedBlockPos());
+        }
+    }
+
     private static int state(String name) {
         var registry = DataTables.defaults().registry();
         int bracket = name.indexOf('[');
@@ -243,8 +259,7 @@ class PlacementSelectionSnapshotTest {
 
         BlockPlace place(Direction face, Vec3 cursor) {
             var place = new BlockPlace(
-                    player, Hand.MAIN_HAND, TARGET, face, player.getInventory().getHeldItem(), null);
-            place.setCursor(cursor);
+                    player, Hand.MAIN_HAND, TARGET, face, player.getInventory().getHeldItem(), cursor);
             return place;
         }
 

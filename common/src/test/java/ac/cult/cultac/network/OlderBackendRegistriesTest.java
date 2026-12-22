@@ -852,8 +852,7 @@ class OlderBackendRegistriesTest {
     private static void hang(CultPlayer player, BlockPos wall) {
         var stack = OfflineCultTestBootstrap.item("minecraft:painting");
         player.getInventory().inventory.setHeldItem(stack);
-        var place = new BlockPlace(player, Hand.MAIN_HAND, wall, Direction.NORTH, stack, null);
-        place.setCursor(new Vec3(.5, .5, 0));
+        var place = new BlockPlace(player, Hand.MAIN_HAND, wall, Direction.NORTH, stack, new Vec3(.5, .5, 0));
         ClientBlockActions.useOn(player, place);
     }
 

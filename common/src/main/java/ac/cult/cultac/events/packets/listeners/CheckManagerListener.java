@@ -80,7 +80,6 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.VectorUtils;
 import ac.cult.cultac.utils.nmsutil.BlockBreakSpeed;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
-import ac.cult.cultac.utils.nmsutil.TraverseBlocks;
 import java.util.ArrayList;
 import java.util.List;
 import org.jetbrains.annotations.Nullable;
@@ -1230,10 +1229,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     packet.blockPosition(),
                     packet.blockFace(),
                     placedWith,
-                    player.compensatedWorld.withSelectionSnapshot(
-                            () -> TraverseBlocks.getNearestHitResult(player, true)),
+                    SpigotConversionUtil.fromProtocolVec(packet.cursor()),
                     packet.sequence());
-            blockPlace.setCursor(SpigotConversionUtil.fromProtocolVec(packet.cursor()));
 
             // Deny fun stuff like teleport bridging
             BlockPos placedAgainst = blockPlace.getPlacedAgainstBlockLocation();

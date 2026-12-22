@@ -121,8 +121,7 @@ class VisibilityDebugTest {
             block(support, "stone");
             var held = ItemUtil.modelItems().stack("minecraft:stone", 1);
             player.getInventory().inventory.setHeldItem(held);
-            var place = new BlockPlace(player, Hand.MAIN_HAND, support, Direction.UP, held, null);
-            place.setCursor(new Vec3(.5, 1, .5));
+            var place = new BlockPlace(player, Hand.MAIN_HAND, support, Direction.UP, held, new Vec3(.5, 1, .5));
             ClientBlockActions.useOn(player, place);
         }
 

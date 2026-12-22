@@ -12,7 +12,6 @@ import ac.cult.cultac.utils.blockplace.SmoketestPredictionSafety;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
-import ac.cult.cultac.utils.nmsutil.TraverseBlocks;
 import java.util.function.Supplier;
 import org.jetbrains.annotations.Nullable;
 
@@ -173,9 +172,8 @@ public class PlaceHandler {
                 place.blockPosition(),
                 place.blockFace(),
                 placedWith,
-                player.compensatedWorld.withSelectionSnapshot(() -> TraverseBlocks.getNearestHitResult(player, true)),
+                SpigotConversionUtil.fromProtocolVec(place.cursor()),
                 place.sequence());
-        blockPlace.setCursor(SpigotConversionUtil.fromProtocolVec(place.cursor()));
         blockPlace.setInside(place.insideBlock());
         return blockPlace;
     }
