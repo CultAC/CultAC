@@ -173,7 +173,8 @@ public class Phase extends Check implements PostPredictionListener {
                 if (hasGhostBlocks) {
                     final SetbackTeleportUtil setbackUtil = player.getSetbackTeleportUtil();
                     setbackUtil.executeForceResync("phase");
-                } else if (flagWithSetback()) {
+                } else if (flagWithSetback()
+                        && player.getSetbackTeleportUtil().isDebug()) {
                     final String playerName = player.getName();
                     LogUtil.info(playerName + "'s box is " + newBox);
                     LogUtil.info(playerName + "'s box was " + oldBox);
