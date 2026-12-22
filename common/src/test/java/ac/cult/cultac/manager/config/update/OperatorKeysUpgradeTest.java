@@ -199,7 +199,7 @@ class OperatorKeysUpgradeTest {
         assertEquals("p4ss", postgres.get("password"));
         assertEquals(true, read("discord.yml").get("enabled"));
         assertEquals(CultConfigSpecs.discord().latestVersion, read("discord.yml").get("config-version"));
-        assertEquals(23, read("config.yml").get("config-version"));
+        assertEquals(CultConfigSpecs.mainConfig().latestVersion, read("config.yml").get("config-version"));
         assertFalse(read("config.yml").containsKey("history"));
     }
 
@@ -314,7 +314,7 @@ class OperatorKeysUpgradeTest {
                 .update(file.toFile(), CultConfigSpecs.mainConfig())
                 .migrated);
         Map<String, Object> data = new Yaml().load(Files.readString(file));
-        assertEquals(23, data.get("config-version"));
+        assertEquals(24, data.get("config-version"));
         return data;
     }
 }

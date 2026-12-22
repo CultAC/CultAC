@@ -159,6 +159,9 @@ TimerA:
     setbackvl: 10
     # Millisecondi accumulabili per il timer
     drift: 120
+    # Parti per milione di cui l'orologio del client può andare più veloce di quello del server (i quarzi differiscono fino a ~100).
+    # Ogni tick costa 50 ms meno questa quota, per gli orologi dei client che vanno un po' veloci. 0 conta tick interi.
+    client-clock-tolerance-ppm: 200
 
 PacketOrderI:
     # Abilitare se i giocatori vengono segnalati per l'uso di mod di animazione 1.7
@@ -467,4 +470,4 @@ cult:
 check-name-version: 4
 
 config-flavor: V2
-config-version: 23
+config-version: 24

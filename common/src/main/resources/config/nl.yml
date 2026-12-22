@@ -167,6 +167,9 @@ TimerA:
     setbackvl: 10
     # Milliseconden die de speler kan verzamelen om later te gebruiken als hij achterop raakt
     drift: 120
+    # Delen per miljoen die de klok van de client sneller mag lopen dan die van de server (kwartsklokken verschillen tot ~100).
+    # Elke tick kost 50 ms min dit deel, voor clientklokken die iets te snel lopen. 0 rekent volle ticks.
+    client-clock-tolerance-ppm: 200
 
 PacketOrderI:
     # Inschakelen als spelers worden gemarkeerd vanwege het gebruik van 1.7-animatiemods
@@ -481,4 +484,4 @@ cult:
 check-name-version: 4
 
 config-flavor: V2
-config-version: 23
+config-version: 24

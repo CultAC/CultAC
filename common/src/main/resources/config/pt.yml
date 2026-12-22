@@ -169,6 +169,9 @@ TimerA:
     setbackvl: 10
     # Milissegundos que o jogador pode acumular para depois usar quando eles têm um atraso no ping.
     drift: 120
+    # Partes por milhão que o relógio do cliente pode adiantar em relação ao do servidor (relógios de quartzo diferem até ~100).
+    # Cada tick custa 50 ms menos essa fração, para relógios de cliente que andam um pouco rápido. 0 cobra ticks completos.
+    client-clock-tolerance-ppm: 200
 
 PacketOrderI:
     # Ativar se os jogadores estão sendo sinalizados por usar mods de animação 1.7
@@ -486,4 +489,4 @@ cult:
 check-name-version: 4
 
 config-flavor: V2
-config-version: 23
+config-version: 24
