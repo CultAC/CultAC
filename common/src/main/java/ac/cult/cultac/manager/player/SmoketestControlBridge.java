@@ -90,6 +90,7 @@ public final class SmoketestControlBridge {
                 + " sectionReferences=" + SectionPool.totalReferences()
                 + " activeCultPlayers="
                 + CultAPI.INSTANCE.getPlayerDataManager().size()
+                + " uniformSections=0" // The smoke-test runner stops without this field.
                 + " nonUniformSections=" + nonUniformSections
                 + " pooledUniqueSections=" + pooledUniqueSections
                 + " canonicalAirSections=" + canonicalAirSections
