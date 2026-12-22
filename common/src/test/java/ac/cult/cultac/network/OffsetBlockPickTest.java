@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
+import ac.cult.cultac.checks.impl.breaking.FarBreak;
 import ac.cult.cultac.checks.impl.breaking.RotationBreak;
 import ac.cult.cultac.checks.impl.scaffolding.FarPlace;
 import ac.cult.cultac.checks.impl.scaffolding.RotationPlace;
@@ -98,6 +99,28 @@ class OffsetBlockPickTest {
         }
     }
 
+    @Test
+    void aDigAtTheEndOfItsReachIsNotFarAndOnePastItIs() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            f.player.setExperimentalChecks(true);
+            var block = new BlockPos(0, 65, 0);
+            f.player.compensatedWorld.updateBlock(
+                    block, DataTables.defaults().registry().block("minecraft:stone").defaultState());
+            double range = f.player.compensatedEntities.getSelf().getBlockInteractionRange();
+            double threshold = f.player.getMovementThreshold();
+            double allowance = Math.hypot(threshold, threshold);
+            var check = f.player.checkManager.getCheck(FarBreak.class);
+
+            stand(f, new Vec3(-range - allowance * 0.9, 64, 0.5), -90);
+            check.onBlockBreak(dig(f, block));
+            assertEquals(0, check.getViolations());
+
+            stand(f, new Vec3(-range - allowance * 1.1, 64, 0.5), -90);
+            check.onBlockBreak(dig(f, block));
+            assertEquals(1, check.getViolations());
+        }
+    }
+
     private static JavaTickFixture scaffolding() throws Exception {
         var f = new JavaTickFixture();
         f.player.setExperimentalChecks(true);
@@ -125,14 +148,18 @@ class OffsetBlockPickTest {
     }
 
     private static BlockBreak scaffoldingDig(JavaTickFixture f) {
+        return dig(f, SCAFFOLDING);
+    }
+
+    private static BlockBreak dig(JavaTickFixture f, BlockPos position) {
         return new BlockBreak(
                 f.player,
-                SCAFFOLDING,
+                position,
                 Direction.WEST,
                 Direction.WEST.ordinal(),
                 PlayerAction.START_DESTROY_BLOCK,
                 1,
-                f.player.compensatedWorld.getBlockStateIdAt(SCAFFOLDING));
+                f.player.compensatedWorld.getBlockStateIdAt(position));
     }
 
     private static JavaTickFixture bamboo(double entityRange) throws Exception {
