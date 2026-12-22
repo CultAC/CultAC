@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -131,6 +132,29 @@ class WorldBorderGatherTest {
             sendBorder(f, 20.0, SIZE, 600_000L);
             for (long tick = 0; tick < 12_100L; tick++) f.tickEnd();
             assertEquals(0.0, fall(f, 5.0 - 2.0, 0.0, 0.6));
+        }
+    }
+
+    /**
+     * Lithium's border rule narrows vanilla's gather only for a client from 1.21.11: a boat 3.0 from the edge is a
+     * border Lithium leaves out there, and vanilla's gather stands for an older client, whose border may move on its
+     * clock.
+     */
+    @Test
+    void lithiumsBorderRuleLeavesVanillasGatherStandingBefore1_21_11() throws Exception {
+        SimpleCollisionBox boat = box(new Vec3(0.5, JavaTickFixture.FLOOR_Y, 2.0), 1.375);
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            initializeBorder(f);
+            assertEquals(
+                    DesyncStatus.FALSE, f.player.checkManager.getWorldBorder().lithiumGathers(boat, boat, boat, boat));
+        }
+        for (double from : new double[] {SIZE, 20.0}) {
+            try (var f = new JavaTickFixture(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9)) {
+                sendBorder(f, from, SIZE, from == SIZE ? 0L : 600_000L);
+                var border = f.player.checkManager.getWorldBorder();
+                assertEquals(from != SIZE, border.holdsClockLerp());
+                assertEquals(DesyncStatus.TRUE, border.lithiumGathers(boat, boat, boat, boat));
+            }
         }
     }
 
