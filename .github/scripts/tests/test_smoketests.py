@@ -227,6 +227,26 @@ pathlib.Path('replay-java-options.txt').write_text(os.environ.get('JAVA_TOOL_OPT
                          '-Duser.home=/home/runner -Dhttp.proxyHost=cultac-egress-test -Dhttp.proxyPort=3128'
                          ' -Dhttps.proxyHost=cultac-egress-test -Dhttps.proxyPort=3128')
 
+    def test_a_failed_bedrock_suite_names_its_failed_scenarios_in_the_log(self):
+        (self.root / 'cultac').mkdir()
+        self.executable(self.root / 'cultac/gradlew', '''#!/usr/bin/env bash
+mkdir -p cultac/bukkit/build/libs
+touch cultac/bukkit/build/libs/CultAC-paper.jar
+''')
+        self.executable(self.root / 'replay/scripts/run-movement-regressions.py', '''#!/usr/bin/env python3
+import json, pathlib, sys
+pathlib.Path('artifacts/suite.json').write_text(json.dumps({'passed': False, 'seed': 42, 'results': [
+    {'name': 'first/clean', 'passed': True}, {'name': 'second/clean', 'passed': False, 'failure': 'diverged at 2'}]}))
+sys.exit(1)
+''')
+        fake_bin = self.root / 'bin'
+        self.executable(fake_bin / 'git', '#!/usr/bin/env bash\nprintf "%040d\\n" 1\n')
+        env = dict(os.environ, PATH=f'{fake_bin}:{os.environ["PATH"]}')
+        result = subprocess.run(['bash', str(SCRIPTS / 'run-selected-smoketests.sh'), 'bedrock'],
+                                env=env, cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ['FAILED second/clean: diverged at 2'])
+
     def test_workflow_trust_order_and_branch_filters(self):
         import yaml
         workflow = yaml.safe_load((ROOT / '.github/workflows/smoketests.yml').read_text())
