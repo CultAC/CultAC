@@ -7,11 +7,14 @@ import ac.cult.cultac.bedrock.prediction.state.BedrockHorseProperties;
 import ac.cult.cultac.checks.impl.bedrock.BedrockMovement;
 import ac.cult.cultac.checks.impl.prediction.DebugHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaLivingEntityPushes;
 import ac.cult.cultac.manager.player.setback.VehicleTeleportTracker;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
 import ac.cult.cultac.utils.anticheat.StringReturner;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.RidingJumpCharge;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.VehicleTeleportData;
@@ -27,6 +30,8 @@ import ac.cult.cultac.utils.debug.Debuggable;
 import ac.cult.cultac.utils.inventory.ItemTypes;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
+import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.ArrayList;
@@ -46,6 +51,8 @@ public final class CompensatedVehicleState implements Debuggable {
 
     private final CultPlayer player;
     private final CompensatedEntities entities;
+    private final SimpleCollisionBox pushBox = new SimpleCollisionBox();
+    private final SimpleCollisionBox pushOtherBox = new SimpleCollisionBox();
     private double vehicleSwitchBuffer;
     private double vehicleSwitchBufferSpentThisClientTick;
     private int lastVehicleSwitchClientTick = Integer.MIN_VALUE;
@@ -191,6 +198,76 @@ public final class CompensatedVehicleState implements Debuggable {
                 || entity.getRiding() != null
                 || !entity.passengers.isEmpty()) return;
         entity.deltaMovement = uncontrolledLivingAiStep(velocity, aiStepInterpolates(entity));
+    }
+
+    /**
+     * LivingEntity#pushEntities at the end of a riderless horse's aiStep this client tick, after
+     * {@link #tickRemoteLivingVelocity}. ClientLevel#getPushableEntities offers only the local player, whose box must
+     * intersect the horse's, and Entity#push gives the horse (AbstractHorse#isPushable: not a vehicle) its share of the
+     * impulse.
+     */
+    public void pushRiderlessHorseByLocalPlayer(PacketEntity entity) {
+        if (!(entity instanceof PacketEntityHorse)
+                || player.isBedrockMovement()
+                || entity.getRiding() != null
+                || !entity.passengers.isEmpty()
+                || entity.isDead) return;
+        Vec3 push = localPlayerPushOn(entity);
+        if (push != null) entity.deltaMovement = entity.deltaMovement.add(push);
+    }
+
+    /**
+     * Entity#push(Entity) of the local player against {@code entity} as {@code entity}'s pushEntities runs it: the
+     * impulse on {@code entity}, or null when the boxes do not intersect or neither takes it. The player is where its
+     * last travel left it when {@code entity} ticks after it in ClientLevel#tickEntities, else where it began the
+     * tick, with the noPhysics its last Player#tick assigned; a passenger is on its seat ({@link #seatWhenPushedBy}).
+     */
+    private @Nullable Vec3 localPlayerPushOn(PacketEntity entity) {
+        boolean before = entities.clientTickOrder(entity) < entities.clientTickOrder(entities.getSelf());
+        if (!entity.clientPhysicalPositionExact
+                || player.isDead()
+                || player.gamemode == GameMode.SPECTATOR
+                || (before && player.packetStateData.localPlayerNoPhysics)
+                || !JavaLivingEntityPushes.pushedByLiving(player)) return null;
+        // EntitySelector#pushableBy reads both Entity#getTeam answers.
+        if (!entities.teamCollision.allows(
+                ClientEntityTeams.teamOf(player, entity), entities.teamCollision.teamOf(player.getName()))) return null;
+        Vec3 from;
+        if (entities.getSelf().getRiding() != null) from = seatWhenPushedBy(entity);
+        else if (before) from = player.packetStateData.localPlayerTickStartPosition;
+        else from = new Vec3(player.x, player.y, player.z);
+        if (from == null) return null;
+        // LivingEntity#isPushable through Player#onClimbable, which Abilities#flying turns off.
+        if (!player.isFlying && Collisions.onClimbable(player, from.x, from.y, from.z)) return null;
+        Vec3 at = entity.clientPhysicalPosition;
+        SimpleCollisionBox self = GetBoundingBox.getPlayerBoundingBox(pushBox, player, from.x, from.y, from.z);
+        SimpleCollisionBox box =
+                GetBoundingBox.getPacketEntityBoundingBox(pushOtherBox, player, at.x, at.y, at.z, entity);
+        if (!self.intersects(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ)) return null;
+        return JavaLivingEntityPushes.impulse(from, at);
+    }
+
+    /**
+     * The local passenger's position when riderless {@code entity} pushes it. ClientLevel#tickPassenger seats it with
+     * Entity#positionRider right after its root vehicle ticks, so {@code entity} ticking after that root finds the
+     * seat on the root's new position and one ticking before it the seat the last Entity#rideTick left; before any
+     * ride tick the passenger stays where it mounted. Null while the seat is not one position.
+     */
+    private @Nullable Vec3 seatWhenPushedBy(PacketEntity entity) {
+        PacketEntity self = entities.getSelf();
+        PacketEntity vehicle = self.getRiding();
+        if (entities.clientTickOrder(entity) > entities.clientTickOrder(self)) {
+            Vec3 seat = null;
+            for (SimpleCollisionBox box : entities.ridingPositionCandidates(vehicle)) {
+                Vec3 candidate = BoundingBoxSize.getRidingOffsetFromVehicle(vehicle, self, player, box);
+                if (seat == null) seat = candidate;
+                else if (!seat.equals(candidate)) return null;
+            }
+            return seat;
+        }
+        List<Vec3> seats = entities.lastRideTickSeats();
+        if (entities.lastRideTickSeat() == null) return new Vec3(player.x, player.y, player.z);
+        return seats.size() == 1 ? seats.getFirst() : null;
     }
 
     /** Through 26.2 aiStep tests the active path BEFORE stepping it; 26.3 tests AFTER Entity#commonTick. */

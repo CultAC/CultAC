@@ -609,6 +609,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         PacketStateData state = player.packetStateData;
         if (!state.localPlayerTickStarted) {
             state.localPlayerTickStarted = true;
+            state.localPlayerTickStartPosition = new Vec3(player.x, player.y, player.z);
             state.localPlayerTickRan = player.localPlayerTicks() && rideTickReached(player);
             if (state.localPlayerTickRan && clientTick)
                 player.compensatedEntities.getSelf().tickDeath();

@@ -17,6 +17,9 @@ public class PacketStateData {
     // This client tick's LocalPlayer#tick start has been applied, and whether LocalPlayer#tick ran in it.
     public boolean localPlayerTickStarted = false;
     public boolean localPlayerTickRan = false;
+    // Where that start found the player: the position an entity ticking before the player in ClientLevel#tickEntities
+    // finds it at.
+    public Vec3 localPlayerTickStartPosition;
     // Entity#noPhysics as the last Player#tick assigned it (isSpectator); the entities ticking before the player
     // read it in Entity#push until this tick's Player#tick reassigns it.
     public boolean localPlayerNoPhysics = false;
