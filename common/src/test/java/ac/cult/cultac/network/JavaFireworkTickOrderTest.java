@@ -57,7 +57,7 @@ class JavaFireworkTickOrderTest {
                 for (int tick = 0; tick < 5; tick++) {
                     f.player.xRot = 17.293F + tick * 13.713F;
                     f.player.yRot = -33.713F + tick * 7.31F;
-                    if (!vanilla) f.player.trigHandler.toggleShitMath();
+                    if (!vanilla) f.player.trigHandler.toggleFastMath();
                     Vec3 movement;
                     Vec3 carried;
                     try {
@@ -65,7 +65,7 @@ class JavaFireworkTickOrderTest {
                         movement = ElytraTransform.getElytraMovement(f.player, velocity, look, f.player.yRot, 0.08);
                         carried = boost(boost(movement, look), look);
                     } finally {
-                        if (!vanilla) f.player.trigHandler.toggleShitMath();
+                        if (!vanilla) f.player.trigHandler.toggleFastMath();
                     }
                     position = position.add(movement);
                     var result = f.tick(position, false);

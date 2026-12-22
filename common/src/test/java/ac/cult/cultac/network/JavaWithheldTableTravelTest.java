@@ -165,21 +165,21 @@ class JavaWithheldTableTravelTest {
     }
 
     private static Vec3 fast(JavaTickFixture f, ServerboundPlayerInput keys, float yaw) {
-        f.player.trigHandler.toggleShitMath();
+        f.player.trigHandler.toggleFastMath();
         try {
             return ClientMoveInput.of(f, keys, 1.0F, AIR_SPEED, yaw);
         } finally {
-            f.player.trigHandler.toggleShitMath();
+            f.player.trigHandler.toggleFastMath();
         }
     }
 
     /** One travel's move: LivingEntity#aiStep's threshold zeroes the carried velocity, leaving the input. */
     private static Vec3 step(JavaTickFixture f, ServerboundPlayerInput keys, float yaw, boolean vanilla) {
-        if (!vanilla) f.player.trigHandler.toggleShitMath();
+        if (!vanilla) f.player.trigHandler.toggleFastMath();
         try {
             return ClientMoveInput.of(f, keys, SNEAKING_SPEED, AIR_SPEED, yaw);
         } finally {
-            if (!vanilla) f.player.trigHandler.toggleShitMath();
+            if (!vanilla) f.player.trigHandler.toggleFastMath();
         }
     }
 

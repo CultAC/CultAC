@@ -722,32 +722,33 @@ public class HorizontalAnalyzer implements EngineCheck {
         float radians = f2 * 0.017453292f;
         float correctSin = VanillaMath.sin(version, radians);
         float correctCos = VanillaMath.cos(version, radians);
-        float shitSin = OptifineFastMath.sin(radians);
-        float shitCos = OptifineFastMath.cos(radians);
+        float fastMathSin = OptifineFastMath.sin(radians);
+        float fastMathCos = OptifineFastMath.cos(radians);
         double correctScale = rotationScale(correctSin, correctCos);
-        double shitScale = rotationScale(shitSin, shitCos);
+        double fastMathScale = rotationScale(fastMathSin, fastMathCos);
 
-        if (correctScale == 0 || shitScale == 0) {
+        if (correctScale == 0 || fastMathScale == 0) {
             if (correctScale != 0) return invertInputRotation(wantedX, wantedZ, correctSin, correctCos, correctScale);
-            if (shitScale != 0) return invertInputRotation(wantedX, wantedZ, shitSin, shitCos, shitScale);
+            if (fastMathScale != 0)
+                return invertInputRotation(wantedX, wantedZ, fastMathSin, fastMathCos, fastMathScale);
             return unreachableInput(wantedX, wantedZ);
         }
 
         double correctX = inputX(wantedX, wantedZ, correctSin, correctCos, correctScale);
         double correctZ = inputZ(wantedX, wantedZ, correctSin, correctCos, correctScale);
-        double shitX = inputX(wantedX, wantedZ, shitSin, shitCos, shitScale);
-        double shitZ = inputZ(wantedX, wantedZ, shitSin, shitCos, shitScale);
+        double fastMathX = inputX(wantedX, wantedZ, fastMathSin, fastMathCos, fastMathScale);
+        double fastMathZ = inputZ(wantedX, wantedZ, fastMathSin, fastMathCos, fastMathScale);
 
         // Only a table saturated by a huge yaw shrinks its rotation, so the other table needs less input
         double correctLength = correctX * correctX + correctZ * correctZ;
-        double shitLength = shitX * shitX + shitZ * shitZ;
+        double fastMathLength = fastMathX * fastMathX + fastMathZ * fastMathZ;
         boolean correct;
-        if (Math.abs(correctLength - shitLength) > 1.0E-3 * Math.max(correctLength, shitLength)) {
-            correct = correctLength < shitLength;
+        if (Math.abs(correctLength - fastMathLength) > 1.0E-3 * Math.max(correctLength, fastMathLength)) {
+            correct = correctLength < fastMathLength;
         } else {
-            correct = distanceToValidInput(correctX, correctZ) < distanceToValidInput(shitX, shitZ);
+            correct = distanceToValidInput(correctX, correctZ) < distanceToValidInput(fastMathX, fastMathZ);
         }
-        return correct ? new Vec3(correctX, 0, correctZ) : new Vec3(shitX, 0, shitZ);
+        return correct ? new Vec3(correctX, 0, correctZ) : new Vec3(fastMathX, 0, fastMathZ);
     }
 
     /**
@@ -759,16 +760,16 @@ public class HorizontalAnalyzer implements EngineCheck {
         float radians = f2 * 0.017453292f;
         float correctSin = VanillaMath.sin(version, radians);
         float correctCos = VanillaMath.cos(version, radians);
-        float shitSin = OptifineFastMath.sin(radians);
-        float shitCos = OptifineFastMath.cos(radians);
+        float fastMathSin = OptifineFastMath.sin(radians);
+        float fastMathCos = OptifineFastMath.cos(radians);
         double correctScale = rotationScale(correctSin, correctCos);
-        double shitScale = rotationScale(shitSin, shitCos);
+        double fastMathScale = rotationScale(fastMathSin, fastMathCos);
 
-        if (correctScale == 0 || shitScale == 0) {
+        if (correctScale == 0 || fastMathScale == 0) {
             if (correctScale != 0) {
                 invertInputRotation(out, wantedX, wantedZ, correctSin, correctCos, correctScale);
-            } else if (shitScale != 0) {
-                invertInputRotation(out, wantedX, wantedZ, shitSin, shitCos, shitScale);
+            } else if (fastMathScale != 0) {
+                invertInputRotation(out, wantedX, wantedZ, fastMathSin, fastMathCos, fastMathScale);
             } else {
                 unreachableInput(out, wantedX, wantedZ);
             }
@@ -777,19 +778,19 @@ public class HorizontalAnalyzer implements EngineCheck {
 
         double correctX = inputX(wantedX, wantedZ, correctSin, correctCos, correctScale);
         double correctZ = inputZ(wantedX, wantedZ, correctSin, correctCos, correctScale);
-        double shitX = inputX(wantedX, wantedZ, shitSin, shitCos, shitScale);
-        double shitZ = inputZ(wantedX, wantedZ, shitSin, shitCos, shitScale);
+        double fastMathX = inputX(wantedX, wantedZ, fastMathSin, fastMathCos, fastMathScale);
+        double fastMathZ = inputZ(wantedX, wantedZ, fastMathSin, fastMathCos, fastMathScale);
 
         double correctLength = correctX * correctX + correctZ * correctZ;
-        double shitLength = shitX * shitX + shitZ * shitZ;
+        double fastMathLength = fastMathX * fastMathX + fastMathZ * fastMathZ;
         boolean correct;
-        if (Math.abs(correctLength - shitLength) > 1.0E-3 * Math.max(correctLength, shitLength)) {
-            correct = correctLength < shitLength;
+        if (Math.abs(correctLength - fastMathLength) > 1.0E-3 * Math.max(correctLength, fastMathLength)) {
+            correct = correctLength < fastMathLength;
         } else {
-            correct = distanceToValidInput(correctX, correctZ) < distanceToValidInput(shitX, shitZ);
+            correct = distanceToValidInput(correctX, correctZ) < distanceToValidInput(fastMathX, fastMathZ);
         }
-        out[0] = correct ? correctX : shitX;
-        out[1] = correct ? correctZ : shitZ;
+        out[0] = correct ? correctX : fastMathX;
+        out[1] = correct ? correctZ : fastMathZ;
     }
 
     // Entity#getInputVector rotates input by [[cos, -sin], [sin, cos]], a rotation scaled by sin^2 + cos^2.

@@ -87,18 +87,18 @@ class JavaMathProfileCarryTest {
 
     /** LivingEntity#travelFallFlying's move with {@code vanilla}'s table. */
     private static Vec3 movement(JavaTickFixture f, Vec3 velocity, boolean vanilla) {
-        if (!vanilla) f.player.trigHandler.toggleShitMath();
+        if (!vanilla) f.player.trigHandler.toggleFastMath();
         try {
             Vector3dm look = ReachUtils.getLook(f.player, f.player.xRot, f.player.yRot);
             return ElytraTransform.getElytraMovement(f.player, velocity, look, f.player.yRot, 0.08);
         } finally {
-            if (!vanilla) f.player.trigHandler.toggleShitMath();
+            if (!vanilla) f.player.trigHandler.toggleFastMath();
         }
     }
 
     /** FireworkRocketEntity#tick's boost along Entity#getLookAngle with {@code vanilla}'s table. */
     private static Vec3 boost(JavaTickFixture f, Vec3 velocity, boolean vanilla) {
-        if (!vanilla) f.player.trigHandler.toggleShitMath();
+        if (!vanilla) f.player.trigHandler.toggleFastMath();
         try {
             Vector3dm look = ReachUtils.getLook(f.player, f.player.xRot, f.player.yRot);
             return velocity.add(
@@ -106,7 +106,7 @@ class JavaMathProfileCarryTest {
                     look.getY() * 0.1 + (look.getY() * 1.5 - velocity.y) * 0.5,
                     look.getZ() * 0.1 + (look.getZ() * 1.5 - velocity.z) * 0.5);
         } finally {
-            if (!vanilla) f.player.trigHandler.toggleShitMath();
+            if (!vanilla) f.player.trigHandler.toggleFastMath();
         }
     }
 }
