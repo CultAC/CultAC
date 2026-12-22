@@ -1,6 +1,7 @@
 package ac.cult.cultac.manager;
 
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.manager.config.EnglishDefaults;
 import ac.cult.cultac.manager.init.ReloadableInitable;
 import ac.cult.cultac.manager.init.start.StartableInitable;
@@ -246,10 +247,20 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
 
     public CompletableFuture<Boolean> sendTemplate(
             String name, CultPlayer player, String verbose, String checkName, int violations, boolean preview) {
+        var subject = new DiscordButtons.Subject(
+                player.getUniqueId(), player.getName(), checkName, violations, "", 0, verbose);
+        return sendTemplate(name, player, subject, preview);
+    }
+
+    CompletableFuture<Boolean> sendTemplate(String name, CultPlayer player, String verbose, Check check, int vl) {
+        return sendTemplate(name, player, DiscordButtons.Subject.flagged(player, check, vl, verbose), false);
+    }
+
+    private CompletableFuture<Boolean> sendTemplate(
+            String name, CultPlayer player, DiscordButtons.Subject subject, boolean preview) {
         DiscordRoutes current = routes;
         if (!current.names().contains(name)) return CompletableFuture.completedFuture(false);
-        var subject = new DiscordButtons.Subject(player.getUniqueId(), player.getName(), checkName, violations);
-        var statics = overlay(player, verbose, checkName, violations);
+        var statics = overlay(player, subject.verbose(), subject.check(), subject.vl());
         var dynamics = CultAPI.INSTANCE.getExternalAPI().getVariableReplacements();
         return current.send(name, subject, t -> t.render(player, statics, dynamics, backtickReplacement), preview);
     }

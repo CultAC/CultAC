@@ -3,7 +3,11 @@ package ac.cult.cultac.manager;
 import static ac.cult.cultac.manager.AlertModules.*;
 
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.platform.api.PlatformServer;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.LogUtil;
+import ac.cult.cultac.utils.anticheat.PlayerDataManager;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -14,6 +18,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
 /** Opaque, expiring references to local actions. Neither the imported JSON nor a click supplies command text. */
 final class DiscordButtons {
@@ -28,7 +33,27 @@ final class DiscordButtons {
     private final Map<String, String> outcomes = new HashMap<>();
     private volatile boolean stopped;
 
-    record Subject(UUID uuid, String name, String check, int vl) {}
+    // Cards outlive player connections. Keep only flag data and resolve the live check by stable key on click.
+    record Subject(UUID uuid, String name, String check, int vl, String checkKey, double violations, String verbose) {
+        Subject(UUID uuid, String name, String check, int vl) {
+            this(uuid, name, check, vl, "", 0, "");
+        }
+
+        boolean matches(PlayerDataManager players, CultPlayer player) {
+            return players.getPlayer(uuid) == player && player.platformPlayer != null && name.equals(player.getName());
+        }
+
+        static Subject flagged(CultPlayer player, Check check, int vl, String verbose) {
+            return new Subject(
+                    player.getUniqueId(),
+                    player.getName(),
+                    check.getDisplayName(),
+                    vl,
+                    check.getStableKey(),
+                    check.getViolations(),
+                    verbose);
+        }
+    }
 
     record Button(
             String label, String emoji, int style, Set<String> roles, String action, String command, boolean confirm) {}
@@ -279,35 +304,72 @@ final class DiscordButtons {
         Button button = decision.button;
         LogUtil.info("Discord moderator " + decision.moderator + " selected " + button.action + " for " + subject.uuid);
         if (button.action.equals("acknowledge")) return CompletableFuture.completedFuture("Acknowledged.");
-        CompletableFuture<String> response = new CompletableFuture<>();
         var api = CultAPI.INSTANCE;
-        api.getScheduler().getGlobalRegionScheduler().run(api.getGrimPlugin(), () -> {
+        return executeCommand(
+                decision,
+                api.getPlayerDataManager(),
+                api.getPlatformServer(),
+                task -> api.getScheduler().getGlobalRegionScheduler().run(api.getGrimPlugin(), task));
+    }
+
+    CompletableFuture<String> executeCommand(
+            Decision decision, PlayerDataManager players, PlatformServer server, Executor global) {
+        Subject subject = decision.subject;
+        CultPlayer player = players.getPlayer(subject.uuid);
+        String unavailable = "Player unavailable or protected.";
+        if (player == null || !subject.name.matches("[a-zA-Z0-9_.-]{1,32}"))
+            return CompletableFuture.completedFuture(unavailable);
+        CompletableFuture<String> response = new CompletableFuture<>();
+        player.runSafely(() -> {
             try {
-                var player = api.getPlayerDataManager().getPlayer(subject.uuid);
                 if (stopped
                         || response.isDone()
-                        || player == null
-                        || player.platformPlayer == null
-                        || !player.platformPlayer.isOnline()
-                        || !subject.name.equals(player.getName())
+                        || !subject.matches(players, player)
                         || player.isImmune()
                         || player.isObserveOnly()
-                        || player.isPunishmentsPaused()
-                        || !subject.name.matches("[a-zA-Z0-9_.-]{1,32}")) {
-                    response.complete("Player unavailable or protected.");
+                        || player.isPunishmentsPaused()) {
+                    response.complete(unavailable);
                     return;
                 }
+                Check check = subject.checkKey.isBlank()
+                        ? null
+                        : PunishmentManager.findCheck(player.getChecks(), subject.checkKey);
+                if (check == null) {
+                    response.complete("Original check unavailable.");
+                    return;
+                }
+                Button button = decision.button;
                 String line = button.command
                         .replace("%player%", subject.name)
                         .replace("%uuid%", subject.uuid.toString())
                         .replace("%moderator%", decision.moderator);
-                var server = api.getPlatformServer();
-                server.runCommand(server.getConsoleSender(), line, player.platformPlayer)
-                        .whenComplete((outcome, error) -> response.complete(
-                                error == null && outcome != null && outcome.ok()
-                                        ? "Dispatched: " + button.label + " · " + subject.name
-                                        : "Command failed."));
-            } catch (RuntimeException e) {
+                if (PunishmentManager.commandCancelled(player, check, subject::verbose, line)) {
+                    response.complete("Cancelled by a plugin.");
+                    return;
+                }
+                response.completeAsync(
+                        () -> {
+                            if (stopped
+                                    || response.isDone()
+                                    || !subject.matches(players, player)
+                                    || !player.platformPlayer.isOnline()
+                                    || player.isImmune()
+                                    || player.isObserveOnly()
+                                    || player.isPunishmentsPaused()) return unavailable;
+                            // The punishment overload lets a listening backend veto the command too.
+                            boolean submitted = server.dispatchCommand(
+                                    server.getConsoleSender(),
+                                    line,
+                                    player.platformPlayer,
+                                    check,
+                                    subject.violations,
+                                    subject.verbose);
+                            return submitted
+                                    ? "Submitted: " + button.label + " · " + subject.name
+                                    : "Command not dispatched.";
+                        },
+                        global);
+            } catch (RuntimeException | LinkageError failure) {
                 response.complete("Command failed.");
             }
         });

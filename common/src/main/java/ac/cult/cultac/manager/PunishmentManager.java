@@ -311,7 +311,7 @@ public class PunishmentManager implements ConfigReloadable {
         }
         Map<String, Integer> counts = new HashMap<>();
         for (Map.Entry<String, Integer> entry : byKey.entrySet()) {
-            Check check = heldCheck(group, entry.getKey());
+            Check check = findCheck(group.checks, entry.getKey());
             counts.merge(check != null ? check.getDisplayName() : entry.getKey(), entry.getValue(), Integer::sum);
         }
         List<Map.Entry<String, Integer>> sorted = new ArrayList<>(counts.entrySet());
@@ -387,11 +387,7 @@ public class PunishmentManager implements ConfigReloadable {
                         if (!builtin || !COMMAND_CHANNEL.isEmpty()) {
                             try {
                                 cmd = replaceAlertPlaceholders(group, command, vl, check, shown, false);
-                                canceled = COMMAND_CHANNEL.fire(
-                                        RuntimeEnvironment.outwardUser(player),
-                                        RuntimeEnvironment.outwardCheck(check),
-                                        shown,
-                                        cmd);
+                                canceled = commandCancelled(player, check, shown, cmd);
                             } catch (RuntimeException | LinkageError e) {
                                 if (!handedOver) unclaim(group, command);
                                 logDeliveryFailure(command, check, e);
@@ -410,13 +406,7 @@ public class PunishmentManager implements ConfigReloadable {
                                 if (step.type() == AlertModules.Type.DISCORD) {
                                     CultAPI.INSTANCE
                                             .getDiscordManager()
-                                            .sendTemplate(
-                                                    step.template(),
-                                                    player,
-                                                    safeGet(verbose),
-                                                    check.getDisplayName(),
-                                                    vl,
-                                                    false);
+                                            .sendTemplate(step.template(), player, safeGet(verbose), check, vl);
                                 } else {
                                     sentDebug |= AlertDelivery.send(
                                             player,
@@ -521,7 +511,7 @@ public class PunishmentManager implements ConfigReloadable {
                         continue;
                     }
                     group.violations.expire(now, group.removeViolationsAfter);
-                    check = heldCheck(group, waiting.checkKey());
+                    check = findCheck(group.checks, waiting.checkKey());
                     if (check == null || group.violations.countAfter(command.withheldThrough) < command.threshold) {
                         command.waiting = null;
                         continue;
@@ -544,14 +534,20 @@ public class PunishmentManager implements ConfigReloadable {
         }
         List<BanCause> causes = new ArrayList<>(byKey.size());
         for (Map.Entry<String, Integer> entry : byKey.entrySet()) {
-            Check check = heldCheck(group, entry.getKey());
+            Check check = findCheck(group.checks, entry.getKey());
             if (check != null) causes.add(new BanCause(check.getCheckName(), entry.getKey(), entry.getValue()));
         }
         return causes;
     }
 
-    private static @Nullable Check heldCheck(PunishGroup group, String checkKey) {
-        for (AbstractCheck held : group.checks) {
+    /** Run on the player's packet thread, before handing a console command to the platform. */
+    static boolean commandCancelled(CultPlayer player, Check check, Supplier<String> verbose, String command) {
+        return COMMAND_CHANNEL.fire(
+                RuntimeEnvironment.outwardUser(player), RuntimeEnvironment.outwardCheck(check), verbose, command);
+    }
+
+    static @Nullable Check findCheck(Collection<? extends AbstractCheck> checks, String checkKey) {
+        for (AbstractCheck held : checks) {
             if (held instanceof Check check && check.getStableKey().equals(checkKey)) return check;
         }
         return null;
