@@ -13,6 +13,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -22,6 +23,9 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 final class OwnershipHeartbeatScheduler {
+
+    /** Bounded because {@link #lostOwnership} may need a lock the waiting thread holds. */
+    private static final long PUBLISH_WAIT_SECONDS = 5L;
 
     private final @NotNull ServerOwnershipAdapter ownership;
     private final @NotNull StoreId ownershipStore;
@@ -113,11 +117,14 @@ final class OwnershipHeartbeatScheduler {
         }
         Future<?> future = current.submit(this::tick);
         try {
-            future.get();
+            future.get(PUBLISH_WAIT_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (ExecutionException e) {
             logger.log(Level.WARNING, "ownership heartbeat failed for startup " + startupId, e.getCause());
+        } catch (TimeoutException e) {
+            logger.warning("ownership heartbeat for startup " + startupId + " did not finish within "
+                    + PUBLISH_WAIT_SECONDS + " s; continuing");
         }
     }
 
