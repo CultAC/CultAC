@@ -14,6 +14,7 @@ import github.scarsz.configuralize.Provider;
 import github.scarsz.configuralize.Source;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -115,7 +116,7 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
             LogUtil.warn("Cannot move " + ConfigUpdater.LEGACY_CULT_FILE + " into config.yml, so it is read after"
                     + " config.yml: " + e);
         }
-        if (snapshotDirectory != null) publishMergeBackup();
+        if (snapshotDirectory != null) publishBackup(ConfigUpdater.CULT_MERGE_BACKUP);
         try {
             updater.updateAll(batch, langCode);
             Map<File, ConfigUpdater.Spec> cultBatch = new LinkedHashMap<>();
@@ -125,6 +126,7 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         } catch (Exception e) {
             LogUtil.warn("ConfigUpdater batch failed — loading on-disk files as-is: " + e);
         }
+        if (snapshotDirectory != null) publishUpgradeBackups();
     }
 
     @Override
@@ -234,14 +236,29 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         return false;
     }
 
-    private void publishMergeBackup() {
-        var backup = getConfigFile(ConfigUpdater.CULT_MERGE_BACKUP).toPath();
-        var published = canonicalDirectory.resolve(ConfigUpdater.CULT_MERGE_BACKUP);
+    /** Copies the backups the updater wrote beside the snapshot, which is deleted with its generation. */
+    private void publishUpgradeBackups() {
+        for (var name : configurationNames()) {
+            var file = snapshotDirectory.toPath().resolve(name);
+            try (var backups = Files.newDirectoryStream(file.getParent(), file.getFileName() + ".{v,cult-v}*.bak")) {
+                for (var backup : backups) {
+                    publishBackup(snapshotDirectory.toPath().relativize(backup).toString());
+                }
+            } catch (IOException | DirectoryIteratorException failure) {
+                LogUtil.warn("Cannot list the backups of " + name + ": " + failure);
+            }
+        }
+    }
+
+    private void publishBackup(String name) {
+        var backup = getConfigFile(name).toPath();
+        var published = canonicalDirectory.resolve(name);
         try {
-            if (Files.exists(backup) && !Files.exists(published)) Files.copy(backup, published);
+            if (!Files.exists(backup) || Files.exists(published)) return;
+            Files.createDirectories(published.getParent());
+            Files.copy(backup, published);
         } catch (IOException failure) {
-            LogUtil.warn("Cannot copy " + ConfigUpdater.CULT_MERGE_BACKUP + " to " + canonicalDirectory + ": "
-                    + failure);
+            LogUtil.warn("Cannot copy " + name + " to " + canonicalDirectory + ": " + failure);
         }
     }
 

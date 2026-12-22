@@ -3,9 +3,11 @@ package ac.cult.cultac.manager.config.update;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.checks.CheckNames;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -88,6 +90,38 @@ class OperatorKeysUpgradeTest {
                 assertEquals(value, data.get(key), key);
         });
         assertEquals(bundled.size() + 1, data.size());
+    }
+
+    @Test
+    void aSingleValueTheOperatorSetWhereTheDefaultHasAListIsKept() throws Exception {
+        Map<String, Object> data = upgrade(
+                """
+                spectators:
+                    allowed-worlds: ""
+                max-transaction-time: 45
+                """,
+                20);
+        assertEquals("", section(data, "spectators").get("allowed-worlds"));
+        assertEquals(false, section(data, "spectators").get("hide-regardless"));
+        assertEquals(45, data.get("max-transaction-time"));
+    }
+
+    @Test
+    void anUpgradeThatFailsLeavesTheOperatorsFile() throws Exception {
+        String content = """
+                spectators:
+                    allowed-worlds:
+                        world: true
+                config-flavor: V2
+                config-version: 20
+                """;
+        Path file = directory.resolve("config.yml");
+        Files.writeString(file, content);
+        ConfigUpdater updater = new ConfigUpdater(
+                CultConfigSpecs.class, Logger.getLogger(getClass().getName()));
+        assertThrows(IOException.class, () -> updater.update(file.toFile(), CultConfigSpecs.mainConfig()));
+        assertEquals(content, Files.readString(file));
+        assertEquals(content, Files.readString(directory.resolve("config.yml.v20.bak")));
     }
 
     @Test

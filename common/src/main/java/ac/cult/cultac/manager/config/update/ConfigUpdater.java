@@ -26,8 +26,9 @@ import org.yaml.snakeyaml.Yaml;
  * <h2>What it does</h2>
  * <ol>
  *   <li>Reads the user's current on-disk config (if it exists).</li>
- *   <li>Writes the bundled default in place, after backing up the old file
- *       to {@code <name>.v<oldVersion>.bak}.</li>
+ *   <li>Backs that file up to {@code <name>.v<oldVersion>.bak} and starts
+ *       from the bundled default's text. The file itself is replaced once,
+ *       by the finished result.</li>
  *   <li>Auto-lifts any user-customised value whose key path also exists in
  *       the new bundled default (the "diff path").</li>
  *   <li>Runs version-gated {@link Migration} steps in order. Each step gets
@@ -335,23 +336,19 @@ public final class ConfigUpdater {
         }
 
         String resolvedResource = resolveBundledDefaultPath(spec, langCode);
-        if (!spec.inPlace) {
-            try (InputStream defaultStream = openResource(resolvedResource)) {
-                Files.copy(defaultStream, configFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            }
+        String bundled;
+        try (InputStream defaultStream = openResource(resolvedResource)) {
+            bundled = new String(defaultStream.readAllBytes(), StandardCharsets.UTF_8);
         }
 
-        Map<String, Object> newData = readYaml(configFile.toPath());
+        Map<String, Object> newData = spec.inPlace ? readYaml(configFile.toPath()) : parseYaml(bundled);
         if (newData == null) {
             String warning = "bundled default " + resolvedResource + " is unparseable; backup at " + backup;
             logger.log(Level.SEVERE, "[cult-config-updater] " + warning);
             return new Result(false, oldVersion, spec.latestVersion, warning);
         }
 
-        Map<String, Object> defaultData;
-        try (InputStream defaultStream = openResource(resolvedResource)) {
-            defaultData = new Yaml().load(new String(defaultStream.readAllBytes(), StandardCharsets.UTF_8));
-        }
+        Map<String, Object> defaultData = new Yaml().load(bundled);
         WriteLog ownLog = WriteLog.active();
         YamlMap inputView = new YamlMapImpl(oldData, WriteLog.noop());
         YamlMap defaultsView =
@@ -411,6 +408,9 @@ public final class ConfigUpdater {
 
         applyEntries(
                 configFile,
+                spec.inPlace
+                        ? new ConfigPatcher(configFile)
+                        : new ConfigPatcher(configFile, bundled.lines().toList()),
                 ownLog.finalState().entrySet().stream()
                         .map(e -> new WriteLog.Entry(
                                 e.getValue() == null ? WriteLog.Op.REMOVE : WriteLog.Op.PUT, e.getKey(), e.getValue()))
@@ -651,7 +651,11 @@ public final class ConfigUpdater {
 
     private void applyEntries(File configFile, List<WriteLog.Entry> entries) throws IOException {
         if (entries.isEmpty()) return;
-        ConfigPatcher patcher = new ConfigPatcher(configFile);
+        applyEntries(configFile, new ConfigPatcher(configFile), entries);
+    }
+
+    private void applyEntries(File configFile, ConfigPatcher patcher, List<WriteLog.Entry> entries)
+            throws IOException {
         List<ConfigPatcher.PendingChange> pending = new ArrayList<>();
         List<WriteLog.Entry> additions = new ArrayList<>();
         for (WriteLog.Entry e : entries) {
@@ -691,15 +695,19 @@ public final class ConfigUpdater {
         patcher.save();
     }
 
-    @SuppressWarnings("unchecked")
     private static @Nullable Map<String, Object> readYaml(Path file) {
         try {
-            byte[] bytes = Files.readAllBytes(file);
-            if (bytes.length == 0) return null;
-            Object loaded = new Yaml().load(new String(bytes, StandardCharsets.UTF_8));
-            if (loaded instanceof Map) return (Map<String, Object>) loaded;
-            return null;
+            return parseYaml(new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
         } catch (Exception e) {
+            return null;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static @Nullable Map<String, Object> parseYaml(String text) {
+        try {
+            return new Yaml().load(text) instanceof Map<?, ?> loaded ? (Map<String, Object>) loaded : null;
+        } catch (RuntimeException e) {
             return null;
         }
     }

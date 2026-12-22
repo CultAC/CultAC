@@ -37,8 +37,13 @@ public final class ConfigPatcher {
     private static final String YAML_SPECIAL_CHARS = ":{}[]#|>&*!%@`'\",-?!^$";
 
     public ConfigPatcher(File configFile) throws IOException {
+        this(configFile, Files.readAllLines(configFile.toPath(), StandardCharsets.UTF_8));
+    }
+
+    /** Patches {@code text}; {@link #save} writes the result over {@code configFile}. */
+    public ConfigPatcher(File configFile, List<String> text) {
         this.file = configFile;
-        this.lines = Files.readAllLines(configFile.toPath(), StandardCharsets.UTF_8);
+        this.lines = new ArrayList<>(text);
         this.locationMap = new HashMap<>();
         mapFile();
     }
@@ -284,10 +289,29 @@ public final class ConfigPatcher {
         Pattern linePattern = Pattern.compile("^(\\s*[^:]+:\\s*)(.*?)(\\s*#.*)?$");
         Matcher matcher = linePattern.matcher(line);
         if (matcher.matches()) {
-            lines.set(
-                    position.lineIndex,
-                    matcher.group(1) + valueStr + (matcher.group(3) != null ? matcher.group(3) : ""));
+            String key = matcher.group(1);
+            String comment = matcher.group(3) != null ? matcher.group(3) : "";
+            // YAML needs a space after the colon and another before a comment.
+            if (key.endsWith(":")) key += " ";
+            if (comment.startsWith("#")) comment = " " + comment;
+            // A map has no scalar form: over a block it fails to parse, which leaves the operator's file alone.
+            if (!(value instanceof Map)) removeValueBlock(position, matcher.group(2).isEmpty());
+            lines.set(position.lineIndex, key + valueStr + comment);
         }
+    }
+
+    /** Removes the lines below a key that belong to its value; comments after the last of them stay. */
+    private void removeValueBlock(NodePosition key, boolean emptyKeyLine) {
+        int end = key.lineIndex + 1;
+        for (int i = end; i < lines.size(); i++) {
+            String trimmed = lines.get(i).trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+            int indent = getIndentation(lines.get(i));
+            boolean item = emptyKeyLine && indent == key.indent && (trimmed.equals("-") || trimmed.startsWith("- "));
+            if (indent <= key.indent && !item) break;
+            end = i + 1;
+        }
+        lines.subList(key.lineIndex + 1, end).clear();
     }
 
     private void replaceListBlock(NodePosition keyPosition, List<?> newList) {
