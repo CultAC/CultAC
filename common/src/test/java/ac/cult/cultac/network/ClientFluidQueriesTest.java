@@ -27,11 +27,11 @@ class ClientFluidQueriesTest {
             var body = new SimpleCollisionBox(8.2, 64, 8.2, 8.8, 65.8, 8.8, false);
             var feet = new Vec3(8.5, 64, 8.5);
             assertEquals((double) 64 + 8 / 9.0F - 64, ClientFluidQueries.depth(player, body, FluidTags.WATER), 0);
-            assertFalse(ClientFluidQueries.eyesInside(player, body, feet, 64.95, FluidTags.WATER));
+            assertFalse(ClientFluidQueries.eyesInWater(player, body, feet, 64.95));
             world.updateBlock(
                     POS.above(),
                     DataTables.defaults().registry().block("minecraft:stone").defaultState());
-            assertTrue(ClientFluidQueries.eyesInside(player, body, feet, 64.95, FluidTags.WATER));
+            assertTrue(ClientFluidQueries.eyesInWater(player, body, feet, 64.95));
             world.updateBlock(
                     POS.above(),
                     DataTables.defaults()

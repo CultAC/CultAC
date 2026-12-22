@@ -355,11 +355,6 @@ public final class ClientFluidQueries {
         return heights.isEmpty() ? Map.of() : Map.copyOf(heights);
     }
 
-    public static boolean eyesInside(
-            CultPlayer player, SimpleCollisionBox body, Vec3 feet, double eyeY, FluidTags tag) {
-        return eyeHoldersInTag(player, eyeFluidHolders(player, body, feet, eyeY), tag);
-    }
-
     private static int eyeFluidHolders(CultPlayer player, SimpleCollisionBox body, Vec3 feet, double eyeY) {
         if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_1)
                 && !hasLoadedFluidNeighborhood(player, body)) return 0;

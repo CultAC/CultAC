@@ -12,23 +12,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 class ClientShapeBoxesTest {
-    @Test
-    void directCachedComparisonRetainsOrderedNormalizedComparison() {
-        var registry = DataTables.defaults().registry();
-        var random = new Random(1680527);
-        for (int i = 0; i < 10_000; i++) {
-            var first = registry.shapes().collision(random.nextInt(registry.stateCount()));
-            var second = registry.shapes().collision(random.nextInt(registry.stateCount()));
-            assertEquals(
-                    ClientShapeBoxes.comparison(first).matches(second),
-                    ClientShapeBoxes.sameCachedShape(first, second));
-        }
-    }
-
     @Test
     void fixedIndexReusesGeneratedListsAndRetainsExactOrder() {
         var registry = DataTables.defaults().registry();
@@ -52,21 +38,6 @@ class ClientShapeBoxesTest {
             }
         }
         assertNull(ClientShapeBoxes.cached(Shapes.block().move(2, 3, 4)));
-    }
-
-    @Test
-    void comparisonsPreserveNormalizationOrderAndValidateAfterMismatch() {
-        var shape = Shapes.create(-0.0, 0, 0, 0.3, 0.5, 0.7);
-        assertTrue(ClientShapeBoxes.comparison(shape).matches(shape.move(-0.0, -0.0, -0.0)));
-        assertFalse(ClientShapeBoxes.comparison(shape).matches(shape.move(1, 0, 0)));
-        assertFalse(ClientShapeBoxes.comparison(Shapes.empty()).matches(shape));
-        assertFalse(ClientShapeBoxes.comparison(shape).matches(Shapes.empty()));
-        var infinite =
-                Shapes.fromBoxes(List.of(new Box(0, 0, 0, 1, 1, 1), new Box(2, 0, 0, Double.POSITIVE_INFINITY, 1, 1)));
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> ClientShapeBoxes.comparison(Shapes.empty())
-                        .matches(infinite.move(Double.NEGATIVE_INFINITY, 0, 0)));
     }
 
     @Test

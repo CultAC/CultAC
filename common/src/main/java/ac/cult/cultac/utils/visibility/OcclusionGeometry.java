@@ -21,7 +21,7 @@ public final class OcclusionGeometry {
     }
 
     /** One point in each remaining convex component; null face considers every entry face. */
-    public static List<Vec3> visiblePoints(
+    static List<Vec3> visiblePoints(
             Vec3 eye, SimpleCollisionBox target, Direction face, List<SimpleCollisionBox> occluders) {
         List<Vec3> points = new ArrayList<>();
         findVisible(eye, target, face, occluders, null, null, Double.POSITIVE_INFINITY, points, false);
