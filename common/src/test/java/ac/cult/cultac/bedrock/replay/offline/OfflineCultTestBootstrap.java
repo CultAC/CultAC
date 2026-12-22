@@ -188,7 +188,8 @@ public final class OfflineCultTestBootstrap {
                 new Class<?>[] {GrimPlugin.class},
                 (proxy, method, args) -> switch (method.getName()) {
                     case "getLogger" -> Logger.getLogger("OfflineBedrockReplay");
-                    case "getDataFolder" -> new File("build/offline-bedrock-replay-plugin");
+                    case "getDataFolder" -> new File(
+                            "build/offline-bedrock-replay-plugin/" + System.getProperty("org.gradle.test.worker", "0"));
                     default -> defaultValue(method.getReturnType());
                 });
         PlatformLoader loader = (PlatformLoader) Proxy.newProxyInstance(

@@ -223,6 +223,8 @@ tasks.test {
     maxHeapSize = "2g"
     // One JVM for the whole suite runs out of compressed class space part-way and silently skips the rest.
     forkEvery = 200
+    // Run with -PtestForks=<n> to share the classes among n JVMs, each with a heap of its own.
+    maxParallelForks = providers.gradleProperty("testForks").map(String::toInt).getOrElse(1)
     jvmArgs("--add-opens", "java.base/java.lang=ALL-UNNAMED")
     System.getProperty("cultac.updatePlayerTextGoldens")?.let {
         systemProperty("cultac.updatePlayerTextGoldens", it)
