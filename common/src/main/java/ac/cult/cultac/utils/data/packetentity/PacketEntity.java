@@ -2025,7 +2025,7 @@ public class PacketEntity {
         blockEntityPhysicalBox = null;
         blockEntityState = null;
         // The client snaps ridden/attached entities straight onto the packet
-        // position, desync be damned — mirror that flawed client-sided logic.
+        // position regardless of desync — mirror that client-sided logic.
         Vec3 snappedPosition = position == null
                 ? positionFromCollisionBox(box, clientPhysicalPosition)
                 : position(position.x, position.y, position.z, clientPhysicalPosition);

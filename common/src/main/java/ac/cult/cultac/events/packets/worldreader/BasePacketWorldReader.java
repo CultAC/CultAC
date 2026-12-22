@@ -240,7 +240,7 @@ public class BasePacketWorldReader {
 
         for (TeleportData teleports : player.getSetbackTeleportUtil().pendingTeleports) {
             if (teleports.getFlags().getMask() != 0) {
-                continue; // idk how to handle this... relative teleports SUCK for anticheats.
+                continue; // Skip relative teleports.
             }
             playerLoadingIntoChunk = playerLoadingIntoChunk
                     || (Math.abs(teleports.getLocation().x - chunkCenterX) < 16
