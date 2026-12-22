@@ -161,6 +161,19 @@ class CheckPolicyTest {
     }
 
     @Test
+    void experimentalCloudInfoOnlyShowsBuiltInActions() {
+        CheckPolicy policy = policy(group(List.of("Cloud"), "1:1 [alert]", "1:1 [log]", "2:0 ban %player%"));
+        for (String category : List.of("Combat", "Automation", "Client", "Exploit")) {
+            assertEquals(Handling.AUTOMATIC, handling(policy, CheckCatalog.find("Cloud" + category)));
+            CheckPolicy.Status status = policy.status(CheckCatalog.find("Cloud" + category + "Experimental"));
+            assertEquals(Handling.ALERTS, status.handling(true));
+            assertEquals(1, status.alertAt());
+            assertTrue(status.recorded());
+            assertTrue(status.actions().isEmpty());
+        }
+    }
+
+    @Test
     void aBanMarkerIsNotShownAsTheCommand() {
         CheckPolicy policy = policy(group(List.of("Sprint"), "5:0 [ban] moderate remove %player%"));
         assertEquals(List.of(new Action("/moderate", 5)), policy.status(SPRINT_D).actions());

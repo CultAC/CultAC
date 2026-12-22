@@ -62,7 +62,7 @@ class CloudFlagsTest {
     private static final String SECOND = "1f0e0d0c-0b0a-4908-8706-050403020101";
     private static final String THIRD = "2f0e0d0c-0b0a-4908-8706-050403020102";
 
-    private record Seen(String method, String uri, String authorization, String body) {}
+    private record Seen(String method, String uri, String authorization, String body, String alerts) {}
 
     private record Raised(UUID player, Class<? extends CloudFlagCheck> type) {}
 
@@ -88,6 +88,10 @@ class CloudFlagsTest {
     private final AtomicLong clock = new AtomicLong();
     private final Pace<UUID> pace = new Pace<>(3_600_000, CloudFlags.MAX_PER_PLAYER_HOUR, clock::get);
 
+    // Create the test doubles before the accelerated packet-thread timeout starts.
+    private final CloudFlagCheck accepted = mock(CloudFlagCheck.class);
+    private final CloudFlagCheck refused = mock(CloudFlagCheck.class);
+
     private final CloudFlags.Host host = new CloudFlags.Host() {
         @Override
         public boolean online(UUID player) {
@@ -98,16 +102,15 @@ class CloudFlagsTest {
         public boolean schedule(UUID player, Class<? extends CloudFlagCheck> type, Consumer<CloudFlagCheck> flag) {
             if (leaving.contains(player)) return false;
             raised.add(new Raised(player, type));
-            CloudFlagCheck check = mock(type);
-            when(check.raise()).thenReturn(!refusing.contains(player));
             if (departing.contains(player)) online.remove(player);
-            flag.accept(check);
+            flag.accept(refusing.contains(player) ? refused : accepted);
             return true;
         }
     };
 
     @BeforeEach
     void start() throws IOException {
+        when(accepted.raise()).thenReturn(true);
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/", this::answer);
         server.start();
@@ -125,7 +128,11 @@ class CloudFlagsTest {
         String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
         String uri = exchange.getRequestURI().toString();
         seen.add(new Seen(
-                exchange.getRequestMethod(), uri, exchange.getRequestHeaders().getFirst("Authorization"), body));
+                exchange.getRequestMethod(),
+                uri,
+                exchange.getRequestHeaders().getFirst("Authorization"),
+                body,
+                exchange.getRequestHeaders().getFirst("X-CultAC-Experimental-Alerts")));
         int status;
         String reply;
         if (uri.startsWith("/api/v1/cloud-flags/pending")) {
@@ -223,10 +230,12 @@ class CloudFlagsTest {
         assertEquals("GET", get.method());
         assertEquals("/api/v1/cloud-flags/pending?server=arena-1", get.uri());
         assertEquals("Bearer " + KEY, get.authorization());
+        assertEquals("1", get.alerts());
         List<Seen> posts = posts();
         assertEquals(2, posts.size());
         assertEquals("/api/v1/cloud-flags/" + FLAG + "/claim", posts.get(0).uri());
         assertEquals("Bearer " + KEY, posts.get(0).authorization());
+        assertEquals("1", posts.get(0).alerts());
         assertEquals(
                 JsonParser.parseString("{\"server\":\"arena-1\"}"),
                 JsonParser.parseString(posts.get(0).body()));
