@@ -93,7 +93,7 @@ public final class GeyserBedrockBridgeRuntimeTest {
         var reply = new org.cloudburstmc.protocol.bedrock.packet.NetworkStackLatencyPacket();
         reply.setFromServer(true);
         old.handlePacket(reply);
-        Mockito.verifyZeroInteractions(replacement);
+        Mockito.verifyNoInteractions(replacement);
         var detached = type.getDeclaredField("detached");
         detached.setAccessible(true);
         ((java.util.concurrent.atomic.AtomicBoolean) detached.get(old)).set(true);
@@ -501,7 +501,7 @@ public final class GeyserBedrockBridgeRuntimeTest {
                 org.geysermc.geyser.entity.type.living.animal.horse.ZombieHorseEntity.class)) {
             var entity = Mockito.mock(type);
             assertTrue(GeyserBedrockBridgeRuntime.isPredictedHorse(entity));
-            Mockito.verifyZeroInteractions(entity);
+            Mockito.verifyNoInteractions(entity);
         }
         for (var type : List.of(
                 org.geysermc.geyser.entity.type.living.animal.horse.LlamaEntity.class,
@@ -511,7 +511,7 @@ public final class GeyserBedrockBridgeRuntimeTest {
                 org.geysermc.geyser.entity.type.BoatEntity.class)) {
             var entity = Mockito.mock(type);
             assertFalse(GeyserBedrockBridgeRuntime.isPredictedHorse(entity));
-            Mockito.verifyZeroInteractions(entity);
+            Mockito.verifyNoInteractions(entity);
         }
     }
 
