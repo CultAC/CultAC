@@ -15,7 +15,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
-import java.util.WeakHashMap;
 import java.util.function.Predicate;
 import java.util.logging.Logger;
 import net.minecraft.network.Connection;
@@ -52,8 +51,8 @@ public final class VanillaCompanion {
     private final VanillaPlatform platform;
     private final VanillaActions actions;
     private final Predicate<Channel> serves;
-    /** Connections the handler was placed on or is about to be. Main thread only. */
-    private final Map<Connection, VanillaBridgeHandler> handlers = new WeakHashMap<>();
+    /** Open connections the handler was placed on or is about to be. Main thread only. */
+    private final Map<Connection, VanillaBridgeHandler> handlers = new HashMap<>();
     /** Each READY session's last reported level. Main thread only. */
     private final Map<UUID, UUID> levels = new HashMap<>();
 
@@ -143,9 +142,10 @@ public final class VanillaCompanion {
     /** At the end of each server tick, on the server thread. */
     private void tick() {
         if (stopped) return;
+        handlers.keySet().removeIf(connection -> !channel(connection).isOpen());
         injectNew();
         for (VanillaBridgeHandler handler : handlers.values()) {
-            if (handler == null || handler.attachedOnce || handler.playerId() == null) continue;
+            if (handler.attachedOnce || handler.playerId() == null) continue;
             handler.attachedOnce = true;
             channel(handler.connection()).eventLoop().execute(handler::attached);
         }
