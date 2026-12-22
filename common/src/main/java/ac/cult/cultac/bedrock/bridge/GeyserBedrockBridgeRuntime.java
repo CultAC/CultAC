@@ -885,7 +885,7 @@ public final class GeyserBedrockBridgeRuntime {
             GeyserInventoryActions.translate(connection, player, packet, () -> {
                 if (packet instanceof InteractPacket interaction
                         && !GeyserVehicleInput.acceptsInteraction(connection, player, interaction)) return;
-                int sequence = GeyserItemUse.sequence(connection);
+                int sequence = packet instanceof InventoryTransactionPacket ? GeyserItemUse.sequence(connection) : 0;
                 if (packet instanceof PlayerAuthInputPacket authInput) {
                     long consumedInputs = player.bedrockState.authoritativeInputTick();
                     if (!processAuthInput(player, authInput)) {
