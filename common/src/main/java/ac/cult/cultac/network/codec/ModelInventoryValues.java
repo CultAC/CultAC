@@ -7,6 +7,7 @@ import ac.cult.cultac.network.packet.InventoryPackets.EquipmentEntry;
 import ac.cult.cultac.protocol.*;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.inventory.ClaimedItem;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
@@ -109,12 +110,25 @@ final class ModelInventoryValues {
             throw new MalformedPacketException("Unknown click mode " + mode);
         int count = Wire.readLength(input, 128);
         var changed = new HashMap<Integer, SimItemStack>();
-        for (int index = 0; index < count; index++) changed.put((int) input.readShort(), clickItem(input));
-        return new InventoryClick(window, state, slot, button, WindowClickType.VALUES[mode], changed, clickItem(input));
+        var claims = new HashMap<Integer, ClaimedItem>();
+        for (int index = 0; index < count; index++) {
+            int changedSlot = input.readShort();
+            ClaimedItem claim = clickItem(input);
+            changed.put(changedSlot, claim.stack());
+            claims.put(changedSlot, claim);
+        }
+        ClaimedItem carried = clickItem(input);
+        return new InventoryClick(
+                window, state, slot, button, WindowClickType.VALUES[mode], changed, carried.stack(), (index, stack) -> {
+                    ClaimedItem claim = index == InventoryClick.CARRIED ? carried : claims.get(index);
+                    return claim == null || claim.patchTypesMatch(stack);
+                });
     }
 
-    private SimItemStack clickItem(ByteBuf input) {
-        return version.atLeast(ProtocolVersion.V1_21_5) ? values.hashedItem(input) : values.item(input, false);
+    private ClaimedItem clickItem(ByteBuf input) {
+        return version.atLeast(ProtocolVersion.V1_21_5)
+                ? values.hashedItem(input)
+                : ClaimedItem.untyped(values.item(input, false));
     }
 
     private InventoryPackets.Offers offers(ByteBuf input) {

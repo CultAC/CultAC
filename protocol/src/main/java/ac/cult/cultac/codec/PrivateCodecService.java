@@ -686,11 +686,12 @@ public final class PrivateCodecService implements WireValueDecoder {
     }
 
     @Override
-    public ItemValue hashedItem(ProtocolVersion version, ByteBuf input) {
+    public HashedItemValue hashedItem(ProtocolVersion version, ByteBuf input) {
         checkOpen();
         var item = Types.HASHED_ITEM.read(input);
-        // Hashes are not values. This matches the native consumer's item/count view.
-        return item.isEmpty() ? new ItemValue(0, 0, null) : new ItemValue(item.identifier(), item.amount(), null);
+        if (item.isEmpty()) return new HashedItemValue(0, 0, Set.of(), Set.of());
+        return new HashedItemValue(
+                item.identifier(), item.amount(), item.dataHashesById().keySet(), item.removedDataIds());
     }
 
     @Override

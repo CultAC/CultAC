@@ -14,12 +14,15 @@ import ac.cult.cultac.protocol.WireValueDecoder;
 import ac.cult.cultac.protocol.data.ModelIdMappings;
 import ac.cult.cultac.protocol.data.ModelRegistryData;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.inventory.ClaimedItem;
 import io.netty.buffer.ByteBuf;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /** Owned item values for every supported wire schema, including the native model version. */
@@ -342,9 +345,18 @@ public final class ModelItemValues {
         return item(decoder.itemCost(version, input, optional, registries, ModelNbtFactory.INSTANCE));
     }
 
-    /** Click claims expose item/count only; hashes cannot reconstruct component values. */
-    public SimItemStack hashedItem(ByteBuf input) {
-        return item(decoder.hashedItem(version, input));
+    /** A click claim's item and count, and its patch's component types; hashes cannot reconstruct values. */
+    public ClaimedItem hashedItem(ByteBuf input) {
+        var value = decoder.hashedItem(version, input);
+        var stack = item(new WireValueDecoder.ItemValue(value.id(), value.count(), null));
+        if (stack.isEmpty()) return new ClaimedItem(stack, Set.of(), Set.of());
+        return new ClaimedItem(stack, componentTypes(value.addedTypes()), componentTypes(value.removedTypes()));
+    }
+
+    private Set<String> componentTypes(Set<Integer> ids) {
+        var names = new HashSet<String>(ids.size());
+        for (int id : ids) names.add(registries.name("minecraft:data_component_type", id));
+        return names;
     }
 
     /** Writes owned stacks without decoding untouched component payloads again. */

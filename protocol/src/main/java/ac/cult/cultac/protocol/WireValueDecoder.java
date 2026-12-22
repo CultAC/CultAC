@@ -190,6 +190,17 @@ public interface WireValueDecoder extends AutoCloseable {
         }
     }
 
+    /**
+     * A HashedStack: item and count, and the data component type IDs its HashedPatchMap adds and removes. The hashes
+     * are not values.
+     */
+    record HashedItemValue(int id, int count, Set<Integer> addedTypes, Set<Integer> removedTypes) {
+        public HashedItemValue {
+            addedTypes = Set.copyOf(addedTypes);
+            removedTypes = Set.copyOf(removedTypes);
+        }
+    }
+
     /** Complete patch plus source-defined details that its persistent codec omits. Both own their bytes. */
     record ItemValue(
             int id,
@@ -337,7 +348,7 @@ public interface WireValueDecoder extends AutoCloseable {
         return decoded(itemCost(version, input, optional, registries), factory);
     }
 
-    ItemValue hashedItem(ProtocolVersion version, ByteBuf input);
+    HashedItemValue hashedItem(ProtocolVersion version, ByteBuf input);
 
     List<MetadataValue> metadata(ProtocolVersion version, ByteBuf input, Registries registries);
 

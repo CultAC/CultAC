@@ -505,7 +505,6 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
                     clickedSource,
                     beforeCarried,
                     candidate -> matches.test(slot, candidate));
-            if (resolved == null) return null;
             afterSlots.set(slot, resolved);
         }
         return afterSlots;
@@ -545,9 +544,13 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
                 beforeSlots,
                 clickedSource,
                 SimItemStack.EMPTY,
-                candidate -> matches.test(-1, candidate));
+                candidate -> matches.test(InventoryClick.CARRIED, candidate));
     }
 
+    /**
+     * The first held stack of the claimed item that {@code matches}, or the first of that item when none does, with
+     * the claimed count. The claim itself is copied only when no stack of the item is held.
+     */
     private SimItemStack resolveClaimedStack(
             SimItemStack claim,
             SimItemStack swapped,
@@ -560,21 +563,22 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
             return SimItemStack.EMPTY;
         }
 
+        SimItemStack first = null;
         for (SimItemStack candidate : new SimItemStack[] {swapped, previous, primarySource, secondarySource}) {
             SimItemStack resolved = copyWithAmountIfMaterialMatches(candidate, claim.getItem(), claim.getCount());
-            if (!resolved.isEmpty() && matches.test(resolved)) {
-                return resolved;
-            }
+            if (resolved.isEmpty()) continue;
+            if (matches.test(resolved)) return resolved;
+            if (first == null) first = resolved;
         }
 
         for (SimItemStack candidate : beforeSlots) {
             SimItemStack candidateCopy = copyWithAmountIfMaterialMatches(candidate, claim.getItem(), claim.getCount());
-            if (!candidateCopy.isEmpty() && matches.test(candidateCopy)) {
-                return candidateCopy;
-            }
+            if (candidateCopy.isEmpty()) continue;
+            if (matches.test(candidateCopy)) return candidateCopy;
+            if (first == null) first = candidateCopy;
         }
 
-        return matches.test(claim) ? ItemUtil.copy(claim) : null;
+        return first == null ? ItemUtil.copy(claim) : first;
     }
 
     private static SimItemStack copyWithAmountIfMaterialMatches(
@@ -681,7 +685,6 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
             return false;
         }
         SimItemStack afterCarried = resolveAfterCarried(click, beforeSlots, beforeCarried, matches);
-        if (afterCarried == null) return false;
 
         int resultSlot = PredictedResultSlotValidator.resultSlot(serverContainerType);
         boolean sameResultComponents = resultSlot >= 0

@@ -7,7 +7,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiPredicate;
 
-/** A menu action and its claimed results, independent of the transport packet. */
+/**
+ * A menu action and its claimed results, independent of the transport packet. {@code matches} says whether a stack
+ * can be the one claimed for a changed slot, or for the cursor at {@link #CARRIED}.
+ */
 public record InventoryClick(
         int windowId,
         int stateId,
@@ -18,6 +21,8 @@ public record InventoryClick(
         SimItemStack carriedItem,
         BiPredicate<Integer, SimItemStack> matches)
         implements ServerboundPacket {
+    public static final int CARRIED = -1;
+
     public InventoryClick {
         changedSlots = Map.copyOf(changedSlots);
         Objects.requireNonNull(matches);
