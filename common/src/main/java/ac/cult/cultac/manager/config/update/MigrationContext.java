@@ -38,7 +38,7 @@ public interface MigrationContext {
      * on-disk state (parsed). Writes are queued against that file's apply
      * log and committed after all files have run their own migrations.
      *
-     * @param fileName the sibling file's bare name, e.g. {@code "discord.yml"}.
+     * @param fileName the sibling file's path from this file's directory, e.g. {@code "databases/mysql.yml"}.
      */
     @NotNull
     YamlMap otherFile(@NotNull String fileName);

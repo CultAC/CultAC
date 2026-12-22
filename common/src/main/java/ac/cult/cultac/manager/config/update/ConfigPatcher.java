@@ -458,12 +458,7 @@ public final class ConfigPatcher {
 
     /** Writes the patched text, unless it no longer parses; then the file, and its version, stay as they were. */
     public void save() throws IOException {
-        try {
-            new Yaml().load(String.join("\n", lines));
-        } catch (RuntimeException broken) {
-            throw new IOException(
-                    "patching " + file.getName() + " would leave it unparseable; left it unchanged", broken);
-        }
+        requireParseable();
         Path target = file.toPath().toAbsolutePath();
         Path temporary = Files.createTempFile(target.getParent(), ".cult-config-", ".tmp");
         try {
@@ -475,6 +470,15 @@ public final class ConfigPatcher {
             }
         } finally {
             Files.deleteIfExists(temporary);
+        }
+    }
+
+    void requireParseable() throws IOException {
+        try {
+            new Yaml().load(String.join("\n", lines));
+        } catch (RuntimeException broken) {
+            throw new IOException(
+                    "patching " + file.getName() + " would leave it unparseable; left it unchanged", broken);
         }
     }
 

@@ -160,6 +160,61 @@ class OperatorKeysUpgradeTest {
         assertNotEquals(20, section(section(upgraded, "database"), "history").get("entries-per-page"));
     }
 
+    private static final String HISTORY_IN_CONFIG = """
+            history:
+                entries-per-page: 20
+                database:
+                    type: POSTGRESQL
+                    host: db.example
+                    port: 6543
+                    database: records
+                    username: operator
+                    password: "p4ss"
+            config-flavor: V2
+            config-version: 9
+            """;
+
+    @Test
+    void theDatabaseSettingsReachTheirFilesBesideADiscordFileWithANumericKey() throws Exception {
+        var results = upgradeBatch("""
+                1: operator note
+                enabled: true
+                config-flavor: V2
+                config-version: 1
+                """, "config-flavor: V2\nconfig-version: 1\n");
+
+        results.forEach((file, result) -> assertNull(result.failure, file.getName()));
+        Map<String, Object> routing =
+                section(section(read("database.yml"), "database"), "routing");
+        for (String category : new String[] {"violation", "session", "player-identity", "setting"}) {
+            assertEquals("postgres", routing.get(category), category);
+        }
+        assertEquals(
+                20, section(section(read("database.yml"), "database"), "history").get("entries-per-page"));
+        Map<String, Object> postgres = section(read("databases/postgres.yml"), "postgres");
+        assertEquals("db.example", postgres.get("host"));
+        assertEquals(6543, postgres.get("port"));
+        assertEquals("records", postgres.get("database"));
+        assertEquals("operator", postgres.get("user"));
+        assertEquals("p4ss", postgres.get("password"));
+        assertEquals(true, read("discord.yml").get("enabled"));
+        assertEquals(CultConfigSpecs.discord().latestVersion, read("discord.yml").get("config-version"));
+        assertEquals(23, read("config.yml").get("config-version"));
+        assertFalse(read("config.yml").containsKey("history"));
+    }
+
+    @Test
+    void databaseSettingsThatCannotBeWrittenStayInConfigForTheNextStart() throws Exception {
+        String discord = "config-flavor: V2\nconfig-version: 1\n";
+        var failed = upgradeBatch(discord, "postgres: [unclosed\n");
+        assertNotNull(failed.get(directory.resolve("config.yml").toFile()).failure);
+        assertEquals(HISTORY_IN_CONFIG, Files.readString(directory.resolve("config.yml")));
+
+        var repaired = upgradeBatch(discord, "config-flavor: V2\nconfig-version: 1\n");
+        assertTrue(repaired.get(directory.resolve("config.yml").toFile()).migrated);
+        assertEquals("db.example", section(read("databases/postgres.yml"), "postgres").get("host"));
+    }
+
     @Test
     void theHistoryBlockAMigrationMovedOutStaysGone() throws Exception {
         Map<String, Object> data = upgrade(
@@ -231,6 +286,25 @@ class OperatorKeysUpgradeTest {
         Object value = data.get(key);
         assertTrue(value instanceof Map<?, ?>, key + " in " + data);
         return (Map<String, Object>) value;
+    }
+
+    private Map<File, ConfigUpdater.Result> upgradeBatch(String discord, String postgres) throws Exception {
+        Files.createDirectories(directory.resolve("databases"));
+        Files.writeString(directory.resolve("config.yml"), HISTORY_IN_CONFIG);
+        Files.writeString(directory.resolve("discord.yml"), discord);
+        Files.writeString(directory.resolve("database.yml"), "config-version: 0\n");
+        Files.writeString(directory.resolve("databases/postgres.yml"), postgres);
+        Map<File, ConfigUpdater.Spec> batch = new LinkedHashMap<>();
+        batch.put(directory.resolve("config.yml").toFile(), CultConfigSpecs.mainConfig());
+        batch.put(directory.resolve("discord.yml").toFile(), CultConfigSpecs.discord());
+        batch.put(directory.resolve("database.yml").toFile(), CultConfigSpecs.database());
+        batch.put(directory.resolve("databases/postgres.yml").toFile(), CultConfigSpecs.backend("postgres"));
+        return new ConfigUpdater(CultConfigSpecs.class, Logger.getLogger(getClass().getName()))
+                .updateAll(batch, "en");
+    }
+
+    private Map<String, Object> read(String file) throws IOException {
+        return new Yaml().load(Files.readString(directory.resolve(file)));
     }
 
     private Map<String, Object> upgrade(String content, int version) throws Exception {

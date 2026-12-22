@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jetbrains.annotations.NotNull;
@@ -257,9 +258,11 @@ public final class ConfigUpdater {
     /**
      * Multi-file update. Migrations on file A may push values into file B
      * via {@code ctx.otherFile("B.yml").put(...)}; queued cross-file writes
-     * apply at the end (after every file's own migration chain has run).
-     * A file that cannot be upgraded stays as it is and reports a
-     * {@link Result#failure}; the other files still upgrade.
+     * apply at the end (after every file's own migration chain has run), and
+     * file A is replaced only once they are on disk.
+     * A file that cannot be upgraded, or whose queued writes cannot be
+     * applied, stays as it is and reports a {@link Result#failure}; the
+     * other files still upgrade.
      *
      * @param langCode lowercase 2-letter language code (e.g. {@code "en"},
      *                 {@code "zh"}). Each Spec's bundled default is loaded
@@ -270,18 +273,11 @@ public final class ConfigUpdater {
      *                 language.
      */
     public @NotNull Map<File, Result> updateAll(@NotNull Map<File, Spec> specs, @NotNull String langCode) {
-        // Pending cross-file writes keyed by sibling file's bare name. Each
-        // file's writes are accumulated in submission order; after every
-        // per-file update finishes, we flush these against the on-disk file
-        // through a fresh ConfigPatcher pass (no migrations re-run).
-        Map<String, List<WriteLog.Entry>> pendingCrossFile = new LinkedHashMap<>();
+        // Upgrades that queued cross-file writes, saved after those writes.
+        Map<Upgrade, Map<String, List<WriteLog.Entry>>> waiting = new LinkedHashMap<>();
         // For sibling-file READS — load each on-disk parsed view lazily.
-        Map<String, Map<String, Object>> siblingReadViews = new LinkedHashMap<>();
+        Map<File, Map<String, Object>> siblingReadViews = new LinkedHashMap<>();
         Map<File, Result> results = new LinkedHashMap<>();
-        // Map of bare filename -> File so otherFile() reads/writes can be
-        // resolved against the actual on-disk path.
-        Map<String, File> filesByName = new LinkedHashMap<>();
-        for (File f : specs.keySet()) filesByName.put(f.getName(), f);
 
         for (Map.Entry<File, Spec> entry : specs.entrySet()) {
             File configFile = entry.getKey();
@@ -289,57 +285,87 @@ public final class ConfigUpdater {
             // The next start repeats a failed file's migrations, so the writes it queued must not reach its siblings.
             Map<String, List<WriteLog.Entry>> queued = new LinkedHashMap<>();
             try {
-                results.put(
-                        configFile, updateSingle(configFile, spec, langCode, filesByName, siblingReadViews, queued));
-                queued.forEach((name, entries) -> pendingCrossFile
-                        .computeIfAbsent(name, n -> new ArrayList<>())
-                        .addAll(entries));
-            } catch (IOException e) {
-                String warning = "failed to upgrade " + configFile.getName() + "; the file stays as it is";
-                logger.log(Level.WARNING, "[cult-config-updater] " + warning, e);
-                results.put(configFile, Result.failed(warning, spec.latestVersion, e));
+                Upgrade upgrade =
+                        updateSingle(configFile, spec, langCode, specs.keySet(), siblingReadViews, queued);
+                results.put(configFile, upgrade.result());
+                if (queued.isEmpty()) finish(upgrade);
+                else waiting.put(upgrade, queued);
+            } catch (IOException | RuntimeException e) {
+                results.put(configFile, failed(configFile, spec, e));
             }
         }
 
-        // Flush queued cross-file writes against each sibling file.
-        for (Map.Entry<String, List<WriteLog.Entry>> q : pendingCrossFile.entrySet()) {
-            File sibling = filesByName.get(q.getKey());
-            if (sibling == null || !sibling.exists()) {
+        // Queued values are only in the source file until its siblings hold them, so the siblings are saved first.
+        waiting.forEach((upgrade, queued) -> {
+            try {
+                writeSiblings(upgrade.file(), specs.keySet(), queued);
+                finish(upgrade);
+            } catch (IOException | RuntimeException e) {
+                results.put(upgrade.file(), failed(upgrade.file(), specs.get(upgrade.file()), e));
+            }
+        });
+
+        return results;
+    }
+
+    /** One file's finished upgrade, not yet on disk; {@code patcher} is null when there is nothing to write. */
+    private record Upgrade(File file, @Nullable ConfigPatcher patcher, Result result, String summary) {
+        static Upgrade none(File file, Result result) {
+            return new Upgrade(file, null, result, "");
+        }
+    }
+
+    private void finish(Upgrade upgrade) throws IOException {
+        if (upgrade.patcher() == null) return;
+        upgrade.patcher().save();
+        logger.info("[cult-config-updater] " + upgrade.summary());
+    }
+
+    private Result failed(File configFile, Spec spec, Exception e) {
+        String warning = "failed to upgrade " + configFile.getName() + "; the file stays as it is";
+        logger.log(Level.WARNING, "[cult-config-updater] " + warning, e);
+        return Result.failed(warning, spec.latestVersion, e instanceof IOException io ? io : new IOException(e));
+    }
+
+    private void writeSiblings(File source, Set<File> batch, Map<String, List<WriteLog.Entry>> queued)
+            throws IOException {
+        List<ConfigPatcher> patched = new ArrayList<>();
+        for (Map.Entry<String, List<WriteLog.Entry>> q : queued.entrySet()) {
+            File sibling = sibling(source, q.getKey());
+            if (!batch.contains(sibling)) {
                 logger.warning("[cult-config-updater] queued cross-file write to '"
                         + q.getKey() + "' has no resolvable file in this batch — dropping "
                         + q.getValue().size() + " op(s)");
                 continue;
             }
-            try {
-                applyEntries(sibling, q.getValue());
-            } catch (IOException e) {
-                logger.log(
-                        Level.WARNING,
-                        "[cult-config-updater] failed to flush " + "cross-file writes into " + sibling.getName(),
-                        e);
-            }
+            patched.add(patch(sibling, new ConfigPatcher(sibling), q.getValue()));
         }
-
-        return results;
+        for (ConfigPatcher patcher : patched) patcher.save();
     }
 
-    private @NotNull Result updateSingle(
+    private static File sibling(File source, String name) {
+        return new File(source.getParentFile(), name);
+    }
+
+    private @NotNull Upgrade updateSingle(
             @NotNull File configFile,
             @NotNull Spec spec,
             @NotNull String langCode,
-            @NotNull Map<String, File> filesByName,
-            @NotNull Map<String, Map<String, Object>> siblingReadViews,
+            @NotNull Set<File> batch,
+            @NotNull Map<File, Map<String, Object>> siblingReadViews,
             @NotNull Map<String, List<WriteLog.Entry>> pendingCrossFile)
             throws IOException {
         if (!configFile.exists()) {
             // Fresh install — let the loader (Configuralize) copy the
             // bundled default in place from the resource. No-op here.
-            return new Result(false, -1, spec.latestVersion, null);
+            return Upgrade.none(configFile, new Result(false, -1, spec.latestVersion, null));
         }
 
         Map<String, Object> oldData = readYaml(configFile.toPath());
         if (oldData == null) {
-            return new Result(false, -1, spec.latestVersion, "couldn't parse " + configFile.getName());
+            return Upgrade.none(
+                    configFile,
+                    new Result(false, -1, spec.latestVersion, "couldn't parse " + configFile.getName()));
         }
 
         ConfigFlavor onDiskFlavor = ConfigFlavor.parse(oldData.get("config-flavor"));
@@ -348,12 +374,12 @@ public final class ConfigUpdater {
                     + " but this build is " + spec.flavor + "; refusing to migrate. "
                     + "Move/rename the file and let the bundled default be written fresh.";
             logger.log(Level.SEVERE, "[cult-config-updater] " + warning);
-            return new Result(false, -1, spec.latestVersion, warning);
+            return Upgrade.none(configFile, new Result(false, -1, spec.latestVersion, warning));
         }
 
         int oldVersion = parseVersion(oldData.get(spec.versionKey));
         if (oldVersion >= spec.latestVersion && (spec.inPlace || onDiskFlavor != null)) {
-            return new Result(false, oldVersion, spec.latestVersion, null);
+            return Upgrade.none(configFile, new Result(false, oldVersion, spec.latestVersion, null));
         }
 
         Path backup = configFile
@@ -373,7 +399,7 @@ public final class ConfigUpdater {
         if (newData == null) {
             String warning = "bundled default " + resolvedResource + " is unparseable; backup at " + backup;
             logger.log(Level.SEVERE, "[cult-config-updater] " + warning);
-            return new Result(false, oldVersion, spec.latestVersion, warning);
+            return Upgrade.none(configFile, new Result(false, oldVersion, spec.latestVersion, warning));
         }
 
         Map<String, Object> defaultData = new Yaml().load(bundled);
@@ -400,7 +426,13 @@ public final class ConfigUpdater {
             Migration m = spec.migrations.get(v);
             if (m == null) continue;
             MigrationContext ctx = new ContextImpl(
-                    inputView, outputView, defaultsView, filesByName, siblingReadViews, pendingCrossFile);
+                    inputView,
+                    outputView,
+                    defaultsView,
+                    configFile,
+                    batch,
+                    siblingReadViews,
+                    pendingCrossFile);
             try {
                 m.apply(ctx);
             } catch (RuntimeException e) {
@@ -434,7 +466,7 @@ public final class ConfigUpdater {
             }
         }
 
-        applyEntries(
+        ConfigPatcher patcher = patch(
                 configFile,
                 spec.inPlace
                         ? new ConfigPatcher(configFile)
@@ -444,10 +476,10 @@ public final class ConfigUpdater {
                                 e.getValue() == null ? WriteLog.Op.REMOVE : WriteLog.Op.PUT, e.getKey(), e.getValue()))
                         .toList());
 
-        logger.info("[cult-config-updater] " + configFile.getName()
+        String summary = configFile.getName()
                 + " migrated " + spec.versionKey + " v" + oldVersion + " → v" + spec.latestVersion
-                + " (flavor " + spec.flavor + ", backup at " + backup.getFileName() + ")");
-        return new Result(true, oldVersion, spec.latestVersion, null);
+                + " (flavor " + spec.flavor + ", backup at " + backup.getFileName() + ")";
+        return new Upgrade(configFile, patcher, new Result(true, oldVersion, spec.latestVersion, null), summary);
     }
 
     /**
@@ -663,10 +695,10 @@ public final class ConfigUpdater {
     private static void autoLift(
             List<String> pathPrefix, Map<String, Object> oldData, Map<String, Object> newData, YamlMap output) {
         for (Map.Entry<String, Object> entry : oldData.entrySet()) {
-            String key = entry.getKey();
+            Object key = entry.getKey();
             if (!newData.containsKey(key)) continue;
             List<String> currentPath = new ArrayList<>(pathPrefix);
-            currentPath.add(key);
+            currentPath.add(String.valueOf(key));
             Object oldValue = entry.getValue();
             Object newValue = newData.get(key);
             if (oldValue instanceof Map && newValue instanceof Map) {
@@ -679,10 +711,11 @@ public final class ConfigUpdater {
 
     private void applyEntries(File configFile, List<WriteLog.Entry> entries) throws IOException {
         if (entries.isEmpty()) return;
-        applyEntries(configFile, new ConfigPatcher(configFile), entries);
+        // One write once every change applied: a failed one leaves the old file, version included, to retry.
+        patch(configFile, new ConfigPatcher(configFile), entries).save();
     }
 
-    private void applyEntries(File configFile, ConfigPatcher patcher, List<WriteLog.Entry> entries)
+    private ConfigPatcher patch(File configFile, ConfigPatcher patcher, List<WriteLog.Entry> entries)
             throws IOException {
         List<ConfigPatcher.PendingChange> pending = new ArrayList<>();
         List<WriteLog.Entry> additions = new ArrayList<>();
@@ -719,8 +752,8 @@ public final class ConfigUpdater {
                 }
             }
         }
-        // One write once every change applied: a failed one leaves the old file, version included, to retry.
-        patcher.save();
+        patcher.requireParseable();
+        return patcher;
     }
 
     private static @Nullable Map<String, Object> readYaml(Path file) {
@@ -783,15 +816,15 @@ public final class ConfigUpdater {
             @NotNull YamlMap input,
             @NotNull YamlMap output,
             @NotNull YamlMap defaults,
-            Map<String, File> filesByName,
-            Map<String, Map<String, Object>> siblingReadViews,
+            File configFile,
+            Set<File> batch,
+            Map<File, Map<String, Object>> siblingReadViews,
             Map<String, List<WriteLog.Entry>> pendingCrossFile)
             implements MigrationContext {
         @Override
         public @NotNull YamlMap otherFile(@NotNull String fileName) {
-            File f = filesByName.get(fileName);
-            Map<String, Object> view = siblingReadViews.computeIfAbsent(fileName, n -> {
-                if (f == null || !f.exists()) return new LinkedHashMap<>();
+            Map<String, Object> view = siblingReadViews.computeIfAbsent(sibling(configFile, fileName), f -> {
+                if (!batch.contains(f) || !f.exists()) return new LinkedHashMap<>();
                 Map<String, Object> parsed = readYaml(f.toPath());
                 return parsed == null ? new LinkedHashMap<>() : parsed;
             });
