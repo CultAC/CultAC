@@ -79,6 +79,25 @@ class ProtocolSubversionTest {
     }
 
     @Test
+    void onlyPlayerInfoUpdatesThatAddPlayersOrSetGameModesAreDecoded() {
+        var codec = ClientboundPackets.PLAYER_INFO_UPDATE.codec();
+        ByteBuf frame = Unpooled.buffer();
+        try {
+            frame.writeByte(0x40);
+            assertFalse(codec.forwardsUndecoded(frame, 1), "no action byte");
+            for (int mask = 0; mask < 256; mask++) {
+                frame.clear().writeByte(0x40).writeByte(mask);
+                boolean consumed = (mask & 1 << ClientboundPlayerInfoUpdate.Action.ADD_PLAYER.ordinal()) != 0
+                        || (mask & 1 << ClientboundPlayerInfoUpdate.Action.UPDATE_GAME_MODE.ordinal()) != 0;
+                assertEquals(!consumed, codec.forwardsUndecoded(frame, 1), "mask " + mask);
+                assertEquals(0, frame.readerIndex());
+            }
+        } finally {
+            frame.release();
+        }
+    }
+
+    @Test
     void bundleSelectionValidationStartsAtV1_21_5AndSneakCommandsEndAtV1_21_6() {
         for (var version : ProtocolVersion.values()) {
             ByteBuf bytes = Unpooled.buffer();

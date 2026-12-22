@@ -22,6 +22,15 @@ import java.util.EnumMap;
 import java.util.EnumSet;
 
 public final class PlayerInfoUpdateCodec implements WritablePacketCodec<ClientboundPlayerInfoUpdate> {
+    /** The actions handlers consume; an update with neither is forwarded undecoded. */
+    private static final int CONSUMED_ACTIONS =
+            1 << Action.ADD_PLAYER.ordinal() | 1 << Action.UPDATE_GAME_MODE.ordinal();
+
+    @Override
+    public boolean forwardsUndecoded(ByteBuf frame, int payloadIndex) {
+        return payloadIndex < frame.writerIndex() && (frame.getByte(payloadIndex) & CONSUMED_ACTIONS) == 0;
+    }
+
     @Override
     public ClientboundPlayerInfoUpdate read(ByteBuf input, ProtocolContext context) {
         int mask = input.readUnsignedByte();
