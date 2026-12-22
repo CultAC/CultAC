@@ -20,6 +20,7 @@ import ac.cult.cultac.utils.anticheat.StringReturner;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.LastInstance;
 import ac.cult.cultac.utils.math.CultMath;
+import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.nmsutil.BlockBreakSpeed;
 import ac.cult.cultac.utils.nmsutil.Ray;
@@ -149,6 +150,9 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
                 // 300 ms delay after breaking blocks have animations without sending START_DIG
                 if (diggingLocation != null) lastDigging.setRaw(-6);
                 diggingLocation = null;
+                break;
+            case STAB: // Minecraft#continueAttack leaves the dig open while a piercing weapon is held.
+                lastDiggingAction = PlayerAction.STAB;
                 break;
             default:
                 break;
@@ -281,7 +285,11 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     public void onPlayerTickEnd(PacketReceiveEvent event) {
         endRepeatTick();
         if (diggingLocation == null) return;
-        double x = player.lastX, y = player.lastY, z = player.lastZ;
+        // While it steers a vehicle, a rider's lastX, lastY and lastZ are the vehicle's.
+        Vec3 seat = player.compensatedEntities.lastRideTickSeat();
+        double x = seat == null ? player.lastX : seat.x;
+        double y = seat == null ? player.lastY : seat.y;
+        double z = seat == null ? player.lastZ : seat.z;
 
         // If the player isn't within 10 blocks of the block they are digging, don't bother.
         if (CultMath.square(x - diggingLocation.getX())
