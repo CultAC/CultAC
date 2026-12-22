@@ -1212,6 +1212,17 @@ public class CompensatedWorld {
         return true;
     }
 
+    /** The state the ClientLevel holds at {@code pos}: the state only the client holds there, else the world's. */
+    public int clientLevelStateAt(BlockPos pos) {
+        int x = pos.getX(), y = pos.getY(), z = pos.getZ();
+        boolean shown = showClientLevel(new SimpleCollisionBox(x, y, z, x, y, z));
+        try {
+            return getBlockStateIdAt(pos);
+        } finally {
+            if (shown) setClientOnlyView(false);
+        }
+    }
+
     /** {@link #setClientOnlyView} for the state at {@code position} alone. */
     public void setRestView(long position, boolean view) {
         if (restViewOn == view) return;

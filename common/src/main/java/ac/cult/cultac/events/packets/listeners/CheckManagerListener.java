@@ -1139,14 +1139,17 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             if (predictedDig) withholdDroppedAction(event, player);
             if (action == PlayerAction.START_DESTROY_BLOCK) {
                 player.packetStateData.startDestroyBlockState =
-                        player.compensatedWorld.getBlockStateIdAt(packet.position());
+                        player.compensatedWorld.clientLevelStateAt(packet.position());
             }
             if (predictsBreak(player, packet)) {
+                // MultiPlayerGameMode#destroyBlock breaks the block the ClientLevel holds.
+                player.compensatedWorld.setClientOnlyView(true);
                 player.compensatedWorld.startPredicting();
                 try {
                     ClientBlockActions.breakBlock(player, packet.position());
                 } finally {
                     player.compensatedWorld.stopPredicting(packet.sequence());
+                    player.compensatedWorld.setClientOnlyView(false);
                 }
             } else if (action == PlayerAction.START_DESTROY_BLOCK) {
                 player.compensatedWorld
@@ -1194,15 +1197,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
     // The client destroys the block at once when STOP finishes a breakable block, or START breaks it instantly. No
     // damage means it is unbreakable by creative players (with swords).
     private static boolean predictsBreak(CultPlayer player, ServerboundPlayerAction packet) {
-        BlockPos position = packet.position();
+        int block = player.compensatedWorld.clientLevelStateAt(packet.position());
         return switch (packet.action()) {
             case STOP_DESTROY_BLOCK ->
-                DataTables.defaults()
-                                .registry()
-                                .facts(player.compensatedWorld.getBlockStateIdAt(position))
-                                .destroyTime()
-                        != -1.0f;
-            case START_DESTROY_BLOCK -> BlockBreakSpeed.getBlockDamage(player, position) >= 1;
+                DataTables.defaults().registry().facts(block).destroyTime() != -1.0f;
+            case START_DESTROY_BLOCK -> BlockBreakSpeed.getBlockDamage(player, block) >= 1;
             default -> false;
         };
     }
