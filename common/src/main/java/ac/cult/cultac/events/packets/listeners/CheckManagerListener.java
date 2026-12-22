@@ -364,6 +364,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             // Only LocalPlayer#sendPosition's movement, the tick's first, carries the tick's look and position, and
             // only a timer rejects a movement the client's tick did send.
             if (event.isTimerRejected() && !laterMovementThisClientTick) {
+                // LocalPlayer#sendPosition follows the tick's handleKeybinds actions and its input and sprint commands.
+                player.checkManager.dispatchRejectedTickMovement();
                 claimRejectedTickMovement(player, packet, position, teleport);
             }
             return;
@@ -1402,6 +1404,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             player.checkManager.doChecksWithKnownLook();
             BadPacketsJ useRotation = player.checkManager.getListener(BadPacketsJ.class);
             if (useRotation != null) useRotation.onRejectedTickEnd();
+            player.checkManager.dispatchRejectedTickEnd(state.receivedMovementThisClientTick);
             TickTimer tickTimer = player.checkManager.getCheck(TickTimer.class);
             if (tickTimer != null) tickTimer.onRejectedTickEnd();
             PlayerObserver observer = player.observer;

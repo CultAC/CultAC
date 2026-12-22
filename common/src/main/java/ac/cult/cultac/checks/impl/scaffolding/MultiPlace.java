@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.impl.scaffolding;
 
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.type.BlockPlaceCheck;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
@@ -19,7 +20,7 @@ import ac.grim.grimac.api.storage.verbose.VerboseTags;
         stableKey = "cult.scaffolding.multi_place",
         description = "Placed multiple blocks in a tick",
         experimental = true)
-public class MultiPlace extends BlockPlaceCheck {
+public class MultiPlace extends BlockPlaceCheck implements RejectedTickListener {
     private static final Verbose V = Verbose.of(
             "face={face}, lastFace={face}, cursor={cursor}, lastCursor={cursor}, pos={mcpos}, lastPos={mcpos}");
 
@@ -71,6 +72,11 @@ public class MultiPlace extends BlockPlaceCheck {
         if (!player.cameraEntity.isSelf() || !event.answersTeleport()) {
             hasPlaced = false;
         }
+    }
+
+    @Override
+    public void onRejectedTickMovement() {
+        hasPlaced = false;
     }
 
     // isTickPacket: the 1.21.2+ end-of-tick packet also ends the client tick when no movement was received

@@ -6,6 +6,7 @@ import ac.cult.cultac.checks.Feeds;
 import ac.cult.cultac.checks.impl.crystal.CrystalD;
 import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.type.PostPredictionListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
@@ -31,7 +32,7 @@ import org.jetbrains.annotations.NotNull;
         stableKey = "cult.packetorder.input_tick_order",
         description = "Sent combat, use, release, or digging packets in an invalid tick order",
         experimental = true)
-public class PacketOrderI extends Check implements PostPredictionListener {
+public class PacketOrderI extends Check implements PostPredictionListener, RejectedTickListener {
     private static final Verbose V = Verbose.of(
             "type={str}[, attacking={bool}][, rightClicking={bool}][, picking={bool}][, releasing={bool}], digging={bool}");
 
@@ -213,6 +214,11 @@ public class PacketOrderI extends Check implements PostPredictionListener {
         if (!player.cameraEntity.isSelf() || !event.answersTeleport()) {
             resetDiggingState();
         }
+    }
+
+    @Override
+    public void onRejectedTickMovement() {
+        resetDiggingState();
     }
 
     // isTickPacket: tick end resets for 1.21.2+ clients when no movement arrived this client tick

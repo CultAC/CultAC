@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.packetorder;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.type.BlockPlaceCheck;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
@@ -17,7 +18,7 @@ import ac.cult.cultac.utils.anticheat.update.BlockPlace;
         stableKey = "cult.packetorder.place_use_order",
         description = "Sent use item and block place packets in an invalid order",
         experimental = true)
-public class PacketOrderN extends BlockPlaceCheck {
+public class PacketOrderN extends BlockPlaceCheck implements RejectedTickListener {
     public PacketOrderN(final CultPlayer player) {
         super(player);
     }
@@ -69,6 +70,11 @@ public class PacketOrderN extends BlockPlaceCheck {
         if (!player.cameraEntity.isSelf() || !event.answersTeleport()) {
             usingWithoutPlacing = placing = false;
         }
+    }
+
+    @Override
+    public void onRejectedTickMovement() {
+        usingWithoutPlacing = placing = false;
     }
 
     // isTickPacket: tick end resets for 1.21.2+ clients when no movement arrived this client tick

@@ -498,8 +498,8 @@ class RejectedTickEndCaptureTest {
             aligned(frames);
             rejectedUnpredicted(frames.get(0));
             assertEquals(1, frames.get(0).count("MultiActionsD"));
-            assertEquals(2, frames.get(1).count("MultiActionsD"));
-            assertEquals(3, total(frames, "MultiActionsD"));
+            assertEquals(1, frames.get(1).count("MultiActionsD"));
+            assertEquals(2, total(frames, "MultiActionsD"));
             assertTrue(
                     frames.get(1).verdict().getFlagsList().stream()
                             .anyMatch(f -> f.getCheck().equals("PacketOrderB")

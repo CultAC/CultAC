@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.packetorder;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.type.DecodedPacketReceiveListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -27,7 +28,8 @@ import lombok.Getter;
 import org.jetbrains.annotations.Contract;
 
 @Getter
-public final class PacketOrderProcessor extends Check implements DecodedPacketReceiveListener {
+public final class PacketOrderProcessor extends Check
+        implements DecodedPacketReceiveListener, RejectedTickListener {
     public PacketOrderProcessor(final CultPlayer player) {
         super(player);
     }
@@ -197,6 +199,11 @@ public final class PacketOrderProcessor extends Check implements DecodedPacketRe
     public void onMovePlayer(
             PacketReceiveEvent<ServerboundMovePlayer> event, CultPlayer player, ServerboundMovePlayer packet) {
         maybeReset(player, !event.answersTeleport());
+    }
+
+    @Override
+    public void onRejectedTickMovement() {
+        maybeReset(player, true);
     }
 
     // isTickPacket: tick end resets for 1.21.2+ clients when no movement arrived this client tick
