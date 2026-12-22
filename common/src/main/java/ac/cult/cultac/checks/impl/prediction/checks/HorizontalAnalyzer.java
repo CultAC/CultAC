@@ -135,11 +135,14 @@ public class HorizontalAnalyzer implements EngineCheck {
         Vec3 from = result.getSimulationContext().getStart();
 
         // The logic is that if the player has collisions above this, they will simply go into swimming position
-        SimpleCollisionBox oldBox = GetBoundingBox.getBoundingBoxFromPosAndSize(
-                        crawlBox, from.x, from.y, from.z, 0.6f, 0.6f)
-                .expand(-SimpleCollisionBox.COLLISION_EPSILON);
-        if (!player.checkManager.getSimulationProcessor().getStepCollisionMemo().isEmpty(player, oldBox)) {
-            isSlowed = false;
+        if (isSlowed) {
+            SimpleCollisionBox oldBox = GetBoundingBox.getBoundingBoxFromPosAndSize(
+                            crawlBox, from.x, from.y, from.z, 0.6f, 0.6f)
+                    .expand(-SimpleCollisionBox.COLLISION_EPSILON);
+            isSlowed = player.checkManager
+                    .getSimulationProcessor()
+                    .getStepCollisionMemo()
+                    .isEmpty(player, oldBox);
         }
         if (player.inVehicle()) isSlowed = false;
         // LocalPlayer#aiStep crouches only a player not flying before its toggle; a flyer still moves slowly crawling.
