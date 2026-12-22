@@ -8,5 +8,9 @@ public interface BridgeMessageListener {
 
     default void onMessage(BridgeSession session, BridgeMessage message) {}
 
+    /** Only for a session that reached READY. */
     default void onClosed(BridgeSession session) {}
+
+    /** {@code session} did not reach READY in time and closes. */
+    default void onNoCompanion(BridgeSession session) {}
 }

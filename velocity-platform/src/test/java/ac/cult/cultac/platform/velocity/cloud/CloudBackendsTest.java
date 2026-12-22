@@ -254,7 +254,7 @@ class CloudBackendsTest {
     void aBindToABackendWithoutACompanionDoesNotWait() {
         BridgeSession handshake = session("a", "");
         backends.start(sessions(handshake));
-        backends.onClosed(handshake);
+        backends.onNoCompanion(handshake);
         current = a;
         inPlay.add(a);
         long started = now;

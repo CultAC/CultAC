@@ -282,6 +282,13 @@ public abstract class BridgeHub implements BridgeSessions, AutoCloseable {
             logger.warning("No CultAC companion answered on " + session.serverName()
                     + "; server-side features stay off there until a later join reaches one");
         }
+        for (var listener : listeners) {
+            try {
+                listener.onNoCompanion(session);
+            } catch (RuntimeException failure) {
+                logger.log(Level.WARNING, "Bridge listener failed on a missing companion", failure);
+            }
+        }
     }
 
     void onAuthFailed(ProxyBridgeSession session) {

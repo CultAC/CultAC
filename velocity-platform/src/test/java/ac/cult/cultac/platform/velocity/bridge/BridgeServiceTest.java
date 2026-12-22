@@ -746,6 +746,18 @@ class BridgeServiceTest {
     }
 
     @Test
+    void everyReadyTimeoutTellsListenersThereIsNoCompanion() throws Exception {
+        service = service(1000, 50);
+        for (int timeouts = 1; timeouts <= 2; timeouts++) {
+            int expected = timeouts;
+            open(new Object(), backend);
+            await(() -> listener.noCompanion == expected);
+            await(() -> service.current(playerId) == null);
+        }
+        assertEquals(0, listener.closed);
+    }
+
+    @Test
     void failedWriteEndsTheConnection() throws Exception {
         var session = readySession();
         backend.disconnected = true;
@@ -913,6 +925,7 @@ class BridgeServiceTest {
         volatile int ready;
         volatile int messages;
         volatile int closed;
+        volatile int noCompanion;
 
         @Override
         public void onReady(BridgeSession session) {
@@ -927,6 +940,11 @@ class BridgeServiceTest {
         @Override
         public void onClosed(BridgeSession session) {
             closed++;
+        }
+
+        @Override
+        public void onNoCompanion(BridgeSession session) {
+            noCompanion++;
         }
     }
 }
