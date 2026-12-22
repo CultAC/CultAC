@@ -320,10 +320,6 @@ public final class SectionPool {
         return SectionPoolRegistry.globalNonUniformPoolSize();
     }
 
-    public static int globalUniformPoolSize() {
-        return SectionPoolRegistry.globalUniformPoolSize();
-    }
-
     public static int poolCount() {
         return SectionPoolRegistry.poolCount();
     }

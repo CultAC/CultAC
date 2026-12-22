@@ -78,9 +78,8 @@ public final class SmoketestControlBridge {
     }
 
     public static void logSectionPoolStats(String label) {
-        int uniformSections = SectionPool.globalUniformPoolSize();
         int nonUniformSections = SectionPool.globalNonUniformPoolSize();
-        int pooledUniqueSections = uniformSections + nonUniformSections;
+        int pooledUniqueSections = nonUniformSections;
         int canonicalAirSections = 1;
         LogUtil.info("SectionPool stats: "
                 + "label=" + safeLabel(label)
@@ -91,7 +90,6 @@ public final class SmoketestControlBridge {
                 + " sectionReferences=" + SectionPool.totalReferences()
                 + " activeCultPlayers="
                 + CultAPI.INSTANCE.getPlayerDataManager().size()
-                + " uniformSections=" + uniformSections
                 + " nonUniformSections=" + nonUniformSections
                 + " pooledUniqueSections=" + pooledUniqueSections
                 + " canonicalAirSections=" + canonicalAirSections

@@ -126,10 +126,6 @@ final class SectionPoolRegistry {
         return total;
     }
 
-    static int globalUniformPoolSize() {
-        return 0;
-    }
-
     static int poolCount() {
         int total = 0;
         for (Dimension pools : poolsByDimension.values()) {
