@@ -1511,17 +1511,24 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
         this.callPredictionEndListeners(result, commit);
         // A flagged frame is corrected to the engine's own state, so its claim draws the model nowhere.
-        PredictionCommit reconciledCommit = flagged
-                        || this.bedrockTeleport == null
-                                && this.player
-                                        .getSetbackTeleportUtil()
-                                        .bedrockTeleports()
-                                        .mustAcknowledgeBedrockTransportTeleport()
-                ? commit
-                : BedrockMovementEngine.INSTANCE.reconcileCommittedPosition(
-                        commit,
-                        frame.getPosition(),
-                        CultAPI.INSTANCE.getConfigManager().getBedrockMovementPositionReconciliationStep());
+        // An observe-only server sends no correction, so there the model goes on from what the client reports.
+        PredictionCommit reconciledCommit;
+        if (this.bedrockTeleport == null
+                && this.player
+                        .getSetbackTeleportUtil()
+                        .bedrockTeleports()
+                        .mustAcknowledgeBedrockTransportTeleport()) {
+            reconciledCommit = commit;
+        } else if (flagged) {
+            reconciledCommit = this.player.isObserveOnly()
+                    ? BedrockMovementEngine.INSTANCE.followReportedMovement(commit, frame)
+                    : commit;
+        } else {
+            reconciledCommit = BedrockMovementEngine.INSTANCE.reconcileCommittedPosition(
+                    commit,
+                    frame.getPosition(),
+                    CultAPI.INSTANCE.getConfigManager().getBedrockMovementPositionReconciliationStep());
+        }
         this.commitPredictionState(result, observed, observed.subtract(start), yaw, pitch, profile, reconciledCommit);
         this.player.bedrockState.movementCorrections.record(
                 this.player, frame, result.getSimulationContext().getVehicle(), result, reconciledCommit);

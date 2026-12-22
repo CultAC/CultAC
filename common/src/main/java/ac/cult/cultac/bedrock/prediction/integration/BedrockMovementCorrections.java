@@ -268,7 +268,8 @@ public final class BedrockMovementCorrections {
                                                         frame.getReportedEndOfTickVelocity()))
                                                 .length()
                                         <= velocityLimit);
-        if (converged
+        boolean observeOnly = player.isObserveOnly();
+        if ((converged || observeOnly && !rewind.defersUpdates())
                 && pending != null
                 && pending.received
                 && frame.getClientTick() > pending.correction.tick()
@@ -282,6 +283,7 @@ public final class BedrockMovementCorrections {
                 || requestedTransaction < 0
                         && placement == null
                         && (converged
+                                || observeOnly
                                 || pending != null
                                         && (!pending.received
                                                 || processedTicks - pending.sentAt < CORRECTION_INTERVAL_TICKS)))

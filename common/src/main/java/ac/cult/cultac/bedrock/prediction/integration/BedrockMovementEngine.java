@@ -463,6 +463,19 @@ public final class BedrockMovementEngine implements MovementEngine {
                 BedrockNextTickVelocityDerivation.profileStateVelocities(reconciled));
     }
 
+    /** Moves the committed state to the position and end-of-tick velocity {@code frame} reports. */
+    public PredictionCommit followReportedMovement(PredictionCommit commit, BedrockAuthInputFrame frame) {
+        PredictionCommit moved = reconcileCommittedPosition(commit, frame.getPosition(), Double.MAX_VALUE);
+        if (moved == null || frame.getReportedEndOfTickVelocity() == null) return moved;
+        Vec3d velocity = BedrockVectorAdapter.toBedrock(frame.getReportedEndOfTickVelocity());
+        List<Entry> entries = BedrockProfileState.profileEntries(moved.carry()).stream()
+                .map(entry -> entry.withState(entry.state()
+                        .withVelocityAndCollisionFlags(velocity, entry.state().collisionFlags())))
+                .toList();
+        return new PredictionCommit(
+                new BedrockNextTickStates(entries), BedrockNextTickVelocityDerivation.profileStateVelocities(entries));
+    }
+
     public PredictionSetbackState prepareSetbackState(CultPlayer player, PredictionResult result) {
         BedrockPredictionResult bedrockResult = result == null
                 ? null
