@@ -28,7 +28,7 @@ public class TrigHandler {
         this.player = player;
     }
 
-    public void toggleShitMath() {
+    public void toggleFastMath() {
         isVanillaMath = !isVanillaMath;
     }
 

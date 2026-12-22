@@ -922,7 +922,7 @@ public class VelocityTransformer {
                 modified.setJump();
 
                 if (isSprinting) {
-                    for (int shitMath = 0; shitMath < (player.isBedrockMovement() ? 2 : 1); shitMath++) {
+                    for (int trigProfile = 0; trigProfile < (player.isBedrockMovement() ? 2 : 1); trigProfile++) {
                         float f2 = simulationContext.getXRot() * ((float) Math.PI / 180F);
                         float sin = simulationContext.getTrig().sin(f2);
                         float cos = simulationContext.getTrig().cos(f2);
@@ -934,7 +934,7 @@ public class VelocityTransformer {
                         outputs.add(modified.add(jumpBonus, SPRINT_JUMP_REASON));
                         // Java's whole candidate already selected one table before jumpFromGround and moveRelative.
                         if (player.isBedrockMovement())
-                            simulationContext.getTrig().toggleShitMath();
+                            simulationContext.getTrig().toggleFastMath();
                     }
                 } else {
                     outputs.add(modified);

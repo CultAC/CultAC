@@ -48,12 +48,12 @@ class JavaMathSiblingCarryBoundTest {
             f.input(new ServerboundPlayerInput(true, false, false, false, false, true, false));
             for (int tick = 0; tick < 16; tick++) {
                 boolean vanilla = tick % 2 == 0;
-                if (!vanilla) f.player.trigHandler.toggleShitMath();
+                if (!vanilla) f.player.trigHandler.toggleFastMath();
                 PredictionResult held;
                 try {
                     held = f.tick(position, true);
                 } finally {
-                    if (!vanilla) f.player.trigHandler.toggleShitMath();
+                    if (!vanilla) f.player.trigHandler.toggleFastMath();
                 }
                 assertTrue(exact(held), "tick " + tick + " " + describe(held));
                 var carry = assertInstanceOf(
