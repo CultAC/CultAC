@@ -3,6 +3,8 @@ package ac.cult.cultac.network;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.impl.autoclicker.AutoclickerLimit;
 import ac.cult.cultac.events.packets.listeners.PacketPingListener;
@@ -11,7 +13,9 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerAction;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -20,6 +24,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 class AutoclickerDigSwingsTest {
     private static final Vec3 STANDING = new Vec3(.5, JavaTickFixture.FLOOR_Y, .5);
     private static final BlockPos STONE = new BlockPos(0, JavaTickFixture.FLOOR_Y - 1, 0);
+    private static final int HORSE = 5666;
 
     @Test
     void swingsCountOnceAnAbortedDigsBlockIsNoLongerLookedAt() throws Exception {
@@ -50,13 +55,62 @@ class AutoclickerDigSwingsTest {
     @ParameterizedTest
     @EnumSource(
             value = PlayerAction.class,
-            names = {"DROP_ITEM", "DROP_ALL_ITEMS", "SWAP_ITEM_WITH_OFFHAND"})
-    void anItemActionDuringADigKeepsItsSwingsOut(PlayerAction action) throws Exception {
+            names = {
+                "CHANGE_DESTROY_DIRECTION",
+                "DROP_ITEM",
+                "DROP_ALL_ITEMS",
+                "RELEASE_USE_ITEM",
+                "SWAP_ITEM_WITH_OFFHAND"
+            })
+    void anotherActionDuringADigKeepsItsSwingsOut(PlayerAction action) throws Exception {
         try (var f = digging()) {
             f.dig(action, BlockPos.ZERO, Direction.DOWN);
             swing(f);
             assertEquals(0, violations(f));
         }
+    }
+
+    /** Minecraft#startAttack swings once per click with a piercing weapon, also with a dig still open. */
+    @Test
+    void swingsCountOnceAStabReplacesTheDig() throws Exception {
+        try (var f = digging()) {
+            f.dig(PlayerAction.STAB, BlockPos.ZERO, Direction.DOWN);
+            swing(f);
+            assertTrue(violations(f) > 0);
+        }
+    }
+
+    @Test
+    void swingsAtAnAbortedDigsBlockAtEyeLevelDoNotCount() throws Exception {
+        try (var f = digging()) {
+            abortDigAt(f, new BlockPos(0, JavaTickFixture.FLOOR_Y + 1, 1));
+            swing(f);
+            assertEquals(0, violations(f));
+        }
+    }
+
+    /** The block is in view from the saddle and above the view from the horse's own position. */
+    @Test
+    void aRidersSwingsAtAnAbortedDigsBlockDoNotCount() throws Exception {
+        try (var f = digging()) {
+            f.player.compensatedEntities.addEntity(HORSE, EntityTypeIds.HORSE, STANDING, 0, 0, 0);
+            ((PacketEntityHorse) f.player.compensatedEntities.getEntity(HORSE)).hasSaddle = true;
+            f.setPassengers(HORSE, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.rideTick();
+            f.moveVehicle(STANDING, f.player.xRot, f.player.yRot, true);
+            abortDigAt(f, new BlockPos(0, JavaTickFixture.FLOOR_Y + 2, 1));
+            swing(f);
+            assertEquals(0, violations(f));
+        }
+    }
+
+    /** Looks straight ahead at {@code block}, starts a dig there and aborts it. */
+    private static void abortDigAt(JavaTickFixture f, BlockPos block) {
+        f.player.compensatedWorld.updateBlock(block, BlockIds.STONE.defaultState());
+        look(f, 0);
+        f.dig(PlayerAction.START_DESTROY_BLOCK, block, Direction.NORTH);
+        f.dig(PlayerAction.ABORT_DESTROY_BLOCK, block, Direction.NORTH);
     }
 
     private static JavaTickFixture digging() throws Exception {
@@ -84,6 +138,8 @@ class AutoclickerDigSwingsTest {
     private static void swing(JavaTickFixture f) throws Exception {
         for (int tick = 0; tick < 40; tick++) {
             f.resetTimerBalances();
+            // The fixture predicts no vehicle move, which is what passes a rider's client tick to the instances.
+            if (f.player.inVehicle()) f.player.lastInstanceManager.tick();
             for (int i = 0; i < 10; i++) f.fixture.forward(f.fixture.id(ServerboundPackets.SWING, "punch"));
             tickEnd(f);
         }
