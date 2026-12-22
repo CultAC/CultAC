@@ -415,24 +415,43 @@ class SectionStoreTest {
         }
     }
 
-    /** The entries held now, each with its written bytes and every field. */
-    private record Held(List<SectionStore.Entry> entries, List<String> snapshot) {}
+    /** The entries held now, each with a copy of its written bytes and every field. */
+    private record Held(List<SectionStore.Entry> entries, Object[] snapshot) {}
 
     private static Held held() {
         var entries = entries();
         return new Held(entries, snapshot(entries));
     }
 
-    private static List<String> snapshot(List<SectionStore.Entry> entries) {
-        var snapshot = new ArrayList<String>();
-        for (var entry : entries)
-            snapshot.add(entry.fingerprint() + ":" + hex(written(entry.section())) + ":" + fields(entry.section()));
+    private static Object[] snapshot(List<SectionStore.Entry> entries) {
+        var snapshot = new Object[entries.size()];
+        for (int i = 0; i < snapshot.length; i++) {
+            var entry = entries.get(i);
+            snapshot[i] = new Object[] {entry.fingerprint(), written(entry.section()), fieldCopies(entry.section())};
+        }
         return snapshot;
     }
 
     /** The entries {@code before} held still hold the same contents and fields. */
     private static void assertUnchanged(Held before) {
-        assertEquals(before.snapshot(), snapshot(before.entries()), "a stored section changed");
+        assertTrue(Arrays.deepEquals(before.snapshot(), snapshot(before.entries())), "a stored section changed");
+    }
+
+    private static Object[] fieldCopies(PalettedSection section) {
+        var copies = new ArrayList<Object>();
+        for (Field field : PalettedSection.class.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers())) continue;
+            field.setAccessible(true);
+            try {
+                Object value = field.get(section);
+                if (value instanceof int[] ints) copies.add(ints.clone());
+                else if (value instanceof long[] longs) copies.add(longs.clone());
+                else copies.add(String.valueOf(value));
+            } catch (IllegalAccessException failure) {
+                throw new AssertionError(failure);
+            }
+        }
+        return copies.toArray();
     }
 
     private static String fields(PalettedSection section) {
