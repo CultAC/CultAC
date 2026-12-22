@@ -38,7 +38,7 @@ public class ChatB extends Check implements CheckListener {
         String command = "/" + packet.command();
         if (!command.stripTrailing().equals(command)
                 && flag(V.write(verbose()).bool(false).str(command))
-                && !player.isObserveOnly()) {
+                && shouldModifyPackets()) {
             event.setCancelled(true);
             player.onPacketCancel();
         }
@@ -52,7 +52,7 @@ public class ChatB extends Check implements CheckListener {
         String command = "/" + packet.command();
         if (!command.trim().equals(command)
                 && flag(V.write(verbose()).bool(false).str(command))
-                && !player.isObserveOnly()) {
+                && shouldModifyPackets()) {
             event.setCancelled(true);
             player.onPacketCancel();
         }
