@@ -153,8 +153,8 @@ public final class VanillaCompanion {
         actions.tickEnd();
         if (++ticks % STATS_INTERVAL_TICKS == 0) {
             service.sendPlayerFacts();
-            var any = service.anySession();
-            if (any != null) any.send(new ServerStats(platform.tps()));
+            var stats = new ServerStats(platform.tps());
+            for (BridgeSession session : service.readySessions()) session.send(stats);
         }
     }
 

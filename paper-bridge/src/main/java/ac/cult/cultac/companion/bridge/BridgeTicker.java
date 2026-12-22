@@ -5,8 +5,8 @@ import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 /**
- * Global-region task, run once a second: publishes server stats, and has each player's thread publish any change to
- * that player's facts.
+ * Global-region task, run once a second: publishes server stats on every session, since each proxy reads only its own,
+ * and has each player's thread publish any change to that player's facts.
  */
 final class BridgeTicker implements Runnable {
     private final BridgeService service;
@@ -19,11 +19,11 @@ final class BridgeTicker implements Runnable {
 
     @Override
     public void run() {
+        var stats = new ServerStats((float) Bukkit.getTPS()[0]);
         for (BridgeSession session : service.readySessions()) {
+            session.send(stats);
             if (session.player instanceof Player player)
                 scheduler.player(player, () -> service.sendPlayerFacts(session), null, 1);
         }
-        BridgeSession session = service.anySession();
-        if (session != null) session.send(new ServerStats((float) Bukkit.getTPS()[0]));
     }
 }

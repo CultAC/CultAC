@@ -112,8 +112,8 @@ or without the companion. With it, a definite NoSlow flag also ends the item use
 
 ## Cost on the backend
 
-When nothing changes the companion does no per-player work. It sends a message only when a player's world changes,
-plus one server-stats message per second for the whole server. Bridge messages are read on the Netty thread; only
+When nothing changes the companion sends one small server-stats message per second on each player's bridge session.
+It sends any other message only on a change, such as a player's world. Bridge messages are read on the Netty thread; only
 Bukkit actions hop to the main thread.
 
 ## Commands
