@@ -63,6 +63,9 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     // True after dig actions went by unseen: a swing may be a dig's until the next dig action shows otherwise.
     private boolean diggingUnknown;
 
+    // The next swing in this client tick is a stab's click, whatever dig is open.
+    private boolean stabSwing;
+
     // The hand the last use packet's predicted swing is for, until a swing takes it.
     private @Nullable Hand useSwingHand;
     // The hand the use packet being handled is predicted to swing.
@@ -100,6 +103,7 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
         diggingLocation = null;
         lastDiggingAction = PlayerAction.STOP_DESTROY_BLOCK;
         diggingUnknown = true;
+        stabSwing = false;
         useSwingHand = null;
         predictedUseSwing = null;
         tickUseClicks = 0;
@@ -151,8 +155,8 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
                 if (diggingLocation != null) lastDigging.setRaw(-6);
                 diggingLocation = null;
                 break;
-            case STAB: // Minecraft#continueAttack leaves the dig open while a piercing weapon is held.
-                lastDiggingAction = PlayerAction.STAB;
+            case STAB: // Minecraft#startAttack swings right after it on 1.21.11; an open dig stays open.
+                stabSwing = true;
                 break;
             default:
                 break;
@@ -162,7 +166,8 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     private void handleSwing(Hand hand) {
         boolean useClick = useSwingHand == hand;
         useSwingHand = null;
-        boolean counted = !diggingUnknown && !lastDigging.hasOccurredSince(2);
+        boolean counted = !diggingUnknown && (stabSwing || !lastDigging.hasOccurredSince(2));
+        stabSwing = false;
 
         if (useClick && !tickBroken && ++tickUseClicks <= MAX_REPEAT_USES_PER_TICK) {
             if (counted) pendingUseClicks.add(System.currentTimeMillis());
@@ -284,46 +289,43 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
         endRepeatTick();
+        stabSwing = false;
         if (diggingLocation == null) return;
         // While it steers a vehicle, a rider's lastX, lastY and lastZ are the vehicle's.
-        Vec3 seat = player.compensatedEntities.lastRideTickSeat();
-        double x = seat == null ? player.lastX : seat.x;
-        double y = seat == null ? player.lastY : seat.y;
-        double z = seat == null ? player.lastZ : seat.z;
-
-        // If the player isn't within 10 blocks of the block they are digging, don't bother.
-        if (CultMath.square(x - diggingLocation.getX())
-                        + CultMath.square(y - diggingLocation.getY())
-                        + CultMath.square(z - diggingLocation.getZ())
-                < 100) {
-            if (lastDiggingAction
-                    == PlayerAction.START_DESTROY_BLOCK) { // START_BREAK without FINISH_BREAK or CANCEL_BREAK
+        List<Vec3> seats = player.compensatedEntities.lastRideTickSeats();
+        if (seats.isEmpty()) {
+            if (isDiggingFrom(player.lastX, player.lastY, player.lastZ)) lastDigging.reset();
+            return;
+        }
+        for (Vec3 seat : seats) {
+            if (isDiggingFrom(seat.x, seat.y, seat.z)) {
                 lastDigging.reset();
-            } else if (lastDiggingAction == PlayerAction.ABORT_DESTROY_BLOCK) { // Buggy cancel digging
-                // Brute force eye height because desync
-                Vector3dm playerPos = new Vector3dm(x, y, z);
-                for (double eyeHeight : player.getPoseEyeHeights()) {
-                    Ray trace = new Ray(
-                            player,
-                            playerPos.getX(),
-                            playerPos.getY() + eyeHeight,
-                            playerPos.getZ(),
-                            player.xRot,
-                            player.yRot);
-                    Vector3dm eye = trace.getOrigin();
-                    Vector3dm endVec = trace.getPointAtDistance(5);
-
-                    SimpleCollisionBox hitbox = new SimpleCollisionBox(diggingLocation).expand(0.1);
-                    Vector3dm intercept = ReachUtils.calculateIntercept(hitbox, eye, endVec)
-                            .getFirst();
-
-                    if (ReachUtils.isVecInside(hitbox, eye) || intercept != null) {
-                        lastDigging.reset();
-                        return;
-                    }
-                }
+                return;
             }
         }
+    }
+
+    private boolean isDiggingFrom(double x, double y, double z) {
+        double distanceSquared = CultMath.square(x - diggingLocation.getX())
+                + CultMath.square(y - diggingLocation.getY())
+                + CultMath.square(z - diggingLocation.getZ());
+        // If the player isn't within 10 blocks of the block they are digging, don't bother.
+        if (!(distanceSquared < 100)) return false;
+        // START_BREAK without FINISH_BREAK or CANCEL_BREAK
+        if (lastDiggingAction == PlayerAction.START_DESTROY_BLOCK) return true;
+        if (lastDiggingAction != PlayerAction.ABORT_DESTROY_BLOCK) return false;
+        // Buggy cancel digging: brute force eye height because desync
+        SimpleCollisionBox hitbox = new SimpleCollisionBox(diggingLocation).expand(0.1);
+        for (double eyeHeight : player.getPoseEyeHeights()) {
+            Ray trace = new Ray(player, x, y + eyeHeight, z, player.xRot, player.yRot);
+            Vector3dm eye = trace.getOrigin();
+            Vector3dm endVec = trace.getPointAtDistance(5);
+            if (ReachUtils.isVecInside(hitbox, eye)
+                    || ReachUtils.calculateIntercept(hitbox, eye, endVec).getFirst() != null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public abstract void handle(LinkedList<Long> samples);
