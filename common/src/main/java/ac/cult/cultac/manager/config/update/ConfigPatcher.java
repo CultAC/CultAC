@@ -385,6 +385,7 @@ public final class ConfigPatcher {
             } catch (NumberFormatException e) {
                 /* Good */
             }
+            needsQuotes |= !readsBackPlain(s);
         }
         if (!needsQuotes) {
             for (char c : YAML_SPECIAL_CHARS.toCharArray()) {
@@ -409,6 +410,15 @@ public final class ConfigPatcher {
                     + "\"";
         }
         return s;
+    }
+
+    /** Whether YAML reads {@code s} without quotes as the same text, and not as a number, a date or a boolean. */
+    private static boolean readsBackPlain(String s) {
+        try {
+            return s.equals(new Yaml().load(s));
+        } catch (RuntimeException unparseable) {
+            return false;
+        }
     }
 
     private int getIndentation(String line) {
