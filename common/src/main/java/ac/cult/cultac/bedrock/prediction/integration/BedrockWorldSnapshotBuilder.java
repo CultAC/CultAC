@@ -31,17 +31,28 @@ final class BedrockWorldSnapshotBuilder {
     private final BedrockBlockCollisionWorldSampler blockWorld = new BedrockBlockCollisionWorldSampler();
     private final BedrockEntityContactFactory entityContacts = new BedrockEntityContactFactory();
 
-    BedrockWorldSnapshot create(
+    BlockSample sampleBlocks(
             CultPlayer player,
             SimulationContext context,
             BedrockCollisionOverrideCatalog geometry,
             BedrockAuthInputFrame frame,
             BedrockPlayerContext playerContext,
             BedrockCollisionSampleRegion region) {
-        BedrockBlockCollisionWorldSampler.BedrockSampledBlockWorld sampledBlockWorld =
-                blockWorld.sample(player, context, geometry, frame, playerContext, region);
+        return new BlockSample(
+                region,
+                blockWorld
+                        .sample(player, context, geometry, frame, playerContext, region)
+                        .world());
+    }
+
+    BedrockWorldSnapshot create(
+            CultPlayer player,
+            SimulationContext context,
+            BedrockAuthInputFrame frame,
+            BedrockPlayerContext playerContext,
+            BlockSample blocks) {
         BlockCollisionWorld collisionWorld = withHardCollidingEntities(
-                        sampledBlockWorld.world(), context.getHardCollidingEntityCollisionsForMovementTick())
+                        blocks.world(), context.getHardCollidingEntityCollisionsForMovementTick())
                 .withCoordinateFrame(frame.getCoordinateFrame());
         BedrockMovementContext movementContext = movementContext(collisionWorld, playerContext, player, context);
         return new BedrockWorldSnapshot(
@@ -151,4 +162,7 @@ final class BedrockWorldSnapshotBuilder {
                                 sourceBox.maxZ),
                         collision.buffer());
     }
+
+    /** The blocks of a region of the player's world, without the entities the actor collides with. */
+    record BlockSample(BedrockCollisionSampleRegion region, BlockCollisionWorld world) {}
 }

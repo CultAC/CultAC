@@ -112,7 +112,7 @@ public final class BedrockMovementEngine implements MovementEngine {
                 for (boolean held : bedrockInput.chunkHoldUnproven() ? HOLD_VARIANTS : MOVE_ONLY) {
                     Input variant = held ? bedrockInput.heldByUncommittedChunk() : bedrockInput;
                     SimulatedEntry simulated = simulate(player, context, variant, previousEntry);
-                    BedrockCollisionSampleRegion sampled = variant.sampledRegion();
+                    BedrockCollisionSampleRegion sampled = variant.blockSample().region();
                     BedrockCollisionSampleRegion fetched = fetchedRegion(sampled, simulated.candidates());
                     if (fetched != sampled) {
                         // The sample was sized before this tick's impulses. A move they lengthen fetches shapes the
@@ -197,7 +197,7 @@ public final class BedrockMovementEngine implements MovementEngine {
             List<HardCollidingEntityCollision> without =
                     actors.stream().filter(actor -> actor.alternatives().isEmpty()).toList();
             context.cacheHardCollidingEntityCollisionsForMovementTick(without);
-            Input clear = inputFactory.create(player, context, bedrockInput.sampledRegion());
+            Input clear = inputFactory.create(player, context, bedrockInput.blockSample());
             if (clear != null) {
                 SimulatedEntry simulated = simulate(player, context, clear, previousEntry);
                 for (Candidate movementCandidate : simulated.candidates()) {
@@ -209,7 +209,7 @@ public final class BedrockMovementEngine implements MovementEngine {
                     List<HardCollidingEntityCollision> shifted = new ArrayList<>(actors);
                     shifted.set(i, actors.get(i).shifted(offset));
                     context.cacheHardCollidingEntityCollisionsForMovementTick(List.copyOf(shifted));
-                    Input moved = inputFactory.create(player, context, bedrockInput.sampledRegion());
+                    Input moved = inputFactory.create(player, context, bedrockInput.blockSample());
                     if (moved == null) continue;
                     for (boolean held : moved.chunkHoldUnproven() ? HOLD_VARIANTS : MOVE_ONLY) {
                         SimulatedEntry simulated =

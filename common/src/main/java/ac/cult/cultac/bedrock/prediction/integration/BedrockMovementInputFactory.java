@@ -5,6 +5,7 @@ import ac.cult.cultac.bedrock.prediction.geometry.BedrockCollisionOverrideCatalo
 import ac.cult.cultac.bedrock.prediction.input.BedrockInputFrame;
 import ac.cult.cultac.bedrock.prediction.input.BedrockInputIntent;
 import ac.cult.cultac.bedrock.prediction.input.BedrockTickInput;
+import ac.cult.cultac.bedrock.prediction.integration.BedrockWorldSnapshotBuilder.BlockSample;
 import ac.cult.cultac.bedrock.prediction.simulation.BedrockSimulation;
 import ac.cult.cultac.bedrock.prediction.simulation.frame.BedrockHorseMovement;
 import ac.cult.cultac.bedrock.prediction.simulation.frame.BedrockMobJumpComponentState;
@@ -32,14 +33,25 @@ final class BedrockMovementInputFactory {
     }
 
     Input create(CultPlayer player, SimulationContext context) {
-        return create(player, context, null);
+        return create(player, context, null, null);
+    }
+
+    Input create(CultPlayer player, SimulationContext context, BedrockCollisionSampleRegion required) {
+        return create(player, context, required, null);
+    }
+
+    /** @param sampled the block sample of another input of the same tick */
+    Input create(CultPlayer player, SimulationContext context, BlockSample sampled) {
+        return create(player, context, null, sampled);
     }
 
     /**
      * @param required the region the block collision sample must cover, or null for the region a move at the
      *     velocity carried into the tick stays in
+     * @param sampled the block sample to build on, or null to take one
      */
-    Input create(CultPlayer player, SimulationContext context, BedrockCollisionSampleRegion required) {
+    private Input create(
+            CultPlayer player, SimulationContext context, BedrockCollisionSampleRegion required, BlockSample sampled) {
         BedrockAuthInputFrame frame = trustedFrame(player, context);
         if (frame == null) {
             return null;
@@ -48,12 +60,17 @@ final class BedrockMovementInputFactory {
         boolean actorGliding = profilePreviousState != null
                 ? profilePreviousState.gliding()
                 : player.bedrockState.getClientPoseState(frame).gliding();
-        BedrockCollisionOverrideCatalog geometry = geometryCatalog();
         BedrockPlayerContext playerContext = BedrockPlayerContext.from(player, context, frame, actorGliding);
-        BedrockCollisionSampleRegion sampledRegion =
-                required == null ? worldSnapshots.carriedMoveRegion(context, playerContext) : required;
-        BedrockWorldSnapshot worldSnapshot =
-                worldSnapshots.create(player, context, geometry, frame, playerContext, sampledRegion);
+        BlockSample blockSample = sampled != null
+                ? sampled
+                : worldSnapshots.sampleBlocks(
+                        player,
+                        context,
+                        geometryCatalog(),
+                        frame,
+                        playerContext,
+                        required == null ? worldSnapshots.carriedMoveRegion(context, playerContext) : required);
+        BedrockWorldSnapshot worldSnapshot = worldSnapshots.create(player, context, frame, playerContext, blockSample);
         BedrockTickInput tickInput = context.getVehicle() instanceof PacketEntityHorse horse
                 ? tickInputs.createHorse(player, frame, profilePreviousState, horse)
                 : context.getVehicle() != null && context.getVehicle().isBoat()
@@ -119,7 +136,7 @@ final class BedrockMovementInputFactory {
                 actorMovementTick,
                 heldByChunkView,
                 chunkHold == BedrockClientChunks.Hold.EITHER,
-                sampledRegion);
+                blockSample);
     }
 
     private static BedrockBoatState.PaddleInput paddleInput(CultPlayer player, BedrockAuthInputFrame frame) {
@@ -164,7 +181,7 @@ final class BedrockMovementInputFactory {
             // The client may or may not have committed the column under the actor: the tick is the move or the hold.
             boolean chunkHoldUnproven,
             // Null when the world snapshot was not sampled from a region of the player's world.
-            BedrockCollisionSampleRegion sampledRegion) {
+            BlockSample blockSample) {
         public Input(
                 BedrockAuthInputFrame authFrame,
                 BedrockMovementState previousState,
@@ -263,7 +280,7 @@ final class BedrockMovementInputFactory {
                     actorMovementTick,
                     heldByChunkView,
                     chunkHoldUnproven,
-                    sampledRegion);
+                    blockSample);
         }
 
         /** The tick with its riptide spin rebounding off {@code hits} mobs. */
@@ -280,7 +297,7 @@ final class BedrockMovementInputFactory {
                     actorMovementTick,
                     heldByChunkView,
                     chunkHoldUnproven,
-                    sampledRegion);
+                    blockSample);
         }
 
         /** The tick as the hold of a chunk view that may not have committed the column under the actor yet. */
@@ -296,7 +313,7 @@ final class BedrockMovementInputFactory {
                     false,
                     true,
                     true,
-                    sampledRegion);
+                    blockSample);
         }
     }
 
