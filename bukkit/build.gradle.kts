@@ -241,6 +241,7 @@ tasks.shadowJar {
     mergeServiceFiles()
     exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
     manifest.attributes["paperweight-mappings-namespace"] = "mojang"
+    bundleLicenseTexts()
 
 }
 tasks.register<ShadowJar>("devShadowJar") {

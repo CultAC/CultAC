@@ -67,6 +67,7 @@ tasks.shadowJar {
         check(ProcessBuilder("python3", rootProject.file("scripts/verify-no-bundled-minecraft.py").path,
             archiveFile.get().asFile.path).inheritIO().start().waitFor() == 0)
     }
+    bundleLicenseTexts()
 }
 
 tasks.assemble { dependsOn(tasks.shadowJar) }

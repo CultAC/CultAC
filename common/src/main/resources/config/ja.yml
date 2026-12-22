@@ -1,7 +1,7 @@
 # CultACのメイン設定
-# ソースコード: https://github.com/CultAC/CultAC
+# ソースコード: https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
 # Copyright 2025 DefineOutside and contributors, Licensed under GPLv3.
-# 改変されたバイナリやCultのコードをコピーしたプラグインは、私的なものとするか、
+# 改変されたバイナリやGrimのコードをコピーしたプラグインは、私的なものとするか、
 # 購入者に追加料金なしで完全なソースコードを公開する必要があります
 
 # "セットバック"は、Cultによってプレイヤーの違反が検知された際、プレイヤーを元の位置/状態に戻すことを意味します。

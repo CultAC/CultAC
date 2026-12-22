@@ -1,7 +1,7 @@
 # Configuração padrão do CultAC
-# Código fonte: https://github.com/CultAC/CultAC
+# Código fonte: https://github.com/CultAC/CultAC (modified from https://github.com/MWHunter/Grim)
 # Copyright 2025 DefineOutside e contribuidores, Sob licença GPLv3.
-# Códigos modificados, ou plugins que utilizam o código do Cult, devem ser privados,
+# Códigos modificados, ou plugins que utilizam o código do Grim, devem ser privados,
 # ou seu código deve estar totalmente disponível para compradores sem quaisquer custos adicionais.
 
 alerts:

@@ -67,6 +67,7 @@ tasks.shadowJar {
     exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
     exclude("META-INF/services/javax.annotation.processing.Processor")
     doLast { pruneUnreferencedClasses(archiveFile.get().asFile, listOf("it/unimi/dsi/fastutil/")) }
+    bundleLicenseTexts()
 
 }
 tasks.assemble { dependsOn(tasks.shadowJar) }
