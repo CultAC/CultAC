@@ -1452,12 +1452,14 @@ public class CultPlayer implements GrimUser {
     private final SimpleCollisionBox fitBandBox = new SimpleCollisionBox();
     private final SimpleCollisionBox fitEntityBox = new SimpleCollisionBox();
     private final SimpleCollisionBox fitEntityScratch = new SimpleCollisionBox();
+    private double fitX, fitY, fitZ;
 
     /**
      * Player#canPlayerFitWithinBlocksAndEntitiesWhen with the player at {@code (x, y, z)}.
      * Call on this player's packet thread only: the query uses per-player scratch boxes.
      */
     public boolean canPlayerFitWithinBlocksAndEntitiesWhen(Pose newPose, double x, double y, double z) {
+        setFitPosition(x, y, z);
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         fitBox, x, y, z, newPose.width * getScale(), newPose.height * getScale())
                 .expand(-1.0E-7D);
@@ -1480,6 +1482,7 @@ public class CultPlayer implements GrimUser {
      * Call on this player's packet thread only: the query uses per-player scratch boxes.
      */
     public boolean mayPlayerFitWithinBlocksAndEntitiesWhen(Pose newPose, double x, double y, double z) {
+        setFitPosition(x, y, z);
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         fitBox, x, y, z, newPose.width * getScale(), newPose.height * getScale())
                 .expand(-1.0E-7D);
@@ -1528,7 +1531,7 @@ public class CultPlayer implements GrimUser {
             }
             for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
                 SimpleCollisionBox candidate = entity.possibleMovementCollisionBoxCandidate(i, entityBox);
-                if (candidate.isIntersected(band) && !candidate.isIntersected(crouching)) return true;
+                if (entityBlocksFit(candidate, band) && !entityBlocksFit(candidate, crouching)) return true;
             }
         }
         return false;
@@ -1540,6 +1543,7 @@ public class CultPlayer implements GrimUser {
      * Call on this player's packet thread only: the query uses per-player scratch boxes.
      */
     public boolean crouchFitsGivenBlocksEmpty(double x, double y, double z) {
+        setFitPosition(x, y, z);
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         fitBox, x, y, z, Pose.CROUCHING.width * getScale(), Pose.CROUCHING.height * getScale())
                 .expand(-1.0E-7D);
@@ -1552,6 +1556,7 @@ public class CultPlayer implements GrimUser {
      * Call on this player's packet thread only: the query uses per-player scratch boxes.
      */
     public boolean mayFitOnlyCrouchingGivenCrouchMayFit(double x, double y, double z) {
+        setFitPosition(x, y, z);
         SimpleCollisionBox crouching = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         fitBox, x, y, z, Pose.CROUCHING.width * getScale(), Pose.CROUCHING.height * getScale())
                 .expand(-1.0E-7D);
@@ -1573,16 +1578,16 @@ public class CultPlayer implements GrimUser {
             }
             for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
                 SimpleCollisionBox candidate = entity.possibleMovementCollisionBoxCandidate(i, entityBox);
-                if (candidate.isIntersected(band) && !candidate.isIntersected(crouching)) return true;
+                if (entityBlocksFit(candidate, band) && !entityBlocksFit(candidate, crouching)) return true;
             }
         }
         return false;
     }
 
-    private static boolean overlapsAtEachPossiblePosition(
+    private boolean overlapsAtEachPossiblePosition(
             PacketEntity entity, SimpleCollisionBox playerBox, SimpleCollisionBox entityBox) {
         for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
-            if (!entity.possibleMovementCollisionBoxCandidate(i, entityBox).isIntersected(playerBox)) return false;
+            if (!entityBlocksFit(entity.possibleMovementCollisionBoxCandidate(i, entityBox), playerBox)) return false;
         }
         return true;
     }
@@ -1599,7 +1604,7 @@ public class CultPlayer implements GrimUser {
                 continue;
             }
 
-            if (entity.getPossibleMovementCollisionBoxes(entityBox, scratch).isIntersected(playerBox)
+            if (entityBlocksFit(entity.getPossibleMovementCollisionBoxes(entityBox, scratch), playerBox)
                     && overlapsAtAPossiblePosition(entity, playerBox, entityBox)) {
                 return false;
             }
@@ -1620,12 +1625,42 @@ public class CultPlayer implements GrimUser {
                 ghast, ghast.getPossibleMovementCollisionBoxes(entityBox, scratch), null, position);
     }
 
-    private static boolean overlapsAtAPossiblePosition(
+    private boolean overlapsAtAPossiblePosition(
             PacketEntity entity, SimpleCollisionBox playerBox, SimpleCollisionBox entityBox) {
         for (int i = 0, count = entity.possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
-            if (entity.possibleMovementCollisionBoxCandidate(i, entityBox).isIntersected(playerBox)) return true;
+            if (entityBlocksFit(entity.possibleMovementCollisionBoxCandidate(i, entityBox), playerBox)) return true;
         }
         return false;
+    }
+
+    private void setFitPosition(double x, double y, double z) {
+        fitX = x;
+        fitY = y;
+        fitZ = z;
+    }
+
+    /**
+     * Whether EntityGetter#getEntityCollisions returns an entity at {@code entityBox} for the fit query box
+     * {@code fitBox}, which Player#canPlayerFitWithinBlocksAndEntitiesWhen deflated by 1.0E-7. From 1.21.11 it looks
+     * the entities up with the box inflated by 1.0E-7 again and keeps each whose box AABB#intersects it, so an
+     * overlap of any size with the pose's own box makes the pose unfit. An overlap of under 1.0E-7 per side counts
+     * only where Entity#collide cannot have left it: the entity's overlapped face moved toward the player after the
+     * collision placed the player at the query position, or no collision placed it there.
+     */
+    private boolean entityBlocksFit(SimpleCollisionBox entityBox, SimpleCollisionBox fitBox) {
+        if (isBedrockMovement() || getClientVersion().isOlderThan(ClientVersion.V_1_21_11)) {
+            return entityBox.isIntersected(fitBox);
+        }
+        if (!(entityBox.minX < fitBox.maxX + 1.0E-7D
+                && entityBox.maxX > fitBox.minX - 1.0E-7D
+                && entityBox.minY < fitBox.maxY + 1.0E-7D
+                && entityBox.maxY > fitBox.minY - 1.0E-7D
+                && entityBox.minZ < fitBox.maxZ + 1.0E-7D
+                && entityBox.maxZ > fitBox.minZ - 1.0E-7D)) {
+            return false;
+        }
+        return entityBox.isIntersected(fitBox)
+                || !checkManager.getSimulationProcessor().collidedAtEndWith(fitX, fitY, fitZ, entityBox, fitBox);
     }
 
     /** The box at each possible position of each entity Entity#collide stops this player against. */

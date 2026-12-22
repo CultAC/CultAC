@@ -126,6 +126,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     boolean couldPotentiallyTickSkip = false;
     Set<Vec3> validPlayerStartingVels = new HashSet<>();
     PredictionResult lastPrediction = null;
+    // Where the last committed tick ended on foot, and that tick's context; the end is null after a ridden tick.
+    private @Nullable Vec3 collidedEnd;
+    private @Nullable SimulationContext collidedContext;
     /**
      * The squared length of the largest carried starting velocity, recorded by a commit whose prediction was neither
      * flagged nor exempt, else zero: a carry derived from a move the prediction refused never lengthens the next move.
@@ -238,6 +241,51 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return lastPrediction == null
                 ? null
                 : lastPrediction.getSimulationContext().getWorldData().getMainSupportingBlockPos();
+    }
+
+    /**
+     * Whether the client's Entity#collide may have placed the player at {@code (x, y, z)} against the entity at
+     * {@code box}, which overlaps the fit box {@code fit} by under 1.0E-7 on some axes: the last committed tick ended
+     * there on foot and kept no entity boxes, or one of the entity boxes it gathered met the player's box beyond
+     * 1.0E-7 on every other axis and had each overlapped face at least as far out as {@code box} has it.
+     * VoxelShape#collideX stops a move against a face only past 1.0E-7 of overlap on the other two axes, and
+     * then onto that face, so a face that since moved toward the player leaves a rounding overlap.
+     */
+    public boolean collidedAtEndWith(double x, double y, double z, SimpleCollisionBox box, SimpleCollisionBox fit) {
+        Vec3 end = this.collidedEnd;
+        if (end == null || end.x != x || end.y != y || end.z != z) return false;
+        SimulationContext context = this.collidedContext;
+        List<SimpleCollisionBox> boxes = context.getEntityCollisionBoxesForMovementTick();
+        List<SimulationContext.HardCollidingEntityCollision> hard =
+                context.getHardCollidingEntityCollisionsForMovementTick();
+        if (boxes == null || hard == null) return true;
+        for (int i = 0, size = boxes.size(); i < size; i++) {
+            if (heldFaces(boxes.get(i), box, fit)) return true;
+        }
+        for (int i = 0, size = hard.size(); i < size; i++) {
+            if (heldFaces(hard.get(i).box(), box, fit)) return true;
+        }
+        return false;
+    }
+
+    private static boolean heldFaces(SimpleCollisionBox gathered, SimpleCollisionBox box, SimpleCollisionBox fit) {
+        return heldFace(gathered.minX, gathered.maxX, box.minX, box.maxX, fit.minX, fit.maxX)
+                && heldFace(gathered.minY, gathered.maxY, box.minY, box.maxY, fit.minY, fit.maxY)
+                && heldFace(gathered.minZ, gathered.maxZ, box.minZ, box.maxZ, fit.minZ, fit.maxZ);
+    }
+
+    /**
+     * On one axis: where {@code box} overlaps {@code fit} past 1.0E-7, the gathered box met the player's box (the fit
+     * box grown by 1.0E-7) past 1.0E-7 too; elsewhere the gathered box reached as far toward the player on the
+     * overlapped face.
+     */
+    private static boolean heldFace(
+            double gatheredMin, double gatheredMax, double min, double max, double fitMin, double fitMax) {
+        double epsilon = SimpleCollisionBox.COLLISION_EPSILON;
+        if (fitMax - epsilon > min && fitMin + epsilon < max) {
+            return gatheredMin <= fitMax && fitMin < gatheredMax;
+        }
+        return min + max < fitMin + fitMax ? gatheredMax >= max : gatheredMin <= min;
     }
 
     public StepCollisionMemo getStepCollisionMemo() {
@@ -1392,6 +1440,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             }
             this.lastPrediction = result;
             this.lastPredictionSynthetic = this.predictingSyntheticTickEnd;
+            this.collidedEnd = result.getSimulationContext().getVehicle() == null ? to : null;
+            this.collidedContext = result.getSimulationContext();
             this.supportAfterCorrection = null;
             this.carriedPush = CarriedPush.IDENTITY;
             this.rideTicksSinceLastPrediction = false;
