@@ -40,15 +40,7 @@ public class MultiActionsS extends Check implements DecodedPacketReceiveListener
             // ClientPacketListener#handleAnimate swings whatever screen is open.
             if (player.serverSwingEcho.isEcho()) return;
             if (swing) flagAction();
-            if (player.openWindow.mustBeOpen()) {
-                swing = true;
-                return;
-            }
-            if (player.openWindow.mustBeOpen() && flagAction() && shouldModifyPackets()) {
-                event.setCancelled(true);
-                player.onPacketCancel();
-                player.closeInventorySafely();
-            }
+            if (player.openWindow.mustBeOpen()) swing = true;
         } else if (swing && !LegacyPacketEventSemantics.isAsync(event)) {
             swing = false;
             if (!(event.getPacket() instanceof InventoryClick click) || !isDropClick(click)) flagAction();
