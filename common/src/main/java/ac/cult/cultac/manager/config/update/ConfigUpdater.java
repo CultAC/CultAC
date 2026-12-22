@@ -201,12 +201,28 @@ public final class ConfigUpdater {
         public final int oldVersion;
         public final int newVersion;
         public final @Nullable String warning;
+        /** Why the upgrade stopped; the file is as the operator left it. */
+        public final @Nullable IOException failure;
 
         Result(boolean migrated, int oldVersion, int newVersion, @Nullable String warning) {
+            this(migrated, oldVersion, newVersion, warning, null);
+        }
+
+        private Result(
+                boolean migrated,
+                int oldVersion,
+                int newVersion,
+                @Nullable String warning,
+                @Nullable IOException failure) {
             this.migrated = migrated;
             this.oldVersion = oldVersion;
             this.newVersion = newVersion;
             this.warning = warning;
+            this.failure = failure;
+        }
+
+        static Result failed(@NotNull String warning, int newVersion, @NotNull IOException failure) {
+            return new Result(false, -1, newVersion, warning, failure);
         }
     }
 
@@ -233,14 +249,17 @@ public final class ConfigUpdater {
     public @NotNull Result update(@NotNull File configFile, @NotNull Spec spec) throws IOException {
         Map<File, Spec> single = new LinkedHashMap<>();
         single.put(configFile, spec);
-        Map<File, Result> results = updateAll(single, "en");
-        return results.get(configFile);
+        Result result = updateAll(single, "en").get(configFile);
+        if (result.failure != null) throw result.failure;
+        return result;
     }
 
     /**
      * Multi-file update. Migrations on file A may push values into file B
      * via {@code ctx.otherFile("B.yml").put(...)}; queued cross-file writes
      * apply at the end (after every file's own migration chain has run).
+     * A file that cannot be upgraded stays as it is and reports a
+     * {@link Result#failure}; the other files still upgrade.
      *
      * @param langCode lowercase 2-letter language code (e.g. {@code "en"},
      *                 {@code "zh"}). Each Spec's bundled default is loaded
@@ -250,8 +269,7 @@ public final class ConfigUpdater {
      *                 on-disk file's comments end up in the matching
      *                 language.
      */
-    public @NotNull Map<File, Result> updateAll(@NotNull Map<File, Spec> specs, @NotNull String langCode)
-            throws IOException {
+    public @NotNull Map<File, Result> updateAll(@NotNull Map<File, Spec> specs, @NotNull String langCode) {
         // Pending cross-file writes keyed by sibling file's bare name. Each
         // file's writes are accumulated in submission order; after every
         // per-file update finishes, we flush these against the on-disk file
@@ -268,9 +286,19 @@ public final class ConfigUpdater {
         for (Map.Entry<File, Spec> entry : specs.entrySet()) {
             File configFile = entry.getKey();
             Spec spec = entry.getValue();
-            results.put(
-                    configFile,
-                    updateSingle(configFile, spec, langCode, filesByName, siblingReadViews, pendingCrossFile));
+            // The next start repeats a failed file's migrations, so the writes it queued must not reach its siblings.
+            Map<String, List<WriteLog.Entry>> queued = new LinkedHashMap<>();
+            try {
+                results.put(
+                        configFile, updateSingle(configFile, spec, langCode, filesByName, siblingReadViews, queued));
+                queued.forEach((name, entries) -> pendingCrossFile
+                        .computeIfAbsent(name, n -> new ArrayList<>())
+                        .addAll(entries));
+            } catch (IOException e) {
+                String warning = "failed to upgrade " + configFile.getName() + "; the file stays as it is";
+                logger.log(Level.WARNING, "[cult-config-updater] " + warning, e);
+                results.put(configFile, Result.failed(warning, spec.latestVersion, e));
+            }
         }
 
         // Flush queued cross-file writes against each sibling file.

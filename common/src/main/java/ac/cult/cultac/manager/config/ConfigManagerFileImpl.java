@@ -118,9 +118,14 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         }
         if (snapshotDirectory != null) publishBackup(ConfigUpdater.CULT_MERGE_BACKUP);
         try {
-            updater.updateAll(batch, langCode);
+            Map<File, ConfigUpdater.Result> results = updater.updateAll(batch, langCode);
+            // The Cult steps patch the current layout, which a file that failed its upgrade does not have.
             Map<File, ConfigUpdater.Spec> cultBatch = new LinkedHashMap<>();
-            batch.forEach((file, spec) -> cultBatch.put(file, CultConfigSpecs.cultConfig(spec.resourceDirectory)));
+            batch.forEach((file, spec) -> {
+                if (results.get(file).failure == null) {
+                    cultBatch.put(file, CultConfigSpecs.cultConfig(spec.resourceDirectory));
+                }
+            });
             cultBatch.put(getConfigFile("punishments.yml"), CultConfigSpecs.cultConfig("/punishments/"));
             updater.updateAll(cultBatch, langCode);
         } catch (Exception e) {

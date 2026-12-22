@@ -2,15 +2,19 @@ package ac.cult.cultac.manager.config.update;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.checks.CheckNames;
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.logging.Logger;
 import org.junit.jupiter.api.Test;
@@ -122,6 +126,38 @@ class OperatorKeysUpgradeTest {
         assertThrows(IOException.class, () -> updater.update(file.toFile(), CultConfigSpecs.mainConfig()));
         assertEquals(content, Files.readString(file));
         assertEquals(content, Files.readString(directory.resolve("config.yml.v20.bak")));
+    }
+
+    @Test
+    void aFileThatCannotBeUpgradedLeavesTheOthersToUpgrade() throws Exception {
+        String content = """
+                spectators:
+                    allowed-worlds:
+                        world: true
+                history:
+                    entries-per-page: 20
+                config-flavor: V2
+                config-version: 9
+                """;
+        Path config = directory.resolve("config.yml");
+        Files.writeString(config, content);
+        Path database = directory.resolve("database.yml");
+        Files.writeString(database, "config-version: 0\n");
+        Map<File, ConfigUpdater.Spec> batch = new LinkedHashMap<>();
+        batch.put(config.toFile(), CultConfigSpecs.mainConfig());
+        batch.put(database.toFile(), CultConfigSpecs.database());
+
+        Map<File, ConfigUpdater.Result> results = new ConfigUpdater(
+                        CultConfigSpecs.class, Logger.getLogger(getClass().getName()))
+                .updateAll(batch, "en");
+
+        assertNotNull(results.get(config.toFile()).failure);
+        assertEquals(content, Files.readString(config));
+        assertNull(results.get(database.toFile()).failure);
+        assertTrue(results.get(database.toFile()).migrated);
+        Map<String, Object> upgraded = new Yaml().load(Files.readString(database));
+        assertEquals(CultConfigSpecs.database().latestVersion, upgraded.get("config-version"));
+        assertNotEquals(20, section(section(upgraded, "database"), "history").get("entries-per-page"));
     }
 
     @Test
