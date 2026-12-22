@@ -14,6 +14,7 @@ import com.google.gson.JsonObject;
 import io.netty.util.concurrent.EventExecutor;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.UUID;
@@ -119,6 +120,11 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
      */
     public static void stop() {
         GENERATION.next();
+    }
+
+    @Override
+    protected HttpRequest.Builder request(String path) {
+        return super.request(path).header("X-CultAC-Experimental-Alerts", "1");
     }
 
     @Override

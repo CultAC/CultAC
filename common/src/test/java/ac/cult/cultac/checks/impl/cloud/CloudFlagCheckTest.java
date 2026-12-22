@@ -49,6 +49,7 @@ public class CloudFlagCheckTest {
                 CloudFlagCheck check = player.checkManager.getCheck(CloudFlagCheck.of(name));
                 assertNotNull(check, name);
                 assertEquals(name, check.getCheckName());
+                assertEquals(name.endsWith("Experimental"), check.alertsOnly(), name);
 
                 assertTrue(check.raise(), name);
 

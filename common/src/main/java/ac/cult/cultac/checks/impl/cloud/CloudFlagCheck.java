@@ -26,6 +26,18 @@ public abstract class CloudFlagCheck extends Check implements CheckListener {
         super(player);
     }
 
+    /** Only stable categories can contribute to console commands, regardless of configured names. */
+    public final boolean alertsOnly() {
+        return alertsOnly(getClass());
+    }
+
+    public static boolean alertsOnly(Class<? extends CloudFlagCheck> type) {
+        return type != CloudCombat.class
+                && type != CloudAutomation.class
+                && type != CloudClient.class
+                && type != CloudExploit.class;
+    }
+
     /** One violation for a flag the service sent, on the player's packet thread. */
     public final boolean raise() {
         return flag();

@@ -4,6 +4,7 @@ import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.checks.Feeds;
+import ac.cult.cultac.checks.impl.cloud.CloudFlagCheck;
 import ac.cult.cultac.cloud.CloudModule;
 import ac.cult.cultac.manager.AlertManagerImpl.Recipients;
 import ac.cult.cultac.manager.PunishmentLedger.GroupState;
@@ -26,7 +27,6 @@ import org.jetbrains.annotations.Nullable;
 public class PunishmentManager implements ConfigReloadable {
     private static final CommandExecuteEvent.Channel COMMAND_CHANNEL =
             CultAPI.INSTANCE.getEventBus().get(CommandExecuteEvent.class);
-    static final Set<String> BUILTIN_ACTIONS = Set.of("[webhook]", "[log]", "[proxy]", "[alert]");
     private final CultPlayer player;
     private final LongSupplier clock;
     private final PunishmentLedger ledger;
@@ -112,7 +112,18 @@ public class PunishmentManager implements ConfigReloadable {
                 alternativeNames[i] = lowerCase(known[i].getAlternativeName());
             }
             List<GroupState> fresh = new ArrayList<>();
+            List<Set<AbstractCheck>> matches = new ArrayList<>();
             for (PunishmentRules.Group rule : rules.groups()) {
+                Set<AbstractCheck> checks = new HashSet<>();
+                boolean includesAlertsOnly = false;
+                for (int i = 0; i < known.length; i++) {
+                    if (rule.holds(names[i], alternativeNames[i])) {
+                        checks.add(known[i]);
+                        held[i] = true;
+                        includesAlertsOnly |= alertsOnly(known[i]);
+                    }
+                }
+                matches.add(checks);
                 List<ParsedCommand> parsed = new ArrayList<>();
                 for (PunishmentRules.Command command : rule.commands()) {
                     parsed.add(new ParsedCommand(
@@ -121,7 +132,7 @@ public class PunishmentManager implements ConfigReloadable {
                             command.command(),
                             alertFormat(config, command.command())));
                 }
-                fresh.add(new GroupState(parsed, new ViolationWindow(), rule.removeViolationsAfter() * 1000));
+                fresh.add(GroupState.create(parsed, rule.removeViolationsAfter() * 1000, includesAlertsOnly));
             }
             List<GroupState> states = counted(rules.groups(), fresh);
             Object configured = CheckNames.written(config, "Punishments");
@@ -129,16 +140,14 @@ public class PunishmentManager implements ConfigReloadable {
                     ? new ArrayList<>(named.entrySet())
                     : List.<Map.Entry<?, ?>>of();
             for (int g = 0; g < states.size(); g++) {
-                PunishmentRules.Group rule = rules.groups().get(g);
-                Set<AbstractCheck> checks = new HashSet<>();
-                for (int i = 0; i < known.length; i++) {
-                    if (rule.holds(names[i], alternativeNames[i])) {
-                        checks.add(known[i]);
-                        held[i] = true;
-                    }
-                }
                 String groupName = PunishGroup.name(entries, g, punish.get(g));
-                groups.add(new PunishGroup(checks, states.get(g), groupName));
+                Set<AbstractCheck> checks = matches.get(g);
+                GroupState state = states.get(g);
+                if (state.notifications() != null) {
+                    groups.add(new PunishGroup(new HashSet<>(checks), state.notifications(), groupName));
+                }
+                if (state.runsConsoleCommands()) checks.removeIf(PunishmentManager::alertsOnly);
+                groups.add(new PunishGroup(checks, state, groupName));
             }
             for (int i = 0; i < known.length; i++) {
                 if (PunishmentRules.holds(rules.unreadGroupSelectors(), names[i], alternativeNames[i])) held[i] = true;
@@ -153,6 +162,10 @@ public class PunishmentManager implements ConfigReloadable {
         if (rules.failure() != null) {
             LogUtil.error("Error while loading punishments.yml! This is likely your fault!", rules.failure());
         }
+    }
+
+    private static boolean alertsOnly(AbstractCheck check) {
+        return check instanceof CloudFlagCheck cloud && cloud.alertsOnly();
     }
 
     /**
@@ -326,7 +339,7 @@ public class PunishmentManager implements ConfigReloadable {
                         }
                         if (command.interval == 0 && !claim(group, command)) continue;
                         boolean handedOver = command.interval > 0;
-                        boolean builtin = BUILTIN_ACTIONS.contains(command.action());
+                        boolean builtin = command.builtin();
                         // Only console commands can reach a backend's CommandExecuteEvent listeners;
                         // the built-in actions below are decided by this event alone.
                         // The configured line is for the event's listeners and a console command.
@@ -475,8 +488,7 @@ public class PunishmentManager implements ConfigReloadable {
 
     /** Whether punishments.yml commands other than the built-in actions are withheld for {@code player}. */
     private static boolean withheld(CultPlayer player, ParsedCommand command) {
-        return (player.isObserveOnly() || player.isPunishmentsPaused() || player.isImmune())
-                && !BUILTIN_ACTIONS.contains(command.action());
+        return (player.isObserveOnly() || player.isPunishmentsPaused() || player.isImmune()) && !command.builtin();
     }
 
     /**
@@ -681,6 +693,7 @@ class PunishGroup {
 }
 
 class ParsedCommand {
+    private static final Set<String> BUILTIN_ACTIONS = Set.of("[webhook]", "[log]", "[proxy]", "[alert]");
     public final int threshold;
     public final int interval;
     public final String command;
@@ -708,6 +721,10 @@ class ParsedCommand {
         this.bans = ban.ban();
         this.alertFormat = alertFormat;
         this.nextBoundary = threshold;
+    }
+
+    boolean builtin() {
+        return BUILTIN_ACTIONS.contains(action());
     }
 
     /** The built-in action or console command this runs; every alert runs as [alert]. */
