@@ -112,8 +112,8 @@ class WorldBorderGatherTest {
     void aPlayerKnockedIntoABorderShrinkingOnTheClientsClockStopsAtIt() throws Exception {
         try (var stop = new JavaTickFixture(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9);
                 var through = new JavaTickFixture(ProtocolVersion.V1_21_9, ClientVersion.V_1_21_9)) {
-            for (JavaTickFixture f : List.of(stop, through)) send(f, 40.0, 20.0, 100_000L);
-            Thread.sleep(15_000L);
+            for (JavaTickFixture f : List.of(stop, through)) send(f, 40.0, 20.0, 30_000L);
+            Thread.sleep(4_500L);
             for (JavaTickFixture f : List.of(stop, through)) {
                 f.pongThrough(f.player.lastTransactionSent.get());
                 Vec3 start = new Vec3(0.5, JavaTickFixture.FLOOR_Y, 19.625);
