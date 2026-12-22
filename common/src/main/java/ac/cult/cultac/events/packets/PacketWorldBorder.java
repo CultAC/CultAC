@@ -203,6 +203,56 @@ public class PacketWorldBorder extends CultProcessor implements CheckListener, C
     }
 
     /**
+     * Whether Lithium's entity.collisions.movement (0.21 for 1.21.11 through 0.27 for 26.4) gathers the border for
+     * every movement space between {@code least} and {@code most} of an entity whose box is {@code box}:
+     * LithiumEntityCollisions#appendWorldBorderCollision adds it only when the movement space leaves the border's
+     * floored and ceiled box while the entity's box lies inside it, a subset of WorldBorder#isInsideCloseToBorder.
+     * Of the two sizes a moving border may have, one that every movement leaves is the size the client held when the
+     * entity ends its move at {@code moved}, still inside it: no other size stops it there.
+     * For a client before 1.21.11, or one that lerps the border on its clock, TRUE: vanilla's gather stands.
+     */
+    public DesyncStatus lithiumGathers(
+            SimpleCollisionBox box, SimpleCollisionBox least, SimpleCollisionBox most, SimpleCollisionBox moved) {
+        if (holdsClockLerp() || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11))
+            return DesyncStatus.TRUE;
+        if (player.lastTransactionReceived.get() < unprovenUntilTransaction) return DesyncStatus.UNKNOWN;
+        if (!tickBasedLerp) return lithiumGathers(box, least, most, newDiameter);
+        // MovingBorderExtent#getMinX(0.0F) reads the size before the last update, one of these two update counts.
+        double updatedDiameter = lerpDiameter(lerpElapsedTicks);
+        double beforeDiameter = lerpDiameter(Math.max(0L, lerpElapsedTicks - 1L));
+        DesyncStatus updated = lithiumGathers(box, least, most, updatedDiameter);
+        DesyncStatus before = lithiumGathers(box, least, most, beforeDiameter);
+        if (updated == before) return updated;
+        boolean stopped = updated == DesyncStatus.TRUE && isWithinFlooredBorder(moved, updatedDiameter)
+                || before == DesyncStatus.TRUE && isWithinFlooredBorder(moved, beforeDiameter);
+        return stopped ? DesyncStatus.TRUE : DesyncStatus.UNKNOWN;
+    }
+
+    private DesyncStatus lithiumGathers(
+            SimpleCollisionBox box, SimpleCollisionBox least, SimpleCollisionBox most, double diameter) {
+        if (!isWithinFlooredBorder(box, diameter) || isWithinFlooredBorder(most, diameter)) {
+            return DesyncStatus.FALSE;
+        }
+        return isWithinFlooredBorder(least, diameter) ? DesyncStatus.UNKNOWN : DesyncStatus.TRUE;
+    }
+
+    /** LithiumEntityCollisions#isWithinWorldBorder against a border of {@code diameter}. */
+    private boolean isWithinFlooredBorder(SimpleCollisionBox box, double diameter) {
+        double minX = Math.floor(borderMin(centerX, diameter));
+        double minZ = Math.floor(borderMin(centerZ, diameter));
+        double maxX = Math.ceil(borderMax(centerX, diameter));
+        double maxZ = Math.ceil(borderMax(centerZ, diameter));
+        return box.minX >= minX
+                && box.minX <= maxX
+                && box.minZ >= minZ
+                && box.minZ <= maxZ
+                && box.maxX >= minX
+                && box.maxX <= maxX
+                && box.maxZ >= minZ
+                && box.maxZ <= maxZ;
+    }
+
+    /**
      * Whether Entity#collectCollidersIgnoringWorldBorder and CollisionGetter#borderCollision add the border's shape
      * for an entity at {@code x}, {@code z} querying a box whose larger horizontal size is {@code size}. Where the
      * border the client holds leaves WorldBorder#isInsideCloseToBorder open, the gather the prediction simulates.
