@@ -28,6 +28,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 import org.jetbrains.annotations.Nullable;
@@ -269,7 +270,7 @@ public final class LabelClient {
     public static String unanswered(Throwable error) {
         Throwable cause = error;
         while (cause.getCause() != null && cause != cause.getCause()) cause = cause.getCause();
-        if (cause instanceof HttpTimeoutException) return "timed out";
+        if (cause instanceof HttpTimeoutException || cause instanceof TimeoutException) return "timed out";
         if (cause instanceof ConnectException || cause instanceof ClosedChannelException) return "could not connect";
         return cause.getClass().getSimpleName();
     }
