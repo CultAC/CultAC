@@ -63,7 +63,41 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
     static final String DEFAULT_TITLE = "%player% has been detected for %check% [%violations%]";
     static final String DEFAULT_FOOTER_TEXT = "v%cult_version%";
     static final String CLIENT_TYPE_LINE = "**Client Type**: `%client_classification%`";
-    private URI url;
+    private volatile DiscordRoutes routes = new DiscordRoutes();
+    private boolean started;
+    private volatile URI url;
+    private volatile URI urgentUrl;
+    private int urgentColor;
+    private CompiledDiscordTemplate urgentTitle;
+    private CompiledDiscordTemplate normalText;
+    private CompiledDiscordTemplate urgentText;
+    private String urgentRole;
+    private String username;
+    private String avatar;
+    private DiscordCooldown cooldown = new DiscordCooldown(0);
+
+    static URI endpoint(String value, boolean strict) {
+        if (value.isBlank()) return null;
+        try {
+            value = DiscordRoutes.secret(value);
+        } catch (IllegalArgumentException missing) {
+            LogUtil.warn("Missing webhook environment variable.");
+            return null;
+        }
+        if ((strict ? WEBHOOK_REGEX : HTTPS_URL_REGEX).test(value)) {
+            try {
+                return HttpRequest.newBuilder(URI.create(value)).build().uri();
+            } catch (IllegalArgumentException ignored) {
+                // Never include the token in diagnostics.
+            }
+        }
+        LogUtil.error("Invalid Discord webhook URL. Check discord.yml.");
+        return null;
+    }
+
+    private record CustomField(String name, CompiledDiscordTemplate value, boolean inline) {}
+
+    private List<CustomField> customFields = List.of();
     private int embedColor;
     private CompiledDiscordTemplate compiledContent;
     private char backtickReplacement = '\u02CB';
@@ -86,59 +120,49 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
         if (URL_PATTERN.matcher(url).matches()) {
             return url;
         } else {
-            LogUtil.warn("Invalid embed url for config path " + configPath + ": " + url);
+            LogUtil.warn("Invalid embed url for config path " + configPath);
             return defaultURL;
         }
     }
 
     @Override
-    public void start() {
+    public synchronized void start() {
+        started = true;
         reload();
     }
 
     @Override
-    public void reload() {
+    public synchronized void reload() {
+        routes.stop();
+        routes = new DiscordRoutes();
         queue.forgetRejections();
+        url = null;
+        urgentUrl = null;
         try {
-            // These fields are not volatile: an HTTP thread may briefly read the previous config after a reload.
             ConfigManager config = CultAPI.INSTANCE.getConfigManager().getConfig();
-            if (!config.getBooleanElse("enabled", false)) {
-                url = null;
-                return;
+            if (!config.getBooleanElse("enabled", false)) return;
+            boolean strict = !config.getBooleanElse("disable-webhook-validation", false);
+            URI normal = endpoint(config.getStringElse("webhook", ""), strict);
+            String override = config.getStringElse("urgent-webhook", "");
+            URI urgent = override.isBlank() ? normal : endpoint(override, strict);
+            username = truncate(config.getStringElse("webhook-username", "").strip(), 80);
+            avatar = validatedConfigURL("webhook-avatar-url", null);
+            cooldown = new DiscordCooldown(config.getIntElse("webhook-cooldown-seconds", 0));
+            normalText = CompiledDiscordTemplate.compile(config.getStringElse("webhook-content", ""));
+            urgentText = CompiledDiscordTemplate.compile(config.getStringElse("urgent-content", ""));
+            urgentTitle = CompiledDiscordTemplate.compile(
+                    config.getStringElse("urgent-title", "⚠ %player% • %check% • VL %violations%"));
+            urgentRole = config.getStringElse("urgent-role-id", "").strip();
+            if (!urgentRole.isEmpty() && !urgentRole.matches("[0-9]{17,20}")) {
+                LogUtil.warn("Invalid urgent-role-id. Role mentions disabled.");
+                urgentRole = "";
             }
-
-            String webhook = config.getStringElse("webhook", "");
-            boolean strictValidation = !config.getBooleanElse("disable-webhook-validation", false);
-
-            if (webhook.isEmpty()) {
-                url = null;
-            } else if (strictValidation) {
-                if (!WEBHOOK_REGEX.test(webhook)) {
-                    LogUtil.error("Discord webhook URL does not match expected format"
-                            + " (https://discord.com/api/webhooks/<id>/<token>): " + webhook);
-                    LogUtil.error("If you are using a proxy or custom endpoint,"
-                            + " set 'disable-webhook-validation: true' in the Discord config.");
-                    url = null;
-                } else {
-                    url = new URI(webhook);
-                }
-            } else {
-                if (!HTTPS_URL_REGEX.test(webhook)) {
-                    LogUtil.error("Discord webhook URL is not a valid HTTPS URL: " + webhook);
-                    url = null;
-                } else {
-                    LogUtil.info("Webhook validation disabled — using custom endpoint: "
-                            + webhook.substring(0, Math.min(webhook.length(), 40)) + "...");
-                    url = new URI(webhook);
-                }
-            }
-            if (url != null) {
-                try {
-                    HttpRequest.newBuilder(url);
-                } catch (IllegalArgumentException e) {
-                    LogUtil.error("Discord webhook URL cannot be requested: " + e.getMessage());
-                    url = null;
-                }
+            urgentColor = 0xED4245;
+            try {
+                urgentColor = Color.decode(config.getStringElse("urgent-color", "#ED4245"))
+                        .getRGB();
+            } catch (NumberFormatException ignored) {
+                LogUtil.warn("Invalid urgent-color. Using red.");
             }
             embedImageUrl = validatedConfigURL("embed-image-url", null);
             embedThumbnailUrl = validatedConfigURL("embed-thumbnail-url", "https://crafthead.net/helm/%uuid%");
@@ -164,9 +188,30 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
             includeState = config.getBooleanElse("include-state", true);
             String btReplace = config.getStringElse("backtick-replacement-char", "\u02CB");
             backtickReplacement = (btReplace.isEmpty()) ? '\u02CB' : btReplace.charAt(0);
+            List<CustomField> fields = new ArrayList<>();
+            for (String line : config.getStringListElse("embed-fields", List.of())) {
+                String[] parts = line.split("[|]", 3);
+                if (parts.length != 3
+                        || parts[1].isBlank()
+                        || parts[2].isBlank()
+                        || !(parts[0].equals("inline") || parts[0].equals("block"))) {
+                    LogUtil.warn("Expected inline|name|value or block|name|value in embed-fields");
+                    continue;
+                }
+                fields.add(new CustomField(
+                        truncate(parts[1].strip(), EmbedField.MAX_NAME_LENGTH),
+                        CompiledDiscordTemplate.compile(parts[2]),
+                        parts[0].equals("inline")));
+                if (fields.size() == Embed.MAX_FIELDS) break;
+            }
+            customFields = List.copyOf(fields);
             compiledContent = CompiledDiscordTemplate.compile(sb.toString());
+            routes = DiscordRoutes.load(config, normal, strict, client);
+            if (started && !routes.names().isEmpty()) startTask();
+            urgentUrl = urgent;
+            url = normal;
         } catch (Exception e) {
-            LogUtil.error("Failed to load Discord webhook configuration", e);
+            LogUtil.error("Failed to load Discord webhook configuration. Check discord.yml.");
         }
     }
 
@@ -193,36 +238,51 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
         return lines;
     }
 
-    public void sendAlert(@NotNull CultPlayer player, String verbose, String checkName, int violations) {
-        if (isDisabled()) {
-            return;
-        }
-        sendWebhookMessage(new WebhookMessage().addEmbeds(alertEmbed(player, verbose, checkName, violations)));
+    public Set<String> templates() {
+        return routes.names();
     }
 
-    /** The embed {@link #sendAlert} posts for this flag. */
-    public @NotNull Embed alertEmbed(@NotNull CultPlayer player, String verbose, String checkName, int violations) {
-        // Per-alert overlay — avoids polluting the global static map
-        Map<String, String> statics =
-                new HashMap<>(CultAPI.INSTANCE.getExternalAPI().getStaticReplacements());
-        statics.put("%check%", checkName);
-        statics.put("%violations%", Integer.toString(violations));
-        statics.put("%verbose%", verbose);
-        statics.put("%world%", AlertDetails.worldLocation(player));
+    public CompletableFuture<Boolean> sendTemplate(
+            String name, CultPlayer player, String verbose, String checkName, int violations, boolean preview) {
+        DiscordRoutes current = routes;
+        if (!current.names().contains(name)) return CompletableFuture.completedFuture(false);
+        var subject = new DiscordButtons.Subject(player.getUniqueId(), player.getName(), checkName, violations);
+        var statics = overlay(player, verbose, checkName, violations);
+        var dynamics = CultAPI.INSTANCE.getExternalAPI().getVariableReplacements();
+        return current.send(name, subject, t -> t.render(player, statics, dynamics, backtickReplacement), preview);
+    }
 
+    public void sendAlert(@NotNull CultPlayer player, String verbose, String checkName, int violations) {
+        sendAlert(player, verbose, checkName, violations, false);
+    }
+
+    public void sendAlert(CultPlayer player, String verbose, String checkName, int violations, boolean urgent) {
+        URI destination = urgent ? urgentUrl : url;
+        if (destination == null
+                || !cooldown.allow(player.getUniqueId(), checkName, urgent, System.nanoTime() / 1_000_000L)) return;
+        enqueue(destination, alertMessage(player, verbose, checkName, violations, urgent));
+    }
+
+    public @NotNull Embed alertEmbed(@NotNull CultPlayer player, String verbose, String checkName, int violations) {
+        return alertMessage(player, verbose, checkName, violations, false).embeds()[0];
+    }
+
+    public WebhookMessage alertMessage(
+            CultPlayer player, String verbose, String checkName, int violations, boolean urgent) {
+        Map<String, String> statics = overlay(player, verbose, checkName, violations);
         Map<String, Function<GrimUser, String>> dynamics =
                 CultAPI.INSTANCE.getExternalAPI().getVariableReplacements();
 
         String content = compiledContent.render(player, statics, dynamics, backtickReplacement);
-        String title = compiledTitle.render(player, statics, dynamics, backtickReplacement);
+        String title = (urgent ? urgentTitle : compiledTitle).render(player, statics, dynamics, backtickReplacement);
 
         Embed embed = new Embed(truncate(content, Embed.MAX_DESCRIPTION_LENGTH))
-                .color(embedColor)
+                .color(urgent ? urgentColor : embedColor)
                 .title(truncate(title, Embed.MAX_TITLE_LENGTH))
                 .imageURL(MessageUtil.replacePlaceholders(player, embedImageUrl))
                 .thumbnailURL(MessageUtil.replacePlaceholders(player, embedThumbnailUrl))
                 .footer(new EmbedFooter(
-                        MessageUtil.replacePlaceholders(player, embedFooterText),
+                        truncate(MessageUtil.replacePlaceholders(player, embedFooterText), EmbedFooter.MAX_TEXT_LENGTH),
                         MessageUtil.replacePlaceholders(player, embedFooterUrl)));
 
         if (includeTimestamp) embed.timestamp(Instant.now());
@@ -233,10 +293,50 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
         if (includeState && !compiledContent.uses("%state%")) {
             embed.addFields(new EmbedField("State", codeBlock(AlertDetails.state(player))));
         }
-        return embed;
+        int remaining = 6000 - embed.title().length();
+        if (embed.footer() != null) remaining -= embed.footer().text().length();
+        if (embed.fields() != null) {
+            for (EmbedField field : embed.fields())
+                remaining -= field.name().length() + field.value().length();
+        }
+        embed.description(truncate(embed.description(), remaining));
+        remaining -= embed.description().length();
+        for (CustomField field : customFields) {
+            if (embed.fields() != null && embed.fields().length >= Embed.MAX_FIELDS) break;
+            int room = Math.min(
+                    EmbedField.MAX_VALUE_LENGTH, remaining - field.name().length());
+            if (room <= 0) continue;
+            String value = field.value().render(player, statics, dynamics, backtickReplacement);
+            if (value.isBlank()) continue;
+            String clipped = truncate(value, room);
+            embed.addFields(new EmbedField(field.name(), clipped, field.inline()));
+            remaining -= field.name().length() + clipped.length();
+        }
+        String text = (urgent ? urgentText : normalText).render(player, statics, dynamics, backtickReplacement);
+        WebhookMessage message = new WebhookMessage().addEmbeds(embed);
+        if (urgent && !urgentRole.isEmpty()) {
+            message.allowedRole(urgentRole);
+            text = "<@&" + urgentRole + "> " + text;
+        }
+        if (!text.isBlank()) message.content(truncate(text, WebhookMessage.MAX_CONTENT_LENGTH));
+        return message;
     }
 
     /** A code block that fits a field value, cutting the value rather than the fence. */
+    private static Map<String, String> overlay(CultPlayer player, String verbose, String checkName, int violations) {
+        // Per-alert overlay — avoids polluting the global static map
+        Map<String, String> statics =
+                new HashMap<>(CultAPI.INSTANCE.getExternalAPI().getStaticReplacements());
+        statics.put("%check%", checkName);
+        statics.put("%violations%", Integer.toString(violations));
+        statics.put("%verbose%", verbose);
+        statics.put("%world%", AlertDetails.worldLocation(player));
+
+        statics.put("%check_name%", checkName);
+        statics.put("%vl%", Integer.toString(violations));
+        return statics;
+    }
+
     private String codeBlock(String value) {
         int room = EmbedField.MAX_VALUE_LENGTH
                 - CompiledDiscordTemplate.codeBlock("", backtickReplacement).length();
@@ -254,36 +354,67 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
     }
 
     public CompletableFuture<Boolean> sendWebhookMessage(WebhookMessage message) {
-        if (isDisabled()) return CompletableFuture.completedFuture(false);
+        return sendWebhookMessage(message, false);
+    }
 
-        CompletableFuture<Boolean> future = queue.add(url, message);
+    public CompletableFuture<Boolean> sendWebhookMessage(WebhookMessage message, boolean urgent) {
+        return enqueue(urgent ? urgentUrl : url, message);
+    }
 
+    private CompletableFuture<Boolean> enqueue(URI destination, WebhookMessage message) {
+        if (destination == null) return CompletableFuture.completedFuture(false);
+        if (!username.isBlank()) message.username(username);
+        if (avatar != null) message.avatar(avatar);
+
+        CompletableFuture<Boolean> future = queue.add(destination, message);
+
+        startTask();
+        return future;
+    }
+
+    private void startTask() {
         if (!taskStarted.getAndSet(true)) {
             CultAPI.INSTANCE
                     .getScheduler()
                     .getAsyncScheduler()
-                    .runAtFixedRate(CultAPI.INSTANCE.getGrimPlugin(), queue::tick, 0, 1);
+                    .runAtFixedRate(
+                            CultAPI.INSTANCE.getGrimPlugin(),
+                            () -> {
+                                queue.tick();
+                                routes.tick();
+                            },
+                            0,
+                            1);
         }
-
-        return future;
     }
 
     private static CompletableFuture<HttpResponse<String>> post(URI uri, String body) {
+        return post(client, uri, body);
+    }
+
+    static CompletableFuture<HttpResponse<String>> post(HttpClient http, URI uri, String body) {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(uri)
+                .header("User-Agent", DiscordButtons.USER_AGENT)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body))
                 .timeout(timeout)
                 .build();
-        return client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        return http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
     }
 
     public boolean isDisabled() {
-        return url == null;
+        return isDisabled(false);
+    }
+
+    public boolean isDisabled(boolean urgent) {
+        return (urgent ? urgentUrl : url) == null;
     }
 
     @Override
-    public void stop() {
+    public synchronized void stop() {
+        started = false;
+        routes.stop();
         queue.stop();
     }
 

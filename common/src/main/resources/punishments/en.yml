@@ -1,3 +1,15 @@
+# Use alerts.yml modules in any group commands list.
+# - "5:5 [TEXT]"
+# - "10:0 [WARNING]"
+# Example escalation. Copy selected lines into a group's commands list.
+# [warn] messages the player, [console] logs, [urgent] alerts Discord.
+warning-format: "<yellow>Please check your client settings.</yellow>"
+console-format: "[CultAC] %player% | %check_name% | VL %vl% | %group_flags%"
+# - "5:5 [console]"
+# - "10:0 [warn]"
+# - "15:5 [webhook]"
+# - "30:0 [urgent]"
+
 # %check_name% - name of the check
 # %description% - description of the check
 # %vl% - violations

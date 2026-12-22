@@ -2,6 +2,54 @@
 
 enabled: false
 webhook: ""
+
+# [TEXT] → alerts.yml → violation. main uses the webhook above.
+# Paste your Discohook editor URL below to change the design.
+# For bot delivery, set the IDs, enable staff and choose connection: staff.
+connections:
+  staff:
+    enabled: false
+    type: BOT
+    token: "${CULT_DISCORD_TOKEN}"
+    guild-id: ""
+    channel-id: ""
+
+templates:
+  violation:
+    connection: main
+    format: DISCOHOOK
+    data: "https://discohook.org/?data=eyJtZXNzYWdlcyI6W3siZGF0YSI6eyJjb250ZW50IjpudWxsLCJlbWJlZHMiOlt7InRpdGxlIjoi4pqhICVwbGF5ZXIlICAvICAlY2hlY2slIiwiZGVzY3JpcHRpb24iOiIqKiVzZXJ2ZXIlKiog4oCiICV3b3JsZCUiLCJjb2xvciI6NTc5MzI2NiwiZmllbGRzIjpbeyJuYW1lIjoiVkwiLCJ2YWx1ZSI6ImAldmwlYCIsImlubGluZSI6dHJ1ZX0seyJuYW1lIjoiUGluZyIsInZhbHVlIjoiYCVwaW5nJSBtc2AiLCJpbmxpbmUiOnRydWV9LHsibmFtZSI6IlRQUyIsInZhbHVlIjoiYCV0cHMlYCIsImlubGluZSI6dHJ1ZX0seyJuYW1lIjoiRGV0YWlscyIsInZhbHVlIjoiYCV2ZXJib3NlJWAifV0sImZvb3RlciI6eyJ0ZXh0IjoiQ3VsdEFDIOKAoiAldmVyc2lvbiUifX1dLCJhdHRhY2htZW50cyI6W119fV19"
+    # buttons:
+    #   - {label: "Profile", style: PRIMARY, permission: staff, action: profile}
+    #   - {label: "Kick", style: DANGER, permission: staff, action: kick, confirm: true}
+
+permissions:
+  staff:
+    roles: []
+    actions: [profile, acknowledge, kick]
+button-actions:
+  kick: "kick %player% Unfair advantage"
+
+# Shared settings for [webhook] and [urgent].
+# Cooldown in seconds per player, check and action. Zero disables it.
+webhook-username: ""
+webhook-avatar-url: ""
+webhook-content: ""
+webhook-cooldown-seconds: 0
+embed-image-url: ""
+include-verbose: true
+embed-fields: []
+# embed-fields:
+#   - "inline|Ping|%ping% ms"
+#   - "inline|TPS|%tps%"
+#   - "block|Check|%check% • VL %violations%"
+# [urgent] uses the main webhook if the URL is empty.
+# Quote the role ID. Leave empty to disable mentions.
+urgent-webhook: ""
+urgent-role-id: ""
+urgent-title: "⚠ %player% • %check% • VL %violations%"
+urgent-color: "#ED4245"
+urgent-content: "**%server%** | %player% • %check%"
 # Set to true to bypass Discord's webhook URL format validation.
 # This allows any valid HTTPS URL (useful for proxies or Matrix forwarders).
 disable-webhook-validation: false

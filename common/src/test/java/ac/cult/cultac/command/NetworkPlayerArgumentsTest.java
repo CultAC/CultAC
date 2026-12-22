@@ -212,6 +212,9 @@ class NetworkPlayerArgumentsTest {
                 "cult debug geyserpacketlog Alice --onjoin",
                 "cult profile Alice",
                 "grim findings alice 5",
+                "cult testtemplate violation Alice",
+                "cult alerts test TEXT Alice",
+                "cult testurgent Alice",
                 "cult testwebhook Alice");
         for (String line : lines) execute(sender, line);
         assertEquals(lines.stream().map(CloudCommandService::onRegisteredRoot).toList(), ranOnP7);
@@ -409,14 +412,17 @@ class NetworkPlayerArgumentsTest {
                         .orElseThrow());
         assertEquals(List.of(listed), context.get(ShownNames.MATCHES));
 
-        var label = NetworkPlayerArguments.shownAs(StringParser.stringParser(), false, find, none).parser();
+        var label = NetworkPlayerArguments.shownAs(StringParser.stringParser(), false, find, none)
+                .parser();
         NameRefusedException typed = assertInstanceOf(
                 NameRefusedException.class,
                 label.parseFuture(new CommandContext<>(sender, manager), CommandInput.of("Shown"))
                         .join()
                         .failure()
                         .orElseThrow());
-        assertTrue(PlainTextComponentSerializer.plainText().serialize(typed.message(sender)).contains("Alice"));
+        assertTrue(PlainTextComponentSerializer.plainText()
+                .serialize(typed.message(sender))
+                .contains("Alice"));
         assertEquals(
                 "Carol",
                 label.parseFuture(new CommandContext<>(sender, manager), CommandInput.of("Carol"))
@@ -489,7 +495,8 @@ class NetworkPlayerArgumentsTest {
         p3.shownNames(uuid -> uuid.equals(bob) ? "Nick" : null);
         p9.shownNames(uuid -> uuid.equals(DANA.uuid()) ? "Nick" : null);
         networks.tick(p9);
-        var parser = new NetworkPlayerArguments(local).singlePlayerSelectorParser().parser();
+        var parser =
+                new NetworkPlayerArguments(local).singlePlayerSelectorParser().parser();
 
         var forwarded = new CommandContext<Sender>(TestNetworks.forwarded(adam, "Nick"), manager);
         PlayerSelector found = parser.parseFuture(forwarded, CommandInput.of("nick"))
@@ -599,6 +606,7 @@ class NetworkPlayerArgumentsTest {
                 "cult debug geyserpacketlog x",
                 "Cult Profile x",
                 "gl findings x 5",
+                "cult testurgent x",
                 "cult testwebhook x")) assertTrue(NetworkPlayerArguments.routed(line), line);
         for (String line : List.of(
                 "cult debug x",

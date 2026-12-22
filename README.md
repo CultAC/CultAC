@@ -50,6 +50,10 @@ Bedrock notes
   that carried a valid mark, and starts when the server starts; a change of either secret needs a restart. A CultAC
   Velocity proxy in between and the companions behind it use that same `bridge.secret`.
 
+## Alert modules
+
+Route punishment thresholds to staff, players and Discord with [alert modules and Discohook templates](docs/alerts.md) · [Инструкция на русском](docs/discord-ru.md).
+
 ## Pull Requests
 
 See [Contributing](CONTRIBUTING.md) for more information about contributing and what our guidelines

@@ -4,7 +4,9 @@ import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.command.BuildableCommand;
 import ac.cult.cultac.manager.AlertManagerImpl;
 import ac.cult.cultac.manager.alerts.AlertScope;
+import ac.cult.cultac.manager.config.ConfigManagerFileImpl;
 import ac.cult.cultac.manager.datastore.PlayerToggleStore;
+import ac.cult.cultac.platform.api.command.PlayerSelector;
 import ac.cult.cultac.platform.api.manager.cloud.CloudPlatformCommandArguments;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.sender.Sender;
@@ -16,6 +18,7 @@ import org.incendo.cloud.Command;
 import org.incendo.cloud.CommandManager;
 import org.incendo.cloud.context.CommandContext;
 import org.incendo.cloud.description.Description;
+import org.incendo.cloud.parser.standard.StringParser;
 import org.jetbrains.annotations.NotNull;
 
 public class CultAlerts implements BuildableCommand {
@@ -25,6 +28,24 @@ public class CultAlerts implements BuildableCommand {
                 .literal("alerts", Description.of("Toggle alerts for the sender"))
                 .permission("cult.alerts");
         commandManager.command(alerts.handler(this::handleAlerts));
+        commandManager.command(alerts.literal("test")
+                .permission("cult.testwebhook")
+                .required("module", StringParser.stringParser())
+                .required("target", arguments.singlePlayerSelectorParser())
+                .handler(context -> {
+                    var selector = context.<PlayerSelector>get("target");
+                    var player = CultAPI.INSTANCE
+                            .getPlayerDataManager()
+                            .getPlayer(selector.getSinglePlayer().getUniqueId());
+                    if (player == null
+                            || !(CultAPI.INSTANCE.getConfigManager().getConfig()
+                                    instanceof ConfigManagerFileImpl files)) {
+                        context.sender().sendMessage(Component.text("No tracked player or alerts.yml available."));
+                        return;
+                    }
+                    String module = context.get("module");
+                    player.runSafely(() -> files.alertModules().preview(module, player, context.sender()));
+                }));
         for (AlertScope each : AlertScope.values()) {
             commandManager.command(alerts.literal(each.id(), Description.of("Set whose alerts reach the sender"))
                     .handler(context -> chooseScope(context.sender(), each)));

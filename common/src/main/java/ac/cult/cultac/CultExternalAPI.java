@@ -245,6 +245,13 @@ public class CultExternalAPI implements GrimAbstractAPI, ConfigReloadObserver, S
         for (String warning : CheckNameAudit.warnings(configManager)) LogUtil.warn(warning);
         CultAPI.INSTANCE.getAlertManager().reload(configManager);
         CultAPI.INSTANCE.getDiscordManager().reload();
+        if (configManager instanceof ConfigManagerFileImpl files) {
+            files.alertModules()
+                    .validate(
+                            ac.cult.cultac.manager.PunishmentRules.parse(
+                                    configManager.getStringListElse("Punishments", java.util.List.of())),
+                            CultAPI.INSTANCE.getDiscordManager().templates());
+        }
         CultAPI.INSTANCE.getSpectateManager().reload();
         // First-load guard: load() calls reload() before start() runs, so this fires once with started=false before the
         // datastore exists. Subsequent /cult reload calls see started=true and proceed (including disabled→enabled

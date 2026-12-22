@@ -7,6 +7,7 @@ import ac.cult.cultac.checks.Feeds;
 import ac.cult.cultac.cloud.CloudModule;
 import ac.cult.cultac.manager.AlertManagerImpl.Recipients;
 import ac.cult.cultac.manager.PunishmentLedger.GroupState;
+import ac.cult.cultac.manager.config.ConfigManagerFileImpl;
 import ac.cult.cultac.manager.config.EnglishDefaults;
 import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.player.CultPlayer;
@@ -26,7 +27,7 @@ import org.jetbrains.annotations.Nullable;
 public class PunishmentManager implements ConfigReloadable {
     private static final CommandExecuteEvent.Channel COMMAND_CHANNEL =
             CultAPI.INSTANCE.getEventBus().get(CommandExecuteEvent.class);
-    static final Set<String> BUILTIN_ACTIONS = Set.of("[webhook]", "[log]", "[proxy]", "[alert]");
+    static final Set<String> BUILTIN_ACTIONS = AlertModules.BUILTIN_ACTIONS;
     private final CultPlayer player;
     private final LongSupplier clock;
     private final PunishmentLedger ledger;
@@ -39,6 +40,8 @@ public class PunishmentManager implements ConfigReloadable {
     private boolean skipsUnheld;
     private String experimentalSymbol = "*";
     private String alertString;
+    private String warning;
+    private String consoleLine;
     private boolean testMode;
     private String proxyAlertString = "";
 
@@ -87,6 +90,8 @@ public class PunishmentManager implements ConfigReloadable {
         List<?> punish = config.getStringListElse("Punishments", new ArrayList<>());
         experimentalSymbol = config.getStringElse("experimental-symbol", "*");
 
+        warning = config.getStringElse("warning-format", "<yellow>Please check your movement.</yellow>");
+        consoleLine = config.getStringElse("console-format", "%player% failed %check_name% (VL %vl%)");
         alertString = config.getStringElse("alerts-format", EnglishDefaults.string("messages", "alerts-format"));
 
         testMode = config.getBooleanElse("test-mode", false);
@@ -95,6 +100,7 @@ public class PunishmentManager implements ConfigReloadable {
                 config.getStringElse("alerts-format-proxy", EnglishDefaults.string("messages", "alerts-format-proxy"));
 
         PunishmentRules rules = PunishmentRules.parse(punish);
+        AlertModules modules = config instanceof ConfigManagerFileImpl file ? file.alertModules() : AlertModules.EMPTY;
         groups.clear();
 
         AbstractCheck[] known = player.getChecks().toArray(new AbstractCheck[0]);
@@ -115,6 +121,20 @@ public class PunishmentManager implements ConfigReloadable {
             for (PunishmentRules.Group rule : rules.groups()) {
                 List<ParsedCommand> parsed = new ArrayList<>();
                 for (PunishmentRules.Command command : rule.commands()) {
+                    if (AlertModules.isReference(command.command())) {
+                        // Never dispatch an unknown or disabled module as a console command.
+                        var steps = modules.lookup(command.command());
+                        if (steps != null)
+                            for (var step : steps) {
+                                parsed.add(new ParsedCommand(
+                                        command.threshold(),
+                                        command.interval(),
+                                        step.line(command.command()),
+                                        null,
+                                        step));
+                            }
+                        continue;
+                    }
                     parsed.add(new ParsedCommand(
                             command.threshold(),
                             command.interval(),
@@ -235,9 +255,20 @@ public class PunishmentManager implements ConfigReloadable {
             PunishGroup group, ParsedCommand command, int vl, Check check, Supplier<String> verbose, boolean asText) {
         String original = command.alertFormat != null
                 ? command.alertFormat
-                : command.command.replace("[alert]", alertString).replace("[proxy]", proxyAlertString);
+                : switch (command.command) {
+                    case "[warn]" -> warning;
+                    case "[console]" -> consoleLine;
+                    default -> command.command.replace("[alert]", alertString).replace("[proxy]", proxyAlertString);
+                };
+        return render(group, original, vl, check, verbose, asText);
+    }
+
+    private String render(
+            PunishGroup group, String original, int vl, Check check, Supplier<String> verbose, boolean asText) {
         if (original.contains("%group_flags%")) original = original.replace("%group_flags%", groupFlags(group));
         String filled = original.replace("%check_name%", check.getDisplayName())
+                .replace("%check%", check.getDisplayName())
+                .replace("%violations%", Integer.toString(vl))
                 .replace("%experimental%", check.isExperimental() ? experimentalSymbol : "")
                 .replace("%vl%", Integer.toString(vl))
                 .replace("%description%", check.getDescription())
@@ -317,6 +348,7 @@ public class PunishmentManager implements ConfigReloadable {
                             logDeliveryFailure(command, check, e);
                         }
                     }
+                    if (command.step != null && !command.step.matches(player, vl)) continue;
                     if (due(group, command, violationCount)) {
                         Supplier<String> text = command.command.equals("[log]") ? logVerbose : verbose;
                         Supplier<String> shown = () -> safeGet(text);
@@ -324,9 +356,10 @@ public class PunishmentManager implements ConfigReloadable {
                             if (command.interval == 0) holdBack(group, command);
                             continue;
                         }
+                        if (command.step != null && !command.ready(clock.getAsLong())) continue;
                         if (command.interval == 0 && !claim(group, command)) continue;
                         boolean handedOver = command.interval > 0;
-                        boolean builtin = BUILTIN_ACTIONS.contains(command.action());
+                        boolean builtin = command.builtin();
                         // Only console commands can reach a backend's CommandExecuteEvent listeners;
                         // the built-in actions below are decided by this event alone.
                         // The configured line is for the event's listeners and a console command.
@@ -353,11 +386,43 @@ public class PunishmentManager implements ConfigReloadable {
                         if (canceled) continue;
 
                         try {
-                            switch (command.action()) {
-                                case "[webhook]" ->
+                            if (command.custom()) {
+                                var step = command.step;
+                                if (step.type() == AlertModules.Type.DISCORD) {
                                     CultAPI.INSTANCE
                                             .getDiscordManager()
-                                            .sendAlert(player, safeGet(verbose), check.getDisplayName(), vl);
+                                            .sendTemplate(
+                                                    step.template(),
+                                                    player,
+                                                    safeGet(verbose),
+                                                    check.getDisplayName(),
+                                                    vl,
+                                                    false);
+                                } else {
+                                    sentDebug |= AlertDelivery.send(
+                                            player,
+                                            step,
+                                            testMode,
+                                            (line, rich) -> render(group, line, vl, check, shown, rich));
+                                }
+                                continue;
+                            }
+                            switch (command.action()) {
+                                case "[warn]" ->
+                                    player.sendMessage(MessageUtil.miniMessage(
+                                            replaceAlertPlaceholders(group, command, vl, check, shown, true)));
+                                case "[console]" ->
+                                    LogUtil.info(replaceAlertPlaceholders(group, command, vl, check, shown, false)
+                                            .replaceAll("\\p{Cc}", " "));
+                                case "[webhook]", "[urgent]" ->
+                                    CultAPI.INSTANCE
+                                            .getDiscordManager()
+                                            .sendAlert(
+                                                    player,
+                                                    safeGet(verbose),
+                                                    check.getDisplayName(),
+                                                    vl,
+                                                    command.action().equals("[urgent]"));
                                 case "[log]" -> {
                                     // Binary flags already stored a row; avoid an extra legacy text row.
                                     if (!check.isLastFlagStoredBinaryVerbose()) {
@@ -476,7 +541,9 @@ public class PunishmentManager implements ConfigReloadable {
     /** Whether punishments.yml commands other than the built-in actions are withheld for {@code player}. */
     private static boolean withheld(CultPlayer player, ParsedCommand command) {
         return (player.isObserveOnly() || player.isPunishmentsPaused() || player.isImmune())
-                && !BUILTIN_ACTIONS.contains(command.action());
+                && (!command.builtin()
+                        || command.action().equals("[warn]")
+                        || (command.step != null && command.step.personal()));
     }
 
     /**
@@ -685,6 +752,25 @@ class ParsedCommand {
     public final int interval;
     public final String command;
     public final boolean bans;
+    final @Nullable AlertModules.Step step;
+    private long nextAllowed;
+
+    boolean custom() {
+        return step != null && step.type() != AlertModules.Type.COMMAND && step.type() != AlertModules.Type.LOG;
+    }
+
+    boolean builtin() {
+        return custom() || PunishmentManager.BUILTIN_ACTIONS.contains(action());
+    }
+
+    boolean ready(long now) {
+        if (step == null || step.cooldown() == 0) return true;
+        synchronized (this) {
+            if (now < nextAllowed) return false;
+            nextAllowed = now + step.cooldown();
+            return true;
+        }
+    }
     // The text an [alert] or [alert:<key>] sends; null for every other command.
     public final @Nullable String alertFormat;
     // For M=0, a non-zero count keeps the command from running again in this loaded state.
@@ -701,6 +787,16 @@ class ParsedCommand {
     public int nextBoundary;
 
     public ParsedCommand(int threshold, int interval, String command, @Nullable String alertFormat) {
+        this(threshold, interval, command, alertFormat, null);
+    }
+
+    ParsedCommand(
+            int threshold,
+            int interval,
+            String command,
+            @Nullable String alertFormat,
+            @Nullable AlertModules.Step step) {
+        this.step = step;
         this.threshold = threshold;
         this.interval = interval;
         BanCommand ban = BanCommand.parse(command);
