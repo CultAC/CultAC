@@ -14,9 +14,12 @@ layout and the build/test commands are adapted to this tree.
   (`bedrock/`), checks, managers, and the platform SPI (`platform/api/`).
   On Paper it links against the server's own Adventure: end a component builder
   with `asComponent()`, never `build()`, which throws `NoSuchMethodError` there.
-- `bukkit/` — the Bukkit/Paper platform module. Bukkit/Paper-only; the Fabric
-  modules were removed in the port. The distributable jar is built here.
-- Full build: `./gradlew build` (output at `bukkit/build/libs/`)
+- `bukkit/` — the Bukkit/Paper platform module. Velocity, Fabric, Sponge and Geyser
+  have their own `*-bootstrap`/`*-platform` modules (`settings.gradle.kts`), all on
+  top of `common/`.
+- Full build: `./gradlew build`. Each platform's jar lands in its own module's
+  `build/libs/`, for example `velocity-bootstrap/build/libs/CultAC-velocity.jar`;
+  `README.md` lists them.
 - Unit tests: `./gradlew :common:test`
 - Offline Bedrock replay tests: `./gradlew :common:offlineBedrockReplayTest`
 - Live smoketests (real Paper server + real client): `scripts/run-local-all-smoketests.sh`
@@ -81,7 +84,7 @@ For every anticheat change:
 - Entity pushes happen before the rider is reseated. Active packet interpolation is replayed by `ClientRiderInterpolation` before that push; otherwise read the saved pre-tick seat or the preceding block-entity shove. Keep the detached interpolation path and ordinary position readers separate while replaying.
 - Pistons and shulker boxes move each rider independently of its parent. `JavaRemoteBlockEntityPass` records the resulting rider boxes only when the pass can reach the tree; readers retain that position until the next rider tick. Do not reseat a rider merely because its root was shoved.
 - Preserve client entity ticking membership and frozen-tick rules. A rider whose own chunk does not tick retains its last position. Re-anchor ordinary interpolation on dismount or vehicle removal.
-- `RiderAllocationTest` guards passenger sweeps, loaded cosmetic rider ticks, far pushes/collisions and lazy box reads. Reuse attachment working space, and never sweep every remote tree after each entity movement packet.
+- Reuse attachment working space, and never sweep every remote tree after each entity movement packet.
 
 ## Rules for using smoketests to validate logic
 
