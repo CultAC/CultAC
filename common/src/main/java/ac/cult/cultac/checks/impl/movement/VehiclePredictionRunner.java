@@ -37,10 +37,13 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     // The collision result that replaced this packet's disproven onGround claim.
     private Boolean correctedOnGround;
     private float correctedYaw = Float.NaN;
-    // The vehicle tick whose Entity#move left the vertical deltaMovement exactly 0, its vehicle and its client tick.
+    // The vehicle tick whose Entity#move left a known vertical deltaMovement, its vehicle and its client tick.
     private PredictionResult zeroVerticalCarry;
     private PacketEntity zeroVerticalCarryVehicle;
     private int zeroVerticalCarryTick;
+    private Carry zeroVerticalCarryKind = Carry.NONE;
+    // The vehicle whose Lithium vertical deltaMovement may exceed vanilla's.
+    private PacketEntity lithiumVerticalAboveVanilla;
     // A vehicle velocity the client applies by this transaction's answer.
     private int vehicleVelocitySettledTransaction;
 
@@ -147,6 +150,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         correctedYaw = Float.NaN;
         PredictionResult previous = player.checkManager.getSimulationProcessor().getLastPrediction();
         PredictionResult carried = zeroVerticalCarry;
+        Carry carriedKind = zeroVerticalCarryKind;
         zeroVerticalCarry = null;
         PredictionResult result = player.checkManager.getSimulationProcessor().onVehiclePositionUpdate(vehicleUpdate);
 
@@ -218,15 +222,35 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                     && carried == previous
                     && zeroVerticalCarryVehicle == riding
                     && zeroVerticalCarryTick + 1 == tick;
-            lastOnGround = groundBelowCollisionEpsilon(lastOnGround, gather, zeroCarry, epsilonMoves);
-            // Entity#move zeroes the vertical deltaMovement after a vertical collision; a zero distance leaves it 0.
-            if (gather == DesyncStatus.TRUE
+            Carry carry = zeroCarry ? carriedKind : Carry.NONE;
+            lastOnGround = groundBelowCollisionEpsilon(lastOnGround, gather, carry, epsilonMoves);
+            DesyncStatus vanillaGather =
+                    gather == DesyncStatus.UNKNOWN && VehicleColliderGather.mayRunLithium(player, result)
+                            ? VehicleColliderGather.gathersAsVanilla(player, result, epsilonMoves)
+                            : gather;
+            // A gather zeroes the vertical deltaMovement; without one the client keeps its distance. Lithium's stays at
+            // or below vanilla's only if both gather the same blocks and entities and AbstractBoat#floatBoat is
+            // monotone in the vertical speed it starts from.
+            boolean lithiumAbove = gather != DesyncStatus.TRUE
+                    && (lithiumVerticalAboveVanilla == riding
+                            || vanillaGather != DesyncStatus.FALSE && epsilonMoves.maxY > 0.0D);
+            lithiumVerticalAboveVanilla = lithiumAbove ? riding : null;
+            Carry left = Carry.NONE;
+            if (gather == DesyncStatus.TRUE) left = Carry.ZERO;
+            else if (vanillaGather == DesyncStatus.TRUE && !lithiumAbove) left = Carry.AT_MOST_ZERO;
+            if (left != Carry.NONE
                     && player.lastTransactionReceived.get() >= vehicleVelocitySettledTransaction
                     && !VehicleColliderGather.nearBubbleColumn(player, result)) {
                 zeroVerticalCarry = result;
                 zeroVerticalCarryVehicle = riding;
                 zeroVerticalCarryTick = tick;
+                zeroVerticalCarryKind = left;
             }
+        } else if (riding != null
+                && result.getTarget().y == 0.0D
+                && VehicleColliderGather.mayRunLithium(player, result)) {
+            // A move clipped to 0 past the collision epsilon may be a border only vanilla gathers.
+            lithiumVerticalAboveVanilla = riding;
         }
 
         DesyncStatus nextLastOnGround = lastOnGround == null ? DesyncStatus.UNKNOWN : lastOnGround;
@@ -426,7 +450,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         SimpleCollisionBox moves = movementsBelowCollisionEpsilon(player, List.of(candidate));
         return moves != null
                 && moves.minY < 0.0D
-                && VehicleColliderGather.gathers(player, candidate, moves) == DesyncStatus.UNKNOWN;
+                && VehicleColliderGather.gathersAsVanilla(player, candidate, moves) == DesyncStatus.UNKNOWN;
     }
 
     private static SimpleCollisionBox movementsBelowCollisionEpsilon(
@@ -448,18 +472,28 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         return moves;
     }
 
+    /** The vertical deltaMovement the last tick's collision left: none known, exactly 0, or at most 0 (Lithium). */
+    private enum Carry {
+        NONE,
+        ZERO,
+        AT_MOST_ZERO
+    }
+
     /**
      * Entity#move's onGround for a move {@link #movementsBelowCollisionEpsilon} holds for: verticalCollisionBelow, which
-     * a distance in (-1.0E-7, 0) sets whenever Entity#collide gathers a collider. With the gather and a vertical
-     * deltaMovement the last tick's collision left at 0, the sign of the valid distances gives it; {@code collision}
-     * is the result without the gather.
+     * a distance in (-1.0E-7, 0) sets whenever Entity#collide gathers a collider. With the gather and a zero carry the
+     * sign of the valid distances gives it; with an at-most-zero carry only negative valid distances do. {@code
+     * collision} is the result without the gather.
      */
     private static DesyncStatus groundBelowCollisionEpsilon(
-            DesyncStatus collision, DesyncStatus gather, boolean zeroCarry, SimpleCollisionBox moves) {
+            DesyncStatus collision, DesyncStatus gather, Carry carry, SimpleCollisionBox moves) {
         if (gather == DesyncStatus.FALSE) return collision;
-        if (gather == DesyncStatus.TRUE && zeroCarry) {
+        if (gather == DesyncStatus.TRUE && carry == Carry.ZERO) {
             if (moves.maxY < 0.0D) return DesyncStatus.TRUE;
             return moves.minY >= 0.0D ? DesyncStatus.FALSE : DesyncStatus.UNKNOWN;
+        }
+        if (carry == Carry.AT_MOST_ZERO) {
+            return gather == DesyncStatus.TRUE && moves.maxY < 0.0D ? DesyncStatus.TRUE : DesyncStatus.UNKNOWN;
         }
         return moves.minY < 0.0D ? DesyncStatus.UNKNOWN : collision;
     }

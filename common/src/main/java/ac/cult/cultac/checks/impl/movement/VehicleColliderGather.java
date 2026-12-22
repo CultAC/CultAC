@@ -3,6 +3,8 @@ package ac.cult.cultac.checks.impl.movement;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.events.packets.PacketWorldBorder;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -25,25 +27,50 @@ final class VehicleColliderGather {
 
     /**
      * TRUE when Entity#collide gathers a collider for every pre-collision movement in {@code movements}, FALSE when it
-     * gathers none for any of them, UNKNOWN otherwise.
+     * gathers none for any of them, UNKNOWN otherwise. Where {@link #mayRunLithium}, a border gather counts only where
+     * {@link PacketWorldBorder#lithiumGathers} agrees.
      */
     static DesyncStatus gathers(CultPlayer player, PredictionResult result, SimpleCollisionBox movements) {
+        return gathers(player, result, movements, mayRunLithium(player, result));
+    }
+
+    /** {@link #gathers} as vanilla's Entity#collide alone gathers the border. */
+    static DesyncStatus gathersAsVanilla(CultPlayer player, PredictionResult result, SimpleCollisionBox movements) {
+        return gathers(player, result, movements, false);
+    }
+
+    /** Whether the client may run Lithium's border gather: a boat on 1.21.11 or later. */
+    static boolean mayRunLithium(CultPlayer player, PredictionResult result) {
+        PacketEntity vehicle = result.getSimulationContext().getVehicle();
+        return vehicle != null
+                && vehicle.isBoat()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
+    }
+
+    private static DesyncStatus gathers(
+            CultPlayer player, PredictionResult result, SimpleCollisionBox movements, boolean lithium) {
         Vec3 start = result.getSimulationContext().getStart();
         SimpleCollisionBox box = result.getSimulationContext().getFromActualPose();
-        DesyncStatus border = player.checkManager
-                .getWorldBorder()
-                .isInsideCloseToBorder(start.x, start.z, bbMax(box, 0.0D, 0.0D, 0.0D, 0.0D), bbMax(box, movements));
-        if (border == DesyncStatus.TRUE) return DesyncStatus.TRUE;
-
         SimpleCollisionBox reach = box.copy()
                 .expandToCoordinate(movements.minX, movements.minY, movements.minZ)
                 .expandToCoordinate(movements.maxX, movements.maxY, movements.maxZ);
-        boolean otherBlocks = mayHoldOtherBlocks(player, reach);
         // Every movement's expanded box contains the box expanded by the distance all of them share on each axis.
         double sharedX = shared(movements.minX, movements.maxX);
         double sharedY = shared(movements.minY, movements.maxY);
         double sharedZ = shared(movements.minZ, movements.maxZ);
         SimpleCollisionBox certain = box.copy().expandToCoordinate(sharedX, sharedY, sharedZ);
+        PacketWorldBorder worldBorder = player.checkManager.getWorldBorder();
+        DesyncStatus border = worldBorder.isInsideCloseToBorder(
+                start.x, start.z, bbMax(box, 0.0D, 0.0D, 0.0D, 0.0D), bbMax(box, movements));
+        if (border == DesyncStatus.TRUE
+                && lithium
+                && worldBorder.lithiumGathers(box, certain, reach, box.copy().offset(result.getTarget()))
+                        != DesyncStatus.TRUE) {
+            border = DesyncStatus.UNKNOWN;
+        }
+        if (border == DesyncStatus.TRUE) return DesyncStatus.TRUE;
+
+        boolean otherBlocks = mayHoldOtherBlocks(player, reach);
         if (!otherBlocks && hasBlockCollider(player, certain, start.y)) return DesyncStatus.TRUE;
         if (border == DesyncStatus.FALSE
                 && !otherBlocks
