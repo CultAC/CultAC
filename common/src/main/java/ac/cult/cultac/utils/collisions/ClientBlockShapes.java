@@ -118,11 +118,6 @@ public final class ClientBlockShapes {
         return selectIfDifferent(latestJava, visualAlternative(player, state, x, y, z));
     }
 
-    public static CollisionBox visual(CultPlayer player, int state, int blockData, int x, int y, int z) {
-        CollisionBox latestJava = NativeBlockCollisionHelper.getSelectionBox(player, state, x, y, z);
-        return selectIfDifferent(latestJava, visualAlternative(player, blockData, x, y, z));
-    }
-
     /** Local outline geometry for vanilla VoxelShape.clip, using the same client selection as visual boxes. */
     public static VoxelShape visualShape(CultPlayer player, int state, int x, int y, int z) {
         var latest = NativeBlockCollisionHelper.getSelectionShape(player, state, x, y, z);

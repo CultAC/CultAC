@@ -107,7 +107,7 @@ public final class BedrockClientBlockShapeMappings {
                     .or(() -> VersionedJavaBlockShapes.movement(catalogVersion, javaStateId, 0, 0, 0));
             movement.ifPresent(shape -> entries.put(javaStateId, new Entry(shape, false)));
         }
-        return new Snapshot(Map.copyOf(entries), catalog.shapeCount(), catalog);
+        return new Snapshot(Map.copyOf(entries), catalog);
     }
 
     private static Optional<CollisionBox> buildDynamicMovement(
@@ -178,9 +178,9 @@ public final class BedrockClientBlockShapeMappings {
         return new SimpleCollisionBox(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ());
     }
 
-    record Snapshot(Map<Integer, Entry> entries, int shapeCount, BedrockCollisionOverrideCatalog catalog) {
+    record Snapshot(Map<Integer, Entry> entries, BedrockCollisionOverrideCatalog catalog) {
         static Snapshot empty() {
-            return new Snapshot(Map.of(), 0, null);
+            return new Snapshot(Map.of(), null);
         }
 
         Entry entry(int stateId) {

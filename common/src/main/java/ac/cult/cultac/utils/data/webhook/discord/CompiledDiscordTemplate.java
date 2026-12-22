@@ -34,11 +34,7 @@ public record CompiledDiscordTemplate(Segment[] segments) {
         /**
          * Inside a code span: only backtick substitution (backslash escaping doesn't work in Discord code spans)
          */
-        CODE_SPAN,
-        /**
-         * No escaping (placeholder left raw for PAPI)
-         */
-        NONE
+        CODE_SPAN
     }
 
     // Matches MessageUtil's UNIFIED_PLACEHOLDER_PATTERN.
@@ -132,7 +128,6 @@ public record CompiledDiscordTemplate(Segment[] segments) {
     }
 
     private static String escape(String value, EscapeMode mode, char backtickReplacement) {
-        if (mode == EscapeMode.NONE) return value;
         if (mode == EscapeMode.CODE_SPAN) return escapeCodeSpan(value, backtickReplacement);
         return escapeMarkdown(value);
     }
