@@ -29,6 +29,7 @@ public final class ClientFishingPulls {
     }
 
     public List<Impulse> pending(PacketEntity actor) {
+        if (pending.isEmpty()) return List.of();
         return pending.stream().filter(impulse -> impulse.actor == actor).toList();
     }
 
