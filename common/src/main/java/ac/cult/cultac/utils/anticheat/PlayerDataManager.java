@@ -151,8 +151,19 @@ public class PlayerDataManager {
     }
 
     public boolean remove(final User user) {
-        if (user == null || user.getUUID() == null) {
+        if (detach(user) == null) {
             return false;
+        }
+        var host = RuntimeEnvironment.host();
+        if (host != null) host.unbindUser(user.getChannel());
+        return true;
+    }
+
+    /** Takes the player off its connection and returns it, still bound at the host; null when there was none. */
+    @Nullable
+    private CultPlayer detach(final User user) {
+        if (user == null || user.getUUID() == null) {
+            return null;
         }
 
         CultPlayer tracked;
@@ -163,13 +174,11 @@ public class PlayerDataManager {
             if (tracked != null) activePlayers.remove(tracked);
         }
         if (tracked == null) {
-            return false;
+            return null;
         }
         tracked.onRemove();
         CloudModule.playerRemoved(tracked.getUniqueId());
-        var host = RuntimeEnvironment.host();
-        if (host != null) host.unbindUser(user.getChannel());
-        return true;
+        return tracked;
     }
 
     /**
@@ -178,9 +187,11 @@ public class PlayerDataManager {
      * with the native connection.
      */
     public void detachDormant(final User user, boolean loginNotified) {
-        CultPlayer tracked = user.getCultPlayer();
-        if (remove(user)) {
+        CultPlayer tracked = detach(user);
+        if (tracked != null) {
             Channels.QUIT.fire(RuntimeEnvironment.outwardUser(tracked));
+            var host = RuntimeEnvironment.host();
+            if (host != null) host.unbindUser(user.getChannel());
         }
         Dialogs.forget(user.getUUID(), user);
         if (loginNotified && user.getUUID() != null && CultAPI.INSTANCE.getDataStoreLifecycle() != null) {
