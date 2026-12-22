@@ -1762,8 +1762,6 @@ public class PacketEntity {
 
         carryInterpolationTarget(
                 player, interpolationData, clientPhysicalPosition, clientPhysicalYaw, clientPhysicalPitch);
-        // Java's VecDeltaCodec base changes only when ClientPacketListener processes a position packet.
-        if (player.isBedrockMovement()) syncDesyncClientPosToInterpolationTarget(interpolationData);
     }
 
     private void carryInterpolationTarget(
@@ -1788,18 +1786,6 @@ public class PacketEntity {
         if (oldLocationBox == null) oldLocationBox = new SimpleCollisionBox();
         newPacketLocation.updatePossibleStartingLocation(
                 oldPacketLocation.getPossibleMovementLocationCombined(oldLocationBox));
-    }
-
-    private void syncDesyncClientPosToInterpolationTarget(ReachInterpolationData interpolationData) {
-        if (!interpolationData.usesSteppedInterpolation()
-                && interpolationData == newPacketLocation
-                && interpolationData.hasActiveInterpolationTarget()) {
-            this.desyncClientPos = position(
-                    interpolationData.targetCenterX(),
-                    interpolationData.targetMinY(),
-                    interpolationData.targetCenterZ(),
-                    desyncClientPos);
-        }
     }
 
     /** Where this client tick's interpolation step leaves the entity, read before the tick runs it; null if inexact. */
