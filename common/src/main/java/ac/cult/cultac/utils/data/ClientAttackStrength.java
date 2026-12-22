@@ -25,14 +25,18 @@ public final class ClientAttackStrength {
     private int ticksSinceTouch;
     // Player#lastItemInMainHand
     private SimItemStack lastMainHand = SimItemStack.EMPTY;
+    // Player#lastItemInMainHand before the previous tick's Player#tick
+    private SimItemStack previousLastMainHand = SimItemStack.EMPTY;
 
     /**
      * Player#tick: the ticker increments, then a different main-hand item resets it. A slot the client claimed this
-     * tick may have been selected by a hotbar key in the previous tick, which reset there and incremented here. Any
-     * other change may be the server confirming a client-side change from an earlier tick, so it only lowers the
-     * minimum.
+     * tick may have been selected by a hotbar key in the previous tick, so the maximum is bounded only when the claimed
+     * item differs from the item both before this tick and before the previous tick. Any other change may be the
+     * server confirming a client-side change from an earlier tick, so it only lowers the minimum.
      */
     public void onClientTick(SimItemStack mainHand, boolean claimedSlotChanged) {
+        SimItemStack beforePreviousTick = previousLastMainHand;
+        previousLastMainHand = lastMainHand;
         onClientTickEnd();
         minTicker = Math.min(minTicker + 1, SATURATED);
         maxTicker = Math.min(maxTicker + 1, SATURATED);
@@ -44,7 +48,7 @@ public final class ClientAttackStrength {
         if (!lastMainHand.matches(mainHand)) {
             if (!isSameItem(lastMainHand, mainHand)) {
                 minTicker = 0;
-                if (claimedSlotChanged) maxTicker = Math.min(maxTicker, 1);
+                if (claimedSlotChanged && !isSameItem(beforePreviousTick, mainHand)) maxTicker = Math.min(maxTicker, 1);
             }
             lastMainHand = mainHand.copy();
         } else if (lastMainHand.patch() != mainHand.patch()
@@ -170,6 +174,7 @@ public final class ClientAttackStrength {
         possibleMainHandChange = false;
         unconfirmedHotbarSlots = 0;
         lastMainHand = SimItemStack.EMPTY;
+        previousLastMainHand = SimItemStack.EMPTY;
     }
 
     /**
