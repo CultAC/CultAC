@@ -1510,11 +1510,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             result.setProfileVerboseLog(verbose);
         }
         this.callPredictionEndListeners(result, commit);
-        PredictionCommit reconciledCommit = this.bedrockTeleport == null
-                        && this.player
-                                .getSetbackTeleportUtil()
-                                .bedrockTeleports()
-                                .mustAcknowledgeBedrockTransportTeleport()
+        // A flagged frame is corrected to the engine's own state, so its claim draws the model nowhere.
+        PredictionCommit reconciledCommit = flagged
+                        || this.bedrockTeleport == null
+                                && this.player
+                                        .getSetbackTeleportUtil()
+                                        .bedrockTeleports()
+                                        .mustAcknowledgeBedrockTransportTeleport()
                 ? commit
                 : BedrockMovementEngine.INSTANCE.reconcileCommittedPosition(
                         commit,

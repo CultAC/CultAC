@@ -8,7 +8,6 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import ac.cult.blocksim.data.DataTables;
-import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.bedrock.player.BedrockPlayerState;
 import ac.cult.cultac.bedrock.prediction.BedrockPredictionResult;
@@ -1603,14 +1602,12 @@ public final class OfflineBedrockReplayRunnerTest {
 
     /**
      * A rejected Bedrock frame is corrected by rewinding the client to the engine's own state: no teleport is queued,
-     * and the model stays where it stood at {@code boundary}. It follows the claim by no more than the one step a
-     * tick the model reconciles its position by, to the precision of the stored floats.
+     * and the model stays where it stood at {@code boundary}, to the precision of the stored floats.
      */
     private static void assertHeldAtBoundary(CultPlayer player, Vec3 boundary) {
         assertFalse(player.getSetbackTeleportUtil().isPendingSetback());
-        double step = CultAPI.INSTANCE.getConfigManager().getBedrockMovementPositionReconciliationStep();
         double moved = new Vec3(player.x, player.y, player.z).distanceTo(boundary);
-        assertTrue("moved " + moved, moved <= step + 1.0E-5D);
+        assertTrue("moved " + moved, moved <= 1.0E-5D);
     }
 
     @Test
