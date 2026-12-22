@@ -8,8 +8,8 @@ import java.util.concurrent.Executor;
 import java.util.function.Function;
 
 /**
- * Finds the player a history command names, in order: online anywhere on the network, then this server's identity
- * store, then a UUID typed in full or Mojang's profile API. The roster answers on the calling thread; the identity store
+ * Finds the player a history command names, in order: online anywhere on the network, a UUID typed in full, this
+ * server's identity store, then Mojang's profile API. The roster answers on the calling thread; the identity store
  * is asked on the given executor, and the rest goes through {@link TargetLookup}.
  */
 final class HistoryTargets {
@@ -40,6 +40,7 @@ final class HistoryTargets {
             NetworkPlayer player = online.get();
             return found(player.uuid(), player.name());
         }
+        if (TargetLookup.uuid(input) != null) return lookup.resolve(input);
         return CompletableFuture.supplyAsync(() -> identities.apply(input), executor)
                 .thenCompose(known -> known.isPresent() ? found(known.get(), input) : lookup.resolve(input));
     }

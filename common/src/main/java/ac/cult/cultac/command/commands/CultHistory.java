@@ -8,6 +8,7 @@ import ac.cult.cultac.cloud.labels.LabelClient;
 import ac.cult.cultac.command.BuildableCommand;
 import ac.cult.cultac.command.CloudCommandService;
 import ac.cult.cultac.command.NetworkPlayerArguments;
+import ac.cult.cultac.command.ShownNames;
 import ac.cult.cultac.command.render.HistoryComponentRenderer;
 import ac.cult.cultac.manager.datastore.DataStoreLifecycle;
 import ac.cult.cultac.network.NetworkPlayer;
@@ -28,7 +29,6 @@ import ac.grim.grimac.api.storage.history.HistoryService;
 import ac.grim.grimac.api.storage.history.SessionDetail;
 import ac.grim.grimac.api.storage.history.SessionSummary;
 import ac.grim.grimac.api.storage.history.ViolationEntry;
-import ac.grim.grimac.api.storage.identity.NameResolver;
 import ac.grim.grimac.api.storage.model.PlayerIdentity;
 import ac.grim.grimac.api.storage.query.Cursor;
 import ac.grim.grimac.api.storage.query.Page;
@@ -41,7 +41,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -98,7 +97,7 @@ public class CultHistory implements BuildableCommand {
             Thread.ofVirtual().name("cult-history-lookup-", 0).factory());
     private static final HistoryTargets TARGETS = new HistoryTargets(
             name -> NetworkRouting.current().locate(name),
-            CultHistory::knownUuid,
+            name -> ShownNames.known(name).join(),
             new TargetLookup(name -> null, MojangProfiles.live(), LOOKUPS, TargetLookup.TIMEOUT),
             LOOKUPS);
 
@@ -1021,7 +1020,7 @@ public class CultHistory implements BuildableCommand {
     private static @Nullable UUID resolveTargetUuid(CommandContext<Sender> ctx) {
         String target = ctx.getOrDefault("target", null);
         if (target == null) return null;
-        return resolveUuid(target, CultAPI.INSTANCE.getDataStoreLifecycle(), null);
+        return resolveUuid(target);
     }
 
     /**
@@ -1029,39 +1028,9 @@ public class CultHistory implements BuildableCommand {
      * can synchronously hit profile storage and miss names known only through a
      * shared history backend.
      */
-    private static @Nullable UUID resolveUuid(
-            String name, @Nullable DataStoreLifecycle lifecycle, @Nullable UUID onlineUuid) {
-        if (onlineUuid != null) return onlineUuid;
-        if (lifecycle != null && lifecycle.isLoaded()) {
-            NameResolver resolver = lifecycle.nameResolver();
-            if (resolver != null) {
-                try {
-                    Optional<UUID> hit =
-                            resolver.resolveByName(name).toCompletableFuture().get(2, TimeUnit.SECONDS);
-                    if (hit.isPresent()) return hit.get();
-                } catch (Exception ignored) {
-                }
-            }
-        }
-
-        try {
-            return UUID.fromString(name);
-        } catch (IllegalArgumentException ignored) {
-            return null;
-        }
-    }
-
-    /** A player this server's identity store knows by {@code name}; blocks for up to two seconds. */
-    private static Optional<UUID> knownUuid(String name) {
-        DataStoreLifecycle lifecycle = CultAPI.INSTANCE.getDataStoreLifecycle();
-        if (lifecycle == null || !lifecycle.isLoaded()) return Optional.empty();
-        NameResolver resolver = lifecycle.nameResolver();
-        if (resolver == null) return Optional.empty();
-        try {
-            return resolver.resolveByName(name).toCompletableFuture().get(2, TimeUnit.SECONDS);
-        } catch (Exception unknown) {
-            return Optional.empty();
-        }
+    private static @Nullable UUID resolveUuid(String name) {
+        UUID typed = TargetLookup.uuid(name);
+        return typed != null ? typed : ShownNames.known(name).join().orElse(null);
     }
 
     private static List<Suggestion> rangeSuggestions(int fromInclusive, int toInclusive) {

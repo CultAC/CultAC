@@ -136,7 +136,7 @@ public final class ShownNames {
      * The stored account named {@code name}, read from the player identities alone: the name resolution chain may end in
      * a link that derives a UUID for any name. Empty without an identity store or when it does not answer in time.
      */
-    static CompletableFuture<Optional<UUID>> known(String name) {
+    public static CompletableFuture<Optional<UUID>> known(String name) {
         DataStoreLifecycle lifecycle = CultAPI.INSTANCE.getDataStoreLifecycle();
         if (lifecycle == null || !lifecycle.isLoaded()) return CompletableFuture.completedFuture(Optional.empty());
         CompletableFuture<Optional<UUID>> known = new CompletableFuture<>();
