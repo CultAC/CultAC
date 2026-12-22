@@ -36,7 +36,8 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
     private final int ownerId;
     // Projectile#leftOwner, which checkLeftOwner sets after a move once no box of the owner's tree is near.
     private boolean leftOwner;
-    // Set once the owner's riding tree held more than the local player, for which leftOwner is not modelled.
+    // Set once the owner's riding tree held an entity leftOwner is not modelled for: any passenger before 1.21.11, any
+    // but displays from it.
     private boolean leftOwnerUnknown;
     // Entity#tickCount, which commonTick raises before each tick.
     private int tickCount;
@@ -201,10 +202,18 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
         return owner == null || !player.compensatedEntities.sharesRootVehicleWithSelf(owner, player.compensatedEntities.rootOfSelf());
     }
 
-    /** {@code Projectile#isOutsideOwnerCollisionRange} for an owner riding nothing and carrying nothing. */
+    /**
+     * {@code Projectile#isOutsideOwnerCollisionRange} for an owner riding nothing and carrying nothing, or from 1.21.11
+     * carrying only displays.
+     */
     private void checkLeftOwner(CultPlayer player, @Nullable SimpleCollisionBox self) {
         PacketEntitySelf owner = player.compensatedEntities.getSelf();
-        if (leftOwnerUnknown || self == null || owner.getRiding() != null || !owner.passengers.isEmpty()) {
+        if (leftOwnerUnknown
+                || self == null
+                || owner.getRiding() != null
+                || (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                        ? carriesNonDisplay(owner)
+                        : !owner.passengers.isEmpty())) {
             leftOwnerUnknown = true;
             return;
         }
@@ -216,6 +225,19 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
                 expandTowards(box(player, clientPhysicalPosition), deltaMovement)
                         .inflate(1, 1, 1),
                 self);
+    }
+
+    /**
+     * Whether {@code Entity#getSelfAndPassengers} below {@code vehicle} holds an entity other than a {@code Display}.
+     * {@code Projectile#isOutsideOwnerCollisionRange} tests the {@code EntitySelector.CAN_BE_PICKED} members before 26.4,
+     * which a display never is. A 26.4 client tests every member, and a riding display's box is the point on top of its
+     * vehicle's box, so it meets no box that the vehicle's own misses.
+     */
+    private static boolean carriesNonDisplay(PacketEntity vehicle) {
+        for (PacketEntity passenger : vehicle.passengers) {
+            if (!passenger.isDisplay() || carriesNonDisplay(passenger)) return true;
+        }
+        return false;
     }
 
     private SimpleCollisionBox box(CultPlayer player, Vec3 position) {

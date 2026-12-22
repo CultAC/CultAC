@@ -40,6 +40,7 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.ClientComponentRegistries;
 import ac.cult.cultac.utils.math.Vec3;
@@ -333,6 +334,109 @@ class EntityInteractionVisibilityTest {
             setup.clientTick();
             assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
             assertEquals(70.85543526, setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition.y, 1.0E-6);
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void displaysRidingTheOwnerLeaveItsChargeLandingOnTheOwner(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            // A gliding player's own charge struck down onto them, with a text display riding the player and an item
+            // display riding that. From the second strike each move enters the player's box grown by computeMargin, so
+            // the charge rests 0.9 above the player's feet, around the 0.4 eye.
+            fallingOntoGlidingOwner(setup, "minecraft:text_display", "minecraft:item_display");
+            assertFalse(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            assertEquals(108.8810791015625, setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition.y, 1.0E-6);
+            setup.place(4.6903686523438, 107.9810791015625, .453659057617);
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void aPickablePassengerOfTheOwnerLeavesItsChargeOnItsFreePath(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            fallingOntoGlidingOwner(setup, "minecraft:cow");
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            assertEquals(104.578955093, setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition.y, 1.0E-6);
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("clients")
+    void aPickableRidingADisplayOnTheOwnerLeavesItsChargeOnItsFreePath(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            fallingOntoGlidingOwner(setup, "minecraft:text_display", "minecraft:cow");
+            assertTrue(setup.route(42, InteractAction.INTERACT_AT).isCancelled());
+            assertEquals(104.578955093, setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition.y, 1.0E-6);
+        }
+    }
+
+    @Test
+    void aDisplayRidingTheOwnerBefore1_21_11LeavesItsChargeOnItsFreePath() throws Exception {
+        double[] y = new double[2];
+        String[] passengers = {"minecraft:text_display", "minecraft:cow"};
+        for (int i = 0; i < passengers.length; i++) {
+            try (var setup = new Setup(ProtocolVersion.MODEL)) {
+                JavaTickFixture.setField(CultPlayer.class, setup.player, "resolvedClientVersion", ClientVersion.V_1_21_9);
+                fallingOntoGlidingOwner(setup, passengers[i]);
+                y[i] = setup.player.compensatedEntities.getEntity(42).clientPhysicalPosition.y;
+            }
+        }
+        assertEquals(y[1], y[0], 1.0E-9);
+        assertTrue(y[0] < 108.8810791015625 - 0.5);
+    }
+
+    /** Spawns each passenger riding the one before it, the first riding the player. */
+    private static void fallingOntoGlidingOwner(Setup setup, String... passengers) {
+        var entities = setup.player.compensatedEntities;
+        setup.player.pose = Pose.FALL_FLYING;
+        setup.place(.6141510009766, 91.27040100097656, -.008255004883);
+        PacketEntity vehicle = entities.getSelf();
+        for (int i = 0; i < passengers.length; i++) {
+            int id = 43 + i * 10;
+            setup.spawn(id, passengers[i], new Vec3d(.6141510009766, 91.27040100097656, -.008255004883), new Vec3d(0, 0, 0));
+            entities.getEntity(id).mount(vehicle);
+            vehicle = entities.getEntity(id);
+        }
+        setup.spawn(
+                42,
+                "minecraft:wind_charge",
+                new Vec3d(.29150390625, 120.674072265625, .857421875),
+                new Vec3d(0, 1.2009390534424824, 0),
+                setup.player.entityID);
+        setup.clientTick();
+        setup.motion(42, new Vec3d(0, -1.1000427272172373, 0));
+        setup.power(42, .1);
+        setup.sync(42, new Vec3d(.29150390625, 125.57861328125, .857421875));
+        // Each row: the position the tick sends.
+        double[][] beforeSecondStrike = {
+            {.3648376464844, 124.75331115722656, .75685119629},
+            {.4259033203125, 123.64302062988281, .678787231445},
+            {.4769744873047, 122.47653198242188, .61846923828},
+            {.5197906494141, 121.25497436523438, .572067260742},
+            {.5556640625, 119.97944641113281, .536544799805}
+        };
+        double[][] afterSecondStrike = {
+            {.5855255126953, 118.65115356445312, .509521484375},
+            {.6104583740234, 117.27113342285156, .489135742188},
+            {.6313323974609, 115.84042358398438, .47393798828},
+            {.64892578125, 114.36033630371094, .4630279541},
+            {.6633911132812, 112.83277893066406, .455978393555},
+            {.6749267578125, 111.25941467285156, .45230102539},
+            {.6838684082031, 109.64164733886719, .451583862305},
+            {.6903686523438, 107.9810791015625, .453659057617}
+        };
+        for (double[] at : beforeSecondStrike) {
+            setup.place(at[0], at[1], at[2]);
+            setup.clientTick();
+        }
+        setup.motion(42, new Vec3d(0, -1.4999694805591162, 0));
+        setup.power(42, .1);
+        setup.sync(42, new Vec3d(.29150390625, 120.1787109375, .857421875));
+        for (double[] at : afterSecondStrike) {
+            setup.place(at[0], at[1], at[2]);
+            setup.clientTick();
         }
     }
 
