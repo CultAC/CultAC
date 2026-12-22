@@ -309,7 +309,7 @@ public class PacketEntityHook extends PacketEntity {
         while (true) {
             BlockPos above = cell.above();
             var next = ClientFluidQueries.fluidAt(player.compensatedWorld, above);
-            if (next.isEmpty() || above.getY() > cell.getY() + 64) break;
+            if (next.isEmpty()) break;
             cell = above;
             fluid = next;
         }
