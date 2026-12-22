@@ -255,5 +255,6 @@ public final class PlayerToggleStoreImpl implements PlayerToggleStore {
     @Override
     public void shutdown() {
         if (ownsScheduler) scheduler.shutdownNow();
+        slots.forEach((uuid, slot) -> flushDirty(slot, uuid));
     }
 }

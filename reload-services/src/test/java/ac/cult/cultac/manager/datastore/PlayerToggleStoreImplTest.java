@@ -4,10 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import ac.grim.grimac.api.storage.DataStore;
+import ac.grim.grimac.api.storage.category.Categories;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.util.UUID;
@@ -58,5 +62,18 @@ class PlayerToggleStoreImplTest {
         } finally {
             toggles.shutdown();
         }
+    }
+
+    @Test
+    void shutdownWritesATogglePendingItsFlushOnce() {
+        DataStore store = mock(DataStore.class);
+        var toggles = new PlayerToggleStoreImpl(
+                store, Logger.getAnonymousLogger(), PlayerToggleStoreImpl.defaultScheduler(), 60_000, true);
+        toggles.applyUserToggle(UUID.randomUUID(), PlayerToggleStore.KEY_ALERTS, true);
+        verify(store, never()).submit(any(), any());
+
+        toggles.shutdown();
+        toggles.shutdown();
+        verify(store).submit(eq(Categories.SETTING), any());
     }
 }
