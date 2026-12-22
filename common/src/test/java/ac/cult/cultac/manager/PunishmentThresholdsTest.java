@@ -7,6 +7,9 @@ import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.impl.cloud.CloudCombat;
+import ac.cult.cultac.checks.impl.cloud.CloudFlagCheck;
+import ac.cult.cultac.checks.impl.cloud.CloudFlagCheckTest;
 import ac.cult.cultac.platform.api.PlatformLoader;
 import ac.cult.cultac.platform.api.PlatformServer;
 import ac.cult.cultac.platform.api.scheduler.GlobalRegionScheduler;
@@ -26,6 +29,7 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.yaml.snakeyaml.Yaml;
 
 class PunishmentThresholdsTest {
     private final ConfigManager config = mock(ConfigManager.class);
@@ -56,6 +60,76 @@ class PunishmentThresholdsTest {
     @BeforeAll
     static void bootstrap() {
         OfflineCultTestBootstrap.installConfig();
+    }
+
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    void existingCloudRulesKeepAlertsSeparateFromConsoleCommandsAcrossConnections() throws Exception {
+        Map<String, Object> rules = new Yaml().load("""
+                Punishments:
+                  Cloud:
+                    checks: [Cloud, ThresholdProbe]
+                    remove-violations-after: 300
+                    commands:
+                      - "1:1 [alert]"
+                      - "5:0 [alert]"
+                      - "1:1 kick probe"
+                      - "2:0 ban probe"
+                  Custom:
+                    checks: [Experimental]
+                    commands:
+                      - "1:1 alias probe"
+                """);
+        Map<String, Object> groups = (Map<String, Object>) rules.get("Punishments");
+        when(config.getStringListElse(eq("Punishments"), any())).thenReturn((List) new ArrayList<>(groups.values()));
+        when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        List<CloudFlagCheck> checks = new ArrayList<>();
+        for (String id : CloudFlagCheckTest.NAMES) {
+            checks.add(CloudFlagCheck.of(id).getConstructor(CultPlayer.class).newInstance(player));
+        }
+        List<Check> available = new ArrayList<>(checks);
+        available.add(check);
+        doReturn(available).when(player).getChecks();
+        List<String> ran = new ArrayList<>();
+        try (var ignored = platform(ran, new AtomicBoolean(true))) {
+            PunishmentManager first = new PunishmentManager(player, () -> now, ledger);
+            first.reload(config);
+            for (CloudFlagCheck cloud : checks) {
+                if (!cloud.getCheckName().endsWith("Experimental")) continue;
+                first.handleViolation(cloud);
+                first.handleAlert(player, "", cloud);
+            }
+            first.deliverWaiting();
+            assertEquals(List.of("vl 1", "vl 1", "vl 1", "vl 1"), alerts());
+            assertEquals(List.of(), ran);
+            first.release();
+
+            PunishmentManager next = new PunishmentManager(player, () -> now, ledger);
+            next.reload(config);
+            Check stable = checks.stream().filter(CloudCombat.class::isInstance).findFirst().orElseThrow();
+            next.handleViolation(stable);
+            next.handleAlert(player, "", stable);
+            assertEquals(List.of("kick probe"), ran);
+            assertEquals(6, alerts().size()); // Both alerts fired on the fifth flag, across the reconnect.
+            next.handleViolation(stable);
+            next.handleAlert(player, "", stable);
+            assertEquals(List.of("kick probe", "kick probe", "ban probe"), ran);
+            assertEquals(7, alerts().size());
+
+            ran.clear();
+            next.reload(config);
+            Check experimental =
+                    checks.stream().filter(CloudFlagCheck::alertsOnly).findFirst().orElseThrow();
+            next.handleViolation(experimental);
+            next.handleAlert(player, "", experimental);
+            assertEquals(List.of(), ran);
+            flag(next);
+            assertEquals(List.of("kick probe"), ran);
+            next.handleViolation(stable);
+            next.handleAlert(player, "", stable);
+            assertEquals(List.of("kick probe", "kick probe", "ban probe"), ran);
+            next.release();
+        }
     }
 
     @Test
