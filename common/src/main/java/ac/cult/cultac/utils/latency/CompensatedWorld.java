@@ -39,7 +39,6 @@ import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
 import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
-import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -126,9 +125,6 @@ public class CompensatedWorld {
     private final Long2ObjectOpenHashMap<List<BlockPos>> refusedUnapplied = new Long2ObjectOpenHashMap<>();
     // The positions of refusedUnapplied whose predicted block stands against no block the server holds.
     private final LongOpenHashSet refusedUnsupported = new LongOpenHashSet();
-    // Per position, the newest update sent before the acknowledgement that ended its prediction. The client holds
-    // every older one back until that acknowledgement, which leaves this one's state.
-    private final Long2LongOpenHashMap answeredWith = new Long2LongOpenHashMap();
     // A view's exchange writes states the client or the server already holds: no block entity, piston or terrain
     // listener learns of it.
     private boolean viewWrite;
@@ -839,7 +835,6 @@ public class CompensatedWorld {
         rests = false;
         metUnanswered.clear();
         enteredUnanswered.clear();
-        answeredWith.clear();
         refusedUnapplied.clear();
         refusedUnsupported.clear();
         unsentSlotStart.clear();
@@ -963,16 +958,6 @@ public class CompensatedWorld {
 
     private static boolean isAir(int state) {
         return DataTables.defaults().registry().facts(state).has(StateFacts.AIR);
-    }
-
-    /** Whether the update {@code id} for {@code position} was sent before the one {@link #serverAnswered} applied. */
-    private boolean answeredAfter(long position, long id) {
-        if (answeredWith.isEmpty()) return false;
-        long newest = answeredWith.get(position);
-        if (newest == 0L) return false;
-        if (id < newest) return true;
-        answeredWith.remove(position);
-        return false;
     }
 
     /**
@@ -1339,7 +1324,7 @@ public class CompensatedWorld {
                 position, ViaClientBlockShapeMappings.clientBlockStateId(player, stateIdOrAir(state)));
         int queuedLevel = level;
         player.latencyUtils.addRealTimeTask(transaction, () -> {
-            if (!answeredAfter(position, id) && queuedLevel == level)
+            if (queuedLevel == level)
                 handleServerBlockUpdate(x, y, z, state, transaction);
             serverBlockView.applied(position, id);
         });
@@ -1356,7 +1341,7 @@ public class CompensatedWorld {
             update.runUpdates((x, y, z, state) -> {
                 long position = BlockPos.asLong(x, y, z);
                 long id = ids[applied[0]++];
-                if (!answeredAfter(position, id) && queuedLevel == level) {
+                if (queuedLevel == level) {
                     handleServerBlockUpdate(x, y, z, state, transaction);
                 }
                 serverBlockView.applied(position, id);
