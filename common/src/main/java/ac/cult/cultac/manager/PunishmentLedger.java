@@ -127,12 +127,31 @@ final class PunishmentLedger {
     }
 
     /** A group's flags and commands, apart from the checks of a connection. */
-    record GroupState(List<ParsedCommand> commands, ViolationWindow violations, int removeViolationsAfter) {
+    record GroupState(
+            List<ParsedCommand> commands,
+            ViolationWindow violations,
+            int removeViolationsAfter,
+            @Nullable GroupState notifications) {
+        // A mixed group needs two independent windows, including across disconnects. Only built-in actions
+        // may use the window containing experimental flags. Console commands can have arbitrary aliases.
+        static GroupState create(List<ParsedCommand> commands, int lifetime, boolean includesAlertsOnly) {
+            GroupState notifications = null;
+            if (includesAlertsOnly && commands.stream().anyMatch(command -> !command.builtin())) {
+                List<ParsedCommand> actions = commands.stream().filter(ParsedCommand::builtin).toList();
+                if (!actions.isEmpty()) {
+                    notifications = new GroupState(actions, new ViolationWindow(), lifetime, null);
+                    commands.removeIf(ParsedCommand::builtin);
+                }
+            }
+            return new GroupState(commands, new ViolationWindow(), lifetime, notifications);
+        }
+
         /** Drops what is older than the window and the runs waiting for a server; true when something is left. */
         boolean age(long now) {
             synchronized (violations) {
                 violations.expire(now, removeViolationsAfter);
                 boolean holds = violations.size() > 0;
+                if (notifications != null) holds |= notifications.age(now);
                 for (ParsedCommand command : commands) {
                     command.waiting = null;
                     if (command.interval > 0 || command.executeCount == 0) continue;
@@ -147,7 +166,7 @@ final class PunishmentLedger {
             }
         }
 
-        private boolean runsConsoleCommands() {
+        boolean runsConsoleCommands() {
             for (ParsedCommand command : commands) {
                 if (!command.builtin()) return true;
             }

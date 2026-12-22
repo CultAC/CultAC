@@ -366,7 +366,7 @@ public abstract class LeasedJobs<J> {
         return value.getAsLong();
     }
 
-    private HttpRequest.Builder request(String path) {
+    protected HttpRequest.Builder request(String path) {
         return CloudHttp.request(base, path, apiKey);
     }
 

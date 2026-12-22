@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.info;
 
 import ac.cult.cultac.checks.CheckNames;
+import ac.cult.cultac.checks.impl.cloud.CloudFlagCheck;
 import ac.cult.cultac.manager.BanCommand;
 import ac.cult.cultac.manager.PunishmentRules;
 import ac.grim.grimac.api.config.ConfigManager;
@@ -117,9 +118,14 @@ public final class CheckPolicy {
         String name = entry.name(nameVersion).toLowerCase(Locale.ROOT);
         String altName = entry.altName();
         if (altName != null) altName = altName.toLowerCase(Locale.ROOT);
+        Class<? extends CloudFlagCheck> cloud = CloudFlagCheck.of(entry.name());
+        boolean alertsOnly = cloud != null && CloudFlagCheck.alertsOnly(cloud);
         List<Group> matched = new ArrayList<>();
         for (Group group : groups) {
-            if (PunishmentRules.holds(group.selectors(), name, altName)) matched.add(group);
+            if (!PunishmentRules.holds(group.selectors(), name, altName)) continue;
+            matched.add(alertsOnly && !group.actions().isEmpty()
+                    ? new Group(group.selectors(), group.alertAt(), group.recorded(), group.webhook(), List.of())
+                    : group);
         }
         return new Status(List.copyOf(matched));
     }

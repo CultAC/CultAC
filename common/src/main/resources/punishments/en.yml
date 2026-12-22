@@ -156,7 +156,7 @@ Punishments:
     commands:
       - "20:40 [alert]"
       - "1:1 [log]"
-  # Gladiator Cloud's findings, a violation each. Add your ban or kick command here to punish on them.
+  # Stable cloud flags can run commands. Experimental flags only count toward built-in notifications and logs.
   Cloud:
     remove-violations-after: 1800
     checks:
