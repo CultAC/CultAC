@@ -87,7 +87,15 @@ public class PunishmentManager implements ConfigReloadable {
 
     @Override
     public void reload(ConfigManager config) {
-        List<?> punish = config.getStringListElse("Punishments", new ArrayList<>());
+        List<?> punish;
+        AlertModules modules;
+        Object configured;
+        // Pair the rules with their module definitions across an in-place file reload.
+        synchronized (config) {
+            punish = config.getStringListElse("Punishments", new ArrayList<>());
+            modules = config instanceof ConfigManagerFileImpl file ? file.alertModules() : AlertModules.EMPTY;
+            configured = CheckNames.written(config, "Punishments");
+        }
         experimentalSymbol = config.getStringElse("experimental-symbol", "*");
 
         warning = config.getStringElse("warning-format", "<yellow>Please check your movement.</yellow>");
@@ -100,7 +108,6 @@ public class PunishmentManager implements ConfigReloadable {
                 config.getStringElse("alerts-format-proxy", EnglishDefaults.string("messages", "alerts-format-proxy"));
 
         PunishmentRules rules = PunishmentRules.parse(punish);
-        AlertModules modules = config instanceof ConfigManagerFileImpl file ? file.alertModules() : AlertModules.EMPTY;
         groups.clear();
 
         AbstractCheck[] known = player.getChecks().toArray(new AbstractCheck[0]);
@@ -155,7 +162,6 @@ public class PunishmentManager implements ConfigReloadable {
                 fresh.add(GroupState.create(parsed, rule.removeViolationsAfter() * 1000, includesAlertsOnly));
             }
             List<GroupState> states = counted(rules.groups(), fresh);
-            Object configured = CheckNames.written(config, "Punishments");
             var entries = configured instanceof Map<?, ?> named
                     ? new ArrayList<>(named.entrySet())
                     : List.<Map.Entry<?, ?>>of();
@@ -461,7 +467,7 @@ public class PunishmentManager implements ConfigReloadable {
                                             check);
                                     if (testMode) { // secret test mode
                                         if (verboseListeners == null
-                                                || verboseListeners.players().contains(player.platformPlayer)) {
+                                                || !verboseListeners.players().contains(player.platformPlayer)) {
                                             player.sendMessage(message);
                                         }
                                     } else {
@@ -551,12 +557,13 @@ public class PunishmentManager implements ConfigReloadable {
         return null;
     }
 
-    /** Whether punishments.yml commands other than the built-in actions are withheld for {@code player}. */
-    private static boolean withheld(CultPlayer player, ParsedCommand command) {
+    /** Withhold console commands and module UI directed at a protected player. */
+    private boolean withheld(CultPlayer player, ParsedCommand command) {
         return (player.isObserveOnly() || player.isPunishmentsPaused() || player.isImmune())
                 && (!command.builtin()
                         || command.action().equals("[warn]")
-                        || (command.step != null && command.step.personal()));
+                        || (command.step != null
+                                && command.step.effectiveTarget(testMode) == AlertModules.Target.PLAYER));
     }
 
     /**
@@ -769,7 +776,10 @@ class ParsedCommand {
     private long nextAllowed;
 
     boolean custom() {
-        return step != null && step.type() != AlertModules.Type.COMMAND && step.type() != AlertModules.Type.LOG;
+        return step != null
+                && alertFormat == null
+                && step.type() != AlertModules.Type.COMMAND
+                && step.type() != AlertModules.Type.LOG;
     }
 
     boolean builtin() {
@@ -815,7 +825,7 @@ class ParsedCommand {
         BanCommand ban = BanCommand.parse(command);
         this.command = ban.command();
         this.bans = ban.ban();
-        this.alertFormat = alertFormat;
+        this.alertFormat = step != null && step.staffChat() ? step.message() : alertFormat;
         this.nextBoundary = threshold;
     }
 

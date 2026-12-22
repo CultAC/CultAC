@@ -20,7 +20,9 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import lombok.Getter;
+import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.text.Component;
+import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Registry;
 import org.bukkit.attribute.Attribute;
@@ -109,6 +111,14 @@ public class BukkitPlatformPlayer extends BukkitCultEntity implements PlatformPl
     @Override
     public int getEntityId() {
         return bukkitPlayer.getEntityId();
+    }
+
+    @Override
+    public void hideBossBarOnRetirement(BossBar bar) {
+        Player player = bukkitPlayer;
+        if (Bukkit.isOwnedByCurrentRegion(player)) player.hideBossBar(bar);
+        else FoliaCompatUtil.runTaskForEntity(
+                player, CultACBukkitLoaderPlugin.LOADER, () -> player.hideBossBar(bar), null, 1);
     }
 
     @Override

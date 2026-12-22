@@ -13,6 +13,7 @@ import ac.cult.cultac.platform.api.sender.Sender;
 import ac.cult.cultac.utils.anticheat.MessageUtil;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import net.kyori.adventure.text.Component;
 import org.incendo.cloud.Command;
 import org.incendo.cloud.CommandManager;
@@ -32,7 +33,7 @@ public class CultAlerts implements BuildableCommand {
                 .permission("cult.testwebhook")
                 .required("module", StringParser.stringParser())
                 .required("target", arguments.singlePlayerSelectorParser())
-                .handler(context -> {
+                .futureHandler(context -> {
                     var selector = context.<PlayerSelector>get("target");
                     var player = CultAPI.INSTANCE
                             .getPlayerDataManager()
@@ -41,10 +42,11 @@ public class CultAlerts implements BuildableCommand {
                             || !(CultAPI.INSTANCE.getConfigManager().getConfig()
                                     instanceof ConfigManagerFileImpl files)) {
                         context.sender().sendMessage(Component.text("No tracked player or alerts.yml available."));
-                        return;
+                        return CompletableFuture.completedFuture(null);
                     }
                     String module = context.get("module");
-                    player.runSafely(() -> files.alertModules().preview(module, player, context.sender()));
+                    return files.alertModules()
+                            .preview(module, player, context.sender(), CultAPI.INSTANCE.getDiscordManager());
                 }));
         for (AlertScope each : AlertScope.values()) {
             commandManager.command(alerts.literal(each.id(), Description.of("Set whose alerts reach the sender"))

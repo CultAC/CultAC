@@ -32,6 +32,7 @@ import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.jetbrains.annotations.Nullable;
@@ -98,6 +99,14 @@ final class VelocityPlayer implements PlatformPlayer {
     @Override
     public String getName() {
         return player.getUsername();
+    }
+
+    @Override
+    public void hideBossBarOnRetirement(BossBar bar) {
+        var current = connection;
+        Player audience = player;
+        if (current == null || current.owner().inEventLoop()) audience.hideBossBar(bar);
+        else current.owner().execute(() -> audience.hideBossBar(bar));
     }
 
     @Override

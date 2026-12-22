@@ -125,6 +125,41 @@ class DiscordManagerQueueTest {
     }
 
     @Test
+    void failingNormalWebhookDoesNotBlockUrgentAlertsOrLoseThemAcrossReload() {
+        URI urgent = URI.create("https://discord.com/api/webhooks/2/urgent");
+        var destinations = new DiscordManager.WebhookDestinations(() -> new DiscordManager.WebhookQueue(
+                (uri, body) -> respond(uri.equals(WEBHOOK) ? 503 : 204, Map.of()),
+                () -> now,
+                Logger::getAnonymousLogger));
+        destinations.configure(WEBHOOK, urgent);
+        var failed = destinations.add(WEBHOOK, alert("Normal"));
+        destinations.tick();
+        var sent = destinations.add(urgent, alert("Urgent"));
+        destinations.configure(WEBHOOK, urgent);
+        destinations.tick();
+        assertTrue(sent.getNow(false));
+        assertFalse(failed.isDone());
+        destinations.configure(null, urgent);
+        assertFalse(failed.getNow(true));
+        assertFalse(destinations.add(WEBHOOK, alert("Retired")).getNow(true));
+    }
+
+    @Test
+    void sharedDestinationKeepsOneRateLimitAcrossAlertLevels() {
+        var destinations = new DiscordManager.WebhookDestinations(() -> queue);
+        destinations.configure(WEBHOOK, WEBHOOK);
+        script.add(() -> respond(429, Map.of("Retry-After", "2")));
+        destinations.add(WEBHOOK, alert("Normal"));
+        destinations.tick();
+        var urgent = destinations.add(WEBHOOK, alert("Urgent"));
+        destinations.tick();
+        assertEquals(1, sentAt.size());
+        assertFalse(urgent.isDone());
+        destinations.configure(null, null);
+        assertFalse(urgent.getNow(true));
+    }
+
+    @Test
     void serverErrorIsRetried() {
         script.add(() -> respond(503, Map.of()));
         CompletableFuture<Boolean> result = queue.add(WEBHOOK, alert("Alice"));

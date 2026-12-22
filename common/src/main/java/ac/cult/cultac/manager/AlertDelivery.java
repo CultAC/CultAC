@@ -6,6 +6,7 @@ import ac.cult.cultac.manager.AlertModules.Target;
 import ac.cult.cultac.manager.AlertModules.Type;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.runtime.RuntimeEnvironment;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.MessageUtil;
 import java.time.Duration;
@@ -18,6 +19,12 @@ import net.kyori.adventure.title.Title;
 
 /** Render on the subject's packet thread, then schedule UI operations on the recipient's owner. */
 final class AlertDelivery {
+    private static final AlertBossBars BARS = new AlertBossBars();
+
+    static {
+        RuntimeEnvironment.track(BARS, BARS::retire);
+    }
+
     private AlertDelivery() {}
 
     static boolean send(CultPlayer player, Step step, boolean testMode, BiFunction<String, Boolean, String> render) {
@@ -31,11 +38,7 @@ final class AlertDelivery {
             api.getAlertManager().forwardAlert(MessageUtil.relayed(message));
             return false;
         }
-        Target target = testMode ? Target.PLAYER : step.target();
-        if (target == Target.STAFF && step.type() == Type.CHAT) {
-            api.getAlertManager().sendAlert(player, message, null);
-            return true;
-        }
+        Target target = step.effectiveTarget(testMode);
         Component subtitle = MessageUtil.miniMessage(render.apply(step.subtitle(), true));
         Consumer<PlatformPlayer> send = recipient -> {
             if (recipient == null) return;
@@ -65,13 +68,12 @@ final class AlertDelivery {
                                                 Duration.ZERO, Duration.ofMillis(50L * step.ticks()), Duration.ZERO)));
                             case BOSSBAR -> {
                                 BossBar bar = BossBar.bossBar(message, 1, step.color(), BossBar.Overlay.PROGRESS);
-                                audience.showBossBar(bar);
-                                scheduler.runDelayed(
+                                BARS.show(
                                         recipient,
-                                        api.getGrimPlugin(),
-                                        () -> audience.hideBossBar(bar),
-                                        null,
-                                        step.ticks());
+                                        audience,
+                                        bar,
+                                        hide -> scheduler.runDelayed(
+                                                recipient, api.getGrimPlugin(), hide, hide, step.ticks()));
                             }
                             default -> throw new IllegalStateException("Unexpected alert audience");
                         }

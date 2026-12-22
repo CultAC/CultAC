@@ -17,6 +17,32 @@ class AlertFilesTest {
     }
 
     @Test
+    void malformedModulesLeaveThePreviousPunishmentRulesInPlace(@TempDir Path dir) throws Exception {
+        Path generation = dir.resolve("generation");
+        var config = new ConfigManagerFileImpl(generation.toFile(), dir);
+        config.reload();
+        var modules = config.alertModules();
+        String rules =
+                config.getStringListElse("Punishments", java.util.List.of()).toString();
+        Path file = generation.resolve("punishments.yml");
+        String changed = Files.readString(file).replace("[alert]", "[NEXT]");
+        assertTrue(changed.contains("[NEXT]"));
+        Files.writeString(file, changed);
+        Files.writeString(generation.resolve("alerts.yml"), "NEXT: [");
+        assertThrows(RuntimeException.class, config::reload);
+        assertSame(modules, config.alertModules());
+        assertEquals(
+                rules,
+                config.getStringListElse("Punishments", java.util.List.of()).toString());
+        Files.writeString(generation.resolve("alerts.yml"), "NEXT: {actions: [{type: LOG}]}");
+        config.reload();
+        assertNotSame(modules, config.alertModules());
+        assertTrue(config.getStringListElse("Punishments", java.util.List.of())
+                .toString()
+                .contains("[NEXT]"));
+    }
+
+    @Test
     void publishesDefaultsAndReloadsCustomModulesWithoutMergingTheirKeys(@TempDir Path dir) throws Exception {
         var fresh = new ConfigManagerFileImpl(dir.resolve("generation").toFile(), dir);
         fresh.reload();

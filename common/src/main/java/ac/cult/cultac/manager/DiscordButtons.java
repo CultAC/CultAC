@@ -24,6 +24,8 @@ final class DiscordButtons {
     private final String guild;
     private final String channel;
     private final LinkedHashMap<String, Card> active = new LinkedHashMap<>();
+    // All confirmations of a card share one reservation and one result, bounded by the card lifetime.
+    private final Map<String, String> outcomes = new HashMap<>();
     private volatile boolean stopped;
 
     record Subject(UUID uuid, String name, String check, int vl) {}
@@ -33,9 +35,11 @@ final class DiscordButtons {
 
     private record Card(Subject subject, List<Button> buttons, long expires, String owner, String parent) {}
 
-    record Decision(String reply, JsonArray controls, Subject subject, Button button, String moderator) {
+    private record Claim(String key, String root) {}
+
+    record Decision(String reply, JsonArray controls, Subject subject, Button button, String moderator, Claim claim) {
         Decision(String reply) {
-            this(reply, null, null, null, null);
+            this(reply, null, null, null, null, null);
         }
     }
 
@@ -87,6 +91,7 @@ final class DiscordButtons {
     synchronized void stop() {
         stopped = true;
         active.clear();
+        outcomes.clear();
     }
 
     synchronized JsonArray controls(Subject subject, List<Button> buttons, boolean preview, long now) {
@@ -98,7 +103,9 @@ final class DiscordButtons {
 
     private void remember(String key, Card card, long now) {
         while (!active.isEmpty()
-                && (active.size() >= 4096 || active.firstEntry().getValue().expires <= now)) active.pollFirstEntry();
+                && (active.size() >= 4096 || active.firstEntry().getValue().expires <= now)) {
+            outcomes.remove(active.pollFirstEntry().getKey());
+        }
         active.put(key, card);
     }
 
@@ -147,6 +154,9 @@ final class DiscordButtons {
         Button button = card.buttons.get(index);
         if (Collections.disjoint(roles, button.roles) || (card.owner != null && !card.owner.equals(moderator)))
             return new Decision("Permission denied.");
+        String root = card.parent == null ? parts[1] : card.parent;
+        String outcome = outcomes.get(root);
+        if (outcome != null) return new Decision(outcome);
         Subject subject = card.subject;
         if (button.action.equals("profile"))
             return new Decision(subject.name + " • " + subject.uuid + " • " + subject.check + " • VL " + subject.vl);
@@ -161,11 +171,26 @@ final class DiscordButtons {
                     components(key, List.of(button), false),
                     null,
                     null,
-                    moderator);
+                    moderator,
+                    null);
         }
-        active.remove(parts[1]);
-        if (card.parent != null) active.remove(card.parent);
-        return new Decision(null, null, subject, button, moderator);
+        outcomes.put(root, "Waiting for Discord acknowledgement.");
+        return new Decision(null, null, subject, button, moderator, new Claim(parts[1], root));
+    }
+
+    private synchronized boolean begin(Claim claim, boolean acknowledged, long now) {
+        Card card = active.get(claim.key);
+        if (!acknowledged || stopped || card == null || card.expires <= now || !active.containsKey(claim.root)) {
+            outcomes.remove(claim.root);
+            return false;
+        }
+        outcomes.put(claim.root, "Action accepted. Waiting for the server.");
+        return true;
+    }
+
+    private synchronized void recordOutcome(Claim claim, String text) {
+        // A failed response edit must never make a dispatched command available for a second run.
+        outcomes.replace(claim.root, text);
     }
 
     void interaction(JsonObject event) {
@@ -177,6 +202,9 @@ final class DiscordButtons {
             String actor = member.getAsJsonObject("user").get("id").getAsString();
             Set<String> roles = new HashSet<>();
             for (JsonElement role : member.getAsJsonArray("roles")) roles.add(role.getAsString());
+            String token = event.get("token").getAsString();
+            String callback = "interactions/" + event.get("id").getAsString() + "/" + token + "/callback";
+            String edit = "webhooks/" + event.get("application_id").getAsString() + "/" + token + "/messages/@original";
             Decision result = decide(
                     id,
                     event.get("guild_id").getAsString(),
@@ -184,24 +212,31 @@ final class DiscordButtons {
                     actor,
                     roles,
                     System.currentTimeMillis());
-            String token = event.get("token").getAsString();
-            String callback = "interactions/" + event.get("id").getAsString() + "/" + token + "/callback";
-            String edit = "webhooks/" + event.get("application_id").getAsString() + "/" + token + "/messages/@original";
             JsonObject data = response(result.reply);
             data.addProperty("flags", 64);
             if (result.controls != null) data.add("components", result.controls);
             JsonObject envelope = new JsonObject();
             envelope.addProperty("type", result.button == null ? 4 : 5);
             envelope.add("data", data);
-            request("POST", callback, envelope)
-                    .thenCompose(ok -> {
-                        if (!ok || stopped || result.button == null) return CompletableFuture.completedFuture(ok);
-                        return execute(result).thenCompose(text -> request("PATCH", edit, response(text)));
-                    })
-                    .whenComplete((ok, error) -> {
-                        if (error != null || !Boolean.TRUE.equals(ok))
-                            LogUtil.warn("Discord interaction response failed.");
-                    });
+            request("POST", callback, envelope).whenComplete((ok, error) -> {
+                boolean accepted = Boolean.TRUE.equals(ok);
+                if (result.claim == null) {
+                    if (!accepted) LogUtil.warn("Discord interaction response failed.");
+                    return;
+                }
+                if (!begin(result.claim, accepted, System.currentTimeMillis())) {
+                    if (!accepted) LogUtil.warn("Discord callback failed before execution. No action started.");
+                    else report(edit, "Card expired. No action started.");
+                    return;
+                }
+                CompletableFuture.completedFuture(result)
+                        .thenCompose(this::execute)
+                        .whenComplete((text, failure) -> {
+                            String outcome = failure == null ? text : "Server outcome unknown. Check the log.";
+                            recordOutcome(result.claim, outcome);
+                            report(edit, outcome);
+                        });
+            });
         } catch (RuntimeException invalid) {
             LogUtil.warn("Invalid Discord interaction.");
         }
@@ -218,15 +253,25 @@ final class DiscordButtons {
         return result;
     }
 
+    private void report(String edit, String outcome) {
+        request("PATCH", edit, response(outcome)).whenComplete((ok, error) -> {
+            if (!Boolean.TRUE.equals(ok)) LogUtil.warn("Discord could not display the action result: " + outcome);
+        });
+    }
+
     private CompletableFuture<Boolean> request(String method, String path, JsonObject data) {
-        var request = HttpRequest.newBuilder(URI.create(API + path))
-                .timeout(Duration.ofSeconds(5))
-                .header("User-Agent", DiscordButtons.USER_AGENT)
-                .header("Content-Type", "application/json")
-                .method(method, HttpRequest.BodyPublishers.ofString(data.toString()))
-                .build();
-        return http.sendAsync(request, HttpResponse.BodyHandlers.discarding())
-                .thenApply(r -> r.statusCode() >= 200 && r.statusCode() < 300);
+        try {
+            var request = HttpRequest.newBuilder(URI.create(API + path))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("User-Agent", DiscordButtons.USER_AGENT)
+                    .header("Content-Type", "application/json")
+                    .method(method, HttpRequest.BodyPublishers.ofString(data.toString()))
+                    .build();
+            return http.sendAsync(request, HttpResponse.BodyHandlers.discarding())
+                    .thenApply(r -> r.statusCode() >= 200 && r.statusCode() < 300);
+        } catch (RuntimeException failure) {
+            return CompletableFuture.failedFuture(failure);
+        }
     }
 
     private CompletableFuture<String> execute(Decision decision) {

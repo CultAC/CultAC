@@ -10,12 +10,17 @@ import ac.cult.cultac.checks.CheckInfo;
 import ac.cult.cultac.checks.impl.cloud.CloudCombat;
 import ac.cult.cultac.checks.impl.cloud.CloudFlagCheck;
 import ac.cult.cultac.checks.impl.cloud.CloudFlagCheckTest;
+import ac.cult.cultac.manager.config.ConfigManagerFileImpl;
+import ac.cult.cultac.network.TestUsers;
+import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.platform.api.PlatformLoader;
 import ac.cult.cultac.platform.api.PlatformServer;
+import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.platform.api.scheduler.GlobalRegionScheduler;
 import ac.cult.cultac.platform.api.scheduler.PlatformScheduler;
 import ac.cult.cultac.player.CultPlayer;
 import ac.grim.grimac.api.config.ConfigManager;
+import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
@@ -106,7 +111,10 @@ class PunishmentThresholdsTest {
 
             PunishmentManager next = new PunishmentManager(player, () -> now, ledger);
             next.reload(config);
-            Check stable = checks.stream().filter(CloudCombat.class::isInstance).findFirst().orElseThrow();
+            Check stable = checks.stream()
+                    .filter(CloudCombat.class::isInstance)
+                    .findFirst()
+                    .orElseThrow();
             next.handleViolation(stable);
             next.handleAlert(player, "", stable);
             assertEquals(List.of("kick probe"), ran);
@@ -118,8 +126,10 @@ class PunishmentThresholdsTest {
 
             ran.clear();
             next.reload(config);
-            Check experimental =
-                    checks.stream().filter(CloudFlagCheck::alertsOnly).findFirst().orElseThrow();
+            Check experimental = checks.stream()
+                    .filter(CloudFlagCheck::alertsOnly)
+                    .findFirst()
+                    .orElseThrow();
             next.handleViolation(experimental);
             next.handleAlert(player, "", experimental);
             assertEquals(List.of(), ran);
@@ -496,6 +506,72 @@ class PunishmentThresholdsTest {
                             default -> method.invoke(original, args);
                         }));
         return () -> loader.set(CultAPI.INSTANCE, original);
+    }
+
+    private PunishmentManager staffModule(boolean testMode) {
+        var files = mock(ConfigManagerFileImpl.class);
+        when(files.getStringElse(anyString(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
+        when(files.getBooleanElse("test-mode", false)).thenReturn(testMode);
+        when(files.alertModules())
+                .thenReturn(AlertModules.read("""
+                TEXT:
+                  cooldown: 10000
+                  actions: [{type: CHAT, target: STAFF, message: "flag %vl%"}]
+                """, warning -> org.junit.jupiter.api.Assertions.fail(warning)));
+        doReturn(List.of(new LinkedHashMap<>(
+                        Map.of("checks", List.of("thresholdprobe"), "commands", List.of("2:1 [TEXT]")))))
+                .when(files)
+                .getStringListElse(eq("Punishments"), any());
+        PunishmentManager punishments = new PunishmentManager(player, () -> now, ledger);
+        punishments.reload(files);
+        return punishments;
+    }
+
+    @Test
+    void staffChatReachesVerboseSubscribersBeforeThresholdAndDuringCooldownWithoutDuplicates() throws Exception {
+        var manager = CultAPI.INSTANCE.getAlertManager();
+        PlatformPlayer verbose = mock(PlatformPlayer.class);
+        PlatformPlayer regular = mock(PlatformPlayer.class);
+        for (var listener : List.of(verbose, regular)) {
+            when(listener.getUniqueId()).thenReturn(UUID.randomUUID());
+            when(listener.getNative()).thenReturn(new Object());
+            when(listener.hasPermission(anyString())).thenReturn(true);
+        }
+        var channel = new EmbeddedChannel();
+        try {
+            Field user = CultPlayer.class.getDeclaredField("user");
+            user.setAccessible(true);
+            user.set(player, TestUsers.create(new User.Profile(UUID.randomUUID(), "probe"), channel));
+            manager.setVerboseEnabled(verbose, true, true);
+            manager.setAlertsEnabled(regular, true, true);
+            var punishments = staffModule(false);
+            flag(punishments);
+            flag(punishments);
+            flag(punishments);
+            verify(verbose, times(3)).sendMessage(any(Component.class));
+            verify(regular, times(1)).sendMessage(any(Component.class));
+        } finally {
+            manager.handlePlayerQuit(verbose);
+            manager.handlePlayerQuit(regular);
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    @Test
+    void redirectedStaffChatRespectsAllPlayerProtectionsWithoutConsumingCooldown() {
+        var punishments = staffModule(true);
+        flag(punishments);
+        when(player.isObserveOnly()).thenReturn(true);
+        flag(punishments);
+        when(player.isObserveOnly()).thenReturn(false);
+        when(player.isImmune()).thenReturn(true);
+        flag(punishments);
+        when(player.isImmune()).thenReturn(false);
+        when(player.isPunishmentsPaused()).thenReturn(true);
+        flag(punishments);
+        when(player.isPunishmentsPaused()).thenReturn(false);
+        flag(punishments);
+        assertEquals(List.of("flag 5"), alerts());
     }
 
     private PunishmentManager punishments(String... commands) {

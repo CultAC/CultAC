@@ -9,6 +9,8 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.ItemUseState;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.concurrent.CompletableFuture;
+import net.kyori.adventure.audience.Audience;
+import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.text.Component;
 import org.jetbrains.annotations.Nullable;
 
@@ -38,6 +40,11 @@ public interface PlatformPlayer extends CultEntity, OfflinePlatformPlayer {
     void sendMessage(String message);
 
     void sendMessage(Component message);
+
+    /** Release native UI on its owner even after the retiring runtime has disarmed its scheduler. */
+    default void hideBossBarOnRetirement(BossBar bar) {
+        if (getNative() instanceof Audience audience) audience.hideBossBar(bar);
+    }
 
     int getPing();
 

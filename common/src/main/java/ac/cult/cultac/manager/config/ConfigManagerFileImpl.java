@@ -38,7 +38,7 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
     }
 
     // Module names are arbitrary. Keep this namespace out of Configuralize's shared key space.
-    private void loadAlerts() throws IOException {
+    private AlertModules loadAlerts() throws IOException {
         Path file = getConfigFile("alerts.yml").toPath();
         if (!Files.exists(file)) {
             String language = "ru".equalsIgnoreCase(config.getLanguage().getCode()) ? "ru" : "en";
@@ -47,7 +47,7 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
                 Files.copy(defaults, file);
             }
         }
-        alertModules = AlertModules.read(Files.readString(file), LogUtil::warn);
+        return AlertModules.read(Files.readString(file), LogUtil::warn);
     }
 
     private boolean initialized = false;
@@ -150,7 +150,7 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
     }
 
     @Override
-    public void reload() {
+    public synchronized void reload() {
         getDataFolder().mkdirs();
         if (!initialized) {
             if (snapshotDirectory != null) {
@@ -229,8 +229,10 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         }
 
         try {
+            // Parse the standalone file before mutating any active punishment source.
+            AlertModules nextModules = loadAlerts();
             config.loadAll();
-            loadAlerts();
+            alertModules = nextModules;
         } catch (Exception e) {
             throw new RuntimeException("Failed to load config", e);
         } finally {

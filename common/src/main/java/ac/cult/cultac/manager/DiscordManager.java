@@ -57,9 +57,9 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
             Pattern.compile("^https://[^/\\s]+/\\S+$").asMatchPredicate();
     private static final Duration timeout = Duration.ofMillis(CommonCultArguments.URL_TIMEOUT);
     private static final HttpClient client = RuntimeEnvironment.http(timeout);
-    private static final WebhookQueue queue =
-            new WebhookQueue(DiscordManager::post, System::currentTimeMillis, LogUtil::getLogger);
-    private static final AtomicBoolean taskStarted = new AtomicBoolean();
+    private final WebhookDestinations webhooks = new WebhookDestinations(
+            () -> new WebhookQueue(DiscordManager::post, System::currentTimeMillis, LogUtil::getLogger));
+    private final AtomicBoolean taskStarted = new AtomicBoolean();
     static final String DEFAULT_TITLE = "%player% has been detected for %check% [%violations%]";
     static final String DEFAULT_FOOTER_TEXT = "v%cult_version%";
     static final String CLIENT_TYPE_LINE = "**Client Type**: `%client_classification%`";
@@ -135,7 +135,6 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
     public synchronized void reload() {
         routes.stop();
         routes = new DiscordRoutes();
-        queue.forgetRejections();
         url = null;
         urgentUrl = null;
         try {
@@ -208,10 +207,13 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
             compiledContent = CompiledDiscordTemplate.compile(sb.toString());
             routes = DiscordRoutes.load(config, normal, strict, client);
             if (started && !routes.names().isEmpty()) startTask();
+            webhooks.configure(normal, urgent);
             urgentUrl = urgent;
             url = normal;
         } catch (Exception e) {
             LogUtil.error("Failed to load Discord webhook configuration. Check discord.yml.");
+        } finally {
+            if (url == null && urgentUrl == null) webhooks.configure(null, null);
         }
     }
 
@@ -366,7 +368,7 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
         if (!username.isBlank()) message.username(username);
         if (avatar != null) message.avatar(avatar);
 
-        CompletableFuture<Boolean> future = queue.add(destination, message);
+        CompletableFuture<Boolean> future = webhooks.add(destination, message);
 
         startTask();
         return future;
@@ -380,7 +382,7 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
                     .runAtFixedRate(
                             CultAPI.INSTANCE.getGrimPlugin(),
                             () -> {
-                                queue.tick();
+                                webhooks.tick();
                                 routes.tick();
                             },
                             0,
@@ -415,7 +417,43 @@ public class DiscordManager implements StartableInitable, ReloadableInitable, St
     public synchronized void stop() {
         started = false;
         routes.stop();
-        queue.stop();
+        webhooks.configure(null, null);
+    }
+
+    /** Share ordering and rate limits only when both alert levels use the same destination. */
+    static final class WebhookDestinations {
+        private final Supplier<WebhookQueue> factory;
+        private volatile Map<URI, WebhookQueue> queues = Map.of();
+
+        WebhookDestinations(Supplier<WebhookQueue> factory) {
+            this.factory = factory;
+        }
+
+        // Called under the manager's lifecycle lock. Keep pending deliveries on unchanged endpoints.
+        void configure(URI normal, URI urgent) {
+            var previous = queues;
+            Map<URI, WebhookQueue> next = new HashMap<>();
+            for (URI uri : new URI[] {normal, urgent}) {
+                if (uri == null || next.containsKey(uri)) continue;
+                WebhookQueue queue = previous.get(uri);
+                if (queue == null) queue = factory.get();
+                else queue.forgetRejections();
+                next.put(uri, queue);
+            }
+            queues = Map.copyOf(next);
+            previous.forEach((uri, queue) -> {
+                if (!next.containsKey(uri)) queue.stop();
+            });
+        }
+
+        CompletableFuture<Boolean> add(URI destination, WebhookMessage message) {
+            WebhookQueue queue = queues.get(destination);
+            return queue == null ? CompletableFuture.completedFuture(false) : queue.add(destination, message);
+        }
+
+        void tick() {
+            queues.values().forEach(WebhookQueue::tick);
+        }
     }
 
     static final class WebhookQueue {

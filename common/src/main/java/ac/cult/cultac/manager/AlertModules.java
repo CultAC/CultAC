@@ -1,11 +1,12 @@
 package ac.cult.cultac.manager;
 
-import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.platform.api.sender.Sender;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.MessageUtil;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import net.kyori.adventure.bossbar.BossBar;
@@ -65,11 +66,15 @@ public final class AlertModules {
             return vl >= minVl && (maxPing < 0 || player.getTransactionPing() <= maxPing);
         }
 
-        boolean personal() {
+        Target effectiveTarget(boolean testMode) {
             return switch (type) {
-                case CHAT, TITLE, SOUND, ACTIONBAR, BOSSBAR -> target == Target.PLAYER;
-                default -> false;
+                case CHAT, TITLE, SOUND, ACTIONBAR, BOSSBAR -> testMode ? Target.PLAYER : target;
+                default -> target;
             };
+        }
+
+        boolean staffChat() {
+            return type == Type.CHAT && target == Target.STAFF;
         }
 
         String line(String invocation) {
@@ -87,10 +92,16 @@ public final class AlertModules {
         options.setMaxAliasesForCollections(16);
         Object root = new Yaml(new SafeConstructor(options)).load(yaml);
         if (root == null) return EMPTY;
-        if (!(root instanceof Map<?, ?> entries)) throw new IllegalArgumentException("Expected modules");
-        Map<String, List<Step>> result = new HashMap<>();
-        for (var entry : entries.entrySet()) {
+        if (!(root instanceof Map<?, ?> raw)) throw new IllegalArgumentException("Expected modules");
+        // SnakeYAML resolves unquoted numeric keys to numbers, including in nested references.
+        Map<String, Object> entries = new LinkedHashMap<>();
+        for (var entry : raw.entrySet()) {
             String name = String.valueOf(entry.getKey());
+            if (entries.containsKey(name)) throw new IllegalArgumentException("Duplicate alerts.yml module " + name);
+            entries.put(name, entry.getValue());
+        }
+        Map<String, List<Step>> result = new HashMap<>();
+        for (String name : entries.keySet()) {
             try {
                 if (!NAME.matcher(name).matches() || BUILTIN_ACTIONS.contains("[" + name + "]"))
                     throw new IllegalArgumentException();
@@ -196,19 +207,32 @@ public final class AlertModules {
     }
 
     /** A dry run for the caller only. Do not dispatch commands or create history entries. */
-    public void preview(String module, CultPlayer player, Sender sender) {
+    public CompletableFuture<Void> preview(String module, CultPlayer player, Sender sender, DiscordManager discord) {
+        return CompletableFuture.completedFuture(null)
+                .thenComposeAsync(ignored -> renderPreview(module, player, sender, discord), player::runSafely);
+    }
+
+    private CompletableFuture<Void> renderPreview(
+            String module, CultPlayer player, Sender sender, DiscordManager discord) {
         List<Step> steps = lookup("[" + module + "]");
         if (steps == null || steps.isEmpty()) {
             sender.sendMessage(Component.text("Unknown or disabled module: " + module));
-            return;
+            return CompletableFuture.completedFuture(null);
         }
+        List<CompletableFuture<Void>> reports = new ArrayList<>();
         for (Step step : steps) {
             if (step.type == Type.DISCORD) {
-                CultAPI.INSTANCE
-                        .getDiscordManager()
-                        .sendTemplate(step.template, player, "test=true", "Test", 1, true)
-                        .whenComplete((ok, error) -> sender.sendMessage(Component.text(
-                                "Discord " + step.template + (Boolean.TRUE.equals(ok) ? ": sent" : ": failed"))));
+                // Report a pending retry before the forwarded command's 20s deadline. Never time out the queue itself.
+                reports.add(CompletableFuture.completedFuture(step.template)
+                        .thenCompose(name -> discord.sendTemplate(name, player, "test=true", "Test", 1, true))
+                        .completeOnTimeout(null, 15, TimeUnit.SECONDS)
+                        .handle((ok, error) -> {
+                            String status = error != null || Boolean.FALSE.equals(ok)
+                                    ? "failed"
+                                    : ok == null ? "pending" : "sent";
+                            sender.sendMessage(Component.text("Discord " + step.template + ": " + status));
+                            return null;
+                        }));
                 continue;
             }
             String info = step.type + " "
@@ -227,6 +251,7 @@ public final class AlertModules {
                     .replace("%verbose%", "test=true");
             sender.sendMessage(MessageUtil.miniMessage(MessageUtil.replacePlaceholdersForMiniMessage(player, text)));
         }
+        return CompletableFuture.allOf(reports.toArray(CompletableFuture[]::new));
     }
 
     public void validate(PunishmentRules rules, Set<String> templates) {

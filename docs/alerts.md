@@ -38,10 +38,13 @@ Paste the full editor address from [Discohook](https://discohook.org/) or just i
 
 For bot delivery set up a Discord application with a bot, grant access to the destination channel, Send Messages and Embed Links. Keep the application's Interactions Endpoint URL empty for gateway delivery. Set the server process environment variable `CULT_DISCORD_TOKEN` before starting the server. Configure one connection per token and run one instance of the integration per bot. Replace the example snowflakes and merge these sections into discord.yml.
 
+Replace the entire `templates.violation` section with the YAML example below. Remove the old Discohook `data` field because it takes precedence over inline fields.
+
 ```yaml
 enabled: true
 connections:
   staff:
+    enabled: true
     type: BOT
     token: "${CULT_DISCORD_TOKEN}"
     guild-id: "111111111111111111"
@@ -71,4 +74,6 @@ templates:
 
 The same buttons work with DISCOHOOK and JSON. Buttons require bot delivery. Styles are PRIMARY, SECONDARY, SUCCESS and DANGER. Optional `emoji` accepts Unicode. The permission must allow the action and match a role of the person clicking. The bot checks the server, channel and roles again on confirmation. `profile` shows a private flag summary. `acknowledge` closes the local record. Other action names must map to a fixed console command in `button-actions` using `%player%`, `%uuid%` or `%moderator%` (Discord ID). Commands require confirmation by default. Cult checks the online subject's UUID, name and protection flags before dispatch. A successful dispatch does not guarantee an external punishment plugin applied the sanction.
 
-Cards expire after 15 minutes, on reload or after one moderator acknowledges or claims a command. Confirmations last 30 seconds. At most 4096 pending cards and confirmations are kept. Older buttons can remain visible in Discord but no longer run actions. Each connection has its own retry queue. Reload clears pending deliveries for named routes.
+Cards expire after 15 minutes or on reload. Confirmations last 30 seconds. The bot keeps up to 4096 cards and confirmations per connection. If Discord fails to acknowledge a click, try again. Once the action starts, clicking again shows its status without repeating it, even if Discord failed to display the result.
+
+Each named connection has its own retry queue. Reload clears pending deliveries for named routes. The normal and urgent webhooks share a queue only when they use the same URL. Changing or disabling a URL retires its queue.
