@@ -455,12 +455,6 @@ public class CompensatedWorld {
             sections[sectionIndex] = section;
         }
 
-        public void mergeSections(CachedSection[] toMerge) {
-            for (int i = 0; i < Math.min(sections.length, toMerge.length); i++) {
-                if (toMerge[i] != null) sections[i] = toMerge[i];
-            }
-        }
-
         public static int index(int x, int y, int z) {
             return (y << 8) | (z << 4) | x;
         }
@@ -2919,40 +2913,6 @@ public class CompensatedWorld {
         chunksChanged();
     }
 
-    public void mergeIntoCache(CachedChunk existingColumn, CachedSection[] toMerge, int chunkX, int chunkZ) {
-        mergeIntoCache(existingColumn, toMerge, visibleDimension, player.lastTransactionSent.get(), chunkX, chunkZ);
-    }
-
-    public void mergeIntoCache(
-            CachedChunk existingColumn,
-            CachedSection[] toMerge,
-            String dimension,
-            int transaction,
-            int chunkX,
-            int chunkZ) {
-        long chunkPosition = chunkPositionToLong(chunkX, chunkZ);
-        String previousDimension = chunkDimensions.get(chunkPosition);
-        if (dimension.equals(previousDimension) && existingColumn.getTransaction() > transaction) {
-            return;
-        }
-
-        chunkDimensions.putIfAbsent(chunkPosition, dimension);
-        internChunkSections(toMerge, dimension, chunkX, chunkZ);
-        removePendingReinternSections(toMerge, chunkX, chunkZ);
-        releaseMergedChunkSections(existingColumn, toMerge, dimension, chunkX, chunkZ);
-        existingColumn.mergeSections(toMerge);
-        preservePendingPredictions(existingColumn, chunkX, chunkZ);
-        if (terrainListener != null) terrainListener.columnLoaded(chunkX, chunkZ);
-    }
-
-    private void removePendingReinternSections(CachedSection[] sections, int chunkX, int chunkZ) {
-        for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
-            if (sections[sectionIndex] != null) {
-                removePendingReinternSection(chunkX, sectionIndex, chunkZ);
-            }
-        }
-    }
-
     private void internChunkSections(CachedChunk chunk, String dimension, int chunkX, int chunkZ) {
         internChunkSections(chunk.sections, dimension, chunkX, chunkZ);
     }
@@ -2977,20 +2937,6 @@ public class CompensatedWorld {
             CachedSection section = sections[sectionIndex];
             if (section != null) {
                 SectionPool.releaseSectionReference(dimension, chunkX, sectionIndex, chunkZ, section);
-            }
-        }
-    }
-
-    private void releaseMergedChunkSections(
-            CachedChunk existingColumn, CachedSection[] toMerge, String dimension, int chunkX, int chunkZ) {
-        for (int sectionIndex = 0;
-                sectionIndex < Math.min(existingColumn.sectionCount(), toMerge.length);
-                sectionIndex++) {
-            if (toMerge[sectionIndex] != null) {
-                CachedSection previous = existingColumn.getSection(sectionIndex);
-                if (previous != null) {
-                    SectionPool.releaseSectionReference(dimension, chunkX, sectionIndex, chunkZ, previous);
-                }
             }
         }
     }
