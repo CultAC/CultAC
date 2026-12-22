@@ -5,11 +5,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
 import ac.cult.cultac.checks.type.DecodedPacketReceiveListener;
-import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.manager.player.CheckManager;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.PacketHandlerScanner;
-import ac.cult.cultac.network.PacketReceiveHandler;
 import ac.cult.cultac.network.TestProtocolRuntime;
 import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -22,9 +20,7 @@ import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.Opaque;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundKeepAlive;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
@@ -94,10 +90,6 @@ class RecordCheckManagerDispatchTest {
             f.register(
                     "registerReceive",
                     new Status((event, packet) -> fail("Normal route must keep the post-decoded rotation snapshot")));
-            f.register("registerNonAsyncReceive", new NonAsync(event -> {
-                trace.add("non-async");
-                assertSame(status, event.getPacket());
-            }));
             f.build();
             var exchange = f.exchange(ServerboundPackets.MOVE_PLAYER, "move_player_status_only", status);
             var event =
@@ -114,8 +106,7 @@ class RecordCheckManagerDispatchTest {
                             "pre-last",
                             "decoded",
                             "ordinary-first",
-                            "ordinary-last",
-                            "non-async"),
+                            "ordinary-last"),
                     trace);
             assertSame(status, event.getOriginalPacket());
             assertSame(status, event.getPacket());
@@ -142,7 +133,6 @@ class RecordCheckManagerDispatchTest {
                     event.setCancelled(true); // CheckManager does not insert another cancellation boundary.
                 }
             });
-            f.register("registerNonAsyncReceive", new NonAsync(e -> trace.add("non-async")));
             f.register("registerTickEnd", new Tick(e -> trace.add("first-tick")));
             f.register("registerTickEnd", new Tick(e -> trace.add("second-tick")));
             f.build();
@@ -160,7 +150,7 @@ class RecordCheckManagerDispatchTest {
                                     ServerboundPackets.CLIENT_TICK_END.opaqueValue())
                             .packet());
             f.manager.dispatchReceiveHandlers(event);
-            assertEquals(List.of("decoded", "typed", "non-async", "world", "first-tick", "second-tick"), trace);
+            assertEquals(List.of("decoded", "typed", "world", "first-tick", "second-tick"), trace);
             assertTrue(event.isCancelled());
         }
     }
@@ -204,27 +194,6 @@ class RecordCheckManagerDispatchTest {
             assertEquals(1, severe.size(), severe::toString);
         } finally {
             logger.removeHandler(capture);
-        }
-    }
-
-    @ParameterizedTest
-    @EnumSource(ProtocolVersion.class)
-    void nonAsyncHandlersSkipAsyncPacketsAndSeeInterveningPackets(ProtocolVersion version) throws Exception {
-        try (Fixture f = new Fixture(version)) {
-            List<PacketType<?>> seen = new ArrayList<>();
-            f.register("registerNonAsyncReceive", new NonAsync(event -> seen.add(event.getPacketType())));
-            f.build();
-            f.manager.dispatchReceiveHandlers(new PacketReceiveEvent<>(
-                    f.player.user, ConnectionPhase.PLAY, ServerboundPackets.KEEP_ALIVE, new ServerboundKeepAlive(1L)));
-            // SignUpdate reaches no check route but still intervenes in ordering windows.
-            CheckManagerListener.receiveGeneric(
-                    new PacketReceiveEvent<>(
-                            f.player.user,
-                            ConnectionPhase.PLAY,
-                            ServerboundPackets.SIGN_UPDATE,
-                            ServerboundPackets.SIGN_UPDATE.opaqueValue()),
-                    f.player);
-            assertEquals(List.of(ServerboundPackets.SIGN_UPDATE), seen);
         }
     }
 
@@ -297,12 +266,6 @@ class RecordCheckManagerDispatchTest {
         }
     }
 
-    private record NonAsync(Consumer<PacketReceiveEvent<?>> action) implements CheckListener {
-        void receive(PacketReceiveEvent<?> e, CultPlayer p, ServerboundPacket r) {
-            action.accept(e);
-        }
-    }
-
     private record Tick(Consumer<PacketReceiveEvent> action) implements CheckListener, ClientTickEndListener {
         @Override
         public void onPlayerTickEnd(PacketReceiveEvent event) {
@@ -343,20 +306,12 @@ class RecordCheckManagerDispatchTest {
             var constructor = registrationType.getDeclaredConstructor(PacketHandlerScanner.class);
             constructor.setAccessible(true);
             registrations = constructor.newInstance(scanner);
-            for (String name : List.of("decodedReceiveListeners", "nonAsyncReceiveHandlers", "tickEndHandlers")) {
+            for (String name : List.of("decodedReceiveListeners", "tickEndHandlers")) {
                 ((Collection<?>) field(name).get(manager)).clear();
             }
         }
 
         void register(String name, CheckListener listener) throws Exception {
-            if (name.equals("registerNonAsyncReceive")) {
-                var method =
-                        CheckManager.class.getDeclaredMethod(name, CheckListener.class, PacketReceiveHandler.class);
-                method.setAccessible(true);
-                PacketReceiveHandler<ServerboundPacket> callback = ((NonAsync) listener)::receive;
-                method.invoke(manager, listener, callback);
-                return;
-            }
             boolean records = List.of("registerEarlyReceive", "registerPreReceive", "registerReceive", "registerSend")
                     .contains(name);
             var method = records

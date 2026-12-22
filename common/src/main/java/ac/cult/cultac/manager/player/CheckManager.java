@@ -93,7 +93,6 @@ import ac.cult.cultac.checks.impl.visibility.PlaceVisibility;
 import ac.cult.cultac.checks.type.*;
 import ac.cult.cultac.events.packets.*;
 import ac.cult.cultac.network.PacketHandlerScanner;
-import ac.cult.cultac.network.PacketReceiveHandler;
 import ac.cult.cultac.network.PacketReceiveRoute;
 import ac.cult.cultac.network.PacketRouteBuilder;
 import ac.cult.cultac.network.PacketRouteBuilder.ReceiveStage;
@@ -108,7 +107,6 @@ import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.PacketTypeTable;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
-import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
@@ -220,7 +218,6 @@ public class CheckManager {
     private PacketTypeTable<PacketReceiveRoute<Object>> earlyReceiveRoutes = PacketTypeTable.empty();
     private final List<DecodedPacketReceiveListener> decodedReceiveListeners = new ArrayList<>();
     private final List<CameraDetachListener> cameraDetachListeners = new ArrayList<>();
-    private final List<PacketReceiveHandler<ServerboundPacket>> nonAsyncReceiveHandlers = new ArrayList<>();
     private PacketTypeTable<PacketReceiveRoute<Object>> prePredictionReceiveRoutes = PacketTypeTable.empty();
     private PacketTypeTable<PacketReceiveRoute<Object>> receiveRoutes = PacketTypeTable.empty();
     private PacketTypeTable<PacketSendRoute<Object>> sendRoutes = PacketTypeTable.empty();
@@ -817,17 +814,6 @@ public class CheckManager {
         }
     }
 
-    private void registerNonAsyncReceive(CheckListener listener, PacketReceiveHandler<ServerboundPacket> handler) {
-        if (listener == null || !shouldRegister(listener)) {
-            return;
-        }
-        nonAsyncReceiveHandlers.add((event, player, packet) -> {
-            if ((!skipsUnheld || runs(listener)) && shouldDispatch(listener)) {
-                handler.handle(event, player, packet);
-            }
-        });
-    }
-
     private void registerDecodedReceive(CheckListener listener) {
         if (listener == null || !shouldRegister(listener)) {
             return;
@@ -1137,8 +1123,6 @@ public class CheckManager {
             route.dispatch(packet, player, routedPacket);
         }
 
-        dispatchNonAsyncReceive(packet);
-
         if (packet.getPacketType() == ServerboundPackets.CLIENT_TICK_END) {
             // MCP-Reborn Minecraft#tick sends ServerboundClientTickEndPacket only
             // after ClientLevel#tickEntities and Level#tickBlockEntities have
@@ -1181,20 +1165,6 @@ public class CheckManager {
             if (skips && !runs(listener) || bedrock && !dispatchesOnBedrock(listener)) continue;
             if (player.cameraEntity.isSelf()) break;
             listener.onCameraDetached();
-        }
-    }
-
-    /**
-     * Dispatches explicitly registered callbacks for one non-async PLAY packet,
-     * including packets that intentionally bypass the normal check route.
-     */
-    public void dispatchNonAsyncReceive(final PacketReceiveEvent<?> event) {
-        if (LegacyPacketEventSemantics.isAsync(event)) {
-            return;
-        }
-        ServerboundPacket packet = event.getPacket();
-        for (PacketReceiveHandler<ServerboundPacket> handler : nonAsyncReceiveHandlers) {
-            handler.handle(event, player, packet);
         }
     }
 
