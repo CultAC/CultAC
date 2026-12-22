@@ -323,14 +323,14 @@ public final class OrderedLegacyCheckDispatchTest {
             // LocalPlayer#tick sends a tick's movement before Minecraft#tick sends its tick end: the first movement
             // charges the tick, and the tick end charges only a tick that sent none.
             player.checkManager.dispatchPrePredictionReceive(receiveEvent(player, move));
-            assertTrue(longField(timer, "timerBalanceRealTime") - initial == 50_000_000L);
+            assertTrue(longField(timer, "timerBalanceRealTime") - initial == 49_990_000L);
 
             player.checkManager.dispatchPrePredictionReceive(RecordReceiveTestEvents.tickEnd(player));
-            assertTrue(longField(timer, "timerBalanceRealTime") - initial == 50_000_000L);
+            assertTrue(longField(timer, "timerBalanceRealTime") - initial == 49_990_000L);
 
             player.packetStateData.receivedMovementThisClientTick = false;
             player.checkManager.dispatchPrePredictionReceive(RecordReceiveTestEvents.tickEnd(player));
-            assertTrue(longField(timer, "timerBalanceRealTime") - initial == 100_000_000L);
+            assertTrue(longField(timer, "timerBalanceRealTime") - initial == 99_980_000L);
         } finally {
             OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
         }
@@ -358,7 +358,7 @@ public final class OrderedLegacyCheckDispatchTest {
                     new ServerboundMoveVehicle(new Vec3d(0, 0, 0), 0.0F, 0.0F, false, true);
             player.checkManager.dispatchPrePredictionReceive(receiveEvent(player, moveVehicle));
             player.checkManager.dispatchPrePredictionReceive(receiveEvent(player, moveVehicle));
-            assertTrue(longField(vehicleTimer, "timerBalanceRealTime") - initial == 50_000_000L);
+            assertTrue(longField(vehicleTimer, "timerBalanceRealTime") - initial == 49_990_000L);
 
             setLongField(vehicleTimer, "timerBalanceRealTime", now - 1_000_000_000L);
             setLongField(vehicleTimer, "lastMovementPlayerClock", now - 2_000_000_000L);
@@ -371,7 +371,7 @@ public final class OrderedLegacyCheckDispatchTest {
             ServerboundPlayerInput input = new ServerboundPlayerInput(true, false, false, false, false, false, false);
             player.checkManager.dispatchPrePredictionReceive(RecordReceiveTestEvents.input(player, input));
             player.checkManager.dispatchPrePredictionReceive(RecordReceiveTestEvents.input(player, input));
-            assertTrue(longField(vehicleTimer, "timerBalanceRealTime") - initial == 50_000_000L);
+            assertTrue(longField(vehicleTimer, "timerBalanceRealTime") - initial == 49_990_000L);
         } finally {
             OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
         }

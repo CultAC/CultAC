@@ -350,7 +350,7 @@ public final class ReachabilityOrderingParityTest {
             new CheckManagerListener().onMoveVehicle(event, player, packet);
 
             assertTrue(event.isCancelled());
-            assertEquals(50_000_000L, longField(timer, "timerBalanceRealTime") - initial);
+            assertEquals(49_990_000L, longField(timer, "timerBalanceRealTime") - initial);
         } finally {
             OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
         }

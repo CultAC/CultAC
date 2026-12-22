@@ -150,6 +150,9 @@ TimerA:
     setbackvl: 10
     # Le nombre de millisecondes que le joueur peut accumuler pour une utilisation ultérieure lorsqu'il prend du retard.
     drift: 120
+    # Parties par million dont l'horloge du client peut avancer sur celle du serveur (les horloges à quartz diffèrent jusqu'à ~100).
+    # Chaque tick coûte 50 ms moins cette part, pour les horloges de client qui avancent un peu. 0 compte des ticks complets.
+    client-clock-tolerance-ppm: 200
 
 PacketOrderI:
     # Activer si les joueurs sont signalés pour l'utilisation de mods d'animation 1.7
@@ -457,4 +460,4 @@ cult:
 check-name-version: 4
 
 config-flavor: V2
-config-version: 23
+config-version: 24

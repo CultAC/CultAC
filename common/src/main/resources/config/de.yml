@@ -149,6 +149,9 @@ TimerA:
     setbackvl: 10
     # Millisekunden, die der Spieler akkumulieren kann, um sie später zu nutzen, wenn er zurückfällt.
     drift: 120
+    # Millionstel (ppm), um die die Uhr des Clients schneller als die des Servers laufen darf (Quarzuhren weichen bis etwa 100 ab).
+    # Jeder Tick wird mit 50 ms abzüglich dieses Anteils berechnet, für Client-Uhren, die etwas zu schnell laufen. 0 berechnet volle Ticks.
+    client-clock-tolerance-ppm: 200
 
 VehicleC:
     setbackvl: 25
@@ -458,4 +461,4 @@ cult:
 check-name-version: 4
 
 config-flavor: V2
-config-version: 23
+config-version: 24

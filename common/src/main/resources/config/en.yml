@@ -153,6 +153,9 @@ TimerA:
     setbackvl: 10
     # Milliseconds that the player can accumulate for later use when they fall behind
     drift: 120
+    # Parts per million the client's clock may run faster than the server's (quartz clocks differ by up to ~100).
+    # Each tick charges 50 ms less this share, for client clocks that run a little fast. 0 charges full ticks.
+    client-clock-tolerance-ppm: 200
 
 PacketOrderI:
     # enable if players are getting flagged for using 1.7 animations mods
@@ -458,4 +461,4 @@ check-name-version: 4
 #   config-version: bumped on every breaking shape change. Old configs
 #                   auto-migrate up via the bundled updater on next start.
 config-flavor: V2
-config-version: 23
+config-version: 24

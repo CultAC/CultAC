@@ -150,6 +150,9 @@ TimerA:
     setbackvl: 10
     # Milisecunde pe care jucătorul le poate acumula pentru folosire ulterioară când rămâne în urmă
     drift: 120
+    # Părți per milion cu care ceasul clientului poate merge mai repede decât al serverului (ceasurile cu cuarț diferă cu până la ~100).
+    # Fiecare tick costă 50 ms minus această fracție, pentru ceasurile de client care merg puțin mai repede. 0 taxează tickuri întregi.
+    client-clock-tolerance-ppm: 200
 
 PacketOrderI:
     # activează dacă jucătorii sunt marcați folosind moduri de animații 1.7
@@ -459,4 +462,4 @@ cult:
 check-name-version: 4
 
 config-flavor: V2
-config-version: 23
+config-version: 24

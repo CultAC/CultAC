@@ -149,6 +149,9 @@ TimerA:
     setbackvl: 10
     # Oyuncunun geri kaldığında biriktirebileceği milisaniye miktarı
     drift: 120
+    # İstemci saatinin sunucununkinden milyonda kaç parça (ppm) hızlı çalışabileceği (kuvars saatler ~100'e kadar farklılık gösterir).
+    # Her tick 50 ms eksi bu pay kadar sayılır; biraz hızlı çalışan istemci saatleri içindir. 0 tam tick sayar.
+    client-clock-tolerance-ppm: 200
 
     # TimerA ile aynı kontrol yöntemi, ancak araçlar için
 
@@ -459,4 +462,4 @@ cult:
 check-name-version: 4
 
 config-flavor: V2
-config-version: 23
+config-version: 24

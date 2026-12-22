@@ -168,6 +168,9 @@ TimerA:
     setbackvl: 10
     drift: 120
     # 玩家卡顿时，可以累积以供以后使用的时间（单位：毫秒）
+    # 客户端时钟允许比服务器时钟快多少（百万分率 ppm，石英时钟的偏差最多约 100）。
+    # 每个 tick 计为 50 毫秒减去这一比例，以适应走得稍快的客户端时钟。0 表示按完整 tick 计算。
+    client-clock-tolerance-ppm: 200
 
 PacketOrderI:
     # 如果玩家因使用1.7动画模组而误判，则启用此项
@@ -464,4 +467,4 @@ cult:
 check-name-version: 4
 
 config-flavor: V2
-config-version: 23
+config-version: 24
