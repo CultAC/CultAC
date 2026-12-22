@@ -41,7 +41,7 @@ class IncomingPacketThresholdUpgradeTest {
         try (var source = CultConfigSpecs.class.getResourceAsStream("/config/" + language + ".yml")) {
             assertNotNull(source);
             Map<String, Object> data = new Yaml().load(source);
-            assertEquals(23, data.get("config-version"));
+            assertEquals(24, data.get("config-version"));
             assertEquals(300, data.get(KEY));
             assertEquals(false, data.get(ENFORCE));
         }
@@ -55,7 +55,7 @@ class IncomingPacketThresholdUpgradeTest {
                 .update(file.toFile(), CultConfigSpecs.mainConfig())
                 .migrated);
         Map<String, Object> data = new Yaml().load(Files.readString(file));
-        assertEquals(23, data.get("config-version"));
+        assertEquals(24, data.get("config-version"));
         return data;
     }
 }

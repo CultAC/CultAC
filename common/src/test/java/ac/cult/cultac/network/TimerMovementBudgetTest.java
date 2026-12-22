@@ -29,7 +29,7 @@ class TimerMovementBudgetTest {
     private static final Vec3 AIR = new Vec3(.5, 70, .5);
     private static final Vec3 GROUND = new Vec3(.5, JavaTickFixture.FLOOR_Y, .5);
     private static final double ONE_MOVEMENT = 45e6;
-    private static final long ONE_CLIENT_TICK = 50_000_000L;
+    private static final long TICK_CHARGE = 49_990_000L;
     /** LivingEntity#travelInAir: (0 - 0.08) * 0.98F after a tick at rest. */
     private static final double FIRST_FALL = -0.0784000015258789;
 
@@ -52,9 +52,9 @@ class TimerMovementBudgetTest {
             long within = System.nanoTime() - 100_000_000L;
             JavaTickFixture.setField(AbstractTimerCheck.class, timer, "timerBalanceRealTime", within);
             assertFalse(f.move(GROUND, true).isCancelled());
-            assertEquals(within + ONE_CLIENT_TICK, timerBalance(timer), "the movement did not charge the tick");
+            assertEquals(within + TICK_CHARGE, timerBalance(timer), "the movement did not charge the tick");
             assertFalse(tickEnd(f).isCancelled());
-            assertEquals(within + ONE_CLIENT_TICK, timerBalance(timer), "the charged tick's end charged again");
+            assertEquals(within + TICK_CHARGE, timerBalance(timer), "the charged tick's end charged again");
 
             // Over budget: the movement is rejected before prediction and refunded; its tick end passes uncharged.
             long ahead = System.nanoTime() + 1_000_000_000L;

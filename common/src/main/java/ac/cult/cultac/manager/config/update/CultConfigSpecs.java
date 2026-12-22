@@ -97,11 +97,13 @@ public final class CultConfigSpecs {
      * <p>v22 → v23: adds {@code incoming-packet-threshold} and {@code enforce-incoming-packet-threshold}; default
      * rewriting adds the keys.
      *
+     * <p>v23 → v24: adds {@code TimerA.client-clock-tolerance-ppm}; default rewriting adds the key.
+     *
      * <p>Settings the operator added that the bundled default lacks, such as a check's {@code exempt-regex} or
      * {@code drift}, survive every upgrade, except the keys a step moves or drops when the file predates it.
      */
     public static @NotNull ConfigUpdater.Spec mainConfig() {
-        return ConfigUpdater.Spec.builder("/config/", 23, ConfigUpdater.ConfigFlavor.V2)
+        return ConfigUpdater.Spec.builder("/config/", 24, ConfigUpdater.ConfigFlavor.V2)
                 .keepOperatorKeys()
                 .retires(10, "history")
                 .retires(

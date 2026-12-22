@@ -169,6 +169,9 @@ TimerA:
     setbackvl: 10
     # プレイヤーがネットワーク遅延やラグの影響で操作がサーバーの予測より遅れている場合、
     drift: 120
+    # クライアントの時計がサーバーより速く進んでもよい量（ppm、百万分率）。水晶時計の差は最大で約100です。
+    # 各ティックは50ミリ秒からこの割合を引いた分として数えます。少し速く進むクライアントの時計のためです。0で丸ごと1ティックとして数えます。
+    client-clock-tolerance-ppm: 200
 
 PacketOrderI:
     # プレイヤーが1.7のアニメーションMODを使用したことで検出されている場合に有効にします
@@ -486,4 +489,4 @@ cult:
 check-name-version: 4
 
 config-flavor: V2
-config-version: 23
+config-version: 24
