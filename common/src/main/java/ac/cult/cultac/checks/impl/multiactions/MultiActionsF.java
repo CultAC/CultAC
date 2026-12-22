@@ -7,6 +7,7 @@ import ac.cult.cultac.checks.impl.crystal.CrystalA;
 import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.type.BlockBreakListener;
 import ac.cult.cultac.checks.type.BlockPlaceCheck;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
@@ -29,7 +30,8 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
         stableKey = "cult.multiactions.block_and_entity_interact",
         description = "Interacting with a block and an entity in the same tick",
         experimental = true)
-public class MultiActionsF extends BlockPlaceCheck implements BlockBreakListener {
+public class MultiActionsF extends BlockPlaceCheck
+        implements BlockBreakListener, RejectedTickListener {
     // Shape index == ACTION_* constant value.
     private static final Verbose V =
             Verbose.of("action=place").or("action=entity").or("action=dig");
@@ -146,7 +148,13 @@ public class MultiActionsF extends BlockPlaceCheck implements BlockBreakListener
     }
 
     /** A tick end or tick movement a timer rejects still ends the client tick its actions were made in. */
-    public void onRejectedTickEnd() {
+    @Override
+    public void onRejectedTickEnd(boolean movementArrived) {
+        block = entity = crystal = crystalUse = false;
+    }
+
+    @Override
+    public void onRejectedTickMovement() {
         block = entity = crystal = crystalUse = false;
     }
 

@@ -4,6 +4,7 @@ import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.checks.type.PostPredictionListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -29,7 +30,7 @@ import ac.cult.cultac.protocol.value.SwingKind;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.lists.EvictingQueue;
 
-public class PostCheck extends Check implements CheckListener, PostPredictionListener {
+public class PostCheck extends Check implements CheckListener, PostPredictionListener, RejectedTickListener {
     public static final CheckInfo INFO = CheckInfo.builder()
             .name("Post")
             .stableKey("grim.post.invalid_order")
@@ -126,6 +127,16 @@ public class PostCheck extends Check implements CheckListener, PostPredictionLis
 
     @CultPacketHandler("serverbound.client_tick_end")
     public void onClientTickEnd(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {
+        handleClientTickEnd();
+    }
+
+    @Override
+    public void onRejectedTickMovement() {
+        handleMovePlayer(false);
+    }
+
+    @Override
+    public void onRejectedTickEnd(boolean movementArrived) {
         handleClientTickEnd();
     }
 

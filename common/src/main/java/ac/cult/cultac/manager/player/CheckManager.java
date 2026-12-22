@@ -221,6 +221,7 @@ public class CheckManager {
     private PacketTypeTable<PacketReceiveRoute<Object>> earlyReceiveRoutes = PacketTypeTable.empty();
     private final List<DecodedPacketReceiveListener> decodedReceiveListeners = new ArrayList<>();
     private final List<CameraDetachListener> cameraDetachListeners = new ArrayList<>();
+    private final List<RejectedTickListener> rejectedTickListeners = new ArrayList<>();
     private final List<PacketReceiveHandler<ServerboundPacket>> nonAsyncReceiveHandlers = new ArrayList<>();
     private PacketTypeTable<PacketReceiveRoute<Object>> prePredictionReceiveRoutes = PacketTypeTable.empty();
     private PacketTypeTable<PacketReceiveRoute<Object>> receiveRoutes = PacketTypeTable.empty();
@@ -763,6 +764,23 @@ public class CheckManager {
         registerCameraDetach(postPredictionCheck.get(BadPacketsX.class));
         registerCameraDetach(postPredictionCheck.get(ElytraC.class));
 
+        registerRejectedTick(packetChecks.get(PacketOrderProcessor.class));
+        registerRejectedTick(packetChecks.get(VehicleF.class));
+        for (Class<? extends CheckListener> type : List.of(
+                PacketOrderI.class,
+                PacketOrderM.class,
+                BadPacketsX.class,
+                MultiInteractA.class,
+                MultiInteractB.class,
+                ElytraC.class)) {
+            registerRejectedTick(allCheckListeners.get(type));
+        }
+        registerRejectedTick(postPredictionCheck.get(PostCheck.class));
+        for (Class<? extends BlockPlaceCheck> type :
+                List.of(MultiPlace.class, MultiActionsF.class, PacketOrderN.class)) {
+            registerRejectedTick(blockPlaceCheck.get(type));
+        }
+
         registerTickEnd(packetChecks.get(ActionManager.class));
         registerTickEnd(packetChecks.get(PlayerReach.class));
         registerTickEnd(packetChecks.get(EntityReach.class));
@@ -849,6 +867,17 @@ public class CheckManager {
             throw new IllegalStateException(listener.getClass().getName() + " is not a camera detach listener");
         }
         cameraDetachListeners.add(cameraListener);
+    }
+
+    private void registerRejectedTick(CheckListener listener) {
+        if (listener == null || !shouldRegister(listener)) {
+            return;
+        }
+        if (!(listener instanceof RejectedTickListener rejectedListener)) {
+            throw new IllegalStateException(
+                    listener.getClass().getName() + " is not a rejected tick listener");
+        }
+        rejectedTickListeners.add(rejectedListener);
     }
 
     private void registerReceive(PacketRegistrations registrations, CheckListener listener) {
@@ -1112,6 +1141,24 @@ public class CheckManager {
         PacketReceiveRoute route = prePredictionReceiveRoutes.get(packet.getPacketType());
         if (route != null) {
             route.dispatch(packet, player, routedPacket);
+        }
+    }
+
+    /** A timer rejected a movement LocalPlayer#sendPosition sent; see {@link RejectedTickListener}. */
+    public void dispatchRejectedTickMovement() {
+        boolean skips = skipsUnheld;
+        for (int i = 0, n = rejectedTickListeners.size(); i < n; i++) {
+            RejectedTickListener listener = rejectedTickListeners.get(i);
+            if (!skips || runs(listener)) listener.onRejectedTickMovement();
+        }
+    }
+
+    /** A timer rejected a client tick's ServerboundClientTickEndPacket; see {@link RejectedTickListener}. */
+    public void dispatchRejectedTickEnd(boolean movementArrived) {
+        boolean skips = skipsUnheld;
+        for (int i = 0, n = rejectedTickListeners.size(); i < n; i++) {
+            RejectedTickListener listener = rejectedTickListeners.get(i);
+            if (!skips || runs(listener)) listener.onRejectedTickEnd(movementArrived);
         }
     }
 

@@ -5,7 +5,7 @@ import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.Feeds;
 import ac.cult.cultac.checks.impl.crystal.CrystalC;
 import ac.cult.cultac.checks.impl.crystal.EndCrystals;
-import ac.cult.cultac.checks.type.CheckListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -24,7 +24,7 @@ import ac.grim.grimac.api.storage.verbose.Verbose;
         stableKey = "cult.multiinteract.multiple_targets",
         description = "Interacted with multiple entities in the same tick",
         experimental = true)
-public class MultiInteractA extends Check implements CheckListener {
+public class MultiInteractA extends Check implements RejectedTickListener {
     private static final Verbose V =
             Verbose.of("lastEntity={sint}, entity={sint}, lastSneaking={bool}, sneaking={bool}");
 
@@ -85,6 +85,11 @@ public class MultiInteractA extends Check implements CheckListener {
         if (!player.cameraEntity.isSelf() || !event.answersTeleport()) {
             hasInteracted = false;
         }
+    }
+
+    @Override
+    public void onRejectedTickMovement() {
+        hasInteracted = false;
     }
 
     // isTickPacket: tick end resets for 1.21.2+ clients when no movement arrived this client tick

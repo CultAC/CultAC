@@ -12,7 +12,6 @@ import ac.cult.cultac.checks.impl.movement.SetbackBlocker;
 import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
 import ac.cult.cultac.checks.impl.movement.timer.TickTimer;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
-import ac.cult.cultac.checks.impl.multiactions.MultiActionsF;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
 import ac.cult.cultac.checks.impl.prediction.runner.UnsentLook;
@@ -350,11 +349,10 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (event.isCancelled() && !teleport.isTeleport()) {
             // Only LocalPlayer#sendPosition's movement, the tick's first, carries the tick's look and position, and
             // only a timer rejects a movement the client's tick did send.
-            if (event.isTimerRejected()) {
-                // LocalPlayer#sendPosition follows the tick's handleKeybinds actions.
-                MultiActionsF actions = player.checkManager.getCheck(MultiActionsF.class);
-                if (actions != null) actions.onRejectedTickEnd();
-                if (!laterMovementThisClientTick) claimRejectedTickMovement(player, packet, position, teleport);
+            if (event.isTimerRejected() && !laterMovementThisClientTick) {
+                // LocalPlayer#sendPosition follows the tick's handleKeybinds actions and its input and sprint commands.
+                player.checkManager.dispatchRejectedTickMovement();
+                claimRejectedTickMovement(player, packet, position, teleport);
             }
             return;
         }
@@ -1229,8 +1227,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 player.checkManager.doChecksWithKnownLook();
                 BadPacketsJ useRotation = player.checkManager.getListener(BadPacketsJ.class);
                 if (useRotation != null) useRotation.onRejectedTickEnd();
-                MultiActionsF actions = player.checkManager.getCheck(MultiActionsF.class);
-                if (actions != null) actions.onRejectedTickEnd();
+                player.checkManager.dispatchRejectedTickEnd(state.receivedMovementThisClientTick);
                 TickTimer tickTimer = player.checkManager.getCheck(TickTimer.class);
                 if (tickTimer != null) tickTimer.onRejectedTickEnd();
                 PlayerObserver observer = player.observer;

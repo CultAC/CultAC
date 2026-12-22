@@ -4,6 +4,7 @@ import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.type.CameraDetachListener;
 import ac.cult.cultac.checks.type.PostPredictionListener;
+import ac.cult.cultac.checks.type.RejectedTickListener;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.player.CultPlayer;
@@ -14,7 +15,8 @@ import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 
 @CheckData(name = "ElytraC", stableKey = "cult.elytra.too_frequent", description = "Started gliding too frequently")
-public class ElytraC extends Check implements PostPredictionListener, CameraDetachListener {
+public class ElytraC extends Check
+        implements PostPredictionListener, CameraDetachListener, RejectedTickListener {
     private boolean glideThisTick, glideLastTick, setback;
     public boolean exempt;
 
@@ -68,6 +70,16 @@ public class ElytraC extends Check implements PostPredictionListener, CameraDeta
             glideLastTick = glideThisTick;
             glideThisTick = exempt = false;
         }
+    }
+
+    @Override
+    public void onRejectedTickMovement() {
+        if (!player.cameraEntity.isSelf()) {
+            glideThisTick = glideLastTick = false;
+        }
+
+        glideLastTick = glideThisTick;
+        glideThisTick = exempt = false;
     }
 
     // isTickPacket: tick end rotates for 1.21.2+ clients when no movement arrived this client tick
