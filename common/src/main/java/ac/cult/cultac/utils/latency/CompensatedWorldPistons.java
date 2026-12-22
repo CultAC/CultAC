@@ -516,7 +516,7 @@ public final class CompensatedWorldPistons {
         // MCP-Reborn PistonBaseBlock#isPushable. World-border checks are server
         // world checks; for a tracked player near the arena, the dimension height
         // limit is the exact client-relevant bound Cult has locally.
-        if (pos.getY() < world.getMinHeight() || pos.getY() > world.getMaxHeight()) {
+        if (pos.getY() < world.getMinHeight() || pos.getY() >= world.getMaxHeight()) {
             return false;
         }
         if (REGISTRY.facts(state).has(StateFacts.AIR)) {
@@ -531,7 +531,7 @@ public final class CompensatedWorldPistons {
         if (direction == Direction.DOWN && pos.getY() == world.getMinHeight()) {
             return false;
         }
-        if (direction == Direction.UP && pos.getY() == world.getMaxHeight()) {
+        if (direction == Direction.UP && pos.getY() == world.getMaxHeight() - 1) {
             return false;
         }
 
