@@ -465,5 +465,13 @@ class MultiActionsEBundleDropTest {
                 new PacketReceiveEvent<>(f.player.user, ConnectionPhase.PLAY, ServerboundPackets.SWING, packet),
                 f.player,
                 packet);
+        check.onClientTickEnd(
+                new PacketReceiveEvent<>(
+                        f.player.user,
+                        ConnectionPhase.PLAY,
+                        ServerboundPackets.CLIENT_TICK_END,
+                        ServerboundPackets.CLIENT_TICK_END.opaqueValue()),
+                f.player,
+                ServerboundPackets.CLIENT_TICK_END.opaqueValue());
     }
 }

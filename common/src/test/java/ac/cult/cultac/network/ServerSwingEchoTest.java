@@ -63,7 +63,7 @@ class ServerSwingEchoTest {
             pong(f, animate.lead());
             swing(f, Hand.MAIN_HAND);
             pong(f, animate.response());
-            assertEquals(0, f.player.checkManager.getCheck(MultiActionsE.class).violations);
+            assertEquals(0, swingFlags(f));
         }
     }
 
@@ -75,7 +75,7 @@ class ServerSwingEchoTest {
             pong(f, animate.lead());
             swing(f, Hand.MAIN_HAND);
             swing(f, Hand.OFF_HAND);
-            assertEquals(1, f.player.checkManager.getCheck(MultiActionsE.class).violations);
+            assertEquals(1, swingFlags(f));
         }
     }
 
@@ -84,7 +84,7 @@ class ServerSwingEchoTest {
         try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
             useSpearInOffhand(f);
             swing(f, Hand.MAIN_HAND);
-            assertEquals(1, f.player.checkManager.getCheck(MultiActionsE.class).violations);
+            assertEquals(1, swingFlags(f));
         }
     }
 
@@ -95,7 +95,7 @@ class ServerSwingEchoTest {
             Animate animate = animate(f, 0);
             pong(f, animate.lead() - 1);
             swing(f, Hand.MAIN_HAND);
-            assertEquals(1, f.player.checkManager.getCheck(MultiActionsE.class).violations);
+            assertEquals(1, swingFlags(f));
         }
     }
 
@@ -106,7 +106,7 @@ class ServerSwingEchoTest {
             Animate animate = animate(f, 0);
             pong(f, animate.response());
             swing(f, Hand.MAIN_HAND);
-            assertEquals(1, f.player.checkManager.getCheck(MultiActionsE.class).violations);
+            assertEquals(1, swingFlags(f));
         }
     }
 
@@ -118,7 +118,7 @@ class ServerSwingEchoTest {
             pong(f, animate.lead());
             swing(f, Hand.MAIN_HAND);
             swing(f, Hand.MAIN_HAND);
-            assertEquals(1, f.player.checkManager.getCheck(MultiActionsE.class).violations);
+            assertEquals(1, swingFlags(f));
         }
     }
 
@@ -133,7 +133,7 @@ class ServerSwingEchoTest {
                 pong(f, f.player.lastTransactionSent.get());
                 assertFalse(f.player.lastTransactionSent.get() > before + 1, "no response proof for " + decoded);
                 swing(f, Hand.MAIN_HAND);
-                assertEquals(1, f.player.checkManager.getCheck(MultiActionsE.class).violations, decoded.name());
+                assertEquals(1, swingFlags(f), decoded.name());
             }
         }
     }
@@ -162,7 +162,7 @@ class ServerSwingEchoTest {
                     swing(f, Hand.MAIN_HAND);
                     pong(f, animate.response());
                     assertEquals(
-                            0, f.player.checkManager.getCheck(MultiActionsE.class).violations, host + " type " + type);
+                            0, swingFlags(f), host + " type " + type);
                 }
             }
         }
@@ -189,7 +189,7 @@ class ServerSwingEchoTest {
                 pong(f, f.player.lastTransactionSent.get());
                 assertFalse(f.player.lastTransactionSent.get() > before + 1, "no response proof on " + host);
                 swing(f, Hand.MAIN_HAND);
-                assertEquals(1, f.player.checkManager.getCheck(MultiActionsE.class).violations, host.name());
+                assertEquals(1, swingFlags(f), host.name());
             }
         }
     }
@@ -377,6 +377,14 @@ class ServerSwingEchoTest {
             f.fixture.channel.writeInbound(f.fixture.pong(wireId));
         }
         assertEquals(transaction, f.player.lastTransactionReceived.get());
+    }
+
+    /** The flags of MultiActionsE once the client tick of the swings ends without a container click. */
+    private static double swingFlags(JavaTickFixture f) {
+        MultiActionsE check = f.player.checkManager.getCheck(MultiActionsE.class);
+        var packet = ServerboundPackets.CLIENT_TICK_END.opaqueValue();
+        check.onClientTickEnd(f.event(ServerboundPackets.CLIENT_TICK_END, packet), f.player, packet);
+        return check.violations;
     }
 
     /** LocalPlayer#swing's ServerboundSwingPacket, decoded from the wire; from 26.3 a main-hand punch. */
