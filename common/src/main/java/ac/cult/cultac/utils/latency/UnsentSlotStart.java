@@ -99,10 +99,10 @@ public final class UnsentSlotStart {
                 player.lastTransactionReceived.get());
     }
 
-    /** The client versions whose MultiPlayerGameMode and Minecraft#tick this models: 1.21.11, 26.3 and 26.4. */
+    /** The client versions whose MultiPlayerGameMode and Minecraft#tick this models: 1.21.11 and 26.2 to 26.4. */
     static boolean sendsSlotAfterStart(ClientVersion version) {
         return version == ClientVersion.V_1_21_11
-                || (version.isNewerThanOrEquals(ClientVersion.V_26_3)
+                || (version.isNewerThanOrEquals(ClientVersion.V_26_2)
                         && version.isOlderThanOrEquals(ClientVersion.V_26_4));
     }
 
@@ -120,10 +120,13 @@ public final class UnsentSlotStart {
         player.compensatedWorld.withdrawPrediction(start.localSequence, start.broke);
     }
 
-    /** The START's tick and the next one decide it. */
+    /**
+     * The START's tick and the next one send its slot. The next dig after it may come ticks later:
+     * MultiPlayerGameMode#continueDestroyBlock starts none while destroyDelay runs.
+     */
     public void tickEnded() {
         Pending start = pending;
-        if (start != null && ++start.tickEnds >= 2) pending = null;
+        if (start != null && ++start.tickEnds >= 2 && start.carried == null) pending = null;
     }
 
     /** An acknowledgement of {@code sequence} written ahead of the ping {@code transaction}. */

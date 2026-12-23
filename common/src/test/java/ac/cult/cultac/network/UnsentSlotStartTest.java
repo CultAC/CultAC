@@ -22,7 +22,6 @@ import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
-import java.lang.reflect.Field;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -34,6 +33,9 @@ import org.junit.jupiter.api.Test;
  */
 class UnsentSlotStartTest {
     private static final int LATE = 40;
+    private static final ClientVersion[] MODELED = {
+        ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3, ClientVersion.V_26_4
+    };
     private static final int AIR = state("air");
     private static final int DIRT = state("dirt");
     private static final int LEAVES = state("oak_leaves");
@@ -174,13 +176,86 @@ class UnsentSlotStartTest {
         }
     }
 
+    /**
+     * A recorded 26.2 dig: a stem the client just placed, the START of a hotbar key's axe with an empty slot sent, that
+     * slot in the next tick, and a START on the block the stem hid two ticks later, once an earlier break's
+     * MultiPlayerGameMode#destroyDelay ran out, with no ABORT between.
+     */
+    @Test
+    void aRecordedAxeStartOfEachModeledVersionBreaksTheStemInTheClientsLevel() throws Exception {
+        for (ClientVersion version : MODELED) {
+            try (var s = new Session(LATE)) {
+                var digs = axeOnStem(s, version);
+
+                digs.start(AT_EYES);
+                s.endTick();
+                digs.select(SHOVEL_SLOT);
+                s.endTick();
+                s.endTick();
+                digs.start(BEHIND);
+                assertTrue(s.flags.isEmpty(), version + " " + s.flags);
+                assertEquals(AIR, s.world(AT_EYES), version.toString());
+            }
+        }
+    }
+
+    /** The acknowledgement puts the stem back in the ClientLevel. */
+    @Test
+    void aStemDugThroughOnceTheClientTookTheAcknowledgementFlags() throws Exception {
+        for (ClientVersion version : MODELED) {
+            try (var s = new Session(0)) {
+                var digs = axeOnStem(s, version);
+
+                digs.start(AT_EYES);
+                s.endTick();
+                digs.select(SHOVEL_SLOT);
+                s.endTick();
+                s.endTick();
+                digs.start(BEHIND);
+                assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), version + " " + s.flags);
+            }
+        }
+    }
+
+    @Test
+    void anAbortTicksAfterTheSlotKeepsTheStemInEachModeledVersion() throws Exception {
+        for (ClientVersion version : MODELED) {
+            try (var s = new Session(LATE)) {
+                var digs = axeOnStem(s, version);
+
+                digs.start(AT_EYES);
+                s.endTick();
+                digs.select(SHOVEL_SLOT);
+                s.endTick();
+                s.endTick();
+                digs.send(PlayerAction.ABORT_DESTROY_BLOCK, AT_EYES);
+                digs.start(BEHIND);
+                assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), version + " " + s.flags);
+            }
+        }
+    }
+
+    @Test
+    void aStemDugThroughWithNoSlotSentFlagsInEachModeledVersion() throws Exception {
+        for (ClientVersion version : MODELED) {
+            try (var s = new Session(LATE)) {
+                var digs = axeOnStem(s, version);
+
+                digs.start(AT_EYES);
+                s.endTick();
+                s.endTick();
+                s.endTick();
+                digs.start(BEHIND);
+                assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), version + " " + s.flags);
+            }
+        }
+    }
+
     @Test
     void aClientVersionOutsideTheModeledOnesKeepsTheBlockAndFlagsADigThroughIt() throws Exception {
         try (var s = new Session(LATE)) {
             var digs = setUp(s, PICKAXE_EFFICIENCY);
-            Field version = CultPlayer.class.getDeclaredField("resolvedClientVersion");
-            version.setAccessible(true);
-            version.set(s.f.player, ClientVersion.V_26_2);
+            JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", ClientVersion.V_26_1);
 
             digs.start(AT_EYES);
             s.endTick();
@@ -224,6 +299,15 @@ class UnsentSlotStartTest {
             digs.start(BEHIND);
             assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
         }
+    }
+
+    private static Digs axeOnStem(Session s, ClientVersion version) throws Exception {
+        var digs = setUp(s, 0, state("mushroom_stem"));
+        var storage = s.f.player.getInventory().inventory.getInventoryStorage();
+        storage.setItem(Inventory.HOTBAR_OFFSET + PICKAXE_SLOT, null);
+        storage.setItem(Inventory.HOTBAR_OFFSET + SHOVEL_SLOT, OfflineCultTestBootstrap.item("minecraft:iron_axe"));
+        JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", version);
+        return digs;
     }
 
     private static Digs setUp(Session s, double efficiency) {
