@@ -1628,6 +1628,33 @@ public class PacketEntity {
     }
 
     /**
+     * Gives a rider just settled at {@code seat} the running path of {@code handler}. The next tick shifts the target by
+     * the rider's move since the handler's last step where its box fits there, and steps on from the seat.
+     */
+    public void keepInterpolating(CultPlayer player, SimpleCollisionBox seat, UntrackedRiderInterpolation handler) {
+        Vec3 moved = handler.movedSinceLastStep();
+        Vec3 target = handler.targetPosition();
+        SimpleCollisionBox stepped = seat.copy().offset(-moved.x, -moved.y, -moved.z);
+        ReachInterpolationData replaced = newPacketLocation;
+        ReachInterpolationData path = nextInterpolation(
+                player,
+                stepped,
+                target.x,
+                target.y,
+                target.z,
+                clientPhysicalYaw,
+                clientPhysicalPitch,
+                handler.yRot(),
+                handler.xRot());
+        while (path.remainingLerpSteps() > handler.steps()) path.tickMovement(true, true);
+        path.setExactMovementLocation(stepped);
+        newPacketLocation = path;
+        recycleInterpolation(replaced);
+        snappedPhysicalBox = seat.copy();
+        keepPositionCertainty();
+    }
+
+    /**
      * Leaves a rider of the local player's riding trees on the seat it holds now, the one its last Entity#rideTick or
      * the handler's Entity#positionRider gave it. Entity#stopRiding keeps its InterpolationHandler: a path it still
      * follows stays, and its next tick shifts that path by the seat minus where its last step left it before stepping
@@ -1687,7 +1714,7 @@ public class PacketEntity {
     }
 
     // Entity#recreateFromPacket places a spawned entity with snapTo and starts no InterpolationHandler path.
-    private boolean spawnPlacedWithoutInterpolation(CultPlayer player) {
+    public boolean spawnPlacedWithoutInterpolation(CultPlayer player) {
         return newPacketLocation == spawnInterpolation
                 && !newPacketLocation.usesSteppedInterpolation()
                 && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);

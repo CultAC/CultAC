@@ -496,13 +496,15 @@ class JavaEntityPushTest {
         }
     }
 
-    /** ClientLevel#tickPassenger runs no ride tick below a root that does not tick. */
+    /** ClientLevel#tickEntities runs no ride tick below a root that does not tick, so the handler takes no step. */
     @Test
-    void aRemoteRiderBelowAnUntickedRootLeavesItsPlaceUnknown() throws Exception {
+    void aRemoteRiderBelowAnUntickedRootTakesNoInterpolationStep() throws Exception {
         try (var f = standingBesideARemoteRider(UNLOADED_VEHICLE, LERP_MOUNTED_FROM, LERP_FIRST_TARGET)) {
             assertFalse(f.player.compensatedEntities.isTicking(f.player.compensatedEntities.getEntity(100)));
+            int steps = riderInterpolation(f).steps();
+            assertTrue(steps > 0);
             f.tick(STANDING, true);
-            assertFalse(riderInterpolation(f).knowsPushPlace());
+            assertEquals(steps, riderInterpolation(f).steps());
         }
     }
 

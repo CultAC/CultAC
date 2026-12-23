@@ -50,21 +50,29 @@ public final class UntrackedRiderInterpolation {
     private double shiftedZ;
     private final SimpleCollisionBox scratch = new SimpleCollisionBox();
 
+    // Whether ClientLevel ticks the root of the vehicle chain in this client tick.
+    private boolean rideTicks = true;
+
     /**
      * The handler of a rider mounting from where it stands, at {@code position}, or at an unknown place when null. A
-     * running handler keeps its target, steps and rotation; RemotePlayer moves only by its handler, so the position it
-     * stands at is the previous position the next InterpolationHandler#interpolate measures from.
+     * running handler keeps its target, steps and rotation, and {@code previous}, where its last step left the rider:
+     * the next InterpolationHandler#interpolate measures from there.
      */
     public UntrackedRiderInterpolation(
-            @Nullable Vec3 position, @Nullable Vec3 target, int steps, float yRot, float xRot) {
+            @Nullable Vec3 position,
+            @Nullable Vec3 previous,
+            @Nullable Vec3 target,
+            int steps,
+            float yRot,
+            float xRot) {
         this.steps = target == null ? 0 : steps;
         this.yRot = yRot;
         this.xRot = xRot;
         setPosition(position);
         hasPrevious = positionKnown;
-        previousX = positionX;
-        previousY = positionY;
-        previousZ = positionZ;
+        previousX = previous == null ? positionX : previous.x;
+        previousY = previous == null ? positionY : previous.y;
+        previousZ = previous == null ? positionZ : previous.z;
         if (target != null) {
             targetX = target.x;
             targetY = target.y;
@@ -146,6 +154,33 @@ public final class UntrackedRiderInterpolation {
         return steps > 0 && positionKnown && targetKnown;
     }
 
+    /** The lerp steps the handler still takes. */
+    public int steps() {
+        return steps;
+    }
+
+    /** InterpolationHandler#position of a running handler. Call only when {@link #knowsPushPlace} is true. */
+    public Vec3 targetPosition() {
+        return new Vec3(targetX, targetY, targetZ);
+    }
+
+    /**
+     * How far the rider stands from InterpolationHandler#previousTickPosition, which the next step shifts the target
+     * by. Call only when {@link #knowsPushPlace} is true.
+     */
+    public Vec3 movedSinceLastStep() {
+        if (!hasPrevious) return Vec3.ZERO;
+        return new Vec3(positionX - previousX, positionY - previousY, positionZ - previousZ);
+    }
+
+    public float yRot() {
+        return yRot;
+    }
+
+    public float xRot() {
+        return xRot;
+    }
+
     /**
      * Whether {@link #pushBox} can lie horizontally within {@code near}: the lerp lies between the position and the
      * target, shifted or not. Allocates nothing and reads no blocks.
@@ -213,7 +248,16 @@ public final class UntrackedRiderInterpolation {
         setPosition(seat);
     }
 
-    /** A ride tick whose place the client may not have run: nothing about the handler is known after it. */
+    /** Before the client tick steps any vehicle: whether it ticks the root of the rider's vehicle chain. */
+    public void setRideTicks(boolean rideTicks) {
+        this.rideTicks = rideTicks;
+    }
+
+    public boolean rideTicks() {
+        return rideTicks;
+    }
+
+    /** The client may have moved the rider to an unknown place: nothing about the handler is known after it. */
     public void lose() {
         positionKnown = false;
         targetKnown = false;

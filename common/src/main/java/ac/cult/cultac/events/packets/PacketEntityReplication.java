@@ -631,6 +631,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             entitiesHeldAfterTravel = player.compensatedEntities.tickClientEntities(tick, holdAfterSelf);
         } else {
             player.compensatedEntities.seatHeldRiders();
+            player.compensatedEntities.findRideTicks();
             player.compensatedEntities.forEachTrackedEntity(tick);
         }
     }

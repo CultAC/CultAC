@@ -363,13 +363,23 @@ public class CompensatedEntities {
      * Before an untracked rider leaves its vehicle: anchors it at the seat its vehicle chain gives it now, the
      * position the client leaves the vehicle from, so its normal tracking resumes from there and not from wherever
      * it was when it stopped being simulated. Call it before any rider of the same change leaves: the seat depends
-     * on the vehicle's passenger list.
+     * on the vehicle's passenger list. A followed InterpolationHandler that still runs moves the rider on from the seat.
      */
     public void settleIfUntrackedRider(PacketEntity rider) {
         if (!isUntrackedRider(rider)) return;
         SimpleCollisionBox seat = untrackedRiderSeat(rider, 0);
-        if (seat != null) rider.settleAtSeat(player, seat);
-        else rider.markPositionInexact();
+        if (seat == null) {
+            rider.markPositionInexact();
+            return;
+        }
+        rider.settleAtSeat(player, seat);
+        keepRunningHandler(rider, seat);
+    }
+
+    // Entity#stopRiding leaves the rider's InterpolationHandler alone.
+    private void keepRunningHandler(PacketEntity rider, SimpleCollisionBox seat) {
+        UntrackedRiderInterpolation handler = rider.untrackedRiderInterpolation;
+        if (handler != null && handler.knowsPushPlace()) rider.keepInterpolating(player, seat, handler);
     }
 
     /**
@@ -378,8 +388,12 @@ public class CompensatedEntities {
      * leaves.
      */
     public void settleDroppedRider(PacketEntity rider) {
-        if (isUntrackedRider(rider)) settleIfUntrackedRider(rider);
-        else if (!player.isBedrockMovement() && rider != playerEntity) rider.settleAtCommittedSeat(player);
+        if (isUntrackedRider(rider)) {
+            settleIfUntrackedRider(rider);
+        } else if (!player.isBedrockMovement() && rider != playerEntity) {
+            rider.settleAtCommittedSeat(player);
+            keepRunningHandler(rider, rider.getPossibleMovementCollisionBoxes().copy());
+        }
     }
 
     /**
@@ -563,16 +577,31 @@ public class CompensatedEntities {
         SimpleCollisionBox box = rider.getPossibleMovementCollisionBoxes();
         Vec3 position = holdsOnePosition(rider, box) ? feet(box) : null;
         ReachInterpolationData handler = rider.newPacketLocation;
-        boolean running = handler != null && handler.hasActiveInterpolationTarget();
+        boolean running = handler != null
+                && handler.hasActiveInterpolationTarget()
+                && !rider.spawnPlacedWithoutInterpolation(player);
         boolean exactStep = running && handler.getExactInterpolationStep() >= 0;
         UntrackedRiderInterpolation interpolation = new UntrackedRiderInterpolation(
                 position,
+                exactStep ? feet(handler.getExactMovementLocation()) : null,
                 exactStep ? handler.targetPosition() : null,
                 running ? handler.remainingPathTicks() : 0,
                 running ? handler.getTargetYaw() : rider.clientPhysicalYaw,
                 running ? handler.getTargetPitch() : rider.clientPhysicalPitch);
         if (rider.untrackedRiderInterpolation == null) interpolatingRiders.add(rider);
         rider.untrackedRiderInterpolation = interpolation;
+    }
+
+    /**
+     * Before the client tick steps any vehicle: a root that ticks seats its riders in the same tick, also when that
+     * tick takes it out of the loaded chunks.
+     */
+    public void findRideTicks() {
+        for (int i = 0, size = interpolatingRiders.size(); i < size; i++) {
+            PacketEntity rider = interpolatingRiders.get(i);
+            UntrackedRiderInterpolation interpolation = rider.untrackedRiderInterpolation;
+            if (interpolation != null) interpolation.setRideTicks(!seatsNoPassengers(rider));
+        }
     }
 
     /**
@@ -596,11 +625,12 @@ public class CompensatedEntities {
                 continue;
             }
             PacketEntity root = rootOf(rider);
+            // ClientLevel#tickPassenger runs no rideTick below a root that does not tick, so the handler stands still.
+            if (root != null && !interpolation.rideTicks()) continue;
             if (heldRoots ? root == null || !rootsAfterSelf.contains(root) : root != null && rootsAfterSelf.contains(root)) {
                 continue;
             }
-            // ClientLevel#tickPassenger runs a rider's rideTick only below a ticked root, while it ticks itself.
-            if (root == null || !isTicking(root) || !isTicking(rider)) {
+            if (root == null) {
                 interpolation.lose();
                 continue;
             }
