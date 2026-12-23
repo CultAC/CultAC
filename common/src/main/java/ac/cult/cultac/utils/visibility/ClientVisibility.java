@@ -533,7 +533,11 @@ public final class ClientVisibility {
     private void addSelfEyes(List<Vec3> eyes, List<Vec3> trackedEyes) {
         var self = player.compensatedEntities.getSelf();
         if (self.getRiding() == null) addPlayerEyes(eyes, trackedEyes, new Vec3(player.x, player.y, player.z));
-        else {
+        else if (player.compensatedEntities.picksFromRideTickSeat()) {
+            for (Vec3 position : player.compensatedEntities.pickPositions()) {
+                addPlayerEyes(eyes, trackedEyes, position);
+            }
+        } else {
             var riding = self.getRiding();
             for (SimpleCollisionBox box : riding.getPositionCollisionBoxCandidates()) {
                 Vec3 origin = BoundingBoxSize.getRidingOffsetFromVehicle(riding, self, player, box);

@@ -1326,6 +1326,14 @@ public class CompensatedEntities {
         return player.isBedrockMovement() ? List.of(rideTickSeat) : rideTickSeats;
     }
 
+    /**
+     * Whether this client's vehicle movement handlers seat no one but a direct rider, through Entity#positionRider,
+     * so that every pick starts at {@link #pickPositions}.
+     */
+    public boolean picksFromRideTickSeat() {
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
+    }
+
     /** Whether the local player was a passenger at the end of the last client tick. */
     public boolean rodeLastClientTick() {
         return rideTickSeat != null || seatReplacedByTeleport;
