@@ -229,6 +229,27 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     }
 
     /**
+     * Whether AbstractContainerMenu#doClick drops a stack for {@code click} on the menu it has not changed yet: the
+     * cursor stack outside the window, the stack of a slot under an empty cursor, or what a QUICK_MOVE of a result
+     * leaves. While a drag is in progress every other click only ends it.
+     */
+    public boolean dropsStack(InventoryClick click) {
+        if (click.windowId() != openWindowID || click.button() != 0 && click.button() != 1) return false;
+        if (menu.isQuickCrafting()) return false;
+        if (clickMayDropFromResultSlot(click)) return true;
+        boolean cursorEmpty = menu.getCarried().isEmpty();
+        return switch (click.clickType()) {
+            case PICKUP, QUICK_MOVE -> click.slot() == -999 && !cursorEmpty;
+            case THROW ->
+                cursorEmpty
+                        && click.slot() >= 0
+                        && click.slot() < menu.getSlots().size()
+                        && !menu.getSlot(click.slot()).getItem().isEmpty();
+            default -> false;
+        };
+    }
+
+    /**
      * ServerGamePacketListenerImpl#handleContainerClick returns without clicking or correcting anything when the
      * slot fails AbstractContainerMenu#isValidSlotIndex for the server's open menu, and CraftBukkit also when it is
      * below -1 and not outside the window. The vanilla client sends only a menu slot, -1 or -999.
