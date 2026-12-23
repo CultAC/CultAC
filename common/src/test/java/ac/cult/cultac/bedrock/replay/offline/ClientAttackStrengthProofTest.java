@@ -3,6 +3,7 @@ package ac.cult.cultac.bedrock.replay.offline;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
+import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerAttack;
 import ac.cult.cultac.network.TestUsers;
@@ -23,6 +24,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.*;
+import ac.cult.cultac.utils.data.ClientAttackStrength;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemUtil;
@@ -226,6 +228,71 @@ public final class ClientAttackStrengthProofTest {
         } finally {
             OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
         }
+    }
+
+    /**
+     * A recorded client, ticks 1598-1630, attacks holding a trident in hotbar slot 2, charges and throws it, the server
+     * empties that slot, a hotbar key selects the trident in slot 4, and 15 ticks later the client sprint-attacks with
+     * the 0.6 slow of a full-strength hit at attack speed 1.1.
+     */
+    @Test
+    public void hotbarKeyToAnotherTridentAfterTheServerEmptiedTheThrownOneAllowsAFullStrengthHit() throws Exception {
+        CultPlayer player = player("minecraft:trident", 1);
+        try {
+            var storage = player.getInventory().inventory.getInventoryStorage();
+            storage.setItem(Inventory.HOTBAR_OFFSET + 2, ItemUtil.modelItems().stack("minecraft:trident", 1));
+            storage.setItem(Inventory.HOTBAR_OFFSET + 4, ItemUtil.modelItems().stack("minecraft:trident", 1));
+            var attack = new PacketPlayerAttack();
+            // 1598: set_carried_item 2, then interact attack.
+            setCarriedItem(player, 2);
+            player.attackStrength.onReset();
+            tick(player);
+            // 1599: use_item, the trident charges until release_use_item at 1611.
+            var use = new ServerboundUseItem(Hand.MAIN_HAND, 0, 0, 0);
+            attack.onUseItem(
+                    new PacketReceiveEvent<>(player.user, ConnectionPhase.PLAY, ServerboundPackets.USE_ITEM, use),
+                    player,
+                    use);
+            for (int seq = 1599; seq < 1611; seq++) tick(player);
+            var release = new ServerboundPlayerAction(
+                    PlayerAction.RELEASE_USE_ITEM, new BlockPos(0, 0, 0), Direction.DOWN, 0);
+            attack.onPlayerAction(RecordReceiveTestEvents.playerAction(player, release), player, release);
+            for (int seq = 1611; seq < 1614; seq++) tick(player);
+            // 1612: container_set_slot 38 empty, proven by the pong at 1614.
+            setSlot(player, Inventory.HOTBAR_OFFSET + 2, ItemUtil.empty());
+            tick(player);
+            // 1615: set_carried_item 4.
+            setCarriedItem(player, 4);
+            for (int seq = 1615; seq < 1630; seq++) tick(player);
+
+            assertTrue(player.attackStrength.canBeFullStrength(ClientAttackStrength.delay(1.1F)));
+        } finally {
+            OfflineBedrockReplayRunnerTest.closeOfflinePlayer(player);
+        }
+    }
+
+    private static void setCarriedItem(CultPlayer player, int slot) {
+        var packet = new ServerboundSetCarriedItem(slot);
+        player.getInventory()
+                .onSetCarriedItem(
+                        new PacketReceiveEvent<>(
+                                player.user, ConnectionPhase.PLAY, ServerboundPackets.SET_CARRIED_ITEM, packet),
+                        player,
+                        packet);
+    }
+
+    private static void setSlot(CultPlayer player, int slot, SimItemStack item) {
+        var packet = new InventoryPackets.Slot(0, 0, slot, item);
+        @SuppressWarnings("unchecked")
+        var type = (PacketType<InventoryPackets.Slot>) ClientPacketCodecs.connectionCatalog().stream()
+                .filter(candidate -> candidate.recordClass() == InventoryPackets.Slot.class)
+                .findFirst()
+                .orElseThrow();
+        var event = new PacketSendEvent<>(player.user, ConnectionPhase.PLAY, type, packet, false);
+        player.getInventory().onContainerSetSlot(event, player, packet);
+        var ping = (ClientboundPing) event.writesAfter().getFirst().packet();
+        event.tasksAfter().forEach(Runnable::run);
+        assertTrue(player.addTransactionResponse(ping.id()));
     }
 
     private static CultPlayer player(String item, int count) throws Exception {
