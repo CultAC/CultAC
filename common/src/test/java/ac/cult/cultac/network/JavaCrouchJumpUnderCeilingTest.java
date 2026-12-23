@@ -90,11 +90,10 @@ class JavaCrouchJumpUnderCeilingTest {
      * ClientPacketListener#handleMovePlayer answers the teleport without touching LocalPlayer's xLast, yLast and zLast,
      * and LocalPlayer#sendPosition withholds a position only within 2.0E-4 of them: the floor the client last sent,
      * 0.513 above the teleport and 0.44 beside it, where no jump from inside the block ends. The tick is rejected, and
-     * the next one starts from the engine's own travel: Entity#move zeroes deltaMovement.y only where Entity#collide
-     * changed the move, and the jump rose its 0.42 unclipped.
+     * observe-only accepts that travel in place of a setback, so the next one starts from its unclipped rise.
      */
     @Test
-    void aWithheldPositionNoJumpReachesIsRejectedAndCarriesTheJump() throws Exception {
+    void aWithheldPositionNoJumpReachesIsRejectedAndCarriesTheAcceptedRise() throws Exception {
         try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
                 var ignored = JavaTickFixture.observeOnly()) {
             f.player.compensatedWorld.ensureValidationChunkLoaded(-53, -46);
@@ -117,8 +116,8 @@ class JavaCrouchJumpUnderCeilingTest {
             f.teleport(teleport, new RelativeFlag(0));
             f.input(new ServerboundPlayerInput(true, false, true, false, true, false, false));
             assertRejected(rotationTick(f, 2726.071F, 11.777883F), "VerticalOffset");
-            // LivingEntity#travel after the jump's Entity#move: (0.42F - 0.08) * 0.98F.
-            double carried = ((double) 0.42F - 0.08) * (double) 0.98F;
+            // LivingEntity#travel after the accepted Entity#move: (rise - 0.08) * 0.98F.
+            double carried = (floor.y - teleport.y - 0.08) * (double) 0.98F;
             var velocities = f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels();
             assertFalse(velocities.isEmpty());
             for (Vec3 velocity : velocities) assertEquals(carried, velocity.y, 1.0E-12, velocity.toString());
