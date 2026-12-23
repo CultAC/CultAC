@@ -16,6 +16,9 @@ import java.util.List;
 import java.util.Set;
 
 public class PistonShulkerPush implements UncertaintyHandler {
+    private static final Vec3 NO_STUCK_SPEED = new Vec3(1.0D, 1.0D, 1.0D);
+    /** Java clients move in doubles, so a travel that explains the rest of a move leaves no more than this. */
+    private static final double EXACT = 1.0E-5D;
 
     @Override
     public boolean skipsContext(CultPlayer player, SimulationContext context, PredictionResult lastResult) {
@@ -85,6 +88,11 @@ public class PistonShulkerPush implements UncertaintyHandler {
         if (shulkerBoxShove != null)
             expanded = new SimpleCollisionBox(shulkerBoxShove.movement(), shulkerBoxShove.movement());
 
+        if (shulkerBoxShove == null && (valid == null || !valid.isTestingMaxStartingVelExtents(end))) {
+            Vec3 shove = computedShove(player, result, context, snapshot, start, end);
+            if (shove != null) return trace.addPositionOnlyDelta(shove).addCollisionBaseOffset(shove);
+        }
+
         expanded.offset(start);
         Vec3 aim = end;
         if (shulkerBoxShove == null
@@ -121,6 +129,39 @@ public class PistonShulkerPush implements UncertaintyHandler {
             trace = trace.addPositionOnlyDelta(positionOnlyDelta);
         }
         return trace.addCollisionBaseOffset(targetSpaceOffset);
+    }
+
+    /**
+     * The piston pass computed from the last reported position, when a travel from {@code start} explains the rest of
+     * the move to {@code end}. Entity#move with MoverType.PISTON leaves Entity#deltaMovement alone, so the whole rest,
+     * the key input included, is the travel the next tick's velocity comes from. Null when a shulker shoves too, when a
+     * stuck multiplier scales the travel, or when the rest is no travel and {@link #handleMovementTrace} falls back to
+     * the envelope of every shove.
+     */
+    private static Vec3 computedShove(
+            CultPlayer player,
+            PredictionResult result,
+            SimulationContext context,
+            ExternalMovementUncertainty.Snapshot snapshot,
+            PredVector start,
+            Vec3 end) {
+        if (player.compensatedWorld == null
+                || context.getVehicle() != null
+                || !snapshot.lastShulkerTargetEnvelope().isEmpty()
+                || !snapshot.currentShulkerTargetEnvelope().isEmpty()
+                || !NO_STUCK_SPEED.equals(context.getLastStuckSpeed())) return null;
+        Vec3 shove = player.compensatedWorld.pistons.unreportedMovement(context.getStart());
+        if (shove == null) return null;
+        Vec3 rest = end.subtract(shove);
+        double input = result.getHorizontalInputRadius() + EXACT;
+        return travels(start.x, rest.x, input) && travels(start.z, rest.z, input) && travels(start.y, rest.y, EXACT)
+                ? shove
+                : null;
+    }
+
+    /** Whether Entity#collide can leave {@code moved} of {@code velocity} and up to {@code added} either way. */
+    private static boolean travels(double velocity, double moved, double added) {
+        return moved >= Math.min(0.0D, velocity) - added && moved <= Math.max(0.0D, velocity) + added;
     }
 
     /** A shove aim and the envelope it is cut to. */

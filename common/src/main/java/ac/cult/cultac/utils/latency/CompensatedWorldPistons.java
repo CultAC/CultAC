@@ -429,6 +429,15 @@ public final class CompensatedWorldPistons {
     }
 
     /**
+     * What the pass after the client reported {@code reported} moved it, which the next position carries beside its
+     * travel; null when none did or the pass is not modeled for the client.
+     */
+    public Vec3 unreportedMovement(Vec3 reported) {
+        UnreportedShove shove = unreportedShove;
+        return shove != null && shove.from().equals(reported) ? shove.to().subtract(reported) : null;
+    }
+
+    /**
      * Whether this pass's PistonMovingBlockEntity#moveCollidedEntities shoves {@code box} along a direction other
      * than down, and none shoves it down: each shove is an Entity#move with MoverType.PISTON, which sets
      * Entity#onGround from verticalCollisionBelow, false without a downward move. Only for clients that report after
