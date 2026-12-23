@@ -2,6 +2,7 @@ package ac.cult.cultac.checks.type;
 
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
+import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.network.CultPacketHandler;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -34,7 +35,7 @@ import org.jetbrains.annotations.Nullable;
  * @author Inspired and originally written Sim0n
  * Correct digging logic by DefineOutside
  */
-public abstract class AutoClickCheck extends Check implements CheckListener, ClientTickEndListener {
+public abstract class AutoClickCheck extends Check implements ClientTickEndListener, RejectedTickListener {
     /**
      * KeyboardHandler#keyPress clicks a key mapping on every key-repeat event and Minecraft#handleKeybinds runs one
      * startUseItem per click, so a use key bound to a held keyboard key uses at the system's key-repeat rate, one
@@ -337,13 +338,29 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
         handleSwing(packet.hand());
     }
 
-    @Override
-    public void onPlayerTickEnd(PacketReceiveEvent event) {
+    private void endClientTick() {
         endRepeatTick();
         clientTick++;
         clientClock = Math.min(
                 System.nanoTime(),
                 Math.max(clientClock + TimeUnit.MILLISECONDS.toNanos(TICK_MILLIS), player.playerClockAtLeast()));
+    }
+
+    @Override
+    public void onRejectedTickMovement() {}
+
+    /**
+     * A client that stalled sends its queued ticks at once and DumbTimer rejects one past its backlog limit. The client
+     * ran it if real time has room for it by the Timer's clock, which bounds the ticks a client can claim.
+     */
+    @Override
+    public void onRejectedTickEnd(boolean movementArrived) {
+        if (player.checkManager.getCheck(TimerCheck.class).lastTickWithinRealTime()) endClientTick();
+    }
+
+    @Override
+    public void onPlayerTickEnd(PacketReceiveEvent event) {
+        endClientTick();
         if (diggingLocation == null) return;
         double x = player.lastX, y = player.lastY, z = player.lastZ;
 

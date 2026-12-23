@@ -775,6 +775,7 @@ public class CheckManager {
                 ElytraC.class)) {
             registerRejectedTick(allCheckListeners.get(type));
         }
+        registerRejectedTick(packetChecks.get(AutoclickerLimit.class));
         registerRejectedTick(postPredictionCheck.get(PostCheck.class));
         for (Class<? extends BlockPlaceCheck> type :
                 List.of(MultiPlace.class, MultiActionsF.class, PacketOrderN.class)) {
