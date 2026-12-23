@@ -837,6 +837,38 @@ class WireValueDecoderTest {
     }
 
     @Test
+    void itemOnlyConsumesWhatItemConsumesAndFailsWhereItsStructureChecksFail() {
+        for (var version : ProtocolVersion.values()) {
+            byte[] plain = concat(varInt(3), varInt(itemId(version, "minecraft:stone")), varInt(0), varInt(0));
+            byte[] damaged = stackItem(version, componentId(version, "minecraft:damage"), varInt(5), false);
+            for (byte[] wire : List.of(varInt(0), plain, damaged, containerChain(version, false, 4))) {
+                var whole = Unpooled.wrappedBuffer(wire, new byte[] {1, 2, 3});
+                var stepped = Unpooled.wrappedBuffer(wire, new byte[] {1, 2, 3});
+                try {
+                    var expected = decoder.item(version, whole, false, names(version));
+                    var read = decoder.itemOnly(version, stepped);
+                    assertEquals(expected.id(), read.id(), version.toString());
+                    assertEquals(expected.count(), read.count(), version.toString());
+                    assertNull(read.components(), version.toString());
+                    assertEquals(whole.readerIndex(), stepped.readerIndex(), version.toString());
+                } finally {
+                    whole.release();
+                    stepped.release();
+                }
+                for (int length = 0; length < wire.length; length++) {
+                    var cut = Unpooled.wrappedBuffer(wire, 0, length);
+                    var cutAgain = Unpooled.wrappedBuffer(wire, 0, length);
+                    var expected = assertThrows(
+                            RuntimeException.class, () -> decoder.item(version, cut, false, names(version)));
+                    var failure = assertThrows(RuntimeException.class, () -> decoder.itemOnly(version, cutAgain));
+                    assertEquals(expected.getClass(), failure.getClass(), version.toString());
+                    assertEquals(expected.getMessage(), failure.getMessage(), version.toString());
+                }
+            }
+        }
+    }
+
+    @Test
     void largeTrimOverrideMapsAreRejectedBeforeMaterialization() {
         for (var version : ProtocolVersion.values()) {
             // 26.3 trim materials carry no overrides.

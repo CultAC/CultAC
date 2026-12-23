@@ -13,25 +13,32 @@ import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
 import io.netty.buffer.ByteBuf;
 import java.util.*;
+import java.util.function.IntPredicate;
 import java.util.function.Supplier;
 
 /** Versioned inventory framing around the isolated item value readers. */
 final class ModelInventoryValues {
     private final ModelItemValues values;
     private final ProtocolVersion version;
+    private final IntPredicate sentEntity;
 
     ModelInventoryValues(WireValueDecoder decoder, ProtocolVersion version, WireValueDecoder.Registries registries) {
-        this(decoder, version, registries, null, null);
+        this(decoder, version, registries, null, null, entityId -> false);
     }
 
-    /** Sent stacks reuse {@code cache} while {@code generation} names the same registry answers. */
+    /**
+     * Sent stacks reuse {@code cache} while {@code generation} names the same registry answers. {@code sentEntity}
+     * tells an entity the server sent from the client's own player.
+     */
     ModelInventoryValues(
             WireValueDecoder decoder,
             ProtocolVersion version,
             WireValueDecoder.Registries registries,
             ItemStackCache cache,
-            Supplier<?> generation) {
+            Supplier<?> generation,
+            IntPredicate sentEntity) {
         this.version = version;
+        this.sentEntity = sentEntity;
         values = new ModelItemValues(decoder, version, registries, ItemUtil.modelItems(), cache, generation);
     }
 
@@ -83,10 +90,14 @@ final class ModelInventoryValues {
         return new InventoryPackets.Equipment(id, entries);
     }
 
-    /** As the eager read; the deferred task that consumes an entry decides whether its stack is ever read. */
+    /**
+     * As the eager read; the deferred task that consumes an entry decides whether its stack is ever read. Of a sent
+     * entity's stacks only a saddle and body armour are read past their item, so every other one has no components.
+     */
     @SuppressWarnings("unchecked")
     private InventoryPackets.Equipment sentEquipment(ByteBuf input) {
         int id = Wire.readVarInt(input), slot, count = 0;
+        boolean sent = sentEntity.test(id);
         var slots = new EquipmentSlot[2];
         Supplier<SimItemStack>[] items = new Supplier[2];
         do {
@@ -97,7 +108,9 @@ final class ModelInventoryValues {
                 items = Arrays.copyOf(items, count * 2);
             }
             slots[count] = equipment;
-            items[count++] = values.sentLater(input);
+            items[count++] = sent && equipment != EquipmentSlot.SADDLE && equipment != EquipmentSlot.BODY
+                    ? values.sentItemOnly(input)
+                    : values.sentLater(input);
         } while ((slot & 128) != 0);
         if (count != slots.length) slots = Arrays.copyOf(slots, count);
         return new InventoryPackets.Equipment(id, new InventoryPackets.SentEquipment(slots, items));

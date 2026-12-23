@@ -1536,6 +1536,12 @@ public class CompensatedEntities {
 
     private record UnprovenRemoval(int type, int removedAt) {}
 
+    /** Whether {@code entityID} is an entity the server sent, not the client's own player. */
+    public boolean isSentEntity(int entityID) {
+        return entityID != player.entityID && serverPositionsMap.containsKey(entityID);
+    }
+
+    /** The stacks of a sent entity outside SADDLE and BODY carry their item and count, without components. */
     public void updateEntityEquipment(int entityID, List<EquipmentEntry> slots) {
         PacketEntity entity = getEntity(entityID);
         // ClientPacketListener#handleSetEquipment drops the update for an id the client lacks.
