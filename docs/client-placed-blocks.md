@@ -42,5 +42,4 @@ such an item only when that is acceptable; for a block nobody can break, like be
 
 Everything else is judged by the item's own block, and players without the mod are judged as before. List an item only when both
 blocks have the same collision shape and its own block is no easier to break than the listed one, as with bedrock placed as
-moss; any other pair still raises false flags. List only blocks the server really answers with: until its answer arrives,
-a player can treat the block as the listed one.
+moss; any other pair still raises false flags. List only blocks the server really answers with.

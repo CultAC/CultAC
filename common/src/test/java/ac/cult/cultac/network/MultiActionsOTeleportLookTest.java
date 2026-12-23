@@ -33,8 +33,8 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * A server teleport turns a player whose chest is open. LocalPlayer#sendPosition sends the new look on the next tick;
- * some clients keep it without sending it, and their next moves carry no look at all.
+ * A server teleport turns a player whose chest is open. LocalPlayer#sendPosition sends the new look on the next tick; a
+ * move after the answer can also carry no look at all.
  */
 class MultiActionsOTeleportLookTest {
     private static final int CHEST = 2;

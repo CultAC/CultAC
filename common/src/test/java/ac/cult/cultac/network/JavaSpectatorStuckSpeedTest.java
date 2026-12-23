@@ -158,7 +158,7 @@ class JavaSpectatorStuckSpeedTest {
                     survival(f);
                     Vec3 at = new Vec3(f.player.x, f.player.y, f.player.z);
                     f.tick(at, false);
-                    // The two ticks after flight are exempt.
+                    // The offset shows that the engine followed the client.
                     for (double velocity : new double[] {FALL, (FALL - GRAVITY) * DRAG}) {
                         at = at.add(0, velocity, 0);
                         PredictionResult fallen = f.tick(at, false);
@@ -271,7 +271,7 @@ class JavaSpectatorStuckSpeedTest {
                     abilities(f, false);
                     Vec3 at = new Vec3(f.player.x, f.player.y, f.player.z);
                     double velocity = LAST_RISE * 0.6;
-                    // The two ticks after flight are exempt.
+                    // The offset shows that the engine followed the client.
                     for (int tick = 0; tick < 3; tick++) {
                         at = at.add(0, velocity, 0);
                         f.tick(at, false);
@@ -382,7 +382,7 @@ class JavaSpectatorStuckSpeedTest {
         f.pongThrough(f.player.lastTransactionSent.get());
     }
 
-    /** The two ticks after flight are exempt, so the offset is what shows the engine followed the client there. */
+    /** The offset shows that the engine followed the client. */
     private static void assertFallsFromRest(JavaTickFixture f, Vec3 at) {
         double velocity = FALL;
         boolean followed = true;
