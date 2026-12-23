@@ -121,7 +121,7 @@ class AutoclickerLimitStalledConnectionTest {
                     AutoClickCheck.class, check, click, shifted(field(click).get(check), millis));
         }
         @SuppressWarnings("unchecked")
-        var uses = (List<Object>) field("pendingUseClicks").get(check);
+        var uses = (List<Object>) field("pendingClicks").get(check);
         for (int i = 0; i < uses.size(); i++) uses.set(i, shifted(uses.get(i), millis));
         @SuppressWarnings("unchecked")
         var held = (ArrayDeque<Object>) field("heldClicks").get(check);
