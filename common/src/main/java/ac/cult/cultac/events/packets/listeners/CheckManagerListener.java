@@ -801,7 +801,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 if (correctedOnGround != null) correctOnGroundClaim(event, player, packet, onGround);
                 vehicles.applyControlledVehicleMove(root, newPos, onGround, yaw, pitch);
             } else {
-                applyAcceptedVehicleTeleportState(player, root, newPos, packet, teleport);
+                float snappedYaw = applyAcceptedVehicleTeleportState(player, root, newPos, packet, teleport);
+                if (!Float.isNaN(snappedYaw)) packet = correctYawClaim(event, player, packet, snappedYaw);
                 // ServerboundMoveVehiclePacket#fromEntity echoes the root's onGround, which the response handler
                 // took from the server or left as it was. The server reads the echo's bit, so it gets that one.
                 if (clientReportsOnGround) correctOnGroundClaim(event, player, packet, root.onGround);
@@ -847,7 +848,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         }
     }
 
-    private static void applyAcceptedVehicleTeleportState(
+    /** Returns the yaw a ClientboundMoveVehicle snapped the root to, or NaN when the answer snapped none. */
+    private static float applyAcceptedVehicleTeleportState(
             CultPlayer player,
             PacketEntity packetRoot,
             Vec3 position,
@@ -882,12 +884,24 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 }
             }
             if (player.compensatedEntities.vehicles.moveVehicleSnaps(packetRoot, position)) {
+                float snapYaw = player.compensatedEntities.vehicles.snapsMoveVehicleYaw()
+                        ? teleportData.getSnapYaw()
+                        : Float.NaN;
+                // Entity#absSnapRotationTo sets the yaw AbstractBoat#controlBoat turns in the client's next tick.
+                float yaw = Float.isNaN(snapYaw) ? vehiclePacket.yaw() : snapYaw % 360.0F;
                 player.compensatedEntities.vehicles.applyVehiclePacketPosition(
-                        packetRoot, position, onGround, vehiclePacket.yaw(), vehiclePacket.pitch());
+                        packetRoot, position, onGround, yaw, vehiclePacket.pitch());
+                if (!Float.isNaN(snapYaw)
+                        && packetRoot.isBoat()
+                        && packetRoot == player.compensatedEntities.getSelf().getRiding()) {
+                    player.boatYawBeforeTurn = yaw;
+                }
+                if (!Float.isNaN(snapYaw)) return yaw;
             } else {
                 packetRoot.onGround = onGround;
             }
         }
+        return Float.NaN;
     }
 
     /** Forwards {@code packet} with the yaw the engine holds for the root when the claim differs; the packet sent on. */

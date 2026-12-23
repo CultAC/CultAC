@@ -370,8 +370,8 @@ public class PacketServerTeleport {
         // An unsnapped response serializes the current physical position.
         player.getSetbackTeleportUtil()
                 .vehicleTeleports()
-                .addVehicleTeleport(
-                        rootVehicleId, proofTransaction, expectedResponsePosition, MOVE_VEHICLE_SNAP_EPSILON);
+                .addVehicleSnap(
+                        rootVehicleId, proofTransaction, expectedResponsePosition, finalYaw, MOVE_VEHICLE_SNAP_EPSILON);
         player.getSetbackTeleportUtil()
                 .updateSafeVehiclePosition(rootVehicleId, proofTransaction, expectedResponsePosition);
     }

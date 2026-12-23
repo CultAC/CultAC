@@ -10,11 +10,14 @@ import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPassengers;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.Vec3d;
+import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Set;
@@ -271,5 +274,89 @@ class BoatRiderInventoryLookTest {
         Run run = drive(true, OPEN_TICK + 2, 0, 5, 0);
 
         assertEquals(1, run.violations);
+    }
+
+    /**
+     * A second passenger boards while the server's tracked yaw of the boat is 100 degrees behind the client's, after the
+     * rider opened the inventory. The mount resync's MoveVehicle snaps the boat to the tracked yaw, and the boat's next
+     * AbstractBoat#controlBoat turns it from there, so positionRider's clampRotation holds the rider within 105 degrees
+     * of the snapped boat.
+     */
+    @Test
+    void aRiderTheMountResyncedBoatTurnsInItsInventoryIsNotRotating() throws Exception {
+        assertEquals(0, resyncInAnInventory(0));
+    }
+
+    @Test
+    void aRiderTurningTheMouseAfterTheMountResyncInAnInventoryIsStillFlagged() throws Exception {
+        assertEquals(1, resyncInAnInventory(5));
+    }
+
+    /**
+     * Steers left until {@link #RELEASE_TICK}, opens the inventory at {@link #OPEN_TICK} and has a second passenger
+     * board at {@link #TELEPORT_TICK}, the server's tracked yaw of the boat 100 degrees behind the client's. The rider
+     * adds {@code extraYaw} two ticks later. Returns MultiActionsO's violations.
+     */
+    private static double resyncInAnInventory(float extraYaw) throws Exception {
+        float[] turns = deltaRotations();
+        try (var f = board(true)) {
+            MultiActionsO check = f.player.checkManager.getCheck(MultiActionsO.class);
+            f.player.setExperimentalChecks(true);
+            check.setEnabled(true);
+            check.reload();
+            check.violations = 0;
+            float boatYaw = 0;
+            float yaw = clampRotation(LOOK_YAW, boatYaw);
+            int turnedLooks = 0;
+            for (int tick = 0; tick <= TELEPORT_TICK + 20; tick++) {
+                if (tick == OPEN_TICK) f.player.openWindow.onClientOpenOrCloseWindow(true);
+                if (tick == TELEPORT_TICK) {
+                    boatYaw -= 100.0F;
+                    boardSecondPassenger(f, boatYaw);
+                }
+                steer(f, tick);
+                boatYaw += turns[tick];
+                float previousYaw = yaw;
+                yaw = clampRotation(yaw + turns[tick], boatYaw);
+                if (tick == TELEPORT_TICK + 2) yaw += extraYaw;
+                if (tick >= TELEPORT_TICK && yaw != previousYaw) turnedLooks++;
+                rot(f, yaw, LOOK_PITCH);
+                moveBoat(f, boatYaw);
+                f.tickEnd();
+            }
+            assertTrue(turnedLooks > 0, "the boat turned no judged look");
+            assertEquals(
+                    boatYaw,
+                    f.player.compensatedEntities.getSelf().getRiding().clientPhysicalYaw,
+                    "violations " + check.violations);
+            return check.violations;
+        }
+    }
+
+    /**
+     * The server seats {@link #OTHER_RIDER} behind the player, its tracked transform of the boat at {@link #SEAT} and
+     * {@code trackedYaw}. ClientPacketListener#handleMoveVehicle answers each resync MoveVehicle before the ping after
+     * them.
+     */
+    private static void boardSecondPassenger(JavaTickFixture f, float trackedYaw) {
+        f.player.compensatedEntities.addEntity(OTHER_RIDER, EntityTypeIds.ZOMBIE, SEAT, 0, 0, 0);
+        f.player.compensatedEntities.serverPositionsMap.put(
+                BOAT, new TrackerData(SEAT.x, SEAT.y, SEAT.z, trackedYaw, 0, EntityTypeIds.OAK_BOAT, 0));
+        var packet = new ClientboundSetPassengers(BOAT, List.of(f.player.entityID, OTHER_RIDER));
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_PASSENGERS, packet, false);
+        f.player.packetEntityReplication.onSetPassengers(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+        List<ClientboundMoveVehicle> moves = event.writesAfter().stream()
+                .map(CultWrite::packet)
+                .filter(ClientboundMoveVehicle.class::isInstance)
+                .map(ClientboundMoveVehicle.class::cast)
+                .toList();
+        assertTrue(!moves.isEmpty(), "no mount resync");
+        for (ClientboundMoveVehicle move : moves) {
+            assertEquals(trackedYaw, move.yaw());
+            moveBoat(f, new Vec3(move.position().x(), move.position().y(), move.position().z()), move.yaw());
+        }
+        f.pongThrough(f.player.lastTransactionSent.get());
     }
 }

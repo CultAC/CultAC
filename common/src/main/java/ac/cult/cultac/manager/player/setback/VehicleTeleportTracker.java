@@ -192,6 +192,7 @@ public final class VehicleTeleportTracker {
         // The answer is forwarded at the queued target, never at the client's coordinates near it.
         accepted.setForwardedPosition(teleport.position());
         accepted.setVehicleTeleportData(teleport.state());
+        accepted.setSnapYaw(teleport.snapYaw());
         accepted.setTeleport(true);
         return accepted;
     }
@@ -264,19 +265,29 @@ public final class VehicleTeleportTracker {
             responseDistanceTolerance = 0.0D;
         }
         vehicleTeleports.add(new VehicleTeleport(
-                vehicleId, transaction, position, state, responseDistanceTolerance, false, false));
+                vehicleId, transaction, position, state, responseDistanceTolerance, false, false, Float.NaN));
+    }
+
+    /**
+     * A ClientboundMoveVehicle of the server's or of a Java mount resync, which ClientPacketListener#handleMoveVehicle
+     * answers by snapping the vehicle to {@code position} and {@code yaw}.
+     */
+    public void addVehicleSnap(
+            int vehicleId, int transaction, Vec3 position, float yaw, double responseDistanceTolerance) {
+        vehicleTeleports.add(new VehicleTeleport(
+                vehicleId, transaction, position, null, responseDistanceTolerance, false, false, yaw));
     }
 
     /**
      * A Java mount resync's snap nudge, answered only together with the resync queued right behind it, at the same
      * transaction.
      */
-    public void addSnapNudge(int vehicleId, int transaction, Vec3 position) {
-        vehicleTeleports.add(new VehicleTeleport(vehicleId, transaction, position, null, 0.0D, false, true));
+    public void addSnapNudge(int vehicleId, int transaction, Vec3 position, float yaw) {
+        vehicleTeleports.add(new VehicleTeleport(vehicleId, transaction, position, null, 0.0D, false, true, yaw));
     }
 
     public void addBedrockVehicleTeleport(int vehicleId, int transaction, Vec3 position) {
-        vehicleTeleports.add(new VehicleTeleport(vehicleId, transaction, position, null, 0.0D, true, false));
+        vehicleTeleports.add(new VehicleTeleport(vehicleId, transaction, position, null, 0.0D, true, false, Float.NaN));
     }
 
     /** Receipt alone cannot complete a rewind. Called only after movement from the corrected state passes. */
@@ -369,7 +380,8 @@ public final class VehicleTeleportTracker {
             VehicleTeleportData state,
             double responseDistanceTolerance,
             boolean rewind,
-            boolean snapNudge) {}
+            boolean snapNudge,
+            float snapYaw) {}
 
     public boolean hasUnacknowledgedSetbackVehicleTeleport() {
         SetBackData required = corrections.required();

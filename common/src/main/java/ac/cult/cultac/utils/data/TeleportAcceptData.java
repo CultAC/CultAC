@@ -18,4 +18,6 @@ public class TeleportAcceptData {
      * target it was moved to, or the seat a passenger stayed in. Null when the answer carries no position to forward.
      */
     Vec3 forwardedPosition;
+    /** The yaw the answered ClientboundMoveVehicle snaps the vehicle to, or NaN when the queue holds none. */
+    float snapYaw = Float.NaN;
 }

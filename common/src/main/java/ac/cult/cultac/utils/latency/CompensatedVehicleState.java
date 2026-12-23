@@ -381,11 +381,22 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     /**
-     * Whether this client's ClientPacketListener#handleMoveVehicle compares the target with Entity#getClientPosition,
-     * as the 1.21.11 to 26.3 handlers do. Geyser places the vehicle itself.
+     * Whether this client's ClientPacketListener#handleMoveVehicle moves the vehicle only to a target more than 1.0E-5
+     * from its interpolation target, or its position when none runs, as the 1.21.2 to 26.4.1 handlers do
+     * (Entity#lerpTargetX/Y/Z to 1.21.4, Entity#getInterpolation or Entity#position to 26.2, Entity#getClientPosition
+     * from 26.3). Geyser places the vehicle itself.
      */
     public boolean comparesMoveVehicleWithClientPosition() {
-        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
+    }
+
+    /**
+     * Whether ClientPacketListener#handleMoveVehicle sets the vehicle's yaw to the packet's, modulo 360, before its
+     * echo when it moves the vehicle ({@link #moveVehicleSnaps}), as the 1.14.4 to 26.4.1 handlers do
+     * (Entity#absMoveTo, then Entity#absSnapTo from 1.21.5).
+     */
+    public boolean snapsMoveVehicleYaw() {
+        return player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_14_4);
     }
 
     /**
