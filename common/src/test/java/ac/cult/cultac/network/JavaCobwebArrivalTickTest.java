@@ -1,9 +1,11 @@
 package ac.cult.cultac.network;
 
+import static ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap.item;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -12,6 +14,10 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.MovementEffect;
+import ac.cult.cultac.protocol.value.PlayerCommandAction;
+import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -32,6 +38,12 @@ class JavaCobwebArrivalTickTest {
     private static final double FRICTION = 0.54600006F;
     /** WebBlock#entityInside without Weaving. */
     private static final double WEB = 0.25;
+    /** WebBlock#entityInside with Weaving. */
+    private static final double WEAVING_WEB = 0.5;
+    /** LocalPlayer#modifyInput's multiplier of a use. */
+    private static final double USING = 0.2F;
+    private static final double SPRINT = 1.0 + (double) 0.3F;
+    private static final int STARTS = 16;
     private static final BlockPos WEB_AT = new BlockPos(0, FLOOR_Y, 0);
 
     enum Client {
@@ -93,6 +105,57 @@ class JavaCobwebArrivalTickTest {
             z += unslowed * FRICTION + ACCEL;
             assertRejected(f.tick(new Vec3(0.5, FLOOR_Y, z), true), "Speed");
         }
+    }
+
+    /**
+     * A recorded 26.2 walk with Weaving and an item in use: a cobweb arrives, one more slowed move ends in it, then the
+     * use is released with a sprint start. The slowed move is also a clean unslowed one in the cobweb, which would carry
+     * twice its velocity into the released move.
+     */
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aSlowedMoveThatFitsAnUnslowedOneInTheCobwebCarriesItsOwnVelocity(Client client) throws Exception {
+        for (int start = 0; start < STARTS; start++) {
+            try (var f = client.fixture()) {
+                double released = releasedMove(f, start);
+                PredictionResult stuck = f.tick(new Vec3(0.5, FLOOR_Y, f.player.z + WEAVING_WEB * released), true);
+                assertTrue(exact(stuck), "start " + start + ": " + describe(stuck));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aReleasedMoveTheCobwebDoesNotSlowStillFlags(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            double released = releasedMove(f, 0);
+            PredictionResult free = f.tick(new Vec3(0.5, FLOOR_Y, f.player.z + released), true);
+            assertFalse(exact(free), describe(free));
+        }
+    }
+
+    /** Walks into the cobweb at {@link #WEB_AT} while using an item, releases it sprinting; the next move unscaled. */
+    private static double releasedMove(JavaTickFixture f, int start) {
+        f.player.compensatedEntities.getSelf().addPotionEffect(MovementEffect.WEAVING, 0);
+        double z = -0.4 + start * 0.0125;
+        f.place(new Vec3(0.5, FLOOR_Y, z), Vec3.ZERO);
+        f.input(FORWARD);
+        var shield = item("minecraft:shield");
+        f.player.getInventory().inventory.setHeldItem(shield);
+        f.player.clientItemUse.start(Hand.MAIN_HAND, shield, ClientItemUseState.duration(shield), true);
+        double move = 0;
+        for (int tick = 0; tick < 4; tick++) {
+            move = move * FRICTION + ACCEL * USING;
+            z += move;
+            assertTrue(exact(f.tick(new Vec3(0.5, FLOOR_Y, z), true)));
+        }
+        f.player.compensatedWorld.updateBlock(WEB_AT, BlockIds.COBWEB.defaultState());
+        move = move * FRICTION + ACCEL * USING;
+        z += move;
+        assertTrue(exact(f.tick(new Vec3(0.5, FLOOR_Y, z), true)));
+        f.releaseUsingItem();
+        f.command(PlayerCommandAction.START_SPRINTING);
+        return move * FRICTION + ACCEL * SPRINT;
     }
 
     /**

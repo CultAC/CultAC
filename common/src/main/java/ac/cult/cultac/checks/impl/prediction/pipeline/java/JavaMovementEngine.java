@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.impl.prediction.pipeline.java;
 
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.checks.impl.prediction.ItemUseTickResult;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionCarry;
 import ac.cult.cultac.checks.impl.prediction.PredictionCommit;
@@ -198,7 +199,18 @@ public final class JavaMovementEngine implements MovementEngine {
                 || !candidate.getInitialStartingVel().hasSameStartAs(currentBest.getInitialStartingVel())) {
             return candidate.isBetterThan(currentBest);
         }
+        if (candidate.getFlagSeverity() == 0.0) {
+            // LocalPlayer#modifyInput slows the input of an item in use, so of two clean moves the client ran the one
+            // whose input is slowed.
+            boolean unslowed = movesUnslowedDuringUse(candidate);
+            if (unslowed != movesUnslowedDuringUse(currentBest)) return !unslowed;
+        }
         return candidate.selectionOffset() < currentBest.selectionOffset();
+    }
+
+    private static boolean movesUnslowedDuringUse(PredictionResult result) {
+        ItemUseTickResult use = result.getItemUseResult();
+        return use != null && use.deterministic(ItemUseTickResult.NUMERIC_EPSILON);
     }
 
     @Override
