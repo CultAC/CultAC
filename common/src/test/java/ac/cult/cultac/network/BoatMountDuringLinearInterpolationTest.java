@@ -33,13 +33,12 @@ import ac.cult.cultac.utils.enums.BoatEntityStatus;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Set;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
 
 /**
- * A 26.3 rider is seated on a boat still sinking into a source block's 8/9 surface along an entity_position_sync.
+ * A rider from 26.3 on is seated on a boat still sinking into a source block's 8/9 surface along an entity_position_sync.
  * ClientLevel#tickNonPassenger runs Entity#commonTick, which steps the boat's three-step LinearInterpolationHandler,
  * before AbstractBoat#tick floats it, also once the rider controls it; ServerboundMoveVehiclePacket#fromEntity reports
  * Entity#getClientPositionAndRotation, the interpolation target while steps remain.
@@ -60,9 +59,11 @@ class BoatMountDuringLinearInterpolationTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
 
-    @Test
-    void theMountTickReportsTheTargetOfTheSyncItIsFollowing() throws Exception {
-        try (var f = inWater()) {
+    @ParameterizedTest
+    @CsvSource({"V26_3, V_26_3", "V26_4, V_26_4"})
+    void theMountTickReportsTheTargetOfTheSyncItIsFollowing(ProtocolVersion protocol, ClientVersion version)
+            throws Exception {
+        try (var f = inWater(protocol, version)) {
             Check offset = enabled(f, VehicleOffset.class);
             Check simulation = enabled(f, OffsetHandler.class);
             PredictionResult result = mountAndReport(f, TARGET);
@@ -77,9 +78,11 @@ class BoatMountDuringLinearInterpolationTest {
      * Each later step carries the boat's floatBoat travel into the target, the last one lands on it, and the report
      * after it is where the boat floats to from there.
      */
-    @Test
-    void theTicksAfterTheMountFollowTheCarriedTarget() throws Exception {
-        try (var f = inWater()) {
+    @ParameterizedTest
+    @CsvSource({"V26_3, V_26_3", "V26_4, V_26_4"})
+    void theTicksAfterTheMountFollowTheCarriedTarget(ProtocolVersion protocol, ClientVersion version)
+            throws Exception {
+        try (var f = inWater(protocol, version)) {
             Check offset = enabled(f, VehicleOffset.class);
             Check simulation = enabled(f, OffsetHandler.class);
             mountAndReport(f, TARGET);
@@ -124,7 +127,11 @@ class BoatMountDuringLinearInterpolationTest {
 
     /** A 26.3 client over a source-block pool whose surface is at {@link #WATER_LEVEL}. */
     private static JavaTickFixture inWater() throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3);
+        return inWater(ProtocolVersion.V26_3, ClientVersion.V_26_3);
+    }
+
+    private static JavaTickFixture inWater(ProtocolVersion protocol, ClientVersion version) throws Exception {
+        var f = new JavaTickFixture(protocol, version);
         for (int x = -4; x <= 4; x++) {
             for (int z = -4; z <= 4; z++) {
                 for (int y = WATER_Y + 1; y <= FLOOR_Y; y++) {

@@ -746,7 +746,7 @@ public final class CompensatedVehicleState implements Debuggable {
 
     /**
      * A boat whose InterpolationHandler steps before floatBoat: from AbstractBoat#tick on 1.21.11 to 26.2, from
-     * Entity#commonTick on 26.3. controlBoat turns the interpolated yaw by deltaRotation while the move reports the
+     * Entity#commonTick from 26.3. controlBoat turns the interpolated yaw by deltaRotation while the move reports the
      * target's.
      */
     private boolean isHandOverBoat(PacketEntity vehicle) {
@@ -754,13 +754,12 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     /**
-     * A 26.3 boat: AbstractBoat#createInterpolationHandler gives it a three-step LinearInterpolationHandler, which
+     * A boat from 26.3: AbstractBoat#createInterpolationHandler gives it a three-step LinearInterpolationHandler, which
      * ClientLevel#tickNonPassenger steps through Entity#commonTick also while its rider controls it.
      */
     private boolean isLinearHandlerBoat(PacketEntity vehicle) {
         return vehicle.isBoat()
-                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
-                && player.getClientVersion().isOlderThan(ClientVersion.V_26_4);
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3);
     }
 
     private boolean isSaddleHandOverTravelFor(PacketEntity vehicle) {
