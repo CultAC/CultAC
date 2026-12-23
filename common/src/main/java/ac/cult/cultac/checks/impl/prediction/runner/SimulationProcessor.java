@@ -31,6 +31,7 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext.HardCollidingEntityCollision;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext.SpinRebound;
 import ac.cult.cultac.checks.impl.prediction.checks.PredCheckRunner;
+import ac.cult.cultac.checks.impl.prediction.checks.ReportedKeyInput;
 import ac.cult.cultac.checks.impl.prediction.checks.StepCollisionMemo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
 import ac.cult.cultac.checks.impl.prediction.pipeline.MovementEngine;
@@ -1827,6 +1828,33 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return nearest;
     }
 
+    /**
+     * The travel the client's keys give that ends within LocalPlayer#sendPosition's movement threshold of xLast, the
+     * one ending nearest it; null when the keys decide no travel or none ends there. A travel fitted to xLast can take
+     * any input direction and ends on xLast itself, which the client was up to the threshold away from.
+     */
+    static @Nullable Vec3 keyedTravelWithinMovementThreshold(
+            PredictionResult travelled, @Nullable List<Vec3> inputs, Vec3 position, Vec3 sent, double threshold) {
+        if (inputs == null) return null;
+        double nearestSqr = threshold * threshold;
+        Vec3 nearest = null;
+        List<PredictionResult> realities = travelled.getRealities();
+        for (int i = -1, size = realities.size(); i < size; i++) {
+            PredictionResult reality = i < 0 ? travelled : realities.get(i);
+            Vec3 velocity = reality.getInitialStartingVel();
+            if (velocity == null || reality.getFlagSeverity() != 0.0) continue;
+            double y = reality.getLegacyLikePredictionVector().y;
+            for (Vec3 input : inputs) {
+                Vec3 travel = new Vec3(velocity.x + input.x, y, velocity.z + input.z);
+                double distanceSqr = sent.distanceToSqr(position.add(travel));
+                if (distanceSqr > nearestSqr) continue;
+                nearestSqr = distanceSqr;
+                nearest = travel;
+            }
+        }
+        return nearest;
+    }
+
     public PredictionResult tryToAchievePointThree(Vec3 withPos, float xRot, float yRot) {
         return this.callPrediction(
                 Vec3.ZERO, withPos, withPos, true, xRot, yRot, null, MovementProfiles.forPlayer(this.player));
@@ -1857,10 +1885,28 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 // The withheld position lies anywhere within the threshold; the client is where it travelled.
                 PredictionResult travelled =
                         this.callPrediction(movement, position, end, false, xRot, yRot, null, movementProfile);
-                PredictionResult withheld = travelled.getFlags().isEmpty() && !travelled.isExempt()
+                boolean travels = travelled.getFlags().isEmpty() && !travelled.isExempt();
+                Vec3 keyed = travels
+                        ? keyedTravelWithinMovementThreshold(
+                                travelled,
+                                ReportedKeyInput.travelInputs(this.player, travelled, this.lastPrediction),
+                                position,
+                                sent,
+                                this.player.getMovementThreshold())
+                        : null;
+                PredictionResult byKeys = keyed == null
+                        ? null
+                        : this.callPrediction(
+                                keyed, position, position.add(keyed), false, xRot, yRot, null, movementProfile);
+                PredictionResult withheld = travels
                         ? travelWithinMovementThreshold(travelled, position, sent, this.player.getMovementThreshold())
                         : null;
-                if (withheld != null) {
+                if (byKeys != null && byKeys.getFlags().isEmpty() && !byKeys.isExempt()) {
+                    this.handlePossibleRealities(byKeys);
+                    committed = byKeys;
+                    movement = keyed;
+                    end = position.add(keyed);
+                } else if (withheld != null) {
                     withheld.setClientOnlyWorld(travelled.isClientOnlyWorld());
                     withheld.setClientLevelEnd(travelled.isClientLevelEnd());
                     withheld.setClientRestWorld(travelled.isClientRestWorld());
