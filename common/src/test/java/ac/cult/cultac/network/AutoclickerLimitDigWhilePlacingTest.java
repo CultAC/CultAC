@@ -184,6 +184,26 @@ class AutoclickerLimitDigWhilePlacingTest {
         }
     }
 
+    /** The use ahead of which a click swings may pass and swing nothing itself. */
+    @Test
+    void swingsAheadOfAUseThatPassesStillCount() throws Exception {
+        for (ClientVersion version : VERSIONS) {
+            try (var f = afterInstantBreak(version)) {
+                var storage = f.player.getInventory().inventory.getInventoryStorage();
+                for (int tick = 0; tick < TICKS; tick++) {
+                    if (tick % 2 == 0) useAndSwing(f, BEHIND);
+                    AutoclickerLimitHeldUseKeyRouteTest.swing(f);
+                    if (tick % 2 == 1) {
+                        storage.setItem(Inventory.HOTBAR_OFFSET, OfflineCultTestBootstrap.item("minecraft:stick", 1));
+                        f.useItemOn(BEHIND, Direction.UP);
+                    }
+                    endTick(f);
+                }
+                assertTrue(violations(f) > 0, version.toString());
+            }
+        }
+    }
+
     /** Clicks behind a dig's swing are judged without the tick end that would settle it. */
     @Test
     void clicksOfATickThatNeverEndsStillCount() throws Exception {
