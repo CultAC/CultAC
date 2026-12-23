@@ -91,8 +91,9 @@ import org.jetbrains.annotations.Nullable;
  * effect on the modelled client, then the receive checks. A family with no effect of its own takes the generic route.
  */
 public class CheckManagerListener implements OpaqueReceiveListener {
-    // Minecraft#startUseItem sends at most one use_item_on for each hand per click Minecraft#handleKeybinds consumes.
-    private static final int USE_ITEM_ONS_PER_TICK = 2 * ReachCheck.ATTACKS_PER_TICK;
+    // Minecraft#startUseItem sends at most one use_item_on and one use_item for each hand per click
+    // Minecraft#handleKeybinds consumes.
+    private static final int USES_PER_TICK = 2 * ReachCheck.ATTACKS_PER_TICK;
     private static final PacketReceiveHandler<Object> GENERIC_RECEIVE =
             (event, player, packet) -> receiveGeneric(event, player);
     private static final PacketReceiveHandler<Object> EARLY_RECEIVE_FORWARDER = new CheckManagerEarlyReceiveForwarder();
@@ -168,13 +169,14 @@ public class CheckManagerListener implements OpaqueReceiveListener {
     }
 
     // ServerGamePacketListenerImpl#checkLimit returns from this use before it acknowledges the sequence; withheld, it
-    // is answered like any other.
-    private static void withholdUnhandledUse(PacketReceiveEvent<?> event, CultPlayer player) {
+    // is answered like any other. The ticks a stalled client queued reach the server within one window, and a tick's
+    // clicks past the limit are no invalid packets.
+    private static void withholdUnhandledUse(PacketReceiveEvent<?> event, CultPlayer player, int usesThisTick) {
         // GeyserItemUse#allow asks for a Bedrock client's uses before Geyser writes them.
         if (event.isCancelled() || player.isObserveOnly() || player.isBedrockMovement()) return;
         if (!player.blockActionReconciler.serverLimitsUse()) return;
         event.setCancelled(true);
-        player.onPacketCancel();
+        if (usesThisTick > USES_PER_TICK) player.onPacketCancel();
     }
 
     @CultPacketHandler
@@ -1090,7 +1092,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
 
             // The server resolves a use against the state it has at the clicked block, not the client's.
             boolean clientsBlock = player.compensatedWorld.holdsBlockServerLacks(placedAgainst);
-            if (clientsBlock) blockPlace.resync();
+            if (clientsBlock) blockPlace.withhold();
 
             // Should we call the anticheat placing checks?
             if (!clientsBlock
@@ -1103,22 +1105,22 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 player.checkManager.queuePostFlyingBlockPlace(blockPlace);
             }
             if (!blockPlace.isCancelled() && !player.getSetbackTeleportUtil().withholdsClientActions()) {
-                withholdUnhandledUse(event, player);
+                withholdUnhandledUse(event, player, useOnsThisTick);
             }
             // The player tried placing blocks in air/water or failed other checks
             // Or the player tried playing blocks while pending a teleport
             ClientBlockActions.Prediction applied = null;
             boolean awaitsCorrection = player.getSetbackTeleportUtil().withholdsClientActions();
-            // While a correction is in flight, a block only the client holds can be one its own withheld use placed.
-            boolean invalid = clientsBlock ? !awaitsCorrection : blockPlace.isCancelled();
+            boolean invalid = blockPlace.isInvalid();
             if (!player.isObserveOnly() && (blockPlace.isCancelled() || event.isCancelled() || awaitsCorrection)) {
                 // Invalid block place due to placing on a ghost block
-                blockPlace.resync();
+                blockPlace.withhold();
 
                 if (!event.isCancelled()) {
                     event.setCancelled(true);
-                    // A tick's clicks sent before the client took the correction in flight are no invalid packets.
-                    if (invalid || useOnsThisTick > USE_ITEM_ONS_PER_TICK) player.onPacketCancel();
+                    // Neither a tick's clicks on a block only the client holds nor those sent before the client took
+                    // the correction in flight are invalid packets.
+                    if (invalid || useOnsThisTick > USES_PER_TICK) player.onPacketCancel();
                 }
 
                 player.blockActionReconciler.rejectPlace(packet);
@@ -1163,10 +1165,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (used.getItem() == ItemTypes.WIND_CHARGE || used.getItem() == ItemTypes.ENDER_PEARL) {
             player.clientSideProjectiles.thrown(packet.sequence());
         }
+        int usesThisTick = ++player.packetStateData.useItemsThisClientTick;
         try {
             player.checkManager.dispatchPrePredictionReceive(event);
             withholdDroppedAction(event, player);
-            withholdUnhandledUse(event, player);
+            withholdUnhandledUse(event, player, usesThisTick);
             boolean restart = player.usesModernJavaItemUse()
                     && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
                     && player.clientItemUse.restartsBeforeCompletion();
@@ -1223,6 +1226,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             if (!player.isBedrockMovement() && !endJavaClientTick(event, player)) return;
             state.receivedMovementThisClientTick = false;
             state.useItemOnsThisClientTick = 0;
+            state.useItemsThisClientTick = 0;
             state.bedrockTranslatedMovement.clear();
             state.clearMountedMovementTickState();
             if (state.serverFrozenTickStepsRemaining > 0) state.serverFrozenTickStepsRemaining--;

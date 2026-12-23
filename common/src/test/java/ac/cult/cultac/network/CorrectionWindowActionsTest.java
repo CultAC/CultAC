@@ -264,14 +264,14 @@ class CorrectionWindowActionsTest {
     }
 
     @Test
-    void aUseOnABlockOnlyTheClientHoldsStillCountsWithNoCorrection() throws Exception {
+    void usesOnABlockOnlyTheClientHoldsStillCountPastATicksClicks() throws Exception {
         try (var s = new Setup()) {
             s.holdStone();
             var clicked = new BlockPos(0, 65, 1);
             s.player.compensatedWorld.holdClientOnly(clicked, state("stone"), ++s.sequence);
             assertTrue(s.player.compensatedWorld.holdsBlockServerLacks(clicked));
-            assertTrue(s.useItemOn(clicked, Direction.UP).isCancelled());
-            assertEquals(1, s.player.cancelledPackets.get());
+            for (int use = 0; use < 30; use++) assertTrue(s.useItemOn(clicked, Direction.UP).isCancelled());
+            assertEquals(30 - 2 * ReachCheck.ATTACKS_PER_TICK, s.player.cancelledPackets.get());
         }
     }
 

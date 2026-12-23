@@ -86,6 +86,7 @@ class ObserveOnlyCallSiteTest {
             "sendDismounted",
             "blockMovementsUntilResync",
             "resync",
+            "withhold",
             "cancel",
             "cancelFinally",
             "setCancelled",
@@ -209,7 +210,7 @@ class ObserveOnlyCallSiteTest {
             checks/impl/movement/SetbackBlocker.java#onInteract(PacketReceiveEvent,CultPlayer,ServerboundInteract) setCancelled
             checks/impl/movement/SetbackBlocker.java#onJavaMovePlayerAfterChecks(PacketReceiveEvent) setCancelled
             checks/impl/movement/SetbackBlocker.java#onPlayerAction(PacketReceiveEvent,CultPlayer,ServerboundPlayerAction) setCancelled
-            events/packets/listeners/CheckManagerListener.java#onUseItemOn(PacketReceiveEvent,CultPlayer,ServerboundUseItemOn) resync
+            events/packets/listeners/CheckManagerListener.java#onUseItemOn(PacketReceiveEvent,CultPlayer,ServerboundUseItemOn) withhold
             events/packets/listeners/CheckManagerListener.java#receiveBedrockMovePlayer(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) replace
             events/packets/listeners/CheckManagerListener.java#receiveBedrockMovePlayer(PacketReceiveEvent,CultPlayer,ServerboundMovePlayer) setCancelled x3
             events/packets/listeners/CheckManagerListener.java#receiveBedrockMoveVehicle(PacketReceiveEvent,CultPlayer,ServerboundMoveVehicle,Vec3) setCancelled x2
@@ -226,6 +227,8 @@ class ObserveOnlyCallSiteTest {
             manager/player/PluginChannelManager.java#handle(String,byte[],PacketReceiveEvent) setCancelled
             manager/player/PluginChannelManager.java#withholdLargeChannelList(byte[],PacketReceiveEvent) setCancelled
             utils/latency/CompensatedInventory.java#onContainerClick(PacketReceiveEvent,CultPlayer,InventoryClick) setCancelled x2
+            [] UnsentLook.withhold(PredictionResult,PredictionResult) keeps two predictions and touches no packet
+            checks/impl/prediction/runner/SimulationProcessor.java#callPrediction(Vec3,Vec3,boolean,float,float,AuthoredMovementFrame) withhold
             [] CultAC stays the only source of the linear interpolation channel it offers
             events/packets/listeners/PacketServerChannels.java#onCustomPayload(PacketSendEvent,ClientboundCustomPayload) cancelFinally
             events/packets/listeners/PacketServerChannels.java#onCustomPayload(PacketSendEvent,ClientboundCustomPayload) replace
