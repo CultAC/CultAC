@@ -1808,6 +1808,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.startingVelsBeforeRide = new HashSet<>(this.validPlayerStartingVels);
         // Entity#startRiding sets the standing pose before the first passenger tick.
         this.player.refreshPlayerPose(Pose.STANDING);
+        this.player.swimState.onPoseUpdated(null);
     }
 
     /** Records whether this client tick ran the local player's Entity#rideTick. */
