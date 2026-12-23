@@ -339,6 +339,7 @@ public final class SneakEdgeBackoff {
         }
         WorldData world = context.getWorldData();
         if (world.getInWater() != DesyncStatus.FALSE
+                || world.getInLava() != DesyncStatus.FALSE
                 || world.getNumPushing() != 0
                 || world.getLoadingLevelPushes() != null) {
             return Double.POSITIVE_INFINITY;
@@ -432,10 +433,13 @@ public final class SneakEdgeBackoff {
         return backedOff.x != move.x || backedOff.z != move.z;
     }
 
-    /** The speeds LivingEntity#travelInWater, on the ground or in the air, the client's sprint state allows. */
+    /** The speeds in water, in lava, on the ground or in the air the client's sprint state allows. */
     private static float[] speeds(CultPlayer player, PredVector start, SimulationContext context, boolean water) {
         ClientSprintState.Outcome outcome = context.getSprintOutcome(player, start);
         if (water) return context.getWaterMoveRelativeSpeeds(player, outcome);
+        if (context.getWorldData().getInLava() == DesyncStatus.TRUE) {
+            return new float[] {context.getMoveRelativeSpeed(player, false, false, true)};
+        }
         return context.getWorldData().getLastOnGround() == DesyncStatus.TRUE
                 ? context.getGroundMoveRelativeSpeeds(player, outcome)
                 : flyingSpeeds(context);
@@ -679,7 +683,7 @@ public final class SneakEdgeBackoff {
                 && !initial.isTickSkip()
                 && world.getLastOnGround() == DesyncStatus.FALSE
                 && world.getInWater() == DesyncStatus.FALSE
-                && world.getInLava() == DesyncStatus.FALSE
+                && (world.getInLava() == DesyncStatus.FALSE || inStillLava(player, world))
                 && world.getClimbingAtStart() == DesyncStatus.FALSE
                 && !isAboveGround(player, initial, context);
     }
@@ -694,6 +698,17 @@ public final class SneakEdgeBackoff {
         Vec3 clamped = Ladder.handleOnClimbable(player, context, before);
         return start.withXYZOrSelf(
                 start.x + before.x - clamped.x, start.y, start.z + before.z - clamped.z, "before climb clamp");
+    }
+
+    /**
+     * Whether the travel is LivingEntity#travelInLava's alone: no water, which it leaves to travelInWater, no current
+     * that moves the player before it and no jumpInLiquid.
+     */
+    private static boolean inStillLava(CultPlayer player, WorldData world) {
+        return world.getInLava() == DesyncStatus.TRUE
+                && world.getInWater() == DesyncStatus.FALSE
+                && world.getInFlowingLiquid() == DesyncStatus.FALSE
+                && !player.packetStateData.knownInput.jump();
     }
 
     /** Whether LivingEntity#handleOnClimbable bounds the delta, input included, before Entity#move backs it off. */
@@ -720,7 +735,7 @@ public final class SneakEdgeBackoff {
                 // In water the delta's y holds goDownInWater and the movement threshold; risingDeltaY reads it per state.
                 && (!(deltaY(start) > 0.0D) || world.getInWater() != DesyncStatus.FALSE)
                 && isAboveGround(player, start, context)
-                && world.getInLava() == DesyncStatus.FALSE
+                && (world.getInLava() == DesyncStatus.FALSE || inStillLava(player, world))
                 && (world.getClimbingAtStart() == DesyncStatus.FALSE || climbs(context))
                 && !world.isMightBeInBlock()
                 // LivingEntity#checkAutoSpinAttack can reset sprinting after travel when it hits a RemotePlayer.
