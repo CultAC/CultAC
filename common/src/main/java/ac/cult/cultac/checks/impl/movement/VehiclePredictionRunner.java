@@ -437,30 +437,38 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
      */
     private SimpleCollisionBox movementsBelowCollisionEpsilon(PredictionResult result, PacketEntity riding) {
         if (riding == null || player.isBedrockMovement()) return null;
-        return movementsBelowCollisionEpsilon(player, result.getRealities());
+        return movementsBelowCollisionEpsilon(player, result.getRealities(), 0.0D);
     }
 
     /**
-     * Whether Entity#move's onGround for a vehicle candidate depends on the size of the border the client lerps on its
-     * clock: {@link #movementsBelowCollisionEpsilon} holds for the candidate, its move may descend, and whether
-     * Entity#collide gathers a collider for that move depends on the size the border holds.
+     * Whether a vehicle candidate's onGround of {@code reported} may differ from vanilla's Entity#move for the border
+     * alone: {@link #movementsBelowCollisionEpsilon} holds for the candidate, its move may descend, and either
+     * Entity#collide's gather depends on the size of a border the client lerps on its clock, or {@code reported} is
+     * false and vanilla's Entity#collide may gather the border where Lithium's does not.
      */
-    public static boolean groundFollowsClockLerpedBorder(CultPlayer player, PredictionResult candidate) {
-        if (player.isBedrockMovement() || !player.checkManager.getWorldBorder().holdsClockLerp()) return false;
-        SimpleCollisionBox moves = movementsBelowCollisionEpsilon(player, List.of(candidate));
-        return moves != null
-                && moves.minY < 0.0D
-                && VehicleColliderGather.gathersAsVanilla(player, candidate, moves) == DesyncStatus.UNKNOWN;
+    public static boolean groundFollowsBorderGather(CultPlayer player, PredictionResult candidate, boolean reported) {
+        if (player.isBedrockMovement()) return false;
+        boolean clockLerp = player.checkManager.getWorldBorder().holdsClockLerp();
+        if (!clockLerp && (reported || !VehicleColliderGather.mayRunLithium(player, candidate))) return false;
+        // A client that gathers nothing keeps a vertical distance Shapes#collide would have returned 0 for.
+        SimpleCollisionBox moves = movementsBelowCollisionEpsilon(
+                player, List.of(candidate), clockLerp ? 0.0D : SimpleCollisionBox.COLLISION_EPSILON);
+        if (moves == null) return false;
+        DesyncStatus gather = VehicleColliderGather.gathers(player, candidate, moves);
+        if (gather != DesyncStatus.UNKNOWN) return false;
+        if (!clockLerp && !VehicleColliderGather.mayGatherBorderAsVanilla(player, candidate, moves)) return false;
+        return groundBelowCollisionEpsilon(DesyncStatus.FALSE, gather, Carry.NONE, moves) == DesyncStatus.UNKNOWN;
     }
 
     private static SimpleCollisionBox movementsBelowCollisionEpsilon(
-            CultPlayer player, List<PredictionResult> realities) {
+            CultPlayer player, List<PredictionResult> realities, double reportedLimit) {
         if (realities == null || realities.isEmpty()) return null;
         SimpleCollisionBox moves = null;
         for (int i = 0, size = realities.size(); i < size; i++) {
             PredictionResult reality = realities.get(i);
             // Entity#move multiplies the delta by a stuck speed before Entity#collide.
-            if (reality.getTarget().y != 0.0D || reality.getSimulationContext().consumesStuckSpeed()) return null;
+            if (Math.abs(reality.getTarget().y) > reportedLimit
+                    || reality.getSimulationContext().consumesStuckSpeed()) return null;
             var pass = JavaMovementEngine.passAfterTravel(reality);
             if ((pass != null && pass.result().moved()) || JavaRootGround.floatStriderGrounds(player, reality))
                 return null;
