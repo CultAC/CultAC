@@ -8,6 +8,7 @@ import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Riptide;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.KnownInput;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
@@ -306,12 +307,20 @@ public class VelocityTransformer {
             return input;
         }
 
-        Vec3 riddenInput = getExactControlledRideableInput(player, vehicle);
+        ClientItemUseState.Snapshot use = simulationContext.getRiderInputItemUse();
+        Vec3 riddenInput = getExactControlledRideableInput(player, vehicle, use.legalMultiplier());
         if (riddenInput == null) {
             return input;
         }
 
         List<Vec3> inputVectors = exactRideableInputVectors(player, riddenInput);
+        for (float itemUse : new float[] {use.requiredMultiplier(), use.slowestMultiplier()}) {
+            if (itemUse == use.legalMultiplier()) continue;
+            riddenInput = getExactControlledRideableInput(player, vehicle, itemUse);
+            for (Vec3 vector : exactRideableInputVectors(player, riddenInput)) {
+                addDistinctInputVector(inputVectors, vector);
+            }
+        }
         if (inputVectors.isEmpty()) {
             return input;
         }
@@ -351,7 +360,7 @@ public class VelocityTransformer {
         vectors.add(candidate);
     }
 
-    private Vec3 getExactControlledRideableInput(CultPlayer player, PacketEntity vehicle) {
+    private Vec3 getExactControlledRideableInput(CultPlayer player, PacketEntity vehicle, float itemUse) {
         if (vehicle.type == EntityTypeIds.PIG || vehicle.type == EntityTypeIds.STRIDER) {
             // Pig#getRiddenInput and Strider#getRiddenInput ignore controller selfInput and return
             // Vec3(0, 0, 1) once the saddled first passenger can control the mount.
@@ -359,16 +368,22 @@ public class VelocityTransformer {
         }
 
         if (vehicle instanceof PacketEntityHorse) {
-            return getExactHorseFamilyRiddenInput(simulationContext.getHorseInputs());
+            return getExactHorseFamilyRiddenInput(simulationContext.getHorseInputs(), itemUse);
         }
 
         if (vehicle instanceof PacketEntityHappyGhast happyGhast) {
             return getExactHappyGhastRiddenInput(
-                    player, simulationContext.getHorseInputs(), player.boatData.vehicleJump, player.yRot, happyGhast);
+                    player,
+                    simulationContext.getHorseInputs(),
+                    itemUse,
+                    player.boatData.vehicleJump,
+                    player.yRot,
+                    happyGhast);
         }
 
         if (vehicle instanceof PacketEntityNautilus) {
-            return getExactNautilusRiddenInput(simulationContext.getHorseInputs(), player.yRot, player.trigHandler.roundsMth());
+            return getExactNautilusRiddenInput(
+                    simulationContext.getHorseInputs(), itemUse, player.yRot, player.trigHandler.roundsMth());
         }
 
         return null;
@@ -503,15 +518,17 @@ public class VelocityTransformer {
     private Vec3 getExactHappyGhastRiddenInput(
             CultPlayer player,
             Vec3 rawInputState,
+            float itemUse,
             boolean jumping,
             float controllerPitch,
             PacketEntityHappyGhast happyGhast) {
-        return happyGhast.getRiddenInput(player, rawInputState, jumping, controllerPitch);
+        return happyGhast.getRiddenInput(player, rawInputState, itemUse, jumping, controllerPitch);
     }
 
     /** AbstractNautilus reads Mth directly; a Java client's table rounds its index from 26.4. */
-    static Vec3 getExactNautilusRiddenInput(Vec3 rawInputState, float controllerPitch, boolean roundedMth) {
-        Vec3 modified = getExactControllerModifiedInputStatic(rawInputState);
+    static Vec3 getExactNautilusRiddenInput(
+            Vec3 rawInputState, float itemUse, float controllerPitch, boolean roundedMth) {
+        Vec3 modified = getExactControllerModifiedInputStatic(rawInputState, itemUse, 1.0F);
         float sideways = (float) modified.x;
         float forwardKey = (float) modified.z;
         float forward = 0.0F;
@@ -552,14 +569,15 @@ public class VelocityTransformer {
         return horse.isRearing && horse.horseJump <= 0.0D && !horse.allowStandSliding;
     }
 
-    private Vec3 getExactHorseFamilyRiddenInput(Vec3 rawInputState) {
+    private Vec3 getExactHorseFamilyRiddenInput(Vec3 rawInputState, float itemUse) {
         // KeyboardInput#tick normalizes key impulses, LocalPlayer#applyInput stores modifyInput(...)
         // into xxa/zza, and AbstractHorse#getRiddenInput maps that exact pair to ridden Vec3.
         // Before 1.21.5, LocalPlayer#serverAiStep stores the raw impulses and LivingEntity#aiStep
         // scales them by 0.98.
         Vec3 modifiedInput = simulationContext.getVersion().isOlderThan(ClientVersion.V_1_21_5)
-                ? new Vec3((float) rawInputState.x * 0.98F, 0.0D, (float) rawInputState.z * 0.98F)
-                : getExactControllerModifiedInput(rawInputState);
+                ? new Vec3(
+                        (float) rawInputState.x * itemUse * 0.98F, 0.0D, (float) rawInputState.z * itemUse * 0.98F)
+                : getExactControllerModifiedInputStatic(rawInputState, itemUse, 1.0F);
         float modifiedX = (float) modifiedInput.x;
         float modifiedZ = (float) modifiedInput.z;
         if (modifiedInput.lengthSqr() < 1.0E-7D) {
@@ -573,14 +591,6 @@ public class VelocityTransformer {
         }
 
         return new Vec3(riddenX, 0.0D, riddenZ);
-    }
-
-    private Vec3 getExactControllerModifiedInput(Vec3 rawInputState) {
-        return getExactControllerModifiedInputStatic(rawInputState);
-    }
-
-    private static Vec3 getExactControllerModifiedInputStatic(Vec3 rawInputState) {
-        return getExactControllerModifiedInputStatic(rawInputState, 1.0F);
     }
 
     /** LocalPlayer#modifyInput with no item in use; {@code movingSlowlyFactor} is LocalPlayer#isMovingSlowly's scale. */

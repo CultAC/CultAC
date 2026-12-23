@@ -19,8 +19,9 @@ public class PacketEntityHappyGhast extends PacketEntityTrackXRot {
         return (rootYaw + CultMath.wrapDegrees(controllerYaw - rootYaw) * 0.08F) % 360.0F;
     }
 
-    public Vec3 getRiddenInput(CultPlayer player, Vec3 rawInputState, boolean jumping, float controllerPitch) {
-        Vec3 controllerInput = getExactControllerModifiedInput(rawInputState);
+    public Vec3 getRiddenInput(
+            CultPlayer player, Vec3 rawInputState, float itemUse, boolean jumping, float controllerPitch) {
+        Vec3 controllerInput = getExactControllerModifiedInput(rawInputState, itemUse);
         float xxa = (float) controllerInput.x;
         float zza = (float) controllerInput.z;
         float vertical = 0.0F;
@@ -57,7 +58,7 @@ public class PacketEntityHappyGhast extends PacketEntityTrackXRot {
         return new Vec3(scaled.x * cos - scaled.z * sin, scaled.y, scaled.z * cos + scaled.x * sin);
     }
 
-    private Vec3 getExactControllerModifiedInput(Vec3 rawInputState) {
+    private Vec3 getExactControllerModifiedInput(Vec3 rawInputState, float itemUse) {
         float xxa = (float) rawInputState.x;
         float zza = (float) rawInputState.z;
         float rawLengthSqr = xxa * xxa + zza * zza;
@@ -69,8 +70,8 @@ public class PacketEntityHappyGhast extends PacketEntityTrackXRot {
         float normalizedX = xxa / rawLength;
         float normalizedZ = zza / rawLength;
 
-        float modifiedX = normalizedX * 0.98F;
-        float modifiedZ = normalizedZ * 0.98F;
+        float modifiedX = normalizedX * 0.98F * itemUse;
+        float modifiedZ = normalizedZ * 0.98F * itemUse;
         float modifiedLength = CultMath.sqrt(modifiedX * modifiedX + modifiedZ * modifiedZ);
         if (modifiedLength > 0.0F) {
             float unitX = modifiedX / modifiedLength;

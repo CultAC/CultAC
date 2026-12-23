@@ -50,10 +50,10 @@ public class VelocityTransformerTest {
         Vec3 forward = new Vec3(0, 0, 1);
         assertEquals(
                 new Vec3(0, -0x1.f27adp-2F, 0x1.bf3d68p-1F),
-                VelocityTransformer.getExactNautilusRiddenInput(forward, 29.13F, true));
+                VelocityTransformer.getExactNautilusRiddenInput(forward, 1.0F, 29.13F, true));
         assertEquals(
                 new Vec3(0, -0x1.f264dcp-2F, 0x1.bf4386p-1F),
-                VelocityTransformer.getExactNautilusRiddenInput(forward, 29.13F, false));
+                VelocityTransformer.getExactNautilusRiddenInput(forward, 1.0F, 29.13F, false));
     }
 
     @Test

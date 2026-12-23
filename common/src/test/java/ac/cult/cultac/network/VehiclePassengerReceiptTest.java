@@ -23,6 +23,7 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPassengers;
+import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
@@ -195,6 +196,7 @@ class VehiclePassengerReceiptTest {
             when(ctx.getVehicle()).thenReturn(p.compensatedEntities.getEntity(CAMEL));
             when(ctx.getHorseInputs()).thenReturn(new Vec3(0, 0, 1));
             when(ctx.getXRot()).thenReturn(324.39648F);
+            when(ctx.getRiderInputItemUse()).thenReturn(ClientItemUseState.Snapshot.NONE);
             when(ctx.getWorldData()).thenReturn(world);
             when(ctx.getCamelRiderSprinting(p)).thenReturn(DesyncStatus.FALSE);
             when(world.getInWater()).thenReturn(DesyncStatus.FALSE);

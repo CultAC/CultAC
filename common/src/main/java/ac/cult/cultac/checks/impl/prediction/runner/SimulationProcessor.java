@@ -70,6 +70,7 @@ import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.anticheat.update.RotationUpdate;
 import ac.cult.cultac.utils.anticheat.update.VehiclePositionUpdate;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.ClientSprintState;
 import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.HeadRotation;
@@ -182,6 +183,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private PredictionResult stuckSpeedChangedAfterPrediction;
     /** Whether the last client tick ended with the local player a passenger. */
     private boolean rideTicked;
+    // The item use of the last client tick without an Entity#rideTick, which slowed the input a first ride tick reads.
+    private ClientItemUseState.Snapshot lastFootItemUse = ClientItemUseState.Snapshot.NONE;
     /** The on-foot candidates a mount temporarily replaces before the first actual passenger tick. */
     @Nullable
     private Set<Vec3> startingVelsBeforeRide;
@@ -1684,6 +1687,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.rideTicked =
                 !this.player.isBedrockMovement() && this.player.compensatedEntities.playerEntity.getRiding() != null;
         if (!this.rideTicked) {
+            ClientItemUseState.Snapshot use =
+                    this.player.clientItemUse.preparedAt(this.player.packetStateData.acceptedClientTick);
+            if (use != null) this.lastFootItemUse = use;
             this.rideTickStuckSpeeds = 0;
             this.passengerRideTick.clearBoat();
             return;
@@ -3478,6 +3484,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (player.usesModernJavaItemUse()) {
             context.setItemUse(ac.cult.cultac.utils.data.ItemUseInventory.prepare(player));
             context.setServerUseTracked(player.itemUseBurst.tracking());
+            if (riding != null && !this.rideTicked) context.setRiderInputItemUse(this.lastFootItemUse);
         }
         context.setSprintModifier(this.sprintModifierAtTravel(player, riding));
         context.setSlowFallingAmplifier(player.compensatedEntities.getSlowFallingAmplifier());

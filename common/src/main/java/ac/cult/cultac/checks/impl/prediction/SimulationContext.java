@@ -51,6 +51,13 @@ public class SimulationContext implements DebugText.Recordable {
     @Setter
     ClientItemUseState.Snapshot itemUse = ClientItemUseState.Snapshot.NONE;
 
+    /**
+     * The item use LocalPlayer#modifyInput slowed the xxa and zza a ridden root reads by. A root ticks before its rider,
+     * so a ride's first root tick reads the rider's last tick on foot; no aiStep of a passenger slows them.
+     */
+    @Setter
+    ClientItemUseState.Snapshot riderInputItemUse = ClientItemUseState.Snapshot.NONE;
+
     // Residual input is recorded for the server-view item-use balance; evidence only.
     @Setter
     boolean serverUseTracked;
@@ -758,6 +765,7 @@ public class SimulationContext implements DebugText.Recordable {
     @Override
     public void appendTo(DebugText.Builder sb) {
         sb.append("SimulationContext(itemUse=").append(itemUse);
+        sb.append(", riderInputItemUse=").append(riderInputItemUse);
         sb.append(", serverUseTracked=").append(serverUseTracked);
         sb.append(", start=").append(start);
         sb.append(", end=").append(end);

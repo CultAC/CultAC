@@ -217,7 +217,7 @@ class ModernSinTableJumpTest {
         ClientVersion version = modern ? ClientVersion.V_1_21_11 : ClientVersion.V_1_21_6;
         try (var f = new JavaTickFixture(modern ? ProtocolVersion.V1_21_11 : ProtocolVersion.V1_21_6, version)) {
             var ghast = new PacketEntityHappyGhast(f.player, 100, EntityTypeIds.HAPPY_GHAST, 0, 0, 0, YAW);
-            Vec3 input = ghast.getRiddenInput(f.player, new Vec3(0.0D, 0.0D, 1.0D), false, PITCH);
+            Vec3 input = ghast.getRiddenInput(f.player, new Vec3(0.0D, 0.0D, 1.0D), 1.0F, false, PITCH);
 
             float radians = radians(PITCH);
             float scale = 3.9F * ghast.flyingSpeedAttribute;
