@@ -163,8 +163,22 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
             PacketReceiveEvent<ServerboundInteract> event, CultPlayer player, ServerboundInteract packet) {
         if (packet != null && packet.action() == InteractAction.ATTACK && attack(packet.entityId(), null, 0, null)) {
             event.setCancelled(true);
-            player.onPacketCancel();
+            if (!waitsForCorrection()) player.onPacketCancel();
         }
+    }
+
+    /**
+     * Whether the attack just dropped is one of its tick's clicks that waits for the client to take the movement
+     * correction in flight. A client's ticks sent before it took the correction carry their attacks, so such an attack
+     * is no invalid packet.
+     */
+    private boolean waitsForCorrection() {
+        return awaitsCorrection() && attacks <= ATTACKS_PER_TICK;
+    }
+
+    private boolean awaitsCorrection() {
+        var setbacks = player.getSetbackTeleportUtil();
+        return setbacks.withholdsClientActions() || setbacks.shouldBlockMovement();
     }
 
     /**
@@ -200,8 +214,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
         if (!owns(targetType(entityId, entity))) return false;
 
         // Don't let the player teleport to bypass reach
-        var setbacks = player.getSetbackTeleportUtil();
-        if (setbacks.withholdsClientActions() || setbacks.shouldBlockMovement()) {
+        if (awaitsCorrection()) {
             debug(() -> {
                 return "cancelled = teleport";
             });
