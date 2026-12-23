@@ -426,7 +426,7 @@ class AutoclickerLimitHeldUseKeyRouteTest {
     }
 
     /** LocalPlayer#swing's main-hand ServerboundSwingPacket; from 26.3 a punch. */
-    private static void swing(JavaTickFixture f) {
+    static void swing(JavaTickFixture f) {
         swing(f, Hand.MAIN_HAND);
     }
 
@@ -444,7 +444,7 @@ class AutoclickerLimitHeldUseKeyRouteTest {
         return fixture(ProtocolVersion.MODEL, ClientVersion.V_26_3);
     }
 
-    private static JavaTickFixture fixture(ProtocolVersion decoded, ClientVersion client) throws Exception {
+    static JavaTickFixture fixture(ProtocolVersion decoded, ClientVersion client) throws Exception {
         OfflineCultTestBootstrap.installConfig();
         var f = decoded == ProtocolVersion.MODEL
                 ? new JavaTickFixture(decoded, client)

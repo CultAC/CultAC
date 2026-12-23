@@ -15,6 +15,7 @@ import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.SwingKind;
 import java.lang.reflect.Field;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -105,7 +106,7 @@ class AutoclickerLimitStalledConnectionTest {
     }
 
     /** Moves every time the check and the player remember back, as {@code millis} of real time do. */
-    private static void shift(CultPlayer player, AutoclickerLimit check, long millis) throws Exception {
+    static void shift(CultPlayer player, AutoclickerLimit check, long millis) throws Exception {
         long nanos = TimeUnit.MILLISECONDS.toNanos(millis);
         JavaTickFixture.setField(
                 CultPlayer.class, player, "playerClockAtLeast", player.playerClockAtLeast() - nanos);
@@ -115,22 +116,37 @@ class AutoclickerLimitStalledConnectionTest {
         @SuppressWarnings("unchecked")
         var samples = (List<Long>) field("samples").get(check);
         samples.replaceAll(arrival -> arrival - millis);
-        Object first = field("firstSample").get(check);
-        if (first == null) return;
-        var parts = first.getClass().getRecordComponents();
+        for (String click : new String[] {"firstSample", "continuedSwing"}) {
+            JavaTickFixture.setField(
+                    AutoClickCheck.class, check, click, shifted(field(click).get(check), millis));
+        }
+        @SuppressWarnings("unchecked")
+        var uses = (List<Object>) field("pendingUseClicks").get(check);
+        for (int i = 0; i < uses.size(); i++) uses.set(i, shifted(uses.get(i), millis));
+        @SuppressWarnings("unchecked")
+        var held = (ArrayDeque<Object>) field("heldClicks").get(check);
+        for (Object click : held.toArray()) {
+            held.poll();
+            held.add(shifted(click, millis));
+        }
+    }
+
+    /** A click, or a record that holds one, {@code millis} earlier. */
+    private static Object shifted(Object click, long millis) throws Exception {
+        if (click == null) return null;
+        var parts = click.getClass().getRecordComponents();
         Object[] values = new Object[parts.length];
         for (int i = 0; i < parts.length; i++) {
             var accessor = parts[i].getAccessor();
             accessor.setAccessible(true);
-            values[i] = accessor.invoke(first);
+            values[i] = accessor.invoke(click);
+            if (values[i] instanceof Record inner) values[i] = shifted(inner, millis);
+            if (parts[i].getName().equals("arrival")) values[i] = (long) values[i] - millis;
+            if (parts[i].getName().equals("clock")) values[i] = (long) values[i] - TimeUnit.MILLISECONDS.toNanos(millis);
         }
-        var constructor = first.getClass().getDeclaredConstructors()[0];
+        var constructor = click.getClass().getDeclaredConstructors()[0];
         constructor.setAccessible(true);
-        JavaTickFixture.setField(
-                AutoClickCheck.class,
-                check,
-                "firstSample",
-                constructor.newInstance((long) values[0] - millis, values[1], (long) values[2] - nanos));
+        return constructor.newInstance(values);
     }
 
     private static Field field(String name) throws Exception {
