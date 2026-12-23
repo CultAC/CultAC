@@ -181,6 +181,9 @@ public final class TeleportGroundHold {
         if (columnInFlight) result.removeFlags(VerticalOffset.class);
         result.setDesiredOnGround(false);
         result.setGroundHeld(true);
+        // An impulse this tick started from is measured by the flags the tick keeps.
+        this.player.checkManager.getKnockbackHandler().handleResult(this.player, result, null);
+        this.player.checkManager.getExplosionHandler().handleResult(this.player, result, null);
         this.heldInFlight = columnInFlight;
         this.heldGroundFromBefore = !columnInFlight && earlierGround && this.onGroundBefore && standsStill(result);
         return true;
