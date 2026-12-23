@@ -777,7 +777,8 @@ public final class CompensatedVehicleState implements Debuggable {
                 && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3);
     }
 
-    private boolean isSaddleHandOverTravelFor(PacketEntity vehicle) {
+    /** Whether this client tick's move of {@code vehicle} reported the target of the path it still follows. */
+    public boolean isSaddleHandOverTravelFor(PacketEntity vehicle) {
         return saddleHandOverTravel != null
                 && saddleHandOverTravelClientTick == player.packetStateData.acceptedClientTick
                 && saddleHandOverVehicleId != null

@@ -166,6 +166,8 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         boolean canCollideDown = downCollide != null && downCollide.isLikelyCollide();
 
         DesyncStatus lastOnGround = null;
+        // Such a move names the interpolation target, not where the root's own travel ended.
+        boolean handOver = riding != null && player.compensatedEntities.vehicles.isSaddleHandOverTravelFor(riding);
 
         for (PredictionResult reality : result.getRealities()) {
             SimpleCollisionBox valid = reality.getValidMovements().getCollisionIgnoredMaxStartingVelExtents();
@@ -173,6 +175,15 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                 // Entity#move can report ground only after a downward collision. A nonnegative
                 // maximum is insufficient: another valid pre-collision Y may still descend.
                 lastOnGround = lastOnGround == null ? DesyncStatus.FALSE : lastOnGround.addBoolean(false);
+            }
+
+            // Entity#collide's step raises a falling move, so Entity#move sets verticalCollisionBelow.
+            if (!handOver
+                    && reality.getValidMovements().isCanStep()
+                    && valid.maxY < 0.0D
+                    && valid.maxY + 0.001 < reality.getTarget().y
+                    && reality.getTarget().y > 0.0D) {
+                lastOnGround = lastOnGround == null ? DesyncStatus.TRUE : lastOnGround.addBoolean(true);
             }
 
             // Entity#move refreshes onGround after every downward collision, including consecutive
