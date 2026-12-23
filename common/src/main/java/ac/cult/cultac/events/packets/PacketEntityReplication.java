@@ -622,9 +622,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         Consumer<PacketEntity> tick = entity -> {
             if (entity.keptFallDistance != 0.0) JavaFallDistance.tickKept(player, entity);
             if (entity instanceof PacketEntityHorse horse) {
-                tickHorseAtClientTickEnd(horse, vehicles, velocityVehicle, locallyTickedRoot, tickingReliably);
+                tickHorseAtClientTickEnd(horse, vehicles, locallyTickedRoot, tickingReliably);
             } else {
-                tickJavaEntityAtClientTickEnd(entity, vehicles, velocityVehicle, locallyTickedRoot, tickingReliably);
+                tickJavaEntityAtClientTickEnd(entity, vehicles, locallyTickedRoot, tickingReliably);
             }
         };
         if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)) {
@@ -653,7 +653,6 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     private boolean tickJavaEntityAtClientTickEnd(
             PacketEntity entity,
             CompensatedVehicleState vehicles,
-            @Nullable PacketEntity velocityVehicle,
             @Nullable PacketEntity locallyTickedRoot,
             boolean highBound) {
         entity.recordAiStepInterpolation();
@@ -664,9 +663,13 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         entity.onMovement(player, highBound);
         Vec3 unpushed = entity.unpushedDeltaMovement() == entity.deltaMovement ? null : entity.unpushedDeltaMovement();
         if (entity.deltaMovement != Vec3.ZERO) {
-            vehicles.tickRemoteLivingVelocity(entity, velocityVehicle);
+            vehicles.tickRemoteLivingVelocity(entity);
         }
-        vehicles.pushRiderlessHorseByLocalPlayer(entity, unpushed, velocityVehicle);
+        if (entity.isBoat()) {
+            vehicles.tickUncontrolledBoat(entity);
+        } else {
+            vehicles.pushRiderlessHorseByLocalPlayer(entity, unpushed);
+        }
         return true;
     }
 
@@ -679,7 +682,6 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     private void tickHorseAtClientTickEnd(
             PacketEntityHorse horse,
             CompensatedVehicleState vehicles,
-            @Nullable PacketEntity velocityVehicle,
             @Nullable PacketEntity locallyTickedRoot,
             boolean highBound) {
         PacketEntity first = horse.passengers.isEmpty() ? null : horse.passengers.get(0);
@@ -696,7 +698,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 controlled && !local);
         Vec3 old = horse.clientPhysicalPositionExact ? horse.clientPhysicalPosition : null;
         boolean stepped =
-                tickJavaEntityAtClientTickEnd(horse, vehicles, velocityVehicle, locallyTickedRoot, highBound);
+                tickJavaEntityAtClientTickEnd(horse, vehicles, locallyTickedRoot, highBound);
         boolean refuses = horse instanceof PacketEntityCamel camel
                 && camel.refuseToMove(player.compensatedWorld.endedTickGameTime());
         float maxHeadYRot = horse instanceof PacketEntityCamel ? 30.0F : 75.0F;

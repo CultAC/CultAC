@@ -95,6 +95,18 @@ class HorsePushedBeforeSaddleTest {
         }
     }
 
+    /** The horse has no rider until the client handles the set_passengers, so the ticks before that still push it. */
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void pushesBeforeTheClientHandlesTheMountCarryToo(Client client) throws Exception {
+        try (var f = pushedAndMounted(client, true, 3)) {
+            saddle(f);
+            PredictionResult first = f.rideTick(FIRST_TRAVEL, false);
+            assertTrue(exact(first), describe(first));
+            assertEquals(0, f.player.checkManager.getCheck(VehicleOffset.class).violations);
+        }
+    }
+
     /** With no push, the client's horse holds no delta, so a drift on the saddled tick has no vanilla source. */
     @ParameterizedTest
     @EnumSource(Client.class)
@@ -133,6 +145,11 @@ class HorsePushedBeforeSaddleTest {
      * {@code push} the rider walks the same path two blocks to the side of the horse.
      */
     private static JavaTickFixture pushedAndMounted(Client client, boolean push) throws Exception {
+        return pushedAndMounted(client, push, 0);
+    }
+
+    /** {@link #pushedAndMounted(Client, boolean)} with the set_passengers sent {@code inFlight} ticks before its proof. */
+    private static JavaTickFixture pushedAndMounted(Client client, boolean push, int inFlight) throws Exception {
         var f = new JavaTickFixture(ProtocolVersion.MODEL, client.version);
         f.player.setExperimentalChecks(true);
         var check = f.player.checkManager.getCheck(VehicleOffset.class);
@@ -156,12 +173,13 @@ class HorsePushedBeforeSaddleTest {
 
         f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
         for (int i = 0; i < WALK.length; i++) {
+            if (inFlight > 0 && i == WALK.length - inFlight) f.setPassengers(HORSE, List.of(f.player.entityID));
             if (i == WALK.length - 1) {
                 f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
             }
             f.tick(new Vec3(x, FLOOR_Y, WALK[i]), true);
         }
-        f.setPassengers(HORSE, List.of(f.player.entityID));
+        if (inFlight == 0) f.setPassengers(HORSE, List.of(f.player.entityID));
         f.pongThrough(f.player.lastTransactionSent.get());
         assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
         for (int tick = 0; tick < RIDDEN_TICKS; tick++) f.rideTick();
