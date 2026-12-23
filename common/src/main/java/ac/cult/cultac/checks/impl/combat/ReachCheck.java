@@ -574,7 +574,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
         }
     }
 
-    /** The positions the client may have attacked from: where it stands, or each seat its vehicle may hold it in. */
+    /** The positions the client may have attacked from: where it stands, or each seat it may be held in. */
     public List<Vec3> getAttackOrigins() {
         return attackOrigins(player);
     }
@@ -586,6 +586,8 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
         if (riding == null) {
             return List.of(new Vec3(player.x, player.y, player.z));
         }
+        // Minecraft#tick picks and attacks before ClientLevel#tickEntities seats the player.
+        if (player.compensatedEntities.picksFromHeldSeat()) return player.compensatedEntities.pickPositions();
 
         List<Vec3> packetDerivedOrigins = getMountedPacketDerivedOrigins(player, self, riding);
 

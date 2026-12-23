@@ -111,6 +111,11 @@ public class CompensatedEntities {
     public int loginsSent;
     private Vec3 rideTickSeat;
     private List<Vec3> rideTickSeats = List.of();
+    // Where the client holds the local player on a vehicle it mounted since its last tick, else null.
+    private @Nullable Vec3 mountPosition;
+    // The vehicle whose far teleport the client answered since its last tick, and the seat that gave the player.
+    private @Nullable PacketEntity answeredVehicle;
+    private @Nullable Vec3 answeredSeat;
     // Until the client answers this transaction, it may hold no passenger on the local player.
     private int selfPassengersMayEmptyUntil = Integer.MIN_VALUE;
     // Until the client answers this transaction, it may hold a passenger on the local player.
@@ -898,6 +903,7 @@ public class CompensatedEntities {
             passenger.eject();
         }
         if (dismountSeat != null) commitDismountSeat(dismountSeat);
+        if (previousRoot != null && playerEntity.getRiding() == null) localPlayerDismounted();
         // Entity#setRemoved stops a discarded entity riding.
         entity.eject();
         if (player.isBedrockMovement()) {
@@ -1249,6 +1255,7 @@ public class CompensatedEntities {
      * computed from the compensated vehicle alone; a position packet the client sends while riding never reaches it.
      */
     public void recordRideTickSeat() {
+        clearMount();
         PacketEntity riding = playerEntity.getRiding();
         if (riding == null) {
             rideTickSeat = null;
@@ -1281,13 +1288,62 @@ public class CompensatedEntities {
 
     /** The exact passenger travel and later block-entity pass may move it away from positionRider's seat. */
     public void recordRideTickSeats(List<Vec3> positions) {
+        clearMount();
         rideTickSeats = List.copyOf(positions);
         rideTickSeat = rideTickSeats.isEmpty() ? null : rideTickSeats.getFirst();
     }
 
-    /** Entity#setPos moved the passenger off the seat its last ride tick ended on; before any ride tick, nothing. */
+    private void clearMount() {
+        mountPosition = null;
+        answeredVehicle = null;
+        answeredSeat = null;
+    }
+
+    /** Entity#setPos moved the passenger off where the client held it: its last ride tick's seat, or its mount's. */
     public void moveRideTickSeat(Vec3 position) {
+        boolean mounted = mountPosition != null;
         if (rideTickSeat != null) recordRideTickSeats(List.of(position));
+        if (mounted) mountPosition = position;
+    }
+
+    /**
+     * The local player, which rode nothing, mounted a vehicle: Entity#startRiding moves nothing, so the client holds it
+     * where it was until an Entity#positionRider. Call it before the vehicle seats its riders.
+     */
+    void localPlayerMounted() {
+        if (player.isBedrockMovement()) return;
+        mountPosition = answeredVehicle != null && answeredVehicle == playerEntity.getRiding()
+                ? answeredSeat
+                : player.packetStateData.clientSidePosition;
+    }
+
+    /**
+     * The local player rides nothing any more. Entity#stopRiding moves nothing either: a ride no Entity#rideTick was
+     * part of leaves the player where its mount found it.
+     */
+    void localPlayerDismounted() {
+        if (mountPosition != null && picksFromHeldSeat()) player.packetStateData.clientSidePosition = mountPosition;
+        clearMount();
+    }
+
+    /**
+     * The client answered the teleport_entity that set {@code vehicle} at {@code position}:
+     * ClientPacketListener#handleTeleportEntity answers after its Entity#positionRider of the local player, which may
+     * arrive ahead of the mount's pong.
+     */
+    public void vehicleTeleportAnswered(PacketEntity vehicle, Vec3 position) {
+        if (!picksFromHeldSeat()) return;
+        Vec3 seat = BoundingBoxSize.getRidingOffsetFromVehicle(
+                vehicle,
+                playerEntity,
+                player,
+                GetBoundingBox.getPacketEntityBoundingBox(player, position.x, position.y, position.z, vehicle));
+        if (playerEntity.getRiding() == vehicle) {
+            player.checkManager.getSimulationProcessor().moveRider(seat);
+        } else if (playerEntity.getRiding() == null) {
+            answeredVehicle = vehicle;
+            answeredSeat = seat;
+        }
     }
 
     public List<Vec3> lastRideTickSeats() {
@@ -1310,11 +1366,21 @@ public class CompensatedEntities {
 
     /**
      * Where Minecraft#pick sees the local player at the start of a client tick, before ClientLevel#tickEntities: on
-     * the seats the last Entity#rideTick ended on, or, when the last client tick ended off a vehicle, at its position.
+     * the seats the last Entity#rideTick ended on, or, when the last client tick ended off a vehicle, at its position,
+     * which a mount since leaves as it is.
      */
     public List<Vec3> pickPositions() {
+        if (mountPosition != null && playerEntity.getRiding() != null) return List.of(mountPosition);
         if (rideTickSeat == null) return List.of(new Vec3(player.x, player.y, player.z));
         return player.isBedrockMovement() ? List.of(rideTickSeat) : rideTickSeats;
+    }
+
+    /**
+     * Whether a mounted player's attacks and sight start from {@link #pickPositions}: the clients whose
+     * Entity#startRiding, handlers and Minecraft#tick order were read, from 1.21.11.
+     */
+    public boolean picksFromHeldSeat() {
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
     }
 
     /** Whether the local player was a passenger at the end of the last client tick. */
@@ -1330,7 +1396,8 @@ public class CompensatedEntities {
      */
     public Vec3 dismountSeat(PacketEntity vehicle) {
         if (player.isBedrockMovement() || rideTickSeat == null || playerEntity.getRiding() != vehicle) return null;
-        return rootOf(vehicle) == null ? null : rideTickSeat;
+        if (rootOf(vehicle) == null) return null;
+        return mountPosition != null && picksFromHeldSeat() ? mountPosition : rideTickSeat;
     }
 
     /**

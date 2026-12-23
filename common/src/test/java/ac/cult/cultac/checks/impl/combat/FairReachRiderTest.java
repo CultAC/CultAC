@@ -468,6 +468,8 @@ class FairReachRiderTest {
             player.compensatedEntities
                     .getEntity(vehicleId)
                     .setPositionRaw(new SimpleCollisionBox(2.55, 64, -0.45, 3.45, 64.9, 0.45));
+            // The tick that moved the vehicle seated its driver, whose next pick starts there.
+            player.compensatedEntities.recordRideTickSeat();
             assertFalse(attackCancelled(), "the driver attacks from where it drove its vehicle");
         }
 
@@ -498,6 +500,7 @@ class FairReachRiderTest {
                 channel.advanceTimeBy(50, TimeUnit.MILLISECONDS);
                 channel.runScheduledPendingTasks();
                 fairReach.onClientTickEnd(null, player, null);
+                player.compensatedEntities.recordRideTickSeat();
             }
         }
 

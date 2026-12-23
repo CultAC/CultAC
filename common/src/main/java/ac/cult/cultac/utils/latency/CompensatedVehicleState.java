@@ -1248,6 +1248,8 @@ public final class CompensatedVehicleState implements Debuggable {
             // A boat retains its exact pre-mount position until Entity#rideTick ends.
             if (player.isBedrockMovement() || !passenger.isBoat()) passenger.markPositionInexact();
         }
+        if (previousRoot == null && entities.playerEntity.getRiding() != null) entities.localPlayerMounted();
+        else if (previousRoot != null && entities.playerEntity.getRiding() == null) entities.localPlayerDismounted();
         if (!keptSeats.isEmpty()) {
             vehicle.passengers.sort(Comparator.comparingInt(passenger -> {
                 for (int i = 0; i < passengerIds.length; i++) {

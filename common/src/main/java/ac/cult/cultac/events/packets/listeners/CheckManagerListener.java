@@ -1028,6 +1028,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     vehicleTeleportData.getOnGround(),
                     vehicleTeleportData.getDeltaMovement(),
                     false);
+            player.compensatedEntities.vehicleTeleportAnswered(packetRoot, vehicleTeleportData.getPosition());
         } else {
             // MCP-Reborn ClientPacketListener#handleMoveVehicle snaps only position and rotation (Entity#absSnapTo),
             // so its ServerboundMoveVehiclePacket#fromEntity echo carries the onGround the root's last tick left. The

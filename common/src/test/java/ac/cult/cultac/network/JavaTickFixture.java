@@ -147,6 +147,7 @@ final class JavaTickFixture implements AutoCloseable {
         player.x = player.lastX = position.x;
         player.y = player.lastY = position.y;
         player.z = player.lastZ = position.z;
+        player.packetStateData.clientSidePosition = position;
         player.boundingBox = GetBoundingBox.getCollisionBoxForPlayer(player, position.x, position.y, position.z);
         boolean onGround = position.y == FLOOR_Y;
         player.onGround = onGround;
