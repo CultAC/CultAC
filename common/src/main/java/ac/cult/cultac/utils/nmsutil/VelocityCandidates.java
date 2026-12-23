@@ -292,14 +292,12 @@ public final class VelocityCandidates {
         int onBlock = context.getWorldData().getOnBlock();
         CultPlayer player = result.getPlayer();
         boolean use26Dot2 = player != null && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_2);
-        boolean bed = player != null
-                && player.getClientVersion() == ClientVersion.V_1_21_11
-                && ClientBlockProperties.isBed(onBlock);
+        boolean bed = player != null && carriesBedBounce(player) && ClientBlockProperties.isBed(onBlock);
         if (use26Dot2 ? !isBouncyBlock(onBlock) : !BlockIds.is(onBlock, BlockIds.SLIME_BLOCK) && !bed) {
             return OptionalDouble.empty();
         }
 
-        double deltaY = preCollisionVelocity(result).y;
+        double deltaY = use26Dot2 ? preCollisionVelocity(result).y : travelledDeltaY(player, result);
         if (deltaY >= 0.0D) {
             return OptionalDouble.empty();
         }
@@ -317,13 +315,39 @@ public final class VelocityCandidates {
             bounceY = restitutedBounceY(
                     player, deltaY, clippedY, gravity, blockBounciness(onBlock, livingMover(context)));
         } else {
-            // 1.21.11 SlimeBlock#bounceUp, BedBlock#bounceUp (0.66F for a living entity).
+            // 1.21.11 and 26.1 SlimeBlock#bounceUp, BedBlock#bounceUp (0.66F for a living entity).
             bounceY = bed ? -deltaY * 0.66F : -deltaY;
         }
         double packetVisibleThreshold = player == null ? 2.0E-4D : player.getMovementThreshold();
         return bounceY > packetVisibleThreshold && mayHaveClippedVertically(result)
                 ? OptionalDouble.of(bounceY)
                 : OptionalDouble.empty();
+    }
+
+    /**
+     * The y Entity#move received: Player#travel pulls a swimmer's delta toward its look after LivingEntity#aiStep's
+     * jumpInLiquid and before the move.
+     */
+    private static double travelledDeltaY(CultPlayer player, PredictionResult result) {
+        SimulationContext context = result.getSimulationContext();
+        double deltaY = preCollisionVelocity(result).y;
+        return player != null
+                        && !player.isBedrockMovement()
+                        && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                        && context.getVehicle() == null
+                        && context.getWorldData().isSwimming()
+                ? SneakEdgeBackoff.swimPull(player, context, deltaY)
+                : deltaY;
+    }
+
+    /**
+     * Whether the velocity {@link #derive} carries out of a landing on a bed holds BedBlock#bounceUp: a 1.21.11 or 26.1
+     * client's. From 26.2 Entity#restituteMovementAfterCollisions bounces it.
+     */
+    public static boolean carriesBedBounce(CultPlayer player) {
+        return !player.isBedrockMovement()
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && player.getClientVersion().isOlderThan(ClientVersion.V_26_2);
     }
 
     /**
@@ -339,13 +363,13 @@ public final class VelocityCandidates {
                 || context == null) {
             return OptionalDouble.empty();
         }
-        double deltaY = preCollisionVelocity(result).y;
-        if (deltaY <= 0.0D) return OptionalDouble.empty();
         int onBlock = context.getWorldData().getOnBlock();
         if (!suppressesBounce(context)
                 && (BlockIds.is(onBlock, BlockIds.SLIME_BLOCK) || ClientBlockProperties.isBed(onBlock))) {
-            return OptionalDouble.of(deltaY);
+            double deltaY = travelledDeltaY(player, result);
+            return deltaY > 0.0D ? OptionalDouble.of(deltaY) : OptionalDouble.empty();
         }
+        if (preCollisionVelocity(result).y <= 0.0D) return OptionalDouble.empty();
         return clippedVertically(result) ? OptionalDouble.of(0.0D) : OptionalDouble.empty();
     }
 
@@ -450,7 +474,7 @@ public final class VelocityCandidates {
     /**
      * Whether the box that {@code trace}'s move ends in rests on a block or a possible entity box. Entity#collide
      * clips a downward move only onto a collider's top, so after that clip the box cannot move down at all. The probe
-     * continues the clipped move for 1.21.11 and 26.2+ clients: a query reaching only the collision epsilon below the
+     * continues the clipped move from 1.21.11: a query reaching only the collision epsilon below the
      * box can miss the collider it touches, as BlockCollisions keeps only shapes the query overlaps.
      */
     private static boolean restsOnCollider(PredictionResult result, MovementTrace trace) {
@@ -461,7 +485,7 @@ public final class VelocityCandidates {
         }
         SimpleCollisionBox end = context.getFromActualPose().copy().offset(trace.position());
         ClientVersion version = player.getClientVersion();
-        double probe = version == ClientVersion.V_1_21_11 || version.isNewerThanOrEquals(ClientVersion.V_26_2)
+        double probe = version.isNewerThanOrEquals(ClientVersion.V_1_21_11)
                 ? Math.min(trace.preCollisionMovement().y - trace.position().y, -SimpleCollisionBox.COLLISION_EPSILON)
                 : -SimpleCollisionBox.COLLISION_EPSILON;
         return Collisions.collideWithAdditionalCollisionBoxes(

@@ -12,6 +12,7 @@ import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.VectorUtils;
 import ac.cult.cultac.utils.nmsutil.ClientBlockProperties;
+import ac.cult.cultac.utils.nmsutil.VelocityCandidates;
 
 public class BouncyBlock implements UncertaintyHandler {
     @Override
@@ -20,6 +21,7 @@ public class BouncyBlock implements UncertaintyHandler {
         int onBlock = lastResult.getSimulationContext().getWorldData().getOnBlock();
         return !BlockIds.is(onBlock, BlockIds.SLIME_BLOCK)
                 && (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_2)
+                        || carriesBounce(player, lastResult, onBlock)
                         || !ClientBlockProperties.isBed(onBlock));
     }
 
@@ -58,6 +60,8 @@ public class BouncyBlock implements UncertaintyHandler {
         // a separate mechanic and still applies in 26.2.
         if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_2)) return start;
 
+        if (carriesBounce(player, lastContext, onBlock)) return start;
+
         // restrict bouncing upwards
         if (start.isJump()) return start;
 
@@ -89,6 +93,13 @@ public class BouncyBlock implements UncertaintyHandler {
         if (end.y <= 0.0 && start.y < end.y) return start;
         double bounceY = CultMath.clamp(end.y, start.y, bounceAmount);
         return start.withY(bounceY, "bounce");
+    }
+
+    /** Whether the carried velocity already holds BedBlock#bounceUp of a player that landed on {@code onBlock}. */
+    private static boolean carriesBounce(CultPlayer player, PredictionResult last, int onBlock) {
+        return last.getSimulationContext().getVehicle() == null
+                && VelocityCandidates.carriesBedBounce(player)
+                && ClientBlockProperties.isBed(onBlock);
     }
 
     private float getBouncyBlockLevel(int onBlock) {

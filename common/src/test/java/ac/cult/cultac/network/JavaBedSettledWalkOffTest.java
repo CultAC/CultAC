@@ -18,10 +18,11 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.math.Vec3;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * A 1.21.11 client that stood on a bed walks off its edge. Every grounded tick Entity#move clips the descending
+ * A 1.21.11 or 26.1 client that stood on a bed walks off its edge. Every grounded tick Entity#move clips the descending
  * velocity at the bed's top (y 69.5625), BedBlock#bounceUp reverses it at 0.66F and LivingEntity#travelInAir applies
  * gravity, so the vertical velocity settles where {@code v = (-0.66F * v - 0.08) * 0.98F}, about -0.0476, and the
  * first airborne move falls by it. The moves, inputs and rotations are bundle 01a1b620's (seqs 64984 to 64993),
@@ -35,9 +36,12 @@ class JavaBedSettledWalkOffTest {
     private static final ServerboundPlayerInput FORWARD =
             new ServerboundPlayerInput(true, false, false, false, false, false, true);
 
-    @Test
-    void theFirstMoveOffTheBedFallsByTheSettledBounce() throws Exception {
-        try (var f = standOnBed()) {
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1"})
+    void theFirstMoveOffTheBedFallsByTheSettledBounce(ClientVersion version) throws Exception {
+        try (var f = standOnBed(version)) {
             walkToTheEdge(f);
             check(f, "64990", 571.8592F, 34.541008F, 2684.5560110134656, 69.51489251900475, -1306.068294061567, false);
             check(f, "64991", 569.4543F, 35.561188F, 2684.6206648413827, 69.38983718519547, -1306.1018161072193, false);
@@ -47,9 +51,12 @@ class JavaBedSettledWalkOffTest {
     }
 
     /** Leaving the bed with the velocity of a single bounce from rest, -0.0277, is a fall vanilla does not make. */
-    @Test
-    void leavingTheBedWithAFreshBounceStillFlags() throws Exception {
-        try (var f = standOnBed()) {
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1"})
+    void leavingTheBedWithAFreshBounceStillFlags(ClientVersion version) throws Exception {
+        try (var f = standOnBed(version)) {
             walkToTheEdge(f);
             double freshBounce = (0.0784000015258789 * 0.66F - 0.08) * (double) 0.98F;
             f.player.xRot = 571.8592F;
@@ -61,8 +68,8 @@ class JavaBedSettledWalkOffTest {
     }
 
     /** The bundle's floor (y 68), its bed at y 69 and the client standing still on it with the settled velocity. */
-    private static JavaTickFixture standOnBed() throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11);
+    private static JavaTickFixture standOnBed(ClientVersion version) throws Exception {
+        var f = new JavaTickFixture(ProtocolVersion.MODEL, version);
         var registry = DataTables.defaults().registry();
         int head = registry.with(
                 registry.with(registry.block("minecraft:pink_bed").defaultState(), "facing", "north"), "part", "head");
