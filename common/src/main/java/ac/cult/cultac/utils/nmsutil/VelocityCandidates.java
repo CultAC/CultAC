@@ -73,6 +73,8 @@ public final class VelocityCandidates {
         StuckEdgeData edge = context.getWorldData().getSneak();
         PredVector start = result.getInitialStartingVel();
         if (context.getVehicle() != null || !edge.isOnEdge() || start == null) return null;
+        // Entity#move zeroes deltaMovement with the stuck-speed multiplier it takes.
+        if (consumedRequiredStuckSpeedThisMove(result)) return null;
         // ClientPacketListener#handleSetEntityMotion replaces the deltaMovement an earlier edge held.
         SimpleCollisionBox held =
                 lastPrediction == null || start.isEntityMotion() ? null : lastPrediction.getSneakEdgeDelta();

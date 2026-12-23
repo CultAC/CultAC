@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
@@ -218,6 +219,28 @@ class JavaSneakEdgeEntityPushTest {
     private static double backedOff(Vec3 position, double move) {
         while (move > 0.0 && position.x + move - 0.3 > 9.0) move = move <= 0.05 ? 0.0 : move - 0.05;
         return move;
+    }
+
+    /**
+     * Entity#move takes the web's multiplier from the move and zeroes deltaMovement, so the edge holds back no push of
+     * an earlier tick: the release moves by a quarter of the last one.
+     */
+    @Test
+    void aWebLeavesOnlyTheLastPushForTheRelease() throws Exception {
+        for (boolean all : new boolean[] {false, true}) {
+            try (var f = new JavaTickFixture(ProtocolVersion.V26_3, ClientVersion.V_26_3)) {
+                f.player.compensatedWorld.updateBlock(
+                        new BlockPos(9, FLOOR_Y, 0), BlockIds.COBWEB.defaultState());
+                double hidden = hold(f, BEHIND, 20);
+                PredictionResult held = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                assertTrue(exact(held), describe(held));
+                f.input(NONE);
+                double released = 0.25 * (PUSH + (all ? hidden : 0.0));
+                PredictionResult result = f.tick(EDGE.add(released, 0.0, 0.0), true);
+                if (all) assertRejected(result, "Speed");
+                else assertTrue(exact(result), describe(result));
+            }
+        }
     }
 
     /** ClientPacketListener#handleMovePlayer sets the deltaMovement that held the pushes. */
