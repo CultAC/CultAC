@@ -1611,11 +1611,13 @@ public class PacketEntity {
      * the handler's Entity#positionRider gave it. Entity#stopRiding keeps its InterpolationHandler: a path it still
      * follows stays, and its next tick shifts that path by the seat minus where its last step left it before stepping
      * (AbstractInterpolationHandler#adjustInterpolationTargetFromDeltas); an idle rider settles on the seat through
-     * {@link #settleAtSeat}. A rider without that seat keeps its position.
+     * {@link #settleAtSeat}, and so does a shulker, whose handler is InterpolationHandler#NO_OP. A rider without that
+     * seat keeps its position.
      */
     public void settleAtCommittedSeat(CultPlayer player) {
         if (riding == null || passengerPhysicalBox == null) return;
-        if (newPacketLocation != null
+        if (type != EntityTypeIds.SHULKER
+                && newPacketLocation != null
                 && newPacketLocation.hasActiveInterpolationTarget()
                 && newPacketLocation.getExactMovementLocation() != null) {
             snappedPhysicalBox = passengerPhysicalBox;

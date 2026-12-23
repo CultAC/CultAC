@@ -14,6 +14,8 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * A server seats a scaled shulker on a block display to give the display a collision box. Entity#positionRider places
@@ -34,6 +36,25 @@ class JavaSeatedShulkerCollisionTest {
             assertBox(f);
             double fall = JavaTickFixture.RESTING_Y;
             f.place(at(TOP + 0.05D), new Vec3(0.0D, fall, 0.0D));
+            for (int tick = 0; tick < 4; tick++) {
+                PredictionResult stood = f.tick(at(TOP), true);
+                assertTrue(exact(stood), "tick " + tick + " " + describe(stood));
+            }
+        }
+    }
+
+    /** Entity#setRemoved stops the passengers riding, which leaves each where it is. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_3"})
+    void theShulkerKeepsItsSeatWhenTheDisplayIsRemoved(ClientVersion version) throws Exception {
+        try (var f = seatedShulker(version)) {
+            f.place(at(TOP), new Vec3(0.0D, JavaTickFixture.RESTING_Y, 0.0D));
+            PredictionResult seated = f.tick(at(TOP), true);
+            assertTrue(exact(seated), describe(seated));
+            f.player.compensatedEntities.removeEntity(DISPLAY);
+            assertBox(f);
             for (int tick = 0; tick < 4; tick++) {
                 PredictionResult stood = f.tick(at(TOP), true);
                 assertTrue(exact(stood), "tick " + tick + " " + describe(stood));
@@ -86,7 +107,12 @@ class JavaSeatedShulkerCollisionTest {
     }
 
     private static JavaTickFixture seatedShulker() throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
+        return seatedShulker(ClientVersion.V_1_21_11);
+    }
+
+    private static JavaTickFixture seatedShulker(ClientVersion version) throws Exception {
+        var f = new JavaTickFixture(
+                version == ClientVersion.V_26_3 ? ProtocolVersion.V26_3 : ProtocolVersion.V1_21_11, version);
         f.addEntity(DISPLAY, "minecraft:block_display", SEAT);
         f.addEntity(SHULKER, "minecraft:shulker", new Vec3(0.5D, FLOOR_Y, 0.5D));
         f.pongThrough(f.player.lastTransactionSent.get());
