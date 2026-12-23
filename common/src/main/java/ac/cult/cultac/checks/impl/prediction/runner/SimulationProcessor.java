@@ -1010,6 +1010,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 }
             } else {
                 this.lastOnGround = DesyncStatus.fromBoolean(packetOnGround);
+                // The client fell on past a floor only the engine and the server hold.
+                if (result != null && !result.isExempt() && result.getDesiredOnGround() != null) {
+                    this.player.packetStateData.stageDesiredOnGround(result.getDesiredOnGround());
+                }
             }
             // LocalPlayer#sendPosition sends the position Entity#move left, so the client was never at one that rises
             // where no accepted move does: the move is set back.

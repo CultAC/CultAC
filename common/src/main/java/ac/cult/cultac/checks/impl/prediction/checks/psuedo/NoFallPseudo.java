@@ -20,7 +20,7 @@ public class NoFallPseudo extends Check implements PostPredictionListener {
         super(cultPlayer, INFO);
     }
 
-    /** VehicleGround reports the claims of a ridden root. */
+    /** VehiclePredictionRunner reports a ridden root's claim, once VehicleGround has judged it. */
     @Override
     public boolean flag(
             @NotNull Supplier<String> verbose,

@@ -13,6 +13,8 @@ import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.utils.math.Vec3;
@@ -88,25 +90,49 @@ class JavaGroundClaimAboveFloorTest {
         }
     }
 
-    /** The travel went on below the floor: no Entity#move makes it, and none that does would claim the ground. */
+    /** The whole fall past the floor: the client holds none, and the server lands the fall it makes there. */
     @Test
-    void anAirborneFallThroughTheFloorFlagsOnlyItsMovement() throws Exception {
-        for (double below : new double[] {0.002, 0.35}) {
-            try (var f = falling()) {
-                PredictionResult result = f.tick(new Vec3(HOVER.x, FLOOR_Y - below, HOVER.z), false);
-                assertRejected(result, "VerticalOffset");
-                assertFalse(result.hasFlag(NoFallPseudo.class), describe(result));
-            }
+    void anAirborneFallPastTheFloorFlagsItsMovementAndReachesTheServerOnTheGround() throws Exception {
+        try (var f = falling()) {
+            PacketReceiveEvent<ServerboundMovePlayer> move = f.move(HOVER.add(0, FALL.y, 0), false);
+            f.tickEnd();
+            PredictionResult result = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+
+            assertRejected(result, "VerticalOffset");
+            assertFalse(result.hasFlag(NoFallPseudo.class), describe(result));
+            assertTrue(move.getPacket().onGround(), "the server received the airborne claim");
         }
     }
 
     @Test
-    void anAirborneRiseOffTheFloorTheFallHitFlagsOnlyItsMovement() throws Exception {
-        for (double above : new double[] {0.002, 0.04}) {
+    void anAirborneClaimNearTheFloorTheFallHitIsAFalseOne() throws Exception {
+        for (double offset : new double[] {0.04, 0.002, -0.002, -0.2}) {
             try (var f = falling()) {
-                PredictionResult result = f.tick(new Vec3(HOVER.x, FLOOR_Y + above, HOVER.z), false);
-                assertRejected(result, "VerticalOffset");
-                assertFalse(result.hasFlag(NoFallPseudo.class), describe(result));
+                PacketReceiveEvent<ServerboundMovePlayer> move =
+                        f.move(new Vec3(HOVER.x, FLOOR_Y + offset, HOVER.z), false);
+                f.tickEnd();
+                assertRejected(f.player.checkManager.getSimulationProcessor().getLastPrediction(), "GroundSpoof");
+                assertTrue(move.getPacket().onGround(), "the server received the airborne claim at " + offset);
+            }
+        }
+    }
+
+    /** ServerGamePacketListenerImpl#doCheckFallDamage never lands a player that repeats an airborne report. */
+    @Test
+    void aRepeatedAirborneHoverOverTheFloorStaysOnTheServersGround() throws Exception {
+        for (double offset : new double[] {0.0015, 0.002, 0.01}) {
+            try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+                f.player.checkManager.getListener(NoFallExecutor.class).setEnabled(true);
+                f.place(HOVER, FALL);
+                Vec3 above = new Vec3(HOVER.x, FLOOR_Y + offset, HOVER.z);
+                for (int tick = 0; tick < 40; tick++) {
+                    PacketReceiveEvent<ServerboundMovePlayer> move = f.move(above, false);
+                    f.tickEnd();
+                    String at = offset + " over the floor, tick " + tick;
+                    assertFalse(move.isCancelled(), at);
+                    assertRejected(f.player.checkManager.getSimulationProcessor().getLastPrediction(), "GroundSpoof");
+                    assertTrue(move.getPacket().onGround(), "the server received the airborne claim " + at);
+                }
             }
         }
     }

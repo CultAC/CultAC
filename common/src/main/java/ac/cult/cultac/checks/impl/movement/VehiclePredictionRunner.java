@@ -145,6 +145,13 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         promoteInputAfterClientTickEnd();
     }
 
+    /** A ground claim the root's own move disproves where VehicleGround's bounds leave the ground open. */
+    private void flagRootGround(PredictionResult result) {
+        PredictionResult.Flag claim = result.getFlag(NoFallPseudo.class);
+        if (claim == null || result.isExempt() || !player.shouldEnforceMovementSetbacks()) return;
+        player.checkManager.getNoFallPseudo().flag(claim.getVerbose()::getString);
+    }
+
     @Override
     public void process(final VehiclePositionUpdate vehicleUpdate) {
         correctedOnGround = null;
@@ -255,15 +262,6 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         }
 
         DesyncStatus nextLastOnGround = lastOnGround == null ? DesyncStatus.UNKNOWN : lastOnGround;
-        if (riding != null
-                && vehicleUpdate.isHasOnGround()
-                && vehicleUpdate.isOnGround()
-                && nextLastOnGround.isDesync()
-                && !result.isExempt()
-                && result.hasFlag(NoFallPseudo.class)) {
-            // The bounds above leave the ground open where the root's own move made no landing.
-            nextLastOnGround = DesyncStatus.FALSE;
-        }
         if (riding instanceof PacketEntityCamel camel
                 && camel.refuseToMove(player.compensatedWorld.endedTickGameTime())
                 && result.getTarget().lengthSqr() <= 1.0E-14
@@ -280,6 +278,8 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             // by the collision is neither the state Paper should read nor the state the next tick starts from.
             if (VehicleGround.disproves(reported, nextLastOnGround)) {
                 correctedOnGround = nextLastOnGround.determinePessimistically();
+            } else {
+                flagRootGround(result);
             }
             // MCP-Reborn LocalPlayer#tick sends ServerboundMoveVehiclePacket.fromEntity(rootVehicle)
             // after the root tick, and ServerboundMoveVehiclePacket#fromEntity copies the
