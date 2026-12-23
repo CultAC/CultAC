@@ -1546,6 +1546,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                     if (!this.player.isBedrockMovement()) {
                         this.lastWorldEyeInWater = this.worldStageBuilder.eyeInWaterAfterTravel(
                                 this.player, result.getSimulationContext(), to);
+                        result.getSimulationContext().getWorldData().setEyeLeftInWater(this.lastWorldEyeInWater);
                     }
                 } finally {
                     this.player.compensatedWorld.setInFlightView(false);

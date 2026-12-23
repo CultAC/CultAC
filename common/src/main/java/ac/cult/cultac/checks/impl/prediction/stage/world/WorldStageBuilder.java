@@ -248,9 +248,10 @@ public class WorldStageBuilder {
 
         // Entity#baseTick samples the eye at the movement start, at the pose Player#updatePlayerPose left last tick.
         boolean eyeInWater = eyeInWater(player, simulationContext, player.pose, extentBox);
-        // LocalPlayer#isUnderWater is the eye Player#updateIsUnderwater read before this tick's Entity#baseTick.
+        // LocalPlayer#isUnderWater is the eye Player#updateIsUnderwater read before this tick's Entity#baseTick, as the
+        // last tick left it.
         boolean underwater = lastPrediction != null
-                && lastPrediction.getSimulationContext().getWorldData().isEyeInWater();
+                && lastPrediction.getSimulationContext().getWorldData().isEyeLeftInWater();
         // From 26.4 a swim starts on isEyeInFluid, the eye this Entity#baseTick just sampled, where LocalPlayer's
         // isUnderWater is the eye the previous one left.
         boolean swimStartEye =
@@ -369,6 +370,7 @@ public class WorldStageBuilder {
                 fishingRodPulls,
                 pushesWhileLoadingLevel(player, simulationContext),
                 lastOnGround,
+                eyeInWater,
                 eyeInWater,
                 underwater,
                 swimming,

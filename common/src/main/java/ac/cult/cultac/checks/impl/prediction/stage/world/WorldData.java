@@ -98,7 +98,14 @@ public class WorldData implements DebugText.Recordable {
     /** Entity#isEyeInFluid(WATER) after this tick's Entity#baseTick. */
     boolean eyeInWater;
 
-    /** LocalPlayer#isUnderWater during this tick: the previous tick's {@link #eyeInWater}. */
+    /**
+     * Entity#isEyeInFluid(WATER) as this tick leaves it: {@link #eyeInWater}, or the sample LivingEntity#checkFallDamage
+     * takes after the travel.
+     */
+    @Setter
+    boolean eyeLeftInWater;
+
+    /** LocalPlayer#isUnderWater during this tick: the previous tick's {@link #eyeLeftInWater}. */
     boolean underwater;
 
     /** Entity#isSwimming after this tick's Entity#updateSwimming; true if the client may swim. */
@@ -172,6 +179,7 @@ public class WorldData implements DebugText.Recordable {
         sb.append(", loadingLevelPushes=").append(loadingLevelPushes);
         sb.append(", carriedOnGround=").append(carriedOnGround);
         sb.append(", eyeInWater=").append(eyeInWater);
+        sb.append(", eyeLeftInWater=").append(eyeLeftInWater);
         sb.append(", underwater=").append(underwater);
         sb.append(", swimming=").append(swimming);
         sb.append(", swimMayHaveEnded=").append(swimMayHaveEnded);
@@ -226,6 +234,7 @@ public class WorldData implements DebugText.Recordable {
                 loadingLevelPushes,
                 carriedOnGround,
                 eyeInWater,
+                eyeLeftInWater,
                 underwater,
                 swimming,
                 swimMayHaveEnded,

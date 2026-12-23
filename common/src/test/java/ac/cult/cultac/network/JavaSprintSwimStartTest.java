@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.OmniSprint;
 import ac.cult.cultac.checks.impl.sprint.SprintG;
@@ -433,6 +434,81 @@ class JavaSprintSwimStartTest {
         state[0] = state[0].add(delta.x, 0.0, delta.z);
         assertExact(f.tick(state[0], true), "water tick");
         state[1] = new Vec3(delta.x * 0.9F, 0.0, delta.z * 0.9F);
+    }
+
+    /** The feet of a fall out of a riptide spin into deep water, one row a tick, and each tick's pitch. */
+    private static final double[][] SPIN_FALL = {
+        {79.67935080078132, 15.329416275024414},
+        {78.91818303655614, 13.229419708251953},
+        {78.09383861157148, 11.429423332214355},
+        {77.25103197452343, 9.329426765441895},
+        {76.61000521979062, 6.929429054260254}
+    };
+
+    /**
+     * From 26.1 to 26.3 LivingEntity#checkFallDamage samples the eye again inside the move of a player that was out of
+     * water, with the pose it still holds. The spin's low eye is under the surface there, so Entity#updateSwimming swims
+     * the player on its first tick in water, and Player#travel pulls it along its look, though the standing eye the
+     * spin's end left it stays dry.
+     */
+    @Test
+    void aSpinThatEndsInAFallIntoWaterSwimsOnTheEyeOfItsOwnMove() throws Exception {
+        for (ClientVersion version : new ClientVersion[] {ClientVersion.V_26_1, ClientVersion.V_26_2, ClientVersion.V_26_3}) {
+            try (var f = pool(FLOOR_Y + 14, version)) {
+                SprintG sprintG = sprintG(f);
+                fall(f, SPIN_FALL, true);
+                assertTrue(f.player.swimState.swimming(), version + " never swam");
+                assertEquals(0, sprintG.violations, version + " flagged the swimmer");
+            }
+        }
+    }
+
+    /** The same fall into a layer whose surface lies under the spin's eye: no sample finds the eye in water. */
+    @Test
+    void aSpinThatEndsInWaterBelowItsEyeDoesNotSwim() throws Exception {
+        for (ClientVersion version : new ClientVersion[] {ClientVersion.V_26_1, ClientVersion.V_26_2, ClientVersion.V_26_3}) {
+            try (var f = pool(FLOOR_Y + 14, version)) {
+                // FlowingFluid#getOwnHeight of level 5: 3/9, under the 0.4 high eye at feet y .0938.
+                fillFloorLayer(
+                        f,
+                        FLOOR_Y + 14,
+                        DataTables.defaults().registry().with(BlockIds.WATER.defaultState(), "level", "5"));
+                settleRecentChanges(f);
+                SprintG sprintG = sprintG(f);
+                double third = SPIN_FALL[2][0] + (SPIN_FALL[2][0] - SPIN_FALL[1][0] - 0.08) * 0.98F;
+                double fourth = third + (third - SPIN_FALL[2][0]) * 0.8F;
+                fall(
+                        f,
+                        new double[][] {SPIN_FALL[0], SPIN_FALL[1], SPIN_FALL[2], {third, 9.3F}, {fourth, 6.9F}},
+                        false);
+                assertFalse(f.player.swimState.swimming(), version + " swam on a dry eye");
+                assertTrue(sprintG.violations > 0, version + " let a sprint in water by");
+            }
+        }
+    }
+
+    /** Falls along {@code rows} holding forward and sprint; the server ends the spin before the tick into the water. */
+    private static void fall(JavaTickFixture f, double[][] rows, boolean swims) throws Exception {
+        float yaw = 0.0F;
+        f.player.xRot = yaw;
+        f.player.pose = Pose.SPIN_ATTACK;
+        f.player.isRiptidePose = true;
+        Vec3 position = new Vec3(0.5, rows[0][0], -4.0);
+        f.place(position, new Vec3(0, rows[1][0] - rows[0][0], 0));
+        command(f, PlayerCommandAction.START_SPRINTING);
+        f.input(FORWARD_SPRINT);
+        double velocity = 0.0;
+        for (int row = 1; row < rows.length; row++) {
+            boolean inWater = row > 2;
+            if (row == 2) f.player.isRiptidePose = false;
+            f.player.yRot = (float) rows[row][1];
+            Vec3 input = ClientMoveInput.of(f, FORWARD_SPRINT, 1.0F, inWater ? 0.02F : 0.025999999F, yaw);
+            double moved = velocity + input.z;
+            position = new Vec3(position.x, rows[row][0], position.z + moved);
+            assertExact(f.tick(position, false), "row " + row);
+            assertEquals(swims && inWater, f.player.swimState.swimming(), "row " + row);
+            velocity = moved * (inWater ? 0.9F : 0.91F);
+        }
     }
 
     /** One block of water never covers a standing eye, so Entity#updateSwimming cannot swim the wader. */
