@@ -2035,7 +2035,19 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             }
             player.getSetbackTeleportUtil()
                     .vehicleTeleports()
-                    .addVehicleTeleport(resyncState.vehicleId(), transaction, resyncState.position());
+                    .addVehicleTeleport(
+                            resyncState.vehicleId(),
+                            transaction,
+                            resyncState.position(),
+                            // Entity#absSnapRotationTo keeps the yaw within one turn.
+                            player.isBedrockMovement()
+                                    ? null
+                                    : VehicleTeleportData.correction(
+                                            resyncState.vehicleId(),
+                                            resyncState.position(),
+                                            resyncState.yaw() % 360.0F,
+                                            resyncState.pitch(),
+                                            true));
         }
         player.getSetbackTeleportUtil()
                 .updateSafeVehiclePosition(resyncState.vehicleId(), transaction, resyncState.position());

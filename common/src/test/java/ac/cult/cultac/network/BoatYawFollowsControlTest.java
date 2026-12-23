@@ -13,14 +13,19 @@ import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPassengers;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -37,6 +42,7 @@ import org.junit.jupiter.params.provider.ValueSource;
  */
 class BoatYawFollowsControlTest {
     private static final int BOAT = 100;
+    private static final int PASSENGER = 101;
     // Past the client ticks after a mount in which a control switch may still be settling.
     private static final int WARMUP_TICKS = 6;
     private static final Vec3 SEAT = new Vec3(0.5, FLOOR_Y + 80, 0.5);
@@ -528,6 +534,85 @@ class BoatYawFollowsControlTest {
             assertFalse(answer.isCancelled());
             assertEquals(45.0F, answer.getPacket().yaw());
             assertEquals(45.0F, f.player.compensatedEntities.getEntity(BOAT).clientPhysicalYaw);
+        }
+    }
+
+    private static ServerboundPlayerInput[] held(ServerboundPlayerInput keys, int ticks) {
+        ServerboundPlayerInput[] held = new ServerboundPlayerInput[ticks];
+        Arrays.fill(held, keys);
+        return held;
+    }
+
+    /**
+     * Drives {@code boat} on stone holding forward and left, then a second passenger boards while the server's tracked
+     * transform of the boat is six ticks old. Returns the mount resync's MoveVehicle.
+     */
+    private static ClientboundMoveVehicle boardWhileTurning(JavaTickFixture f, VanillaBoat boat) throws Exception {
+        floor(f, BlockIds.STONE.defaultState());
+        f.input(FORWARD_LEFT);
+        f.tickEnd();
+        driveHonestly(f, boat, held(FORWARD_LEFT, 20), "before");
+        Vec3 tracked = boat.position;
+        float trackedYaw = boat.yaw;
+        driveHonestly(f, boat, held(FORWARD_LEFT, 6), "tracked");
+
+        f.player.compensatedEntities.addEntity(PASSENGER, EntityTypeIds.ZOMBIE, boat.position, 0, 0, 0);
+        f.player.compensatedEntities.serverPositionsMap.put(
+                BOAT, new TrackerData(tracked.x, tracked.y, tracked.z, trackedYaw, 0, EntityTypeIds.OAK_BOAT, 0));
+        var packet = new ClientboundSetPassengers(BOAT, List.of(f.player.entityID, PASSENGER));
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.SET_PASSENGERS, packet, false);
+        f.player.packetEntityReplication.onSetPassengers(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+        List<ClientboundMoveVehicle> moves = event.writesAfter().stream()
+                .map(CultWrite::packet)
+                .filter(ClientboundMoveVehicle.class::isInstance)
+                .map(ClientboundMoveVehicle.class::cast)
+                .toList();
+        assertEquals(1, moves.size());
+        assertEquals(trackedYaw, moves.getFirst().yaw());
+        return moves.getFirst();
+    }
+
+    private static Vec3 position(ClientboundMoveVehicle move) {
+        return new Vec3(move.position().x(), move.position().y(), move.position().z());
+    }
+
+    /**
+     * ClientPacketListener#handleMoveVehicle cancels the interpolation, Entity#absSnapTo sets the packet's yaw, and
+     * ServerboundMoveVehiclePacket#fromEntity echoes it before the client answers the ping after the resync. The next
+     * AbstractBoat#controlBoat turns the boat from the snapped yaw.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_4", "V_1_21_11", "V_26_2", "V_26_3", "V_26_4_1"})
+    void aBoatTurnsFromTheYawAMountResyncSnappedItTo(ClientVersion version) throws Exception {
+        try (JavaTickFixture f = driver(version, GROUND, 0)) {
+            VanillaBoat boat = new VanillaBoat(GROUND, 0, 0.6F, Integer.MIN_VALUE);
+            ClientboundMoveVehicle resync = boardWhileTurning(f, boat);
+            PacketReceiveEvent<ServerboundMoveVehicle> echo = f.moveVehicle(position(resync), resync.yaw(), 0, true);
+            assertFalse(echo.isCancelled());
+            assertEquals(resync.yaw(), echo.getPacket().yaw());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            boat.position = position(resync);
+            boat.yaw = resync.yaw();
+            boat.velocity = Vec3.ZERO;
+            driveHonestly(f, boat, held(FORWARD_LEFT, 6), "after the resync");
+        }
+    }
+
+    /** An echo of the mount resync that claims another yaw reaches the server with the yaw the client snapped to. */
+    @Test
+    void aMountResyncEchoClaimingAnotherYawIsForwardedWithTheSnappedYaw() throws Exception {
+        try (JavaTickFixture f = driver(ClientVersion.V_26_3, GROUND, 0)) {
+            VanillaBoat boat = new VanillaBoat(GROUND, 0, 0.6F, Integer.MIN_VALUE);
+            ClientboundMoveVehicle resync = boardWhileTurning(f, boat);
+            PacketReceiveEvent<ServerboundMoveVehicle> echo =
+                    f.moveVehicle(position(resync), resync.yaw() + 40.0F, 0, true);
+            assertFalse(echo.isCancelled());
+            assertEquals(resync.yaw(), echo.getPacket().yaw());
+            assertEquals(resync.yaw(), f.player.compensatedEntities.getEntity(BOAT).clientPhysicalYaw);
         }
     }
 }
