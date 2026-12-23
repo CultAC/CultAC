@@ -599,6 +599,16 @@ public final class PrivateCodecService implements WireValueDecoder {
         return reuse.decoded(item(decoded.item(), registries, version, decoded.patch(), factory), input, start, end);
     }
 
+    @Override
+    public ItemValue itemOnly(ProtocolVersion version, ByteBuf input) {
+        checkOpen();
+        var scan = ArrayReadView.of(input);
+        ItemStructureGuard.scanItemStack(types(version), version, scan, false);
+        int count = Wire.readVarInt(input), id = count <= 0 ? 0 : Wire.readVarInt(input);
+        input.readerIndex(scan.readerIndex());
+        return id == 0 ? new ItemValue(0, 0, null) : new ItemValue(id, count, null);
+    }
+
     private ItemInput readItem(ProtocolVersion version, ByteBuf input, boolean creative) {
         checkOpen();
         var type = types(version);

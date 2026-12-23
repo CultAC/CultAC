@@ -329,6 +329,12 @@ public interface WireValueDecoder extends AutoCloseable {
         return reuse.decoded(item, input, start, input.readerIndex());
     }
 
+    /**
+     * The id and count of a stack in {@code item}'s non-creative framing, consumed whole. The same structure checks step
+     * over its components, and no component is decoded, so what only their decode refuses passes.
+     */
+    ItemValue itemOnly(ProtocolVersion version, ByteBuf input);
+
     /** Values for accepted stacks: a held value for a stack the input repeats, otherwise one per decoded stack. */
     interface ItemReuse<T, R> {
         /**
