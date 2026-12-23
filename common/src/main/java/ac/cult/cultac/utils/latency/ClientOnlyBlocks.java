@@ -19,6 +19,9 @@ final class ClientOnlyBlocks {
         int swap(long position, int state);
     }
 
+    /** What {@link #hold} was given for one position. */
+    record Held(int state, int sequence, boolean placed) {}
+
     private static final int MAX_HELD = 256;
 
     // The client's state while the world shows the server's, and the server's while the view shows the client's.
@@ -50,6 +53,11 @@ final class ClientOnlyBlocks {
     /** The state held at {@code position}: the server's while the view shows the client's. */
     int state(long position) {
         return states.get(position);
+    }
+
+    /** The hold at {@code position}, where the client has {@code clientState}. */
+    Held held(long position, int clientState) {
+        return new Held(clientState, sequences.get(position), placed.contains(position));
     }
 
     /**

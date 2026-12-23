@@ -1000,6 +1000,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 player.compensatedWorld.setClientOnlyView(true);
                 player.compensatedWorld.startPredicting();
                 try {
+                    if (action == PlayerAction.START_DESTROY_BLOCK) {
+                        player.compensatedWorld
+                                .unsentSlotStart()
+                                .breaking(packet, player.compensatedWorld.clientPredictionSequence());
+                    }
                     ClientBlockActions.breakBlock(player, packet.position());
                 } finally {
                     player.compensatedWorld.stopPredicting(packet.sequence());

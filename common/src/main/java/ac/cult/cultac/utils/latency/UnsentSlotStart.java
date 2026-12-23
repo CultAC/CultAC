@@ -11,6 +11,7 @@ import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.nmsutil.BlockBreakSpeed;
 import ac.cult.cultac.utils.nmsutil.ClientMiningState;
+import java.util.List;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -22,6 +23,11 @@ import org.jetbrains.annotations.Nullable;
  * old one, so the slot does not say which item dug. The next dig does: MultiPlayerGameMode#startDestroyBlock and
  * #stopDestroyBlock send ABORT while a block is being destroyed, so a START on another block with no ABORT or STOP
  * since proves the START broke its block.
+ *
+ * <p>A slot sent in the START's own tick, after it, is the hotbar key's: MultiPlayerGameMode#tick sends an earlier
+ * scroll's ahead of Minecraft#handleKeybinds, and the next scroll waits for the next tick. So that slot's item dug the
+ * START, and where it leaves the block standing the client's level keeps a block the server breaks at once with the
+ * slot it holds. Minecraft#continueAttack then digs on with MultiPlayerGameMode#continueDestroyBlock, which sends it.
  *
  * <p>Owner thread only.
  */
@@ -37,16 +43,29 @@ public final class UnsentSlotStart {
         final MiningSpeed.State mining;
         final int localSequence;
         final int wireSequence;
+        /** The blocks the START's break replaced, or null when the slot the server holds breaks nothing. */
+        final @Nullable List<CompensatedWorld.ReplacedBlock> broke;
+
+        final int transaction;
         int tickEnds;
         @Nullable SimItemStack carried;
         int answeredBy = NOT_ANSWERED;
 
-        Pending(BlockPos position, int state, MiningSpeed.State mining, int localSequence, int wireSequence) {
+        Pending(
+                BlockPos position,
+                int state,
+                MiningSpeed.State mining,
+                int localSequence,
+                int wireSequence,
+                @Nullable List<CompensatedWorld.ReplacedBlock> broke,
+                int transaction) {
             this.position = position;
             this.state = state;
             this.mining = mining;
             this.localSequence = localSequence;
             this.wireSequence = wireSequence;
+            this.broke = broke;
+            this.transaction = transaction;
         }
     }
 
@@ -56,6 +75,15 @@ public final class UnsentSlotStart {
 
     /** A START whose block the slot the server holds leaves standing; after its prediction counter advanced. */
     public void started(ServerboundPlayerAction start, int localSequence) {
+        open(start, localSequence, false);
+    }
+
+    /** A START whose block the slot the server holds breaks at once; inside its prediction, ahead of its writes. */
+    public void breaking(ServerboundPlayerAction start, int localSequence) {
+        open(start, localSequence, true);
+    }
+
+    private void open(ServerboundPlayerAction start, int localSequence, boolean breaks) {
         pending = null;
         if (player.isBedrockMovement() || !sendsSlotAfterStart(player.getClientVersion())) return;
         BlockPos position = start.position();
@@ -64,7 +92,9 @@ public final class UnsentSlotStart {
                 player.compensatedWorld.clientLevelStateAt(position),
                 ClientMiningState.of(player),
                 localSequence,
-                start.sequence());
+                start.sequence(),
+                breaks ? player.compensatedWorld.trackReplacedBlocks() : null,
+                player.lastTransactionReceived.get());
     }
 
     /** The client versions whose MultiPlayerGameMode and Minecraft#tick this models: 1.21.11, 26.3 and 26.4. */
@@ -80,6 +110,12 @@ public final class UnsentSlotStart {
         if (start == null || start.carried != null || slot < 0 || slot > 8) return;
         start.carried =
                 player.getInventory().inventory.getInventoryStorage().getItem(Inventory.HOTBAR_OFFSET + slot);
+        if (start.broke == null) return;
+        pending = null;
+        // The client answers pings between its ticks, so a pong since the START puts the slot in another tick.
+        if (start.tickEnds > 0 || player.lastTransactionReceived.get() != start.transaction) return;
+        if (BlockBreakSpeed.getBlockDamage(player, start.carried, start.state, start.mining) >= 1) return;
+        player.compensatedWorld.withdrawPrediction(start.localSequence, start.broke);
     }
 
     /** The START's tick and the next one decide it. */
@@ -105,7 +141,7 @@ public final class UnsentSlotStart {
         if (start == null) return;
         pending = null;
         if (action != PlayerAction.START_DESTROY_BLOCK || dig.position().equals(start.position)) return;
-        if (start.carried == null) return;
+        if (start.broke != null || start.carried == null) return;
         if (player.compensatedWorld.clientLevelStateAt(start.position) != start.state) return;
         if (BlockBreakSpeed.getBlockDamage(player, start.carried, start.state, start.mining) < 1) return;
         player.compensatedWorld.predictEarlierAction(

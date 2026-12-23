@@ -190,6 +190,42 @@ class UnsentSlotStartTest {
         }
     }
 
+    /** The hotbar key's slot follows the START in its tick when its item leaves the block standing. */
+    @Test
+    void aBlockTheSlotOfTheStartsTickDigsSlowlyStandsUntilItsStop() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = setUp(s, 0, LEAVES);
+            digs.select(SHEARS_SLOT);
+            s.endTick();
+
+            digs.start(AT_EYES);
+            assertEquals(AIR, s.world(AT_EYES), "the shears break the leaves at once");
+            digs.select(STICK_SLOT);
+            assertEquals(LEAVES, s.world(AT_EYES));
+            for (int tick = 0; tick < 5; tick++) s.endTick();
+            digs.send(PlayerAction.STOP_DESTROY_BLOCK, AT_EYES);
+            assertEquals(AIR, s.world(AT_EYES));
+            s.endTick();
+            digs.start(BEHIND);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aDigThroughTheBlockTheSlotOfTheStartsTickLeavesFlags() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = setUp(s, 0, LEAVES);
+            digs.select(SHEARS_SLOT);
+            s.endTick();
+
+            digs.start(AT_EYES);
+            digs.select(STICK_SLOT);
+            s.endTick();
+            digs.start(BEHIND);
+            assertEquals(1, s.flags.getOrDefault("BreakVisibility", 0), s.flags.toString());
+        }
+    }
+
     private static Digs setUp(Session s, double efficiency) {
         return setUp(s, efficiency, DIRT);
     }

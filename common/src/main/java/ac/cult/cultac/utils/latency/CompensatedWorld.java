@@ -53,6 +53,7 @@ import java.util.function.Supplier;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.Nullable;
 
 // Inspired by
 // https://github.com/GeyserMC/Geyser/blob/master/connector/src/main/java/org/geysermc/connector/network/session/cache/ChunkCache.java
@@ -191,6 +192,7 @@ public class CompensatedWorld {
     private boolean isCurrentlyPredicting = false;
     // A prediction of an earlier client tick, which this tick's pick already sees.
     private boolean predictingEarlierTick;
+    private @Nullable List<ReplacedBlock> replacedBlocks;
     private final UnsentSlotStart unsentSlotStart;
     private final Long2IntOpenHashMap selectionOriginalStates = new Long2IntOpenHashMap();
     private final Long2ObjectOpenHashMap<BlockEntityData> selectionOriginalBlockEntities =
@@ -1528,8 +1530,52 @@ public class CompensatedWorld {
         }
     }
 
+    /**
+     * A block a prediction wrote: the state and block entity the world held before it, the block only the client held
+     * there, and the pending prediction it took over, if any.
+     */
+    record ReplacedBlock(
+            BlockPos pos,
+            int state,
+            @Nullable BlockEntityData blockEntity,
+            ClientOnlyBlocks.@Nullable Held clientOnly,
+            @Nullable BlockPrediction earlier) {}
+
+    /** The blocks the open prediction replaces from here to {@link #stopPredicting}, each write in order. */
+    List<ReplacedBlock> trackReplacedBlocks() {
+        replacedBlocks = new ArrayList<>(1);
+        return replacedBlocks;
+    }
+
+    /**
+     * The client never wrote the prediction filed under {@code localSequence}, whose writes replaced {@code replaced}:
+     * its level still holds those blocks, and an earlier prediction it took over is pending again. The caller proves
+     * that the client applied no server packet since the prediction.
+     */
+    void withdrawPrediction(int localSequence, List<ReplacedBlock> replaced) {
+        PredictionBatch batch = serverIsCurrentlyProcessingThesePredictions.remove(localSequence);
+        if (batch != null) {
+            metUnanswered.remove(batch.blocks());
+            enteredUnanswered.remove(batch.blocks());
+        }
+        for (ReplacedBlock block : replaced.reversed()) {
+            BlockPos pos = block.pos();
+            if (block.earlier() == null) originalServerBlocks.remove(pos.asLong());
+            else originalServerBlocks.put(pos.asLong(), block.earlier());
+            ClientOnlyBlocks.Held held = block.clientOnly();
+            if (held != null) clientOnly.hold(pos.asLong(), held.state(), held.sequence(), held.placed());
+            int predicted = getBlockStateIdAt(pos);
+            player.getGhostBlockMitigator().handleNewBlock(pos);
+            if (predicted == block.state()) continue;
+            applyBlockChangeRawDANGER(pos.getX(), pos.getY(), pos.getZ(), block.state(), pos);
+            clientBlockEntities.restore(pos, block.state(), block.blockEntity());
+            geysers.updateBlock(pos, predicted, block.state());
+        }
+    }
+
     public void stopPredicting(int wireSequence) {
         this.isCurrentlyPredicting = false; // We aren't in a block place or use item
+        replacedBlocks = null;
 
         if (this.currentlyChangedBlocks.isEmpty()) return; // Nothing to change
 
@@ -2037,8 +2083,27 @@ public class CompensatedWorld {
         int serverState = isCurrentlyPredicting && clientOnlyView && clientOnly.holds(asVector.asLong())
                 ? clientOnly.state(asVector.asLong())
                 : original;
-        if (isCurrentlyPredicting) clientOnly.forget(asVector.asLong());
         if (isCurrentlyPredicting && !player.isBedrockMovement()) {
+            if (replacedBlocks != null) {
+                replacedBlocks.add(new ReplacedBlock(
+                        asVector,
+                        serverState,
+                        clientBlockEntities.stored(asVector),
+                        clientOnly.holds(asVector.asLong())
+                                ? clientOnly.held(
+                                        asVector.asLong(),
+                                        clientOnlyView ? original : clientOnly.state(asVector.asLong()))
+                                : null,
+                        prediction == null
+                                ? null
+                                : new BlockPrediction(
+                                        prediction.getForBlockUpdate(),
+                                        prediction.getBlockPosition(),
+                                        prediction.getOriginalBlockId(),
+                                        prediction.getPredictedBlockId(),
+                                        prediction.getPlayerPosition(),
+                                        prediction.getSequence())));
+            }
             if (prediction == null) {
                 boolean isPlayerTryingToDisableCult =
                         player.getSetbackTeleportUtil().shouldBlockMovement();
@@ -2060,6 +2125,7 @@ public class CompensatedWorld {
             }
             currentlyChangedBlocks.add(asVector);
         }
+        if (isCurrentlyPredicting) clientOnly.forget(asVector.asLong());
 
         final GhostBlockMitigator ghostBlockMitigator = player.getGhostBlockMitigator();
 

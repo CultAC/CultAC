@@ -268,6 +268,16 @@ public final class CompensatedBlockEntities {
         put(pos.asLong(), new Entry(data, model));
     }
 
+    /**
+     * Puts back {@code data}, stored at {@code pos} before a write that is undone to {@code state}. Data of a block only
+     * the client holds, or held, does not fit a state of the server's and is left out.
+     */
+    public void restore(BlockPos pos, int state, BlockEntityData data) {
+        if (data == null) return;
+        var block = Rules.DATA.registry().block(states.toModel(state));
+        if (data.type().equals(block.bindings().get("blockEntity.type"))) predict(pos, state, data);
+    }
+
     public void forgetChunk(int x, int z) {
         if (entries == null) return;
         int remaining = columnEntries.remove(column(x, z));
