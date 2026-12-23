@@ -4,6 +4,7 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static ac.cult.cultac.network.JavaTickFixture.observeOnly;
+import static ac.cult.cultac.network.JavaTickFixture.vec3d;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,12 +12,24 @@ import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
+import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
+import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.platform.api.world.PlatformWorld;
+import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundPlayerPosition;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
+import ac.cult.cultac.protocol.value.Relative;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.Mockito;
 
 /**
  * AbstractBoat#tick zeroes the delta movement of a boat the client does not control and then pushes it from the local
@@ -46,6 +59,39 @@ class BoatPushedBeforeMountTest {
             assertTrue(exact(first), describe(first));
             assertEquals(0, offset.violations);
             assertEquals(0, simulation.violations);
+        }
+    }
+
+    /**
+     * The seat's player_position zeroes the player's own delta movement in the tick that handles the mount; the boat
+     * keeps its push.
+     */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
+    void aTeleportToTheSeatLeavesTheBoatItsPush(ProtocolVersion protocol, ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
+            place(f, BESIDE);
+            Vec3 seat = BOAT_AT.add(0, -0.4125, 0);
+            var teleport = new ClientboundPlayerPosition(
+                    5, vec3d(seat), new Vec3d(0, 0, 0), 0, 0, Set.of(Relative.Y_ROT, Relative.X_ROT));
+            var event = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.PLAYER_POSITION, teleport, false);
+            new PacketServerTeleport().onPlayerPosition(event, f.player, teleport);
+            event.getTasksAfterSend().forEach(Runnable::run);
+            int trailing = f.player.lastTransactionSent.get();
+            f.setPassengers(BOAT, List.of(f.player.entityID));
+            f.tick(BESIDE, false);
+            f.pongThrough(trailing - 1);
+            f.acceptTeleport(5);
+            var posRot = new ServerboundMovePlayer(seat.x, seat.y, seat.z, 0F, 0F, false, false, true, true);
+            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, posRot), f.player, posRot);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
+            PredictionResult first =
+                    f.rideTick(BOAT_AT.add(PUSH_X * 0.9F, -0.04, PUSH_Z * 0.9F), false);
+            assertTrue(exact(first), describe(first));
         }
     }
 
@@ -81,6 +127,17 @@ class BoatPushedBeforeMountTest {
 
     /** One tick beside a boat in the air at {@code beside}, then the mount and no key. */
     private static void mount(JavaTickFixture f, Vec3 beside) {
+        place(f, beside);
+        f.setPassengers(BOAT, List.of(f.player.entityID));
+        f.tick(beside, false);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
+        f.player.checkManager.getCheck(VehicleOffset.class).violations = 0;
+        f.player.checkManager.getCheck(OffsetHandler.class).violations = 0;
+    }
+
+    /** The boat in the air and the player at {@code beside}, with both checks on. */
+    private static void place(JavaTickFixture f, Vec3 beside) {
         f.player.setExperimentalChecks(true);
         for (var type : List.of(VehicleOffset.class, OffsetHandler.class)) {
             Check check = f.player.checkManager.getCheck(type);
@@ -90,11 +147,5 @@ class BoatPushedBeforeMountTest {
         f.addEntity(BOAT, "minecraft:oak_boat", BOAT_AT);
         f.pongThrough(f.player.lastTransactionSent.get());
         f.place(beside, Vec3.ZERO);
-        f.setPassengers(BOAT, List.of(f.player.entityID));
-        f.tick(beside, false);
-        f.pongThrough(f.player.lastTransactionSent.get());
-        assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
-        f.player.checkManager.getCheck(VehicleOffset.class).violations = 0;
-        f.player.checkManager.getCheck(OffsetHandler.class).violations = 0;
     }
 }

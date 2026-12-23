@@ -22,6 +22,7 @@ import ac.cult.cultac.utils.data.CollideAxisData;
 import ac.cult.cultac.utils.data.MainSupportingBlockData;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.ShulkerBoxShoveResult;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.CompensatedWorldPistons;
 import ac.cult.cultac.utils.math.Vec3;
@@ -75,6 +76,7 @@ public final class JavaMovementEngine implements MovementEngine {
                 && !selected.states().isEmpty()
                 && player.checkManager.getSimulationProcessor().getCurrentPredictionCarry()
                         instanceof JavaPredictionCarry committed
+                && committed.actor() == mover(player, context)
                 && hasMatchingVelocity(committed, startingVelocities)) {
             ReusableVelocitySet filtered = filteredVelocities(player);
             try {
@@ -87,6 +89,11 @@ public final class JavaMovementEngine implements MovementEngine {
             }
         }
         return modifiedStarts(modifiers, player, startingVelocities, context, lastPrediction, canTickSkip);
+    }
+
+    /** The entity whose Entity#move this context predicts; a carry another entity's move left holds none of its state. */
+    private static PacketEntity mover(CultPlayer player, SimulationContext context) {
+        return context.getVehicle() == null ? player.compensatedEntities.getSelf() : context.getVehicle();
     }
 
     /** An empty set that iterates as a fresh {@code HashSet} filled the same way: the player's scratch set, if any. */
