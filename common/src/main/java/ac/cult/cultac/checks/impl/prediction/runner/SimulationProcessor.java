@@ -1433,6 +1433,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 try {
                     commit = MovementEngines.requireForProfile(movementProfile)
                             .commitNextTick(this.player, result, this.lastPrediction, diff, this.profileCarry);
+                    if (!this.player.isBedrockMovement()) {
+                        this.lastWorldEyeInWater = this.worldStageBuilder.eyeInWaterAfterTravel(
+                                this.player, result.getSimulationContext(), to);
+                    }
                 } finally {
                     this.player.compensatedWorld.setInFlightView(false);
                     this.player.compensatedWorld.setClientOnlyView(false);
@@ -1686,6 +1690,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
         this.startingVelsBeforeRide = null;
         this.player.riptideSpinCertain = false;
+        this.lastWorldEyeInWater = WorldStageBuilder.passengerEyeInWater(this.player);
         Vec3 seat = this.player.compensatedEntities.lastRideTickSeat();
         if (seat == null) {
             this.passengerRideTick.record(this.player, this.player.x, this.player.y, this.player.z, true);
@@ -1855,9 +1860,15 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return nearest;
     }
 
+    /** A probe between client ticks: the eye the last tick left stands. */
     public PredictionResult tryToAchievePointThree(Vec3 withPos, float xRot, float yRot) {
-        return this.callPrediction(
-                Vec3.ZERO, withPos, withPos, true, xRot, yRot, null, MovementProfiles.forPlayer(this.player));
+        boolean tickEyeInWater = this.lastWorldEyeInWater;
+        try {
+            return this.callPrediction(
+                    Vec3.ZERO, withPos, withPos, true, xRot, yRot, null, MovementProfiles.forPlayer(this.player));
+        } finally {
+            this.lastWorldEyeInWater = tickEyeInWater;
+        }
     }
 
     private PredictionResult advanceNoPositionClientTick(Vec3 position, float xRot, float yRot) {
@@ -2096,6 +2107,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             // Entity#stuckSpeedMultiplier starts at Vec3.ZERO on the new LocalPlayer.
             this.lastPredictionOfReplacedPlayer =
                     this.player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11);
+            this.lastWorldEyeInWater = false;
             this.player.checkManager.getWorldBorder().setUncertainGather(false);
         }
     }
@@ -3744,7 +3756,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return this.lastPredictionSynthetic;
     }
 
-    /** The eye fluid of the last simulated movement start, whether or not its prediction was committed. */
+    /**
+     * Whether the last client tick left the player's eye in water. A movement whose prediction was not committed counts
+     * with the eye at its start.
+     */
     public boolean isLastWorldEyeInWater() {
         return this.lastWorldEyeInWater;
     }

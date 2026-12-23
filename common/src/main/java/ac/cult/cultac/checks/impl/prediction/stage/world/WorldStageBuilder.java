@@ -425,8 +425,12 @@ public class WorldStageBuilder {
         if (!poseBoxDecidesSwim(player, context, poseBandOnly)) {
             return isInWater.determineOptimistically();
         }
-        Vec3 from = context.getStart();
-        Pose pose = player.pose;
+        FluidState state = bodyFluid(player, context.getStart(), player.pose);
+        return state.isWaterUntimed() || state.isInWater();
+    }
+
+    /** The fluid Entity#baseTick finds in the box of {@code pose} at {@code from}. */
+    private FluidState bodyFluid(CultPlayer player, Vec3 from, Pose pose) {
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         poseFluidBox,
                         from.x,
@@ -435,8 +439,7 @@ public class WorldStageBuilder {
                         pose.width * player.dimensionScale,
                         pose.height * player.dimensionScale)
                 .expand(-0.001);
-        FluidState state = getFluidState(player, box, from.y);
-        return state.isWaterUntimed() || state.isInWater();
+        return getFluidState(player, box, from.y);
     }
 
     /**
@@ -493,12 +496,36 @@ public class WorldStageBuilder {
                 return ClientFluidQueries.eyesInWater(
                         player, context.getFromMinimumExtent(), from, from.y + pose.eyeHeight * player.dimensionScale);
             }
-            // Entity#rideTick runs the passenger's Entity#baseTick where the previous Entity#positionRider seated it;
-            // on the first ride tick that is where Entity#startRiding found it, standing.
-            Vec3 seat = player.compensatedEntities.lastRideTickSeat();
-            from = seat != null ? seat : new Vec3(player.x, player.y, player.z);
-            if (seat == null) pose = Pose.STANDING;
+            return passengerEyeInWater(player);
         }
+        return eyeInWater(player, from, pose, body);
+    }
+
+    /**
+     * Entity#rideTick runs the passenger's Entity#baseTick where the previous Entity#positionRider seated it; on the
+     * first ride tick that is where Entity#startRiding found it, standing.
+     */
+    public static boolean passengerEyeInWater(CultPlayer player) {
+        Vec3 seat = player.compensatedEntities.lastRideTickSeat();
+        Vec3 from = seat != null ? seat : new Vec3(player.x, player.y, player.z);
+        return eyeInWater(player, from, seat != null ? player.pose : Pose.STANDING, new SimpleCollisionBox());
+    }
+
+    /**
+     * The eye fluid {@code context}'s tick leaves with the player at {@code end}. In 26.1 to 26.3
+     * LivingEntity#checkFallDamage samples it again after the move of a player its Entity#baseTick found out of water.
+     */
+    public boolean eyeInWaterAfterTravel(CultPlayer player, SimulationContext context, Vec3 end) {
+        WorldData world = context.getWorldData();
+        if (context.getVehicle() != null
+                || world.isEyeInWater()
+                || context.getVersion().isOlderThan(ClientVersion.V_26_1)
+                || !context.getVersion().isOlderThanOrEquals(ClientVersion.V_26_3)
+                || bodyFluid(player, context.getStart(), context.getPose()).isInWater()) return world.isEyeInWater();
+        return eyeInWater(player, end, context.getPose(), extentBox);
+    }
+
+    private static boolean eyeInWater(CultPlayer player, Vec3 from, Pose pose, SimpleCollisionBox body) {
         GetBoundingBox.getBoundingBoxFromPosAndSize(
                 body, from.x, from.y, from.z, pose.width * player.dimensionScale, pose.height * player.dimensionScale);
         return ClientFluidQueries.eyesInWater(player, body, from, from.y + pose.eyeHeight * player.dimensionScale);
