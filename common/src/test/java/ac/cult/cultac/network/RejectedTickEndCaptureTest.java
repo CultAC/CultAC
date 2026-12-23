@@ -38,6 +38,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
@@ -234,6 +235,16 @@ class RejectedTickEndCaptureTest {
             frame.writeBoolean(false).writeBoolean(false);
             Wire.writeVarInt(frame, ++sequence);
             send("web", frame);
+        }
+
+        /** Minecraft#continueAttack's dig start on the floor block at {@code x}. */
+        void dig(int x) {
+            ByteBuf frame = f.fixture.id(ServerboundPackets.PLAYER_ACTION, "player_action");
+            Wire.writeVarInt(frame, PlayerAction.START_DESTROY_BLOCK.ordinal());
+            Wire.writeBlockPos(frame, new BlockPos(x, FLOOR_Y - 1, 1));
+            frame.writeByte(Direction.UP.ordinal());
+            Wire.writeVarInt(frame, ++sequence);
+            send("dig", frame);
         }
 
         /** LocalPlayer#tick riding the boat it controls: the boat's paddles, the passenger Rot, its MoveVehicle. */
