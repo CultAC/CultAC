@@ -1,6 +1,7 @@
 package ac.cult.cultac.checks.info;
 
 import ac.cult.cultac.checks.CheckNames;
+import ac.cult.cultac.manager.ManagedPunishments;
 import ac.cult.cultac.manager.PunishmentRules;
 import ac.grim.grimac.api.config.ConfigManager;
 import java.util.ArrayList;
@@ -27,7 +28,8 @@ public final class CheckNameAudit {
     /** One warning for each such name: it selects or sets nothing, which for a punishment group turns a check off. */
     public static List<String> warnings(ConfigManager config) {
         List<String> warnings = new ArrayList<>();
-        selectors(config, warnings);
+        ManagedPunishments managed = ManagedPunishments.of(config);
+        if (managed == null || managed.files()) selectors(config, warnings);
         settings(config, warnings);
         return warnings;
     }
@@ -35,21 +37,21 @@ public final class CheckNameAudit {
     private static void selectors(ConfigManager config, List<String> warnings) {
         int version = CheckNames.version(config, CheckNames.PUNISHMENTS_KEY);
         List<String> punishments = config.getStringListElse("Punishments", new ArrayList<>());
-        PunishmentRules rules = PunishmentRules.parse(punishments);
+        PunishmentRules rules = PunishmentRules.parse(punishments, version);
         Set<String> seen = new HashSet<>();
         for (PunishmentRules.Group group : rules.groups()) {
             for (String selector : group.selectors()) {
                 String match = selector.startsWith("!") ? selector.substring(1) : selector;
-                if (match.isEmpty() || !seen.add(match) || named(match, version) != null) continue;
+                if (match.isEmpty() || !seen.add(match) || named(match, version, version) != null) continue;
                 for (int other = CheckNames.FIRST; other <= CheckNames.LATEST; other++) {
-                    CheckCatalog.Entry entry = other == version ? null : named(match, other);
+                    CheckCatalog.Entry entry = other == version ? null : named(match, other, version);
                     if (entry == null) continue;
                     Set<String> names = new LinkedHashSet<>();
                     if (Math.max(version, other) < CATEGORY_MOVE) {
                         names.add(entry.name(version));
                     } else {
                         for (CheckCatalog.Entry each : CheckCatalog.ENTRIES) {
-                            if (matches(match, each, other)) names.add(each.name(version));
+                            if (matches(match, each, other, version)) names.add(each.name(version));
                         }
                     }
                     warnings.add("punishments.yml: \"" + match
@@ -64,7 +66,8 @@ public final class CheckNameAudit {
 
     /**
      * Checks no group selects or excludes that a selector selected under the names of the version before, which turns
-     * them off: the selector still selects others, so it raises no other warning.
+     * them off: the selector still selects others, so it raises no other warning. An entry for exactly one check is
+     * left out, since it says which one it means.
      */
     private static void unselected(PunishmentRules rules, int version, List<String> warnings) {
         int before = version - 1;
@@ -74,10 +77,11 @@ public final class CheckNameAudit {
             if (rules.groups().stream().anyMatch(group -> holds(group.selectors(), entry, version))) continue;
             if (rules.groups().stream().anyMatch(group -> excludes(group.selectors(), entry, version))) continue;
             for (PunishmentRules.Group group : rules.groups()) {
-                if (!holds(group.selectors(), entry, before)) continue;
+                if (!holds(group.selectors(), entry, before, version)) continue;
                 for (String selector : group.selectors()) {
-                    if (selector.startsWith("!") || !matches(selector, entry, before)) continue;
-                    if (named(selector, version) == null) continue;
+                    if (selector.startsWith("!") || PunishmentRules.isExact(selector)) continue;
+                    if (!matches(selector, entry, before, version)) continue;
+                    if (named(selector, version, version) == null) continue;
                     bySelector
                             .computeIfAbsent(selector, ignored -> new LinkedHashSet<>())
                             .add(entry.name(version));
@@ -94,17 +98,24 @@ public final class CheckNameAudit {
 
     private static boolean excludes(List<String> selectors, CheckCatalog.Entry entry, int version) {
         for (String selector : selectors) {
-            if (selector.startsWith("!") && matches(selector.substring(1), entry, version)) return true;
+            if (selector.startsWith("!") && matches(selector.substring(1), entry, version, version)) return true;
         }
         return false;
     }
 
-    private static boolean holds(List<String> selectors, CheckCatalog.Entry entry, int version) {
+    /** Whether a punishment group with the lower-cased {@code selectors} holds {@code entry} by its names in {@code version}. */
+    public static boolean holds(List<String> selectors, CheckCatalog.Entry entry, int version) {
+        return holds(selectors, entry, version, version);
+    }
+
+    /** @param stamped the name version of the file the selectors are in, which says how they are read */
+    private static boolean holds(List<String> selectors, CheckCatalog.Entry entry, int version, int stamped) {
         String altName = entry.altName();
         return PunishmentRules.holds(
                 selectors,
                 entry.name(version).toLowerCase(Locale.ROOT),
-                altName == null ? null : altName.toLowerCase(Locale.ROOT));
+                altName == null ? null : altName.toLowerCase(Locale.ROOT),
+                stamped);
     }
 
     /** The checks a name of another version stands for, which a merge in that version makes several. */
@@ -114,19 +125,25 @@ public final class CheckNameAudit {
                 : "those checks are " + String.join(", ", names);
     }
 
-    /** The first check a lower-cased selector matches by the name {@code version} gives it, as punishments match. */
-    private static @Nullable CheckCatalog.Entry named(String match, int version) {
+    /**
+     * The first check a lower-cased selector of a file of {@code stamped} matches by the name {@code version} gives it, as
+     * punishments match.
+     */
+    private static @Nullable CheckCatalog.Entry named(String match, int version, int stamped) {
         for (CheckCatalog.Entry entry : CheckCatalog.ENTRIES) {
-            if (matches(match, entry, version)) return entry;
+            if (matches(match, entry, version, stamped)) return entry;
         }
         return null;
     }
 
-    /** Whether a lower-cased selector matches {@code entry} by the name {@code version} gives it. */
-    private static boolean matches(String match, CheckCatalog.Entry entry, int version) {
-        if (entry.name(version).toLowerCase(Locale.ROOT).contains(match)) return true;
+    /** Whether a lower-cased selector of a file of {@code stamped} matches {@code entry} by the name {@code version} gives it. */
+    private static boolean matches(String match, CheckCatalog.Entry entry, int version, int stamped) {
         String altName = entry.altName();
-        return altName != null && altName.toLowerCase(Locale.ROOT).contains(match);
+        return PunishmentRules.matches(
+                match,
+                entry.name(version).toLowerCase(Locale.ROOT),
+                altName == null ? null : altName.toLowerCase(Locale.ROOT),
+                stamped >= PunishmentRules.EXACT_SINCE);
     }
 
     private static void settings(ConfigManager config, List<String> warnings) {

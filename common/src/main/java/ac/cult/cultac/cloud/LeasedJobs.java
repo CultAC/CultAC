@@ -103,6 +103,11 @@ public abstract class LeasedJobs<J> {
     /** The pending route's query string, from its {@code ?}. */
     protected abstract String pendingQuery();
 
+    /** The claim route's query string, from its {@code ?}; empty for none. */
+    protected String claimQuery() {
+        return "";
+    }
+
     /** A pending job; null when it is not usable. */
     protected abstract @Nullable J parse(JsonObject job);
 
@@ -144,7 +149,7 @@ public abstract class LeasedJobs<J> {
      * {@code seconds} moved by up to {@link #POLL_SPREAD} of itself either way, at {@code random} in [0, 1), rounded
      * to whole seconds and at least one.
      */
-    static long spread(long seconds, double random) {
+    public static long spread(long seconds, double random) {
         return Math.max(1, Math.round(seconds * (1 - POLL_SPREAD + 2 * POLL_SPREAD * random)));
     }
 
@@ -235,7 +240,7 @@ public abstract class LeasedJobs<J> {
         body.addProperty("server", serverId);
         CompletableFuture<LabelClient.Reply> sent;
         try {
-            sent = send(request("/api/v1/" + kind.route() + "/" + id(job) + "/claim")
+            sent = send(request("/api/v1/" + kind.route() + "/" + id(job) + "/claim" + claimQuery())
                     .POST(HttpRequest.BodyPublishers.ofString(body.toString())));
         } catch (RuntimeException unsent) {
             unclaimed.run();

@@ -364,9 +364,6 @@ checks:
   MultiActionsL:
     summary: "Mined with an inventory open"
     details: "Mining doesn't work while an inventory or chest is open. Cheats that mine for the player, like Nuker, keep going anyway."
-  MultiActionsS:
-    summary: "Swung their arm with an inventory open"
-    details: "Punching and attacking don't work while an inventory or chest is open. A swing with it open points to a cheat that attacks or clicks on its own."
   InventoryE:
     summary: "Pressed or released sneak with an inventory open"
     details: "Minecraft ignores the sneak key while an inventory or chest is open. Toggling sneak with it open points to InvMove or another cheat that controls the player's movement."
@@ -388,6 +385,9 @@ checks:
   InventoryK:
     summary: "Switched hotbar slot with an inventory open"
     details: "You can't change your held hotbar slot while an inventory or chest is open. Switching anyway usually comes from a cheat handling items on its own, like AutoArmor or AutoPot."
+  InventoryL:
+    summary: "Swung their arm with an inventory open"
+    details: "Punching and attacking don't work while an inventory or chest is open. A swing with it open points to a cheat that attacks or clicks on its own."
   ChatA:
     summary: "Asked for command suggestions with nothing typed"
     details: "Pressing Tab in chat asks the server for suggestions. Minecraft doesn't send that for an empty line or a lone slash, so this usually comes from a modified client or tool."

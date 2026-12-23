@@ -70,4 +70,14 @@ public interface HostContext {
     default CompletionStage<Long> latestBuild(String branch) {
         return CompletableFuture.failedFuture(new UnsupportedOperationException("this server does not list builds"));
     }
+
+    /**
+     * Re-reads the configuration into every live runtime as {@code /cult reload} does, except that players keep their
+     * punishment counts in every group the settings leave as it was; see {@link
+     * RuntimeInstance#applyReloadKeepingCounts}. Completes with whether every runtime took the settings. Loaders built
+     * before this method existed lack it, so engines look it up before calling it.
+     */
+    default CompletionStage<Boolean> reloadKeepingCounts() {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("this server does not reload"));
+    }
 }

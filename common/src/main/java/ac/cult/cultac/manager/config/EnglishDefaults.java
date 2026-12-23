@@ -41,6 +41,13 @@ public final class EnglishDefaults {
         return List.copyOf(lines);
     }
 
+    /** What {@code /<directory>/en.yml} ships at the dotted {@code path}, or null when it ships nothing there. */
+    public static @Nullable Object find(@NotNull String directory, @NotNull String path) {
+        Object value = FILES.computeIfAbsent(directory, EnglishDefaults::load);
+        for (String name : path.split("\\.", -1)) value = value instanceof Map<?, ?> section ? section.get(name) : null;
+        return value;
+    }
+
     private static Object value(String directory, String key) {
         Object value = FILES.computeIfAbsent(directory, EnglishDefaults::load).get(key);
         if (value == null) throw new IllegalArgumentException("/" + directory + "/en.yml has no " + key);

@@ -229,6 +229,10 @@ tasks.test {
     System.getProperty("cultac.updatePlayerTextGoldens")?.let {
         systemProperty("cultac.updatePlayerTextGoldens", it)
     }
+    // What ConfigFolderParityTest compares this build with; it says how to use them.
+    for (name in listOf("cultac.earlierBuild", "cultac.configFolders")) {
+        System.getProperty(name)?.let { systemProperty(name, it) }
+    }
     include("**/*Test.class")
     exclude("**/*$*")
 }

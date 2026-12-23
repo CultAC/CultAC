@@ -76,6 +76,18 @@ class CheckPolicyTest {
     }
 
     @Test
+    void anEntryForExactlyOneCheckLeavesTheOthersWithThatNameInTheirsAlone() {
+        CheckCatalog.Entry java = CheckCatalog.find("PlayerReach");
+        CheckCatalog.Entry bedrock = CheckCatalog.find("bPlayerReach");
+        CheckPolicy one = policy(group(List.of("=PlayerReach"), "5:5 [alert]"));
+        assertEquals(Handling.ALERTS, handling(one, java));
+        assertEquals(Handling.NONE, handling(one, bedrock));
+        CheckPolicy others = policy(group(List.of("Reach", "!=PlayerReach"), "5:5 [alert]"));
+        assertEquals(Handling.NONE, handling(others, java));
+        assertEquals(Handling.ALERTS, handling(others, bedrock));
+    }
+
+    @Test
     void everyKindOfCommandIsReadWithItsThreshold() {
         LinkedHashMap<String, Object> group = group(
                 List.of("Sprint"),

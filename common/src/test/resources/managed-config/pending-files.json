@@ -1,0 +1,71 @@
+{
+  "pollSeconds" : 5,
+  "report" : false,
+  "config" : {
+    "revision" : "41b0d035945a9021d0c321547d2afb54fed6d018c3f803ca30fb789e81d96604",
+    "number" : 2,
+    "base" : "files",
+    "values" : {
+      "AirLiquidPlace.cancelvl" : -1,
+      "ChatC.exempt-regex" : "/(party|friends)( list)?",
+      "Simulation.threshold" : 0.002,
+      "ae:Timer" : 50,
+      "al:Timer" : 25,
+      "al:c:AimAssist4" : 5,
+      "alerts.default-scope" : "global",
+      "aw:Timer" : 120,
+      "backtick-replacement-char" : "'",
+      "client-brand.ignored-clients" : [ "^badlion$", "^lunarclient.*" ],
+      "client-mod-probe" : true,
+      "cloud.uncaptured-servers" : [ "hub-1", "hub-2" ],
+      "cmd:ban" : "ban %player% 30d Cheating",
+      "cmd:kick" : "kick %player% Unfair play",
+      "command-aliases" : [ "acme", "cult" ],
+      "dc:Timer" : 30,
+      "de:Timer" : 60,
+      "ds:Timer" : "Plays faster than the game allows",
+      "embed-color" : "#FAA543",
+      "embed-image-url" : "",
+      "g:autobans+PlayerReach" : false,
+      "g:autobans+Speed" : true,
+      "g:autobans:steps" : [ {
+        "at" : 3,
+        "do" : "kick",
+        "every" : 0,
+        "cmd" : ""
+      }, {
+        "at" : 6,
+        "do" : "ban",
+        "every" : 0,
+        "cmd" : "tempban %player% 7d Cheating"
+      } ],
+      "g:autobans:win" : 900,
+      "g:n48213+AimModulo360" : true,
+      "g:n48213+c:AimAssist1" : true,
+      "g:n48213:min" : 2,
+      "g:n48213:mode" : "all",
+      "g:n48213:name" : "Aim",
+      "g:n48213:on" : true,
+      "g:n48213:steps" : [ {
+        "at" : 2,
+        "do" : "run",
+        "every" : 1,
+        "cmd" : "warn %player% Stop"
+      }, {
+        "at" : 4,
+        "do" : "ban",
+        "every" : 0,
+        "cmd" : ""
+      } ],
+      "g:n48213:win" : 3600,
+      "g:warnings:on" : false,
+      "help" : [ "&6/cult alerts", "&6Ask staff" ],
+      "hi:Timer" : false,
+      "nm:Timer" : "Speed",
+      "on:Post" : false,
+      "on:c:AimAssist2" : false,
+      "prefix" : "&6Acme &8»",
+      "tx:Timer" : "suspected"
+    }
+  }
+}

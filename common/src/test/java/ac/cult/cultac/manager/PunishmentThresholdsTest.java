@@ -329,6 +329,25 @@ class PunishmentThresholdsTest {
     }
 
     @Test
+    void aCommandWithAnIntervalUnderZeroCountsEveryFlagInTheWindowAfterARejoin() throws Exception {
+        List<String> ran = new ArrayList<>();
+        when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        try (var ignored = platform(ran, new AtomicBoolean(true))) {
+            PunishmentManager first = punishments("3:-1 kick probe");
+            for (int i = 0; i < 3; i++) flag(first);
+            now += 301_000;
+            flag(first);
+            flag(first);
+            assertEquals(List.of("kick probe"), ran);
+            first.release();
+
+            flag(punishments("3:-1 kick probe"));
+
+            assertEquals(List.of("kick probe", "kick probe"), ran);
+        }
+    }
+
+    @Test
     void overlappingConnectionsCountInOneWindowAndRunACommandOnce() throws Exception {
         List<String> ran = new ArrayList<>();
         when(player.getUniqueId()).thenReturn(UUID.randomUUID());

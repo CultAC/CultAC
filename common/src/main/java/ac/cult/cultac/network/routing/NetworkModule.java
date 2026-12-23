@@ -165,6 +165,15 @@ public final class NetworkModule {
                 : NetSettings.checksOff(baseline(), List.of(), key -> null);
     }
 
+    /**
+     * The time of the newest network command on {@code setting}, a switch as a config of the website names it, as its
+     * issuer's clock had it; 0 for none.
+     */
+    public static long lastSet(String setting) {
+        NetSettings settings = settings();
+        return settings == null ? 0 : settings.lastSet(setting);
+    }
+
     private static @Nullable NetSettings settings() {
         NetworkService running = service;
         return running != null ? running.netSettings() : lastSettings;

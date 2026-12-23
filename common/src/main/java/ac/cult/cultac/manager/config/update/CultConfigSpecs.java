@@ -1,6 +1,7 @@
 package ac.cult.cultac.manager.config.update;
 
 import ac.cult.cultac.checks.CheckNames;
+import ac.cult.cultac.manager.PunishmentRules;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -99,11 +100,14 @@ public final class CultConfigSpecs {
      *
      * <p>v23 → v24: adds {@code TimerA.client-clock-tolerance-ppm}; default rewriting adds the key.
      *
+     * <p>v24 → v25: adds {@code cloud.remote-config}, off, and what a server keeps with it on; default rewriting adds
+     * the keys.
+     *
      * <p>Settings the operator added that the bundled default lacks, such as a check's {@code exempt-regex} or
      * {@code drift}, survive every upgrade, except the keys a step moves or drops when the file predates it.
      */
     public static @NotNull ConfigUpdater.Spec mainConfig() {
-        return ConfigUpdater.Spec.builder("/config/", 24, ConfigUpdater.ConfigFlavor.V2)
+        return ConfigUpdater.Spec.builder("/config/", 25, ConfigUpdater.ConfigFlavor.V2)
                 .keepOperatorKeys()
                 .retires(10, "history")
                 .retires(
@@ -345,9 +349,7 @@ public final class CultConfigSpecs {
             for (Object value : groups.values()) {
                 if (!(value instanceof Map<?, ?> group) || !(group.get("checks") instanceof List<?> checks)) continue;
                 for (Object selector : checks) {
-                    if (selector instanceof String text
-                            && !text.startsWith("!")
-                            && "phase".contains(text.toLowerCase(Locale.ROOT))) return;
+                    if (selector instanceof String text && !text.startsWith("!") && selects(text, "Phase")) return;
                 }
             }
         }
@@ -497,7 +499,6 @@ public final class CultConfigSpecs {
         }
         boolean changed = false;
         for (String addition : additions) {
-            String name = addition.toLowerCase(Locale.ROOT);
             boolean excluded = groups.values().stream()
                     .filter(Map.class::isInstance)
                     .map(Map.class::cast)
@@ -507,11 +508,10 @@ public final class CultConfigSpecs {
                     .anyMatch(values -> values.stream()
                             .anyMatch(value -> value instanceof String text
                                     && text.startsWith("!")
-                                    && name.contains(text.substring(1).toLowerCase(Locale.ROOT))));
+                                    && selects(text.substring(1), addition)));
             boolean covered = checks.stream()
-                    .anyMatch(value -> value instanceof String text
-                            && !text.startsWith("!")
-                            && name.contains(text.toLowerCase(Locale.ROOT)));
+                    .anyMatch(
+                            value -> value instanceof String text && !text.startsWith("!") && selects(text, addition));
             if (excluded || covered) continue;
             if (insertAt >= 0) {
                 checks.add(insertAt++, addition);
@@ -532,6 +532,11 @@ public final class CultConfigSpecs {
         }
     }
 
+    /** Whether a {@code checks} entry, without its exclusion mark, selects the check named {@code name}. */
+    private static boolean selects(String entry, String name) {
+        return PunishmentRules.matches(entry.toLowerCase(Locale.ROOT), name.toLowerCase(Locale.ROOT), null, false);
+    }
+
     private static void addBedrockPunishment(MigrationContext ctx) {
         Map<String, Object> groups = ctx.input().getMap("Punishments");
         if (groups == null) return;
@@ -540,9 +545,7 @@ public final class CultConfigSpecs {
             if (!(value instanceof Map<?, ?> group) || !(group.get("checks") instanceof List<?> checks)) continue;
             for (Object selector : checks) {
                 if (!(selector instanceof String text)) continue;
-                String match = text.toLowerCase(Locale.ROOT);
-                if (match.startsWith("!")) match = match.substring(1);
-                if ("bedrockmovement".contains(match)) return;
+                if (selects(text.startsWith("!") ? text.substring(1) : text, "BedrockMovement")) return;
             }
         }
         for (Map.Entry<String, Object> entry : groups.entrySet()) {

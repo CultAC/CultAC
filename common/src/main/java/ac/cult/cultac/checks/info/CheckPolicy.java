@@ -2,7 +2,9 @@ package ac.cult.cultac.checks.info;
 
 import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.checks.impl.cloud.CloudFlagCheck;
+import ac.cult.cultac.manager.AlertLevel;
 import ac.cult.cultac.manager.BanCommand;
+import ac.cult.cultac.manager.ManagedPunishments;
 import ac.cult.cultac.manager.PunishmentRules;
 import ac.grim.grimac.api.config.ConfigManager;
 import java.util.ArrayList;
@@ -10,7 +12,10 @@ import java.util.List;
 import java.util.Locale;
 import org.jetbrains.annotations.Nullable;
 
-/** What this server's {@code punishments.yml} does with each check, from the groups {@code PunishmentManager} loads. */
+/**
+ * What this server does with each check, from the groups {@code PunishmentManager} loads: those of {@code
+ * punishments.yml}, and what the website set over them.
+ */
 public final class CheckPolicy {
     public record Action(String command, int threshold) {}
 
@@ -63,16 +68,20 @@ public final class CheckPolicy {
 
     private final List<Group> groups;
     private final int nameVersion;
+    private final @Nullable ManagedPunishments managed;
 
-    private CheckPolicy(List<Group> groups, int nameVersion) {
+    private CheckPolicy(List<Group> groups, int nameVersion, @Nullable ManagedPunishments managed) {
         this.groups = groups;
         this.nameVersion = nameVersion;
+        this.managed = managed;
     }
 
     public static CheckPolicy of(ConfigManager config) {
-        return parse(
+        CheckPolicy files = parse(
                 config.getStringListElse("Punishments", new ArrayList<>()),
                 CheckNames.version(config, CheckNames.PUNISHMENTS_KEY));
+        ManagedPunishments managed = ManagedPunishments.of(config);
+        return managed == null ? files : new CheckPolicy(files.groups, files.nameVersion, managed);
     }
 
     /** The {@code Punishments} groups {@link PunishmentRules} reads, naming checks as the newest name version does. */
@@ -83,7 +92,8 @@ public final class CheckPolicy {
     /** The {@code Punishments} groups {@link PunishmentRules} reads, naming checks as {@code nameVersion} does. */
     public static CheckPolicy parse(List<?> punishments, int nameVersion) {
         List<Group> groups = new ArrayList<>();
-        for (PunishmentRules.Group rule : PunishmentRules.parse(punishments).groups()) {
+        for (PunishmentRules.Group rule :
+                PunishmentRules.parse(punishments, nameVersion).groups()) {
             Integer alertAt = null;
             boolean recorded = false;
             boolean webhook = false;
@@ -102,7 +112,7 @@ public final class CheckPolicy {
             }
             groups.add(new Group(rule.selectors(), alertAt, recorded, webhook, List.copyOf(actions)));
         }
-        return new CheckPolicy(List.copyOf(groups), nameVersion);
+        return new CheckPolicy(List.copyOf(groups), nameVersion, null);
     }
 
     // The word lands in a MiniMessage template: strip anything that could be a tag, color code or placeholder.
@@ -120,13 +130,40 @@ public final class CheckPolicy {
         if (altName != null) altName = altName.toLowerCase(Locale.ROOT);
         Class<? extends CloudFlagCheck> cloud = CloudFlagCheck.of(entry.name());
         boolean alertsOnly = cloud != null && CloudFlagCheck.alertsOnly(cloud);
+        AlertLevel level = managed == null ? null : managed.levels().checks().get(entry.name());
         List<Group> matched = new ArrayList<>();
-        for (Group group : groups) {
-            if (!PunishmentRules.holds(group.selectors(), name, altName)) continue;
-            matched.add(alertsOnly && !group.actions().isEmpty()
-                    ? new Group(group.selectors(), group.alertAt(), group.recorded(), group.webhook(), List.of())
-                    : group);
+        if (level != null) {
+            matched.add(new Group(
+                    List.of(),
+                    level.alert().never() ? null : level.alert().at(),
+                    !level.log().never(),
+                    !level.discord().never(),
+                    List.of()));
+        }
+        for (int g = 0; g < groups.size() && (managed == null || managed.files()); g++) {
+            Group group = groups.get(g);
+            if (!PunishmentRules.holds(group.selectors(), name, altName, nameVersion)) continue;
+            boolean punishes =
+                    !alertsOnly && (managed == null || !managed.changed().contains(g));
+            matched.add(new Group(
+                    group.selectors(),
+                    level == null ? group.alertAt() : null,
+                    level == null && group.recorded(),
+                    level == null && group.webhook(),
+                    punishes ? group.actions() : List.of()));
+        }
+        if (managed != null && !alertsOnly) {
+            for (ManagedPunishments.Group group : managed.groups()) {
+                if (group.rule().holds(entry)) matched.add(new Group(List.of(), null, false, false, actions(group)));
+            }
         }
         return new Status(List.copyOf(matched));
+    }
+
+    private static List<Action> actions(ManagedPunishments.Group group) {
+        List<Action> actions = new ArrayList<>();
+        for (ManagedPunishments.Step step : group.rule().steps())
+            actions.add(new Action(commandWord(step.command()), step.at()));
+        return actions;
     }
 }

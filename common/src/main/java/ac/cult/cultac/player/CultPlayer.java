@@ -1782,6 +1782,15 @@ public class CultPlayer implements GrimUser {
 
     @Override
     public final void reload(ConfigManager config) {
+        reload(config, false);
+    }
+
+    /** {@link #reload(ConfigManager)} after {@link PunishmentManager#keepCounts}, which keeps the punishment counts. */
+    public final void reloadKeepingCounts(ConfigManager config) {
+        reload(config, true);
+    }
+
+    private void reload(ConfigManager config, boolean keepCounts) {
         updatePermissions();
         featureManager.onReload(config);
         maxTransactionTime = CultMath.clamp(config.getIntElse("max-transaction-time", 60), 1, 180);
@@ -1791,7 +1800,8 @@ public class CultPlayer implements GrimUser {
         for (AbstractCheck value : getChecks()) value.reload();
         itemUseDesync.reload(config);
         // reload punishment manager
-        punishmentManager.reload(config);
+        if (keepCounts) punishmentManager.reloadKeepingCounts(config);
+        else punishmentManager.reload(config);
     }
 
     @Override

@@ -50,6 +50,11 @@ While the upload is on, each player's session is streamed from the moment they r
 - **Staff portal roles, only with `cloud.team-sync`.** Off by default. When on, the UUID, name and portal role of
   players holding a `cult.portal.*` permission, and of synced players who lost it, are sent to the intake service so
   its portal lists them in your organization. See [Team sync](#team-sync).
+- **The server's settings, only with `cloud.remote-config`.** Off by default. When the service asks, what this
+  server's config files say of the settings the portal offers, when each check alerts, and the punishment groups
+  with their kick and ban commands. Passwords, keys, tokens and addresses are never in it, and of any other command
+  in `punishments.yml` it only says that there is one. See
+  [Settings from the cloud portal](#settings-from-the-cloud-portal).
 - **Staff alert settings.** When staff change their alerts, verbose or brand toggle or their alert scope, the new
   value is sent under their UUID and read back when they join, so the choice follows them to every server of your
   organization. See [Staff settings](#staff-settings).
@@ -129,6 +134,9 @@ The `cloud:` block in `plugins/CultAC/config.yml` (`plugins/cultac/config.yml` o
 | `cloud.proxy-id` | `""` | On Velocity, this proxy's name. On Paper, this server's own name. |
 | `cloud.uncaptured-servers` | `[]` | Backends whose players are not captured while they are on them, below. |
 | `cloud.team-sync` | `false` | Reports staff portal roles to the intake service, below. |
+| `cloud.remote-config` | `false` | Whether this server runs the settings of the cloud portal, below. |
+| `cloud.remote-config-keep` | `[]` | What this server keeps for itself, below. |
+| `cloud.remote-config-commands` | `[warn, mute, tempmute]` | What punishment groups of the cloud portal may run here besides kicks and bans. |
 
 Empty means off: the upload stays off while `url` is empty, or while both `api-key` and `CULTAC_CLOUD_API_KEY` are. It
 also stays off, with one warning, while `proxy-id` is empty on Paper, or on Velocity while `server-id` uses `{proxy}`,
@@ -217,6 +225,50 @@ implicitly, but a LuckPerms `*` grants admin.
 On Velocity the online check asks the proxy's permission provider (LuckPerms-Velocity answers it), and the LuckPerms
 change listener and offline sweep run when LuckPerms is installed on the proxy. On Paper they use Paper's permissions
 and LuckPerms the same way.
+
+### Settings from the cloud portal
+
+Off by default, and only a server's own `config.yml` turns it on. `/cult reload` applies it:
+
+```yaml
+cloud:
+  remote-config: true
+```
+
+What your organization sets on the portal's Config page then reaches the server within seconds, without a restart.
+Until somebody sets something there, nothing changes on it.
+
+- With `false` the server asks the portal for no config, tells it nothing of its files and runs those files alone.
+  Turned off again, it deletes what it had from the portal, and its own files count from that reload on.
+- An update never turns it on, and neither can the portal. Servers of one organization may differ.
+- The files on disk stay as they are. What the portal sets counts in their place until it is taken back there.
+- A config with a value that is not allowed, or that the server cannot load, changes nothing: the server keeps what it
+  ran before, and the portal says why.
+- The last config is saved in `cloud-config.json` in CultAC's folder and runs from the start, also while the cloud
+  cannot be reached.
+- Players keep their flags in every punishment group a change leaves as it is. `/cult reload` starts the counts over,
+  as always.
+- Passwords, keys, tokens, addresses, the database and the network connection are never set from the portal.
+
+With it on, the server still has the last word:
+
+```yaml
+cloud:
+  remote-config: true
+  remote-config-keep:
+    - Simulation          # every setting under Simulation
+    - prefix              # one setting
+    - on:Timer            # whether this check runs
+    - punishments         # the whole punishments.yml
+  remote-config-commands: [warn, mute, tempmute]
+```
+
+- `remote-config-keep` names what the portal never changes here.
+- `remote-config-commands` are the first words a punishment group of the portal may run besides kicks and bans of the
+  flagged player. Add the ban command of your own plugin here if the portal should run it.
+- Checks on or off, punishments, observe-only mode and whether the server checks players can be switched by staff too:
+  with a [network command](network.md), `/cult observe` or in `config.yml`. The newest change counts. What staff switched
+  stays as they set it until somebody sets that switch to something else in the portal, which names what a server keeps.
 
 ### Staff settings
 

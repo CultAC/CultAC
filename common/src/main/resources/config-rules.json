@@ -1,0 +1,2354 @@
+{
+ "version": 1,
+ "limits": {
+  "text": 2000,
+  "pattern": 512,
+  "entries": 500,
+  "command": 512
+ },
+ "settings": {
+  "AirLiquidPlace.cancelvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "AirLiquidPlace.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "BadPacketsH.cancelvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "BadPacketsH.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "BadPacketsX.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "BadPacketsX.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "ChatC.exempt-regex": {
+   "type": "text",
+   "pattern": true,
+   "applies": "now"
+  },
+  "ChatD.exempt-regex": {
+   "type": "text",
+   "pattern": true,
+   "applies": "now"
+  },
+  "ChatE.exempt-regex": {
+   "type": "text",
+   "pattern": true,
+   "applies": "now"
+  },
+  "Cloud.min-confidence": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.05,
+   "off": 0,
+   "whole": false,
+   "applies": "now"
+  },
+  "CrystalA.cancelvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "CrystalA.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "ElytraA.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "ElytraA.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "ElytraB.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "ElytraB.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "ElytraC.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "ElytraC.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "ElytraD.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "ElytraD.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "ElytraE.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "ElytraE.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "ElytraF.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "ElytraF.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "ElytraG.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "ElytraG.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "ElytraH.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "ElytraH.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "ElytraI.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "ElytraI.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "Explosion.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "Explosion.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "Explosion.threshold": {
+   "type": "number",
+   "min": 0.0001,
+   "max": 0.1,
+   "step": 0.0001,
+   "whole": false,
+   "applies": "now"
+  },
+  "FabricatedPlace.cancelvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "FabricatedPlace.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "FarPlace.cancelvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "FarPlace.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "GhostFriction.threshold": {
+   "type": "number",
+   "min": 0.001,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "InvalidPlaceA.cancelvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "InvalidPlaceA.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "InventoryD.cancelvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "InventoryD.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "ItemUseBurst.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "ItemUseBurst.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "KeepSprint.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "KeepSprint.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "KeepSprint.threshold": {
+   "type": "number",
+   "min": 0.0001,
+   "max": 0.1,
+   "step": 0.0001,
+   "whole": false,
+   "applies": "now"
+  },
+  "Knockback.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "Knockback.immediate-setback-threshold": {
+   "type": "number",
+   "min": 0.001,
+   "max": 5,
+   "step": 0.01,
+   "whole": false,
+   "applies": "now"
+  },
+  "Knockback.max-advantage": {
+   "type": "number",
+   "min": 0.1,
+   "max": 10,
+   "step": 0.1,
+   "whole": false,
+   "applies": "now"
+  },
+  "Knockback.max-ceiling": {
+   "type": "number",
+   "min": 1,
+   "max": 20,
+   "step": 0.5,
+   "whole": false,
+   "applies": "now"
+  },
+  "Knockback.setback-decay-multiplier": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.001,
+   "whole": false,
+   "applies": "now"
+  },
+  "Knockback.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "Knockback.threshold": {
+   "type": "number",
+   "min": 0.0001,
+   "max": 0.1,
+   "step": 0.0001,
+   "whole": false,
+   "applies": "now"
+  },
+  "MultiActionsD.cancelvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "MultiActionsD.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "MultiActionsE.cancelvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "MultiActionsE.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "MultiPlace.cancelvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "MultiPlace.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "NoFall.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "NoFall.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "NoSlow.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.01,
+   "whole": false,
+   "applies": "now"
+  },
+  "NoSlow.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "NoSlow.threshold": {
+   "type": "number",
+   "min": 0.0001,
+   "max": 0.2,
+   "step": 0.0001,
+   "whole": false,
+   "applies": "now"
+  },
+  "PacketOrderE.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "PacketOrderE.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "PacketOrderI.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "PacketOrderI.exempt-placing-while-digging": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "PacketOrderI.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "PacketOrderN.cancelvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "PacketOrderN.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "Phase.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "Phase.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "Reach.block-impossible-hits": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "Reach.threshold": {
+   "type": "number",
+   "min": 0,
+   "max": 0.1,
+   "step": 0.0005,
+   "whole": false,
+   "applies": "now"
+  },
+  "RotationPlace.cancelvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "RotationPlace.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "Simulation.immediate-setback-threshold": {
+   "type": "number",
+   "min": 0.001,
+   "max": 5,
+   "step": 0.01,
+   "off": -1,
+   "whole": false,
+   "applies": "now"
+  },
+  "Simulation.max-advantage": {
+   "type": "number",
+   "min": 0.1,
+   "max": 10,
+   "step": 0.1,
+   "off": -1,
+   "whole": false,
+   "applies": "now"
+  },
+  "Simulation.max-ceiling": {
+   "type": "number",
+   "min": 1,
+   "max": 20,
+   "step": 0.5,
+   "whole": false,
+   "applies": "now"
+  },
+  "Simulation.setback-decay-multiplier": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.001,
+   "whole": false,
+   "applies": "now"
+  },
+  "Simulation.threshold": {
+   "type": "number",
+   "min": 0.0001,
+   "max": 0.1,
+   "step": 0.0001,
+   "whole": false,
+   "applies": "now"
+  },
+  "SprintA.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "SprintA.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "SprintB.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "SprintB.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "SprintC.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "SprintC.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "SprintD.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "SprintD.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "SprintE.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "SprintE.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "SprintF.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "SprintF.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "SprintG.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "SprintG.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "TickTimer.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "TickTimer.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "TimerA.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "TimerA.drift": {
+   "type": "number",
+   "min": 0,
+   "max": 1000,
+   "step": 10,
+   "whole": true,
+   "applies": "now"
+  },
+  "TimerA.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "TimerVehicle.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "TimerVehicle.drift": {
+   "type": "number",
+   "min": 0,
+   "max": 1000,
+   "step": 10,
+   "whole": true,
+   "applies": "now"
+  },
+  "TimerVehicle.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "VehicleGround.decay": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.005,
+   "whole": false,
+   "applies": "now"
+  },
+  "VehicleGround.setbackvl": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "alerts-disabled": {
+   "type": "message",
+   "applies": "now"
+  },
+  "alerts-enabled": {
+   "type": "message",
+   "applies": "now"
+  },
+  "alerts-format": {
+   "type": "message",
+   "applies": "now"
+  },
+  "alerts-format-proxy": {
+   "type": "message",
+   "applies": "now"
+  },
+  "alerts-format-suspected": {
+   "type": "message",
+   "applies": "now"
+  },
+  "alerts-scope": {
+   "type": "message",
+   "applies": "now"
+  },
+  "alerts-scope-chosen": {
+   "type": "message",
+   "applies": "now"
+  },
+  "alerts-scope-default": {
+   "type": "message",
+   "applies": "now"
+  },
+  "alerts-scope-local": {
+   "type": "message",
+   "applies": "now"
+  },
+  "alerts-scope-set": {
+   "type": "message",
+   "applies": "now"
+  },
+  "alerts.default-scope": {
+   "type": "choice",
+   "choices": [
+    "server",
+    "global"
+   ],
+   "applies": "now"
+  },
+  "alerts.print-to-console": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "backtick-replacement-char": {
+   "type": "text",
+   "applies": "now"
+  },
+  "brands-disabled": {
+   "type": "message",
+   "applies": "now"
+  },
+  "brands-enabled": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cannot-run-on-self": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cannot-spectate-return": {
+   "type": "message",
+   "applies": "now"
+  },
+  "capture-error": {
+   "type": "message",
+   "applies": "now"
+  },
+  "capture-failed": {
+   "type": "message",
+   "applies": "now"
+  },
+  "capture-forbidden": {
+   "type": "message",
+   "applies": "now"
+  },
+  "capture-global-limit": {
+   "type": "message",
+   "applies": "now"
+  },
+  "capture-invalid": {
+   "type": "message",
+   "applies": "now"
+  },
+  "capture-key-refused": {
+   "type": "message",
+   "applies": "now"
+  },
+  "capture-limit": {
+   "type": "message",
+   "applies": "now"
+  },
+  "capture-list-entry": {
+   "type": "message",
+   "applies": "now"
+  },
+  "capture-list-header": {
+   "type": "message",
+   "applies": "now"
+  },
+  "capture-list-none": {
+   "type": "message",
+   "applies": "now"
+  },
+  "capture-minutes": {
+   "type": "message",
+   "applies": "now"
+  },
+  "capture-not-configured": {
+   "type": "message",
+   "applies": "now"
+  },
+  "capture-started": {
+   "type": "message",
+   "applies": "now"
+  },
+  "capture-started-flags-only": {
+   "type": "message",
+   "applies": "now"
+  },
+  "capture-stopped": {
+   "type": "message",
+   "applies": "now"
+  },
+  "capture-unanswered": {
+   "type": "message",
+   "applies": "now"
+  },
+  "client-brand-format": {
+   "type": "message",
+   "applies": "now"
+  },
+  "client-brand.ignored-clients": {
+   "type": "list",
+   "pattern": true,
+   "applies": "now"
+  },
+  "client-mod-probe": {
+   "type": "switch",
+   "applies": "join"
+  },
+  "cloud.staff-ban.command": {
+   "type": "text",
+   "applies": "now"
+  },
+  "cloud.staff-ban.temp-command": {
+   "type": "text",
+   "applies": "now"
+  },
+  "cloud.team-sync": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "cloud.uncaptured-servers": {
+   "type": "list",
+   "applies": "now"
+  },
+  "command-aliases": {
+   "type": "list",
+   "applies": "restart"
+  },
+  "console-specify-target": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-check-count": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-crashed-marker": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-detail-empty": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-detail-entry": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-detail-entry-hover": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-detail-entry-hover-verbose": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-detail-group": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-detail-group-hover": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-detail-group-hover-entry": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-detail-group-hover-verbose": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-detail-header": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-detail-meta1": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-detail-meta2": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-detail-violations-header": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-disabled": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-failed": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-header": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-hover-description": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-load-failure": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-no-sessions": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-session": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-session-not-found": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult-history-unknown-player": {
+   "type": "message",
+   "applies": "now"
+  },
+  "cult.checks.autoclicker-limit.max-cps": {
+   "type": "number",
+   "min": 10,
+   "max": 100,
+   "step": 1,
+   "whole": true,
+   "applies": "now"
+  },
+  "cult.checks.bedrock-movement.enable-setbacks": {
+   "type": "switch",
+   "applies": "join"
+  },
+  "cult.checks.bedrock-movement.position-flag-threshold": {
+   "type": "number",
+   "min": 0,
+   "max": 0.1,
+   "step": 0.0005,
+   "whole": false,
+   "applies": "now"
+  },
+  "cult.checks.bedrock-movement.position-reconciliation-step": {
+   "type": "number",
+   "min": 0,
+   "max": 0.01,
+   "step": 0.0001,
+   "off": 0,
+   "whole": false,
+   "applies": "now"
+  },
+  "cult.checks.bedrock-movement.velocity-flag-threshold": {
+   "type": "number",
+   "min": 0,
+   "max": 0.1,
+   "step": 0.0005,
+   "whole": false,
+   "applies": "now"
+  },
+  "cult.checks.explosion.immediate-setback-threshold": {
+   "type": "number",
+   "min": 0.001,
+   "max": 5,
+   "step": 0.01,
+   "whole": false,
+   "applies": "now"
+  },
+  "cult.checks.explosion.max-advantage": {
+   "type": "number",
+   "min": 0.1,
+   "max": 10,
+   "step": 0.1,
+   "whole": false,
+   "applies": "now"
+  },
+  "cult.checks.explosion.max-ceiling": {
+   "type": "number",
+   "min": 1,
+   "max": 20,
+   "step": 0.5,
+   "whole": false,
+   "applies": "now"
+  },
+  "cult.checks.explosion.setback-decay-multiplier": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.01,
+   "whole": false,
+   "applies": "now"
+  },
+  "cult.checks.fair-reach.max-ping-compensation-ms": {
+   "type": "number",
+   "min": 0,
+   "max": 2000,
+   "step": 25,
+   "whole": true,
+   "applies": "now"
+  },
+  "cult.checks.fair-reach.max-position-packet-jitter-ms": {
+   "type": "number",
+   "min": 0,
+   "max": 49,
+   "step": 1,
+   "whole": true,
+   "applies": "now"
+  },
+  "cult.checks.fair-reach.reach-leniency": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.01,
+   "whole": false,
+   "applies": "now"
+  },
+  "cult.client-brand.strip-pattern": {
+   "type": "text",
+   "off": "",
+   "pattern": true,
+   "applies": "join"
+  },
+  "cult.diagnostics.bedrock-movement.cooldown-seconds": {
+   "type": "number",
+   "min": 0,
+   "max": 3600,
+   "step": 1,
+   "whole": true,
+   "applies": "now"
+  },
+  "cult.diagnostics.bedrock-movement.enabled": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "cult.diagnostics.bedrock-movement.log-clean-offsets": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "cult.diagnostics.bedrock-movement.min-offset": {
+   "type": "number",
+   "min": 0,
+   "max": 1,
+   "step": 0.0001,
+   "whole": false,
+   "applies": "now"
+  },
+  "cult.diagnostics.teleports": {
+   "type": "switch",
+   "applies": "join"
+  },
+  "cult.exempt-bedrock-players": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "cult.exempt-java-players": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "cult.networking.spoof-health": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "cult.prediction.item-use-burst.charge-percent": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "whole": true,
+   "applies": "now"
+  },
+  "cult.prediction.item-use-burst.max-credit-ticks": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "whole": true,
+   "applies": "now"
+  },
+  "cult.prediction.item-use-burst.max-debt-ticks": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "whole": true,
+   "applies": "now"
+  },
+  "cult.prediction.item-use-desync.history-ticks": {
+   "type": "number",
+   "min": 1,
+   "max": 1200,
+   "step": 10,
+   "whole": true,
+   "applies": "now"
+  },
+  "cult.prediction.item-use-desync.max-percent": {
+   "type": "number",
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "whole": true,
+   "applies": "now"
+  },
+  "cult.prediction.max-freeze-time-ms": {
+   "type": "number",
+   "min": 500,
+   "max": 60000,
+   "step": 500,
+   "whole": true,
+   "applies": "join"
+  },
+  "cult.prediction.max-knockback-ping-ms": {
+   "type": "number",
+   "min": 100,
+   "max": 10000,
+   "step": 50,
+   "whole": true,
+   "applies": "now"
+  },
+  "debug-channels-entry": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-channels-header": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-channels-none": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-client-brand": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-mods-entry": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-mods-header": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-mods-header-added": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-mods-internal-hidden": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-mods-not-lunar": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-mods-probe-entry": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-mods-probe-header": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-mods-probe-off": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-mods-probe-pending": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-mods-probe-unknown": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-mods-probe-unreliable": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-mods-probe-unsupported": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-mods-type": {
+   "type": "message",
+   "applies": "now"
+  },
+  "debug-mods-unavailable": {
+   "type": "message",
+   "applies": "now"
+  },
+  "disable-pong-cancelling": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "disconnect.closed": {
+   "type": "message",
+   "applies": "now"
+  },
+  "disconnect.error": {
+   "type": "message",
+   "applies": "now"
+  },
+  "disconnect.timeout": {
+   "type": "message",
+   "applies": "now"
+  },
+  "dormant": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "embed-color": {
+   "type": "color",
+   "applies": "now"
+  },
+  "embed-footer-text": {
+   "type": "message",
+   "applies": "now"
+  },
+  "embed-footer-url": {
+   "type": "url",
+   "applies": "now"
+  },
+  "embed-image-url": {
+   "type": "url",
+   "applies": "now"
+  },
+  "embed-thumbnail-url": {
+   "type": "url",
+   "applies": "now"
+  },
+  "embed-title": {
+   "type": "message",
+   "applies": "now"
+  },
+  "enabled": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "enforce-incoming-packet-threshold": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "exempt-elytra": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "experimental-checks": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "experimental-symbol": {
+   "type": "message",
+   "applies": "now"
+  },
+  "exploit.allow-building-on-ghostblocks": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "exploit.allow-sprint-jumping-when-using-elytra": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "exploit.distance-to-check-if-ghostblocks": {
+   "type": "number",
+   "min": 2,
+   "max": 4,
+   "step": 1,
+   "whole": true,
+   "applies": "now"
+  },
+  "findplayer-brand": {
+   "type": "message",
+   "applies": "now"
+  },
+  "findplayer-brand-hover": {
+   "type": "message",
+   "applies": "now"
+  },
+  "findplayer-filter-more": {
+   "type": "message",
+   "applies": "now"
+  },
+  "findplayer-filter-none": {
+   "type": "message",
+   "applies": "now"
+  },
+  "findplayer-filter-player": {
+   "type": "message",
+   "applies": "now"
+  },
+  "findplayer-filter-results": {
+   "type": "message",
+   "applies": "now"
+  },
+  "findplayer-more": {
+   "type": "message",
+   "applies": "now"
+  },
+  "findplayer-none": {
+   "type": "message",
+   "applies": "now"
+  },
+  "findplayer-player": {
+   "type": "message",
+   "applies": "now"
+  },
+  "findplayer-player-hover": {
+   "type": "message",
+   "applies": "now"
+  },
+  "findplayer-results": {
+   "type": "message",
+   "applies": "now"
+  },
+  "findplayer-summary": {
+   "type": "message",
+   "applies": "now"
+  },
+  "findplayer-unavailable": {
+   "type": "message",
+   "applies": "now"
+  },
+  "findplayer-unknown": {
+   "type": "message",
+   "applies": "now"
+  },
+  "findplayer-usage": {
+   "type": "message",
+   "applies": "now"
+  },
+  "findplayer-wait": {
+   "type": "message",
+   "applies": "now"
+  },
+  "force-slow-movement": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "force-stuck-speed": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "help": {
+   "type": "message",
+   "applies": "now"
+  },
+  "include-state": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "include-timestamp": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "include-verbose": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "incoming-packet-threshold": {
+   "type": "number",
+   "min": 0,
+   "max": 5000,
+   "step": 50,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "info-button-all": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-button-all-hover": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-button-group": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-button-group-hover": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-check": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-did-you-mean": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-entry": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-entry-hover": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-entry-separator": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-experimental": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-experimental-note": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-former-names": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-group": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-group-empty": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-group-header": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-group-hover": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-groups-header": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-handling-alerts": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-handling-automatic": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-handling-none": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-handling-off": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-handling-recorded": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-later-names": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-name-elsewhere": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-name-versions": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-punishment": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-punishment-alert": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-punishment-and": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-punishment-ban": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-punishment-first": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-punishment-kick": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-punishments-logged": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-punishments-none": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-punishments-off": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-punishments-webhook": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-see-all": {
+   "type": "message",
+   "applies": "now"
+  },
+  "info-unknown": {
+   "type": "message",
+   "applies": "now"
+  },
+  "launch-safety.fail-open": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "linear-interpolation-channels": {
+   "type": "list",
+   "applies": "join"
+  },
+  "linear-interpolation-opt-in": {
+   "type": "switch",
+   "applies": "join"
+  },
+  "max-clicks-per-tick": {
+   "type": "number",
+   "min": 1,
+   "max": 20,
+   "step": 1,
+   "off": -1,
+   "whole": true,
+   "applies": "join"
+  },
+  "max-pending-ping-ms": {
+   "type": "number",
+   "min": 0,
+   "max": 10000,
+   "step": 50,
+   "off": 0,
+   "whole": true,
+   "applies": "now"
+  },
+  "max-ping-out-of-flying": {
+   "type": "number",
+   "min": 50,
+   "max": 10000,
+   "step": 50,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "max-transaction-time": {
+   "type": "number",
+   "min": 1,
+   "max": 180,
+   "step": 1,
+   "whole": true,
+   "applies": "now"
+  },
+  "net-backend-term": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-busy": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-check-applied": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-check-unknown": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-failed": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-invalid-term": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-no-answer": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-no-match": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-not-listed": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-observe-applied": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-observe-failed": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-observe-state": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-off": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-older": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-punish-applied": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-punish-state": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-refused-busy": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-refused-disabled": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-refused-invalid": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-refused-not-accepted": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-refused-permission": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-refused-rate": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-refused-unsupported": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-reply": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-sent": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-status-backends-line": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-status-line": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-summary": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-syncing": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-toggle-off-applied": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-toggle-on-applied": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-toggle-state": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-unknown": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-update-accepted": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-update-canary": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-update-canary-failed": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-update-done": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-update-failed": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-update-not-proxy": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-update-old-loader": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-update-self": {
+   "type": "message",
+   "applies": "now"
+  },
+  "net-usage": {
+   "type": "message",
+   "applies": "now"
+  },
+  "network-command-failed": {
+   "type": "message",
+   "applies": "now"
+  },
+  "network-command-no-answer": {
+   "type": "message",
+   "applies": "now"
+  },
+  "network-command-not-forwarded": {
+   "type": "message",
+   "applies": "now"
+  },
+  "network-command-output-cut": {
+   "type": "message",
+   "applies": "now"
+  },
+  "network-command-same-server": {
+   "type": "message",
+   "applies": "now"
+  },
+  "network-command-stopped": {
+   "type": "message",
+   "applies": "now"
+  },
+  "network-command-target-left": {
+   "type": "message",
+   "applies": "now"
+  },
+  "network-disabled-alerts": {
+   "type": "message",
+   "applies": "now"
+  },
+  "network-spectate-unreachable": {
+   "type": "message",
+   "applies": "now"
+  },
+  "observe-only": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "packet-spam-threshold": {
+   "type": "number",
+   "min": 10,
+   "max": 2000,
+   "step": 10,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "pause-punishments": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "player-listed-as-type-account": {
+   "type": "message",
+   "applies": "now"
+  },
+  "player-name-ambiguous": {
+   "type": "message",
+   "applies": "now"
+  },
+  "player-not-found": {
+   "type": "message",
+   "applies": "now"
+  },
+  "prefix": {
+   "type": "message",
+   "applies": "now"
+  },
+  "profile": {
+   "type": "message",
+   "applies": "now"
+  },
+  "profile-client-classification": {
+   "type": "message",
+   "applies": "now"
+  },
+  "profile-shown-as": {
+   "type": "message",
+   "applies": "now"
+  },
+  "profile-stored": {
+   "type": "message",
+   "applies": "now"
+  },
+  "profile-unknown-player": {
+   "type": "message",
+   "applies": "now"
+  },
+  "reload-failed": {
+   "type": "message",
+   "applies": "now"
+  },
+  "reloaded": {
+   "type": "message",
+   "applies": "now"
+  },
+  "reloading": {
+   "type": "message",
+   "applies": "now"
+  },
+  "run-as-player": {
+   "type": "message",
+   "applies": "now"
+  },
+  "run-as-player-or-console": {
+   "type": "message",
+   "applies": "now"
+  },
+  "sender-not-found": {
+   "type": "message",
+   "applies": "now"
+  },
+  "spectate-return": {
+   "type": "message",
+   "applies": "now"
+  },
+  "spectators.allowed-worlds": {
+   "type": "list",
+   "applies": "now"
+  },
+  "spectators.hide-regardless": {
+   "type": "switch",
+   "applies": "join"
+  },
+  "test-mode": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "update-permission-ticks": {
+   "type": "number",
+   "min": 20,
+   "max": 72000,
+   "step": 20,
+   "off": -1,
+   "whole": true,
+   "applies": "now"
+  },
+  "update.build": {
+   "type": "build",
+   "applies": "start"
+  },
+  "upload-log": {
+   "type": "message",
+   "applies": "now"
+  },
+  "upload-log-not-found": {
+   "type": "message",
+   "applies": "now"
+  },
+  "upload-log-start": {
+   "type": "message",
+   "applies": "now"
+  },
+  "upload-log-upload-failure": {
+   "type": "message",
+   "applies": "now"
+  },
+  "verbose-disabled": {
+   "type": "message",
+   "applies": "now"
+  },
+  "verbose-enabled": {
+   "type": "message",
+   "applies": "now"
+  },
+  "verbose.print-to-console": {
+   "type": "switch",
+   "applies": "now"
+  },
+  "violation-content": {
+   "type": "message",
+   "applies": "now"
+  },
+  "webhook-not-enabled": {
+   "type": "message",
+   "applies": "now"
+  },
+  "webhook-test-failed": {
+   "type": "message",
+   "applies": "now"
+  },
+  "webhook-test-message": {
+   "type": "message",
+   "applies": "now"
+  },
+  "webhook-test-succeeded": {
+   "type": "message",
+   "applies": "now"
+  }
+ },
+ "serverOnly": {
+  "config.yml": [
+   "alerts.proxy.send",
+   "alerts.proxy.receive",
+   "bridge.enabled",
+   "bridge.secret",
+   "cloud.enabled",
+   "cloud.url",
+   "cloud.api-key",
+   "cloud.server-id",
+   "cloud.proxy-id",
+   "network.type",
+   "network.redis.address",
+   "network.redis.username",
+   "network.redis.password",
+   "network.redis.ssl",
+   "network.nats.address",
+   "network.nats.username",
+   "network.nats.password",
+   "network.nats.token",
+   "network.nats.credentials-file",
+   "network.nats.ssl",
+   "network.instance-id",
+   "network.commands.enabled",
+   "network.commands.accept",
+   "network.commands.webhook",
+   "update.state-file",
+   "update.token",
+   "update.webhook",
+   "network.secret",
+   "history.database.type",
+   "history.database.host",
+   "history.database.port",
+   "history.database.database",
+   "history.database.username",
+   "history.database.password"
+  ],
+  "discord.yml": [
+   "webhook",
+   "disable-webhook-validation"
+  ],
+  "database.yml": [
+   "database.enabled",
+   "database.routing.violation",
+   "database.routing.session",
+   "database.routing.player-identity",
+   "database.routing.setting",
+   "database.routing.blob",
+   "database.session.gap-ms",
+   "database.session.scope-per-server",
+   "database.session.heartbeat-interval-ms",
+   "database.ownership.enforce-persistent-uuid-ownership",
+   "database.ownership.duplicate-persistent-uuid-action",
+   "database.ownership.renew-interval-ms",
+   "database.ownership.lease-ttl-ms",
+   "database.ownership.startup-wait-ms",
+   "database.ownership.safety-margin-ms",
+   "database.ownership.stale-startup-ttl-ms",
+   "database.ownership.recovery-sweep-interval-ms",
+   "database.ownership.cleanup-other-servers",
+   "database.write-path.queue-capacity",
+   "database.write-path.batch-size",
+   "database.write-path.flush-interval-ms",
+   "database.write-path.warn-rate-ms",
+   "database.write-path.shutdown-drain-timeout-ms",
+   "database.write-path.wait-strategy",
+   "database.retention.session.enabled",
+   "database.retention.session.max-age-days",
+   "database.retention.violation.enabled",
+   "database.retention.violation.max-age-days",
+   "database.retention.player-identity.enabled",
+   "database.retention.setting.enabled",
+   "database.retention.blob.enabled",
+   "database.retention.blob.max-age-days",
+   "database.migration.skip",
+   "database.migration.max-duration-ms",
+   "database.name-resolution.chain",
+   "database.history.entries-per-page",
+   "database.history.group-interval-ms",
+   "database.server-name",
+   "config-flavor",
+   "config-version"
+  ],
+  "databases/mongo.yml": [
+   "mongo.connection-string",
+   "mongo.database",
+   "mongo.batch-flush-cap",
+   "mongo.tables.meta",
+   "mongo.tables.checks",
+   "mongo.tables.players",
+   "mongo.tables.sessions",
+   "mongo.tables.violations",
+   "mongo.tables.settings",
+   "config-flavor",
+   "config-version"
+  ],
+  "databases/mysql.yml": [
+   "mysql.host",
+   "mysql.port",
+   "mysql.database",
+   "mysql.user",
+   "mysql.password",
+   "mysql.pool-settings.maximum-pool-size",
+   "mysql.pool-settings.minimum-idle",
+   "mysql.pool-settings.maximum-lifetime-ms",
+   "mysql.pool-settings.keepalive-time-ms",
+   "mysql.pool-settings.connection-timeout-ms",
+   "mysql.extra-jdbc-params",
+   "mysql.batch-flush-cap",
+   "mysql.tables.meta",
+   "mysql.tables.checks",
+   "mysql.tables.players",
+   "mysql.tables.sessions",
+   "mysql.tables.violations",
+   "mysql.tables.settings",
+   "config-flavor",
+   "config-version"
+  ],
+  "databases/postgres.yml": [
+   "postgres.host",
+   "postgres.port",
+   "postgres.database",
+   "postgres.user",
+   "postgres.password",
+   "postgres.pool-settings.maximum-pool-size",
+   "postgres.pool-settings.minimum-idle",
+   "postgres.pool-settings.maximum-lifetime-ms",
+   "postgres.pool-settings.keepalive-time-ms",
+   "postgres.pool-settings.connection-timeout-ms",
+   "postgres.extra-jdbc-params",
+   "postgres.batch-flush-cap",
+   "postgres.tables.meta",
+   "postgres.tables.checks",
+   "postgres.tables.players",
+   "postgres.tables.sessions",
+   "postgres.tables.violations",
+   "postgres.tables.settings",
+   "config-flavor",
+   "config-version"
+  ],
+  "databases/redis.yml": [
+   "redis.host",
+   "redis.port",
+   "redis.database",
+   "redis.user",
+   "redis.password",
+   "redis.key-prefix",
+   "redis.timeout-ms",
+   "redis.batch-flush-cap",
+   "redis.warn-on-history",
+   "redis.tables.meta",
+   "redis.tables.checks",
+   "redis.tables.players",
+   "redis.tables.sessions",
+   "redis.tables.violations",
+   "redis.tables.settings",
+   "config-flavor",
+   "config-version"
+  ],
+  "databases/sqlite.yml": [
+   "sqlite.path",
+   "sqlite.journal-mode",
+   "sqlite.synchronous-mode",
+   "sqlite.busy-timeout-ms",
+   "sqlite.cache-pages",
+   "sqlite.batch-flush-cap",
+   "config-flavor",
+   "config-version"
+  ]
+ },
+ "internal": {
+  "config.yml": [
+   "check-name-version",
+   "config-flavor",
+   "config-version"
+  ],
+  "messages.yml": [
+   "config-flavor",
+   "config-version"
+  ],
+  "discord.yml": [
+   "config-flavor",
+   "config-version"
+  ],
+  "punishments.yml": [
+   "punishment-check-name-version",
+   "cult-config-version"
+  ]
+ },
+ "notManaged": {
+  "config.yml": [
+   "cloud.staff-ban.max-per-minute",
+   "NegativeTimer.drift",
+   "cult.checks.omni-sprint.buffer-threshold",
+   "cult.checks.omni-sprint.buffer-decay"
+  ]
+ }
+}
