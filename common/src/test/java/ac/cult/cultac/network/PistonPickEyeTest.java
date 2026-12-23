@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockRegistry;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerDigging;
 import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
@@ -55,6 +56,8 @@ class PistonPickEyeTest {
 
     /** A row no pick here crosses: BreakVisibility withholds a dig through a wall from RotationBreak. */
     private static final int NO_WALL = 6;
+
+    private static final int STAND = 900;
 
     @Test
     void aDigAfterAShoveIsPickedFromWhereThePistonLeftThePlayer() throws Exception {
@@ -140,6 +143,21 @@ class PistonPickEyeTest {
             Vec3 sent = new Vec3(0.5, FLOOR_Y, SECOND_Z);
             tick(s, sent);
             assertEquals(List.of(sent), reach.getAttackOrigins());
+        }
+    }
+
+    /** Entity#startRiding moves nothing: the shove the client has not reported still places the pick. */
+    @Test
+    void anAttackInTheTickOfAMountIsPickedFromTheShove() throws Exception {
+        try (var s = shovedTwice(ClientVersion.V_1_21_11, SECOND_ROW, 0)) {
+            s.f.player.packetEntityReplication.addEntity(
+                    STAND, EntityTypeIds.ARMOR_STAND, START.add(3.0, 0, 0), 0, 0, 0, -1);
+            s.f.setPassengers(STAND, List.of(s.f.player.entityID));
+            s.f.pongThrough(s.f.player.lastTransactionSent.get());
+            assertTrue(s.f.player.compensatedEntities.getSelf().inVehicle());
+            var reach = s.f.player.checkManager.getCheck(PlayerReach.class);
+            assertPick(
+                    new Vec3(0.5, FLOOR_Y, SECOND_Z), reach.getAttackOrigins().get(0));
         }
     }
 

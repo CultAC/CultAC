@@ -1035,6 +1035,7 @@ public final class CompensatedVehicleState implements Debuggable {
         for (PacketEntity passenger : vehicle.passengers) {
             if (!containsId(passengerIds, passenger.getEntityId())) entities.settleDroppedRider(passenger);
         }
+        List<Vec3> held = entities.heldPositions();
         List<PacketEntity> previousPassengers = List.copyOf(vehicle.passengers);
         for (PacketEntity passenger : previousPassengers) passenger.eject();
         for (int passengerId : passengerIds) {
@@ -1049,6 +1050,8 @@ public final class CompensatedVehicleState implements Debuggable {
             // The seat is placed before the client's next ride tick confirms it.
             passenger.markPositionInexact();
         }
+        PacketEntity riding = entities.playerEntity.getRiding();
+        if (riding != null && riding != previousRoot) entities.seatChanged(held);
         entities.updatePassengerPositions();
         seedStartingVelocityIfRootChanged(previousRoot);
         // ServerboundMoveVehiclePacket#fromEntity reports a newly controlled root's interpolation target while it runs.

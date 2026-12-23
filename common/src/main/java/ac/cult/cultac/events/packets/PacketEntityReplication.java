@@ -2345,7 +2345,13 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         applyEntityRotationAndGround(entity, movement);
         UntrackedRiderInterpolation riderInterpolation = entity.untrackedRiderInterpolation;
         if (riderInterpolation != null) applyRiderMovement(riderInterpolation, movement);
-        if (!applyClientPath(entity, movement)) {
+        boolean teleport = movement.kind == MovementKind.TELEPORT_ENTITY;
+        boolean teleportAnswered = teleport && player.compensatedEntities.takeAnsweredTeleport(entity);
+        boolean vehicleSnaps = teleport
+                && player.compensatedEntities.seatsRidersAtRideTick()
+                && entity == player.compensatedEntities.getSelf().getRiding()
+                && movesTooFar(entity, movement);
+        if (!applyClientPath(entity, movement, vehicleSnaps)) {
             if (movement.kind == MovementKind.POSITION_SYNC) {
                 // ClientPacketListener#handleEntityPositionSync calls moveOrInterpolateTo: an entity placed at its
                 // packet position moves with it, any other interpolates from where it is.
@@ -2376,8 +2382,20 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         applyDeltaMovementUpdate(entity, movement.deltaMovement);
         clearPacketHandlerDeltaMovement(movement);
         entity.onSecondTransaction();
-        player.compensatedEntities.onRiderVehicleMoved(entity);
+        // ClientPacketListener#handleEntityPositionSync runs Entity#positionRider unless the entity interpolates, and
+        // #handleTeleportEntity only when the move was too far to interpolate.
+        boolean seatsRiders = teleportAnswered
+                || vehicleSnaps
+                || movement.kind == MovementKind.POSITION_SYNC
+                        && (entity.newPacketLocation == null
+                                || !entity.newPacketLocation.hasActiveInterpolationTarget());
+        player.compensatedEntities.onRiderVehicleMoved(entity, seatsRiders);
         positionApplied(movement, movement.proofTransaction);
+    }
+
+    /** ClientPacketListener places an entity directly at a position more than 64 blocks from its own. */
+    private static boolean movesTooFar(PacketEntity entity, EntityMovement movement) {
+        return entity.clientPhysicalPosition.distanceToSqr(movement.path().endPosition()) > 4096.0D;
     }
 
     private static void applyRiderMovement(UntrackedRiderInterpolation rider, EntityMovement movement) {
@@ -2399,13 +2417,12 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         }
     }
 
-    private boolean applyClientPath(PacketEntity entity, EntityMovement movement) {
+    /** {@code snaps}: the client places the entity at the position, whatever the kind of the movement. */
+    private boolean applyClientPath(PacketEntity entity, EntityMovement movement, boolean snaps) {
         if (player.isBedrockMovement()) return false;
-        if (movement.kind == MovementKind.POSITION_SYNC
-                && (!player.compensatedEntities.isTicking(entity)
-                        || entity.clientPhysicalPosition.distanceToSqr(
-                                        movement.path().endPosition())
-                                > 4096.0D)) {
+        if (snaps
+                || movement.kind == MovementKind.POSITION_SYNC
+                        && (!player.compensatedEntities.isTicking(entity) || movesTooFar(entity, movement))) {
             Vec3 target = movement.path().endPosition();
             entity.snapTo(
                     player,

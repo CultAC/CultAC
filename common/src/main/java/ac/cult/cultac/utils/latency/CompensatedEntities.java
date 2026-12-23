@@ -101,6 +101,8 @@ public class CompensatedEntities {
     private Vec3 rideTickSeat;
     private boolean seatReplacedByTeleport;
     private List<Vec3> pickSeats = List.of();
+    private boolean awaitsFirstSeat;
+    private @Nullable PacketEntity answeredTeleport;
     // The riders whose untrackedRiderInterpolation follows their client InterpolationHandler.
     private final ArrayList<PacketEntity> interpolatingRiders = new ArrayList<>();
     private PacketEntity pickSeatsVehicle;
@@ -937,6 +939,7 @@ public class CompensatedEntities {
      */
     public void recordRideTickSeat() {
         seatReplacedByTeleport = false;
+        answeredTeleport = null;
         PacketEntity riding = playerEntity.getRiding();
         rideTickSeat = riding == null
                 ? null
@@ -950,6 +953,7 @@ public class CompensatedEntities {
 
     /** Records every seat the local player's vehicle may hold it in now as the seats its next pick starts from. */
     public void recordPickSeats() {
+        awaitsFirstSeat = false;
         pickSeatsVehicle = playerEntity.getRiding();
         pickSeats = pickSeatsVehicle == null ? List.of() : List.copyOf(seatCandidates(pickSeatsVehicle));
     }
@@ -962,6 +966,47 @@ public class CompensatedEntities {
     public List<Vec3> pickSeats() {
         PacketEntity riding = playerEntity.getRiding();
         return riding != null && riding == pickSeatsVehicle ? pickSeats : List.of();
+    }
+
+    /**
+     * The positions the client may hold the local player at, for {@link #seatChanged}. A player that rides nothing is
+     * where it last reported itself: player.x/y/z already hold the new vehicle's position when the client answers a
+     * ClientboundMoveVehicle ahead of the mount's pong.
+     */
+    List<Vec3> heldPositions() {
+        if (playerEntity.getRiding() != null) return pickSeats();
+        Vec3 reported = player.packetStateData.clientSidePosition;
+        return List.of(player.compensatedWorld.pistons.pickPosition(reported));
+    }
+
+    /**
+     * The client seated the local player on another vehicle. Entity#startRiding moves nothing, so the player's picks
+     * start from {@code held} until an Entity#positionRider of the vehicle.
+     */
+    void seatChanged(List<Vec3> held) {
+        awaitsFirstSeat = true;
+        pickSeatsVehicle = playerEntity.getRiding();
+        pickSeats = held;
+    }
+
+    /** Whether {@link #pickSeats} are where the local player was before it mounted the vehicle it rides. */
+    public boolean awaitsFirstSeat() {
+        return awaitsFirstSeat && seatsRidersAtRideTick() && !pickSeats().isEmpty();
+    }
+
+    /**
+     * The client answered a teleport_entity of {@code vehicle}: ClientPacketListener#handleTeleportEntity answers after
+     * its Entity#positionRider, and only a move it did not interpolate.
+     */
+    public void teleportAnswered(PacketEntity vehicle) {
+        answeredTeleport = vehicle;
+    }
+
+    /** Whether the client answered the teleport_entity of {@code vehicle} whose proof applies now. */
+    public boolean takeAnsweredTeleport(PacketEntity vehicle) {
+        boolean answered = answeredTeleport == vehicle;
+        answeredTeleport = null;
+        return answered;
     }
 
     /** The seat the local player takes on {@code riding} for each position the vehicle may hold. */
@@ -985,14 +1030,15 @@ public class CompensatedEntities {
     /**
      * After the client applied a movement of {@code moved}: reseats the riding trees, except on a Java client from
      * 1.21.11 when {@code moved} does not carry the local player directly, whose handler's positionRider seats
-     * nobody; every rider then keeps its seat until its Entity#rideTick.
+     * nobody; every rider then keeps its seat until its Entity#rideTick. {@code seatsRiders} is whether the handler ran
+     * Entity#positionRider, which ClientPacketListener#handleMoveEntity and #handleMinecartAlongTrack never do.
      */
-    public void onRiderVehicleMoved(PacketEntity moved) {
+    public void onRiderVehicleMoved(PacketEntity moved, boolean seatsRiders) {
         if (!seatsRidersAtRideTick()) {
             updatePassengerPositions();
         } else if (playerEntity.getRiding() == moved) {
             updatePassengerPositions();
-            recordPickSeats();
+            if (seatsRiders) recordPickSeats();
         }
     }
 
