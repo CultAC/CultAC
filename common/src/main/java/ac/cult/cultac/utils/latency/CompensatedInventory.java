@@ -483,6 +483,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
                 : SimItemStack.EMPTY;
         int swapStorageSlot = swapStorageSlot(click);
         int swapMenuSlot = swapStorageSlot < 0 ? -1 : menuSlotOf(swapStorageSlot);
+        boolean exchangesCursor = exchangesCursor(click, clickedSource, beforeCarried);
         for (Map.Entry<Integer, SimItemStack> entry : click.changedSlots().entrySet()) {
             int slot = entry.getKey();
             if (slot < 0 || slot >= afterSlots.size()) {
@@ -495,6 +496,8 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
                 swapped = inventory.getInventoryStorage().getItem(swapStorageSlot);
             } else if (swapMenuSlot >= 0 && slot == swapMenuSlot) {
                 swapped = clickedSource;
+            } else if (exchangesCursor && slot == click.slot()) {
+                swapped = beforeCarried;
             }
             SimItemStack resolved = resolveClaimedStack(
                     entry.getValue(),
@@ -508,6 +511,19 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
             afterSlots.set(slot, resolved);
         }
         return afterSlots;
+    }
+
+    /**
+     * Whether AbstractContainerMenu#doClick's PICKUP exchanges the clicked slot's stack with the cursor's: both are
+     * present and ItemStack#isSameItemSameComponents finds them different. Where the exchange is refused the claim
+     * changes no slot.
+     */
+    private static boolean exchangesCursor(InventoryClick click, SimItemStack clicked, SimItemStack carried) {
+        return click.clickType() == WindowClickType.PICKUP
+                && click.changedSlots().containsKey(click.slot())
+                && !clicked.isEmpty()
+                && !carried.isEmpty()
+                && !ItemUtil.isSameItemSameTags(clicked, carried);
     }
 
     /** The Inventory slot a SWAP click's button names: a hotbar slot, or the offhand for button 40. */
@@ -539,7 +555,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
                 : SimItemStack.EMPTY;
         return resolveClaimedStack(
                 click.carriedItem(),
-                SimItemStack.EMPTY,
+                exchangesCursor(click, clickedSource, beforeCarried) ? clickedSource : SimItemStack.EMPTY,
                 beforeCarried,
                 beforeSlots,
                 clickedSource,
