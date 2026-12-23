@@ -4,6 +4,7 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -54,6 +55,31 @@ class JavaPistonShoveTravelTest {
         try (var f = shoved(version)) {
             assertRejected(walk(f, 0.01), "Speed");
         }
+    }
+
+    /**
+     * Walking on with the shove is the longest move of its packet. A shove to the side leaves the ground open, so the
+     * key input it is judged by is the one on the ground.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void aMoveBeyondTheShoveAndTheKeysFlags(ClientVersion version) throws Exception {
+        try (var f = shoved(version)) {
+            PredictionResult longest = f.tick(AT.add(SHOVE + east(f, 0.02F), 0, 0), true);
+            assertTrue(exact(longest), "longest " + describe(longest));
+        }
+        try (var f = shoved(version)) {
+            PredictionResult longer = f.tick(AT.add(SHOVE + east(f, 0.1F) + 0.01, 0, 0), true);
+            assertFalse(longer.getFlags().isEmpty(), "longer " + describe(longer));
+        }
+    }
+
+    private static double east(JavaTickFixture f, float speed) {
+        f.player.xRot = -90.0F;
+        f.input(FORWARD);
+        return ClientMoveInput.of(f, FORWARD, 1.0F, speed, -90.0F).x;
     }
 
     /**
