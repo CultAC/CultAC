@@ -17,6 +17,7 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
@@ -120,6 +121,60 @@ class VehicleTeleportUnderRiderTest {
         assertEquals(0, offset.violations, report);
     }
 
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11, V_1_21_11, horse",
+        "V26_2, V_26_2, horse",
+        "V26_3, V_26_3, horse",
+        "V1_21_11, V_1_21_11, oak_boat",
+        "V26_3, V_26_3, oak_boat"
+    })
+    void theSameMoveWithoutATeleportFlags(ProtocolVersion protocol, ClientVersion version, String type)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            mounted(f, type);
+            PredictionResult result = f.rideTick(TARGET, true);
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
+    /** One teleport takes the vehicle to its target once: during the path and after it a second hop flags. */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11, V_1_21_11, horse, 1",
+        "V1_21_11, V_1_21_11, horse, 4",
+        "V26_3, V_26_3, horse, 1",
+        "V26_3, V_26_3, horse, 4",
+        "V1_21_11, V_1_21_11, oak_boat, 1",
+        "V26_3, V_26_3, oak_boat, 4"
+    })
+    void aSecondHopFlags(ProtocolVersion protocol, ClientVersion version, String type, int ticks) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            mounted(f, type);
+            teleport(f, TARGET);
+            for (int tick = 0; tick < ticks; tick++) f.rideTick(TARGET, tick > 0);
+            PredictionResult result = f.rideTick(TARGET.add(0, 0, 4), true);
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
+    /** Back at the place it left, and at the target again: the path is spent. */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11, horse", "V26_3, V_26_3, oak_boat"})
+    void theTargetIsTakenOnlyOnce(ProtocolVersion protocol, ClientVersion version, String type) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            mounted(f, type);
+            teleport(f, TARGET);
+            for (int tick = 0; tick < 4; tick++) f.rideTick(TARGET, tick > 0);
+            assertTrue(f.rideTick(START, true).hasFlag(VehicleOffset.class));
+            PredictionResult result = f.rideTick(TARGET, true);
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
     /** The player on a saddled horse or a boat at rest on the floor, two ride ticks after the client seated it. */
     private static Check mounted(JavaTickFixture f, String type) {
         f.player.platformPlayer = MountDuringLinearInterpolationTest.inWorld();
@@ -145,11 +200,15 @@ class VehicleTeleportUnderRiderTest {
     }
 
     private static void teleport(JavaTickFixture f, Vec3 to) {
-        var packet = new ClientboundTeleportEntity(VEHICLE, vec3d(to), new Vec3d(0, 0, 0), 0F, 0F, Set.of(), true);
+        send(f, to, Set.of());
+        f.pongThrough(f.player.lastTransactionSent.get());
+    }
+
+    private static void send(JavaTickFixture f, Vec3 to, Set<Relative> relatives) {
+        var packet = new ClientboundTeleportEntity(VEHICLE, vec3d(to), new Vec3d(0, 0, 0), 0F, 0F, relatives, true);
         var event = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.TELEPORT_ENTITY, packet, false);
         f.player.packetEntityReplication.onTeleportEntity(event, f.player, packet);
         event.tasksAfter().forEach(Runnable::run);
-        f.pongThrough(f.player.lastTransactionSent.get());
     }
 }
