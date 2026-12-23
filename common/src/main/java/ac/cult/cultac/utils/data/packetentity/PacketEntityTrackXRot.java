@@ -14,6 +14,13 @@ public class PacketEntityTrackXRot extends PacketEntity {
         this.interpYaw = xRot;
     }
 
+    /** Entity#setYRot outside the interpolation: its running path lerps on from the yaw set here. */
+    @Override
+    public void setClientPhysicalRotation(float yaw, float pitch) {
+        super.setClientPhysicalRotation(yaw, pitch);
+        interpYaw = yaw;
+    }
+
     @Override
     public void onMovement(CultPlayer player) {
         super.onMovement(player);
