@@ -618,6 +618,18 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     /**
+     * ClientPacketListener#handleTeleportEntity starts an interpolation path to a target within 64 blocks on every
+     * entity the level ticks, also on the root its player steers.
+     */
+    public void onTeleportPathStarted(PacketEntity root) {
+        if (!player.isBedrockMovement()
+                && root == entities.playerEntity.getRiding()
+                && canClientAuthoritativelyMoveVisibleRoot(root)) {
+            startSaddleHandOver(root);
+        }
+    }
+
+    /**
      * Control passes to the client while the root still follows a server path. The client stops reading server
      * moves for a root it controls (ClientPacketListener#handleMoveEntity), so that path ends after its queued ticks.
      */

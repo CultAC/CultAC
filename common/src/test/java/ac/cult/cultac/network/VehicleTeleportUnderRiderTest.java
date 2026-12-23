@@ -1,0 +1,155 @@
+package ac.cult.cultac.network;
+
+import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
+import static ac.cult.cultac.network.JavaTickFixture.describe;
+import static ac.cult.cultac.network.JavaTickFixture.observeOnly;
+import static ac.cult.cultac.network.JavaTickFixture.vec3d;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
+import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.ProtocolVersion;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.Vec3d;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
+import ac.cult.cultac.utils.math.Vec3;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+/**
+ * A teleport_entity for the vehicle its rider steers. ClientPacketListener#handleTeleportEntity starts the vehicle's
+ * interpolation path, and ServerboundMoveVehiclePacket#fromEntity reports the path's target while it runs, so the next
+ * move already stands at the target.
+ */
+class VehicleTeleportUnderRiderTest {
+    private static final int VEHICLE = 100;
+    private static final Vec3 START = new Vec3(0.5, FLOOR_Y, 0.5);
+    private static final Vec3 TARGET = START.add(0, 0, 4);
+    private static final double SPEED = 0.225F;
+
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11, V_1_21_11, horse",
+        "V26_2, V_26_2, horse",
+        "V26_3, V_26_3, horse",
+        "V26_4, V_26_4, horse",
+        "V1_21_11, V_1_21_11, oak_boat",
+        "V26_2, V_26_2, oak_boat",
+        "V26_3, V_26_3, oak_boat",
+        "V26_4, V_26_4, oak_boat"
+    })
+    void theNextMovesStandAtTheTarget(ProtocolVersion protocol, ClientVersion version, String type) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            Check offset = mounted(f, type);
+            teleport(f, TARGET);
+            for (int tick = 0; tick < 6; tick++) {
+                // The teleport leaves a zero delta movement: a horse's first travel meets no floor, and
+                // AbstractBoat#floatBoat adds a boat's gravity before its move.
+                PredictionResult result = f.rideTick(TARGET, tick > 0 || !type.equals("horse"));
+                assertClean(result, offset, tick);
+            }
+        }
+    }
+
+    /** With forward held, each move holds the travels up to the last, and the one after the last step its own too. */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2"})
+    void aSteeredHorseCarriesItsTravelIntoThePath(ProtocolVersion protocol, ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            Check offset = mounted(f, "horse");
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            f.rideTick(START, true);
+            teleport(f, TARGET);
+            double carried = 0;
+            double z = TARGET.z;
+            double hidden = 0;
+            for (int tick = 0; tick < 6; tick++) {
+                boolean grounded = tick != 1;
+                double travel = carried + 0.98F * SPEED * (grounded ? 1 : 0.1F);
+                carried = travel * (grounded ? 0.6F * 0.91F : 0.91F);
+                z += hidden;
+                hidden = tick < 2 ? travel : 0;
+                if (tick >= 2) z += travel;
+                PredictionResult result = f.rideTick(new Vec3(TARGET.x, FLOOR_Y, z), tick > 0);
+                assertClean(result, offset, tick);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11, horse", "V26_4, V_26_4, horse", "V1_21_11, V_1_21_11, oak_boat"})
+    void aMovePastTheTargetFlags(ProtocolVersion protocol, ClientVersion version, String type) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            mounted(f, type);
+            teleport(f, TARGET);
+            PredictionResult result = f.rideTick(TARGET.add(0, 0, 0.05), false);
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11, horse", "V26_4, V_26_4, horse", "V1_21_11, V_1_21_11, oak_boat"})
+    void aMovePastTheTargetAfterThePathFlags(ProtocolVersion protocol, ClientVersion version, String type)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            mounted(f, type);
+            teleport(f, TARGET);
+            for (int tick = 0; tick < 4; tick++) f.rideTick(TARGET, tick > 0);
+            PredictionResult result = f.rideTick(TARGET.add(0, 0, 0.05), true);
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
+    private static void assertClean(PredictionResult result, Check offset, int tick) {
+        String report = "tick " + tick + " " + describe(result) + " target " + result.getTarget() + " closest "
+                + result.getAcceptedClosestToTarget();
+        assertTrue(!result.hasEffectiveFlags() && !result.isExempt(), report);
+        assertEquals(0, offset.violations, report);
+    }
+
+    /** The player on a saddled horse or a boat at rest on the floor, two ride ticks after the client seated it. */
+    private static Check mounted(JavaTickFixture f, String type) {
+        f.player.platformPlayer = MountDuringLinearInterpolationTest.inWorld();
+        f.player.setExperimentalChecks(true);
+        Check offset = f.player.checkManager.getCheck(VehicleOffset.class);
+        offset.setEnabled(true);
+        offset.reload();
+        f.place(START, Vec3.ZERO);
+        f.player.xRot = 0;
+        f.player.yRot = 0;
+        f.addEntity(VEHICLE, "minecraft:" + type, START);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        if (f.player.compensatedEntities.getEntity(VEHICLE) instanceof PacketEntityHorse horse) {
+            horse.hasSaddle = true;
+            horse.isTame = true;
+            horse.movementSpeedAttribute = (float) SPEED;
+        }
+        f.setPassengers(VEHICLE, List.of(f.player.entityID));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        for (int tick = 0; tick < 12; tick++) f.rideTick(START, tick > 0 || !type.equals("horse"));
+        offset.violations = 0;
+        return offset;
+    }
+
+    private static void teleport(JavaTickFixture f, Vec3 to) {
+        var packet = new ClientboundTeleportEntity(VEHICLE, vec3d(to), new Vec3d(0, 0, 0), 0F, 0F, Set.of(), true);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.TELEPORT_ENTITY, packet, false);
+        f.player.packetEntityReplication.onTeleportEntity(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+        f.pongThrough(f.player.lastTransactionSent.get());
+    }
+}

@@ -2356,6 +2356,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 && player.compensatedEntities.seatsRidersAtRideTick()
                 && entity == player.compensatedEntities.getSelf().getRiding()
                 && movesTooFar(entity, movement);
+        boolean startsPath = teleport && !movesTooFar(entity, movement);
         if (!applyClientPath(entity, movement, vehicleSnaps)) {
             if (movement.kind == MovementKind.POSITION_SYNC) {
                 // ClientPacketListener#handleEntityPositionSync calls moveOrInterpolateTo: an entity placed at its
@@ -2387,6 +2388,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         applyDeltaMovementUpdate(entity, movement.deltaMovement);
         clearPacketHandlerDeltaMovement(movement);
         entity.onSecondTransaction();
+        if (startsPath) player.compensatedEntities.vehicles.onTeleportPathStarted(entity);
         // ClientPacketListener#handleEntityPositionSync runs Entity#positionRider unless the entity interpolates, and
         // #handleTeleportEntity only when the move was too far to interpolate.
         boolean seatsRiders = teleportAnswered
