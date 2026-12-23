@@ -151,7 +151,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         private @Nullable Boolean onGround;
         private DeltaMovementChange deltaMovement;
         private boolean relativeToClientPosition;
-        // The change and flags of a teleport relative to the client's own position; null for any other.
+        // The change and flags of a teleport relative to the client's own position or rotation; null for any other.
         private @Nullable TeleportChange clientChange;
         private @Nullable RelativeFlag clientFlags;
         private int proofTransaction;
@@ -1137,7 +1137,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 teleport.onGround(),
                 deltaMovementChange,
                 relativeToClientPosition);
-        if (relativeToClientPosition) {
+        // PositionMoveRotation#calculateAbsolute adds a relative rotation to the client's own, too.
+        int relativeRotation = RelativeFlag.Y_ROT.getMask() | RelativeFlag.X_ROT.getMask();
+        if (relativeToClientPosition || (packetFlags.getMask() & relativeRotation) != 0) {
             movement.clientChange = change;
             movement.clientFlags = packetFlags;
         }

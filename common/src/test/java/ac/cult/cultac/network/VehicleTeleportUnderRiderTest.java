@@ -200,6 +200,81 @@ class VehicleTeleportUnderRiderTest {
         }
     }
 
+    /**
+     * TeleportCommand#getRelatives makes the rotation of a plain "/tp vehicle x y z" relative, and the client adds it to
+     * the yaw the boat has when it handles the packet. The boat turned left while the packet was in flight.
+     */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3", "V26_4, V_26_4"})
+    void aBoatKeepsTheYawItTurnedToWhileTheTeleportWasInFlight(ProtocolVersion protocol, ClientVersion version)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            Check offset = mounted(f, "oak_boat");
+            float yaw = turnInFlight(f, offset);
+            Vec3 at = TARGET;
+            Vec3 velocity = Vec3.ZERO;
+            for (int tick = 0; tick < 4; tick++) {
+                velocity = velocity.multiply(0.6F, 0, 0.6F).add(thrust(yaw, 0.04F));
+                at = at.add(velocity);
+                assertClean(drive(f, at, yaw), offset, tick);
+            }
+        }
+    }
+
+    /** The yaw the boat had when the packet was sent is not the one it thrusts along. */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_3, V_26_3"})
+    void thrustAlongTheYawBeforeTheTurnFlags(ProtocolVersion protocol, ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            turnInFlight(f, mounted(f, "oak_boat"));
+            PredictionResult result = drive(f, TARGET.add(thrust(0, 0.04F)), 0);
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
+    /**
+     * Turns the boat left between the send of a teleport to {@link #TARGET} with relative rotation and its handling,
+     * rides out the path and presses forward. Returns the boat's yaw.
+     */
+    private static float turnInFlight(JavaTickFixture f, Check offset) {
+        send(f, TARGET, Set.of(Relative.Y_ROT, Relative.X_ROT));
+        Vec3 at = START;
+        Vec3 velocity = Vec3.ZERO;
+        float yaw = 0;
+        float turn = 0;
+        // AbstractBoat#controlBoat reads the keys LocalPlayer#rideTick set in the previous tick.
+        boolean left = false;
+        for (int tick = 0; tick < 40; tick++) {
+            f.input(new ServerboundPlayerInput(false, false, tick < 10, false, false, false, false));
+            turn *= 0.6F;
+            if (left) turn--;
+            yaw += turn;
+            velocity = velocity.multiply(0.6F, 0, 0.6F).add(left ? thrust(yaw, 0.005F) : Vec3.ZERO);
+            at = at.add(velocity);
+            assertClean(drive(f, at, yaw), offset, -40 + tick);
+            left = tick < 10;
+        }
+        assertTrue(yaw < -15, "turned to " + yaw);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        for (int tick = 0; tick < 6; tick++) assertClean(drive(f, TARGET, yaw), offset, tick);
+        f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+        assertClean(drive(f, TARGET, yaw), offset, 6);
+        return yaw;
+    }
+
+    private static Vec3 thrust(float yaw, float force) {
+        double radians = Math.toRadians(yaw);
+        return new Vec3(-Math.sin(radians) * force, 0, Math.cos(radians) * force);
+    }
+
+    /** A ride tick whose rider looks along the boat and whose move reports {@code yaw}. */
+    private static PredictionResult drive(JavaTickFixture f, Vec3 to, float yaw) {
+        f.player.xRot = yaw;
+        return f.rideTick(to, true);
+    }
+
     /** The player on a saddled horse or a boat at rest on the floor, two ride ticks after the client seated it. */
     private static Check mounted(JavaTickFixture f, String type) {
         f.player.platformPlayer = MountDuringLinearInterpolationTest.inWorld();
