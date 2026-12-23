@@ -4,6 +4,7 @@ import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -121,7 +122,7 @@ class CamelDashCooldownTest {
     void aDashEntryBeforeTheFirstTickSetsNoCooldown() throws Exception {
         try (var f = new JavaTickFixture()) {
             spawn(f);
-            metadata(f, true);
+            metadata(f, false);
             assertExact(f.tick(ON_FOOT, true));
 
             mount(f);
@@ -147,6 +148,48 @@ class CamelDashCooldownTest {
             assertTrue(camel.dashing && camel.dashCooldown == 0, "the camel is not dashing with a spent cooldown");
             assertExact(ride(f, new Vec3(START.x, START.y, START.z + AIR_INPUT)));
         }
+    }
+
+    /**
+     * A dash whose cooldown ran out in the air ends in Camel#tick on the landing tick. Camel#setDashing changes the DASH
+     * entry there, and Camel#onSyncedDataUpdated sets the spent cooldown to 55: the next ticks give no bonus.
+     */
+    @Test
+    void aDashThatEndsWithASpentCooldownSetsItAgain() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            endASpentDash(f);
+            double velocity = AIR_INPUT * 0.91F + WALK_INPUT;
+            double z = START.z + AIR_INPUT + velocity;
+            assertExact(ride(f, new Vec3(START.x, START.y, z)));
+            velocity = velocity * GROUND_FRICTION + WALK_INPUT;
+            assertExact(ride(f, new Vec3(START.x, START.y, z + velocity)));
+        }
+    }
+
+    @Test
+    void theBonusAfterThatDashFlags() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            endASpentDash(f);
+            double velocity = AIR_INPUT * 0.91F + GROUND_INPUT;
+            PredictionResult boosted = ride(f, new Vec3(START.x, START.y, START.z + AIR_INPUT + velocity));
+            assertFalse(boosted.getFlags().isEmpty(), describe(boosted));
+        }
+    }
+
+    /**
+     * Rides a dashing camel with a spent cooldown for the tick that lands it and ends its dash. That tick's travel reads
+     * the onGround before it, false, for its speed and its friction.
+     */
+    private static void endASpentDash(JavaTickFixture f) throws Exception {
+        spawn(f);
+        PacketEntityCamel camel = (PacketEntityCamel) f.player.compensatedEntities.getEntity(CAMEL);
+        camel.onGround = false;
+        metadata(f, true);
+        assertExact(f.tick(ON_FOOT, true));
+        mount(f);
+        assertTrue(camel.dashing && camel.dashCooldown == 0, "the camel is not dashing with a spent cooldown");
+        assertExact(ride(f, new Vec3(START.x, START.y, START.z + AIR_INPUT)));
+        assertFalse(camel.dashing);
     }
 
     /**
