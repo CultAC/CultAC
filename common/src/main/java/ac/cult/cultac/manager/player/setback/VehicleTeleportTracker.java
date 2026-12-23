@@ -34,6 +34,9 @@ import org.jetbrains.annotations.Nullable;
  * </ul>
  */
 public final class VehicleTeleportTracker {
+    // ClientPacketListener#handleMoveVehicle snaps the vehicle only to a position farther from it than this.
+    private static final double NO_SNAP_DISTANCE = 1.0E-5F;
+
     private final CultPlayer player;
     private final CorrectionState corrections;
     private final SafePositionTracker safePositions;
@@ -106,19 +109,21 @@ public final class VehicleTeleportTracker {
             }
 
             Vec3 position = teleportPos.position();
+            double tolerance =
+                    lastTransaction < teleportPos.unsnappedFrom() ? 0.0D : teleportPos.responseDistanceTolerance();
 
             // ClientPacketListener#handleMoveVehicle answers the nudge and the resync behind it from one bundle, both
             // before the ping that closes it.
             if (teleportPos == resyncAfterNudge) {
                 resyncAfterNudge = null;
                 vehicleTeleports.poll();
-                if (!tickMove && matchesVehicleTeleportPosition(position, x, y, z, 0.0D)) {
-                    return completeVehicleTeleport(teleportPos);
+                if (!tickMove && matchesVehicleTeleportPosition(position, x, y, z, tolerance)) {
+                    return completeMountMove(teleportPos, x, y, z);
                 }
                 reissue.resyncVehicle("vehicle-snap-nudge-unanswered");
                 return acceptData;
             }
-            if (teleportPos.snapNudge() && !tickMove && matchesVehicleTeleportPosition(position, x, y, z, 0.0D)) {
+            if (teleportPos.snapNudge() && !tickMove && matchesVehicleTeleportPosition(position, x, y, z, tolerance)) {
                 vehicleTeleports.poll();
                 VehicleTeleport resync = vehicleTeleports.peek();
                 boolean paired = resync != null
@@ -130,7 +135,7 @@ public final class VehicleTeleportTracker {
                     return acceptData;
                 }
                 if (paired) resyncAfterNudge = resync;
-                return completeVehicleTeleport(teleportPos);
+                return completeMountMove(teleportPos, x, y, z);
             }
 
             VehicleTeleportData state = teleportPos.state();
@@ -171,10 +176,10 @@ public final class VehicleTeleportTracker {
                 break;
             }
 
-            if (position != null
-                    && matchesVehicleTeleportPosition(position, x, y, z, teleportPos.responseDistanceTolerance())) {
+            if (position != null && matchesVehicleTeleportPosition(position, x, y, z, tolerance)) {
                 if (!tickMove) {
                     vehicleTeleports.poll();
+                    if (teleportPos.mountMove()) return completeMountMove(teleportPos, x, y, z);
                     return completeVehicleTeleport(teleportPos, position, state);
                 }
                 // A ticking boat interpolates onto a TELEPORT_ENTITY target and the client sends no response for it.
@@ -209,6 +214,14 @@ public final class VehicleTeleportTracker {
         }
 
         return acceptData;
+    }
+
+    /** A mount resync's or its nudge's answer: one off its position comes from a vehicle that did not snap to it. */
+    private TeleportAcceptData completeMountMove(VehicleTeleport move, double x, double y, double z) {
+        VehicleTeleportData state = matchesVehicleTeleportPosition(move.position(), x, y, z, 0.0D)
+                ? null
+                : VehicleTeleportData.correction(move.vehicleId(), move.position(), 0.0F, 0.0F, false);
+        return completeVehicleTeleport(move, move.position(), state);
     }
 
     private TeleportAcceptData completeVehicleTeleport(VehicleTeleport teleport) {
@@ -273,7 +286,7 @@ public final class VehicleTeleportTracker {
         }
         // MCP-Reborn ClientPacketListener#handleMoveVehicle only snaps when the
         // packet is farther than 1.0E-5 from the current interpolation position.
-        // The queued response for that clientbound packet is therefore bounded to
+        // The queued response for that clientbound packet, a mount resync's included, is therefore bounded to
         // the same no-snap radius; other vehicle teleports pass zero tolerance.
         return expected.distanceTo(new Vec3(x, y, z)) <= tolerance;
     }
@@ -307,12 +320,31 @@ public final class VehicleTeleportTracker {
             responseDistanceTolerance = 0.0D;
         }
         vehicleTeleports.add(new VehicleTeleport(
-                vehicleId, transaction, position, state, responseDistanceTolerance, false, false, null));
+                vehicleId,
+                transaction,
+                position,
+                state,
+                responseDistanceTolerance,
+                Integer.MIN_VALUE,
+                false,
+                false,
+                null));
     }
 
     /** A teleport of {@code vehicleId} whose target the client fixes only when it handles it. */
     public void addVehicleTeleport(int vehicleId, int transaction, HandledVehicleTeleport teleport) {
-        vehicleTeleports.add(new VehicleTeleport(vehicleId, transaction, null, null, 0.0D, false, false, teleport));
+        vehicleTeleports.add(new VehicleTeleport(
+                vehicleId, transaction, null, null, 0.0D, Integer.MIN_VALUE, false, false, teleport));
+    }
+
+    /**
+     * A Java mount resync, which ClientPacketListener#handleMoveVehicle answers. {@code transaction} is the first ping
+     * after it: an answer that is not at {@code position}, from a vehicle too close to it to snap, follows the pong
+     * before that one.
+     */
+    public void addMountResync(int vehicleId, int transaction, Vec3 position) {
+        vehicleTeleports.add(new VehicleTeleport(
+                vehicleId, transaction, position, null, NO_SNAP_DISTANCE, transaction - 1, false, false, null));
     }
 
     /**
@@ -321,11 +353,13 @@ public final class VehicleTeleportTracker {
      */
     public void addSnapNudge(int vehicleId, int transaction, Vec3 position) {
         forgetSnapNudges();
-        vehicleTeleports.add(new VehicleTeleport(vehicleId, transaction, position, null, 0.0D, false, true, null));
+        vehicleTeleports.add(new VehicleTeleport(
+                vehicleId, transaction, position, null, NO_SNAP_DISTANCE, transaction - 1, false, true, null));
     }
 
     public void addBedrockVehicleTeleport(int vehicleId, int transaction, Vec3 position) {
-        vehicleTeleports.add(new VehicleTeleport(vehicleId, transaction, position, null, 0.0D, true, false, null));
+        vehicleTeleports.add(new VehicleTeleport(
+                vehicleId, transaction, position, null, 0.0D, Integer.MIN_VALUE, true, false, null));
     }
 
     /** Receipt alone cannot complete a rewind. Called only after movement from the corrected state passes. */
@@ -445,9 +479,15 @@ public final class VehicleTeleportTracker {
             Vec3 position,
             VehicleTeleportData state,
             double responseDistanceTolerance,
+            int unsnappedFrom,
             boolean rewind,
             boolean snapNudge,
-            @Nullable HandledVehicleTeleport handled) {}
+            @Nullable HandledVehicleTeleport handled) {
+        /** Whether this is a Java mount resync or its snap nudge. */
+        boolean mountMove() {
+            return unsnappedFrom != Integer.MIN_VALUE;
+        }
+    }
 
     public boolean hasUnacknowledgedSetbackVehicleTeleport() {
         SetBackData required = corrections.required();

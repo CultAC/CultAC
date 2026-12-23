@@ -296,8 +296,10 @@ public class PacketServerTeleport {
 
     private void handleMoveVehicle(
             PacketSendEvent<ClientboundMoveVehicle> event, CultPlayer player, ClientboundMoveVehicle vehicleMove) {
-        PacketEntity controlledRoot = clientVisibleVehicleCorrectionRoot(player);
-        if (controlledRoot == null) return;
+        // The client handles the add_entity and set_passengers written before this packet before it answers.
+        Integer unprovenVehicle = player.compensatedEntities.vehicles.unprovenServerVehicleOfFirstPassenger();
+        PacketEntity controlledRoot = unprovenVehicle != null ? null : clientVisibleVehicleCorrectionRoot(player);
+        if (unprovenVehicle == null && controlledRoot == null) return;
 
         Vec3 finalPos = new Vec3(
                 vehicleMove.position().x(),
@@ -305,8 +307,9 @@ public class PacketServerTeleport {
                 vehicleMove.position().z());
         float finalYaw = vehicleMove.yaw();
         float finalPitch = vehicleMove.pitch();
-        int rootVehicleId = controlledRoot.getEntityId();
-        Vec3 currentSerializedPosition = currentSerializedVehiclePosition(controlledRoot);
+        int rootVehicleId = unprovenVehicle != null ? unprovenVehicle : controlledRoot.getEntityId();
+        Vec3 currentSerializedPosition =
+                controlledRoot == null ? null : currentSerializedVehiclePosition(controlledRoot);
         boolean snaps = clientboundMoveVehicleSnaps(currentSerializedPosition, finalPos);
         Vec3 expectedResponsePosition =
                 snaps || currentSerializedPosition == null ? finalPos : currentSerializedPosition;
