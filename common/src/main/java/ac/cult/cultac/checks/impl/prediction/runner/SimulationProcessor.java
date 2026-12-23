@@ -37,6 +37,7 @@ import ac.cult.cultac.checks.impl.prediction.pipeline.MovementEngine;
 import ac.cult.cultac.checks.impl.prediction.pipeline.MovementEngines;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAutoJump;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaInsideBlockEffects;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
 import ac.cult.cultac.checks.impl.prediction.profile.MovementProfile;
@@ -1870,6 +1871,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             // An exempt tick completes no prediction, yet the client's tick still passes.
             this.player.lastInstanceManager.tick();
             if (!this.player.cameraEntity.isSelf()) this.consumeStuckSpeedUnpredicted();
+            else this.settleStuckSpeedOfUnjudgedTick(result, flyingThroughTravel);
             if (this.player.isFlying) this.lastFlying.reset();
         }
         if (flyingThroughTravel) {
@@ -3235,6 +3237,36 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.profileCarry = this.player.isFlying
                 ? carry.withoutStuckSpeed()
                 : carry.withOrWithoutStuckSpeed(this.lastRequiredStuckSpeed());
+    }
+
+    /**
+     * A tick without a position that the engine does not judge still ran Entity#move, which applied and cleared the
+     * stuck multiplier, and its inside-block pass set the multiplier of the blocks its box rests in, unless
+     * Player#makeStuckInBlock ran while the tick flew.
+     */
+    private void settleStuckSpeedOfUnjudgedTick(PredictionResult result, boolean flewThroughTravel) {
+        if (this.isClientSpectator()) return;
+        if (!(this.profileCarry instanceof JavaPredictionCarry carry)) return;
+        if (flewThroughTravel || this.player.isFlying) {
+            this.profileCarry = carry.withoutStuckSpeed();
+            return;
+        }
+        // While a correction waits, the position the tick rests at is a claim the server never held.
+        SetbackTeleportUtil setbacks = this.player.getSetbackTeleportUtil();
+        if (setbacks.isPendingSetback() || setbacks.shouldBlockMovement()) return;
+        SimulationContext context = result.getSimulationContext();
+        if (context == null
+                || context.getVehicle() != null
+                || carry.actor() != this.player.compensatedEntities.getSelf()
+                || !JavaMovementEngine.contextUsesExactEffects(context)) return;
+        var states = new ArrayList<JavaPredictionCarry.State>(carry.states().size());
+        for (var state : carry.states()) {
+            var effects = JavaInsideBlockEffects.atRest(this.player, result, state.fallDistance(), state.velocity());
+            var set = new JavaPredictionCarry.State(state.velocity(), effects.fallDistance(), effects.stuckSpeed());
+            if (!states.contains(set)) states.add(set);
+        }
+        if (states.isEmpty()) return;
+        this.profileCarry = new JavaPredictionCarry(carry.actor(), states.getFirst().fallDistance(), states);
     }
 
     private Vec3 lastRequiredStuckSpeed() {

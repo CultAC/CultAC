@@ -116,10 +116,7 @@ class JavaCobwebArrivalTickTest {
         try (var f = client.fixture()) {
             standInCobweb(f);
             f.input(FORWARD);
-            double z = 0.5 + ACCEL;
-            f.tick(new Vec3(0.5, FLOOR_Y, z), true);
-            z += ACCEL * FRICTION + ACCEL;
-            assertRejected(f.tick(new Vec3(0.5, FLOOR_Y, z), true), "Speed");
+            assertRejected(f.tick(new Vec3(0.5, FLOOR_Y, 0.5 + ACCEL), true), "Speed");
         }
     }
 

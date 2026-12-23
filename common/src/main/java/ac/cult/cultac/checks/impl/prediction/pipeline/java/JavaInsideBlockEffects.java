@@ -76,6 +76,31 @@ public final class JavaInsideBlockEffects {
                 callbacks);
     }
 
+    /**
+     * Entity#applyEffectsFromBlocks after a tick whose Entity#move recorded no movement: the single pass from
+     * oldPosition to position, both at {@code result}'s end in the actual pose, applied to {@code fallDistance} and
+     * {@code velocity}.
+     */
+    public static State atRest(CultPlayer player, PredictionResult result, double fallDistance, Vec3 velocity) {
+        var context = result.getSimulationContext();
+        PacketEntity actor =
+                context.getVehicle() == null ? context.getEntities().getSelf() : context.getVehicle();
+        if (actor.isDead || player.gamemode == GameMode.SPECTATOR) return new State(fallDistance, velocity, null);
+        SimpleCollisionBox to = context.getToActualPose(new SimpleCollisionBox());
+        SimpleCollisionBox from = to.copy();
+        // Entity#applyEffectsFromBlocks reads the ClientLevel, which holds the predictions the server never got.
+        boolean clientLevel = player.compensatedWorld.holdsClientOnly()
+                && player.compensatedWorld.showClientLevel(to.copy().inflate(1.0, 1.0, 1.0));
+        try {
+            if (!InsideBlockEffectScan.mayHaveEffects(player, from, to, false))
+                return new State(fallDistance, velocity, null);
+            Scan scan = new Scan(actor, context.getEnd(), from, to, Vec3.ZERO, null, true);
+            return resolve(player, result, scan, fallDistance, velocity, false, null);
+        } finally {
+            if (clientLevel) player.compensatedWorld.setClientOnlyView(false);
+        }
+    }
+
     /** The box holding every block {@link #scan}, {@link #resolve} and {@link #travelFall} read for {@code movement}. */
     public static SimpleCollisionBox reach(PredictionResult result, Vec3 movement) {
         var context = result.getSimulationContext();
