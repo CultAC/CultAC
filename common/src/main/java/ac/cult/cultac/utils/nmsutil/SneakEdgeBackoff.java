@@ -94,7 +94,12 @@ public final class SneakEdgeBackoff {
      * and step, the delta's y Player#maybeBackOffFromEdge reads. Null when the back-off is outside this model.
      */
     public static double[] backOffShift(
-            CultPlayer player, SimulationContext context, PredVector initial, PredVector start, Vec3 end) {
+            CultPlayer player,
+            SimulationContext context,
+            PredictionResult lastResult,
+            PredVector initial,
+            PredVector start,
+            Vec3 end) {
         if (!appliesTo(player)) {
             boolean released = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_6)
                     && !player.isBedrockMovement()
@@ -106,7 +111,8 @@ public final class SneakEdgeBackoff {
         if (risesWhole(initial, context) || fallsWhole(player, initial, context)) return whole();
         if (!appliesTo(player, start, context)
                 || !NO_STUCK_SPEED.equals(context.getLastStuckSpeed())
-                || context.getWorldData().getStuckSpeed().getUnknownStuckSpeedMultiplier() != null) {
+                // Entity#move applies the multiplier the previous tick's Entity#checkInsideBlocks set.
+                || VelocityCandidates.hasUnknownStuckSpeed(lastResult)) {
             return null;
         }
         boolean[] states = waterStates(context);

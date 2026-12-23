@@ -289,7 +289,7 @@ public final class VelocityCandidates {
         return applyPostMoveLivingFluidCurrent(player, result, Vec3.ZERO);
     }
 
-    private static boolean hasUnknownStuckSpeed(PredictionResult lastPrediction) {
+    static boolean hasUnknownStuckSpeed(PredictionResult lastPrediction) {
         return lastPrediction != null
                 && lastPrediction
                                 .getSimulationContext()

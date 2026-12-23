@@ -47,16 +47,25 @@ public class Sneaking implements UncertaintyHandler {
             SimpleCollisionBox pushes = hiddenPushes(lastResult, start);
             if (carried(lastResult, start)) {
                 double[] shift =
-                        SneakEdgeBackoff.backOffShift(player, context, result.getInitialStartingVel(), start, end);
+                        SneakEdgeBackoff.backOffShift(
+                                    player, context, lastResult, result.getInitialStartingVel(), start, end);
                 if (shift != null) {
                     PredVector shifted = SneakEdgeBackoff.shifted(start, shift);
                     return pushes == null ? shifted : withHiddenPushes(
-                                    player, context, result.getInitialStartingVel(), shifted, start, pushes, end);
+                                    player,
+                                    context,
+                                    lastResult,
+                                    result.getInitialStartingVel(),
+                                    shifted,
+                                    start,
+                                    pushes,
+                                    end);
                 }
             } else {
                 if (hidesNothing(lastResult, lastOnEdge, start)) {
                     double[] shift =
-                            SneakEdgeBackoff.backOffShift(player, context, result.getInitialStartingVel(), start, end);
+                            SneakEdgeBackoff.backOffShift(
+                                    player, context, lastResult, result.getInitialStartingVel(), start, end);
                     if (shift != null && SneakEdgeBackoff.reproducesMove(shift)) {
                         return SneakEdgeBackoff.shifted(start, shift);
                     }
@@ -119,6 +128,7 @@ public class Sneaking implements UncertaintyHandler {
     private static PredVector withHiddenPushes(
             CultPlayer player,
             SimulationContext context,
+            PredictionResult lastResult,
             PredVector initial,
             PredVector shifted,
             PredVector start,
@@ -135,7 +145,8 @@ public class Sneaking implements UncertaintyHandler {
                     if (x == 0.0D && z == 0.0D) continue;
                     PredVector pushed =
                             start.withXYZ(start.x + x, start.y, start.z + z, "Sneaking hidden pushes");
-                    double[] shift = SneakEdgeBackoff.backOffShift(player, context, initial, pushed, end);
+                    double[] shift =
+                            SneakEdgeBackoff.backOffShift(player, context, lastResult, initial, pushed, end);
                     if (shift == null) continue;
                     PredVector backedOff = SneakEdgeBackoff.shifted(pushed, shift);
                     double distance = distance(backedOff, added, end);
