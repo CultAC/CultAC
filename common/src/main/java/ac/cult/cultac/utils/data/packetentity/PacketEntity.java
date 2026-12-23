@@ -1249,6 +1249,7 @@ public class PacketEntity {
         return aiStepInterpolationHandler
                 && oldPacketLocation == null
                 && newPacketLocation != null
+                && !holdsSpawnLocation()
                 && !newPacketLocation.usesSteppedInterpolation()
                 && newPacketLocation.interpolatesFromPhysicalAfterClientTick();
     }
