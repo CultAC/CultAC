@@ -37,6 +37,7 @@ import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.InventoryStorage;
 import ac.cult.cultac.utils.inventory.ItemTypes;
 import ac.cult.cultac.utils.inventory.ItemUtil;
+import ac.cult.cultac.utils.inventory.UnsentSlotDrop;
 import ac.cult.cultac.utils.inventory.inventory.AbstractContainerMenu;
 import ac.cult.cultac.utils.inventory.inventory.GenericContainerMenu;
 import ac.cult.cultac.utils.inventory.inventory.MenuType;
@@ -65,6 +66,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     public int stateID = 0; // Player inventory state ID. Don't mess up the last sent state ID by changing it.
     // What the server sent or silently accepted; resynchronization resends only from this.
     private final ServerInventoryView serverView = new ServerInventoryView();
+    private final UnsentSlotDrop unsentSlotDrop = new UnsentSlotDrop();
     private boolean lastClickMirrored;
     private int observedWindowId;
     private AbstractContainerMenu observedMenu;
@@ -76,8 +78,8 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     public CompensatedInventory(CultPlayer playerData) {
         super(playerData);
 
-        InventoryStorage storage =
-                new ac.cult.cultac.utils.lists.CorrectingPlayerInventoryStorage(playerData, Inventory.STORAGE_SIZE);
+        InventoryStorage storage = new ac.cult.cultac.utils.lists.CorrectingPlayerInventoryStorage(
+                playerData, Inventory.STORAGE_SIZE, unsentSlotDrop);
         inventory = new Inventory(playerData, storage);
 
         menu = inventory;
@@ -1055,10 +1057,28 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         SimItemStack held = afterDrop(previous, wholeStack);
         if (held.isEmpty()) {
             inventory.setHeldItem(null);
+            if (!previous.isEmpty() && dropsBeforeSendingItsSlot()) {
+                unsentSlotDrop.dropped(
+                        inventory.selected + Inventory.HOTBAR_OFFSET,
+                        previous,
+                        player.packetStateData.acceptedClientTick);
+            }
         } else {
             inventory.setHeldItem(held);
             carryPossibleChange(previous, held);
         }
+    }
+
+    /** From 26.3 MultiPlayerGameMode#dropItem calls ensureHasSentCarriedItem before it sends the drop. */
+    private boolean dropsBeforeSendingItsSlot() {
+        return !player.isBedrockMovement() && player.getClientVersion().isOlderThan(ClientVersion.V_26_3);
+    }
+
+    /** Settles an {@link UnsentSlotDrop} from the selected slot when the client uses its main hand. */
+    public void settleUnsentSlotDrop() {
+        if (!getHeldItem().isEmpty()) return;
+        SimItemStack dropped = unsentSlotDrop.droppedFrom(inventory.selected + Inventory.HOTBAR_OFFSET);
+        if (dropped != null) inventory.setHeldItem(dropped);
     }
 
     /** Inventory#removeFromSelected: the whole stack, or one item. */
@@ -1077,6 +1097,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     public void onSetCarriedItem(
             PacketReceiveEvent<ServerboundSetCarriedItem> event, CultPlayer player, ServerboundSetCarriedItem packet) {
         selectHotbarSlot(packet.slot());
+        unsentSlotDrop.carried(packet.slot() + Inventory.HOTBAR_OFFSET, player.packetStateData.acceptedClientTick);
         player.compensatedWorld.unsentSlotStart().carried(packet.slot());
         // A claim after the tick's first cannot name a slot the previous Player#tick saw.
         if (player.packetStateData.carriedItemClaimedThisClientTick) return;

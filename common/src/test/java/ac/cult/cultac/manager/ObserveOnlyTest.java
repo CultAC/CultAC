@@ -53,6 +53,7 @@ import ac.cult.cultac.utils.latency.CompensatedEntities.EntityMap;
 import ac.cult.cultac.utils.latency.CompensatedInventory;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.inventory.UnsentSlotDrop;
 import ac.cult.cultac.utils.lists.CorrectingPlayerInventoryStorage;
 import ac.cult.cultac.utils.math.TrigHandler;
 import ac.cult.cultac.utils.math.Vec3;
@@ -424,7 +425,7 @@ class ObserveOnlyTest {
             CompensatedInventory inventory = mock(CompensatedInventory.class);
             when(player.getInventory()).thenReturn(inventory);
             when(inventory.settledServerSlot(36)).thenReturn(OfflineCultTestBootstrap.item("minecraft:stone"));
-            CorrectingPlayerInventoryStorage storage = new CorrectingPlayerInventoryStorage(player, 46);
+            CorrectingPlayerInventoryStorage storage = new CorrectingPlayerInventoryStorage(player, 46, new UnsentSlotDrop());
             try (var ignored = observing(player, observeOnly)) {
                 assertEquals(true, sync.invoke(storage, 36));
             }
