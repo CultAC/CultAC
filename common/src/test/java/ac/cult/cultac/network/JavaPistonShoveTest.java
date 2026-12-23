@@ -1,8 +1,10 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
+import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -19,6 +21,8 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 
 class JavaPistonShoveTest {
@@ -134,6 +138,65 @@ class JavaPistonShoveTest {
             assertExact(f.tick(recorded(206.05563122046914, 63.0, 230.74483021100835), true));
             assertExact(f.tick(recorded(205.9523990415723, 63.0, 230.70664389368253), true));
         }
+    }
+
+    /**
+     * A firing west piston shoves the player onto the slab beside it, a step with a requested y of zero. Before 26.2
+     * Entity#move then runs Block#updateEntityMovementAfterFallOn, so the next travel requests no y and ends off the
+     * ground. From 26.2 no axis was cut, the falling y stays, and the travel lands.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2"})
+    void aStepFromAPistonShoveLeavesTheGroundOnlyBefore26_2(ClientVersion version) throws Exception {
+        try (var f = besideASlab(version)) {
+            firePiston(f);
+            assertExact(f.tick(BESIDE_SLAB, true));
+            assertExact(f.tick(ON_SLAB, version == ClientVersion.V_26_2));
+        }
+    }
+
+    @Test
+    void leavingTheGroundInThatStepFlagsFrom26_2() throws Exception {
+        try (var f = besideASlab(ClientVersion.V_26_2)) {
+            firePiston(f);
+            assertExact(f.tick(BESIDE_SLAB, true));
+            assertRejected(f.tick(ON_SLAB, false), "GroundSpoof");
+        }
+    }
+
+    @Test
+    void theSameRiseWithoutAShoveFlags() throws Exception {
+        try (var f = besideASlab(ClientVersion.V_1_21_11)) {
+            assertExact(f.tick(BESIDE_SLAB, true));
+            assertFalse(f.tick(ON_SLAB, false).getFlags().isEmpty());
+        }
+    }
+
+    private static final Vec3 BESIDE_SLAB = new Vec3(0.5, FLOOR_Y, 0.5);
+    private static final Vec3 ON_SLAB = new Vec3(0.5 - (PLAYER_HALF_WIDTH + 0.01), FLOOR_Y + 0.5, 0.5);
+
+    private static JavaTickFixture besideASlab(ClientVersion version) throws Exception {
+        var f = new JavaTickFixture();
+        JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+        f.player.compensatedWorld.updateBlock(
+                new BlockPos(-1, FLOOR_Y, 0),
+                REGISTRY.block("minecraft:smooth_stone_slab").defaultState());
+        f.player.compensatedWorld.updateBlock(new BlockPos(1, FLOOR_Y, 0), piston("west"));
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        f.place(BESIDE_SLAB, new Vec3(0, JavaTickFixture.RESTING_Y, 0));
+        f.player.onGround = true;
+        f.player.lastOnGround = true;
+        f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
+        f.input(NOKEYS);
+        assertExact(f.tick(BESIDE_SLAB, true));
+        return f;
+    }
+
+    private static void firePiston(JavaTickFixture f) {
+        JavaPistonSlimeLaunchTest.blockEvent(
+                f, new BlockPos(1, FLOOR_Y, 0), 0, Direction.WEST.get3DDataValue(), piston("west"));
     }
 
     /**

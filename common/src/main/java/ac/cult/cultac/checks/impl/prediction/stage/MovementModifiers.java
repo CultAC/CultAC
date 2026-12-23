@@ -9,6 +9,7 @@ import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPush;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.TransactionVel;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
@@ -151,6 +152,7 @@ public class MovementModifiers {
 
         EntityPush.addVehiclePushCandidates(player, start, state, lastResult);
         addFireworkBoosts(player, start, state);
+        addPistonStep(player, start, state);
 
         // To prevent trying to add a million vectors, we limit the overridden vels
         List<TransactionVel> overriddenVels = player.checkManager.getKnockbackHandler().overriddenVels;
@@ -230,6 +232,24 @@ public class MovementModifiers {
                 }
             }
             player.trigHandler.toggleShitMath();
+        }
+    }
+
+    /**
+     * PistonMovingBlockEntity#moveEntityByPiston shoves with no y, so an Entity#move that steps the player up collides
+     * vertically and, before 26.2, Block#updateEntityMovementAfterFallOn zeroes the y of deltaMovement before this
+     * travel. From 26.2 Entity#move changes deltaMovement only where the requested y or a horizontal axis was cut.
+     */
+    private static void addPistonStep(CultPlayer player, List<PredVector> start, SimulationContext state) {
+        if (player.isBedrockMovement()
+                || state.getVehicle() != null
+                || state.getEnd().y <= state.getStart().y
+                || state.getVersion().isNewerThanOrEquals(ClientVersion.V_26_2)) return;
+        SimpleCollisionBox shove = state.getWorldData().getPistonPushes().getPistonPush();
+        if (shove.minX == 0.0D && shove.maxX == 0.0D && shove.minZ == 0.0D && shove.maxZ == 0.0D) return;
+        for (int i = 0, size = start.size(); i < size; i++) {
+            PredVector vector = start.get(i);
+            if (vector.y != 0.0D) start.add(vector.withY(0.0D, "Piston Step"));
         }
     }
 
