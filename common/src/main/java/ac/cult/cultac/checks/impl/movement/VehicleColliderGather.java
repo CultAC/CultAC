@@ -39,6 +39,20 @@ final class VehicleColliderGather {
         return gathers(player, result, movements, false);
     }
 
+    /** Whether vanilla's Entity#collide may gather the world border for a movement in {@code movements}. */
+    static boolean mayGatherBorderAsVanilla(CultPlayer player, PredictionResult result, SimpleCollisionBox movements) {
+        return vanillaBorder(player, result, movements) != DesyncStatus.FALSE;
+    }
+
+    private static DesyncStatus vanillaBorder(
+            CultPlayer player, PredictionResult result, SimpleCollisionBox movements) {
+        Vec3 start = result.getSimulationContext().getStart();
+        SimpleCollisionBox box = result.getSimulationContext().getFromActualPose();
+        return player.checkManager
+                .getWorldBorder()
+                .isInsideCloseToBorder(start.x, start.z, bbMax(box, 0.0D, 0.0D, 0.0D, 0.0D), bbMax(box, movements));
+    }
+
     /** Whether the client may run Lithium's border gather: a boat on 1.21.11 or later. */
     static boolean mayRunLithium(CultPlayer player, PredictionResult result) {
         PacketEntity vehicle = result.getSimulationContext().getVehicle();
@@ -60,8 +74,7 @@ final class VehicleColliderGather {
         double sharedZ = shared(movements.minZ, movements.maxZ);
         SimpleCollisionBox certain = box.copy().expandToCoordinate(sharedX, sharedY, sharedZ);
         PacketWorldBorder worldBorder = player.checkManager.getWorldBorder();
-        DesyncStatus border = worldBorder.isInsideCloseToBorder(
-                start.x, start.z, bbMax(box, 0.0D, 0.0D, 0.0D, 0.0D), bbMax(box, movements));
+        DesyncStatus border = vanillaBorder(player, result, movements);
         if (border == DesyncStatus.TRUE
                 && lithium
                 && worldBorder.lithiumGathers(box, certain, reach, box.copy().offset(result.getTarget()))

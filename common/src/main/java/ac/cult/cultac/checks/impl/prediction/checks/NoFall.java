@@ -123,7 +123,7 @@ public class NoFall implements EngineCheck {
         Boolean moved = JavaRootGround.after(player, result);
         if (moved == null) return;
         boolean reported = player.packetStateData.vehicleMovementReportedOnGround;
-        if (reported == moved || VehiclePredictionRunner.groundFollowsClockLerpedBorder(player, result)) return;
+        if (reported == moved || VehiclePredictionRunner.groundFollowsBorderGather(player, result, reported)) return;
         result.addFlag(player.checkManager.getListener(NoFallPseudo.class), () -> String.valueOf(reported), 0.1);
         result.setDesiredOnGround(moved);
     }
