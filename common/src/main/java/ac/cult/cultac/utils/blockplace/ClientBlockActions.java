@@ -60,7 +60,7 @@ public final class ClientBlockActions {
         if (look.yawIsLastSent()) player.lookPlaceRecheck.predicted(place, look.action(), prediction, look.yaw());
         apply(player, prediction, place);
         predictUseOnSwing(player, prediction, place);
-        debugPlacement(player, prediction, place.getItemStack(), place);
+        placed(player, prediction, place.getItemStack(), place);
         return prediction;
     }
 
@@ -127,7 +127,7 @@ public final class ClientBlockActions {
                 before.clientVersion());
         var prediction = simulate(binding, action, input);
         apply(player, prediction, place);
-        debugPlacement(player, prediction, place.getItemStack(), place);
+        placed(player, prediction, place.getItemStack(), place);
         return prediction;
     }
 
@@ -152,7 +152,7 @@ public final class ClientBlockActions {
             if (ClientBundleDrops.isBundle(item) && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2))
                 player.bundleDrops.started(hand, item);
         }
-        debugPlacement(player, prediction, item, null);
+        placed(player, prediction, item, null);
         return prediction;
     }
 
@@ -255,23 +255,31 @@ public final class ClientBlockActions {
         return changes;
     }
 
-    private static void debugPlacement(CultPlayer player, Prediction prediction, SimItemStack item, BlockPlace place) {
+    private static void placed(CultPlayer player, Prediction prediction, SimItemStack item, BlockPlace place) {
+        BlockPos cell = placedCell(prediction, item, place);
+        if (cell == null) return;
+        player.visibilityDebug.onBlockPlaced(cell);
+        player.compensatedWorld.declaredPlacements().placed(cell, item);
+    }
+
+    /** The cell BlockItem#place filled with the block of {@code item}, or {@code null} for any other outcome. */
+    private static @Nullable BlockPos placedCell(Prediction prediction, SimItemStack item, BlockPlace place) {
         var result = prediction.result();
         if (result.decline() != null
                 || !result.accepted()
                 || !result.interaction().itemInteraction()
                 || item.definition().block().isEmpty()
-                || prediction.writes().isEmpty()) return;
+                || prediction.writes().isEmpty()) return null;
         // BlockItem.placeBlock writes the placed cell before its neighbor/secondary writes.
         var first = prediction.writes().getFirst();
         // A non-replaceable clicked block is interacted with; placement targets the adjacent cell.
         if (place != null && !place.isReplaceClicked() && first.getKey().equals(place.getPlacedAgainstBlockLocation()))
-            return;
+            return null;
         var placed = DataTables.defaults().registry().block(first.getValue());
         // Successful block interactions can also write state while a block item is held.
         if (!item.definition().block().equals(placed.key())
-                && !item.definition().key().equals(placed.bindings().get("asItem"))) return;
-        player.visibilityDebug.onBlockPlaced(first.getKey());
+                && !item.definition().key().equals(placed.bindings().get("asItem"))) return null;
+        return first.getKey();
     }
 
     /** The existing dig caller has already resolved instant/completed destruction. */
