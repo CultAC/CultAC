@@ -409,8 +409,12 @@ public class PacketPlayerRespawn {
             final BadPacketsE badPacketsE = player.checkManager.getListener(BadPacketsE.class);
             badPacketsE.handleRespawn(); // Reminder ticks reset
             player.checkManager.getListener(BadPacketsG.class).handleRespawn();
-            player.checkManager.getKnockbackHandler().exempt();
-            player.checkManager.getExplosionHandler().exempt();
+            // The copied delta movement holds every impulse handled since the last tick. The new LocalPlayer spends it on
+            // its first tick, once the level has loaded.
+            if (!keepEntityData || player.isBedrockMovement()) {
+                player.checkManager.getKnockbackHandler().exempt();
+                player.checkManager.getExplosionHandler().exempt();
+            }
 
             if (setbacks.isDebug()) {
                 LogUtil.info(player.getName() + " respawned! World=" + worldName + " DimensionName=" + dimension);

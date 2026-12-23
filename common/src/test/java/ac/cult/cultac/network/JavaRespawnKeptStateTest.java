@@ -12,10 +12,12 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketSelfMetadataListener;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundRespawn;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.Relative;
@@ -27,6 +29,8 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 
 /**
@@ -39,6 +43,10 @@ class JavaRespawnKeptStateTest {
             new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final Vec3 START = new Vec3(0.5, FLOOR_Y, -4.5);
     private static final Vec3 GROUNDED = new Vec3(0, -0.0784000015258789, 0);
+    private static final ServerboundPlayerInput NONE =
+            new ServerboundPlayerInput(false, false, false, false, false, false, false);
+    /** The recorded set_entity_motion. */
+    private static final Vec3 KNOCKBACK = new Vec3(0.025941524751266654, 0.36080083012879194, -0.46755783434047493);
     private static final int KEEP_ALL =
             ClientboundRespawn.KEEP_ATTRIBUTE_MODIFIERS | ClientboundRespawn.KEEP_ENTITY_DATA;
 
@@ -134,8 +142,88 @@ class JavaRespawnKeptStateTest {
         }
     }
 
+    /**
+     * A recorded change of dimension: the knockback of a hit is handled together with the respawn behind it, before the
+     * old LocalPlayer ticks again. LocalPlayer#tick waits for the level to load, so the first move is that velocity.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aVelocityHandledBeforeAKeptDataRespawnMovesTheFirstLoadedTick(ClientVersion client) throws Exception {
+        try (var f = fixture(client)) {
+            f.velocity(KNOCKBACK);
+            loadAfterRespawn(f, KEEP_ALL);
+
+            PredictionResult first = f.tick(START.add(KNOCKBACK), false);
+            assertTrue(exact(first), describe(first));
+            PredictionResult second = f.tick(START.add(KNOCKBACK).add(afterAirTick(KNOCKBACK)), false);
+            assertTrue(exact(second), describe(second));
+            assertEquals(0.0, f.player.checkManager.getKnockbackHandler().getViolations());
+        }
+    }
+
+    /** ClientPacketListener#handleExplosion adds its knockback to the delta movement the respawn copies. */
+    @Test
+    void anExplosionHandledBeforeAKeptDataRespawnMovesTheFirstLoadedTick() throws Exception {
+        try (var f = fixture()) {
+            f.input(NONE);
+            f.explode(KNOCKBACK);
+            loadAfterRespawn(f, KEEP_ALL);
+
+            PredictionResult first = f.tick(START.add(GROUNDED).add(KNOCKBACK), false);
+            assertTrue(exact(first), describe(first));
+        }
+    }
+
+    @Test
+    void ignoringAVelocityHandledBeforeAKeptDataRespawnFlags() throws Exception {
+        try (var f = fixture()) {
+            f.input(NONE);
+            f.velocity(KNOCKBACK);
+            loadAfterRespawn(f, KEEP_ALL);
+
+            f.tick(START, true);
+            assertTrue(f.player.checkManager.getKnockbackHandler().getViolations() > 0.0);
+        }
+    }
+
+    /** Without KEEP_ENTITY_DATA the new LocalPlayer starts at rest. */
+    @Test
+    void aRespawnWithoutKeptDataDropsAVelocity() throws Exception {
+        try (var f = fixture()) {
+            f.input(NONE);
+            f.velocity(KNOCKBACK);
+            loadAfterRespawn(f, 0);
+
+            PredictionResult moved = f.tick(START.add(KNOCKBACK), false);
+            assertFalse(exact(moved), describe(moved));
+        }
+    }
+
+    /** A respawn sent right behind the last packets, and the ticks LocalPlayer#tick skips until the level has loaded. */
+    private static void loadAfterRespawn(JavaTickFixture f, int dataToKeep) {
+        respawn(f, dataToKeep);
+        f.playerPosition(START, Vec3.ZERO, Set.of(Relative.DELTA_X, Relative.DELTA_Y, Relative.DELTA_Z));
+        for (int tick = 0; tick < 3; tick++) f.tickEnd();
+        f.player.packetStateData.playerLoadedIntoLevel = true;
+    }
+
+    private static Vec3 afterAirTick(Vec3 move) {
+        return new Vec3(move.x * 0.91F, (move.y - 0.08) * 0.98F, move.z * 0.91F);
+    }
+
     private static JavaTickFixture fixture() throws Exception {
-        var f = new JavaTickFixture();
+        return fixture(new JavaTickFixture());
+    }
+
+    private static JavaTickFixture fixture(ClientVersion client) throws Exception {
+        JavaTickFixture f = fixture(new JavaTickFixture(ProtocolVersion.of(client.getProtocolVersion()), client));
+        f.input(NONE);
+        return f;
+    }
+
+    private static JavaTickFixture fixture(JavaTickFixture f) {
         f.player.entityID = 7;
         f.player.nettyScheduler.removeScheduler();
         Mockito.when(f.fixture.user.getPlayer().getWorld()).thenReturn(Mockito.mock(PlatformWorld.class));
