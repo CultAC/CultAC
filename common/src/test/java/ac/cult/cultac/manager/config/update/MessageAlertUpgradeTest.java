@@ -32,7 +32,7 @@ class MessageAlertUpgradeTest {
                     .deserialize(format.replace("%command%", "gladiator").replace("%player%", "Alice"));
             assertTrue(hasSpectate(rendered));
         }
-        assertEquals(5, updated.get("config-version"));
+        assertEquals(6, updated.get("config-version"));
     }
 
     @Test
@@ -48,18 +48,18 @@ class MessageAlertUpgradeTest {
 
         assertEquals(format, updated.get("alerts-format"));
         String suspected = (String) updated.get("alerts-format-suspected");
-        assertTrue(suspected.contains("is suspected of cheating!"), suspected);
+        assertTrue(suspected.contains("is suspected of cheating!%categories%"), suspected);
         Component rendered = MiniMessage.miniMessage()
                 .deserialize(suspected.replace("%command%", "gladiator").replace("%player%", "Alice"));
         assertTrue(hasSpectate(rendered));
-        assertEquals(5, updated.get("config-version"));
+        assertEquals(6, updated.get("config-version"));
     }
 
     @Test
     void messagesTheOperatorAddedSurviveTheUpgrade() throws Exception {
         Map<String, Object> updated = upgradeV4("en", Map.of("alerts-format-staff", "%player% needs a look"));
         assertEquals("%player% needs a look", updated.get("alerts-format-staff"));
-        assertEquals(5, updated.get("config-version"));
+        assertEquals(6, updated.get("config-version"));
     }
 
     @Test
@@ -75,7 +75,27 @@ class MessageAlertUpgradeTest {
     void aTranslatedFileKeepsTheOperatorsSuspectedFormat() throws Exception {
         Map<String, Object> updated = upgradeV4("de", Map.of("alerts-format-suspected", "%player% ist verdächtig"));
         assertEquals("%player% ist verdächtig", updated.get("alerts-format-suspected"));
-        assertEquals(5, updated.get("config-version"));
+        assertEquals(6, updated.get("config-version"));
+    }
+
+    @Test
+    void aV5FilesShippedSuspectedWordingGainsTheCategoriesAndKeepsItsOwnStyle() throws Exception {
+        Map<String, Object> updated = upgradeFrom(
+                5, "en", Map.of("alerts-format-suspected", "%prefix% &r&f%player% &cis suspected of cheating!"));
+        assertEquals(
+                "%prefix% &r&f%player% &cis suspected of cheating!%categories%",
+                updated.get("alerts-format-suspected"));
+        assertEquals(6, updated.get("config-version"));
+    }
+
+    @Test
+    void aV5FilesOwnSuspectedWordingStaysAsItIs() throws Exception {
+        for (String own : new String[] {
+            "%player% needs a look", "%categories% %player% is suspected of cheating!", "is suspected of cheating! %vl%"
+        }) {
+            Map<String, Object> updated = upgradeFrom(5, "en", Map.of("alerts-format-suspected", own));
+            assertEquals(own, updated.get("alerts-format-suspected"));
+        }
     }
 
     @Test
@@ -95,9 +115,14 @@ class MessageAlertUpgradeTest {
     }
 
     private Map<String, Object> upgradeV4(String language, Map<String, Object> messages) throws Exception {
+        return upgradeFrom(4, language, messages);
+    }
+
+    private Map<String, Object> upgradeFrom(int version, String language, Map<String, Object> messages)
+            throws Exception {
         Path file = directory.resolve("messages.yml");
         Map<String, Object> data = new LinkedHashMap<>(messages);
-        data.put("config-version", 4);
+        data.put("config-version", version);
         data.put("config-flavor", "V2");
         Files.writeString(file, new Yaml().dump(data));
         var results = new ConfigUpdater(CultConfigSpecs.class, Logger.getAnonymousLogger())

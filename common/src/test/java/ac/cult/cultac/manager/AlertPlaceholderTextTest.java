@@ -8,6 +8,7 @@ import static org.mockito.Mockito.*;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.impl.cloud.CloudCombatExperimental;
 import ac.cult.cultac.checks.CheckInfo;
 import ac.cult.cultac.manager.config.EnglishDefaults;
 import ac.cult.cultac.network.routing.PlainPlaceholders;
@@ -85,7 +86,11 @@ class AlertPlaceholderTextTest {
         when(config.getStringElse(eq("alerts-format-proxy"), anyString())).thenReturn(format);
         when(config.getStringListElse(eq("Punishments"), any())).thenReturn((List) List.of(
                 new LinkedHashMap<>(Map.of("checks", List.of("alerttextprobe"), "commands", List.of(commands)))));
+        run(verbose, check);
+    }
 
+    /** One flag of {@code check} through the groups {@link #config} holds. */
+    private void run(String verbose, Check check) throws ReflectiveOperationException {
         var external = CultAPI.INSTANCE.getExternalAPI();
         Map<String, Function<GrimUser, String>> registered = new LinkedHashMap<>();
         for (String key : List.of("%player%", "%brand%"))
@@ -100,6 +105,34 @@ class AlertPlaceholderTextTest {
         } finally {
             registered.forEach(external::registerVariable);
         }
+    }
+
+    /** The shipped suspected alert for one flag of a cloud check raised with {@code categories}. */
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private Component suspected(String name, String... categories) throws ReflectiveOperationException {
+        clearInvocations(player);
+        when(player.getName()).thenReturn(name);
+        CloudCombatExperimental check = new CloudCombatExperimental(player);
+        when(player.isDisabled()).thenReturn(true);
+        check.raise(List.of(categories));
+        when(player.isDisabled()).thenReturn(false);
+        doReturn(List.of(check)).when(player).getChecks();
+        when(config.getBooleanElse("test-mode", false)).thenReturn(true);
+        when(config.getStringElse(anyString(), anyString())).thenAnswer(asked -> asked.getArgument(1));
+        when(config.getStringListElse(eq("Punishments"), any()))
+                .thenReturn((List) List.of(new LinkedHashMap<>(Map.of(
+                        "checks",
+                        List.of("CloudCombat"),
+                        "commands",
+                        List.of("1:0 [alert:alerts-format-suspected]")))));
+        run("", check);
+        var sent = ArgumentCaptor.forClass(Component.class);
+        verify(player).sendMessage(sent.capture());
+        return sent.getValue();
+    }
+
+    private static String text(Component component) {
+        return PlainTextComponentSerializer.plainText().serialize(component);
     }
 
     private static void collect(Component component, List<ClickEvent> clicks, List<String> insertions) {
@@ -122,6 +155,36 @@ class AlertPlaceholderTextTest {
         List<ClickEvent> clicks = new ArrayList<>();
         collect(component, clicks, new ArrayList<>());
         return clicks;
+    }
+
+    @Test
+    void aSuspectedAlertListsTheCategoriesInParentheses() throws ReflectiveOperationException {
+        assertTrue(text(suspected("Steve", "Triggerbot")).endsWith("Steve is suspected of cheating! (Triggerbot)"));
+        Component alert = suspected("Steve", "Triggerbot", "AimAssist", "Crystal Aura");
+        assertTrue(text(alert).endsWith("Steve is suspected of cheating! (Triggerbot, AimAssist, Crystal Aura)"));
+        assertEquals(1, clicks(alert).size());
+    }
+
+    @Test
+    void aSuspectedAlertWithoutCategoriesReadsWithoutParentheses() throws ReflectiveOperationException {
+        assertTrue(text(suspected("Steve")).endsWith("Steve is suspected of cheating!"));
+    }
+
+    @Test
+    void aSuspectedAlertShowsCategoriesPastTheLineOnHover() throws ReflectiveOperationException {
+        assertTrue(text(suspected("Steve", "A", "B", "C", "D")).endsWith("cheating! (A, B, C, D)"));
+        Component alert = suspected("Steve", "A", "B", "C", "D", "E", "F");
+        assertTrue(text(alert).endsWith("cheating! (A, B, C, D, +2 more)"), text(alert));
+        assertTrue(hoverTexts(alert).contains("E\nF"), hoverTexts(alert).toString());
+    }
+
+    @Test
+    void aCategoryInASuspectedAlertIsShownAsWritten() throws ReflectiveOperationException {
+        String odd = "<click:run_command:'/x'>&c%player%\"";
+        Component alert = suspected("Steve", odd, "B", "C", "D", odd);
+        assertTrue(text(alert).endsWith("cheating! (" + odd + ", B, C, D, +1 more)"), text(alert));
+        assertTrue(hoverTexts(alert).contains(odd), hoverTexts(alert).toString());
+        assertEquals(1, clicks(alert).size());
     }
 
     @Test

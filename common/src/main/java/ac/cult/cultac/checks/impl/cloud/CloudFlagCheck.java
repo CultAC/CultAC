@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.cloud;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.type.CheckListener;
 import ac.cult.cultac.player.CultPlayer;
+import java.util.List;
 import java.util.Map;
 import org.jetbrains.annotations.Nullable;
 
@@ -22,6 +23,8 @@ public abstract class CloudFlagCheck extends Check implements CheckListener {
             "CloudExploit", CloudExploit.class,
             "CloudExploitExperimental", CloudExploitExperimental.class);
 
+    private volatile List<String> categories = List.of();
+
     protected CloudFlagCheck(CultPlayer player) {
         super(player);
     }
@@ -40,7 +43,18 @@ public abstract class CloudFlagCheck extends Check implements CheckListener {
 
     /** One violation for a flag the service sent, on the player's packet thread. */
     public final boolean raise() {
+        return raise(List.of());
+    }
+
+    /** As {@link #raise()}, for a flag sent with the {@code categories} the player is suspected of. */
+    public final boolean raise(List<String> categories) {
+        this.categories = categories;
         return flag();
+    }
+
+    /** The categories the service sent with the latest flag, the flag's own first; empty when it sent none. */
+    public final List<String> categories() {
+        return categories;
     }
 
     /** The check the service's flag id names; null for an id this version does not know. */

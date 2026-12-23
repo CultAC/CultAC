@@ -371,6 +371,10 @@ Selectors match check names as case-insensitive substrings, so `CloudCombat` alo
 `CloudCombatExperimental`. A `!` entry removes every check whose name contains it, wherever it stands in the list, so
 `"!Experimental"` keeps the group to the stable flags.
 
+`[alert:alerts-format-suspected]` alerts staff that the player is suspected of cheating. Its `%categories%` in
+`messages.yml` names what the service suspects them of, such as ` (Triggerbot, AimAssist)`: the flag's own category
+first, at most four, the rest on hover. It is empty when the service names none.
+
 ## Commands
 
 | Command | Permission | What it does |

@@ -10,13 +10,19 @@ import ac.cult.cultac.cloud.Pace;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.LogThrottle;
 import ac.cult.cultac.utils.anticheat.LogUtil;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import io.netty.util.concurrent.EventExecutor;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -56,8 +62,16 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
     private static final Pace<UUID> PACE = new Pace<>(3_600_000, MAX_PER_PLAYER_HOUR);
     private static final Kind KIND = new Kind("Cloud flags", "cloud-flags", "flags", "flag");
 
-    /** One pending flag: its id, the player and the flag's check name. */
-    public record Flag(String id, UUID player, String flag) {}
+    /** The most categories read from a flag, and the most characters of each. */
+    static final int MAX_CATEGORIES = 32;
+
+    static final int MAX_CATEGORY = 40;
+
+    /**
+     * One pending flag: its id, the player, the flag's check name and the display names of the categories the player is
+     * suspected of, the flag's own first; none when the service names none.
+     */
+    public record Flag(String id, UUID player, String flag, List<String> categories) {}
 
     /** Where flags are raised: whether a player is connected here, and their check on their packet thread. */
     interface Host {
@@ -182,7 +196,7 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
                             return;
                         }
                         try {
-                            refused.set(!check.raise());
+                            refused.set(!check.raise(flag.categories()));
                             raised.complete(true);
                         } catch (RuntimeException failure) {
                             raised.completeExceptionally(failure);
@@ -223,7 +237,19 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
                 || player == null
                 || !ID.matcher(player).matches()
                 || name == null) return null;
-        return new Flag(id, UUID.fromString(player), name);
+        return new Flag(id, UUID.fromString(player), name, categories(flag));
+    }
+
+    private static List<String> categories(JsonObject flag) {
+        if (!(flag.get("categories") instanceof JsonArray sent)) return List.of();
+        Set<String> categories = new LinkedHashSet<>();
+        for (JsonElement category : sent) {
+            if (categories.size() == MAX_CATEGORIES) break;
+            if (!(category instanceof JsonPrimitive name) || !name.isString()) continue;
+            String line = LogThrottle.oneLine(name.getAsString().replace("%", "").strip(), MAX_CATEGORY);
+            if (!line.isEmpty()) categories.add(line);
+        }
+        return List.copyOf(categories);
     }
 
     /** The running platform: a player is online here while CultAC tracks them on a connection this instance holds. */
