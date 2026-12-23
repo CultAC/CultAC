@@ -25,6 +25,7 @@ public final class ClientItemUseState {
      * (LocalPlayer#isSlowDueToUsingItem from 1.21.11). {@code multipliers} holds every LocalPlayer#modifyInput
      * item-use multiplier the client may travel with: 1 while it may not be using, each use it may hold, and the
      * outstanding one. The legal, required and slowest multipliers are among them.
+     * {@code endedMultiplier} is that of a use that ended a few client ticks ago, 1 without one.
      */
     public record Snapshot(
             long session,
@@ -38,7 +39,8 @@ public final class ClientItemUseState {
             boolean definitelyUsing,
             boolean possiblyUsing,
             boolean possiblyBlocksSprint,
-            List<Float> multipliers) {
+            List<Float> multipliers,
+            float endedMultiplier) {
         public static final Snapshot NONE = new Snapshot(0, -1, -1, 1, 1, 1, true, false, false, false, false);
 
         public Snapshot {
@@ -70,7 +72,8 @@ public final class ClientItemUseState {
                     definitelyUsing,
                     possiblyUsing,
                     possiblyBlocksSprint,
-                    distinct(legalMultiplier, requiredMultiplier, slowestMultiplier));
+                    distinct(legalMultiplier, requiredMultiplier, slowestMultiplier),
+                    1);
         }
 
         /** A snapshot whose possible uses are exactly its definite one. */
@@ -96,6 +99,14 @@ public final class ClientItemUseState {
                     definitelyUsing,
                     definitelyUsing,
                     definitelyUsing && !canSprint);
+        }
+
+        /** {@link #multipliers}, and the one of a use that just ended. */
+        public List<Float> travelMultipliers() {
+            if (endedMultiplier >= 1 || multipliers.contains(endedMultiplier)) return multipliers;
+            var travel = new ArrayList<>(multipliers);
+            travel.add(endedMultiplier);
+            return travel;
         }
 
         private static List<Float> distinct(float... multipliers) {
@@ -128,6 +139,9 @@ public final class ClientItemUseState {
         }
     }
 
+    /** Client ticks, from the first one after the end, that an ended use's multiplier stays possible. */
+    private static final int ENDED_USE_TICKS = 11;
+
     /** One LivingEntity.completeUsingItem outcome: the used hand and its native inventory slot. */
     public record Completion(Hand hand, int slot) {}
 
@@ -150,6 +164,10 @@ public final class ClientItemUseState {
     // One per hand and item: the latest use_item of each, since acknowledgements are cumulative.
     private final List<Restart> restarts = new ArrayList<>(2);
     private int completionsInFlight;
+    // The stacks of the use held before its last end.
+    private List<SimItemStack> ended = List.of();
+    private int endedFrom;
+    private boolean endedPending;
 
     /**
      * An uncertain start keeps the candidate while the client may equally not be using; the
@@ -194,6 +212,13 @@ public final class ClientItemUseState {
     }
 
     public void release() {
+        if (holdsUse()) {
+            var held = new ArrayList<SimItemStack>(candidates.size() + 1);
+            if (!inactive) for (Use use : candidates) held.add(use.stack());
+            if (obligation != null) held.add(obligation.stack());
+            ended = List.copyOf(held);
+            endedPending = true;
+        }
         candidates = List.of();
         inactive = true;
         obligation = null;
@@ -364,8 +389,38 @@ public final class ClientItemUseState {
                 !inactive && !candidates.isEmpty(),
                 !candidates.isEmpty(),
                 blocksSprint,
-                multipliers);
+                multipliers,
+                endedMultiplier(tick, version));
         return prepared;
+    }
+
+    /**
+     * The slowest LocalPlayer#modifyInput multiplier of the use this state held before its last end, while the client
+     * ticks after that end still number fewer than {@link #ENDED_USE_TICKS}; 1 otherwise. Some 1.21.11 and later
+     * clients keep applying it after LocalPlayer#stopUsingItem. A use held again replaces it.
+     */
+    private float endedMultiplier(int tick, ClientVersion version) {
+        if (ended.isEmpty()) return 1;
+        if (holdsUse()) {
+            ended = List.of();
+            return 1;
+        }
+        if (endedPending) {
+            endedFrom = tick;
+            endedPending = false;
+        }
+        if (tick - endedFrom >= ENDED_USE_TICKS) {
+            ended = List.of();
+            return 1;
+        }
+        if (version.isOlderThan(ClientVersion.V_1_21_11)) return 1;
+        float slowest = 1;
+        for (SimItemStack stack : ended) slowest = Math.min(slowest, effects(stack, version).speedMultiplier());
+        return slowest;
+    }
+
+    private boolean holdsUse() {
+        return definitelyUsing() || obligation != null;
     }
 
     /** Whether {@link #prepare} reads its {@code hotbar} for the next tick: only a use candidate's hand reads it. */
@@ -522,6 +577,8 @@ public final class ClientItemUseState {
     public void reset() {
         release();
         restarts.clear();
+        ended = List.of();
+        endedPending = false;
         serverReplacedMain = false;
         serverReplacedOff = false;
         lastPreparedTick = Integer.MIN_VALUE;

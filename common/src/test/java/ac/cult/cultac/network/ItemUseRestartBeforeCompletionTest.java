@@ -123,15 +123,19 @@ class ItemUseRestartBeforeCompletionTest {
         }
     }
 
-    /** A use_item while the server has sent no completion, followed by the server stopping the held use. */
+    /**
+     * A use_item while the server has sent no completion, followed by the server stopping the held use: the use's speed
+     * lasts as after any ended use, not for the use_item's duration.
+     */
     @Test
-    void walkingAtTheUseSpeedAfterAStopWithoutACompletionIsFlagged() throws Exception {
+    void walkingAtTheUseSpeedLongAfterAStopWithoutACompletionIsFlagged() throws Exception {
         try (var f = new JavaTickFixture()) {
             var walk = new Walk();
             slowedWalk(f, walk, Hand.OFF_HAND);
             useItem(f, Hand.OFF_HAND);
             assertFalse(f.player.clientItemUse.restartsBeforeCompletion());
             usingFlags(f, (byte) 0);
+            for (int tick = 0; tick < 11; tick++) assertExact(f, walk.next(SLOWED));
             assertTrue(rejectsKeys(f.tick(walk.peek(SLOWED), true)));
         }
     }
