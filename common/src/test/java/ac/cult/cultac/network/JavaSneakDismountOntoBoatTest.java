@@ -178,6 +178,40 @@ class JavaSneakDismountOntoBoatTest {
         }
     }
 
+    /**
+     * Entity#collectCandidateStepUpHeights rounds a step's height to float, so a step onto a boat whose top lies
+     * between two floats ends the player inside the boat: the crouching pose is unfit on the next tick, whose collision
+     * then lands the player on the top.
+     */
+    @Test
+    void walkingAfterAStepThatEndsUnderABoatsTopIsNotSlowed() throws Exception {
+        PredictionResult result = walkAfterSteppingOnto(0.08576431272879D);
+        assertTrue(exact(result), describe(result));
+    }
+
+    @Test
+    void walkingAfterAStepThatEndsOnABoatsTopIsSlowed() throws Exception {
+        assertRejected(walkAfterSteppingOnto(0.125D), "NoSneakSlow");
+    }
+
+    /** A sneaking step from the floor onto a boat whose top is {@code height} above it, then an unslowed tick. */
+    private static PredictionResult walkAfterSteppingOnto(double height) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 start = BOAT_ON_FLOOR;
+            double top = start.y + height;
+            f.player.compensatedEntities.addEntity(
+                    BOAT, EntityTypeIds.OAK_BOAT, new Vec3(start.x, top - BOAT_HEIGHT, start.z + 0.9975), 0, 0, 0);
+            standOnBoat(f, start);
+            fast(f);
+            Vec3 slowed = ClientMoveInput.of(f, SNEAK_FORWARD, 0.3F, FAST, 0.0F);
+            Vec3 stepped = start.add(slowed.x, (float) (top - start.y), slowed.z);
+            PredictionResult step = f.tick(stepped, true);
+            assertTrue(exact(step), describe(step));
+            Vec3 input = ClientMoveInput.of(f, SNEAK_FORWARD, 1.0F, FAST, 0.0F);
+            return f.tick(new Vec3(stepped.x + input.x, top, stepped.z + slowed.z * FRICTION + input.z), true);
+        }
+    }
+
     @Test
     void walkingWithFeetInsideABoatIsRejected() throws Exception {
         assertRejected(walkOnBoat(2.0E-6), "VerticalOffset");

@@ -250,12 +250,14 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * there on foot and kept no entity boxes, or one of the entity boxes it gathered met the player's box beyond
      * 1.0E-7 on every other axis and had each overlapped face at least as far out as {@code box} has it.
      * VoxelShape#collideX stops a move against a face only past 1.0E-7 of overlap on the other two axes, and
-     * then onto that face, so a face that since moved toward the player leaves a rounding overlap.
+     * then onto that face, so a face that since moved toward the player leaves a rounding overlap. A step onto
+     * {@code box} is no such placement when its float height ends the player inside the box.
      */
     public boolean collidedAtEndWith(double x, double y, double z, SimpleCollisionBox box, SimpleCollisionBox fit) {
         Vec3 end = this.collidedEnd;
         if (end == null || end.x != x || end.y != y || end.z != z) return false;
         SimulationContext context = this.collidedContext;
+        if (steppedInto(context.getStart().y, y, box.maxY)) return false;
         List<SimpleCollisionBox> boxes = context.getEntityCollisionBoxesForMovementTick();
         List<SimulationContext.HardCollidingEntityCollision> hard =
                 context.getHardCollidingEntityCollisionsForMovementTick();
@@ -267,6 +269,14 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             if (heldFaces(hard.get(i).box(), box, fit)) return true;
         }
         return false;
+    }
+
+    /**
+     * Whether a step from {@code startY} onto {@code top} ends at {@code endY} below it: Entity#collide raises the
+     * player by a height Entity#collectCandidateStepUpHeights rounds to float.
+     */
+    private static boolean steppedInto(double startY, double endY, double top) {
+        return endY > startY && endY < top && endY == startY + (float) (top - startY);
     }
 
     private static boolean heldFaces(SimpleCollisionBox gathered, SimpleCollisionBox box, SimpleCollisionBox fit) {
