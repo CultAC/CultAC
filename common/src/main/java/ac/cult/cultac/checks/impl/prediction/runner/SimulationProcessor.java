@@ -3645,6 +3645,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         context.setPoseMayBeOutOfSwim(!player.isBedrockMovement() && player.swimState.mayHaveEnded());
         context.setRiptideReleaseCertain(player.packetStateData.riptideReleaseCertain);
         context.setProfileCarry(this.profileCarry);
+        context.setNoPhysics(!player.isBedrockMovement() && riding == null && this.isClientSpectator());
         context.setBedrockTeleport(player.isBedrockMovement() ? this.bedrockTeleport : null);
         context = movementProfile.createContext(player, context, authoredMovementFrame);
         if (world == null) {
@@ -3789,6 +3790,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     private void applyChangedStuckSpeed(Vec3 stuckSpeed) {
+        // Entity#isAffectedByBlocks is false with noPhysics.
+        if (this.isClientSpectator()) return;
         SimulationContext context = this.lastPrediction.getSimulationContext();
         context.getWorldData().setStuckSpeed(new StuckSpeedData(null, stuckSpeed));
         this.validPlayerStartingVels.add(Vec3.ZERO);
@@ -3809,6 +3812,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     public void handleColumnLanded(int chunkX, int chunkZ, PredictionResult lastBeforeSend) {
         PredictionResult last = this.lastPrediction;
         if (last == null || last == lastBeforeSend || last.isInFlightWorld()) return;
+        if (this.isClientSpectator()) return;
         if (this.player.isBedrockMovement() || this.player.compensatedEntities.getSelf().inVehicle()) return;
         SimulationContext context = last.getSimulationContext();
         if (context == null || !JavaMovementEngine.contextUsesExactEffects(context)) return;

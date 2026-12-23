@@ -172,6 +172,10 @@ public class SimulationContext implements DebugText.Recordable {
     @Setter
     Vec3 requiredCurrentMoveStuckSpeed;
 
+    /** Entity#noPhysics, which Player#tick sets for a client that is a spectator. */
+    @Setter
+    boolean noPhysics;
+
     @Setter
     PredictionCarry profileCarry;
 
@@ -250,6 +254,8 @@ public class SimulationContext implements DebugText.Recordable {
     }
 
     public void handleLastRequiredStuckSpeed(Vec3 stuckSpeedRequired) {
+        // Entity#move's noPhysics branch returns before it reads the stuck multiplier.
+        if (noPhysics) return;
         if (stuckSpeedRequired != null) {
             lastStuckSpeed = stuckSpeedRequired;
         }
@@ -810,6 +816,7 @@ public class SimulationContext implements DebugText.Recordable {
         sb.append(", normalizedRootClientVelocityAtPrediction=").append(normalizedRootClientVelocityAtPrediction);
         sb.append(", rootClientVelocityPendingAtPrediction=").append(rootClientVelocityPendingAtPrediction);
         sb.append(", requiredCurrentMoveStuckSpeed=").append(requiredCurrentMoveStuckSpeed);
+        sb.append(", noPhysics=").append(noPhysics);
         sb.append(", profileCarry=").append(profileCarry);
         sb.append(", authoredInput=").append(authoredInput);
         sb.append(", bedrockInput=").append(bedrockInput);

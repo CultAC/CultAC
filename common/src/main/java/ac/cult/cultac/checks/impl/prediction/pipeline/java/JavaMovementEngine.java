@@ -276,7 +276,7 @@ public final class JavaMovementEngine implements MovementEngine {
         NextTickVelocityDeriver.Scratch scratch =
                 player.checkManager.getSimulationProcessor().velocityScratch().take();
         try {
-            return commitNextTick(player, result, lastPrediction, acceptedDiff, scratch);
+            return commitNextTick(player, result, lastPrediction, acceptedDiff, currentCarry, scratch);
         } finally {
             scratch.release();
         }
@@ -287,6 +287,7 @@ public final class JavaMovementEngine implements MovementEngine {
             PredictionResult result,
             PredictionResult lastPrediction,
             Vec3 acceptedDiff,
+            PredictionCarry currentCarry,
             NextTickVelocityDeriver.Scratch scratch) {
         if (result.getSimulationContext().getVehicle() != null)
             settleRiddenSupport(player, result, JavaFallDistance.movement(result, acceptedDiff));
@@ -295,8 +296,10 @@ public final class JavaMovementEngine implements MovementEngine {
             result.setJavaCommittedMove(moved);
             Set<Vec3> velocities = NextTickVelocityDeriver.beforeBlockEffects(
                     player, result, lastPrediction, moved.movement(), scratch);
-            Vec3 end = result.getSimulationContext().getStart().add(moved.movement());
+            SimulationContext context = result.getSimulationContext();
+            Vec3 end = context.getStart().add(moved.movement());
             var states = new ArrayList<JavaPredictionCarry.State>(velocities.size());
+            List<Vec3> kept = context.isNoPhysics() ? keptStuckSpeeds(context, currentCarry) : null;
             // Entity#applyEffectsFromBlocks reads the ClientLevel, which holds the predictions the server never got.
             boolean clientLevel = player.compensatedWorld.holdsClientOnly()
                     && player.compensatedWorld.showClientLevel(JavaInsideBlockEffects.reach(result, moved.movement()));
@@ -314,9 +317,16 @@ public final class JavaMovementEngine implements MovementEngine {
                     if (shove != null)
                         effects = new JavaInsideBlockEffects.State(
                                 effects.fallDistance(), shove.velocityAfter(effects.velocity()), effects.stuckSpeed());
-                    var state = new JavaPredictionCarry.State(
-                            effects.velocity(), effects.fallDistance(), effects.stuckSpeed());
-                    if (!states.contains(state)) states.add(state);
+                    if (kept == null) {
+                        var state = new JavaPredictionCarry.State(
+                                effects.velocity(), effects.fallDistance(), effects.stuckSpeed());
+                        if (!states.contains(state)) states.add(state);
+                        continue;
+                    }
+                    for (Vec3 stuck : kept) {
+                        var state = new JavaPredictionCarry.State(effects.velocity(), effects.fallDistance(), stuck);
+                        if (!states.contains(state)) states.add(state);
+                    }
                 }
             } finally {
                 if (clientLevel) player.compensatedWorld.setClientOnlyView(false);
@@ -347,6 +357,21 @@ public final class JavaMovementEngine implements MovementEngine {
                 JavaFallDistance.commit(player, result, acceptedDiff),
                 NextTickVelocityDeriver.findVelocitiesForNextTick(
                         player, result, lastPrediction, acceptedDiff, scratch));
+    }
+
+    /**
+     * The multipliers the client can hold after a noPhysics move. Entity#move returns before it reads the multiplier and
+     * Entity#isAffectedByBlocks is false, so the move is the same for every carried state and rules none of them out.
+     */
+    private static List<Vec3> keptStuckSpeeds(SimulationContext context, PredictionCarry carry) {
+        List<Vec3> kept = new ArrayList<>(2);
+        if (carry instanceof JavaPredictionCarry java
+                && java.actor() == context.getEntities().getSelf()) {
+            for (JavaPredictionCarry.State state : java.states())
+                if (!kept.contains(state.stuckSpeed())) kept.add(state.stuckSpeed());
+        }
+        if (kept.isEmpty()) kept.add(context.getRequiredCurrentMoveStuckSpeed());
+        return kept;
     }
 
     /**
