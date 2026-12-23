@@ -72,6 +72,37 @@ class BoatThrustAfterEntityHitTest {
     }
 
     /**
+     * A move 0.004 short of the requested one is no stop where no entity is in reach: the boat keeps its speed, and a
+     * thrust from rest is no move of it.
+     */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_4, V_26_4"})
+    void aShortMoveWithoutAnEntityInReachIsNoStop(ProtocolVersion protocol, ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            f.player.setExperimentalChecks(true);
+            Check offset = f.player.checkManager.getCheck(VehicleOffset.class);
+            offset.setEnabled(true);
+            offset.reload();
+            f.addEntity(BOAT, "minecraft:oak_boat", START);
+            f.place(START, Vec3.ZERO);
+            f.player.xRot = 0;
+            f.player.yRot = 0;
+            f.setPassengers(BOAT, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            Vec3 at = START.add(0, -0.04, 0);
+            assertTrue(exact(f.rideTick(at, false)));
+            f.player.checkManager.getSimulationProcessor().seedStartingVelocity(new Vec3(0, -0.04, -0.4));
+            at = at.add(0, -0.08, -0.4 * 0.9F + 0.04F + 0.004);
+            PredictionResult shorter = f.rideTick(at, false);
+            assertFalse(shorter.hasFlag(VehicleOffset.class), describe(shorter));
+            PredictionResult fromRest = f.rideTick(at.add(0, -0.12, 0.04F), false);
+            assertTrue(fromRest.hasFlag(VehicleOffset.class), describe(fromRest));
+        }
+    }
+
+    /**
      * A 26.3 client's boat on top of another boat with a pending move. Its first paddled move holds none of the thrust
      * and the next one holds both travels, as a recording's do, so the first is no proof that the other boat stopped it.
      */
