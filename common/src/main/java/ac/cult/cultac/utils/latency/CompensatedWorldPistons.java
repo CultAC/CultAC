@@ -208,7 +208,7 @@ public final class CompensatedWorldPistons {
             applyClientPistonMoveBlocks(pos, direction, true, structure);
             int pistonState = world.getBlockStateIdAt(pos);
             if (isPistonBlock(pistonState) && BlockProps.EXTENDED.has(pistonState)) {
-                world.updateBlock(pos.getX(), pos.getY(), pos.getZ(), BlockProps.EXTENDED.with(pistonState, true));
+                world.updateClientLevelBlock(pos.getX(), pos.getY(), pos.getZ(), BlockProps.EXTENDED.with(pistonState, true));
             }
             return;
         }
@@ -223,7 +223,7 @@ public final class CompensatedWorldPistons {
                 (sticky ? BlockIds.STICKY_PISTON : BlockIds.PISTON).defaultState(),
                 Direction.from3DDataValue(triggerData & 7).get3DDataValue());
         trackMovingPiston(pos, movedSourceState, direction, false, true);
-        world.updateBlock(pos.getX(), pos.getY(), pos.getZ(), movingSourceState);
+        world.updateClientLevelBlock(pos.getX(), pos.getY(), pos.getZ(), movingSourceState);
 
         if (pistonPiece) {
             return;
@@ -232,7 +232,7 @@ public final class CompensatedWorldPistons {
             applyClientPistonMoveBlocks(pos, direction, false, structure);
         } else {
             BlockPos headPos = pos.relative(direction);
-            world.updateBlock(headPos.getX(), headPos.getY(), headPos.getZ(), AIR_STATE);
+            world.updateClientLevelBlock(headPos.getX(), headPos.getY(), headPos.getZ(), AIR_STATE);
         }
     }
 
@@ -245,7 +245,7 @@ public final class CompensatedWorldPistons {
         if (!extending) {
             BlockPos headPos = pistonPos.relative(direction);
             if (BlockIds.is(world.getBlockStateIdAt(headPos), BlockIds.PISTON_HEAD)) {
-                world.updateBlock(headPos.getX(), headPos.getY(), headPos.getZ(), AIR_STATE);
+                world.updateClientLevelBlock(headPos.getX(), headPos.getY(), headPos.getZ(), AIR_STATE);
             }
         }
 
@@ -264,7 +264,7 @@ public final class CompensatedWorldPistons {
             originals.remove(destination);
             int movingState = BlockProps.FACING.with(BlockIds.MOVING_PISTON.defaultState(), direction.get3DDataValue());
             trackMovingPiston(destination, movedStates.get(i), direction, extending, false);
-            world.updateBlock(destination.getX(), destination.getY(), destination.getZ(), movingState);
+            world.updateClientLevelBlock(destination.getX(), destination.getY(), destination.getZ(), movingState);
         }
 
         if (extending) {
@@ -278,11 +278,11 @@ public final class CompensatedWorldPistons {
             BlockPos headPos = pistonPos.relative(direction);
             originals.remove(headPos);
             trackMovingPiston(headPos, pistonHeadState, direction, true, true);
-            world.updateBlock(headPos.getX(), headPos.getY(), headPos.getZ(), movingHeadState);
+            world.updateClientLevelBlock(headPos.getX(), headPos.getY(), headPos.getZ(), movingHeadState);
         }
 
         for (BlockPos original : originals.keySet()) {
-            world.updateBlock(original.getX(), original.getY(), original.getZ(), AIR_STATE);
+            world.updateClientLevelBlock(original.getX(), original.getY(), original.getZ(), AIR_STATE);
         }
     }
 
@@ -895,7 +895,7 @@ public final class CompensatedWorldPistons {
             finalState = BlockProps.WATERLOGGED.with(finalState, false);
         }
 
-        world.updateBlock(pos.getX(), pos.getY(), pos.getZ(), finalState);
+        world.updateClientLevelBlock(pos.getX(), pos.getY(), pos.getZ(), finalState);
     }
 
     private void finalTickMovingPiston(BlockPos pos) {
@@ -907,7 +907,7 @@ public final class CompensatedWorldPistons {
         // PistonMovingBlockEntity#finalTick runs on the client whatever its progress: a source piston
         // leaves air, any other block its moved state.
         int finalState = state.source ? AIR_STATE : state.movedState;
-        world.updateBlock(pos.getX(), pos.getY(), pos.getZ(), finalState);
+        world.updateClientLevelBlock(pos.getX(), pos.getY(), pos.getZ(), finalState);
     }
 
     private boolean finishesMovingBlocksOnRetract() {
