@@ -289,9 +289,9 @@ public final class CloudConfig {
     CompletableFuture<Long> pollOnce() {
         if (!host.current()) return CompletableFuture.completedFuture(POLL_SECONDS);
         Revision runs = store.runs();
+        String have = runs == null ? memory.nothing : runs.id();
         String query = "?server=" + encoded(serverId) + "&tier=" + tier + "&build=" + encoded(build(host.build()))
-                + "&rules=" + ConfigRules.get().sha() + "&have=" + (runs == null ? memory.nothing : runs.id())
-                + "&files=" + memory.files;
+                + "&rules=" + ConfigRules.get().sha() + "&have=" + have + "&files=" + memory.files;
         return send(CloudHttp.request(base, "/api/v1/config/pending" + query, apiKey)
                         .GET())
                 .handle((reply, error) -> {
@@ -305,7 +305,7 @@ public final class CloudConfig {
                         problem("answer", "the cloud service answered HTTP " + reply.status());
                         return CompletableFuture.completedFuture(POLL_SECONDS);
                     }
-                    return round(reply.body());
+                    return round(reply.body(), have);
                 })
                 .thenCompose(Function.identity());
     }
@@ -324,7 +324,8 @@ public final class CloudConfig {
         }
     }
 
-    private CompletableFuture<Long> round(String body) {
+    /** @param have the revision the question named */
+    private CompletableFuture<Long> round(String body, String have) {
         JsonObject answer = answer(body);
         if (answer == null) {
             problem("answer", "the answer of the cloud service cannot be read");
@@ -339,7 +340,7 @@ public final class CloudConfig {
         CompletableFuture<Void> followed;
         try {
             tellFiles(answer.get("report") instanceof JsonPrimitive asked && asked.isBoolean() && asked.getAsBoolean());
-            followed = follow(answer.get("config"));
+            followed = follow(answer.get("config"), have);
         } catch (RuntimeException failure) {
             followed = CompletableFuture.failedFuture(failure);
         }
@@ -388,7 +389,7 @@ public final class CloudConfig {
     // ---------------------------------------------------------------- the revision
 
     /** Brings this server to the revision the service answered with; none leaves its own files alone to decide. */
-    private CompletableFuture<Void> follow(@Nullable JsonElement wanted) {
+    private CompletableFuture<Void> follow(@Nullable JsonElement wanted, String have) {
         Revision runs = store.runs();
         String pushed = pushed(wanted);
         if (!pushed.equals(memory.rejected)) memory.rejected = null;
@@ -418,6 +419,8 @@ public final class CloudConfig {
         if (memory.rejected != null) return CompletableFuture.completedFuture(null);
         // The service leaves the values out of the revision a server has.
         if (runs == null && memory.nothing.equals(id)) config.add("values", new JsonObject());
+        // A reload can have dropped it since the question: the next one says so.
+        else if (id.equals(have) && !config.has("values")) return CompletableFuture.completedFuture(null);
         Revision candidate;
         try {
             candidate = Revision.read(config);

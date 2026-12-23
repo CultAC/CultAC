@@ -45,6 +45,7 @@ import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -260,13 +261,18 @@ class CloudConfigTest {
 
     /** One round of the poller a reload starts. */
     private long poll() throws Exception {
+        return poll(calls);
+    }
+
+    /** {@link #poll()} whose question goes out, and is answered, on {@code executor}. */
+    private long poll(Executor executor) throws Exception {
         CloudConfig poller = new CloudConfig(
                 base(),
                 KEY,
                 "arena-1",
                 "backend",
                 HttpClient.newHttpClient(),
-                calls,
+                executor,
                 seconds -> CompletableFuture.delayedExecutor(seconds * 10, TimeUnit.MILLISECONDS),
                 server,
                 RevisionStore.at(folder),
@@ -918,6 +924,25 @@ class CloudConfigTest {
                     poll();
                     assertEquals("second", prefix(), when);
                 });
+    }
+
+    @Test
+    void aSwitchOffReadBetweenAQuestionAndItsAnswerIsNoFaultOfTheAnswer() throws Exception {
+        pending = push(FIRST, 1, Map.of("prefix", "first"));
+        poll();
+        results(1);
+        // The service leaves the values out of what the server says it has.
+        pending = pending.replace(",\"values\":{\"prefix\":\"first\"}", "");
+        turn("remote-config", false);
+        int reloads = server.reloads;
+        lines();
+        poll(task -> {
+            TestConfigFiles.read(folder, "en");
+            calls.execute(task);
+        });
+        assertEquals(1, lines().size(), "the switch is off");
+        assertEquals(reloads, server.reloads);
+        assertEquals(1, posts("/result").size());
     }
 
     @Test
