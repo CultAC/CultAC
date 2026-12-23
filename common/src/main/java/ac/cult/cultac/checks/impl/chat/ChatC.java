@@ -42,6 +42,9 @@ public class ChatC extends ChatMessageCheck {
     }
 
     private void check(String text, boolean command, PacketReceiveEvent event) {
+        // LocalPlayer sends the released input and sprint only once ClientPacketListener#hasClientLoaded.
+        if (!player.localPlayerTicks()) return;
+
         boolean sprinting = MultiActionsC.isVerboseSprinting(player);
         boolean input = MultiActionsC.isVerboseInput(player);
         if ((sprinting || input)

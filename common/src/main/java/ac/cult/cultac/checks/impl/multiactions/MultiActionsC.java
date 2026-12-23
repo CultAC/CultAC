@@ -47,6 +47,8 @@ public class MultiActionsC extends Check implements CheckListener {
     @CultPacketHandler
     public void onContainerClick(PacketReceiveEvent<InventoryClick> event, CultPlayer player, InventoryClick packet) {
         if (player.serverOpenedInventoryThisTick) return;
+        // LocalPlayer sends the released input and sprint only once ClientPacketListener#hasClientLoaded.
+        if (!player.localPlayerTicks()) return;
 
         boolean sprinting = isVerboseSprinting(player);
         boolean input = isVerboseInput(player);
