@@ -49,6 +49,7 @@ public class CompensatedEntities {
     private static final int ENDER_DRAGON_PARTS = 8;
 
     public static final String SNOW_MODIFIER_ID = "minecraft:powder_snow";
+    private static final Set<String> SPRINTING_MODIFIER_IDS = Set.of(SPRINTING_MODIFIER_ID);
     public static final Set<String> EXCLUDED_MODIFIER_IDS = Set.of(SPRINTING_MODIFIER_ID, SNOW_MODIFIER_ID);
     private static final String ATTRIBUTE_NAMESPACE = "minecraft:";
     private static final long LOCAL_PLAYER_CLIENT_TICK_ORDER = 0L;
@@ -902,7 +903,11 @@ public class CompensatedEntities {
     }
 
     private double calculateAttribute(AttributeSnapshot snapshot, double minValue, double maxValue) {
-        return calculateAttribute(snapshot, minValue, maxValue, EXCLUDED_MODIFIER_IDS);
+        // LivingEntity#aiStep runs removeFrost and tryAddFrost only on the server since 1.21.5.
+        Set<String> clientOwned = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_5)
+                ? SPRINTING_MODIFIER_IDS
+                : EXCLUDED_MODIFIER_IDS;
+        return calculateAttribute(snapshot, minValue, maxValue, clientOwned);
     }
 
     private double calculateAttribute(
