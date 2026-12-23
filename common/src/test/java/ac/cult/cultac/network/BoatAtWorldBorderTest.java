@@ -677,6 +677,7 @@ class BoatAtWorldBorderTest {
                 assertEquals(0.0, groundViolations(f), "size " + size);
                 assertGroundSpoof(f.rideTick(seat, false));
                 assertTrue(groundViolations(f) > 0, "size " + size);
+                assertEquals(0.0, f.player.checkManager.getNoFallPseudo().violations, "one claim flagged twice");
             }
         }
     }

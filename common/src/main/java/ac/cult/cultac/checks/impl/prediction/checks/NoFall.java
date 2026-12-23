@@ -62,7 +62,8 @@ public class NoFall implements EngineCheck {
         } else if (forward != null) {
             boolean reported = result.getSimulationContext().isOnGround();
             desiredOnGround = forward.verticalCollisionBelow();
-            if (reported != desiredOnGround) {
+            if (reported != desiredOnGround
+                    && (reported || endsAtCollision(result, forward))) {
                 result.addFlag(noFallPseudo, () -> String.valueOf(reported), 0.1);
                 flaggedNoFall = true;
             } else if (reported
@@ -124,6 +125,11 @@ public class NoFall implements EngineCheck {
         if (moved == null) return;
         boolean reported = player.packetStateData.vehicleMovementReportedOnGround;
         if (reported == moved || VehiclePredictionRunner.groundFollowsBorderGather(player, result, reported)) return;
+        JavaPassAfterTravel pass = JavaMovementEngine.passAfterTravel(result);
+        if (!reported
+                && (pass == null || !pass.result().moved())
+                && result.getCollideAxisData() instanceof JavaMoveCollision move
+                && !endsAtCollision(result, move)) return;
         result.addFlag(player.checkManager.getListener(NoFallPseudo.class), () -> String.valueOf(reported), 0.1);
         result.setDesiredOnGround(moved);
     }
@@ -139,6 +145,16 @@ public class NoFall implements EngineCheck {
         return downCollide != null
                 && downCollide.isLikelyCollide()
                 && travelY * stuckSpeedY <= downCollide.inMovementSpace(stuckSpeedY) + 0.001;
+    }
+
+    /**
+     * Whether the travel ended where {@code move}'s collision left it. A travel that went on below the floor, or rose
+     * off it, is another move: its airborne report is its own, and its vertical movement is what no move explains.
+     */
+    private static boolean endsAtCollision(PredictionResult result, JavaMoveCollision move) {
+        double travelled = result.getTarget().y * result.getSimulationContext().getLastStuckSpeed().y
+                - result.getPositionOnlyDelta().y;
+        return Math.abs(travelled - move.collided().y) <= 0.001;
     }
 
     private static void handleBedrockResult(

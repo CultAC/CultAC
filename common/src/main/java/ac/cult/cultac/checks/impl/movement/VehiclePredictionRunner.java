@@ -5,6 +5,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRootGround;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.checks.impl.vehicle.VehicleC;
@@ -254,6 +255,15 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         }
 
         DesyncStatus nextLastOnGround = lastOnGround == null ? DesyncStatus.UNKNOWN : lastOnGround;
+        if (riding != null
+                && vehicleUpdate.isHasOnGround()
+                && vehicleUpdate.isOnGround()
+                && nextLastOnGround.isDesync()
+                && !result.isExempt()
+                && result.hasFlag(NoFallPseudo.class)) {
+            // The bounds above leave the ground open where the root's own move made no landing.
+            nextLastOnGround = DesyncStatus.FALSE;
+        }
         if (riding instanceof PacketEntityCamel camel
                 && camel.refuseToMove(player.compensatedWorld.endedTickGameTime())
                 && result.getTarget().lengthSqr() <= 1.0E-14

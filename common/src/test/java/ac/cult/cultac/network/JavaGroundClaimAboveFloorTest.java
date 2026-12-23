@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.cultac.checks.impl.groundspoof.NoFallExecutor;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
@@ -72,6 +73,49 @@ class JavaGroundClaimAboveFloorTest {
                     DesyncStatus.TRUE,
                     f.player.checkManager.getSimulationProcessor().getLastOnGround());
         }
+    }
+
+    private static final Vec3 FALL = new Vec3(0, -0.4, 0);
+
+    @Test
+    void anAirborneClaimOnTheFloorTheFallHitReachesTheServerOnTheGround() throws Exception {
+        try (var f = falling()) {
+            PacketReceiveEvent<ServerboundMovePlayer> move = f.move(new Vec3(HOVER.x, FLOOR_Y, HOVER.z), false);
+            f.tickEnd();
+
+            assertRejected(f.player.checkManager.getSimulationProcessor().getLastPrediction(), "GroundSpoof");
+            assertTrue(move.getPacket().onGround(), "the server received the airborne claim");
+        }
+    }
+
+    /** The travel went on below the floor: no Entity#move makes it, and none that does would claim the ground. */
+    @Test
+    void anAirborneFallThroughTheFloorFlagsOnlyItsMovement() throws Exception {
+        for (double below : new double[] {0.002, 0.35}) {
+            try (var f = falling()) {
+                PredictionResult result = f.tick(new Vec3(HOVER.x, FLOOR_Y - below, HOVER.z), false);
+                assertRejected(result, "VerticalOffset");
+                assertFalse(result.hasFlag(NoFallPseudo.class), describe(result));
+            }
+        }
+    }
+
+    @Test
+    void anAirborneRiseOffTheFloorTheFallHitFlagsOnlyItsMovement() throws Exception {
+        for (double above : new double[] {0.002, 0.04}) {
+            try (var f = falling()) {
+                PredictionResult result = f.tick(new Vec3(HOVER.x, FLOOR_Y + above, HOVER.z), false);
+                assertRejected(result, "VerticalOffset");
+                assertFalse(result.hasFlag(NoFallPseudo.class), describe(result));
+            }
+        }
+    }
+
+    private static JavaTickFixture falling() throws Exception {
+        JavaTickFixture f = new JavaTickFixture();
+        f.player.checkManager.getListener(NoFallExecutor.class).setEnabled(true);
+        f.place(HOVER, FALL);
+        return f;
     }
 
     private static JavaTickFixture restingAfterAWithheldTick(Vec3 at) throws Exception {
