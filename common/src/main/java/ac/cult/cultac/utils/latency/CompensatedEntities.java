@@ -263,8 +263,9 @@ public class CompensatedEntities {
     }
 
     /**
-     * Positions the riders of the local player's own riding trees, the only riders whose positions are simulated:
-     * every other rider is untracked (see {@link #isUntrackedRider(PacketEntity)}).
+     * Positions the riders of the local player's own riding trees and the {@link #isSeatedShulker} ones, the only
+     * riders whose positions are simulated: every other rider is untracked (see
+     * {@link #isUntrackedRider(PacketEntity)}).
      */
     public void updatePassengerPositions() {
         if (trackedPassengers == 0) return;
@@ -272,6 +273,28 @@ public class CompensatedEntities {
         PacketEntity serverRoot = serverVehicleRoot();
         if (selfRoot != null) positionTree(selfRoot);
         if (serverRoot != null && serverRoot != selfRoot) positionTree(serverRoot);
+        List<PacketEntity> colliders = unknownCollisionCandidates();
+        for (int i = 0, size = colliders.size(); i < size; i++) {
+            PacketEntity collider = colliders.get(i);
+            PacketEntity vehicle = collider.getRiding();
+            if (vehicle != null && vehicle != selfRoot && vehicle != serverRoot && isSeatedShulker(collider)) {
+                positionPassenger(vehicle, collider);
+            }
+        }
+    }
+
+    /**
+     * Whether {@code entity} is a shulker seated on a root vehicle other than the local Java player.
+     * Shulker#canBeCollidedWith admits every living shulker, riding or not, so Entity#collide stops the local player on
+     * it at its seat.
+     */
+    private boolean isSeatedShulker(PacketEntity entity) {
+        PacketEntity vehicle = entity.getRiding();
+        return vehicle != null
+                && vehicle != playerEntity
+                && vehicle.getRiding() == null
+                && entity.type == EntityTypeIds.SHULKER
+                && !player.isBedrockMovement();
     }
 
     private void positionTree(PacketEntity root) {
@@ -309,11 +332,12 @@ public class CompensatedEntities {
     }
 
     /**
-     * Whether {@code entity} rides outside the local player's own riding trees. Its position is not simulated, so
-     * nothing may read its boxes or position: checks and collision skip it until it dismounts.
+     * Whether {@code entity} rides outside the local player's own riding trees and is no {@link #isSeatedShulker}. Its
+     * position is not simulated, so nothing may read its boxes or position: checks and collision skip it until it
+     * dismounts.
      */
     public boolean isUntrackedRider(PacketEntity entity) {
-        if (entity.getRiding() == null) return false;
+        if (entity.getRiding() == null || isSeatedShulker(entity)) return false;
         return isUntrackedRider(entity, selfRidingRoot(), serverVehicleRoot());
     }
 
@@ -323,7 +347,7 @@ public class CompensatedEntities {
      */
     public boolean isUntrackedRider(
             PacketEntity entity, @Nullable PacketEntity selfRidingRoot, @Nullable PacketEntity serverVehicleRoot) {
-        if (entity.getRiding() == null) return false;
+        if (entity.getRiding() == null || isSeatedShulker(entity)) return false;
         // Every root, and a cycle's null, differs from two null roots.
         if (selfRidingRoot == null && serverVehicleRoot == null) return true;
         PacketEntity root = rootOf(entity);

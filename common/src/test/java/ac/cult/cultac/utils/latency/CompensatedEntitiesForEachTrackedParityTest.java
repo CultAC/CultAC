@@ -122,20 +122,45 @@ class CompensatedEntitiesForEachTrackedParityTest {
         try {
             CompensatedEntities entities = player.compensatedEntities;
             entities.addEntity(100, EntityTypeIds.OAK_BOAT, new Vec3(0, 64, 0), 0, 0, 0);
-            entities.addEntity(101, EntityTypeIds.SHULKER, new Vec3(0, 64, 0), 0, 0, 0);
+            entities.addEntity(101, EntityTypeIds.CHICKEN, new Vec3(0, 64, 0), 0, 0, 0);
             entities.addEntity(102, EntityTypeIds.ZOMBIE, new Vec3(0, 64, 0), 0, 0, 0);
             PacketEntity boat = entities.getEntity(100);
-            PacketEntity shulker = entities.getEntity(101);
+            PacketEntity chicken = entities.getEntity(101);
             PacketEntity zombie = entities.getEntity(102);
-            shulker.mount(boat);
+            chicken.mount(boat);
             zombie.mount(boat);
 
             List<PacketEntity> visited = new ArrayList<>();
             entities.forEachTrackedEntity(visited::add);
 
             assertTrue(visited.contains(boat));
-            assertFalse(visited.contains(shulker));
+            assertFalse(visited.contains(chicken));
             assertFalse(visited.contains(zombie));
+        } finally {
+            close(player);
+        }
+    }
+
+    /** Entity#collide stops a Java player on a shulker wherever it is seated, so its position stays simulated. */
+    @ParameterizedTest
+    @EnumSource(MovementPlatform.class)
+    void aShulkerSeatedOnARootIsVisitedForJava(MovementPlatform platform) {
+        CultPlayer player = createPlayer(platform);
+        try {
+            CompensatedEntities entities = player.compensatedEntities;
+            entities.addEntity(100, EntityTypeIds.OAK_BOAT, new Vec3(0, 64, 0), 0, 0, 0);
+            entities.addEntity(101, EntityTypeIds.SHULKER, new Vec3(0, 64, 0), 0, 0, 0);
+            entities.addEntity(102, EntityTypeIds.SHULKER, new Vec3(0, 64, 0), 0, 0, 0);
+            PacketEntity seated = entities.getEntity(101);
+            PacketEntity stacked = entities.getEntity(102);
+            seated.mount(entities.getEntity(100));
+            stacked.mount(seated);
+
+            List<PacketEntity> visited = new ArrayList<>();
+            entities.forEachTrackedEntity(visited::add);
+
+            assertEquals(platform == MovementPlatform.JAVA, visited.contains(seated));
+            assertFalse(visited.contains(stacked));
         } finally {
             close(player);
         }
