@@ -27,6 +27,7 @@ import ac.cult.cultac.utils.nmsutil.ReachUtils;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.jetbrains.annotations.Nullable;
 
 /*
@@ -50,8 +51,21 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     private static final double REPEAT_BAND = 2;
     /** Client ticks of one repeat rate that tell a held key from a run of single presses. */
     private static final int REPEAT_PROOF_TICKS = 40;
+    private static final long TICK_MILLIS = 50;
 
+    /** A click at its arrival, in the client tick that made it, with the client's clock at the end of the tick before. */
+    private record Click(long arrival, int tick, long clock) {}
+
+    // The clicks' arrivals.
     private final LinkedList<Long> samples = new LinkedList<>();
+    /** The click that made the first of the samples. */
+    private @Nullable Click firstSample;
+    /** Client ticks ended. */
+    private int clientTick;
+    /** The client's clock by its answered pings and the ticks it ended since, never past real time. */
+    private long clientClock = player.playerClockAtLeast();
+    /** The client's clock up to which the judged clicks took its time, at the most clicks a second the check allows. */
+    private long clickedUntil = clientClock;
 
     private final int samplesBeforeCheck;
     private BlockPos diggingLocation = null;
@@ -74,7 +88,7 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     private int runTicks;
     private double runRateMin = MIN_REPEAT_RATE;
     private double runRateMax = MAX_REPEAT_RATE;
-    private final List<Long> pendingUseClicks = new ArrayList<>();
+    private final List<Click> pendingUseClicks = new ArrayList<>();
 
     private double buffer = 0;
     private final double rewardBuffer;
@@ -162,18 +176,18 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
         boolean counted = !diggingUnknown && !lastDigging.hasOccurredSince(2);
 
         if (useClick && !tickBroken && ++tickUseClicks <= MAX_REPEAT_USES_PER_TICK) {
-            if (counted) pendingUseClicks.add(System.currentTimeMillis());
+            if (counted) pendingUseClicks.add(click());
             return;
         }
 
         breakRepeatRun();
-        if (counted) addSample(System.currentTimeMillis());
+        if (counted) addSample(click());
     }
 
     private boolean repeatsUseKey() {
         if (player.isBedrockMovement()) return false;
-        ClientVersion version = player.getClientVersion();
-        return version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_3 || version == ClientVersion.V_26_4;
+        // An older client sends no tick ends to count its repeats by.
+        return player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
     }
 
     private void breakRepeatRun() {
@@ -208,15 +222,35 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     }
 
     private void flushPendingUseClicks() {
-        for (long time : pendingUseClicks) addSample(time);
+        for (Click click : pendingUseClicks) addSample(click);
         pendingUseClicks.clear();
     }
 
-    private void addSample(long time) {
-        samples.add(time);
+    private Click click() {
+        return new Click(System.currentTimeMillis(), clientTick, clientClock);
+    }
+
+    /**
+     * Minecraft#tick handles clicks and keeps running while the connection stalls, and the ticks it queued arrive
+     * together: clicks made over more client ticks than the time between their arrivals took those ticks, as far as the
+     * client's clock advanced over them past the time earlier clicks took.
+     */
+    private void addSample(Click click) {
+        if (samples.isEmpty()) {
+            firstSample = new Click(click.arrival(), click.tick(), Math.max(click.clock(), clickedUntil));
+        }
+        samples.add(click.arrival());
 
         if (samples.size() == samplesBeforeCheck) {
-            handle(samples);
+            double arrived = CultMath.getCps(samples);
+            double ticked = Math.min(
+                    (click.tick() - firstSample.tick()) * TICK_MILLIS,
+                    TimeUnit.NANOSECONDS.toMillis(click.clock() - firstSample.clock()));
+            double clicksPerSecond = ticked <= 0 ? arrived : Math.min(arrived, samples.size() * 1000 / ticked);
+            if (clicksPerSecond <= maxClicksPerSecond()) {
+                clickedUntil = firstSample.clock() + (long) (samples.size() / maxClicksPerSecond() * 1E9);
+            }
+            handle(clicksPerSecond);
             samples.clear();
         }
     }
@@ -229,6 +263,7 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
             flushPendingUseClicks();
         }
         useSwingHand = null;
+        predictedUseSwing = null;
         tickUseClicks = 0;
         tickBroken = false;
     }
@@ -281,6 +316,10 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
         endRepeatTick();
+        clientTick++;
+        clientClock = Math.min(
+                System.nanoTime(),
+                Math.max(clientClock + TimeUnit.MILLISECONDS.toNanos(TICK_MILLIS), player.playerClockAtLeast()));
         if (diggingLocation == null) return;
         double x = player.lastX, y = player.lastY, z = player.lastZ;
 
@@ -318,5 +357,7 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
         }
     }
 
-    public abstract void handle(LinkedList<Long> samples);
+    protected abstract double maxClicksPerSecond();
+
+    public abstract void handle(double clicksPerSecond);
 }

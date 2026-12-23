@@ -59,10 +59,7 @@ public final class ClientBlockActions {
         var prediction = predict(player, look.action(), look.yaw(), look.pitch());
         if (look.yawIsLastSent()) player.lookPlaceRecheck.predicted(place, look.action(), prediction, look.yaw());
         apply(player, prediction, place);
-        var result = prediction.result();
-        if (result.decline() == null && result.interaction().swing() == SimInteraction.Swing.PREDICTED) {
-            player.checkManager.getCheck(AutoclickerLimit.class).onPredictedUseSwing(place.getHand());
-        }
+        predictUseOnSwing(player, prediction, place);
         debugPlacement(player, prediction, place.getItemStack(), place);
         return prediction;
     }
@@ -70,7 +67,17 @@ public final class ClientBlockActions {
     /** Identify client-side writes without installing an action rejected by packet checks. */
     public static Prediction predictUseOn(CultPlayer player, BlockPlace place) {
         var look = useOnLook(player, place);
-        return predict(player, look.action(), look.yaw(), look.pitch());
+        var prediction = predict(player, look.action(), look.yaw(), look.pitch());
+        predictUseOnSwing(player, prediction, place);
+        return prediction;
+    }
+
+    /** Minecraft#startUseItem swings for the client's own result, whether or not the server receives the use. */
+    private static void predictUseOnSwing(CultPlayer player, Prediction prediction, BlockPlace place) {
+        var result = prediction.result();
+        if (result.decline() == null && result.interaction().swing() == SimInteraction.Swing.PREDICTED) {
+            player.checkManager.getCheck(AutoclickerLimit.class).onPredictedUseSwing(place.getHand());
+        }
     }
 
     /** {@code yawIsLastSent}: neither the hit nor this client tick's packets gave the yaw the click was made with. */
