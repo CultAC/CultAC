@@ -1098,6 +1098,21 @@ public class PacketEntity {
         }
     }
 
+    /** Bat#isResting: the resting flag of the metadata the client has applied for a bat. */
+    public boolean batResting;
+
+    /**
+     * Bat#tick's end for a resting bat, which hangs it from the block above its feet's cell whatever its interpolation
+     * step left. The next InterpolationHandler#interpolate carries that move into its target.
+     */
+    public void hangRestingBat(CultPlayer player) {
+        if (!batResting || !clientPhysicalPositionExact) return;
+        double y = Math.floor(clientPhysicalPosition.y) + 1.0D - (double) BoundingBoxSize.getHeight(player, this);
+        if (y != clientPhysicalPosition.y) {
+            clientPhysicalPosition = new Vec3(clientPhysicalPosition.x, y, clientPhysicalPosition.z);
+        }
+    }
+
     /** {@code data} stopped being settled. */
     public void settledCleared(ReachInterpolationData data) {
         if (data == settledInterpolation) settledFlag = false;

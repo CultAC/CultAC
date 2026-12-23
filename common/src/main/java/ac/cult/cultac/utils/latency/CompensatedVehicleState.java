@@ -111,6 +111,7 @@ public final class CompensatedVehicleState implements Debuggable {
                 && !canServerPlayerVehicleBeLocalAuthoritative()
                 && !hasActiveInterpolationTarget(root)) {
             snapToTrackedServerPosition(root);
+            root.hangRestingBat(player);
         }
         if (decaysAsUncontrolledRoot(root)) {
             decayUncontrolledRootVelocity(root);
