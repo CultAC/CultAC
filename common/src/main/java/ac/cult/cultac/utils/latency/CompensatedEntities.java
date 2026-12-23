@@ -448,6 +448,20 @@ public class CompensatedEntities {
         }
     }
 
+    /**
+     * Whether ClientLevel#tickPassenger, called below a ticking root, reaches untracked {@code rider} within
+     * {@code box}: it skips a non-player outside the loaded chunks and everyone riding it.
+     */
+    public boolean ticksRider(PacketEntity rider, SimpleCollisionBox box) {
+        if (!isTickingAt(rider, box)) return false;
+        PacketEntity vehicle = rider.getRiding();
+        for (int hops = 0; vehicle != null && vehicle.getRiding() != null && hops <= entityMap.size(); hops++) {
+            if (!isTickingAt(vehicle, currentMovementBox(vehicle))) return false;
+            vehicle = vehicle.getRiding();
+        }
+        return true;
+    }
+
     private boolean isTickingAt(PacketEntity entity, SimpleCollisionBox box) {
         return entity.type == EntityTypeIds.PLAYER
                 || player.compensatedWorld.isChunkLoaded(

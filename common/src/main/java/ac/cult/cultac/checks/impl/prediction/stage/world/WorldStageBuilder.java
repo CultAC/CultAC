@@ -1105,7 +1105,7 @@ public class WorldStageBuilder {
 
         SimpleCollisionBox entityBox;
         if (entities.isUntrackedRider(entity, selfRidingRoot, serverVehicleRoot)) {
-            if (!mayPushAsUntrackedRider(player, entity)) return null;
+            if (!mayPushAsUntrackedRider(player, entity) || entities.seatsNoPassengers(entity)) return null;
             UntrackedRiderInterpolation interpolation = entity.untrackedRiderInterpolation;
             if (interpolation != null && interpolation.knowsPushPlace()) {
                 if (!interpolation.mayReach(player, entity, playerBox)) return null;
@@ -1116,7 +1116,7 @@ public class WorldStageBuilder {
             } else {
                 if (!entities.untrackedRiderMayReach(entity, playerBox, entityBounds, entityScratch)) return null;
                 entityBox = entities.untrackedRiderPushBox(entity);
-                if (entityBox == null) return null;
+                if (entityBox == null || !entities.ticksRider(entity, entityBox)) return null;
                 entityBox = entity.toBoundingBox(player, entityBox);
             }
         } else {
@@ -1131,7 +1131,9 @@ public class WorldStageBuilder {
     /**
      * Whether a rider outside the player's riding trees pushes it: Entity#rideTick runs LivingEntity#tick, whose aiStep
      * pushes from the seat positionRider last gave the rider, or on the first ride tick after a mount from riding
-     * nothing, from where Entity#startRiding found it. Hard-colliding riders stay out, as Bedrock contact skips them.
+     * nothing, from where Entity#startRiding found it. A rider without a rideTick pushes nobody:
+     * ClientLevel#getPushableEntities gives the local player to other pushers only, so the player's own pushEntities
+     * finds none. Hard-colliding riders stay out, as Bedrock contact skips them.
      */
     private static boolean mayPushAsUntrackedRider(CultPlayer player, PacketEntity entity) {
         return !player.isBedrockMovement()

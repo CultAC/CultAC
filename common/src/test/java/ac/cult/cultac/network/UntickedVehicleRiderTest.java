@@ -9,6 +9,7 @@ import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.combat.PlayerHitboxes;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -44,6 +45,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 class UntickedVehicleRiderTest {
     private static final int RIDER = 102;
     private static final int BOAT = 103;
+    private static final int MOB = 104;
     // The fixture loads the chunks up to x = 32.
     private static final double LOADED_END = 32.0;
     private static final Vec3 ATTACKER = new Vec3(31.0, FLOOR_Y, 2.4);
@@ -148,12 +150,113 @@ class UntickedVehicleRiderTest {
         }
     }
 
+    /** LivingEntity#pushEntities runs in the pusher's own tick, which a rider below an unticked root does not get. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aRiderHeldOnItsSeatPushesNobody(ClientVersion version) throws Exception {
+        try (var f = start(version)) {
+            mount(f);
+            Vec3 standing = standBeside(f, leaveLoadedChunks(f));
+            PredictionResult pushed = pushed(f, standing);
+            assertEquals(0, pushed.getSimulationContext().getWorldData().getNumPushing());
+            assertFalse(JavaTickFixture.exact(pushed), JavaTickFixture.describe(pushed));
+        }
+    }
+
+    /** RemotePlayer#isAlwaysTicking: off its vehicle the rider ticks by itself and pushes from the seat it left. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aRiderThatLeavesAnUntickedBoatPushesAgain(ClientVersion version) throws Exception {
+        try (var f = start(version)) {
+            mount(f);
+            Vec3 standing = standBeside(f, leaveLoadedChunks(f));
+            remove(f, BOAT);
+            f.pongThrough(f.player.sendTrailingTransaction());
+            PredictionResult pushed = pushed(f, standing);
+            assertTrue(JavaTickFixture.exact(pushed), JavaTickFixture.describe(pushed));
+        }
+    }
+
+    /** The ride tick that seats the rider on its returned boat pushes first, from the seat it held. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aHeldRiderPushesInTheTickItsBoatTicksAgain(ClientVersion version) throws Exception {
+        try (var f = start(version)) {
+            mount(f);
+            Vec3 standing = standBeside(f, leaveLoadedChunks(f));
+            f.pongThrough(sync(f, BOAT, new Vec3(20.5, FLOOR_Y, 0.5)));
+            PredictionResult pushed = pushed(f, standing);
+            assertTrue(JavaTickFixture.exact(pushed), JavaTickFixture.describe(pushed));
+        }
+    }
+
+    /** ClientLevel#tickPassenger ticks a rider that is no player only while its own chunk is loaded. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3", "V_26_4"})
+    void aMobHeldInAnUnloadedChunkPushesNobodyWhenItsBoatTicksAgain(ClientVersion version) throws Exception {
+        try (var f = start(version)) {
+            f.player.packetEntityReplication.addEntity(
+                    MOB, EntityTypeIds.ZOMBIE, new Vec3(26.5, FLOOR_Y, 0.5), 0, 0, 0, -1);
+            f.setPassengers(BOAT, List.of(MOB));
+            f.pongThrough(f.player.sendTrailingTransaction());
+            double x = 28.0;
+            while (f.player.compensatedEntities.isTicking(boat(f))) {
+                f.pongThrough(sync(f, BOAT, new Vec3(x += 0.75, FLOOR_Y, 0.5)));
+                tick(f);
+                tick(f);
+                assertTrue(x < 45, "the boat never left the loaded chunks");
+            }
+            f.pongThrough(sync(f, BOAT, new Vec3(x + 10, FLOOR_Y, 0.5)));
+            PacketEntity mob = f.player.compensatedEntities.getEntity(MOB);
+            SimpleCollisionBox seat = f.player.compensatedEntities.currentMovementBox(mob);
+            assertTrue(centerX(seat) >= LOADED_END && centerX(seat) < LOADED_END + 1, seat.toString());
+            Vec3 standing = standBeside(f, seat);
+            f.pongThrough(sync(f, BOAT, new Vec3(20.5, FLOOR_Y, 0.5)));
+            PredictionResult pushed = pushed(f, standing);
+            assertEquals(0, pushed.getSimulationContext().getWorldData().getNumPushing());
+            assertFalse(JavaTickFixture.exact(pushed), JavaTickFixture.describe(pushed));
+        }
+    }
+
+    /** Stands the local player still in the last loaded chunk, inside the box of a rider on {@code seat}. */
+    private static Vec3 standBeside(JavaTickFixture f, SimpleCollisionBox seat) {
+        Vec3 standing = new Vec3(LOADED_END - 0.05, FLOOR_Y, 1.0);
+        double dx = centerX(seat) - standing.x;
+        assertTrue(Math.abs(dx) < 0.55, "the rider is out of touch: " + seat);
+        f.place(standing, new Vec3(0, JavaTickFixture.RESTING_Y, 0));
+        return standing;
+    }
+
+    /**
+     * The rider ticks after the local player: a tick on the spot, then one that claims the Entity#push from the place
+     * the rider holds before them.
+     */
+    private static PredictionResult pushed(JavaTickFixture f, Vec3 standing) {
+        PacketEntity rider = f.player.compensatedEntities.getEntity(MOB);
+        if (rider == null) rider = f.player.compensatedEntities.getEntity(RIDER);
+        SimpleCollisionBox box = f.player.compensatedEntities.currentMovementBox(rider);
+        double dx = standing.x - centerX(box);
+        double dz = standing.z - (box.minZ + box.maxZ) / 2.0;
+        double root = Math.sqrt(Math.max(Math.abs(dx), Math.abs(dz)));
+        PredictionResult still = f.tick(standing, true);
+        assertTrue(JavaTickFixture.exact(still), JavaTickFixture.describe(still));
+        return f.tick(standing.add(dx / root * 0.05F, 0, dz / root * 0.05F), true);
+    }
+
     private static JavaTickFixture start(ClientVersion version) throws Exception {
         JavaTickFixture f = new JavaTickFixture();
         JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
         f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
         for (int bx = 30; bx <= 31; bx++) {
-            for (int bz = 1; bz <= 3; bz++) {
+            for (int bz = 0; bz <= 3; bz++) {
                 f.player.compensatedWorld.updateBlock(
                         new BlockPos(bx, FLOOR_Y - 1, bz), BlockIds.STONE.defaultState());
             }
