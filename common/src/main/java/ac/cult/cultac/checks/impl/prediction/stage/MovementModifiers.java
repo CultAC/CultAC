@@ -4,6 +4,7 @@ import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext.SpinRebound;
+import ac.cult.cultac.checks.impl.prediction.runner.KeptVelocityTurn;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ElytraTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPush;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -146,8 +147,11 @@ public class MovementModifiers {
             packetEventsInOrder.sort(TransactionVel::compareClientOrder);
         }
 
+        KeptVelocityTurn turn = player.checkManager.getSimulationProcessor().getKeptVelocityTurn();
         for (Vec3 vector : unrebounded) {
-            start.add(PredVector.fromStartingVector(vector));
+            PredVector carried = PredVector.fromStartingVector(vector);
+            start.add(carried);
+            if (turn != null && state.getVehicle() == null) turn.addStarts(player, start, carried, state);
         }
 
         EntityPush.addVehiclePushCandidates(player, start, state, lastResult);

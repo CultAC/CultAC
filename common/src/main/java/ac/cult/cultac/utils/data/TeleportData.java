@@ -261,10 +261,36 @@ public class TeleportData {
             return vector;
         }
 
-        float yawDelta = sourceYaw - finalYaw;
-        float pitchDelta = sourcePitch - finalPitch;
-        return vector.xRot((float) Math.toRadians(pitchDelta), roundedMth)
-                .yRot((float) Math.toRadians(yawDelta), roundedMth);
+        return vector.xRot(pitchTurn(), roundedMth).yRot(yawTurn(), roundedMth);
+    }
+
+    /**
+     * Whether the client turns the velocity this player_position keeps by a look no packet shows: the packet sets the
+     * yaw or the pitch, so the turn depends on the look the client holds when it handles it.
+     */
+    public boolean turnsKeptVelocityFromLiveLook() {
+        return isRotateDelta()
+                && isRelativeDeltaX()
+                && isRelativeDeltaY()
+                && isRelativeDeltaZ()
+                && !Float.isNaN(packetYaw)
+                && !(isRelativeYaw() && isRelativePitch());
+    }
+
+    /** The velocity {@link #applyToVelocity} turned to {@code vector}, for a teleport that keeps the whole velocity. */
+    public Vec3 keptVelocity(Vec3 vector) {
+        Vec3 turned = new Vec3(vector.x - deltaMovement.x, vector.y - deltaMovement.y, vector.z - deltaMovement.z);
+        return isRotateDelta() ? turned.yRot(-yawTurn(), roundedMth).xRot(-pitchTurn(), roundedMth) : turned;
+    }
+
+    /** The angle in radians of PositionMoveRotation#calculateAbsolute's Vec3#yRot from the known source yaw. */
+    public float yawTurn() {
+        return (float) Math.toRadians(sourceYaw - finalYaw);
+    }
+
+    /** The angle in radians of PositionMoveRotation#calculateAbsolute's Vec3#xRot from the known source pitch. */
+    public float pitchTurn() {
+        return (float) Math.toRadians(sourcePitch - finalPitch);
     }
 
     private double applyDeltaAxis(double current, double change, boolean relative) {
@@ -281,6 +307,14 @@ public class TeleportData {
 
     public boolean isRelativeZ() {
         return flags.isSet(RelativeFlag.Z.getMask());
+    }
+
+    public boolean isRelativeYaw() {
+        return flags.isSet(RelativeFlag.Y_ROT.getMask());
+    }
+
+    public boolean isRelativePitch() {
+        return flags.isSet(RelativeFlag.X_ROT.getMask());
     }
 
     public boolean isRelativeDeltaX() {

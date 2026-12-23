@@ -17,6 +17,7 @@ import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -349,6 +350,28 @@ public final class SneakEdgeBackoff {
                         * 0.91F
                 : 0.91F;
         return (startBound + input) * friction;
+    }
+
+    /**
+     * The horizontal input the reported keys give a player out of water that travels from {@code start}, one per speed
+     * and item-use multiplier the client may hold; none when a pose the context does not determine could slow it.
+     */
+    public static Set<Vec3> travelInputs(CultPlayer player, SimulationContext context, PredVector start) {
+        Set<Vec3> inputs = new LinkedHashSet<>();
+        float movingSlowlyFactor = movingSlowlyFactor(player, context, false);
+        for (float speed : speeds(player, start, context, false)) {
+            for (int u = 0; u < 3; u++) {
+                Vec3 input = ClientKeyInput.onFootTravelInput(
+                        player,
+                        context,
+                        player.packetStateData.knownInput,
+                        itemUseMultiplier(context.getItemUse(), u),
+                        movingSlowlyFactor,
+                        speed);
+                if (input != null) inputs.add(input);
+            }
+        }
+        return inputs;
     }
 
     /** The speeds LivingEntity#travelInWater, on the ground or in the air, the client's sprint state allows. */

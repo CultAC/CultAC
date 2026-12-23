@@ -169,6 +169,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     boolean lastMovementWasSetback = false;
     CarriedPush carriedPush = CarriedPush.IDENTITY;
     SimpleCollisionBox pushesWhileLoadingLevel = null;
+    // Until the travel after the teleport that turned the velocity; null when the packets show the turn.
+    private @Nullable KeptVelocityTurn keptVelocityTurn;
     int ticksWhileLoadingLevel = 0;
     PredictionCarry profileCarry;
     // Whether the prediction under way runs at ClientTickEndTimeout's synthetic tick end rather than a client's.
@@ -652,6 +654,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 GetBoundingBox.getCollisionBoxForPlayer(this.player, position.x, position.y, position.z);
         if (!this.player.compensatedEntities.getSelf().inVehicle()) {
             this.carriedPush = this.carriedPush.after(teleportData);
+            this.keptVelocityTurn = this.player.isBedrockMovement() ? null : KeptVelocityTurn.of(teleportData);
             if (this.pushesWhileLoadingLevel != null) {
                 this.pushesWhileLoadingLevel = inheritedRange(teleportData, this.pushesWhileLoadingLevel);
                 if (this.pushesWhileLoadingLevel == null) this.ticksWhileLoadingLevel = 0;
@@ -1575,6 +1578,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.cameraTickClearedStuckSpeed = false;
             this.lastPredictionOfReplacedPlayer = false;
             this.pushesWhileLoadingLevel = null;
+            this.keptVelocityTurn = null;
             this.ticksWhileLoadingLevel = 0;
             this.lastXRot = xRot;
             this.lastYRot = yRot;
@@ -1785,6 +1789,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     public void seedStartingVelocities(Collection<Vec3> velocities) {
         this.validPlayerStartingVels = new HashSet<>(velocities);
+        this.keptVelocityTurn = null;
     }
 
     /** A passenger packet changes the simulated actor, but does not consume the player's on-foot motion. */
@@ -2205,6 +2210,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     public void handleRespawn() {
+        this.keptVelocityTurn = null;
         this.groundHold.reset();
         this.player.compensatedWorld.pistons.newLocalPlayer();
         this.lastOnGround = DesyncStatus.FALSE;
@@ -3889,6 +3895,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** The delta movement that carried the last travel's pushes is gone. */
     public void dropCarriedPush() {
         this.carriedPush = CarriedPush.NONE;
+    }
+
+    public @Nullable KeptVelocityTurn getKeptVelocityTurn() {
+        return this.keptVelocityTurn;
     }
 
     /**
