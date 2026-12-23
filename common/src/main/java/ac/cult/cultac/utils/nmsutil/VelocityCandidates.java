@@ -169,6 +169,8 @@ public final class VelocityCandidates {
         SimulationContext context = result.getSimulationContext();
         // A player's travel without an exact input already took this allowance toward the report.
         if (!start.hasTravelInput() && context.getVehicle() == null) return Vec3.ZERO;
+        // LivingEntity#travelFallFlying moves without moveRelative, so a dry glide has no input allowance.
+        if (context.usesFallFlyingMovement() && !context.getWorldData().isInLiquid()) return Vec3.ZERO;
         JavaMoveCollision forward = forwardMove(result);
         CultPlayer player = result.getPlayer();
         double radius = context.getVehicle() != null
