@@ -47,6 +47,9 @@ class ZeroTickDismountGroundTest {
     private static final ServerboundPlayerInput DIAGONAL_SPRINT =
             new ServerboundPlayerInput(true, false, false, true, false, false, true);
 
+    private static final ServerboundPlayerInput JUMP =
+            new ServerboundPlayerInput(false, false, false, false, true, false, false);
+
     static Stream<Arguments> endings() {
         return Stream.of(ClientVersion.V_1_21_11, ClientVersion.V_26_3)
                 .flatMap(version -> Stream.of(Arguments.of(version, false), Arguments.of(version, true)));
@@ -176,6 +179,22 @@ class ZeroTickDismountGroundTest {
                     Set.of(Vec3.ZERO),
                     field(f.player.checkManager.getSimulationProcessor(), "validPlayerStartingVels"));
             assertTrue(f.player.onGround, "a resync teleport does not run Player#tick");
+        }
+    }
+
+    /** A key held since the ride is not reported again, and LivingEntity#aiStep jumps with it on the first tick. */
+    @ParameterizedTest
+    @MethodSource("endings")
+    void aJumpKeyHeldThroughTheRideJumpsOnTheFirstTick(ClientVersion version, boolean removeVehicle) throws Exception {
+        try (var f = new JavaTickFixture();
+                var ignored = observeOnly(true)) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            f.place(START, Vec3.ZERO);
+            mount(f, VEHICLE);
+            f.input(JUMP);
+            dismount(f, VEHICLE, removeVehicle);
+            var result = f.tick(START.add(0.0D, 0.42F, 0.0D), false);
+            assertTrue(exact(result), describe(result));
         }
     }
 

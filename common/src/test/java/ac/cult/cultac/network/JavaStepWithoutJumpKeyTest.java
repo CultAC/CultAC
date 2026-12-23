@@ -12,9 +12,11 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
 
@@ -32,6 +34,8 @@ class JavaStepWithoutJumpKeyTest {
     private static final double FALL = -0.5D;
     private static final double DROP = 0.1D;
     private static final double JUMP = 0.42F;
+    private static final Vec3 GROUND = new Vec3(0.5D, FLOOR_Y, 0.5D);
+    private static final int CAMERA = 200;
     private static final ServerboundPlayerInput NO_KEYS =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final ServerboundPlayerInput JUMP_KEY =
@@ -68,6 +72,43 @@ class JavaStepWithoutJumpKeyTest {
             PredictionResult jumped = f.tick(new Vec3(0.5D, FLOOR_Y + JUMP, 0.5D), false);
             assertFalse(jumped.getFlags().isEmpty(), describe(jumped));
         }
+    }
+
+    /** Before the first PLAYER_INPUT the held keys are unknown. */
+    @Test
+    void aJumpBeforeAnyReportedKeysIsClean() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            f.place(GROUND, Vec3.ZERO);
+            assertJumps(f);
+        }
+    }
+
+    /** LocalPlayer#applyInput leaves LivingEntity#jumping alone while another entity is the camera. */
+    @Test
+    void aJumpUnderAnotherCameraIsClean() throws Exception {
+        try (var f = standing()) {
+            f.addRemotePlayer(CAMERA, new Vec3(3.5D, FLOOR_Y, 3.5D), GameMode.SURVIVAL);
+            f.player.cameraEntity.onSetCamera(CAMERA);
+            f.player.sendTransaction();
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertJumps(f);
+        }
+    }
+
+    /** Before 1.21.2 a client reports its keys only while it rides. */
+    @Test
+    void aJumpOfAClientThatReportsNoKeysOnFootIsClean() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_1_21);
+            f.place(GROUND, Vec3.ZERO);
+            f.input(NO_KEYS);
+            assertJumps(f);
+        }
+    }
+
+    private static void assertJumps(JavaTickFixture f) {
+        PredictionResult jumped = f.tick(GROUND.add(0.0D, JUMP, 0.0D), false);
+        assertTrue(exact(jumped), describe(jumped));
     }
 
     private static double bounce() {
