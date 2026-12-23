@@ -11,6 +11,7 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.FlightToggle;
 import ac.cult.cultac.utils.nmsutil.FluidCurrent;
@@ -96,12 +97,29 @@ public class FluidPush implements UncertaintyHandler {
         }
 
         /**
+         * {@link #before} with the current this disk leaves on {@code x} or on z alone: the share of the one axis that
+         * keeps the pushed velocity where the other axis is set afterwards.
+         */
+        Current along(boolean x, double y, Vec3 end) {
+            Vec3 moved = x
+                    ? new Vec3(CultMath.clamp(end.x, before.x - radius, before.x + radius), y, before.z)
+                    : new Vec3(before.x, y, CultMath.clamp(end.z, before.z - radius, before.z + radius));
+            return new Current(before, moved, radius, lastFlowing);
+        }
+
+        /**
          * The radius of last tick's current that the carried velocity may or may not hold: on the tick the player
          * enters the current while the engine could not tell whether last tick's box touched flowing fluid.
          */
         public double carriedReach() {
             return radius == WATER_ENTRY_RADIUS && lastFlowing != DesyncStatus.FALSE ? WATER_CURRENT_RADIUS : 0.0D;
         }
+    }
+
+    /** The current whose disk leaves {@code vector} at its x and z, or null. */
+    public static Current currentAt(PredVector vector) {
+        Current current = vector.firstInLineage(Current.class);
+        return current != null && current.x == vector.x && current.z == vector.z ? current : null;
     }
 
     /**

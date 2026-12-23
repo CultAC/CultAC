@@ -38,12 +38,11 @@ public final class ItemUseInput {
 
     static Base base(PredictionResult result) {
         Vec3 closest = result.getAcceptedClosestToTarget();
-        FluidPush.Current current = closest instanceof PredVector vector
-                ? vector.firstInLineage(FluidPush.Current.class)
-                : null;
-        if (current == null || closest.x != current.x || closest.z != current.z) {
-            return new Base(closest.x, closest.z, 0, 0, 0);
-        }
+        FluidPush.Current current = closest instanceof PredVector vector ? FluidPush.currentAt(vector) : null;
+        return current == null ? new Base(closest.x, closest.z, 0, 0, 0) : base(result, current);
+    }
+
+    private static Base base(PredictionResult result, FluidPush.Current current) {
         PredVector before = current.before();
         double[] disks = before.horizontalSteps(UncertaintyHelper.CIRCULAR);
         double x = before.x - disks[0];
@@ -77,23 +76,33 @@ public final class ItemUseInput {
     /**
      * The points the client's input may move from. Where the closest candidate is {@link InsideBlock}'s cut of its
      * escape box, they are the velocities LocalPlayer#moveTowardsClosestSpace leaves, which keeps each axis or sets
-     * it to a 0.1 step, and never a point between them; otherwise {@link #base}.
+     * it to a 0.1 step, and never a point between them; otherwise {@link #base}. Entity#baseTick's current is in the
+     * velocity before that push, so a kept axis starts from its {@link #base} across the current and a set axis holds
+     * none of it.
      */
     static List<Base> bases(PredictionResult result) {
         Base base = base(result);
         Vec3 closest = result.getAcceptedClosestToTarget();
         InsideBlock.Pushed pushed =
                 closest instanceof PredVector vector ? vector.firstInLineage(InsideBlock.Pushed.class) : null;
-        if (pushed == null
-                || closest.x != pushed.x
-                || closest.z != pushed.z
-                || pushed.firstInLineage(FluidPush.Current.class) != null
-                || pushed.before().horizontalSteps(UncertaintyHelper.CIRCULAR)[2] != 0) {
-            return List.of(base);
-        }
-        List<Base> bases = new ArrayList<>();
-        for (double x : pushed.outcomesX()) {
-            for (double z : pushed.outcomesZ()) bases.add(new Base(x, z, 0, 0, 0));
+        if (pushed == null || closest.x != pushed.x || closest.z != pushed.z) return List.of(base);
+        PredVector before = pushed.before();
+        FluidPush.Current current = FluidPush.currentAt(before);
+        if (current == null && before.horizontalSteps(UncertaintyHelper.CIRCULAR)[2] != 0) return List.of(base);
+        Base kept = current == null ? new Base(before.x, before.z, 0, 0, 0) : base(result, current);
+        double[] stepsX = pushed.outcomesX();
+        double[] stepsZ = pushed.outcomesZ();
+        List<Base> bases = new ArrayList<>(stepsX.length * stepsZ.length);
+        for (int i = 0; i < stepsX.length; i++) {
+            for (int j = 0; j < stepsZ.length; j++) {
+                // An outcome's first value is the axis the push leaves alone.
+                bases.add(new Base(
+                        i == 0 ? kept.x() : stepsX[i],
+                        j == 0 ? kept.z() : stepsZ[j],
+                        i == 0 ? kept.shiftX() : 0,
+                        j == 0 ? kept.shiftZ() : 0,
+                        i == 0 || j == 0 ? kept.reach() : 0));
+            }
         }
         return bases;
     }

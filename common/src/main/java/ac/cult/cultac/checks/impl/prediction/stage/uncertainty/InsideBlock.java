@@ -43,6 +43,26 @@ public class InsideBlock implements UncertaintyHandler {
         if (!mightBePushed(context)) return start;
         // LocalPlayer#aiStep pushes out of blocks before LivingEntity#jumpFromGround adds the sprint jump's boost.
         Vec3 added = start.additionOfReason(VelocityTransformer.SPRINT_JUMP_REASON);
+        PredVector pushed = push(context, start, end, added);
+        FluidPush.Current current = FluidPush.currentAt(start);
+        if (current == null) return pushed;
+        // Entity#baseTick's current precedes the push, so the axis LocalPlayer#moveTowardsClosestSpace leaves alone
+        // keeps its whole share of it, whatever the share of the axis it sets was.
+        PredVector nearest = pushed;
+        if (pushed.x != start.x) {
+            nearest = nearer(nearest, push(context, current.along(false, start.y, end), end, added), end);
+        }
+        if (pushed.z != start.z) {
+            nearest = nearer(nearest, push(context, current.along(true, start.y, end), end, added), end);
+        }
+        return nearest;
+    }
+
+    private static PredVector nearer(PredVector first, PredVector second, Vec3 end) {
+        return second.distanceToSqr(end) < first.distanceToSqr(end) ? second : first;
+    }
+
+    private static PredVector push(SimulationContext context, PredVector start, Vec3 end, Vec3 added) {
         if (!ESCAPE_BOUNDED.contains(context.getVersion())) return apply(start, end, true, added);
         int escapes = context.getWorldData().getClosestSpaceEscapes();
         Vec3 goodVector = VectorUtils.cutBoxToVector(

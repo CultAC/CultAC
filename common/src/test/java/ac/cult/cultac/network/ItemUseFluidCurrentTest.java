@@ -19,6 +19,7 @@ import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.checks.ItemUseAnalyzer;
 import ac.cult.cultac.checks.impl.prediction.checks.NoSlow;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.FluidPush;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.InsideBlock;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ValidMovements;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
@@ -55,6 +56,33 @@ class ItemUseFluidCurrentTest {
     private static final Vec3 WEST_CURRENT = new Vec3(-0.014, 0.0, 0.0);
     /** A carry {@link #WEST_CURRENT} leaves at (-0.002, 0, 0.001), under LivingEntity#aiStep's movement threshold. */
     private static final Vec3 CARRY = new Vec3(0.012, 0.0, 0.001);
+
+    /**
+     * Inside a suffocating block with its south neighbour free: Entity#baseTick adds the resolved current on x before
+     * LocalPlayer#moveTowardsClosestSpace sets z to 0.1, so x keeps all of it beside the slowed input.
+     */
+    @Test
+    void aShieldMoveKeepingTheCurrentBesideABlockPushIsNotNoSlow() {
+        try (var fixture = fixture()) {
+            var player = blocking(fixture);
+            flowingWest(player);
+            assertFalse(pushedSouth(player, slowed(0.0).scale(-1.0)));
+            assertTrue(pushedSouth(player, slowed(0.012).scale(-1.0)));
+        }
+    }
+
+    /** {@code input} after the current on x and a block push that sets z to 0.1. */
+    private static boolean pushedSouth(CultPlayer player, Vec3 input) {
+        Vec3 target = new Vec3(WEST_CURRENT.x + input.x, 0.0, 0.1 + input.z);
+        return flags(player, target, FEET, DesyncStatus.TRUE, SPEED, result -> {
+            var world = result.getSimulationContext().getWorldData();
+            when(world.isMightBeInBlock()).thenReturn(true);
+            when(world.getClosestSpaceEscapes()).thenReturn(WorldData.ESCAPE_SOUTH);
+            var current = (PredVector) result.getAcceptedClosestToTarget();
+            result.setProfilePredictionVector(new InsideBlock()
+                    .handleUncertainty(player, null, result, result.getSimulationContext(), null, current, target));
+        });
+    }
 
     /** Its move this tick beside an unknown world: the shield's input with a current of unknown direction. */
     @Test
@@ -396,9 +424,9 @@ class ItemUseFluidCurrentTest {
         when(last.getSimulationContext()).thenReturn(lastContext);
         var realities = new ArrayList<PredictionResult>();
         var result = new PredictionResult(player, velocity, context, target, null, realities, realities);
-        trace.accept(result);
         result.setProfilePredictionVector(
                 new FluidPush().handleUncertainty(player, null, result, context, last, velocity, target));
+        trace.accept(result);
         realities.add(result);
         new ItemUseAnalyzer().handleResult(player, result, null);
         check.onPredictionComplete(new PredictionComplete(result));
