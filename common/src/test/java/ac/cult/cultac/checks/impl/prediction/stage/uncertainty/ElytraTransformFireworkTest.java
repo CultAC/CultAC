@@ -118,10 +118,13 @@ class ElytraTransformFireworkTest {
             Vec3 pushedFirst = boosted(player, VELOCITY.add(0, 0.1D, 0), 1);
             Vec3 boostedFirst = start.add(0, 0.1D, 0);
 
+            // A 1.21.9 carry holds no column push, so the handler applies it.
+            SimulationContext context = context(player);
+            when(context.getVersion()).thenReturn(ClientVersion.V_1_21_9);
             Vec3 vanilla = glide(player, pushedFirst);
-            assertClose(vanilla, transform(player, context(player), last, start, vanilla));
+            assertClose(vanilla, transform(player, context, last, start, vanilla));
             Vec3 reordered = glide(player, boostedFirst);
-            assertTrue(reordered.distanceTo(transform(player, context(player), last, start, reordered)) > 0.04D);
+            assertTrue(reordered.distanceTo(transform(player, context, last, start, reordered)) > 0.04D);
         });
     }
 

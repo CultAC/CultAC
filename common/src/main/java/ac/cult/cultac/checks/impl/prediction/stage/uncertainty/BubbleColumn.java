@@ -18,7 +18,8 @@ import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 public class BubbleColumn implements UncertaintyHandler {
     @Override
     public boolean skipsContext(CultPlayer player, SimulationContext context, PredictionResult lastResult) {
-        return lastResult == null
+        return carriesPush(player, context)
+                || lastResult == null
                 || !lastResult
                         .getSimulationContext()
                         .getWorldData()
@@ -35,9 +36,7 @@ public class BubbleColumn implements UncertaintyHandler {
             PredictionResult lastResult,
             PredVector start,
             Vec3 end) {
-        if (context.getVehicle() != null
-                && !player.isBedrockMovement()
-                && JavaMovementEngine.contextUsesExactEffects(context)) return start;
+        if (carriesPush(player, context)) return start;
         if (beforeElytra(context)) return start;
         return apply(context, lastResult, start, end.y);
     }
@@ -54,11 +53,17 @@ public class BubbleColumn implements UncertaintyHandler {
             double endX,
             double endY,
             double endZ) {
-        if (context.getVehicle() != null
-                && !player.isBedrockMovement()
-                && JavaMovementEngine.contextUsesExactEffects(context)) return;
+        if (carriesPush(player, context)) return;
         if (beforeElytra(context)) return;
         xyz[1] = applyY(context, lastResult, xyz[1], liquidJumpY(context, carrier), endY);
+    }
+
+    /**
+     * Whether the velocity carried out of the last tick holds the push of the columns Entity#applyEffectsFromBlocks
+     * found after travel (JavaInsideBlockEffects#resolve).
+     */
+    static boolean carriesPush(CultPlayer player, SimulationContext context) {
+        return !player.isBedrockMovement() && JavaMovementEngine.contextUsesExactEffects(context);
     }
 
     static boolean beforeElytra(SimulationContext context) {

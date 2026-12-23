@@ -64,7 +64,7 @@ class ElytraTransformGravityTest {
         SimulationContext context = mock(SimulationContext.class);
         when(context.usesFallFlyingMovement()).thenReturn(true);
         when(context.getWorldData()).thenReturn(worldData);
-        when(context.getVersion()).thenReturn(ClientVersion.V_26_1);
+        when(context.getVersion()).thenReturn(ClientVersion.V_1_21_9);
         when(context.getXRot()).thenReturn(YAW);
         when(context.getYRot()).thenReturn(PITCH);
         PredictionResult result = mock(PredictionResult.class);

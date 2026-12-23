@@ -239,11 +239,7 @@ public final class JavaInsideBlockEffects {
                                             .isEmpty()
                                     && ClientFluidQueries.modelFluid(above).isEmpty();
                             // AbstractBoat overrides the surface callback without changing client velocity.
-                            if (context.getVehicle() == null) {
-                                // Player bubble velocity uses the existing uncertainty handler;
-                                // committing it here would force one pose and apply it twice.
-                                if (!surface) state = new State(0, state.velocity(), state.stuckSpeed());
-                            } else if (!surface || !actor.isBoat()) {
+                            if (!surface || !actor.isBoat()) {
                                 state = bubble(state, surface, BlockProps.DRAG.booleanValue(block));
                             }
                         }

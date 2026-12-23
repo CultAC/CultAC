@@ -52,13 +52,13 @@ public class ElytraTransform implements UncertaintyHandler {
                         startingHorizontalUncertainty.maxZ - startingHorizontalUncertainty.minZ);
         double yUncertainty = uncertainty * 0.04 * 3.2; // Exact values, we could also look at Y
 
-        // LivingEntity#aiStep applies bubble callbacks after travel. Their existing
-        // Y range is therefore input to the next tick's elytra transform, including X/Z.
+        // LivingEntity#aiStep applies bubble callbacks after travel, so a push the carry does not hold widens the Y
+        // the next tick's elytra transform starts from.
         PredVector minStart = start, maxStart = start;
         // A server velocity set replaces the stored velocity; a grounded riptide lift that consumes a stuck
         // multiplier zeroes it.
         boolean replaced = start.hasReason("Velocity") || context.getRiptideLiftStuck() != null;
-        if (BubbleColumn.beforeElytra(context) && !replaced) {
+        if (BubbleColumn.beforeElytra(context) && !BubbleColumn.carriesPush(player, context) && !replaced) {
             Boosted boosted = start.firstInLineage(Boosted.class);
             if (boosted == null) {
                 minStart = BubbleColumn.apply(context, lastResult, start, Double.NEGATIVE_INFINITY);
