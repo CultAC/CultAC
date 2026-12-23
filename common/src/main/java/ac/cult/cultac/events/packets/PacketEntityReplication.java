@@ -630,6 +630,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)) {
             entitiesHeldAfterTravel = player.compensatedEntities.tickClientEntities(tick, holdAfterSelf);
         } else {
+            player.compensatedEntities.seatHeldRiders();
             player.compensatedEntities.forEachTrackedEntity(tick);
         }
     }
@@ -2423,10 +2424,14 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     /** {@code snaps}: the client places the entity at the position, whatever the kind of the movement. */
     private boolean applyClientPath(PacketEntity entity, EntityMovement movement, boolean snaps) {
         if (player.isBedrockMovement()) return false;
+        if (!entity.passengers.isEmpty() && player.compensatedEntities.seatsNoPassengers(entity)) {
+            player.compensatedEntities.holdRiderSeats(entity);
+        }
         if (snaps
                 || movement.kind == MovementKind.POSITION_SYNC
                         && (!player.compensatedEntities.isTicking(entity) || movesTooFar(entity, movement))) {
             Vec3 target = movement.path().endPosition();
+            player.compensatedEntities.holdRiderSeats(entity);
             entity.snapTo(
                     player,
                     ac.cult.cultac.utils.nmsutil.GetBoundingBox.getPacketEntityBoundingBox(

@@ -106,6 +106,8 @@ public class CompensatedEntities {
     private @Nullable PacketEntity answeredTeleport;
     // The riders whose untrackedRiderInterpolation follows their client InterpolationHandler.
     private final ArrayList<PacketEntity> interpolatingRiders = new ArrayList<>();
+    // The riders given a heldSeat, until a ride tick below their vehicle.
+    private final ArrayList<PacketEntity> heldRiders = new ArrayList<>();
     private PacketEntity pickSeatsVehicle;
     // Until the client answers this transaction, it may hold no passenger on the local player.
     private int selfPassengersMayEmptyUntil = Integer.MIN_VALUE;
@@ -145,6 +147,8 @@ public class CompensatedEntities {
     /** Drops every tracked entity, keeping their riding links. */
     public void clearEntityMap() {
         for (PacketEntity entity : entityMap.values()) untrack(entity);
+        for (PacketEntity rider : heldRiders) rider.heldSeat = null;
+        heldRiders.clear();
         entityMap.clear();
         clientItems.levelDropHandled();
         addOrder.clear();
@@ -379,6 +383,79 @@ public class CompensatedEntities {
     }
 
     /**
+     * Before the client moves {@code vehicle} outside its tick: Entity#snapTo and Entity#setPos move the vehicle alone,
+     * so each untracked rider keeps the seat it holds now until {@link #seatHeldRiders}. A vehicle outside the loaded
+     * chunks snaps to every position sync and has no such tick (ClientLevel#tickEntities).
+     */
+    public void holdRiderSeats(PacketEntity vehicle) {
+        for (PacketEntity rider : vehicle.passengers) {
+            // A rider above a held one is held too or takes its seat from the held one.
+            if (rider.heldSeat != null || !isUntrackedRider(rider)) continue;
+            SimpleCollisionBox seat = untrackedRiderSeat(rider, 0);
+            SimpleCollisionBox pushBox = untrackedRiderPushBox(rider);
+            if (seat == null || pushBox == null) continue;
+            holdSeat(rider, new PacketEntity.HeldSeat(seat, pushBox));
+            holdRiderSeats(rider);
+        }
+    }
+
+    private void holdSeat(PacketEntity rider, PacketEntity.HeldSeat seat) {
+        rider.heldSeat = seat;
+        if (!heldRiders.contains(rider)) heldRiders.add(rider);
+    }
+
+    /** Whether no client tick seats the passengers of {@code vehicle}: ClientLevel does not tick its root. */
+    public boolean seatsNoPassengers(PacketEntity vehicle) {
+        PacketEntity root = vehicle.getRiding() == null ? vehicle : rootOf(vehicle);
+        return root != null && !isTicking(root);
+    }
+
+    /** Where {@code entity} stands or sits now, for {@link #holdWhereItStood}. */
+    public PacketEntity.HeldSeat placeOf(PacketEntity entity) {
+        if (entity.heldSeat != null) return entity.heldSeat;
+        SimpleCollisionBox box = currentMovementBox(entity).copy();
+        SimpleCollisionBox pushBox = isUntrackedRider(entity) ? untrackedRiderPushBox(entity) : null;
+        return new PacketEntity.HeldSeat(box, pushBox == null ? box : pushBox);
+    }
+
+    /**
+     * After {@code rider} mounts a vehicle that {@link #seatsNoPassengers}: Entity#startRiding moves nothing. A rider
+     * of the local player's own tree keeps its place for the time it leaves that tree.
+     */
+    public void holdWhereItStood(PacketEntity rider, PacketEntity.HeldSeat stood) {
+        if (rider.heldSeat == null && rider != getSelf()) holdSeat(rider, stood);
+    }
+
+    /** Seats the held riders of every root the client ticks. */
+    public void seatHeldRiders() {
+        if (heldRiders.isEmpty()) return;
+        heldRiders.removeIf(rider -> rider.heldSeat == null);
+        for (int i = heldRiders.size() - 1; i >= 0; i--) {
+            PacketEntity root = i < heldRiders.size() ? rootOf(heldRiders.get(i)) : null;
+            if (root != null && isTicking(root) && !(areTicksFrozen() && !containsPlayer(root))) seatHeldRiders(root);
+        }
+    }
+
+    // Entity#rideTick seats the riders of a ticked root; ClientLevel#tickPassenger skips one that does not tick itself.
+    private void seatHeldRiders(PacketEntity root) {
+        for (int i = heldRiders.size() - 1; i >= 0; i--) {
+            PacketEntity rider = heldRiders.get(i);
+            if (rider.heldSeat != null) {
+                if (rootOf(rider) != root || !isTickingAt(rider, rider.heldSeat.box())) continue;
+                rider.heldSeat = null;
+            }
+            heldRiders.remove(i);
+        }
+    }
+
+    private boolean isTickingAt(PacketEntity entity, SimpleCollisionBox box) {
+        return entity.type == EntityTypeIds.PLAYER
+                || player.compensatedWorld.isChunkLoaded(
+                        CultMath.floor((box.minX + box.maxX) / 2.0D) >> 4,
+                        CultMath.floor((box.minZ + box.maxZ) / 2.0D) >> 4);
+    }
+
+    /**
      * The movement box of {@code entity} as the client has it now; for an untracked rider, computed from its vehicle
      * chain on this call. For event-driven readers only: it allocates for every untracked rider in the chain.
      */
@@ -400,13 +477,14 @@ public class CompensatedEntities {
             PacketEntity rider, SimpleCollisionBox near, SimpleCollisionBox rootBox, SimpleCollisionBox scratch) {
         double margin = 0.0D;
         PacketEntity entity = rider;
-        for (int hops = 0; entity.getRiding() != null; hops++) {
+        for (int hops = 0; entity.getRiding() != null && entity.heldSeat == null; hops++) {
             if (hops > entityMap.size()) return true;
             PacketEntity vehicle = entity.getRiding();
             margin += BoundingBoxSize.getWidth(player, vehicle) + BoundingBoxSize.getWidth(player, entity);
             entity = vehicle;
         }
-        entity.getPossibleMovementCollisionBoxes(rootBox, scratch);
+        if (entity.heldSeat != null) rootBox.set(entity.heldSeat.pushBox());
+        else entity.getPossibleMovementCollisionBoxes(rootBox, scratch);
         return rootBox.minX - margin < near.maxX
                 && rootBox.maxX + margin > near.minX
                 && rootBox.minZ - margin < near.maxZ
@@ -420,6 +498,7 @@ public class CompensatedEntities {
      */
     @Nullable
     public SimpleCollisionBox untrackedRiderPushBox(PacketEntity rider) {
+        if (rider.heldSeat != null) return rider.heldSeat.pushBox().copy();
         PacketEntity root = rootOf(rider);
         SimpleCollisionBox seat = root == null ? null : untrackedRiderSeat(rider, 0);
         if (seat == null) return null;
@@ -541,6 +620,7 @@ public class CompensatedEntities {
     private SimpleCollisionBox untrackedRiderSeat(PacketEntity rider, int hops) {
         PacketEntity vehicle = rider.getRiding();
         if (vehicle == null || hops > entityMap.size()) return null;
+        if (rider.heldSeat != null) return rider.heldSeat.box().copy();
         SimpleCollisionBox vehicleBox;
         if (isUntrackedRider(vehicle)) {
             vehicleBox = untrackedRiderSeat(vehicle, hops + 1);
@@ -1663,8 +1743,7 @@ public class CompensatedEntities {
             roots.removeIf(entity -> entity.getRiding() != null || !isTicking(entity));
             roots.sort(Comparator.comparingLong(PacketEntity::getClientTickOrder));
         }
-        boolean frozen =
-                player.packetStateData.serverTicksFrozen && player.packetStateData.serverFrozenTickStepsRemaining == 0;
+        boolean frozen = areTicksFrozen();
         PacketEntity self = getSelf();
         PacketEntity selfRoot = selfRidingRoot();
         PacketEntity serverRoot = serverVehicleRoot();
@@ -1702,6 +1781,7 @@ public class CompensatedEntities {
             @Nullable PacketEntity selfRoot,
             @Nullable PacketEntity serverRoot) {
         if (frozen && !containsPlayer(root)) return;
+        if (!heldRiders.isEmpty()) seatHeldRiders(root);
         if (root == selfRoot || root == serverRoot) {
             tickEntityTree(root, tick);
         } else if (root != getSelf()) {
@@ -1756,6 +1836,10 @@ public class CompensatedEntities {
         addOrderMapped = true;
         addOrderMappedAt = entityMap.mutations;
         return roots;
+    }
+
+    private boolean areTicksFrozen() {
+        return player.packetStateData.serverTicksFrozen && player.packetStateData.serverFrozenTickStepsRemaining == 0;
     }
 
     private static boolean containsPlayer(PacketEntity entity) {

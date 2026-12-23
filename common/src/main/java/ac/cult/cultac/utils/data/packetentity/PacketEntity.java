@@ -89,6 +89,8 @@ public class PacketEntity {
     private int firstRideTick = Integer.MIN_VALUE;
     // The InterpolationHandler of a remote player riding a vehicle; null when unmodelled.
     public @Nullable UntrackedRiderInterpolation untrackedRiderInterpolation;
+    /** Where this rider stays until the next Entity#rideTick below its vehicle; null while its vehicle seats it. */
+    public @Nullable HeldSeat heldSeat;
     // Mutated only through mount and eject, which keep the tracker's passenger count.
     public final List<PacketEntity> passengers = new ArrayList<>(0);
     // The tracker whose entityMap holds this entity; null while untracked.
@@ -1544,6 +1546,9 @@ public class PacketEntity {
         return false;
     }
 
+    /** The box of a rider's seat and that box widened by every position its vehicle may have held. */
+    public record HeldSeat(SimpleCollisionBox box, SimpleCollisionBox pushBox) {}
+
     public void mount(PacketEntity vehicle) {
         if (riding != null) eject();
         vehicle.passengers.add(this);
@@ -1556,6 +1561,7 @@ public class PacketEntity {
             riding.tracker.onPassengerRemoved();
         }
         this.riding = null;
+        this.heldSeat = null;
     }
 
     public @Nullable CompensatedEntities getTracker() {
