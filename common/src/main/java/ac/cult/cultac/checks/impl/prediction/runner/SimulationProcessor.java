@@ -1086,8 +1086,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             // server teleport may have replaced the correction as the required one, but its player_position leaves
             // the ground alone, so the ground comes from the teleport answered here. A passenger's lastOnGround is
             // its vehicle's, which the bundle does not touch.
+            // Minecraft#handleKeybinds reads the same Entity#onGround before that tick: Player#getDestroySpeed divides
+            // by five off the ground.
             boolean onGround = sentOnGround;
             this.lastOnGround = DesyncStatus.fromBoolean(onGround);
+            this.player.packetStateData.packetPlayerOnGround = onGround;
             this.supportAfterCorrection = this.worldStageBuilder.findMainSupportingBlockPos(
                     this.player,
                     null,
