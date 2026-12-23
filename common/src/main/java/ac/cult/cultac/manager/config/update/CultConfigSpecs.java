@@ -847,12 +847,21 @@ public final class CultConfigSpecs {
     /**
      * v4 → v5: adds {@code alerts-format-suspected}, the shipped {@code [alert:<key>]} format. Messages the operator
      * added for {@code [alert:<key>]} survive every upgrade.
+     * v5 → v6: {@code alerts-format-suspected} names the categories, where it still ends as shipped.
      */
     public static @NotNull ConfigUpdater.Spec messages() {
-        return ConfigUpdater.Spec.builder("/messages/", 5, ConfigUpdater.ConfigFlavor.V2)
+        return ConfigUpdater.Spec.builder("/messages/", 6, ConfigUpdater.ConfigFlavor.V2)
                 .keepOperatorKeys()
                 .migration(4, CultConfigSpecs::spectateAlerts)
+                .migration(6, CultConfigSpecs::suspectedCategories)
                 .build();
+    }
+
+    static void suspectedCategories(MigrationContext ctx) {
+        String key = "alerts-format-suspected";
+        String format = ctx.input().getString(key);
+        if (format == null || !format.endsWith("is suspected of cheating!") || format.contains("%categories%")) return;
+        ctx.output().put(key, format + "%categories%");
     }
 
     static void spectateAlerts(MigrationContext ctx) {

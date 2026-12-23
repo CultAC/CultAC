@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
@@ -110,7 +112,7 @@ class CloudFlagsTest {
 
     @BeforeEach
     void start() throws IOException {
-        when(accepted.raise()).thenReturn(true);
+        when(accepted.raise(any())).thenReturn(true);
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/", this::answer);
         server.start();
@@ -240,6 +242,45 @@ class CloudFlagsTest {
                 JsonParser.parseString("{\"server\":\"arena-1\"}"),
                 JsonParser.parseString(posts.get(0).body()));
         assertResult(posts.get(1), FLAG, true, "flagged");
+    }
+
+    @Test
+    void aFlagRaisesWithTheCategoriesTheServiceNames() throws Exception {
+        JsonObject flag = flag(FLAG, PLAYER, "CloudCombatExperimental");
+        flag.add("categories", JsonParser.parseString("[\"Triggerbot\", \"AimAssist\"]"));
+        online.add(PLAYER);
+        pending(flag);
+
+        flags().pollOnce().get(5, TimeUnit.SECONDS);
+
+        verify(accepted).raise(List.of("Triggerbot", "AimAssist"));
+    }
+
+    @Test
+    void aFlagWithoutUsableCategoriesStillReads() {
+        JsonObject flag = flag(FLAG, PLAYER, "CloudCombatExperimental");
+        assertEquals(List.of(), CloudFlags.flag(flag).categories());
+        for (String unusable : new String[] {"null", "\"Triggerbot\"", "7", "{}", "[]", "[null, 7, {}, [], \"  \"]"}) {
+            flag.add("categories", JsonParser.parseString(unusable));
+            assertEquals(List.of(), CloudFlags.flag(flag).categories(), unusable);
+        }
+    }
+
+    @Test
+    void categoriesAreReadOnceEachAsShortPlainLines() {
+        JsonArray categories = new JsonArray();
+        categories.add(" %verbose%Trigger\nbot ");
+        categories.add("verboseTrigger?bot");
+        categories.add("x".repeat(500));
+        for (int i = 0; i < 500; i++) categories.add("Category " + i);
+        JsonObject flag = flag(FLAG, PLAYER, "CloudCombatExperimental");
+        flag.add("categories", categories);
+
+        List<String> read = CloudFlags.flag(flag).categories();
+        assertEquals("verboseTrigger?bot", read.get(0));
+        assertEquals("x".repeat(CloudFlags.MAX_CATEGORY - 1) + "…", read.get(1));
+        assertEquals("Category 0", read.get(2));
+        assertEquals(CloudFlags.MAX_CATEGORIES, read.size());
     }
 
     @Test

@@ -21,12 +21,16 @@ import ac.grim.grimac.api.event.events.CommandExecuteEvent;
 import java.util.*;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import net.kyori.adventure.text.Component;
 import org.jetbrains.annotations.Nullable;
 
 public class PunishmentManager implements ConfigReloadable {
     private static final CommandExecuteEvent.Channel COMMAND_CHANNEL =
             CultAPI.INSTANCE.getEventBus().get(CommandExecuteEvent.class);
+    /** The most categories an alert line shows. */
+    private static final int SHOWN_CATEGORIES = 4;
+
     private final CultPlayer player;
     private final LongSupplier clock;
     private final PunishmentLedger ledger;
@@ -258,9 +262,33 @@ public class PunishmentManager implements ConfigReloadable {
         String replaced = asText
                 ? MessageUtil.replacePlaceholdersForMiniMessage(player, filled)
                 : MessageUtil.replacePlaceholders(player, filled);
+        if (replaced.contains("%categories%")) replaced = replaced.replace("%categories%", categories(check, asText));
         if (!replaced.contains("%verbose%")) return replaced;
         String text = safeGet(verbose);
         return replaced.replace("%verbose%", asText ? MessageUtil.plainText(text) : MessageUtil.miniMessageSafe(text));
+    }
+
+    /**
+     * The categories a cloud flag of {@code check} names, as {@code " (Triggerbot, AimAssist)"}: the first {@value
+     * #SHOWN_CATEGORIES}, then how many more, which {@code asText} shows on hover. Empty when it names none.
+     */
+    private static String categories(Check check, boolean asText) {
+        List<String> all = check instanceof CloudFlagCheck cloud ? cloud.categories() : List.of();
+        if (all.isEmpty()) return "";
+        UnaryOperator<String> written = asText ? MessageUtil::plainText : MessageUtil::miniMessageSafe;
+        int shown = Math.min(all.size(), SHOWN_CATEGORIES);
+        StringBuilder text = new StringBuilder(" (").append(written.apply(String.join(", ", all.subList(0, shown))));
+        if (shown < all.size()) {
+            String more = "+" + (all.size() - shown) + " more";
+            text.append(", ");
+            if (asText) {
+                String rest = written.apply(String.join("\n", all.subList(shown, all.size())));
+                text.append("<hover:show_text:\"&f").append(rest).append("\">").append(more).append("</hover>");
+            } else {
+                text.append(more);
+            }
+        }
+        return text.append(')').toString();
     }
 
     /**
