@@ -236,25 +236,35 @@ class UntickedVehicleRiderTest {
             value = ClientVersion.class,
             names = {"V_26_3", "V_26_4"})
     void aRiderThatLeavesAnUntickedBoatStepsAlongItsQueue(ClientVersion version) throws Exception {
-        for (boolean removed : new boolean[] {false, true}) {
-            try (var f = start(version)) {
-                mount(f);
-                driveOut(f);
-                SimpleCollisionBox seat = box(f).copy();
-                Vec3 ahead = new Vec3(centerX(seat) - 1.5, seat.minY, (seat.minZ + seat.maxZ) / 2.0);
-                f.pongThrough(steppedSync(f, RIDER, ahead));
-                for (int i = 0; i < 4; i++) {
-                    tick(f);
-                    assertSeat(seat, box(f), "tick " + i + " below the boat");
-                }
-                if (removed) remove(f, BOAT);
-                else f.setPassengers(BOAT, List.of());
-                f.pongThrough(f.player.sendTrailingTransaction());
-                assertSeat(seat, box(f), "Entity#stopRiding moves nothing");
+        leaveUntickedBoat(version, false);
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_3", "V_26_4"})
+    void aRiderWhoseUntickedBoatIsRemovedStepsAlongItsQueue(ClientVersion version) throws Exception {
+        leaveUntickedBoat(version, true);
+    }
+
+    private static void leaveUntickedBoat(ClientVersion version, boolean removed) throws Exception {
+        try (var f = start(version)) {
+            mount(f);
+            driveOut(f);
+            SimpleCollisionBox seat = box(f).copy();
+            Vec3 ahead = new Vec3(centerX(seat) - 1.5, seat.minY, (seat.minZ + seat.maxZ) / 2.0);
+            f.pongThrough(steppedSync(f, RIDER, ahead));
+            for (int i = 0; i < 4; i++) {
                 tick(f);
-                double step = version == ClientVersion.V_26_3 ? 1.0 : 1.0 / 3.0;
-                assertEquals(centerX(seat) - 1.5 * step, centerX(box(f)), 1.0E-6, "removed " + removed);
+                assertSeat(seat, box(f), "tick " + i + " below the boat");
             }
+            if (removed) remove(f, BOAT);
+            else f.setPassengers(BOAT, List.of());
+            f.pongThrough(f.player.sendTrailingTransaction());
+            assertSeat(seat, box(f), "Entity#stopRiding moves nothing");
+            tick(f);
+            double step = version == ClientVersion.V_26_3 ? 1.0 : 1.0 / 3.0;
+            assertEquals(centerX(seat) - 1.5 * step, centerX(box(f)), 1.0E-6);
         }
     }
 
