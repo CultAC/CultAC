@@ -13,6 +13,7 @@ import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.blocksim.environment.BooleanEnvironment;
 import ac.cult.blocksim.environment.DimensionData;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
+import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.packet.WorldPackets;
 import ac.cult.cultac.network.packet.WorldPackets.BlockEntityUpdate;
@@ -2875,6 +2876,7 @@ public class CompensatedWorld {
         inFlight.put(
                 chunkPosition, new InFlightColumn(chunk, dimension, transaction, queuedLevel, inFlightSends++, false));
         chunksChanged();
+        PredictionResult lastBeforeSend = player.checkManager.getSimulationProcessor().getLastPrediction();
         player.latencyUtils.addRealTimeTask(transaction, () -> {
             serverBlockView.columnApplied(chunkX, chunkZ);
             landInFlight(chunkPosition, transaction);
@@ -2919,6 +2921,7 @@ public class CompensatedWorld {
                 forgetBedrockClientWrites(chunkX, chunkZ);
                 clientOnly.forgetChunk(chunkX, chunkZ);
                 for (var entity : chunk.blockEntities) applyClientBlockEntityData(dimension, entity);
+                player.checkManager.getSimulationProcessor().handleColumnLanded(chunkX, chunkZ, lastBeforeSend);
             }
             if (terrainListener != null) terrainListener.columnLoaded(chunkX, chunkZ);
         });

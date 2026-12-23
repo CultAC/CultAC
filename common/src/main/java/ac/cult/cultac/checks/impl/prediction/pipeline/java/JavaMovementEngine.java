@@ -1122,6 +1122,28 @@ public final class JavaMovementEngine implements MovementEngine {
         world.setOnBlock(BlockProperties.getOnPos(player, support, end));
     }
 
+    /**
+     * {@code carry} plus, for each state, the stuck state that {@code last}'s move resolves against the current
+     * world: LivingEntity#aiStep's applyEffectsFromBlocks sets Entity#stuckSpeedMultiplier from the world the client
+     * has when it ends that tick, which can hold a block the model learned of only after it.
+     */
+    public static JavaPredictionCarry withStuckStatesFromCurrentWorld(
+            CultPlayer player, PredictionResult last, JavaPredictionCarry carry) {
+        JavaFallDistance.Moved moved = last.getJavaCommittedMove();
+        if (moved == null) return carry;
+        JavaInsideBlockEffects.Scan scan = JavaInsideBlockEffects.scan(player, last, moved.movement());
+        if (scan == null) return carry;
+        List<JavaPredictionCarry.State> states = new ArrayList<>(carry.states());
+        for (JavaPredictionCarry.State state : carry.states()) {
+            var effects = JavaInsideBlockEffects.resolveAfterMove(player, last, scan, moved, state.velocity());
+            if (effects.stuckSpeed() == null || effects.stuckSpeed().equals(state.stuckSpeed())) continue;
+            var stuck = state.withStuckSpeed(effects.stuckSpeed())
+                    .withFallDistance(effects.fallDistance(), effects.fallDistance());
+            if (!states.contains(stuck)) states.add(stuck);
+        }
+        return states.size() == carry.states().size() ? carry : carry.withStates(states);
+    }
+
     private static JavaInsideBlockEffects.State afterActorTick(
             CultPlayer player,
             SimulationContext context,

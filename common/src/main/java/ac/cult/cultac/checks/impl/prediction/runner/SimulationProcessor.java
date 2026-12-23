@@ -2805,6 +2805,27 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 .add(candidate.getAcceptedClosestToTarget().multiply(context.getLastStuckSpeed()));
     }
 
+    /**
+     * The client handled the column at the chunk position, sent while {@code lastBeforeSend} was the last move, by the
+     * time it answered the column's proof. A column sent before the last move can be in the world that tick's
+     * LivingEntity#aiStep applyEffectsFromBlocks ran in, so the next move may take a stuck block it holds; one sent
+     * after it cannot.
+     */
+    public void handleColumnLanded(int chunkX, int chunkZ, PredictionResult lastBeforeSend) {
+        PredictionResult last = this.lastPrediction;
+        if (last == null || last == lastBeforeSend || last.isInFlightWorld()) return;
+        var self = this.player.compensatedEntities.getSelf();
+        if (this.player.isBedrockMovement() || self.inVehicle()) return;
+        if (!(this.profileCarry instanceof JavaPredictionCarry carry) || carry.actor() != self) return;
+        SimulationContext context = last.getSimulationContext();
+        if (context == null || !JavaMovementEngine.contextUsesExactEffects(context)) return;
+        SimpleCollisionBox reach = context.getToMaximumExtent().expand(1.0);
+        int minX = chunkX << 4;
+        int minZ = chunkZ << 4;
+        if (reach.maxX < minX || reach.minX > minX + 16 || reach.maxZ < minZ || reach.minZ > minZ + 16) return;
+        this.profileCarry = JavaMovementEngine.withStuckStatesFromCurrentWorld(this.player, last, carry);
+    }
+
     private boolean keepsFlyingThroughTravel(boolean onGround) {
         if (!this.player.packetStateData.flyingStopAfterTravel) return false;
         if (onGround && !FlightToggle.stopsBeforeTravel(this.player)) return true;
