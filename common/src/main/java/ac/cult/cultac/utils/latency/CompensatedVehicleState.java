@@ -280,10 +280,19 @@ public final class CompensatedVehicleState implements Debuggable {
         if (player.isBedrockMovement()
                 && ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl.isSupported(vehicle)) {
             BedrockVehiclePredictionState.applyVelocity(vehicle, velocity);
-        } else {
+        } else if (movesPlayer(vehicle)) {
             player.checkManager.getSimulationProcessor().seedStartingVelocities(startingVelocities);
         }
         return true;
+    }
+
+    /**
+     * Whether {@code vehicle}'s delta movement is the one the simulation moves the player by. Until the client handles
+     * the set_passengers that seats it, its tick is LocalPlayer's own travel; {@link #seedStartingVelocityIfRootChanged}
+     * takes the vehicle's delta movement at the seat.
+     */
+    private boolean movesPlayer(PacketEntity vehicle) {
+        return player.isBedrockMovement() || vehicle == entities.playerEntity.getRiding();
     }
 
     /** Entity#push on the vehicle the local player controls adds {@code push} to its delta movement. */
@@ -375,7 +384,7 @@ public final class CompensatedVehicleState implements Debuggable {
                 && ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl.isSupported(entity)) {
             BedrockVehiclePredictionState.rebase(
                     entity, player.getSetbackTeleportUtil().bedrockTeleports().getActiveBedrockCoordinateFrame());
-        } else if (entity == getVelocityMovementVehicle()) {
+        } else if (entity == getVelocityMovementVehicle() && movesPlayer(entity)) {
             player.checkManager.getSimulationProcessor().seedVehicleStartingVelocity(deltaMovement);
         }
     }
@@ -422,7 +431,8 @@ public final class CompensatedVehicleState implements Debuggable {
         }
         if (entity == getVelocityMovementVehicle()) {
             entity.deltaMovement = deltaMovement;
-            player.checkManager.getSimulationProcessor().seedVehicleStartingVelocity(deltaMovement);
+            if (movesPlayer(entity))
+                player.checkManager.getSimulationProcessor().seedVehicleStartingVelocity(deltaMovement);
         }
     }
 

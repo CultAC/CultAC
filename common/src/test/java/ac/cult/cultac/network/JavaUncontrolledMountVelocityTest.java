@@ -164,6 +164,61 @@ class JavaUncontrolledMountVelocityTest {
     }
 
     /**
+     * ClientPacketListener#handleSetEntityMotion moves the entity it names. A horse knocked back just before it seats
+     * the player keeps that velocity to itself until the client has handled set_passengers: the walking player carries
+     * only its own.
+     */
+    @ParameterizedTest
+    @MethodSource("releases")
+    void aVelocityOfTheHorseLeavesThePlayerWalkingUntilItIsSeated(ClientVersion version) throws Exception {
+        try (var f = fixture(version)) {
+            f.place(BESIDE, Vec3.ZERO);
+            addTamedHorse(f);
+            Vec3 knocked = new Vec3(0.2563022645425135, 0.39998779222364655, -0.30708661417322836);
+            f.player.sendTransaction();
+            f.entityMotion(HORSE, knocked);
+            int motion = f.player.lastTransactionSent.get();
+            f.player.sendTransaction();
+            f.setPassengers(HORSE, List.of(f.player.entityID));
+            int mount = f.player.lastTransactionSent.get();
+            assertTrue(mount > motion, "the mount needs a ping after the velocity's");
+
+            assertTrue(!knocked.equals(horse(f).deltaMovement), "the velocity's ping is unanswered");
+            f.pongThrough(motion);
+            assertFalse(f.player.compensatedEntities.getSelf().inVehicle());
+            assertEquals(knocked, horse(f).deltaMovement);
+            PredictionResult still = f.tick(BESIDE, true);
+            assertTrue(exact(still), describe(still));
+
+            f.pongThrough(mount);
+            assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
+            assertEquals(
+                    List.of(horse(f).deltaMovement),
+                    List.copyOf(f.player.checkManager.getSimulationProcessor().getValidPlayerStartingVels()));
+        }
+    }
+
+    /** Until the seat, the walking player's own travel does not read that velocity. */
+    @ParameterizedTest
+    @MethodSource("releases")
+    void theHorsesVelocityIsNoPartOfAWalkBeforeTheSeat(ClientVersion version) throws Exception {
+        try (var f = fixture(version)) {
+            f.place(BESIDE, Vec3.ZERO);
+            addTamedHorse(f);
+            Vec3 knocked = new Vec3(0.2563022645425135, 0.39998779222364655, -0.30708661417322836);
+            f.player.sendTransaction();
+            f.entityMotion(HORSE, knocked);
+            int motion = f.player.lastTransactionSent.get();
+            f.player.sendTransaction();
+            f.setPassengers(HORSE, List.of(f.player.entityID));
+
+            f.pongThrough(motion);
+            PredictionResult moved = f.tick(BESIDE.add(knocked.x, knocked.y, knocked.z), false);
+            assertTrue(moved.hasEffectiveFlags(), describe(moved));
+        }
+    }
+
+    /**
      * Through 26.2 LivingEntity#aiStep tests InterpolationHandler#hasActiveInterpolation before it takes the step, so
      * the tick of the last step keeps the motion too; 26.3 tests it after Entity#commonTick took the step.
      */
