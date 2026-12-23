@@ -15,14 +15,18 @@ public final class RotationUpdate {
     private float deltaYRot, deltaXRot;
     // The rotation a teleport answer set, not one the player turned to.
     private final boolean teleport;
+    // False for the last sent look the engine holds a client to when its movement carries none.
+    private final boolean sent;
 
     public RotationUpdate(HeadRotation from, HeadRotation to, float deltaXRot, float deltaYRot) {
-        this(from, to, deltaXRot, deltaYRot, false);
+        this(from, to, deltaXRot, deltaYRot, false, true);
     }
 
-    public RotationUpdate(HeadRotation from, HeadRotation to, float deltaXRot, float deltaYRot, boolean teleport) {
+    public RotationUpdate(
+            HeadRotation from, HeadRotation to, float deltaXRot, float deltaYRot, boolean teleport, boolean sent) {
         this.from = from;
         this.teleport = teleport;
+        this.sent = sent;
         this.to = to;
         // Two finite wire rotations can still overflow when subtracted as floats.
         this.deltaXRot = Float.isFinite(deltaXRot) ? deltaXRot : finiteDifference(to.yaw(), from.yaw());

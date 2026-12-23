@@ -102,6 +102,7 @@ public class PacketServerTeleport {
      * of it, and at the sent point when the client has none.
      */
     private static void applyLookAt(CultPlayer player, ClientboundPlayerLookAt packet) {
+        player.serverTurns++;
         player.horseMountLook.clear();
         player.modProbe.lookUnknown();
         double targetX = packet.x();

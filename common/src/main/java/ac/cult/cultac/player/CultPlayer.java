@@ -308,6 +308,8 @@ public class CultPlayer implements GrimUser {
     public float yawBeforeLook;
     // The yaw a first boat mount set before the client's next rotation packet, NaN when none did.
     public float mountYaw = Float.NaN;
+    // The turns the server gave the client outside a teleport: a look_at and a mount.
+    public int serverTurns;
     public final HorseMountLook horseMountLook = new HorseMountLook();
     public boolean onGround;
     public boolean lastOnGround;
