@@ -301,6 +301,71 @@ class ItemUseBurstTest {
         });
     }
 
+    /**
+     * Presses of an off hand shield whose cooldown the server cleared 112.4 ms earlier, in the timing a 1.21.11 client
+     * had: its answer to the clear arrives 17.6 ms after the press when it had not answered yet, and the use flag,
+     * sent 39.7 ms after the press, is answered one round trip of 130 ms later. The client claims a slowed tick for
+     * each that ends after that answer if {@code slows}, and releases.
+     */
+    private static void pressesOnAClearedCooldown(Fixture f, boolean answered, boolean slows, int presses) {
+        SimItemStack shield = ItemUtil.modelItems().stack("minecraft:shield", 1);
+        f.inventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, shield);
+        var cooldowns = f.player.checkManager.getCompensatedCooldown();
+        for (int i = 0; i < presses; i++) {
+            cooldowns.addCooldown("minecraft:shield", 100, 0);
+            if (answered) cooldowns.addCooldown("minecraft:shield", 0, 0);
+            long press = f.now.get();
+            f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.OFF_HAND, i + 1, 0, 0));
+            f.now.set(press + 17_600_000L);
+            cooldowns.addCooldown("minecraft:shield", 0, 0);
+            f.now.set(press + 39_700_000L);
+            f.check.serverFlags(USING_OFF_HAND, new CultPlayer.TrackedTransaction(100 + i, null));
+            f.unslowedTicks(2);
+            f.now.set(press + 169_700_000L);
+            f.check.acknowledge(100 + i);
+            if (slows) f.ticks(6);
+            else f.unslowedTicks(6);
+            f.check.onPlayerAction(null, f.player, f.release());
+            f.check.serverFlags((byte) 0, null);
+            f.ticks(10);
+        }
+    }
+
+    @Test
+    void aShieldStillOnTheClientsCooldownAtThePressStartsAtTheFlag() {
+        run(f -> {
+            pressesOnAClearedCooldown(f, false, true, 20);
+            assertEquals(0, f.check.violations);
+            verify(f.setbacks, never()).executeNonSimulatingSetback();
+        });
+    }
+
+    @Test
+    void aShieldTheClientKnowsIsOffCooldownOwesTheTicksFromThePress() {
+        run(f -> {
+            pressesOnAClearedCooldown(f, true, true, 20);
+            assertTrue(f.check.violations > 0);
+        });
+    }
+
+    @Test
+    void aShieldStillOnTheClientsCooldownOwesTheTicksFromTheFlag() {
+        run(f -> {
+            pressesOnAClearedCooldown(f, false, false, 5);
+            assertTrue(f.check.violations > 0);
+        });
+    }
+
+    @Test
+    void aUseOnACooldownNobodyClearedIsChargedInFull() {
+        run(f -> {
+            f.player.checkManager.getCompensatedCooldown().addCooldown("minecraft:golden_apple", 100, 0);
+            consumedBeforeTheStartIsAcknowledged(f);
+            assertEquals(1, f.check.violations);
+            verify(f.setbacks).executeNonSimulatingSetback();
+        });
+    }
+
     @Test
     void theRepressOfACrossbowTheClientStillSawChargedPaysFromItsPress() {
         run(f -> {
