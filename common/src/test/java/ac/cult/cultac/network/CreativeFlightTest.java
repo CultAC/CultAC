@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ac.cult.blocksim.data.BlockDefinition;
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
@@ -99,6 +100,10 @@ class CreativeFlightTest {
         keys(true, false), keys(false, true), keys(true, true)
     };
     private static final ClientVersion[] SPRINT_VERSIONS = {ClientVersion.V_26_3, ClientVersion.V_1_21_4};
+    private static final ClientVersion[] POOL_VERSIONS = {
+        ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3
+    };
+    private static final BlockDefinition[] LIQUIDS = {BlockIds.WATER, BlockIds.LAVA};
     private static final float SPRINT_YAW = 30.0F;
     /** Player#getFlyingSpeed of a sprinting flyer. */
     private static final float SPRINT_FLYING_SPEED = FLYING_SPEED * 2.0F;
@@ -163,12 +168,42 @@ class CreativeFlightTest {
      */
     @Test
     void aVelocityTakenByAFlyerSprintingOffTheFloorOfAPoolIsNotFlagged() throws Exception {
-        try (var f = setFlyingInAPool(GROUND)) {
-            f.command(PlayerCommandAction.START_SPRINTING);
+        for (ClientVersion version : POOL_VERSIONS) {
+            for (BlockDefinition liquid : LIQUIDS) {
+                String where = version + " " + liquid + " ";
+                try (var f = setFlyingInAPool(version, liquid, GROUND)) {
+                    f.command(PlayerCommandAction.START_SPRINTING);
 
-            PredictionResult launch = launch(f, GROUND, SPRINT_GROUND_SPEED);
-            assertTrue(launch.selectionOffset() < 1.0E-5, "selection offset " + launch.selectionOffset());
-            assertEquals(0.0, antiKb(f), "the client took the velocity: " + describe(launch));
+                    PredictionResult launch = launch(f, GROUND, SPRINT_GROUND_SPEED);
+                    assertTrue(launch.selectionOffset() < 1.0E-5, where + "offset " + launch.selectionOffset());
+                    assertEquals(0.0, antiKb(f), where + "the client took the velocity: " + describe(launch));
+                }
+            }
+        }
+    }
+
+    /** The same flyer takes the rise of a knockback and leaves out its sideways part. */
+    @Test
+    void ignoringASidewaysKnockbackWhileSprintingOffTheFloorOfAPoolInFlightFlags() throws Exception {
+        double rise = 0.4;
+        Vec3 sprint = GROUND.add(0, rise - IMPULSE, (double) 0.98F * (double) SPRINT_GROUND_SPEED);
+        Vec3[] sideways = {new Vec3(0.4, 0, 0), new Vec3(-0.4, 0, 0), new Vec3(0, 0, 0.4), new Vec3(0, 0, -0.4)};
+        for (ClientVersion version : POOL_VERSIONS) {
+            for (BlockDefinition liquid : LIQUIDS) {
+                for (Vec3 push : sideways) {
+                    String where = version + " " + liquid + " " + push + " ";
+                    for (boolean taken : new boolean[] {true, false}) {
+                        try (var f = setFlyingInAPool(version, liquid, GROUND)) {
+                            f.command(PlayerCommandAction.START_SPRINTING);
+                            f.pongThrough(f.velocity(push.add(0, rise, 0)));
+                            f.input(FORWARD_SHIFT);
+
+                            PredictionResult move = f.tick(taken ? sprint.add(push) : sprint, false);
+                            assertEquals(!taken, antiKb(f) > 0, where + "taken " + taken + " " + describe(move));
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -205,11 +240,22 @@ class CreativeFlightTest {
         }
     }
 
-    /** A 1.21.11 player at rest at {@code at}, its feet in water, shift held, that the server sets flying. */
     private static JavaTickFixture setFlyingInAPool(Vec3 at) throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
+        return setFlyingInAPool(ClientVersion.V_1_21_11, BlockIds.WATER, at);
+    }
+
+    /** A player at rest at {@code at}, its feet in {@code liquid}, shift held, that the server sets flying. */
+    private static JavaTickFixture setFlyingInAPool(ClientVersion version, BlockDefinition liquid, Vec3 at)
+            throws Exception {
+        ProtocolVersion protocol =
+                switch (version) {
+                    case V_1_21_11 -> ProtocolVersion.V1_21_11;
+                    case V_26_2 -> ProtocolVersion.V26_2;
+                    default -> ProtocolVersion.MODEL;
+                };
+        var f = new JavaTickFixture(protocol, version);
         for (int x = -2; x <= 2; x++) {
-            for (int z = -2; z <= 2; z++) block(f, x, (int) at.y, z, BlockIds.WATER.defaultState());
+            for (int z = -2; z <= 2; z++) block(f, x, (int) at.y, z, liquid.defaultState());
         }
         f.place(at, Vec3.ZERO);
         f.input(SHIFT);
