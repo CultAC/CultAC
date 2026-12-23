@@ -74,6 +74,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHurtingProjectile;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRavager;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
 import ac.cult.cultac.utils.inventory.Inventory;
@@ -2672,6 +2673,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             else horse.head.syncToSent();
         }
         applyEntityRotationAndGround(entity, movement);
+        if (movement.hasPosition && entity instanceof PacketEntityShulker shulker) shulker.onServerPosition();
         if (!applyClientPath(entity, movement)) {
             if (movement.kind == MovementKind.POSITION_SYNC) {
                 // ClientPacketListener#handleEntityPositionSync calls moveOrInterpolateTo: an entity placed at its

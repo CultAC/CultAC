@@ -495,8 +495,9 @@ public class CompensatedEntities {
     }
 
     /**
-     * Before a rider leaves its vehicle by a passenger list that omits it: anchors it where Entity#stopRiding leaves it
-     * on the client, the seat it holds now. Call it before any rider of the same change leaves.
+     * Before a rider leaves its vehicle by a passenger list that omits it or by the vehicle's removal: anchors it where
+     * Entity#stopRiding leaves it on the client, the seat it holds now. Call it before any rider of the same change
+     * leaves.
      */
     public void settleDroppedRider(PacketEntity rider) {
         if (isUntrackedRider(rider)) settleIfUntrackedRider(rider);
@@ -870,7 +871,7 @@ public class CompensatedEntities {
         PacketEntity previousRoot = playerEntity.getRiding();
         PacketEntity removing = entityMap.get(entityID);
         if (removing != null) {
-            for (PacketEntity passenger : removing.passengers) settleIfUntrackedRider(passenger);
+            for (PacketEntity passenger : removing.passengers) settleDroppedRider(passenger);
         }
         PacketEntity entity = entityMap.remove(entityID);
         if (entity == null) return;
@@ -1377,7 +1378,7 @@ public class CompensatedEntities {
         PacketEntity previous = player.isBedrockMovement() ? null : entityMap.get(entityID);
         if (previous != null) {
             PacketEntity previousRoot = playerEntity.getRiding();
-            for (PacketEntity passenger : previous.passengers) settleIfUntrackedRider(passenger);
+            for (PacketEntity passenger : previous.passengers) settleDroppedRider(passenger);
             entityMap.remove(entityID);
             discard(previous, previousRoot);
         }

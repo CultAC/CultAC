@@ -291,6 +291,7 @@ class ObserveOnlyCallSiteTest {
             events/packets/worldreader/BasePacketWorldReader.java#handleBlockEvent(CultPlayer,PacketSendEvent,ClientboundBlockEvent) replace
             network/PacketDispatcher.java#clear() replace
             utils/data/packetentity/PacketEntity.java#mount(PacketEntity) eject
+            utils/data/packetentity/PacketEntityShulker.java#eject() eject
             utils/latency/CompensatedEntities.java#discard(PacketEntity,PacketEntity) eject x2
             utils/latency/CompensatedVehicleState.java#applyClientTeleportDismount() eject
             utils/latency/CompensatedVehicleState.java#applyClientVisibleDismount() eject

@@ -55,6 +55,12 @@ public class PacketEntityShulker extends PacketEntity {
     // The block the last tick saw the shulker in, and whether DATA_PEEK_ID was handled since.
     private long block;
     private boolean peekDataSinceBlock;
+    /**
+     * Whether Entity#stopRiding left the shulker at its seat with no Shulker#setPos since, which puts a root on its
+     * block's bottom centre; {@code offBlockO} holds it before this client tick's peek step.
+     */
+    private boolean offBlock;
+    private boolean offBlockO;
     private SimpleCollisionBox reachBounds;
     private SimpleCollisionBox reachPositions;
     // Spawn starts with the ordinary actor dimensions. Only an unmounted normal tick computes shell bounds.
@@ -101,6 +107,24 @@ public class PacketEntityShulker extends PacketEntity {
     }
 
     @Override
+    public void eject() {
+        if (modelled() && riding != null) offBlock = true;
+        super.eject();
+    }
+
+    /** Entity#refreshDimensions ends in Entity#reapplyPosition. */
+    @Override
+    public void refreshDimensions(CultPlayer player) {
+        super.refreshDimensions(player);
+        offBlock = false;
+    }
+
+    /** The client handled a server position, which reaches Shulker#setPos: a shulker does not interpolate. */
+    public void onServerPosition() {
+        offBlock = false;
+    }
+
+    @Override
     public void onMovement(CultPlayer player) {
         // Bedrock entities step once a client tick's move is predicted: the next tick's move meets this step.
         if (player.isBedrockMovement()) {
@@ -127,6 +151,9 @@ public class PacketEntityShulker extends PacketEntity {
             peekDataSinceBlock = false;
         }
         stepPeek();
+        // Shulker#onPeekAmountChange calls Entity#reapplyPosition.
+        offBlockO = offBlock;
+        if (peek != peekO) offBlock = false;
     }
 
     /**
@@ -185,7 +212,7 @@ public class PacketEntityShulker extends PacketEntity {
     private @Nullable Vec3 riderTickPosition() {
         Vec3 position = null;
         for (SimpleCollisionBox seat : player.compensatedEntities.untrackedRiderSeatsBeforeTick(this)) {
-            Vec3 candidate = clientPosition(seat);
+            Vec3 candidate = clientPosition(seat, peek);
             if (position == null) position = candidate;
             else if (!position.equals(candidate)) return null;
         }
@@ -274,7 +301,7 @@ public class PacketEntityShulker extends PacketEntity {
         float size = size();
         float push = (physicalTo - physicalFrom) * size;
         if (push <= 0.0F) return null;
-        Vec3 position = rider ? riderPosition : singleClientPosition();
+        Vec3 position = rider ? riderPosition : singleClientPosition(to);
         if (position == null) return null;
         Direction direction = facing.getOpposite();
         Box area = ShulkerGeometry.progressDeltaBounds(
@@ -311,7 +338,7 @@ public class PacketEntityShulker extends PacketEntity {
                 ? super.possibleMovementCollisionBoxCandidate(
                         possibleMovementCollisionBoxCandidateCount() - 1, new SimpleCollisionBox())
                 : riderPosition.copy();
-        Vec3 position = clientPosition(raw);
+        Vec3 position = clientPosition(raw, beforePeek);
         var box = shape(raw, beforePeek);
         return JavaLivingEntityPushes.intersects(box, playerBox)
                 ? JavaLivingEntityPushes.impulse(position, playerPosition)
@@ -416,7 +443,7 @@ public class PacketEntityShulker extends PacketEntity {
         double x = (positionBox.maxX - positionBox.minX) / 2 + positionBox.minX;
         double y = positionBox.minY;
         double z = (positionBox.maxZ - positionBox.minZ) / 2 + positionBox.minZ;
-        if (riding == null) {
+        if (onBlock(peek)) {
             x = CultMath.floor(x) + 0.5;
             y = CultMath.floor(y + 0.5);
             z = CultMath.floor(z) + 0.5;
@@ -507,28 +534,34 @@ public class PacketEntityShulker extends PacketEntity {
     }
 
     /** The position the client gives a shulker whose box is {@code box}: Shulker#setPos snaps a root. */
-    private Vec3 clientPosition(SimpleCollisionBox box) {
+    private Vec3 clientPosition(SimpleCollisionBox box, float peek) {
         double x = (box.maxX - box.minX) / 2 + box.minX;
         double z = (box.maxZ - box.minZ) / 2 + box.minZ;
-        return snap(x, box.minY, z);
+        return snap(x, box.minY, z, peek);
     }
 
     private Vec3 clientPosition() {
         Vec3 position = clientPhysicalPosition;
-        return snap(position.x, position.y, position.z);
+        return snap(position.x, position.y, position.z, peek);
     }
 
-    private Vec3 snap(double x, double y, double z) {
-        if (riding != null) return new Vec3(x, y, z);
+    /** Whether Shulker#setPos put the shulker on its block by the time its currentPeekAmount is {@code peek}. */
+    private boolean onBlock(float peek) {
+        if (riding != null) return false;
+        return peek == this.peek ? !offBlock : !tickedThisClientTick() || !offBlockO;
+    }
+
+    private Vec3 snap(double x, double y, double z, float peek) {
+        if (!onBlock(peek)) return new Vec3(x, y, z);
         return new Vec3(CultMath.floor(x) + 0.5, CultMath.floor(y + 0.5), CultMath.floor(z) + 0.5);
     }
 
-    /** The one position every position box gives the client, or null when they differ. */
-    private @Nullable Vec3 singleClientPosition() {
+    /** The one position every position box gives the client at {@code peek}, or null when they differ. */
+    private @Nullable Vec3 singleClientPosition(float peek) {
         SimpleCollisionBox scratch = new SimpleCollisionBox();
         Vec3 position = null;
         for (int i = 0, count = possibleMovementCollisionBoxCandidateCount(); i < count; i++) {
-            Vec3 candidate = clientPosition(super.possibleMovementCollisionBoxCandidate(i, scratch));
+            Vec3 candidate = clientPosition(super.possibleMovementCollisionBoxCandidate(i, scratch), peek);
             if (position == null) position = candidate;
             else if (!position.equals(candidate)) return null;
         }
