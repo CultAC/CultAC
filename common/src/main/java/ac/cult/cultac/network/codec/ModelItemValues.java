@@ -91,8 +91,32 @@ public final class ModelItemValues {
         return decoder.item(version, input, registries, ModelNbtFactory.INSTANCE, later);
     }
 
-    /** The slot of the held stack {@code input} continues with, consumed, its count in {@code count}; -1 if none. */
-    private int held(ByteBuf input) {
+    /**
+     * As {@link #sentLater} for a reader of the item and count alone: the stack has no components, and those sent are
+     * stepped over without being decoded. Its held stacks are the cache's {@link ItemStackCache#itemsOnly}.
+     */
+    Supplier<SimItemStack> sentItemOnly(ByteBuf input) {
+        if (empty(input)) return new Pending(items.empty());
+        var itemsOnly = cache.itemsOnly();
+        itemsOnly.bind(decoder, version, items, generation.get());
+        int slot = held(itemsOnly, input);
+        if (slot >= 0) return new Pending(itemsOnly.stack(slot).copyWithCount(count));
+        int start = input.readerIndex();
+        var value = decoder.itemOnly(version, input);
+        if (value.count() <= 0) return new Pending(items.empty());
+        var stack = items.stack(key(value.id()), value.count(), ComponentPatch.EMPTY);
+        if (!stack.isEmpty()) {
+            int index = keyStart(input, start), end = input.readerIndex();
+            itemsOnly.put(input, index, end, stack.copy(), ItemStackCache.retained(end - index, null, null));
+        }
+        return new Pending(stack);
+    }
+
+    /**
+     * The slot of the stack held in {@code stacks} that {@code input} continues with, consumed, its count in {@code
+     * count}; -1 if none.
+     */
+    private int held(ItemStackCache stacks, ByteBuf input) {
         int start = input.readerIndex(), count = 0, index = start, next;
         do {
             if (index == input.writerIndex() || index - start == 5) return -1;
@@ -100,9 +124,9 @@ public final class ModelItemValues {
             count |= (next & 0x7f) << ((index++ - start) * 7);
         } while ((next & 0x80) != 0);
         if (count <= 0) return -1;
-        int slot = cache.find(input, index);
+        int slot = stacks.find(input, index);
         if (slot < 0) return -1;
-        input.readerIndex(index + cache.length(slot));
+        input.readerIndex(index + stacks.length(slot));
         this.count = count;
         return slot;
     }
@@ -131,7 +155,7 @@ public final class ModelItemValues {
         @Override
         public SimItemStack reuse(ByteBuf input) {
             if (empty(input)) return items.empty();
-            int slot = held(input);
+            int slot = held(cache, input);
             return slot < 0 ? null : cache.stack(slot).copyWithCount(count);
         }
 
@@ -159,7 +183,7 @@ public final class ModelItemValues {
         @Override
         public Supplier<SimItemStack> reuse(ByteBuf input) {
             if (empty(input)) return new Pending(items.empty());
-            int slot = held(input);
+            int slot = held(cache, input);
             if (slot < 0) return null;
             Object held = cache.held(slot);
             return new Counted(

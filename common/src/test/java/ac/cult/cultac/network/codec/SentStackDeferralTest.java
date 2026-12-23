@@ -265,15 +265,111 @@ class SentStackDeferralTest {
         return ByteBufUtil.getBytes(output);
     }
 
+    /** Of an entity the server sent, only a saddle and body armour are read past their item and count. */
+    @Test
+    void aSentEntitysOtherStacksHaveNoComponents() {
+        var values = new ModelInventoryValues(
+                ProtocolCodecs.decoder(),
+                VERSION,
+                names,
+                new ItemStackCache(),
+                names::generation,
+                entityId -> entityId == 300);
+        int[] slots = {0, 1, 2, 3, 4, 5, 6, 7};
+        int patched = 0;
+        for (byte[] item : fixtures()) {
+            var whole = plain.item(Unpooled.wrappedBuffer(item), false);
+            if (!whole.patch().equals(ComponentPatch.EMPTY)) patched++;
+            var items = new byte[slots.length][];
+            Arrays.fill(items, item);
+            for (int entity : new int[] {300, 301}) {
+                ByteBuf input = Unpooled.wrappedBuffer(equipment(entity, slots, items));
+                var packet = (InventoryPackets.Equipment) values.read(input, "minecraft:set_equipment");
+                assertFalse(input.isReadable());
+                assertEquals(entity, packet.entityId());
+                assertEquals(slots.length, packet.slots().size());
+                for (var entry : packet.slots()) {
+                    boolean read =
+                            entity == 301 || entry.slot() == EquipmentSlot.BODY || entry.slot() == EquipmentSlot.SADDLE;
+                    if (read) assertSameStack(whole, entry.item());
+                    else {
+                        assertEquals(whole.getItem(), entry.item().getItem());
+                        assertEquals(whole.count(), entry.item().count());
+                        assertEquals(ComponentPatch.EMPTY, entry.item().patch());
+                    }
+                }
+            }
+        }
+        assertTrue(patched > 10);
+    }
+
+    /** Stacks read by item are held apart from whole ones, one for every count, and handed out as copies. */
+    @Test
+    void stacksReadByItemAreHeldApart() {
+        for (byte[] item : fixtures()) {
+            var cache = new ItemStackCache();
+            var values = cached(cache);
+            var whole = plain.item(Unpooled.wrappedBuffer(item), false);
+            if (whole.isEmpty() || item.length > ItemStackCache.MAX_BYTES) continue;
+            byte[] sent = item.clone();
+            for (int count = 1; count < 4; count++) {
+                sent[0] = (byte) count;
+                ByteBuf input = Unpooled.wrappedBuffer(sent);
+                var stack = values.sentItemOnly(input).get();
+                assertFalse(input.isReadable());
+                assertEquals(whole.getItem(), stack.getItem());
+                assertEquals(count, stack.count());
+                stack.count(50);
+            }
+            assertEquals(0, cache.held());
+            assertEquals(
+                    ItemStackCache.retained(item.length - 1, null, null),
+                    cache.itemsOnly().held());
+            assertSameStack(
+                    whole, values.sentLater(Unpooled.wrappedBuffer(item)).get());
+        }
+    }
+
+    /** A stack read by item fails where the structure checks of a whole read fail, with the same failure. */
+    @Test
+    void aSentEntitysMalformedEquipmentFailsAlike() {
+        var sent = new ModelInventoryValues(
+                ProtocolCodecs.decoder(), VERSION, names, new ItemStackCache(), names::generation, entityId -> true);
+        var own = new ModelInventoryValues(
+                ProtocolCodecs.decoder(), VERSION, names, new ItemStackCache(), names::generation, entityId -> false);
+        int failures = 0;
+        for (byte[] item : fixtures()) {
+            byte[] packet = equipment(300, new int[] {5, 0}, new byte[][] {item, item});
+            for (int length = 1; length < packet.length; length++) {
+                byte[] cut = Arrays.copyOf(packet, length);
+                var expected = failure(() -> own.read(Unpooled.wrappedBuffer(cut), "minecraft:set_equipment"));
+                var actual = failure(() -> sent.read(Unpooled.wrappedBuffer(cut), "minecraft:set_equipment"));
+                assertEquals(expected.getClass(), actual.getClass());
+                assertEquals(expected.getMessage(), actual.getMessage());
+                failures++;
+            }
+        }
+        assertTrue(failures > 100);
+    }
+
+    private static RuntimeException failure(Supplier<?> read) {
+        try {
+            read.get();
+        } catch (RuntimeException e) {
+            return e;
+        }
+        throw new AssertionError("read a truncated packet");
+    }
+
     @Test
     void equipmentEntriesEqualTheEagerEntriesAndFailAlike() {
         var fixtures = fixtures();
         var cache = new ItemStackCache();
         var values = new ModelInventoryValues(
-                ProtocolCodecs.decoder(), VERSION, names, cache, names::generation);
+                ProtocolCodecs.decoder(), VERSION, names, cache, names::generation, entityId -> false);
         var observedCache = new ItemStackCache();
         var observed = new ModelInventoryValues(
-                ProtocolCodecs.decoder(), VERSION, names, observedCache, names::generation);
+                ProtocolCodecs.decoder(), VERSION, names, observedCache, names::generation, entityId -> false);
         var packets = new ArrayList<byte[]>();
         for (int index = 0; index + 5 < fixtures.size(); index += 3) {
             packets.add(equipment(
