@@ -756,9 +756,13 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         state.vehicleMovementStartOnGround = root == null ? packet.onGround() : root.onGround;
         state.vehicleMovementOnGroundPresent = clientReportsOnGround;
         if (root != null) {
-            if (tickMove) interpolateBeforeLocalTravel(player, root);
-            Vec3 from = currentVehiclePhysicalPosition(root, new Vec3(player.x, player.y, player.z));
+            // Through 26.2 AbstractBoat#tick takes getStatus() and runs super.tick()'s fluid update before its own
+            // InterpolationHandler#interpolate moves the boat. From 26.3 Entity#commonTick interpolates before tick().
+            boolean interpolatesBeforeBoatTick = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3);
+            if (tickMove && interpolatesBeforeBoatTick) interpolateBeforeLocalTravel(player, root);
             if (tickMove && root.isBoat()) player.boatData.tick(player);
+            if (tickMove && !interpolatesBeforeBoatTick) interpolateBeforeLocalTravel(player, root);
+            Vec3 from = currentVehiclePhysicalPosition(root, new Vec3(player.x, player.y, player.z));
             float yaw = vehicles.saddleHandOverTravelYaw(root, packet.yaw());
             float pitch = packet.pitch();
             double lastX = player.lastX, lastY = player.lastY, lastZ = player.lastZ;

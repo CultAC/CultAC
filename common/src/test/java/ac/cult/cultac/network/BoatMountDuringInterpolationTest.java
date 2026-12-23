@@ -63,6 +63,8 @@ class BoatMountDuringInterpolationTest {
     private static final double SEAT_DROP = 0.4125;
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+    private static final ServerboundPlayerInput FORWARD =
+            new ServerboundPlayerInput(true, false, false, false, false, false, false);
     private static final ServerboundPlayerInput LEFT =
             new ServerboundPlayerInput(false, false, true, false, false, false, false);
     /** The yaw the sync sent with the mount turns the boat to, away from the yaw it had. */
@@ -108,6 +110,42 @@ class BoatMountDuringInterpolationTest {
             assertTrue(ended.getOffset() < 1.0E-5, describe(ended));
             assertEquals(0, offset.violations, describe(ended));
             assertEquals(0, simulation.violations, describe(ended));
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
+    /**
+     * A recorded mount of a boat placed in the air, while the sync that lowers it onto the water runs:
+     * AbstractBoat#tick takes getStatus() before InterpolationHandler#interpolate moves the boat, so it falls on the
+     * mount tick although the step ends in the water, and floatBoat lands it on the next.
+     */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2"})
+    void aBoatMountedInTheAirFallsBeforeItLands(ProtocolVersion protocol, ClientVersion version) throws Exception {
+        try (var f = inWater(protocol, version)) {
+            Check offset = enabled(f, VehicleOffset.class);
+            Check simulation = enabled(f, OffsetHandler.class);
+            Vec3 falling = new Vec3(0.5, 62.96, 0.5);
+            Vec3 target = new Vec3(0.5, 62.53724989232772, 0.5);
+            float yaw = -71.120361328125F;
+            PredictionResult mount =
+                    mountAndReport(f, falling, BoatEntityStatus.IN_AIR, target, target, yaw, yaw, FORWARD, false);
+            assertFalse(mount.hasFlag(VehicleOffset.class), describe(mount));
+
+            // The recorded moves after the mount, from the boat's column.
+            double[][] recorded = {
+                {0.0, 62.49724989232772, 0.0},
+                {0.10975900313917464, 62.407895585877576, 0.03752559401914368},
+                {0.21232689749274414, 62.42509595415185, 0.07259261406147743},
+                {0.3424859323936289, 62.44605107003692, 0.1170927913764217},
+            };
+            for (double[] move : recorded) {
+                PredictionResult result = f.rideTick(new Vec3(0.5 + move[0], move[1], 0.5 + move[2]), false);
+                assertFalse(result.hasFlag(VehicleOffset.class), describe(result));
+                assertFalse(result.hasFlag(OffsetHandler.class), describe(result));
+            }
+            assertEquals(0, offset.violations);
+            assertEquals(0, simulation.violations);
             assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
         }
     }
@@ -206,7 +244,11 @@ class BoatMountDuringInterpolationTest {
 
     /** A 1.21.11 client over a source-block pool whose surface is at {@link #WATER_LEVEL}. */
     private static JavaTickFixture inWater() throws Exception {
-        var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
+        return inWater(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
+    }
+
+    private static JavaTickFixture inWater(ProtocolVersion protocol, ClientVersion version) throws Exception {
+        var f = new JavaTickFixture(protocol, version);
         for (int x = -4; x <= 4; x++) {
             for (int z = -4; z <= 4; z++) {
                 for (int y = WATER_Y + 1; y <= FLOOR_Y; y++) {
@@ -235,19 +277,34 @@ class BoatMountDuringInterpolationTest {
      */
     private static PredictionResult mountAndReport(
             JavaTickFixture f, Vec3 from, Vec3 report, float syncYaw, ServerboundPlayerInput input, boolean onGround) {
+        return mountAndReport(
+                f, from, BoatEntityStatus.IN_WATER, TARGET, report, YAW, syncYaw, input, onGround);
+    }
+
+    /** The boat at {@code from} last ticked with {@code status}, and the sync sent with the mount goes to {@code to}. */
+    private static PredictionResult mountAndReport(
+            JavaTickFixture f,
+            Vec3 from,
+            BoatEntityStatus status,
+            Vec3 to,
+            Vec3 report,
+            float yaw,
+            float syncYaw,
+            ServerboundPlayerInput input,
+            boolean onGround) {
         f.player.platformPlayer = inWorld();
-        Vec3 at = onGround ? from : TARGET;
+        Vec3 at = onGround ? from : to;
         Vec3 seat = at.subtract(0, SEAT_DROP, 0);
         f.place(seat, Vec3.ZERO);
-        f.player.xRot = YAW;
+        f.player.xRot = yaw;
         f.player.yRot = 0F;
         f.addEntity(BOAT, "minecraft:oak_boat", from);
         f.pongThrough(f.player.lastTransactionSent.get());
-        f.player.compensatedEntities.getEntity(BOAT).setClientPhysicalRotation(YAW, 0F);
-        if (!onGround) f.player.compensatedEntities.getEntity(BOAT).boatStatus = BoatEntityStatus.IN_WATER;
+        f.player.compensatedEntities.getEntity(BOAT).setClientPhysicalRotation(yaw, 0F);
+        if (!onGround) f.player.compensatedEntities.getEntity(BOAT).boatStatus = status;
         f.input(input);
 
-        if (!onGround) positionSync(f, TARGET, syncYaw);
+        if (!onGround) positionSync(f, to, syncYaw);
         var teleport = new ClientboundPlayerPosition(
                 3, vec3d(seat), new Vec3d(0, 0, 0), 0, 0, Set.of(Relative.Y_ROT, Relative.X_ROT));
         var teleportEvent = new PacketSendEvent<>(
@@ -259,11 +316,11 @@ class BoatMountDuringInterpolationTest {
         f.entityMotion(BOAT, Vec3.ZERO);
         f.pongThrough(seated - 1);
         f.acceptTeleport(3);
-        var posRot = new ServerboundMovePlayer(seat.x, seat.y, seat.z, YAW, 0F, false, false, true, true);
+        var posRot = new ServerboundMovePlayer(seat.x, seat.y, seat.z, yaw, 0F, false, false, true, true);
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, posRot), f.player, posRot);
         f.pongThrough(f.player.lastTransactionSent.get());
         f.moveVehicle(at, syncYaw, 0F, onGround);
-        var rot = new ServerboundMovePlayer(0, 0, 0, YAW, 0F, false, false, false, true);
+        var rot = new ServerboundMovePlayer(0, 0, 0, yaw, 0F, false, false, false, true);
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
         f.moveVehicle(report, syncYaw, 0F, onGround);
         f.tickEnd();
