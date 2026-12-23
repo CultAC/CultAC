@@ -148,6 +148,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         private @Nullable Boolean onGround;
         private DeltaMovementChange deltaMovement;
         private boolean relativeToClientPosition;
+        // The change and flags of a teleport relative to the client's own position; null for any other.
+        private @Nullable TeleportChange clientChange;
+        private @Nullable RelativeFlag clientFlags;
         private int proofTransaction;
         // A position sent for a dropped item, which ClientItemPositions holds until this proof.
         private boolean clientItem;
@@ -194,6 +197,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             if (this.onGround != onGround) this.onGround = onGround;
             if (this.deltaMovement != deltaMovement) this.deltaMovement = deltaMovement;
             this.relativeToClientPosition = relativeToClientPosition;
+            if (clientChange != null) {
+                clientChange = null;
+                clientFlags = null;
+            }
             this.proofTransaction = 0;
             this.clientItem = false;
             this.ridingWhenHandled = false;
@@ -1099,17 +1106,19 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         // ClientPacketListener#handleTeleportEntity adds a relative X/Y/Z to the client's own position.
         int relativePosition = RelativeFlag.X.getMask() | RelativeFlag.Y.getMask() | RelativeFlag.Z.getMask();
         boolean relativeToClientPosition = (packetFlags.getMask() & relativePosition) != 0;
-        handleMoveEntity(
-                event,
-                teleportEntityPacket(
-                        teleport.entityId(),
-                        pos,
-                        finalYaw,
-                        finalPitch,
-                        teleport.onGround(),
-                        deltaMovementChange,
-                        relativeToClientPosition),
-                data);
+        EntityMovement movement = teleportEntityPacket(
+                teleport.entityId(),
+                pos,
+                finalYaw,
+                finalPitch,
+                teleport.onGround(),
+                deltaMovementChange,
+                relativeToClientPosition);
+        if (relativeToClientPosition) {
+            movement.clientChange = change;
+            movement.clientFlags = packetFlags;
+        }
+        handleMoveEntity(event, movement, data);
         // After the teleport's own position, which alone would show a held item at rest.
         if (packetFlags.getMask() != 0) {
             player.compensatedEntities.clientItems.movingSent(teleport.entityId());
@@ -2347,6 +2356,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             if (movement.headSync == HeadSync.SENT_WITH_SYNC) horse.head.syncTo(movement.headYaw);
             else horse.head.syncToSent();
         }
+        if (movement.clientChange != null && player.compensatedEntities.vehicles.steersRoot(entity)) {
+            resolveAtClient(entity, movement);
+        }
         applyEntityRotationAndGround(entity, movement);
         RiderInterpolation riderInterpolation = entity.riderInterpolation;
         if (riderInterpolation != null) applyRiderMovement(riderInterpolation, movement);
@@ -2398,6 +2410,23 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                                 || !entity.newPacketLocation.hasActiveInterpolationTarget());
         player.compensatedEntities.onRiderVehicleMoved(entity, seatsRiders);
         positionApplied(movement, movement.proofTransaction);
+    }
+
+    /**
+     * PositionMoveRotation#calculateAbsolute from where {@code root} is when the client handles the teleport: its rider
+     * has steered it on since the packet was sent. PositionMoveRotation#of reads the target of a running path.
+     */
+    private void resolveAtClient(PacketEntity root, EntityMovement movement) {
+        PacketHandlerEntityTransform source = packetHandlerTransformSource(root, null, transformScratch);
+        Vec3 target =
+                calculateAbsolutePosition(source.position(), movement.clientChange.position(), movement.clientFlags);
+        movement.x = target.x;
+        movement.y = target.y;
+        movement.z = target.z;
+        movement.rotationYaw =
+                calculateAbsoluteYaw(source.yRot, movement.clientChange.yRot(), movement.clientFlags);
+        movement.rotationPitch =
+                calculateAbsolutePitch(source.xRot, movement.clientChange.xRot(), movement.clientFlags);
     }
 
     /** ClientPacketListener places an entity directly at a position more than 64 blocks from its own. */

@@ -175,6 +175,31 @@ class VehicleTeleportUnderRiderTest {
         }
     }
 
+    /**
+     * Entity#sendTeleportTransitionToRidingPlayers passes the relative flags on to the rider, whose client adds them to
+     * where the vehicle is by then. The horse walked on after the packet was sent.
+     */
+    @ParameterizedTest
+    @CsvSource({"V1_21_11, V_1_21_11", "V26_2, V_26_2", "V26_3, V_26_3"})
+    void aRelativeTeleportStartsWhereTheClientHandlesIt(ProtocolVersion protocol, ClientVersion version)
+            throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = observeOnly()) {
+            Check offset = mounted(f, "horse");
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            f.rideTick(START, true);
+            send(f, new Vec3(0, 0, 4), Set.of(Relative.X, Relative.Y, Relative.Z));
+            f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
+            double walked = START.z + 0.98F * SPEED;
+            assertClean(f.rideTick(new Vec3(START.x, FLOOR_Y, walked), true), offset, -1);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            PredictionResult result = f.rideTick(new Vec3(START.x, FLOOR_Y, walked + 4), false);
+            assertClean(result, offset, 0);
+            result = f.rideTick(new Vec3(START.x, FLOOR_Y, walked + 4), true);
+            assertClean(result, offset, 1);
+        }
+    }
+
     /** The player on a saddled horse or a boat at rest on the floor, two ride ticks after the client seated it. */
     private static Check mounted(JavaTickFixture f, String type) {
         f.player.platformPlayer = MountDuringLinearInterpolationTest.inWorld();

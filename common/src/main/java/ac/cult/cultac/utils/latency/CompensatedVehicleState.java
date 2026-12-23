@@ -622,11 +622,14 @@ public final class CompensatedVehicleState implements Debuggable {
      * entity the level ticks, also on the root its player steers.
      */
     public void onTeleportPathStarted(PacketEntity root) {
-        if (!player.isBedrockMovement()
+        if (steersRoot(root)) startSaddleHandOver(root);
+    }
+
+    /** Whether the client has seated its player on {@code root} and moves it itself. */
+    public boolean steersRoot(PacketEntity root) {
+        return !player.isBedrockMovement()
                 && root == entities.playerEntity.getRiding()
-                && canClientAuthoritativelyMoveVisibleRoot(root)) {
-            startSaddleHandOver(root);
-        }
+                && canClientAuthoritativelyMoveVisibleRoot(root);
     }
 
     /**
