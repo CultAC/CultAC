@@ -4,6 +4,7 @@ import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.inventory.InventoryStorage;
+import ac.cult.cultac.utils.inventory.UnsentSlotDrop;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -28,9 +29,12 @@ public class CorrectingPlayerInventoryStorage extends InventoryStorage {
     private final Map<Integer, Integer> pendingFinalizedSlot = new ConcurrentHashMap<>();
     private final Runnable serverViewTick = this::tickServerView;
 
-    public CorrectingPlayerInventoryStorage(CultPlayer player, int size) {
+    private final UnsentSlotDrop unsentSlotDrop;
+
+    public CorrectingPlayerInventoryStorage(CultPlayer player, int size, UnsentSlotDrop unsentSlotDrop) {
         super(size);
         this.player = player;
+        this.unsentSlotDrop = unsentSlotDrop;
     }
 
     /** {@link #tickServerView} as a task, for the owner thread to run once per server tick. */
@@ -42,6 +46,7 @@ public class CorrectingPlayerInventoryStorage extends InventoryStorage {
     public void setItem(int item, SimItemStack stack) {
         pendingFinalizedSlot.put(item, CultAPI.INSTANCE.getTickManager().currentTick + SETTLE_TICKS);
         super.setItem(item, stack);
+        unsentSlotDrop.written(item);
     }
 
     /** Owner thread only: compares and corrects through the outbound proof path. */
