@@ -88,7 +88,7 @@ public final class ConfigPatcher {
                 ? null
                 : mappingAliases.get(path.subList(0, parentDepth));
         if (alias != null) {
-            scrubInlineListFromKeyLine(parent.lineIndex());
+            scrubValueFromKeyLine(parent.lineIndex());
             inserted.add(indent + "<<: *" + alias);
         }
         yaml.lines().map(line -> indent + line).forEach(inserted::add);
@@ -315,10 +315,10 @@ public final class ConfigPatcher {
     }
 
     private void replaceListBlock(NodePosition keyPosition, List<?> newList) {
-        // If the key has an inline list on its own line (e.g. `chain: [a, b]`),
-        // strip the inline value off the line first so it doesn't co-exist with
-        // the block-list items we're about to insert below.
-        scrubInlineListFromKeyLine(keyPosition.lineIndex);
+        // If the key has a value on its own line (e.g. `chain: [a, b]` or `chain: null`),
+        // strip it off the line first so it doesn't co-exist with the block-list
+        // items we're about to insert below, which YAML would read as its next lines.
+        scrubValueFromKeyLine(keyPosition.lineIndex);
 
         // The block runs from its first item to the last line of its last item. Comments and blank lines between items
         // go with it; those after the last item belong to whatever follows. Items may sit at the key's own indent.
@@ -339,6 +339,7 @@ public final class ConfigPatcher {
             blockEndLine = i + 1;
         }
         if (blockStartLine == -1) {
+            removeValueBlock(keyPosition, false);
             blockStartLine = keyPosition.lineIndex + 1;
             blockEndLine = blockStartLine;
             listIndent = keyPosition.indent + 2;
@@ -426,14 +427,17 @@ public final class ConfigPatcher {
         return 0;
     }
 
+    /** An anchor or a tag with no value on its line: both belong to the block below it. */
+    private static final Pattern PROPERTIES = Pattern.compile("[&!]\\S*(\\s+[&!]\\S*)?");
+
     /**
-     * If the key on {@code lineIndex} has an inline list value
-     * ({@code key: [a, b, c]}) or an alias ({@code key: *name}), rewrite the
-     * line to {@code key:} so the block-list rewrite below the key is its
-     * only value. Trailing comments are preserved. Lines without either
-     * shape are left untouched.
+     * If the key on {@code lineIndex} has a value on its line, such as an
+     * inline list ({@code key: [a, b, c]}), an alias ({@code key: *name}) or
+     * a scalar ({@code key: null}), rewrite the line to {@code key:} so the
+     * block-list rewrite below the key is its only value. Trailing comments
+     * and an anchor of the block below are preserved.
      */
-    private void scrubInlineListFromKeyLine(int lineIndex) {
+    private void scrubValueFromKeyLine(int lineIndex) {
         String line = lines.get(lineIndex);
         int colonIdx = line.indexOf(':');
         if (colonIdx < 0) return;
@@ -450,7 +454,7 @@ public final class ConfigPatcher {
             } else if (c == '"' || c == '\'') {
                 inString = true;
                 quote = c;
-            } else if (c == '#') {
+            } else if (c == '#' && (i == 0 || Character.isWhitespace(afterColon.charAt(i - 1)))) {
                 hashIdx = i;
                 break;
             }
@@ -458,8 +462,7 @@ public final class ConfigPatcher {
         String valuePart = (hashIdx >= 0 ? afterColon.substring(0, hashIdx) : afterColon).trim();
         String trailingComment =
                 hashIdx >= 0 ? "  " + afterColon.substring(hashIdx).trim() : "";
-        // A plain scalar cannot start with '*', so this is an alias.
-        if (valuePart.startsWith("*") || (valuePart.startsWith("[") && valuePart.endsWith("]"))) {
+        if (!valuePart.isEmpty() && !PROPERTIES.matcher(valuePart).matches()) {
             // Keep "key:" + any trailing comment; let the block-list
             // rewrite happen below.
             lines.set(lineIndex, line.substring(0, colonIdx + 1) + trailingComment);

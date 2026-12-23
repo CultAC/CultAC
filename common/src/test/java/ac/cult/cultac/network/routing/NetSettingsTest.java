@@ -476,6 +476,25 @@ class NetSettingsTest {
     }
 
     @Test
+    void aServerWhoseListOfChecksOffIsNullSwitchesOneOffAndOnAgain() throws IOException {
+        Path config = directory("p3").resolve("config.yml");
+        Files.writeString(config, "check-name-version: 4\nchecks-off: null # none\ndormant: false\n");
+        NetworkService p3 = loaded(config, 4);
+        List<String> heard = new CopyOnWriteArrayList<>();
+
+        check(p3, staff(heard), "Speed", OFF);
+        assertEquals(List.of(SPEED), NetStateFile.readConfig(config).get("checks-off"), Files.readString(config));
+        assertFalse(p3.netSettings().value(CHECK + SPEED).on());
+        check(p3, staff(heard), "FreecamA", OFF);
+        assertEquals(2, ((List<?>) NetStateFile.readConfig(config).get("checks-off")).size());
+        check(p3, staff(heard), "FreecamA", ON);
+        check(p3, staff(heard), "Speed", ON);
+        assertEquals(List.of(), NetStateFile.readConfig(config).get("checks-off"));
+        assertTrue(p3.netSettings().value(CHECK + SPEED).on());
+        assertTrue(Files.readString(config).contains("dormant: false"), Files.readString(config));
+    }
+
+    @Test
     void aVersion2ServerSwitchesTheCheckVersion2NamesMultiActionsC() throws IOException {
         Path config = directory("p3").resolve("config.yml");
         Files.writeString(config, "check-name-version: 2\nchecks-off: []\n");
