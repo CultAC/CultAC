@@ -743,6 +743,7 @@ public class VelocityTransformer {
             return outputs;
         }
 
+        boolean entityPushed = mayHoldEntityPush();
         boolean noCurrent = false;
         for (int i = 0; i < input.size(); i++) {
             PredVector vector = input.get(i);
@@ -755,13 +756,36 @@ public class VelocityTransformer {
             // Whether any current is added depends on the start box alone, not on the starting velocity.
             PredVector pushed = noCurrent ? vector : addFluidCurrents(player, vector);
             noCurrent = pushed == vector;
-            outputs.add(applyMovementThreshold(vector, pushed, version, true));
+            PredVector thresholded = applyMovementThreshold(vector, pushed, version, true);
+            outputs.add(thresholded);
+            if (entityPushed && !noCurrent) {
+                PredVector unraised =
+                        applyMovementThreshold(vector, addFluidCurrents(player, pushedByEntity(vector)), version, true);
+                if (unraised.y != thresholded.y) outputs.add(unraised);
+            }
             if (closestSpace) {
                 outputs.add(applyMovementThreshold(
                         towardsClosestSpace(vector), towardsClosestSpace(pushed), version, true));
             }
         }
         return outputs;
+    }
+
+    /**
+     * Whether an Entity#push may precede this tick's Entity#baseTick: that of an entity ticking before the player, or
+     * one after its last travel.
+     */
+    private boolean mayHoldEntityPush() {
+        WorldData world = simulationContext.getWorldData();
+        return world.getNumPushing() > 0 || world.getLoadingLevelPushes() != null;
+    }
+
+    /**
+     * {@code vector} with an Entity#push on x that takes it past the 0.003 under which Entity#baseTick raises a weak
+     * current to its minimum push. EntityPush holds the push itself, so only the current reads this.
+     */
+    private static PredVector pushedByEntity(PredVector vector) {
+        return vector.withX(vector.x + Math.copySign(0.05F, vector.x), "entity push");
     }
 
     /** Whether LocalPlayer#moveTowardsClosestSpace moves a glider; InsideBlock holds the push of any other travel. */
