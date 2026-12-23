@@ -6,6 +6,7 @@ import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaForwardMove;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaHiddenTravelInput;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
@@ -88,12 +89,6 @@ public final class VelocityCandidates {
                     result.getSimulationContext().getPacketMovement(),
                     result.getSimulationContext().isNoPhysicsHorizontalCollision()));
         }
-        if (result.isAcceptedInPlaceOfSetback()) {
-            // Observe-only accepts the client's travel in place of a setback; it carries as the client's deltaMovement.
-            SimulationContext accepted = result.getSimulationContext();
-            Vec3 travel = accepted.getPacketMovement().subtract(accepted.getPreTravelMovement());
-            return List.of(new Moved(travel, collidedHorizontally(result)));
-        }
         if (consumedRequiredStuckSpeedThisMove(result, lastPrediction)) {
             // Entity#move clears deltaMovement when it consumes stuck speed, before checkFallDamage can
             // push
@@ -101,6 +96,7 @@ public final class VelocityCandidates {
             // run.
             return afterMove(result, Vec3.ZERO, acceptedInput(result), true, null);
         }
+        if (result.isAcceptedInPlaceOfSetback()) return afterAcceptedMove(result);
         Vec3 carried = preCollisionVelocity(result).add(reportedDifference(result));
         Vec3 input = acceptedInput(result);
         CultPlayer player = result.getPlayer();
@@ -124,6 +120,41 @@ public final class VelocityCandidates {
                 return List.of(new Moved(edge, collidedHorizontally(result)));
         }
         return travelCandidates(result, lastPrediction, carried, input, null);
+    }
+
+    /**
+     * The deltaMovement observe-only's accepted travel leaves. Entity#move ran on the client's travel, so an axis that
+     * ended against a collider holds its collision response; stopping there unclipped leaves the travel itself.
+     */
+    private static List<Moved> afterAcceptedMove(PredictionResult result) {
+        SimulationContext context = result.getSimulationContext();
+        Vec3 travel = context.getPacketMovement().subtract(context.getPreTravelMovement());
+        JavaMoveCollision contacts = JavaForwardMove.contactsAfter(result, travel);
+        Vec3 velocity = applyPostMoveLivingFluidCurrent(result.getPlayer(), result, travel);
+        double restitution = horizontalRestitution(result);
+        double y = contacts.verticalCollision()
+                ? afterVerticalCollision(
+                        result.getPlayer(),
+                        context.getVehicle() == null ? context.getEntities().getSelf() : context.getVehicle(),
+                        context.getWorldData().getOnBlock(),
+                        isSuppressingBounce(context),
+                        livingMover(context),
+                        travel.y < 0.0D,
+                        velocity.y,
+                        travel.y)
+                : velocity.y;
+        List<Moved> moved = new ArrayList<>(4);
+        for (int clip = 0; clip < 4; clip++) {
+            boolean x = (clip & 1) != 0, z = (clip & 2) != 0;
+            if (x && !contacts.collidedX() || z && !contacts.collidedZ()) continue;
+            moved.add(new Moved(
+                    new Vec3(
+                            x ? restitution == 0.0D ? 0.0D : -velocity.x * restitution : velocity.x,
+                            y,
+                            z ? restitution == 0.0D ? 0.0D : -velocity.z * restitution : velocity.z),
+                    x || z));
+        }
+        return moved;
     }
 
     /**
