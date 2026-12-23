@@ -1470,8 +1470,15 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.couldPotentiallyTickSkip = false;
             this.player.compensatedEntities.fishingRodPulls.clear();
             if (!this.player.isBedrockMovement()) {
-                this.player.swimState.onClientTick(
-                        result.getSimulationContext().getWorldData().isSwimming(), this.player.isFlying);
+                WorldData worldData = result.getSimulationContext().getWorldData();
+                boolean swimming = worldData.isSwimming();
+                boolean swimMayHaveEnded = worldData.isSwimMayHaveEnded();
+                DesyncStatus water = this.worldStageBuilder.waterAfterRelease(this.player, result);
+                if (water != null) {
+                    swimming &= water.determineOptimistically();
+                    swimMayHaveEnded = swimming && water == DesyncStatus.UNKNOWN;
+                }
+                this.player.swimState.onClientTick(swimming, swimMayHaveEnded, this.player.isFlying);
             }
             this.player.refreshPlayerPose();
         } else {
@@ -3417,6 +3424,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         context.setWaterMovementEfficiency(getWaterMovementEfficiency(traveller, contextLastOnGround));
         context.setBoatInputs(player.boatData.vehicleKeys);
         context.setKeys(player.packetStateData.knownInput);
+        context.setPoseMayBeOutOfSwim(!player.isBedrockMovement() && player.swimState.mayHaveEnded());
         context.setRiptideReleaseCertain(player.packetStateData.riptideReleaseCertain);
         context.setProfileCarry(this.profileCarry);
         context.setBedrockTeleport(player.isBedrockMovement() ? this.bedrockTeleport : null);

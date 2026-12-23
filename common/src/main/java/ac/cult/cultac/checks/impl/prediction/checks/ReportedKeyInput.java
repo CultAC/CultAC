@@ -34,7 +34,7 @@ import java.util.List;
 public final class ReportedKeyInput {
     private static final Vec3 NO_STUCK_SPEED = new Vec3(1, 1, 1);
     private static final int ENDED_USE = 3;
-    private static final int FIT_KEY = 8;
+    private static final int FIT_KEY = 9;
 
     private ReportedKeyInput() {}
 
@@ -81,6 +81,7 @@ public final class ReportedKeyInput {
             key[5] = context.isLastSneaking() ? 1 : 0;
             key[6] = player.y;
             key[7] = player.compensatedEntities.getSelf().sneakingSpeed.value();
+            key[8] = context.isPoseMayBeOutOfSwim() ? 1 : 0;
             for (int i = 0; i < fits; i++) {
                 if (sameKey(fitKeys, i * FIT_KEY, key)) return i;
             }
@@ -305,12 +306,23 @@ public final class ReportedKeyInput {
      * Entity#isVisuallyCrawling, which out of water is a SWIMMING pose or, through LivingEntity#isVisuallySwimming, a
      * FALL_FLYING pose without fall flying. LocalPlayer#aiStep sets crouching where the crouching pose fits blocks and
      * entities (Player#canPlayerFitWithinBlocksAndEntitiesWhen) and either the previous keys held shift or, for a
-     * player not sleeping, the standing pose does not fit. It writes one multiplier into {@code out} for each outcome
-     * the possible entity positions allow and returns their count.
+     * player not sleeping, the standing pose does not fit. A swimming pose whose swim may have ended in the last
+     * Entity#updateSwimming adds the outcomes of the pose Player#updatePlayerPose leaves out of the swim. It writes one
+     * multiplier into {@code out} for each outcome the possible entity positions allow and returns their count.
      */
     private static int slows(CultPlayer player, SimulationContext context, float[] out) {
         float sneaking = (float) player.compensatedEntities.getSelf().sneakingSpeed.value();
-        if (context.getPose() == Pose.SWIMMING || context.getPose() == Pose.FALL_FLYING) return slows(out, sneaking);
+        Pose pose = context.getPose();
+        if (pose == Pose.FALL_FLYING) return slows(out, sneaking);
+        if (pose == Pose.SWIMMING) {
+            if (!context.isPoseMayBeOutOfSwim()) return slows(out, sneaking);
+            int count = landSlows(player, context, sneaking, out);
+            return count == 1 && out[0] == sneaking ? count : slows(out, sneaking, 1.0F);
+        }
+        return landSlows(player, context, sneaking, out);
+    }
+
+    private static int landSlows(CultPlayer player, SimulationContext context, float sneaking, float[] out) {
         Vec3 from = context.getStart();
         if (!player.mayPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z)) {
             return slows(out, 1.0F);

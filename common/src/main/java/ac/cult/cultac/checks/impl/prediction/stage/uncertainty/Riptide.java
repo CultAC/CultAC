@@ -64,7 +64,8 @@ public class Riptide implements UncertaintyHandler {
         return lifted(context, velocity) ? end.subtract(0, context.getRiptideGroundLift(), 0) : end;
     }
 
-    private static boolean lifted(SimulationContext context, PredVector velocity) {
+    /** Whether {@code velocity} carries the lift of a release on the ground. */
+    public static boolean lifted(SimulationContext context, PredVector velocity) {
         return velocity.hasReason(GROUND_LIFT) && context.getRiptideLevel() != 0;
     }
 

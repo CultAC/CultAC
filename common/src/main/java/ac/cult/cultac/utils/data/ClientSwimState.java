@@ -15,15 +15,20 @@ package ac.cult.cultac.utils.data;
 public final class ClientSwimState {
     private boolean swimming;
     private boolean flewLastTick;
+    private boolean mayHaveEnded;
 
     /** Entity shared flag 4 from self entity data, applied by its bundled proof. */
     public void onServerFlag(boolean swimming) {
         this.swimming = swimming;
     }
 
-    /** A Java client tick's Entity#updateSwimming result and its Abilities#flying when the tick ended. */
-    public void onClientTick(boolean swimming, boolean flying) {
+    /**
+     * A Java client tick's Entity#updateSwimming result, whether that update may have ended the swim instead, and its
+     * Abilities#flying when the tick ended.
+     */
+    public void onClientTick(boolean swimming, boolean mayHaveEnded, boolean flying) {
         this.swimming = swimming;
+        this.mayHaveEnded = swimming && mayHaveEnded;
         this.flewLastTick = flying;
     }
 
@@ -31,17 +36,27 @@ public final class ClientSwimState {
     public void onRespawn(boolean keepEntityData) {
         if (!keepEntityData) swimming = false;
         flewLastTick = false;
+        mayHaveEnded = false;
     }
 
     /** ClientPacketListener#handleLogin creates a fresh LocalPlayer. */
     public void reset() {
         swimming = false;
         flewLastTick = false;
+        mayHaveEnded = false;
     }
 
     /** Entity#isSwimming's shared flag as the client holds it. */
     public boolean swimming() {
         return swimming;
+    }
+
+    /**
+     * Whether the last client tick's Entity#updateSwimming may have ended the swim {@link #swimming} holds. The
+     * client's Player#updatePlayerPose then left the swimming pose in that tick.
+     */
+    public boolean mayHaveEnded() {
+        return mayHaveEnded;
     }
 
     /** Whether the client flew when its last tick ended, which the next Player#updateSwimming reads. */

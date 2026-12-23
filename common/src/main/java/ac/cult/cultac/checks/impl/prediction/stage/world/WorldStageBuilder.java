@@ -10,6 +10,7 @@ import ac.cult.blocksim.engine.shapes.Shapes;
 import ac.cult.blocksim.engine.shapes.VoxelShape;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
+import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext.HardCollidingEntityCollision;
@@ -17,6 +18,7 @@ import ac.cult.cultac.checks.impl.prediction.runner.PredictionScratch;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.CarriedPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.EntityPush;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ExternalMovementUncertainty;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Riptide;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -150,6 +152,7 @@ public class WorldStageBuilder {
             isInFlowingFluid = DesyncStatus.UNKNOWN;
         }
 
+        DesyncStatus waterAtStart = isInWater;
         if (player.packetStateData.riptideLevel > 0) {
             isInWater = DesyncStatus.UNKNOWN;
             isInLava = DesyncStatus.UNKNOWN;
@@ -254,14 +257,26 @@ public class WorldStageBuilder {
                 !player.isBedrockMovement() && simulationContext.getVersion().isNewerThanOrEquals(ClientVersion.V_26_4)
                         ? eyeInWater
                         : underwater;
+        boolean swimHeld = player.swimState.swimming() && player.gamemode != GameMode.SPECTATOR;
+        DesyncStatus waterAtRelease =
+                swimHeld && !player.isBedrockMovement() && player.packetStateData.riptideLevel > 0
+                        ? waterAtStart
+                        : null;
+        DesyncStatus swimWater =
+                waterAtRelease == null ? isInWater : waterAfterRelease(player, from, waterAtRelease, lastOnGround);
         // Entity#updateSwimming runs in Entity#baseTick, before LocalPlayer#aiStep updates the sprint and flying
         // flags; Player#updateSwimming clears it while flying, which only a flight kept since last tick proves.
         boolean swimming = simulationContext.getVehicle() == null
                 && !(player.isFlying && player.swimState.flewLastTick())
                 && player.sprintState.flagBeforeAiStep()
-                && (player.swimState.swimming() && player.gamemode != GameMode.SPECTATOR
-                        ? swimInWater(player, simulationContext, isInWater, poseBandOnly)
+                && (swimHeld
+                        ? swimInWater(player, simulationContext, swimWater, poseBandOnly)
                         : swimStartEye && player.compensatedWorld.getWaterFluidLevelAt(from.x, from.y, from.z) > 0);
+        // A swim kept only on an open Entity#isInWater may have ended in the client's Entity#updateSwimming.
+        boolean swimMayHaveEnded = swimming
+                && swimHeld
+                && swimWater == DesyncStatus.UNKNOWN
+                && !poseBoxDecidesSwim(player, simulationContext, poseBandOnly);
         // Portal contact uses the swept inside-block volume.
         player.intersectedWithNetherPortal = player.isBedrockMovement()
                 ? Collisions.hasState(
@@ -355,6 +370,8 @@ public class WorldStageBuilder {
                 eyeInWater,
                 underwater,
                 swimming,
+                swimMayHaveEnded,
+                waterAtRelease,
                 simulationContext.getVehicle() != null && minFluidState.isInWater(),
                 spinTarget != SpinTarget.NONE,
                 spinTarget == SpinTarget.PLAYER,
@@ -405,10 +422,7 @@ public class WorldStageBuilder {
      */
     private boolean swimInWater(
             CultPlayer player, SimulationContext context, DesyncStatus isInWater, boolean poseBandOnly) {
-        ClientVersion version = context.getVersion();
-        if (!poseBandOnly
-                || player.isBedrockMovement()
-                || (version != ClientVersion.V_1_21_11 && version.isOlderThan(ClientVersion.V_26_3))) {
+        if (!poseBoxDecidesSwim(player, context, poseBandOnly)) {
             return isInWater.determineOptimistically();
         }
         Vec3 from = context.getStart();
@@ -423,6 +437,51 @@ public class WorldStageBuilder {
                 .expand(-0.001);
         FluidState state = getFluidState(player, box, from.y);
         return state.isWaterUntimed() || state.isInWater();
+    }
+
+    /**
+     * Entity#isInWater as the Entity#baseTick after a riptide release may sample it: {@code atRelease}, or for a spin
+     * on the ground the box TridentItem#releaseUsing lifted. A spin off the ground pushes the client without moving it.
+     * Contexts without the spin of an uncertain release are built before riptideReleaseCertain is set.
+     */
+    private DesyncStatus waterAfterRelease(
+            CultPlayer player, Vec3 from, DesyncStatus atRelease, DesyncStatus lastOnGround) {
+        if (!player.packetStateData.riptideReleaseCertain || !lastOnGround.determineOptimistically()) return atRelease;
+        DesyncStatus water = lastOnGround.determinePessimistically() ? null : atRelease;
+        SimpleCollisionBox start = GetBoundingBox.getPlayerBoundingBox(player, from.x, from.y, from.z);
+        for (SimpleCollisionBox lifted : RiptideUtil.liftedBoxes(player, start)) {
+            DesyncStatus there = waterAt(player, lifted);
+            water = water == null || water == there ? there : DesyncStatus.UNKNOWN;
+        }
+        return water;
+    }
+
+    /**
+     * Entity#isInWater as the Entity#baseTick after a riptide release sampled it for the client of the accepted move,
+     * which says whether TridentItem#releaseUsing lifted it; null without a release that found a swimming player.
+     */
+    public DesyncStatus waterAfterRelease(CultPlayer player, PredictionResult accepted) {
+        SimulationContext context = accepted.getSimulationContext();
+        DesyncStatus atRelease = context.getWorldData().getWaterAtRelease();
+        PredVector velocity = accepted.getInitialStartingVel();
+        if (atRelease == null || velocity == null || !Riptide.lifted(context, velocity)) return atRelease;
+        Vec3 from = context.getStart();
+        return waterAt(
+                player,
+                GetBoundingBox.getPlayerBoundingBox(player, from.x, from.y, from.z)
+                        .offset(0, context.getRiptideGroundLift(), 0));
+    }
+
+    private DesyncStatus waterAt(CultPlayer player, SimpleCollisionBox body) {
+        FluidState fluid = getFluidState(player, body.expand(-0.001), body.minY);
+        return fluid.isWaterTimingUncertain() ? DesyncStatus.UNKNOWN : DesyncStatus.fromBoolean(fluid.isInWater());
+    }
+
+    private static boolean poseBoxDecidesSwim(CultPlayer player, SimulationContext context, boolean poseBandOnly) {
+        ClientVersion version = context.getVersion();
+        return poseBandOnly
+                && !player.isBedrockMovement()
+                && (version == ClientVersion.V_1_21_11 || version.isNewerThanOrEquals(ClientVersion.V_26_3));
     }
 
     // EntityFluidInteraction#update finds the eye only among the fluids inside Entity#getFluidInteractionBox.

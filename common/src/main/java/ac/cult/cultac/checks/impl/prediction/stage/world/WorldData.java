@@ -104,6 +104,15 @@ public class WorldData implements DebugText.Recordable {
     /** Entity#isSwimming after this tick's Entity#updateSwimming; true if the client may swim. */
     boolean swimming;
 
+    /**
+     * Whether this tick's Entity#updateSwimming may have ended a swim {@link #swimming} keeps: the client held the swim
+     * and the engine leaves open whether that update found water.
+     */
+    boolean swimMayHaveEnded;
+
+    /** Entity#isInWater where this tick's riptide release found a swimming player; null without such a release. */
+    DesyncStatus waterAtRelease;
+
     /** A vehicle's Entity#isInWater after this tick's Entity#baseTick, from the blocks the client holds this tick. */
     boolean vehicleInWater;
 
@@ -165,6 +174,8 @@ public class WorldData implements DebugText.Recordable {
         sb.append(", eyeInWater=").append(eyeInWater);
         sb.append(", underwater=").append(underwater);
         sb.append(", swimming=").append(swimming);
+        sb.append(", swimMayHaveEnded=").append(swimMayHaveEnded);
+        sb.append(", waterAtRelease=").append(waterAtRelease);
         sb.append(", vehicleInWater=").append(vehicleInWater);
         sb.append(", spinAttackTarget=").append(spinAttackTarget);
         sb.append(", spinAttackPlayer=").append(spinAttackPlayer);
@@ -217,6 +228,8 @@ public class WorldData implements DebugText.Recordable {
                 eyeInWater,
                 underwater,
                 swimming,
+                swimMayHaveEnded,
+                waterAtRelease,
                 vehicleInWater,
                 spinAttackTarget,
                 spinAttackPlayer,
