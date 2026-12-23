@@ -96,7 +96,9 @@ public final class VelocityCandidates {
             // run.
             return afterMove(result, Vec3.ZERO, acceptedInput(result), true, null);
         }
-        if (result.isAcceptedInPlaceOfSetback()) return afterAcceptedMove(result);
+        // The report of a root still interpolating is the path the server authored, never deltaMovement.
+        if (result.isAcceptedInPlaceOfSetback() && result.getJavaReportedMovement() == null)
+            return afterAcceptedMove(result);
         Vec3 carried = preCollisionVelocity(result).add(reportedDifference(result));
         Vec3 input = acceptedInput(result);
         CultPlayer player = result.getPlayer();
@@ -164,20 +166,19 @@ public final class VelocityCandidates {
      * the rest.
      */
     private static Vec3 reportedDifference(PredictionResult result) {
-        if (!result.hasEffectiveFlags() || result.getJavaReportedMovement() != null) return Vec3.ZERO;
+        if (!result.hasEffectiveFlags() || result.isAcceptedInPlaceOfSetback()) return Vec3.ZERO;
         PredVector start = result.getInitialStartingVel();
         SimulationContext context = result.getSimulationContext();
-        // A player's travel without an exact input already took this allowance toward the report.
-        if (!start.hasTravelInput() && context.getVehicle() == null) return Vec3.ZERO;
+        // A vehicle's predicted travel already holds its rider's input, and a player's travel without an exact input
+        // already took this allowance toward the report.
+        if (context.getVehicle() != null || !start.hasTravelInput()) return Vec3.ZERO;
         // LivingEntity#travelFallFlying moves without moveRelative, so a dry glide has no input allowance.
         if (context.usesFallFlyingMovement() && !context.getWorldData().isInLiquid()) return Vec3.ZERO;
         JavaMoveCollision forward = forwardMove(result);
         CultPlayer player = result.getPlayer();
-        double radius = context.getVehicle() != null
-                ? context.getMaxSpeed(player)
-                : context.getHorizontalInputAllowance(player, context.getSprintOutcome(player, start));
+        double radius = context.getHorizontalInputAllowance(player, context.getSprintOutcome(player, start));
         Vec3 predicted = result.getLegacyLikePredictionVector();
-        Vec3 input = start.hasTravelInput() ? start.getTravelInput() : Vec3.ZERO;
+        Vec3 input = start.getTravelInput();
         JavaPassAfterTravel pass = JavaMovementEngine.passAfterTravel(result);
         boolean fixedX = pass != null && pass.result().fixedX();
         boolean fixedZ = pass != null && pass.result().fixedZ();
