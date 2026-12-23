@@ -638,8 +638,17 @@ public class CompensatedEntities {
         for (int i = 0, size = interpolatingRiders.size(); i < size; i++) {
             PacketEntity rider = interpolatingRiders.get(i);
             RiderInterpolation interpolation = rider.riderInterpolation;
-            if (interpolation != null) interpolation.setRideTicks(!seatsNoPassengers(rider));
+            if (interpolation != null) interpolation.setRideTicks(takesRideTick(rider, interpolation));
         }
+    }
+
+    private boolean takesRideTick(PacketEntity rider, RiderInterpolation interpolation) {
+        if (seatsNoPassengers(rider)) return false;
+        PacketEntity vehicle = rider.getRiding();
+        // A player is skipped only with a vehicle that is itself a rider; an idle handler takes no step to skip.
+        if (!interpolation.running()
+                || rider instanceof PacketEntityPlayer && (vehicle == null || vehicle.getRiding() == null)) return true;
+        return ticksRider(rider, currentMovementBox(rider));
     }
 
     /**

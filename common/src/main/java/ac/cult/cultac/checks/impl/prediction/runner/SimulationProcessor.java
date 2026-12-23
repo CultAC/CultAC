@@ -1801,6 +1801,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     public void seedStartingVelocities(Collection<Vec3> velocities) {
         this.validPlayerStartingVels = new HashSet<>(velocities);
         this.keptVelocityTurn = null;
+        if (this.lastPrediction != null) this.lastPrediction.setSneakEdgeDelta(null);
     }
 
     /** A passenger packet changes the simulated actor, but does not consume the player's on-foot motion. */

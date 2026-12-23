@@ -226,6 +226,82 @@ class UntickedVehicleRiderTest {
         }
     }
 
+    /**
+     * ClientLevel#tickPassenger runs the rider's Entity#commonTick, so its SteppedInterpolationHandler takes no step
+     * while the boat does not tick. A position the server sends there is still ahead of the rider once it is off the
+     * boat: all of it on 26.3, whose step spans one tick, and a third on 26.4.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_3", "V_26_4"})
+    void aRiderThatLeavesAnUntickedBoatStepsAlongItsQueue(ClientVersion version) throws Exception {
+        for (boolean removed : new boolean[] {false, true}) {
+            try (var f = start(version)) {
+                mount(f);
+                driveOut(f);
+                SimpleCollisionBox seat = box(f).copy();
+                Vec3 ahead = new Vec3(centerX(seat) - 1.5, seat.minY, (seat.minZ + seat.maxZ) / 2.0);
+                f.pongThrough(steppedSync(f, RIDER, ahead));
+                for (int i = 0; i < 4; i++) {
+                    tick(f);
+                    assertSeat(seat, box(f), "tick " + i + " below the boat");
+                }
+                if (removed) remove(f, BOAT);
+                else f.setPassengers(BOAT, List.of());
+                f.pongThrough(f.player.sendTrailingTransaction());
+                assertSeat(seat, box(f), "Entity#stopRiding moves nothing");
+                tick(f);
+                double step = version == ClientVersion.V_26_3 ? 1.0 : 1.0 / 3.0;
+                assertEquals(centerX(seat) - 1.5 * step, centerX(box(f)), 1.0E-6, "removed " + removed);
+            }
+        }
+    }
+
+    /** ClientLevel#tickPassenger skips a mob outside the loaded chunks, also below a boat that ticks. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_3", "V_26_4"})
+    void aMobInAnUnloadedChunkKeepsItsQueueBelowATickingBoat(ClientVersion version) throws Exception {
+        try (var f = start(version)) {
+            f.player.packetEntityReplication.addEntity(
+                    MOB, EntityTypeIds.ZOMBIE, new Vec3(26.5, FLOOR_Y, 0.5), 0, 0, 0, -1);
+            f.setPassengers(BOAT, List.of(MOB));
+            f.pongThrough(f.player.sendTrailingTransaction());
+            driveOut(f);
+            PacketEntity mob = f.player.compensatedEntities.getEntity(MOB);
+            f.pongThrough(steppedSync(f, MOB, new Vec3(LOADED_END + 2, FLOOR_Y, 0.5)));
+            assertTrue(mob.riderInterpolation.running());
+            f.pongThrough(sync(f, BOAT, new Vec3(20.5, FLOOR_Y, 0.5)));
+            for (int i = 0; i < 8; i++) tick(f);
+            assertTrue(f.player.compensatedEntities.isTicking(boat(f)));
+            assertTrue(mob.riderInterpolation.running());
+        }
+    }
+
+    /** Drives the boat out of the loaded chunks and four idle ticks on. */
+    private static void driveOut(JavaTickFixture f) {
+        double x = 28.0;
+        while (f.player.compensatedEntities.isTicking(boat(f))) {
+            f.pongThrough(sync(f, BOAT, new Vec3(x += 0.75, FLOOR_Y, 0.5)));
+            tick(f);
+            tick(f);
+            assertTrue(x < 45, "the boat never left the loaded chunks");
+        }
+        for (int i = 0; i < 4; i++) tick(f);
+    }
+
+    private static int steppedSync(JavaTickFixture f, int id, Vec3 to) {
+        var path = new PositionPath.Stepped(List.of(new PositionPath.Step(new Vec3d(to.x, to.y, to.z), 1)));
+        var packet = new ClientboundEntityPositionSync(id, path, 20.0F, 0.0F, true);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, packet, false);
+        f.player.packetEntityReplication.onEntityPositionSync(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+        return f.player.lastTransactionSent.get();
+    }
+
     /** Stands the local player still in the last loaded chunk, inside the box of a rider on {@code seat}. */
     private static Vec3 standBeside(JavaTickFixture f, SimpleCollisionBox seat) {
         Vec3 standing = new Vec3(LOADED_END - 0.05, FLOOR_Y, 1.0);
