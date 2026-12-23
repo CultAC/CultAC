@@ -337,6 +337,26 @@ class DeclaredPlacementTest {
         }
     }
 
+    /** The server kept the item's own block, and the client applied that before its dig ended. */
+    @Test
+    void aStopAfterTheAnswerCompletesNoOwnBlock() throws Exception {
+        try (var s = new Session(4)) {
+            var client = setUp(s, listedItem(), STICK_SLOT);
+            s.placement = BEDROCK;
+            client.place(BEHIND);
+            s.endTick();
+            s.endTick();
+            client.receive(PlayerAction.START_DESTROY_BLOCK, AT_EYES);
+            client.swing();
+            for (int tick = 0; tick < 5; tick++) s.endTick();
+            assertEquals(ClientPlacedBlock.NONE, client.listedAt(AT_EYES), "the client applied the answer");
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+
+            client.receive(PlayerAction.STOP_DESTROY_BLOCK, AT_EYES);
+            assertEquals(1, s.flags.getOrDefault("AirLiquidBreak", 0), s.flags.toString());
+        }
+    }
+
     @Test
     void theListedBlockMinedFasterThanItsHardnessFlags() throws Exception {
         entries = placedAs("minecraft:obsidian");

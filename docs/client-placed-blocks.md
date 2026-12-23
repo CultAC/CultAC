@@ -37,6 +37,9 @@ to be complete yet, then counts only if the server answered with the listed bloc
 client of the mod that goes on through the cell is flagged. A break that was already shown before the answer stays, like every break
 CultAC predicts, until the server answers that dig.
 
+If players can break the item's own block, a dig that began before the answer keeps the listed block's breaking time after it. List
+such an item only when that is acceptable; for a block nobody can break, like bedrock, it makes no difference.
+
 Everything else is judged by the item's own block, and players without the mod are judged as before. List an item only when both
 blocks have the same collision shape and its own block is no easier to break than the listed one, as with bedrock placed as
 moss; any other pair still raises false flags. List only blocks the server really answers with: until its answer arrives,
