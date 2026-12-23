@@ -7,6 +7,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.math.VectorUtils;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
@@ -33,11 +34,12 @@ public class FarPlace extends BlockPlaceCheck {
         if (place.getMaterial() == BlockIds.SCAFFOLDING) return;
 
         double min = Double.MAX_VALUE;
+        Vec3 pick = player.pickPosition();
         List<SimpleCollisionBox> outline = visibility.outlineBoxes(blockPos);
         for (double d : player.getPossibleEyeHeights()) {
             for (SimpleCollisionBox box : outline) {
-                Vector3dm best = VectorUtils.cutBoxToVector(player.x, player.y + d, player.z, box);
-                min = Math.min(min, best.distanceSquared(player.x, player.y + d, player.z));
+                Vector3dm best = VectorUtils.cutBoxToVector(pick.x, pick.y + d, pick.z, box);
+                min = Math.min(min, best.distanceSquared(pick.x, pick.y + d, pick.z));
             }
         }
 

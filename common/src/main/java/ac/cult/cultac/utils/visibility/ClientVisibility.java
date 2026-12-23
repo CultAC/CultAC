@@ -580,8 +580,7 @@ public final class ClientVisibility {
 
     private void addSelfEyes(List<Vec3> eyes, List<Vec3> trackedEyes) {
         var self = player.compensatedEntities.getSelf();
-        if (self.getRiding() == null || unseatedMount())
-            addPlayerEyes(eyes, trackedEyes, new Vec3(player.x, player.y, player.z));
+        if (self.getRiding() == null || unseatedMount()) addPlayerEyes(eyes, trackedEyes, player.pickPosition());
         else {
             var riding = self.getRiding();
             for (SimpleCollisionBox box : riding.getPossibleMovementCollisionBoxCandidates()) {

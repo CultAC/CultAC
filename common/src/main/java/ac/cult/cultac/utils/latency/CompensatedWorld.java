@@ -824,6 +824,7 @@ public class CompensatedWorld {
 
     /** ClientPacketListener#handleMovePlayer -> BlockStatePredictionHandler#onTeleport. */
     public void onClientTeleport() {
+        pistons.positionSet();
         metUnanswered.clear();
         enteredUnanswered.clear();
         if (!tracksTeleportSequence()) return;
@@ -1495,6 +1496,13 @@ public class CompensatedWorld {
         }
     }
 
+    /** The player's box where a shove after its last movement packet left it. */
+    private SimpleCollisionBox pickBox() {
+        Vec3 at = player.pickPosition();
+        if (at.x == player.x && at.y == player.y && at.z == player.z) return player.boundingBox;
+        return player.boundingBox.copy().offset(at.x - player.x, at.y - player.y, at.z - player.z);
+    }
+
     /** ClientLevel#syncBlockState left {@code state} at {@code vector3i} in place of the client's prediction. */
     private void clientSyncedBlock(BlockPos vector3i, int state, Vec3 playerPosition, boolean snapsBack) {
         if (playerPosition == null) {
@@ -1504,7 +1512,7 @@ public class CompensatedWorld {
             setbackUtil.executeForceResync("block ack");
         } else if (snapsBack
                 && ClientBlockShapes.movement(player, state, vector3i.getX(), vector3i.getY(), vector3i.getZ())
-                        .isIntersected(player.boundingBox)) {
+                        .isIntersected(pickBox())) {
             // The player will teleport themselves if they get stuck in the reverted block
             player.lastX = player.x;
             player.lastY = player.y;
@@ -1513,6 +1521,7 @@ public class CompensatedWorld {
             player.y = playerPosition.y;
             player.z = playerPosition.z;
             player.boundingBox = GetBoundingBox.getCollisionBoxForPlayer(player, player.x, player.y, player.z);
+            pistons.positionSet();
             // ClientLevel#syncBlockState snaps with Entity#absSnapTo and sends nothing: the client picks its next
             // use-on or dig from here, before any movement reports it.
             player.packetStateData.clientSidePosition = playerPosition;
@@ -2040,7 +2049,7 @@ public class CompensatedWorld {
                                 asVector,
                                 serverState,
                                 newState,
-                                isPlayerTryingToDisableCult ? null : new Vec3(player.x, player.y, player.z),
+                                isPlayerTryingToDisableCult ? null : player.pickPosition(),
                                 clientWireSequence)); // Remember server controlled block type
             } else {
                 prediction.setForBlockUpdate(

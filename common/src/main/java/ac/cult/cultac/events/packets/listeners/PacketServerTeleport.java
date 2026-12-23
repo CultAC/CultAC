@@ -104,14 +104,15 @@ public class PacketServerTeleport {
     private static void applyLookAt(CultPlayer player, ClientboundPlayerLookAt packet) {
         player.serverTurns++;
         player.horseMountLook.clear();
+        Vec3 from = player.pickPosition();
         double targetX = packet.x();
         double targetY = packet.y();
         double targetZ = packet.z();
         if (packet.atEntity()) {
             if (packet.entityId() == player.entityID) {
-                targetX = player.x;
-                targetY = player.y + (packet.toEyes() ? player.getEyeHeight() : 0.0);
-                targetZ = player.z;
+                targetX = from.x;
+                targetY = from.y + (packet.toEyes() ? player.getEyeHeight() : 0.0);
+                targetZ = from.z;
             } else {
                 PacketEntity entity = player.compensatedEntities.getEntity(packet.entityId());
                 if (entity != null) {
@@ -131,9 +132,9 @@ public class PacketServerTeleport {
                 }
             }
         }
-        double xd = targetX - player.x;
-        double yd = targetY - (player.y + (packet.fromEyes() ? player.getEyeHeight() : 0.0));
-        double zd = targetZ - player.z;
+        double xd = targetX - from.x;
+        double yd = targetY - (from.y + (packet.fromEyes() ? player.getEyeHeight() : 0.0));
+        double zd = targetZ - from.z;
         double sd = Math.sqrt(xd * xd + zd * zd);
         float pitch = CultMath.wrapDegrees((float) (-(VanillaMath.atan2(yd, sd) * RAD_TO_DEG)));
         float yaw = CultMath.wrapDegrees((float) (VanillaMath.atan2(zd, xd) * RAD_TO_DEG) - 90.0F);

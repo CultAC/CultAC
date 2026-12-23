@@ -117,9 +117,11 @@ public class PlaceHandler {
         float lastYRot = player.yRot;
         var lastBoundingBox = player.boundingBox;
 
-        player.x = player.packetStateData.clientSidePosition.x;
-        player.y = player.packetStateData.clientSidePosition.y;
-        player.z = player.packetStateData.clientSidePosition.z;
+        Vec3 reported = player.packetStateData.clientSidePosition;
+        Vec3 pick = player.compensatedWorld.pistons.pickPosition(reported);
+        player.x = pick.x;
+        player.y = pick.y;
+        player.z = pick.z;
 
         boolean riding = player.compensatedEntities.getSelf().getRiding() != null;
         if (riding) {
@@ -137,7 +139,8 @@ public class PlaceHandler {
 
         // A Java rider's boundingBox is its vehicle's, which the movement engine moves. Entity#positionRider gave the
         // rider its own box at the seat: EntityGetter#isUnobstructed and the placement CollisionContext read that one.
-        boolean ownBox = player.isBedrockMovement() || riding;
+        // A piston shove Entity#move made after the last movement packet moved the box as well.
+        boolean ownBox = player.isBedrockMovement() || riding || !pick.equals(reported);
         if (ownBox) {
             player.boundingBox = GetBoundingBox.getPlayerBoundingBox(player, player.x, player.y, player.z);
         }

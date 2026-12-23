@@ -10,6 +10,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.anticheat.update.BlockBreak;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.math.VectorUtils;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
@@ -49,11 +50,12 @@ public class FarBreak extends Check implements BlockBreakListener {
                 || blockBreak.action == PlayerAction.ABORT_DESTROY_BLOCK) return; // falses
 
         double min = Double.MAX_VALUE;
+        Vec3 pick = player.pickPosition();
         List<SimpleCollisionBox> outline = visibility.outlineBoxes(blockBreak.position);
         for (double d : player.getPossibleEyeHeights()) {
             for (SimpleCollisionBox box : outline) {
-                Vector3dm best = VectorUtils.cutBoxToVector(player.x, player.y + d, player.z, box);
-                min = Math.min(min, best.distanceSquared(player.x, player.y + d, player.z));
+                Vector3dm best = VectorUtils.cutBoxToVector(pick.x, pick.y + d, pick.z, box);
+                min = Math.min(min, best.distanceSquared(pick.x, pick.y + d, pick.z));
             }
         }
 

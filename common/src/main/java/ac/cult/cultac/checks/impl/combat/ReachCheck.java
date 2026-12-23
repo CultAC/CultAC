@@ -564,7 +564,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
         PacketEntity self = player.compensatedEntities.getSelf();
         PacketEntity riding = self.getRiding();
         if (riding == null) {
-            return List.of(new Vec3(player.x, player.y, player.z));
+            return List.of(player.pickPosition());
         }
         if (player.compensatedEntities.seatsRidersAtRideTick()) {
             List<Vec3> pickSeats = player.compensatedEntities.pickSeats();

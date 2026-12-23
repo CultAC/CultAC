@@ -50,7 +50,7 @@ public class PositionBreakA extends Check implements BlockBreakListener {
 
         SimpleCollisionBox combined = blockBreak.getCombinedBox();
 
-        SimpleCollisionBox eyePositions = EyePositions.box(player, player.getPossibleEyeHeights());
+        SimpleCollisionBox eyePositions = EyePositions.box(player.pickPosition(), player.getPossibleEyeHeights());
         if (!didLastMovementIncludePosition) {
             eyePositions.expand(player.getMovementThreshold());
         }

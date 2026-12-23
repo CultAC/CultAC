@@ -42,7 +42,7 @@ public final class BlockBreak {
         this.action = action;
         this.sequence = sequence;
         this.block = block;
-        this.clientPosition = player.packetStateData.clientSidePosition;
+        this.clientPosition = player.compensatedWorld.pistons.pickPosition(player.packetStateData.clientSidePosition);
     }
 
     public void cancel() {

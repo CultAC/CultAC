@@ -6,6 +6,7 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.Pair;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
+import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.math.VectorUtils;
 import java.util.List;
@@ -208,9 +209,10 @@ public class ReachUtils {
     public static double getMinReachToBox(CultPlayer player, SimpleCollisionBox targetBox) {
         double lowest = Double.MAX_VALUE;
 
+        Vec3 pick = player.pickPosition();
         for (double eyes : player.getPossibleEyeHeights()) {
             targetBox.expand(player.getMovementThreshold());
-            Vector3dm from = new Vector3dm(player.x, player.y + eyes, player.z);
+            Vector3dm from = new Vector3dm(pick.x, pick.y + eyes, pick.z);
             Vector3dm closestPoint = VectorUtils.cutBoxToVector(from, targetBox);
             lowest = Math.min(lowest, closestPoint.distance(from));
         }

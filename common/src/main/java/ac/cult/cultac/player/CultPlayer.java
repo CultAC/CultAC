@@ -1982,6 +1982,11 @@ public class CultPlayer implements GrimUser {
         return checkManager.getInventory();
     }
 
+    /** Where Minecraft#tick picks this tick's digs, uses and attacks from, for a player that rides nothing. */
+    public Vec3 pickPosition() {
+        return compensatedWorld.pistons.pickPosition(new Vec3(x, y, z));
+    }
+
     public List<Double> getPossibleEyeHeights() { // We don't return sleeping eye height
         double scale = dimensionScale;
         return Arrays.asList(0.4 * scale, 1.27 * scale, 1.62 * scale);

@@ -2091,6 +2091,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
 
     public void handleRespawn() {
         this.groundHold.reset();
+        this.player.compensatedWorld.pistons.newLocalPlayer();
         this.lastOnGround = DesyncStatus.FALSE;
         this.lastFlying.setRaw(20);
         this.lastSneaking = false;
