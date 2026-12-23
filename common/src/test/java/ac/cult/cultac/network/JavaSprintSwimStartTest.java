@@ -251,6 +251,42 @@ class JavaSprintSwimStartTest {
         }
     }
 
+    /**
+     * ClientPacketListener#handleRespawn makes a new LocalPlayer, whose Player#wasUnderwater starts false:
+     * LocalPlayer#shouldStopRunSprinting ends a sprint kept through it, however deep the replaced player was, and the
+     * client swims again on its own eye.
+     */
+    @Test
+    void aNewLocalPlayerDoesNotSwimOnTheReplacedPlayersEye() throws Exception {
+        for (ClientVersion version : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_3}) {
+            for (boolean stops : new boolean[] {true, false}) {
+                try (var f = pool(FLOOR_Y + 2, version)) {
+                    SprintG sprintG = sprintG(f);
+                    Vec3[] state = startSwim(f, 0.0F);
+                    f.player.checkManager.getSimulationProcessor().handleRespawn();
+                    f.player.swimState.onClientTick(false, false, false);
+                    f.player.pose = Pose.STANDING;
+                    f.place(state[0], Vec3.ZERO);
+                    state[1] = Vec3.ZERO;
+                    if (!stops) {
+                        waterTick(f, state, 0.0F);
+                        assertFalse(f.player.swimState.swimming(), version + " swam on the replaced player's eye");
+                        assertTrue(sprintG.violations > 0, version + ": a sprint kept on a dry eye is not SprintG");
+                        continue;
+                    }
+                    command(f, PlayerCommandAction.STOP_SPRINTING);
+                    wadeTick(f, state, 0.0F);
+                    command(f, PlayerCommandAction.START_SPRINTING);
+                    waterTick(f, state, 0.0F);
+                    assertFalse(f.player.swimState.swimming(), version.toString());
+                    waterTick(f, state, 0.0F);
+                    assertTrue(f.player.swimState.swimming(), version + " did not swim on its own eye");
+                    assertEquals(0, sprintG.violations, version.toString());
+                }
+            }
+        }
+    }
+
     private static void swimmingBoxExit(ClientVersion version) throws Exception {
         for (boolean stops : new boolean[] {true, false}) {
             try (var f = pool(FLOOR_Y + 2, version)) {

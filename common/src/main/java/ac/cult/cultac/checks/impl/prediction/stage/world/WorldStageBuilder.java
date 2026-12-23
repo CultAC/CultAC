@@ -258,8 +258,7 @@ public class WorldStageBuilder {
         boolean eyeInWater = eyeInWater(player, simulationContext, player.pose, extentBox);
         // LocalPlayer#isUnderWater is the eye Player#updateIsUnderwater read before this tick's Entity#baseTick, as the
         // last tick left it.
-        boolean underwater = lastPrediction != null
-                && lastPrediction.getSimulationContext().getWorldData().isEyeLeftInWater();
+        boolean underwater = player.checkManager.getSimulationProcessor().lastTickLeftEyeInWater(lastPrediction);
         // From 26.4 a swim starts on isEyeInFluid, the eye this Entity#baseTick just sampled, where LocalPlayer's
         // isUnderWater is the eye the previous one left.
         boolean swimStartEye =

@@ -3510,6 +3510,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         return info != null && info.mode() == GameMode.SPECTATOR;
     }
 
+    /** Whether the eye of the last predicted tick was in water at its end; a new LocalPlayer's is not. */
+    public boolean lastTickLeftEyeInWater(@Nullable PredictionResult lastPrediction) {
+        return lastPrediction != null
+                && !this.lastPredictionOfReplacedPlayer
+                && lastPrediction.getSimulationContext().getWorldData().isEyeLeftInWater();
+    }
+
     private boolean shouldCarryLastRequiredStuckSpeed(PredictionResult lastPrediction) {
         if (this.rideTicksSinceLastPrediction
                 || this.lastPredictionOfReplacedPlayer
