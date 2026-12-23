@@ -66,6 +66,14 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
         // Entity#turn ends a boat rider's mouse turn with AbstractBoat#clampRotation against the boat's yaw, which only
         // the client tick after this use_item changes; without a mouse turn the yaw is the one the client last sent.
         PacketEntity boat = riddenBoat();
+        // The client last sent its rotation in the tick its ServerboundClientTickEndPacket closed, where the path to the
+        // next tick's rotation starts; AutoclickerThrow judges such a use of a client off a boat.
+        if (boat == null
+                && framesUses()
+                && player.clientTickOrder.firstAfterTickEnd()
+                && sameYaw(yaw, player.packetStateData.lastSentTickYaw)
+                && pitch == player.packetStateData.lastSentTickPitch) return;
+
         if (boat != null
                 && !sameYaw(yaw, player.xRot)
                 && (drives(boat) || boat.clientPhysicalYawCurrent)
@@ -241,7 +249,7 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
     }
 
     // Yaws whole turns apart face one direction, compared at the float precision of a client's whole-turn arithmetic
-    private static boolean sameYaw(float yaw, float reference) {
+    public static boolean sameYaw(float yaw, float reference) {
         if (yaw == reference) return true;
         double difference = yaw - (double) reference;
         double turns = Math.rint(difference / 360.0);

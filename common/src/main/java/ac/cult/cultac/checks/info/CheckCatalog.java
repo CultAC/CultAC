@@ -19,6 +19,7 @@ import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.checks.impl.aim.AimDuplicateLook;
 import ac.cult.cultac.checks.impl.aim.AimModulo360;
 import ac.cult.cultac.checks.impl.autoclicker.AutoclickerLimit;
+import ac.cult.cultac.checks.impl.autoclicker.AutoclickerThrow;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsA;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsB;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsC;
@@ -267,6 +268,7 @@ public final class CheckCatalog {
             check(AttackEntityVisibility.class, REACH),
             check(AttackPlayerVisibility.class, REACH),
             check(AutoclickerLimit.INFO, CLICKING),
+            check(AutoclickerThrow.class, CLICKING),
             check(BedrockAttackEntityVisibility.class, REACH),
             check(BedrockAttackPlayerVisibility.class, REACH),
             check(BedrockEntityHitboxes.class, REACH),

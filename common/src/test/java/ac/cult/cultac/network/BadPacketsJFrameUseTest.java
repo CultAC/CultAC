@@ -8,6 +8,7 @@ import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundContainerClose;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
@@ -181,10 +182,11 @@ class BadPacketsJFrameUseTest {
     }
 
     @Test
-    void aUseAtTheHeldRotationIsOnThePath() throws Exception {
+    void aUseAtTheHeldRotationAfterAnotherPacketIsOnThePath() throws Exception {
         try (var f = new JavaTickFixture()) {
             var t = new Ticks(f, IN_TICK_FROM_YAW, IN_TICK_FROM_PITCH);
 
+            t.closeScreen();
             t.useItem(IN_TICK_FROM_YAW, IN_TICK_FROM_PITCH);
             t.posRot(IN_TICK_TO_YAW, IN_TICK_TO_PITCH);
             f.tickEnd();
@@ -576,6 +578,11 @@ class BadPacketsJFrameUseTest {
         void useItem(Hand hand, float yaw, float pitch) {
             var packet = new ServerboundUseItem(hand, ++sequence, yaw, pitch);
             f.listener.onUseItem(f.event(ServerboundPackets.USE_ITEM, packet), f.player, packet);
+        }
+
+        /** The client closes a screen on a frame before the tick. */
+        void closeScreen() {
+            f.event(ServerboundPackets.CONTAINER_CLOSE, new ServerboundContainerClose(0));
         }
 
         /** A pong answering one of the server's pings. */

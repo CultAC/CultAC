@@ -176,7 +176,7 @@ class CheckInfoLinesTest {
                         "Check groups - click one to see its checks",
                         "» Aim (2)",
                         "» Reach & Hitboxes (15)",
-                        "» Clicking & Attacks (8)",
+                        "» Clicking & Attacks (9)",
                         "» Knockback (2)",
                         "» Crystals & Explosives (6)",
                         "» PvP Automation (0)"),

@@ -7,6 +7,7 @@ import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.impl.aim.*;
 import ac.cult.cultac.checks.impl.aim.processor.AimProcessor;
 import ac.cult.cultac.checks.impl.autoclicker.AutoclickerLimit;
+import ac.cult.cultac.checks.impl.autoclicker.AutoclickerThrow;
 import ac.cult.cultac.checks.impl.badpackets.*;
 import ac.cult.cultac.checks.impl.bedrock.BedrockMovement;
 import ac.cult.cultac.checks.impl.breaking.*;
@@ -151,6 +152,7 @@ public class CheckManager {
             BadPacketsO.class,
             BadPacketsP.class,
             BadPacketsM.class,
+            AutoclickerThrow.class,
             PostCheck.class,
             ExplosionHandler.class,
             ClientBrand.class);
@@ -462,6 +464,7 @@ public class CheckManager {
                 new PositionBreakB(player),
                 new MultiBreak(player),
                 new AutoclickerLimit(player),
+                new AutoclickerThrow(player),
                 new SetbackBlocker(player)));
     }
 
@@ -687,6 +690,7 @@ public class CheckManager {
         registerReceive(registrations, packetChecks.get(BadPacketsD.class));
         registerReceive(registrations, packetChecks.get(BadPacketsE.class));
         registerReceive(registrations, packetChecks.get(BadPacketsJ.class));
+        registerReceive(registrations, packetChecks.get(AutoclickerThrow.class));
         registerReceive(registrations, packetChecks.get(BadPacketsL.class));
         registerReceive(registrations, packetChecks.get(BadPacketsP.class));
         registerReceive(registrations, packetChecks.get(BadPacketsQ.class));
@@ -798,6 +802,7 @@ public class CheckManager {
         registerTickEnd(rotationCheck.get(MultiActionsO.class));
         registerTickEnd(rotationCheck.get(AimModulo360.class));
         registerTickEnd(packetChecks.get(BadPacketsJ.class));
+        registerTickEnd(packetChecks.get(AutoclickerThrow.class));
         registerTickEnd(blockPlaceCheck.get(RotationPlace.class));
         registerTickEnd(packetChecks.get(RotationBreak.class));
         registerTickEnd(player.openWindow);
