@@ -420,6 +420,15 @@ public final class CompensatedWorldPistons {
     }
 
     /**
+     * Whether the pass that ended this client tick left the player higher than it reported and off the ground: an
+     * Entity#move with MoverType.PISTON that goes up clears Entity#onGround.
+     */
+    public boolean shovedUp() {
+        UnreportedShove shove = unreportedShove;
+        return shove != null && shove.to().y > shove.from().y && !shove.onGround();
+    }
+
+    /**
      * Whether this pass's PistonMovingBlockEntity#moveCollidedEntities shoves {@code box} along a direction other
      * than down, and none shoves it down: each shove is an Entity#move with MoverType.PISTON, which sets
      * Entity#onGround from verticalCollisionBelow, false without a downward move. Only for clients that report after
@@ -709,7 +718,9 @@ public final class CompensatedWorldPistons {
                 finishMovingPistonState(state);
             }
         }
-        if (pass != null && pass.moved) unreportedShove = new UnreportedShove(pass.from, pass.position);
+        if (pass != null && pass.moved) {
+            unreportedShove = new UnreportedShove(pass.from, pass.position, pass.onGround);
+        }
     }
 
     /**
@@ -759,7 +770,7 @@ public final class CompensatedWorldPistons {
     }
 
     /** {@code from}: the last position reported; {@code to}: where the shoves after it left the player. */
-    private record UnreportedShove(Vec3 from, Vec3 to) {}
+    private record UnreportedShove(Vec3 from, Vec3 to, boolean onGround) {}
 
     /** The local player through one Level#tickBlockEntities, moving piston by moving piston. */
     private final class LocalPlayerPass {

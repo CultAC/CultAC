@@ -519,7 +519,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         && this.player.compensatedWorld.pistons.mayHavePushedOnLastClientTick(
                                 GetBoundingBox.getCollisionBoxForPlayer(
                                         this.player, this.player.x, this.player.y, this.player.z))) {
-                    this.lastOnGround = DesyncStatus.UNKNOWN;
+                    this.lastOnGround = this.player.compensatedWorld.pistons.shovedUp()
+                            ? DesyncStatus.FALSE
+                            : DesyncStatus.UNKNOWN;
                 }
             }
         }

@@ -318,7 +318,8 @@ public class WorldStageBuilder {
         } else if (groundAfterShove != null) {
             desyncLastOnGround = DesyncStatus.fromBoolean(groundAfterShove);
         } else if (!push.getPush().isEmpty() && !ExternalMovementUncertainty.pushesFollowTravel(player, push)) {
-            desyncLastOnGround = DesyncStatus.UNKNOWN;
+            desyncLastOnGround = ExternalMovementUncertainty.groundAfterPush(
+                    player, simulationContext, lastOnGround, push.getPush());
         }
         if (simulationContext.getVehicle() != null
                 && !desyncLastOnGround.determineOptimistically()

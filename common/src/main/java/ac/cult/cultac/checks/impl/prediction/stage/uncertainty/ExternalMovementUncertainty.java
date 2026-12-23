@@ -1,7 +1,9 @@
 package ac.cult.cultac.checks.impl.prediction.stage.uncertainty;
 
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -21,6 +23,25 @@ public final class ExternalMovementUncertainty {
                 && player.compensatedWorld.pistons.reportsAfterBlockEntities()
                 && pushes.getShulkerPush().isEmpty()
                 && !pushes.isShulkerBoxShoveBeforeTravel();
+    }
+
+    /**
+     * Entity#onGround as the travel starts after the shoves within {@code push}: false when it was false already and
+     * they only go up, as Entity#move leaves it false without a downward move, else open.
+     */
+    public static DesyncStatus groundAfterPush(
+            CultPlayer player, SimulationContext context, DesyncStatus before, SimpleCollisionBox push) {
+        return before == DesyncStatus.FALSE
+                        && push.minY >= 0.0D
+                        && push.minX == 0.0D
+                        && push.maxX == 0.0D
+                        && push.minZ == 0.0D
+                        && push.maxZ == 0.0D
+                        && context.getVehicle() == null
+                        && !player.isBedrockMovement()
+                        && JavaMovementEngine.contextUsesExactEffects(context)
+                ? DesyncStatus.FALSE
+                : DesyncStatus.UNKNOWN;
     }
 
     public static Snapshot capture(PredictionResult result, PredictionResult lastResult) {

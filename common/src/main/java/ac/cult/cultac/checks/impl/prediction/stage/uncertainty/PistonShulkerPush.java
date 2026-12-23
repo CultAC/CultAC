@@ -65,7 +65,13 @@ public class PistonShulkerPush implements UncertaintyHandler {
                     .getWorldData()
                     .setLastOnGround(
                             groundAfterShove == null
-                                    ? DesyncStatus.UNKNOWN
+                                    ? ExternalMovementUncertainty.groundAfterPush(
+                                            player,
+                                            context,
+                                            result.getSimulationContext()
+                                                    .getWorldData()
+                                                    .getLastOnGround(),
+                                            expanded)
                                     : DesyncStatus.fromBoolean(groundAfterShove));
         }
 
