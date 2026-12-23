@@ -104,6 +104,25 @@ class TeleportDestinationColumnInFlightTest {
         }
     }
 
+    /** The hold excuses the fall a missing floor would give, not a velocity off that floor. */
+    @Test
+    void aVerticalVelocityIgnoredWhileTheColumnIsInFlightFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            f.pongThrough(f.velocity(new Vec3(0, 0.4, 0)));
+            move(f, FAR, true);
+            assertTrue(f.player.checkManager.getKnockbackHandler().violations > 0);
+        }
+    }
+
+    @Test
+    void aZeroVelocityWhileTheColumnIsInFlightIsTaken() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            f.pongThrough(f.velocity(Vec3.ZERO));
+            assertHeld(f, move(f, FAR, true), "held");
+            assertEquals(0, f.player.checkManager.getKnockbackHandler().violations);
+        }
+    }
+
     /** LivingEntity#jumpFromGround from the floor the client stood on through the hold, once its column arrives. */
     @Test
     void jumpingOnceTheColumnArrivesWithItsFloorRaisesNoFlag() throws Exception {

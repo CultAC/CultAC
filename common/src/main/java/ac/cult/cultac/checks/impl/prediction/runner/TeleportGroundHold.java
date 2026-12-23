@@ -177,13 +177,16 @@ public final class TeleportGroundHold {
             return false;
         }
         if (!claimsGroundOnly(result, columnInFlight)) return false;
+        boolean fallMissing = result.hasFlag(VerticalOffset.class);
         result.removeFlags(NoFallPseudo.class);
         if (columnInFlight) result.removeFlags(VerticalOffset.class);
         result.setDesiredOnGround(false);
         result.setGroundHeld(true);
-        // An impulse this tick started from is measured by the flags the tick keeps.
-        this.player.checkManager.getKnockbackHandler().handleResult(this.player, result, null);
-        this.player.checkManager.getExplosionHandler().handleResult(this.player, result, null);
+        // An impulse this tick started from is measured by the flags the tick keeps, unless the client left out its Y.
+        if (!fallMissing) {
+            this.player.checkManager.getKnockbackHandler().handleResult(this.player, result, null);
+            this.player.checkManager.getExplosionHandler().handleResult(this.player, result, null);
+        }
         this.heldInFlight = columnInFlight;
         this.heldGroundFromBefore = !columnInFlight && earlierGround && this.onGroundBefore && standsStill(result);
         return true;
