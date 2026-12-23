@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
+import ac.cult.blocksim.data.BlockRegistry;
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.network.PlatformConnection;
@@ -20,6 +22,7 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundPing;
+import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
@@ -36,6 +39,9 @@ import org.junit.jupiter.api.Test;
  */
 class LegacyClientPositionSyncSnapTest {
     private static final int ID = 3000;
+    private static final BlockRegistry BLOCKS = DataTables.defaults().registry();
+    private static final int TOP_SLAB =
+            BLOCKS.with(BLOCKS.block("minecraft:dark_oak_slab").defaultState(), "type", "top");
 
     @Test
     void farSyncSnaps() throws Exception {
@@ -101,6 +107,34 @@ class LegacyClientPositionSyncSnapTest {
             assertEquals(0.0D, entity.clientPhysicalPosition.x, 1.0E-9D);
             assertEquals(37.0D, entity.clientPhysicalPosition.y, 1.0E-9D);
             assertEquals(0.9D, entity.clientPhysicalPosition.z, 1.0E-9D);
+        } finally {
+            close(player);
+        }
+    }
+
+    /**
+     * Entity#recreateFromPacket places a spawned entity with snapTo and starts no interpolation, so a far sync handled
+     * before the entity ticks leaves it on the synced position, even where a block above it would stop
+     * InterpolationHandler#interpolate from shifting a target.
+     */
+    @Test
+    void farSyncBeforeTheSpawnTicksStays() throws Exception {
+        CultPlayer player = player(ProtocolVersion.V1_21_11);
+        try {
+            player.compensatedWorld.ensureValidationChunkLoaded(-1, 0);
+            player.compensatedWorld.updateBlock(new BlockPos(-8, 101, 4), TOP_SLAB);
+            player.packetEntityReplication.addEntity(ID, EntityTypeIds.PLAYER, new Vec3(0, 0, 0), 0, 0, 0, -1);
+            PacketEntity entity = player.compensatedEntities.getEntity(ID);
+            assertNotNull(entity);
+            sync(player, new Vec3d(-7.949884513299196, 100.0, 4.227521879618953));
+            for (int tick = 0; tick < 3; tick++) {
+                entity.onMovement(player, true);
+                assertEquals(-7.949884513299196, entity.clientPhysicalPosition.x, 0.0D);
+                assertEquals(100.0D, entity.clientPhysicalPosition.y, 0.0D);
+                assertEquals(4.227521879618953, entity.clientPhysicalPosition.z, 0.0D);
+                SimpleCollisionBox possible = entity.getPossibleCollisionBoxes();
+                assertTrue(possible.minY > 99.0D && possible.maxX < -7.0D, possible.toString());
+            }
         } finally {
             close(player);
         }

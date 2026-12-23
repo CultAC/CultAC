@@ -167,6 +167,23 @@ class BoatSetbackTest {
         }
     }
 
+    /**
+     * ClientPacketListener#handleMoveVehicle snaps a turning boat to the setback's yaw and echoes it before the client's
+     * next tick, whose AbstractBoat#controlBoat turns the boat from the snapped yaw.
+     */
+    @Test
+    void aSetbackEchoTurnsTheBoatFromTheSnappedYaw() throws Exception {
+        try (Ride ride = mount(GROUND_SEAT)) {
+            TurningBoat boat = turnThroughASetback(ride);
+            assertEquals(boat.yaw, ride.f.player.boatYawBeforeTurn);
+            assertEquals(boat.yaw, ride.f.player.compensatedEntities.getEntity(BOAT).clientPhysicalYaw);
+            for (int tick = 0; tick < 3; tick++) {
+                JavaTickFixture.assertVehicleExact(boat.tick(ride.f, 0, Vec3.ZERO), tick);
+                assertEquals(boat.yaw, ride.f.player.compensatedEntities.getEntity(BOAT).clientPhysicalYaw);
+            }
+        }
+    }
+
     @Test
     void aTurnTheWithheldTicksKeysCannotGiveIsNotFollowed() throws Exception {
         try (Ride ride = mount(GROUND_SEAT)) {
