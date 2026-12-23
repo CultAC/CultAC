@@ -2205,6 +2205,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.lastOnGround = DesyncStatus.FALSE;
         this.lastFlying.setRaw(20);
         this.lastSneaking = false;
+        this.lastInputItemUse = ClientItemUseState.Snapshot.NONE;
         this.player.packetStateData.bedrockTranslatedMovement.clear();
         if (this.player.bedrockState != null) {
             this.lastMovementWasSetback = false;

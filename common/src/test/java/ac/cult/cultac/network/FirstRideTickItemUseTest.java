@@ -16,6 +16,7 @@ import ac.cult.cultac.network.packet.WorldPackets.TimeUpdate;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
+import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.data.ClientItemUseState;
@@ -25,8 +26,10 @@ import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A server seats a player who holds an item use on a saddled camel. ClientLevel#tickNonPassenger ticks the camel before
@@ -144,6 +147,33 @@ class FirstRideTickItemUseTest {
             seat(f);
             PredictionResult first = f.rideTick(SLOWED, false);
             assertTrue(exact(first), describe(first));
+        }
+    }
+
+    /** ClientPacketListener#handleLogin and #handleRespawn make a new LocalPlayer, whose input no use has slowed. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aNewLocalPlayerCarriesNoUse(boolean login) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
+                var ignored = observeOnly()) {
+            enabled(f);
+            use(f);
+            onFoot(f);
+            if (login) {
+                ItemUseTestSupport.login(f.player, GameMode.SURVIVAL);
+            } else {
+                ItemUseTestSupport.respawn(f.player, "minecraft:overworld", GameMode.SURVIVAL);
+            }
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.player.packetStateData.playerLoadedIntoLevel = true;
+            f.player.platformPlayer = MountDuringLinearInterpolationTest.inWorld();
+            f.playerPosition(START.add(3, 0, 3), Vec3.ZERO, Set.of());
+            f.place(START.add(3, 0, 3), Vec3.ZERO);
+            seat(f);
+            PredictionResult first = f.rideTick(START, false);
+            assertEquals(
+                    ClientItemUseState.Snapshot.NONE,
+                    first.getSimulationContext().getRiderInputItemUse());
         }
     }
 
