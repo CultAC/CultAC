@@ -45,6 +45,8 @@ class JavaRespawnKeptStateTest {
     private static final Vec3 GROUNDED = new Vec3(0, -0.0784000015258789, 0);
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
+    private static final ServerboundPlayerInput JUMP =
+            new ServerboundPlayerInput(false, false, false, false, true, false, false);
     /** The recorded set_entity_motion. */
     private static final Vec3 KNOCKBACK = new Vec3(0.025941524751266654, 0.36080083012879194, -0.46755783434047493);
     private static final int KEEP_ALL =
@@ -198,6 +200,37 @@ class JavaRespawnKeptStateTest {
 
             PredictionResult moved = f.tick(START.add(KNOCKBACK), false);
             assertFalse(exact(moved), describe(moved));
+        }
+    }
+
+    /**
+     * The new LocalPlayer takes over lastSentInput with KEEP_ENTITY_DATA, so a jump key held through the respawn is not
+     * reported again and still jumps.
+     */
+    @Test
+    void aJumpKeyHeldThroughAKeptDataRespawnJumps() throws Exception {
+        try (var f = fixture()) {
+            f.input(JUMP);
+            loadAfterRespawn(f, KEEP_ALL);
+
+            PredictionResult landed = f.tick(START, true);
+            assertTrue(exact(landed), describe(landed));
+            PredictionResult jumped = f.tick(START.add(0.0, 0.42F, 0.0), false);
+            assertTrue(exact(jumped), describe(jumped));
+        }
+    }
+
+    /** Without KEEP_ENTITY_DATA lastSentInput starts empty: a held key is reported again before it jumps. */
+    @Test
+    void aJumpNotReportedAfterARespawnWithoutKeptDataFlags() throws Exception {
+        try (var f = fixture()) {
+            f.input(JUMP);
+            loadAfterRespawn(f, 0);
+
+            PredictionResult landed = f.tick(START, true);
+            assertTrue(exact(landed), describe(landed));
+            PredictionResult jumped = f.tick(START.add(0.0, 0.42F, 0.0), false);
+            assertFalse(exact(jumped), describe(jumped));
         }
     }
 

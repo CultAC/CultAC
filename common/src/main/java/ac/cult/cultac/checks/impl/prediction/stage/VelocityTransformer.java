@@ -820,7 +820,10 @@ public class VelocityTransformer {
     }
 
     private List<PredVector> applyJumps(CultPlayer player, List<PredVector> velocities) {
-        boolean canPlayerJump = simulationContext.getWorldData().isCanJump();
+        // LocalPlayer#applyInput sets LivingEntity#jumping from the reported keys, which include ClientInput#makeJump's
+        // auto-jump; LivingEntity#aiStep's jumpFromGround needs it.
+        boolean canPlayerJump = simulationContext.getWorldData().isCanJump()
+                && (!reportsJumping(player, simulationContext) || player.packetStateData.knownInput.jump());
         // AbstractHorse#tickRidden and AbstractNautilus#tickRidden run the rider's jump inside travelRidden,
         // which LivingEntity#aiStep gates on isAlive().
         boolean canHorseJump = simulationContext.getVehicle() instanceof PacketEntityHorse horse
