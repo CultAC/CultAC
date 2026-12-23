@@ -25,6 +25,8 @@ public final class VelocityCandidates {
     private static final Vec3 NO_STUCK_SPEED = new Vec3(1.0D, 1.0D, 1.0D);
     /** How far past the end of a move the box is tested for a block it was stopped against. */
     private static final double CLIENT_ONLY_CONTACT = 1.0E-7D;
+    /** Mth#equal's tolerance, with which Entity#move compares the move with the one asked for. */
+    private static final double MOVE_EQUAL = 1.0E-5F;
 
     private VelocityCandidates() {}
 
@@ -248,6 +250,10 @@ public final class VelocityCandidates {
         addVelocityCandidates(validPlayerStartingVels, diff, isX, isY, isZ);
         if (withoutCurrent != null) addVelocityCandidates(validPlayerStartingVels, withoutCurrent, isX, isY, isZ);
         addPostMoveDeltaMovementCandidates(validPlayerStartingVels, result, isX, isY, isZ, collisionMovementY, stepped);
+        if (player != null && mayMeetUnplacedEntity(result)) {
+            addHorizontalStops(validPlayerStartingVels, preCollisionVelocity(result), committed);
+        }
+
         if (hasUnknownStuckSpeed(lastPrediction)) {
             validPlayerStartingVels.add(Vec3.ZERO);
         }
@@ -574,6 +580,15 @@ public final class VelocityCandidates {
                 > -SimpleCollisionBox.COLLISION_EPSILON;
     }
 
+    /** Whether a boat's move may meet an entity whose place the client's handled packets leave open. */
+    private static boolean mayMeetUnplacedEntity(PredictionResult result) {
+        PacketEntity vehicle = result.getSimulationContext().getVehicle();
+        return vehicle != null
+                && vehicle.isBoat()
+                && !result.getPlayer().isBedrockMovement()
+                && !result.getCollideAxisData().getUnknown().isEmpty();
+    }
+
     /**
      * The deltaMovement Entity#move received. LivingEntity#travelFallFlying and AbstractBoat#tick replace it before
      * the move in every version (1.21.11 LivingEntity.java:2357, AbstractBoat.java:233-239), so a gliding or boat
@@ -687,6 +702,17 @@ public final class VelocityCandidates {
             world.setClientOnlyView(false);
         }
         return clientHit && Collisions.isEmpty(player, touching);
+    }
+
+    /**
+     * Entity#move zeroes the delta movement on each horizontal axis whose move is not the one it asked for. An entity
+     * whose place is open may have stopped the axis or not, so the velocities found without a stop stay.
+     */
+    private static void addHorizontalStops(Set<Vec3> candidates, Vec3 request, Vec3 moved) {
+        boolean stopsX = Math.abs(request.x - moved.x) > MOVE_EQUAL;
+        boolean stopsZ = Math.abs(request.z - moved.z) > MOVE_EQUAL;
+        if (!stopsX && !stopsZ) return;
+        for (Vec3 velocity : List.copyOf(candidates)) addVelocityCandidates(candidates, velocity, stopsX, false, stopsZ);
     }
 
     private static void addVelocityCandidates(
