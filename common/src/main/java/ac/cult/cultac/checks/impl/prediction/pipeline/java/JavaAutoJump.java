@@ -43,7 +43,8 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
     /**
      * Whether LocalPlayer#updateAutoJump can have set autoJumpTime in the client tick {@code clientTick}. It is false
      * only where the engine proves updateAutoJump returned early for every position and input it allows: from the
-     * move the simulation ran for that tick, or from canAutoJump's known prerequisites when it ran none.
+     * move the simulation ran for that tick, or from canAutoJump's known prerequisites when it ran none or the player
+     * may not fly. Only LocalPlayer#aiStep's flight toggle reads the answer, and it needs Abilities#mayfly.
      */
     public boolean canFireIn(int clientTick) {
         return movedClientTick == clientTick ? possible : !keysCannotFire();
@@ -63,7 +64,7 @@ public final class JavaAutoJump extends CultProcessor implements PostPredictionL
         try {
             queued = !complete.isExempt() && !result.hasEffectiveFlags() && schedulesJump(result);
             movedClientTick = player.packetStateData.acceptedClientTick;
-            possible = !provablyCannotFire(result);
+            possible = player.canFly ? !provablyCannotFire(result) : !keysCannotFire();
         } finally {
             JavaMovementMath.restore(player, previous);
         }

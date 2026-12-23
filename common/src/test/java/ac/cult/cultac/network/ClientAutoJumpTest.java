@@ -125,10 +125,29 @@ class ClientAutoJumpTest {
         assertEquals("FFTTTTTTTTTTTTTT", outcomes.toString());
     }
 
+    /**
+     * Only LocalPlayer#aiStep's flight toggle reads the answer, and it needs Abilities#mayfly. Without it a move is
+     * judged by its keys alone, so look-ahead rays that cross nothing leave an automatic jump possible.
+     */
+    @Test
+    void aMoveIsJudgedByItsKeysAloneUnlessThePlayerMayFly() {
+        var forward = new KnownInput(true, false, false, false, false, false, false);
+        assertFalse(canAutoJumpAtAStepInASectionSentWithCount(2, true, forward));
+        assertTrue(canAutoJumpAtAStepInASectionSentWithCount(2, false, forward));
+        assertFalse(canAutoJumpAtAStepInASectionSentWithCount(4, false, KnownInput.DEFAULT));
+    }
+
     private static boolean canAutoJumpAtAStepInASectionSentWithCount(int count) {
+        return canAutoJumpAtAStepInASectionSentWithCount(
+                count, true, new KnownInput(true, false, false, false, false, false, false));
+    }
+
+    private static boolean canAutoJumpAtAStepInASectionSentWithCount(int count, boolean mayFly, KnownInput keys) {
         try (var f = new RecordReceiveFixture(ProtocolVersion.V1_21_11)) {
             prepare(f);
             var player = f.player;
+            player.canFly = mayFly;
+            player.packetStateData.knownInput = keys;
             player.x = 8.5;
             player.z = 8.598;
             player.boundingBox = GetBoundingBox.getPlayerBoundingBox(player, player.x, player.y, player.z);
@@ -148,6 +167,7 @@ class ClientAutoJumpTest {
             when(complete.getPredictionResult().getSimulationContext().getStart())
                     .thenReturn(new Vec3(player.x, player.y, player.z - 0.098));
             engine.onPredictionComplete(complete);
+            player.packetStateData.knownInput = KnownInput.DEFAULT;
             return engine.canFireIn(player.packetStateData.acceptedClientTick);
         }
     }
@@ -187,6 +207,7 @@ class ClientAutoJumpTest {
         player.z = 0.598;
         player.boundingBox = GetBoundingBox.getPlayerBoundingBox(player, player.x, player.y, player.z);
         player.onGround = true;
+        player.canFly = true;
         player.compensatedEntities.getSelf().playerSpeed = 0.1;
         player.compensatedWorld.ensureValidationChunkLoaded(0, 0);
         player.packetStateData.knownInput = new KnownInput(true, false, false, false, false, false, false);
