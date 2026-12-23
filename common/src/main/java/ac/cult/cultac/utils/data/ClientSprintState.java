@@ -36,6 +36,7 @@ public final class ClientSprintState {
     private boolean sprintResetThisTick;
     private boolean flagUncertain;
     private boolean flagBeforeAiStep;
+    private boolean flagBeforeAiStepUncertain;
     private boolean aiStepReconciled;
 
     /** Whether Player#attack's causeExtraKnockback reached setSprinting(false). */
@@ -109,6 +110,7 @@ public final class ClientSprintState {
     public void onClientTick(boolean sprinting) {
         if (!aiStepReconciled) {
             flagBeforeAiStep = flag;
+            flagBeforeAiStepUncertain = flagUncertain;
             aiStepReconciled = true;
         }
         // Unmodeled: wall-sprinting start->stop in one aiStep can clear the modifier early; this only errs lenient.
@@ -202,6 +204,11 @@ public final class ClientSprintState {
         return aiStepReconciled ? flagBeforeAiStep : flag;
     }
 
+    /** Whether {@link #flagBeforeAiStep} is exact: no attack of this tick may have reset the flag unprovably. */
+    public boolean flagBeforeAiStepKnown() {
+        return !(aiStepReconciled ? flagBeforeAiStepUncertain : flagUncertain);
+    }
+
     /**
      * ClientPacketListener#handleRespawn. A kept entity-data respawn copies the old player's synched
      * data; a kept-attribute respawn copies its modifiers with AttributeInstance#replaceFrom.
@@ -222,6 +229,7 @@ public final class ClientSprintState {
         modifier = null;
         onCertainEvent();
         flagBeforeAiStep = false;
+        flagBeforeAiStepUncertain = false;
         aiStepReconciled = false;
         sprintResetThisTick = false;
         flagUncertain = false;

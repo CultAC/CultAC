@@ -272,11 +272,13 @@ public class WorldStageBuilder {
                 && (swimHeld
                         ? swimInWater(player, simulationContext, swimWater, poseBandOnly)
                         : swimStartEye && player.compensatedWorld.getWaterFluidLevelAt(from.x, from.y, from.z) > 0);
-        // A swim kept only on an open Entity#isInWater may have ended in the client's Entity#updateSwimming.
+        // A swim kept only on an open Entity#isInWater, or on a sprint flag this tick's Player#causeExtraKnockback may
+        // have cleared, may have ended in the client's Entity#updateSwimming.
         boolean swimMayHaveEnded = swimming
-                && swimHeld
-                && swimWater == DesyncStatus.UNKNOWN
-                && !poseBoxDecidesSwim(player, simulationContext, poseBandOnly);
+                && (!player.sprintState.flagBeforeAiStepKnown()
+                        || swimHeld
+                                && swimWater == DesyncStatus.UNKNOWN
+                                && !poseBoxDecidesSwim(player, simulationContext, poseBandOnly));
         // Portal contact uses the swept inside-block volume.
         player.intersectedWithNetherPortal = player.isBedrockMovement()
                 ? Collisions.hasState(

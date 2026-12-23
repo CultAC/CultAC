@@ -1,5 +1,8 @@
 package ac.cult.cultac.utils.data;
 
+import ac.cult.cultac.utils.enums.Pose;
+import org.jetbrains.annotations.Nullable;
+
 /**
  * The Java client's Entity#isSwimming. Entity#updateSwimming recomputes it in every Entity#baseTick from the local
  * sprint flag, eye and fluid state, so the client swims a round trip before the server's shared flag says so.
@@ -16,6 +19,7 @@ public final class ClientSwimState {
     private boolean swimming;
     private boolean flewLastTick;
     private boolean mayHaveEnded;
+    private @Nullable Pose poseOutOfSwim;
 
     /** Entity shared flag 4 from self entity data, applied by its bundled proof. */
     public void onServerFlag(boolean swimming) {
@@ -30,6 +34,12 @@ public final class ClientSwimState {
         this.swimming = swimming;
         this.mayHaveEnded = swimming && mayHaveEnded;
         this.flewLastTick = flying;
+        this.poseOutOfSwim = null;
+    }
+
+    /** The pose the tick's Player#updatePlayerPose left if its swim ended, or null when the swim certainly held. */
+    public void onPoseUpdated(@Nullable Pose outOfSwim) {
+        poseOutOfSwim = outOfSwim;
     }
 
     /** ClientPacketListener#handleRespawn copies the old shared flags only for KEEP_ENTITY_DATA. */
@@ -37,6 +47,7 @@ public final class ClientSwimState {
         if (!keepEntityData) swimming = false;
         flewLastTick = false;
         mayHaveEnded = false;
+        poseOutOfSwim = null;
     }
 
     /** ClientPacketListener#handleLogin creates a fresh LocalPlayer. */
@@ -44,6 +55,7 @@ public final class ClientSwimState {
         swimming = false;
         flewLastTick = false;
         mayHaveEnded = false;
+        poseOutOfSwim = null;
     }
 
     /** Entity#isSwimming's shared flag as the client holds it. */
@@ -57,6 +69,11 @@ public final class ClientSwimState {
      */
     public boolean mayHaveEnded() {
         return mayHaveEnded;
+    }
+
+    /** The pose the client may hold since its last tick in place of the tracked one, or null. */
+    public @Nullable Pose poseOutOfSwim() {
+        return poseOutOfSwim;
     }
 
     /** Whether the client flew when its last tick ended, which the next Player#updateSwimming reads. */

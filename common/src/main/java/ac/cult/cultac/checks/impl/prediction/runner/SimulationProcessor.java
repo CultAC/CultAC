@@ -1606,6 +1606,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.player.swimState.onClientTick(swimming, swimMayHaveEnded, this.player.isFlying);
             }
             this.player.refreshPlayerPose();
+            this.player.swimState.onPoseUpdated(
+                    this.player.swimState.mayHaveEnded()
+                            ? this.player.updatedPose(false, this.player.x, this.player.y, this.player.z)
+                            : null);
         } else {
             this.applyProfileCommit(preparedCommit);
         }

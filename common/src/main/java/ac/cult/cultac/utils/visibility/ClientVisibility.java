@@ -596,6 +596,12 @@ public final class ClientVisibility {
         Vec3 tracked = origin.add(0, player.getEyeHeight(), 0);
         eyes.add(tracked);
         trackedEyes.add(tracked);
+        Pose outOfSwim = player.swimState.poseOutOfSwim();
+        if (outOfSwim != null && outOfSwim != player.pose) {
+            Vec3 eye = origin.add(0, outOfSwim.eyeHeight * player.dimensionScale, 0);
+            eyes.add(eye);
+            trackedEyes.add(eye);
+        }
         // Entity#getEyePosition uses the pose's discrete EntityDimensions eye
         // height. Avatar.POSES (26.3) has 1.62F, 1.27F and .4F; scale is a float
         // product. Include the tracked height separately for sleeping/forced poses.
