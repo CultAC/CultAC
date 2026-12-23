@@ -30,6 +30,7 @@ import java.util.List;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
+import org.jetbrains.annotations.Nullable;
 
 @Getter
 public class SimulationContext implements DebugText.Recordable {
@@ -162,6 +163,11 @@ public class SimulationContext implements DebugText.Recordable {
      */
     @Setter
     boolean poseMayBeOutOfSwim;
+
+    /** The pose of {@link #poseMayBeOutOfSwim}, or null when the client certainly holds {@link #pose}. */
+    @Setter
+    @Nullable
+    Pose poseOutOfSwim;
 
     @Setter
     Vec3 rootClientVelocityAtPrediction;
@@ -436,11 +442,22 @@ public class SimulationContext implements DebugText.Recordable {
 
     /** {@link #getToActualPose()} written into {@code out}. */
     public SimpleCollisionBox getToActualPose(SimpleCollisionBox out) {
+        return getToPose(out, pose);
+    }
+
+    /** The box at the end of the move in {@code held}, a pose of the player, or the vehicle's, written into {@code out}. */
+    public SimpleCollisionBox getToPose(SimpleCollisionBox out, Pose held) {
         if (getVehicle() != null) {
             return getToMaxPose(out);
         }
         return GetBoundingBox.getBoundingBoxFromPosAndSize(
-                out, end.x, end.y, end.z, pose.width * scale, pose.height * scale);
+                out, end.x, end.y, end.z, held.width * scale, held.height * scale);
+    }
+
+    /** The pose the client may hold during the move beside {@link #pose}, or null. */
+    @Nullable
+    public Pose getOtherPose() {
+        return poseOutOfSwim == pose || getVehicle() != null ? null : poseOutOfSwim;
     }
 
     public float getMaxSpeed(CultPlayer player) {

@@ -3690,6 +3690,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         context.setBoatInputs(player.boatData.vehicleKeys);
         context.setKeys(player.packetStateData.knownInput);
         context.setPoseMayBeOutOfSwim(!player.isBedrockMovement() && player.swimState.mayHaveEnded());
+        context.setPoseOutOfSwim(player.isBedrockMovement() ? null : player.swimState.poseOutOfSwim());
         context.setRiptideReleaseCertain(player.packetStateData.riptideReleaseCertain);
         context.setProfileCarry(this.profileCarry);
         context.setNoPhysics(!player.isBedrockMovement() && riding == null && this.isClientSpectator());
