@@ -6,6 +6,7 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Ladder;
 import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -164,18 +165,21 @@ public final class SneakEdgeBackoff {
         double longestInput = Double.NEGATIVE_INFINITY;
         float[] speeds = speeds(player, start, context, water);
         float movingSlowlyFactor = movingSlowlyFactor(player, context, water);
+        boolean climbs = climbs(context);
+        PredVector unclamped = climbs ? beforeClimbClamp(player, context, start) : start;
         for (int u = 0; u < 3; u++) {
             float itemUse = itemUseMultiplier(use, u);
             for (float speed : speeds) {
-                Vec3 delta = delta(player, context, start, water, itemUse, movingSlowlyFactor, speed);
-                if (delta == null) return null;
+                Vec3 travelled = delta(player, context, unclamped, water, itemUse, movingSlowlyFactor, speed);
+                if (travelled == null) return null;
+                Vec3 delta = climbs ? Ladder.handleOnClimbable(player, context, travelled) : travelled;
                 // A rising delta moves whole and lifts the client; a move that does not rise keeps the back-off.
                 boolean rising = end.y > 0.0D && risingDeltaY(delta, start) > 0.0D;
                 Vec3 backedOff = rising ? delta : backOff(player, box, delta, player.getMaxUpStep());
                 Vec3 collided = Collisions.collide(player, box, backedOff.x, backedOff.y, backedOff.z, onGround);
                 Vec3 moved = positionChange(backedOff, collided);
                 double distance = Math.hypot(end.x - moved.x, end.z - moved.z);
-                double input = Math.hypot(delta.x - start.x, delta.z - start.z);
+                double input = Math.hypot(travelled.x - unclamped.x, travelled.z - unclamped.z);
                 if (distance > nearest || distance == nearest && input <= longestInput) continue;
                 nearest = distance;
                 longestInput = input;
@@ -188,7 +192,10 @@ public final class SneakEdgeBackoff {
                                 || collided.z != 0.0D && !CultMath.equal(backedOff.z, collided.z));
                 Vec3 displacement = stationaryContact ? moved : backedOff;
                 shift = new double[] {
-                    displacement.x - delta.x, displacement.z - delta.z, (double) speed * itemUse, distance
+                    displacement.x - travelled.x + (unclamped.x - start.x),
+                    displacement.z - travelled.z + (unclamped.z - start.z),
+                    (double) speed * itemUse,
+                    distance
                 };
             }
         }
@@ -527,6 +534,7 @@ public final class SneakEdgeBackoff {
         Vec3 delta = delta(
                 player, context, result.getInitialStartingVel(), water, itemUseMultiplier, movingSlowlyFactor, speed);
         if (delta == null) return null;
+        if (climbs(context)) delta = Ladder.handleOnClimbable(player, context, delta);
 
         SimpleCollisionBox box = context.getFromActualPose();
         PredVector initial = result.getInitialStartingVel();
@@ -556,8 +564,8 @@ public final class SneakEdgeBackoff {
     }
 
     /**
-     * The delta LivingEntity#travel passes to Entity#move from {@code start}, before Player#maybeBackOffFromEdge; null
-     * when the input is unknown or an axis is past the probed range.
+     * The delta LivingEntity#travel passes to Entity#move from {@code start}, before LivingEntity#handleOnClimbable and
+     * Player#maybeBackOffFromEdge; null when the input is unknown or an axis is past the probed range.
      */
     private static Vec3 delta(
             CultPlayer player,
@@ -676,6 +684,23 @@ public final class SneakEdgeBackoff {
                 && !isAboveGround(player, initial, context);
     }
 
+    /**
+     * {@code start} without the bound the {@link Ladder} handler put on its x and z: LivingEntity#handleOnClimbable
+     * bounds the delta once, after the input.
+     */
+    private static PredVector beforeClimbClamp(CultPlayer player, SimulationContext context, PredVector start) {
+        Vec3 before = start.vectorBeforeFirstReason(Ladder.CLAMP_REASON);
+        if (before == start) return start;
+        Vec3 clamped = Ladder.handleOnClimbable(player, context, before);
+        return start.withXYZOrSelf(
+                start.x + before.x - clamped.x, start.y, start.z + before.z - clamped.z, "before climb clamp");
+    }
+
+    /** Whether LivingEntity#handleOnClimbable bounds the delta, input included, before Entity#move backs it off. */
+    private static boolean climbs(SimulationContext context) {
+        return Ladder.clampsDeltaMovement(context) == DesyncStatus.TRUE;
+    }
+
     private static boolean appliesTo(CultPlayer player, PredictionResult result, SimulationContext context) {
         return appliesTo(player, result.getInitialStartingVel(), context)
                 && result.getValidMovements() != null
@@ -696,7 +721,7 @@ public final class SneakEdgeBackoff {
                 && (!(deltaY(start) > 0.0D) || world.getInWater() != DesyncStatus.FALSE)
                 && isAboveGround(player, start, context)
                 && world.getInLava() == DesyncStatus.FALSE
-                && world.getClimbingAtStart() == DesyncStatus.FALSE
+                && (world.getClimbingAtStart() == DesyncStatus.FALSE || climbs(context))
                 && !world.isMightBeInBlock()
                 // LivingEntity#checkAutoSpinAttack can reset sprinting after travel when it hits a RemotePlayer.
                 && !world.isSpinAttackPlayer();
