@@ -22,7 +22,7 @@ import org.jetbrains.annotations.NotNull;
 public class MultiActionsO extends Check implements RotationListener, ClientTickEndListener {
     // The look LocalPlayer#sendPosition last sent.
     private HeadRotation sentLook;
-    // The look the last teleport answer gave the client, until its ticks send one.
+    // The look the last teleport gave the client, where it answered exactly that, until its ticks send one.
     private HeadRotation answeredLook;
     // The last sent look, where the engine put it back over answeredLook with a screen open. The server still holds
     // answeredLook then, so sending any other look is a turn, this one included.
@@ -66,7 +66,8 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
         HeadRotation from = rotationUpdate.getFrom();
         HeadRotation to = rotationUpdate.getTo();
         if (rotationUpdate.isTeleport()) {
-            answeredLook = to;
+            // Its origin is the look the server gave only where the answer is exactly that look.
+            answeredLook = from.equals(to) ? to : null;
             restoredLook = null;
             turnsAtAnswer = player.serverTurns;
             return;
@@ -90,7 +91,7 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
             // A boat mount turns only the yaw, so the client still holds the answer's pitch.
             if (restored) pitchFrom = answered.pitch();
         } else if (!turnedByServer && !riding && from.equals(answeredLook) && to.equals(sentLook)) {
-            // Some clients keep a teleport's look without sending it, which is no turn. A passenger sends its look on
+            // A move after the answer can carry no look, which is no turn. A passenger sends its look on
             // every tick.
             if (screenOpen && !from.equals(to)) restoredLook = to;
             return;

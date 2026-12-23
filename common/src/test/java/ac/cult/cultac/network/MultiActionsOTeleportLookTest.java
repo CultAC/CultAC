@@ -51,6 +51,8 @@ class MultiActionsOTeleportLookTest {
     private static final float GIVEN_PITCH = 10.0F;
     private static final float BOAT_YAW = 0;
     private static final float LOOK_AT_YAW = -123.69F;
+    private static final RelativeFlag LOOK_RELATIVE =
+            new RelativeFlag(RelativeFlag.Y_ROT.getMask() | RelativeFlag.X_ROT.getMask());
 
     @Test
     void aTeleportLookTheClientDoesNotSendIsNoTurn() throws Exception {
@@ -61,6 +63,34 @@ class MultiActionsOTeleportLookTest {
             assertEquals(0, violations(f), "the move without a look");
             look(f, GIVEN, PITCH);
             assertEquals(0, violations(f), "the teleport's look");
+        }
+    }
+
+    /** A teleport relative in its look gives the look the client holds: an answer turned from it is the player's turn. */
+    @Test
+    void aTurnInTheAnswerToARelativeTeleportFlagsOnTheMoveWithoutALook() throws Exception {
+        for (boolean latest : new boolean[] {false, true}) {
+            for (float turn : new float[] {10.0F, 2520.0F}) {
+                try (var f = latest ? chestOpen(ProtocolVersion.MODEL, ClientVersion.V_26_3) : chestOpen()) {
+                    teleportKeepingTheLook(f, SENT + turn);
+                    assertEquals(0, violations(f), "the answer");
+                    move(f);
+                    assertEquals(1, violations(f), "latest " + latest + ", turn " + turn);
+                }
+            }
+        }
+    }
+
+    @Test
+    void aRelativeTeleportAnsweredWithTheLookItGivesIsNoTurn() throws Exception {
+        for (boolean latest : new boolean[] {false, true}) {
+            for (float given : new float[] {SENT, GIVEN}) {
+                try (var f = latest ? chestOpen(ProtocolVersion.MODEL, ClientVersion.V_26_3) : chestOpen()) {
+                    teleport(f, LOOK_RELATIVE, given, PITCH, AT, given, PITCH);
+                    move(f);
+                    assertEquals(0, violations(f), "latest " + latest + ", given " + given);
+                }
+            }
         }
     }
 
@@ -383,11 +413,23 @@ class MultiActionsOTeleportLookTest {
     }
 
     private static void teleport(JavaTickFixture f, Vec3 at, float yaw, float pitch) {
+        teleport(f, new RelativeFlag(0), GIVEN, pitch, at, yaw, pitch);
+    }
+
+    /** A teleport in place whose look is relative by zero, answered with {@code yaw}. */
+    private static void teleportKeepingTheLook(JavaTickFixture f, float yaw) {
+        teleport(f, LOOK_RELATIVE, SENT, PITCH, AT, yaw, PITCH);
+    }
+
+    /** A teleport that gives {@code givenYaw} and {@code givenPitch}, answered from {@code at} with {@code yaw} and {@code pitch}. */
+    private static void teleport(
+            JavaTickFixture f, RelativeFlag relative, float givenYaw, float givenPitch, Vec3 at, float yaw,
+            float pitch) {
         f.player
                 .getSetbackTeleportUtil()
                 .javaTeleports()
-                .addSentTeleport(AT, Vec3.ZERO, f.player.sendTrailingTransaction(), new RelativeFlag(0), false,
-                        TELEPORT, SENT, PITCH, GIVEN, pitch);
+                .addSentTeleport(AT, Vec3.ZERO, f.player.sendTrailingTransaction(), relative, false,
+                        TELEPORT, SENT, PITCH, givenYaw, givenPitch);
         f.pongThrough(f.player.lastTransactionSent.get());
         boolean answersInAcceptance = f.player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3);
         var ack = new ServerboundAcceptTeleportation(
