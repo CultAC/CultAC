@@ -177,8 +177,10 @@ class JavaPistonShoveTest {
     private static final Vec3 BESIDE_SLAB = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final Vec3 ON_SLAB = new Vec3(0.5 - (PLAYER_HALF_WIDTH + 0.01), FLOOR_Y + 0.5, 0.5);
 
+    /** The jump strength of zero leaves a jump out of the ways off the ground. */
     private static JavaTickFixture besideASlab(ClientVersion version) throws Exception {
         var f = new JavaTickFixture();
+        f.player.compensatedEntities.getSelf().jumpStrength = 0.0D;
         JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
         f.player.compensatedWorld.updateBlock(
                 new BlockPos(-1, FLOOR_Y, 0),
