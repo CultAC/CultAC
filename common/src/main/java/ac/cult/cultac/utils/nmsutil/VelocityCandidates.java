@@ -8,6 +8,8 @@ import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaHiddenTravelInput;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPassAfterTravel;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRiddenTravel;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Ladder;
@@ -99,7 +101,7 @@ public final class VelocityCandidates {
             // run.
             return afterMove(result, Vec3.ZERO, acceptedInput(result), true, null);
         }
-        Vec3 carried = preCollisionVelocity(result);
+        Vec3 carried = preCollisionVelocity(result).add(reportedDifference(result));
         Vec3 input = acceptedInput(result);
         CultPlayer player = result.getPlayer();
         SimulationContext context = result.getSimulationContext();
@@ -122,6 +124,42 @@ public final class VelocityCandidates {
                 return List.of(new Moved(edge, collidedHorizontally(result)));
         }
         return travelCandidates(result, lastPrediction, carried, input, null);
+    }
+
+    /**
+     * How far the client's own move carries past a flagged travel. Entity#move leaves the move the client reports as its
+     * deltaMovement whatever the engine predicted, and no setback replaces it. Only the horizontal part within one
+     * tick's input allowance of the travel before its input counts: a move beyond that keeps the engine's velocity for
+     * the rest.
+     */
+    private static Vec3 reportedDifference(PredictionResult result) {
+        if (!result.hasEffectiveFlags() || result.getJavaReportedMovement() != null) return Vec3.ZERO;
+        PredVector start = result.getInitialStartingVel();
+        SimulationContext context = result.getSimulationContext();
+        // A player's travel without an exact input already took this allowance toward the report.
+        if (!start.hasTravelInput() && context.getVehicle() == null) return Vec3.ZERO;
+        JavaMoveCollision forward = forwardMove(result);
+        CultPlayer player = result.getPlayer();
+        double radius = context.getVehicle() != null
+                ? context.getMaxSpeed(player)
+                : context.getHorizontalInputAllowance(player, context.getSprintOutcome(player, start));
+        Vec3 predicted = result.getLegacyLikePredictionVector();
+        Vec3 input = start.hasTravelInput() ? start.getTravelInput() : Vec3.ZERO;
+        JavaPassAfterTravel pass = JavaMovementEngine.passAfterTravel(result);
+        boolean fixedX = pass != null && pass.result().fixedX();
+        boolean fixedZ = pass != null && pass.result().fixedZ();
+        boolean collidedX = forward != null && forward.collidedX();
+        boolean collidedZ = forward != null && forward.collidedZ();
+        PredVector before = new PredVector(new Vec3(
+                collidedX || fixedX ? predicted.x : predicted.x - input.x,
+                predicted.y,
+                collidedZ || fixedZ ? predicted.z : predicted.z - input.z));
+        Vec3 reported = result.getTarget();
+        Vec3 reached = UncertaintyHelper.handleCircular(
+                before,
+                new Vec3(fixedX ? predicted.x : reported.x, predicted.y, fixedZ ? predicted.z : reported.z),
+                radius);
+        return new Vec3(reached.x - predicted.x, 0, reached.z - predicted.z);
     }
 
     /** The climbable branches of the travel that added {@code input} to {@code carried}. */
