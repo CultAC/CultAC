@@ -837,6 +837,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                             Vec3 position = new Vec3(this.player.x, this.player.y, this.player.z);
                             if (this.player.cameraEntity.isSelf()) {
                                 this.advanceNoPositionClientTick(position, this.player.xRot, this.player.yRot);
+                                this.passengerRideTick.idleTravel(this.player, this.lastPrediction);
                             } else {
                                 this.advanceCameraClientTick(position, this.player.xRot, this.player.yRot);
                             }

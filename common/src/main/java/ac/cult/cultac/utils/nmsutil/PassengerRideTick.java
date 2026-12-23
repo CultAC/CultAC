@@ -126,6 +126,19 @@ public final class PassengerRideTick {
         observedPrediction = result;
     }
 
+    /**
+     * The travel of a client tick that sent no movement, predicted after {@link #offVehicle} ran for that tick: its
+     * applyInput and LivingEntity#aiStep are the ones a mount handled next starts from.
+     */
+    public void idleTravel(CultPlayer player, PredictionResult result) {
+        if (observedSelf != player.compensatedEntities.getSelf()
+                || result == null || result == observedPrediction || result.getSimulationContext() == null) return;
+        updateInput(player, result.getSimulationContext(), false);
+        if (!jumping || player.isFlying || player.isInBed || !observedSelf.actionAlive) onFootJumpDelay = 0;
+        else if (result.getInitialStartingVel() != null && result.getInitialStartingVel().isJump()) onFootJumpDelay = 10;
+        observedPrediction = result;
+    }
+
     public void record(CultPlayer player) {
         int tick = player.packetStateData.acceptedClientTick;
         if (recordedTick == tick) return;
