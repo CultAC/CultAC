@@ -76,11 +76,22 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     // True after dig actions went by unseen: a swing may be a dig's until the next dig action shows otherwise.
     private boolean diggingUnknown;
 
+    /** The packets Minecraft#startUseItem sends of one use, in its order, while each hand passes. */
+    private enum UseStep {
+        MAIN_ON_BLOCK,
+        MAIN_ITEM,
+        OFF_ON_BLOCK,
+        OFF_ITEM
+    }
+
+    // The last packet of a use no swing has ended.
+    private @Nullable UseStep useStep;
     // The hand the last use packet's predicted swing is for, until a swing takes it.
     private @Nullable Hand useSwingHand;
     // The hand the use packet being handled is predicted to swing.
     private @Nullable Hand predictedUseSwing;
-    private int tickUseClicks;
+    // The uses the client started this client tick, whether they swung or passed.
+    private int tickUses;
     // This client tick holds a click a held use key does not send: an attack, a bare swing or too many uses.
     private boolean tickBroken;
     // Running use counts of the held-key run, by run tick, for the last REPEAT_PROOF_TICKS ticks.
@@ -115,7 +126,8 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
         diggingUnknown = true;
         useSwingHand = null;
         predictedUseSwing = null;
-        tickUseClicks = 0;
+        useStep = null;
+        tickUses = 0;
         tickBroken = false;
         resetRun();
         pendingUseClicks.clear();
@@ -174,9 +186,10 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     private void handleSwing(Hand hand) {
         boolean useClick = useSwingHand == hand;
         useSwingHand = null;
+        useStep = null;
         boolean counted = !diggingUnknown && !lastDigging.hasOccurredSince(2);
 
-        if (useClick && !tickBroken && ++tickUseClicks <= MAX_REPEAT_USES_PER_TICK) {
+        if (useClick && !tickBroken) {
             if (counted) pendingUseClicks.add(click());
             return;
         }
@@ -257,7 +270,7 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     }
 
     private void endRepeatTick() {
-        if (!tickBroken && tickUseClicks > 0 && extendRun(tickUseClicks)) {
+        if (!tickBroken && tickUses > 0 && extendRun(tickUses)) {
             if (runTicks >= REPEAT_PROOF_TICKS) pendingUseClicks.clear();
         } else {
             resetRun();
@@ -265,7 +278,8 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
         }
         useSwingHand = null;
         predictedUseSwing = null;
-        tickUseClicks = 0;
+        useStep = null;
+        tickUses = 0;
         tickBroken = false;
     }
 
@@ -278,11 +292,13 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
     @CultPacketHandler
     public void onUseItemOn(
             PacketReceiveEvent<ServerboundUseItemOn> event, CultPlayer player, ServerboundUseItemOn packet) {
+        onUseStep(packet.hand() == Hand.MAIN_HAND ? UseStep.MAIN_ON_BLOCK : UseStep.OFF_ON_BLOCK);
         takePredictedUseSwing();
     }
 
     @CultPacketHandler
     public void onUseItem(PacketReceiveEvent<ServerboundUseItem> event, CultPlayer player, ServerboundUseItem packet) {
+        onUseStep(packet.hand() == Hand.MAIN_HAND ? UseStep.MAIN_ITEM : UseStep.OFF_ITEM);
         takePredictedUseSwing();
     }
 
@@ -292,6 +308,13 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
      */
     public void onPredictedUseSwing(Hand hand) {
         if (repeatsUseKey()) predictedUseSwing = hand;
+    }
+
+    /** A packet that does not follow the last one in Minecraft#startUseItem's order starts the next use. */
+    private void onUseStep(UseStep step) {
+        boolean starts = useStep == null || step.compareTo(useStep) <= 0;
+        useStep = step;
+        if (starts && ++tickUses > MAX_REPEAT_USES_PER_TICK) breakRepeatRun();
     }
 
     private void takePredictedUseSwing() {

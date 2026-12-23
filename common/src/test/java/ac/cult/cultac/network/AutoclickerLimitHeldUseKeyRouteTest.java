@@ -36,6 +36,16 @@ class AutoclickerLimitHeldUseKeyRouteTest {
     private static final String REPEAT_USES_PER_TICK =
             "2121212121211221212112121212121212121212121212121212121212121212121212121121212121212121212121212121"
                     + "2121212121211212121212121212121212121212121212112122121121212121212121212121212121212121211212122";
+    /**
+     * The uses in each tick of a recorded 26.2 client with bone meal in both hands: s swings, p passes with both hands
+     * (use_item_on and use_item of the main hand, use_item_on of the off hand).
+     */
+    private static final String RECORDED_USES =
+            "s,s,ss,s,ss,s,ss,s,ss,s,ss,p,ss,s,ss,s,ss,s,ss,s,ss,s,ss,s,ss,s,ss,s,ss,s,ss,s,ss,s,ss,"
+                    + "p,ss,p,ss,s,ss,s,ss,p,ss,s,ss,s,ss,s,ss,p,ss,s,ss,s,ss,s,ss,p,ss,s,ss,s,ss,s,ss,p,ss,s,"
+                    + "ss,s,ss,s,ss,p,ss,s,ss,s,ss,s,ss,p,ss,s,ss,p,ss,s,ss,p,ss,s,ss,s,ss,s,ss,s,ss,s,ss,s,ss,"
+                    + "s,ss,s,ss,s,ss,s,ss,s,ss,s,ss,p,ss,s,ss,s,ss,s,ss,s,ss,s,ss,p,ss,s,ss,s,ss,s,ss,p,ss,s,"
+                    + "ss,s,ss,p";
     private static final Vec3 STANDING = new Vec3(.5, JavaTickFixture.FLOOR_Y, .5);
     private static final BlockPos CROP = new BlockPos(0, JavaTickFixture.FLOOR_Y, 2);
     private static final BlockPos STONE = new BlockPos(0, JavaTickFixture.FLOOR_Y - 1, -2);
@@ -45,6 +55,52 @@ class AutoclickerLimitHeldUseKeyRouteTest {
         try (var f = fixture()) {
             holdUse(f, CROP, false);
             assertEquals(0, f.player.checkManager.getCheck(AutoclickerLimit.class).violations);
+        }
+    }
+
+    /** Minecraft#startUseItem swings for no hand when each passes, and the held key goes on repeating. */
+    @Test
+    void aHeldUseKeyWhoseUsesPassInSomeTicksIsNotAnAutoclicker() throws Exception {
+        for (ClientVersion client : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_2}) {
+            try (var f = fixture(ProtocolVersion.V1_21_11, client)) {
+                for (String uses : RECORDED_USES.split(",")) useTick(f, uses);
+                assertEquals(0, f.player.checkManager.getCheck(AutoclickerLimit.class).violations, client.name());
+            }
+        }
+    }
+
+    /** Ticks without a use lie off every repeat rate, whatever the other ticks hold. */
+    @Test
+    void clicksWithTicksOfNoUseBetweenThemStillCount() throws Exception {
+        try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_26_2)) {
+            for (String uses : RECORDED_USES.split(",")) useTick(f, uses.equals("p") ? "" : uses);
+            assertTrue(f.player.checkManager.getCheck(AutoclickerLimit.class).violations > 0);
+        }
+    }
+
+    /** Uses that pass count into the repeat rate, so they fill no tick past the fastest key repeat. */
+    @Test
+    void usesThatPassAboveTheRepeatRateStillCount() throws Exception {
+        for (String extra : new String[] {"sp", "sspp"}) {
+            try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_26_2)) {
+                for (int tick = 0; tick < 200; tick++) useTick(f, extra.length() == 2 && tick % 2 == 0 ? "ss" : extra);
+                assertTrue(f.player.checkManager.getCheck(AutoclickerLimit.class).violations > 0, extra);
+            }
+        }
+    }
+
+    @Test
+    void attacksOfAHeldKeyBetweenUsesThatPassStillCount() throws Exception {
+        try (var f = fixture(ProtocolVersion.V1_21_11, ClientVersion.V_26_2)) {
+            for (String uses : RECORDED_USES.split(",")) {
+                f.resetTimerBalances();
+                for (int i = 0; i < uses.length(); i++) {
+                    passUse(f);
+                    swing(f);
+                }
+                endTick(f);
+            }
+            assertTrue(f.player.checkManager.getCheck(AutoclickerLimit.class).violations > 0);
         }
     }
 
@@ -204,6 +260,29 @@ class AutoclickerLimitHeldUseKeyRouteTest {
             if (tick % 20 == 19) f.move(STANDING, true);
             endTick(f);
         }
+    }
+
+    /** One tick of uses with bone meal in both hands: s succeeds on the crop, p passes on the stone. */
+    private static void useTick(JavaTickFixture f, String uses) throws Exception {
+        var storage = f.player.getInventory().inventory.getInventoryStorage();
+        storage.setItem(Inventory.HOTBAR_OFFSET, OfflineCultTestBootstrap.item("minecraft:bone_meal", 64));
+        storage.setItem(Inventory.SLOT_OFFHAND, OfflineCultTestBootstrap.item("minecraft:bone_meal", 64));
+        f.resetTimerBalances();
+        for (char use : uses.toCharArray()) {
+            if (use == 'p') {
+                passUse(f);
+            } else {
+                f.useItemOn(CROP, Direction.UP);
+                swing(f);
+            }
+        }
+        endTick(f);
+    }
+
+    private static void passUse(JavaTickFixture f) {
+        f.useItemOn(Hand.MAIN_HAND, STONE, Direction.UP);
+        f.useItem(Hand.MAIN_HAND, f.player.xRot, f.player.yRot);
+        f.useItemOn(Hand.OFF_HAND, STONE, Direction.UP);
     }
 
     private static void endTick(JavaTickFixture f) {
