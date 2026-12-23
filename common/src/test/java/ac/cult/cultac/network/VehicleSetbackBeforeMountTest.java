@@ -3,18 +3,22 @@ package ac.cult.cultac.network;
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.cultac.checks.impl.movement.timer.TickTimer;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundSetPassengers;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.math.Vec3;
@@ -92,6 +96,79 @@ class VehicleSetbackBeforeMountTest {
             f.tickEnd();
             for (int i = 0; i < 3; i++) JavaTickFixture.assertVehicleExact(f.rideTick(BOAT_AT, true), i);
         }
+    }
+
+    /**
+     * The server adds the vehicle and seats the player on it in one tick, and an on-foot move the client sent before
+     * handling either raises the setback: ClientPacketListener#handleMoveVehicle answers it from the vehicle all the
+     * same. Until the answer is taken no move of the vehicle is passed on.
+     */
+    @Test
+    void aSetbackSentBeforeTheClientProvesTheVehicleIsAnswered() throws Exception {
+        List<ClientboundMoveVehicle> moves = new ArrayList<>();
+        try (JavaTickFixture f = correctedOnAnUnprovenVehicle(moves)) {
+            echo(f, moves.getLast());
+            var teleports = f.player.getSetbackTeleportUtil();
+            assertTrue(teleports.getRequiredSetBack().isComplete(), "the answer was not accepted");
+            assertFalse(teleports.shouldBlockVehicleMovement(true));
+
+            rot(f);
+            assertFalse(f.moveVehicle(BOAT_AT, 0, 0, true).isCancelled(), "the ride tick's move was withheld");
+            assertEquals(0, tickTimer(f));
+            f.tickEnd();
+        }
+    }
+
+    @Test
+    void aSecondMoveInTheTickOfTheAnswerIsATimer() throws Exception {
+        List<ClientboundMoveVehicle> moves = new ArrayList<>();
+        try (JavaTickFixture f = correctedOnAnUnprovenVehicle(moves)) {
+            echo(f, moves.getLast());
+            rot(f);
+            f.moveVehicle(BOAT_AT, 0, 0, true);
+            rot(f);
+            f.moveVehicle(BOAT_AT, 0, 0, true);
+            assertTrue(tickTimer(f) > 0);
+        }
+    }
+
+    /** An answer from anywhere but the corrected position completes nothing. */
+    @Test
+    void aMoveElsewhereDoesNotAnswerTheSetback() throws Exception {
+        List<ClientboundMoveVehicle> moves = new ArrayList<>();
+        try (JavaTickFixture f = correctedOnAnUnprovenVehicle(moves)) {
+            f.moveVehicle(BOAT_AT.add(1.0E-4, 0, 0), 0, 0, true);
+            assertFalse(f.player.getSetbackTeleportUtil().getRequiredSetBack().isComplete());
+        }
+    }
+
+    /** Up to the pong of the setback's ping, ahead of the client's answer to its move_vehicle. */
+    private static JavaTickFixture correctedOnAnUnprovenVehicle(List<ClientboundMoveVehicle> moves) throws Exception {
+        JavaTickFixture f = fixture(moves);
+        f.player.compensatedEntities.removeEntity(BOAT);
+        f.player.compensatedEntities.serverPositionsMap.remove(BOAT);
+        f.addEntity(BOAT, "minecraft:oak_boat", BOAT_AT);
+        f.setPassengers(BOAT, List.of(f.player.entityID));
+        assertNull(f.player.compensatedEntities.getEntity(BOAT), "the client has not proven the boat");
+        f.tick(FOOT.add(0.5, 0, 0), true);
+        assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+        ClientboundMoveVehicle move = moves.getLast();
+        assertEquals(
+                BOAT_AT, new Vec3(move.position().x(), move.position().y(), move.position().z()));
+        f.pongThrough(
+                f.player.getSetbackTeleportUtil().getRequiredSetBack().getTeleportData().getTransaction());
+        assertTrue(f.player.inVehicle(), "mount not applied");
+        return f;
+    }
+
+    private static double tickTimer(JavaTickFixture f) {
+        return f.player.checkManager.getCheck(TickTimer.class).violations;
+    }
+
+    /** LocalPlayer#tick's Rot of a passenger. */
+    private static void rot(JavaTickFixture f) {
+        var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, true, false, false, true);
+        f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
     }
 
     private static void echo(JavaTickFixture f, ClientboundMoveVehicle sent) {

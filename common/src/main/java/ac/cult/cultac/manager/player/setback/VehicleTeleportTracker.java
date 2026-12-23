@@ -31,6 +31,9 @@ import java.util.function.Supplier;
  * </ul>
  */
 public final class VehicleTeleportTracker {
+    // ClientPacketListener#handleMoveVehicle snaps the vehicle only to a position farther from it than this.
+    private static final double NO_SNAP_DISTANCE = 1.0E-5F;
+
     private final CultPlayer player;
     private final CorrectionState corrections;
     private final SafePositionTracker safePositions;
@@ -91,19 +94,21 @@ public final class VehicleTeleportTracker {
             }
 
             Vec3 position = teleportPos.position();
+            double tolerance =
+                    lastTransaction < teleportPos.unsnappedFrom() ? 0.0D : teleportPos.responseDistanceTolerance();
 
             // A set_passengers that carries a mount resync takes a ping of its own written after the resync packets,
             // so ClientPacketListener#handleMoveVehicle answers the nudge and the resync behind it before that ping.
             if (teleportPos == resyncAfterNudge) {
                 resyncAfterNudge = null;
                 vehicleTeleports.poll();
-                if (!tickMove && matchesVehicleTeleportPosition(position, x, y, z, 0.0D)) {
+                if (!tickMove && matchesVehicleTeleportPosition(position, x, y, z, tolerance)) {
                     return completeVehicleTeleport(teleportPos);
                 }
                 reissue.resyncVehicle("vehicle-snap-nudge-unanswered");
                 return acceptData;
             }
-            if (teleportPos.snapNudge() && !tickMove && matchesVehicleTeleportPosition(position, x, y, z, 0.0D)) {
+            if (teleportPos.snapNudge() && !tickMove && matchesVehicleTeleportPosition(position, x, y, z, tolerance)) {
                 vehicleTeleports.poll();
                 VehicleTeleport resync = vehicleTeleports.peek();
                 boolean paired = resync != null
@@ -133,7 +138,7 @@ public final class VehicleTeleportTracker {
                 break;
             }
 
-            if (matchesVehicleTeleportPosition(position, x, y, z, teleportPos.responseDistanceTolerance())) {
+            if (matchesVehicleTeleportPosition(position, x, y, z, tolerance)) {
                 if (!tickMove) {
                     final VehicleTeleport matchedEntry = vehicleTeleports.poll();
                     return completeVehicleTeleport(teleportPos);
@@ -230,7 +235,7 @@ public final class VehicleTeleportTracker {
         }
         // MCP-Reborn ClientPacketListener#handleMoveVehicle only snaps when the
         // packet is farther than 1.0E-5 from the current interpolation position.
-        // The queued response for that clientbound packet is therefore bounded to
+        // The queued response for that clientbound packet, a mount resync's included, is therefore bounded to
         // the same no-snap radius; other vehicle teleports pass zero tolerance.
         return expected.distanceTo(new Vec3(x, y, z)) <= tolerance;
     }
@@ -265,17 +270,42 @@ public final class VehicleTeleportTracker {
             responseDistanceTolerance = 0.0D;
         }
         vehicleTeleports.add(new VehicleTeleport(
-                vehicleId, transaction, position, state, responseDistanceTolerance, false, false, Float.NaN));
+                vehicleId,
+                transaction,
+                position,
+                state,
+                responseDistanceTolerance,
+                Integer.MIN_VALUE,
+                false,
+                false,
+                Float.NaN));
     }
 
     /**
-     * A ClientboundMoveVehicle of the server's or of a Java mount resync, which ClientPacketListener#handleMoveVehicle
-     * answers by snapping the vehicle to {@code position} and {@code yaw}.
+     * A ClientboundMoveVehicle of the server's, which ClientPacketListener#handleMoveVehicle answers by snapping the
+     * vehicle to {@code position} and {@code yaw}.
      */
     public void addVehicleSnap(
             int vehicleId, int transaction, Vec3 position, float yaw, double responseDistanceTolerance) {
         vehicleTeleports.add(new VehicleTeleport(
-                vehicleId, transaction, position, null, responseDistanceTolerance, false, false, yaw));
+                vehicleId,
+                transaction,
+                position,
+                null,
+                responseDistanceTolerance,
+                Integer.MIN_VALUE,
+                false,
+                false,
+                yaw));
+    }
+
+    /**
+     * A Java mount resync, answered as {@link #addVehicleSnap}. {@code transaction} is the first ping after it: an
+     * answer that is not at {@code position}, from a vehicle too close to it to snap, follows the pong before that one.
+     */
+    public void addMountResync(int vehicleId, int transaction, Vec3 position, float yaw) {
+        vehicleTeleports.add(new VehicleTeleport(
+                vehicleId, transaction, position, null, NO_SNAP_DISTANCE, transaction - 1, false, false, yaw));
     }
 
     /**
@@ -283,11 +313,13 @@ public final class VehicleTeleportTracker {
      * transaction.
      */
     public void addSnapNudge(int vehicleId, int transaction, Vec3 position, float yaw) {
-        vehicleTeleports.add(new VehicleTeleport(vehicleId, transaction, position, null, 0.0D, false, true, yaw));
+        vehicleTeleports.add(new VehicleTeleport(
+                vehicleId, transaction, position, null, NO_SNAP_DISTANCE, transaction - 1, false, true, yaw));
     }
 
     public void addBedrockVehicleTeleport(int vehicleId, int transaction, Vec3 position) {
-        vehicleTeleports.add(new VehicleTeleport(vehicleId, transaction, position, null, 0.0D, true, false, Float.NaN));
+        vehicleTeleports.add(new VehicleTeleport(
+                vehicleId, transaction, position, null, 0.0D, Integer.MIN_VALUE, true, false, Float.NaN));
     }
 
     /** Receipt alone cannot complete a rewind. Called only after movement from the corrected state passes. */
@@ -379,6 +411,7 @@ public final class VehicleTeleportTracker {
             Vec3 position,
             VehicleTeleportData state,
             double responseDistanceTolerance,
+            int unsnappedFrom,
             boolean rewind,
             boolean snapNudge,
             float snapYaw) {}

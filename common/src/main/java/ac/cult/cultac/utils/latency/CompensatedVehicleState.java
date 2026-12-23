@@ -970,6 +970,24 @@ public final class CompensatedVehicleState implements Debuggable {
     }
 
     /**
+     * The vehicle the server last seated the local player first on, while the client has not proven its add_entity;
+     * else null. {@link #canClientEchoLocalAuthoritativeMoveVehiclePacket} needs the entity that proof adds.
+     */
+    @Nullable
+    public Integer unprovenServerVehicleOfFirstPassenger() {
+        Integer vehicle = serverPlayerVehicle;
+        if (vehicle == null
+                || serverPlayerVehiclePassengers == null
+                || serverPlayerVehiclePassengers.length == 0
+                || serverPlayerVehiclePassengers[0] != player.entityID
+                || entities.getEntity(vehicle) != null) return null;
+        TrackerData sent = entities.getTrackedEntity(vehicle);
+        if (sent == null
+                || "cushion".equals(EntityTypeUtil.getKey(sent.getEntityType()).getPath())) return null;
+        return vehicle;
+    }
+
+    /**
      * Whether the client must send ServerboundMoveVehiclePacket each tick. LocalPlayer#sendChanges sends it when the
      * root vehicle is Entity#isLocalInstanceAuthoritative, which needs a controlling passenger that is the local
      * player; otherwise the passenger only sends its Rot. A pig or strider is controlled only while its rider holds the
