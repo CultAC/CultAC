@@ -94,7 +94,7 @@ public class HorizontalAnalyzer implements EngineCheck {
                 absInputZ,
                 playerSpeed,
                 sprintMultiplier,
-                result.getSimulationContext().getWorldData().mustBeInLiquid());
+                result.getSimulationContext().isInputLimitedToFluidSpeed(player));
 
         if (speedFlagAmount > 0.0D) {
             result.addFlag(
@@ -350,7 +350,7 @@ public class HorizontalAnalyzer implements EngineCheck {
 
     /** The flag amount for the horizontal input {@code (absX, 0, absZ)}. */
     static double getHorizontalInputFlagAmount(
-            double absX, double absZ, double playerSpeed, double sprintMultiplier, boolean mustBeInLiquid) {
+            double absX, double absZ, double playerSpeed, double sprintMultiplier, boolean fluidSpeed) {
         double magnitude = Math.sqrt(absX * absX + absZ * absZ);
         // Entity#getInputVector scales the input by the speed, so it moves nothing at speed 0
         if (playerSpeed == 0) {
@@ -359,7 +359,7 @@ public class HorizontalAnalyzer implements EngineCheck {
         if (magnitude > playerSpeed * (sprintMultiplier + HORIZONTAL_INPUT_UNCERTAINTY)) {
             return magnitude;
         }
-        double sprinting = mustBeInLiquid ? 1.0D : sprintMultiplier;
+        double sprinting = fluidSpeed ? 1.0D : sprintMultiplier;
         double maxSpeedInOneDirection = playerSpeed * sprinting * 0.98D;
         double axisExcess = Math.max(absX - maxSpeedInOneDirection, absZ - maxSpeedInOneDirection);
         return axisExcess > HORIZONTAL_INPUT_UNCERTAINTY ? axisExcess : 0.0D;

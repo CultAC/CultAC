@@ -564,6 +564,18 @@ public class SimulationContext implements DebugText.Recordable {
         return speed;
     }
 
+    /**
+     * Whether the tick's input speed in a liquid takes no sprint multiplier. Player#isAffectedByFluids is false in
+     * flight, so a flyer on the ground in a liquid moves at getSpeed(), which carries the minecraft:sprinting modifier.
+     */
+    public boolean isInputLimitedToFluidSpeed(CultPlayer player) {
+        return worldData.mustBeInLiquid()
+                && !(vehicle == null
+                        && player.isFlying
+                        && sprintModifier
+                        && worldData.getLastOnGround().determineOptimistically());
+    }
+
     private double sprintSpeedMultiplier(CultPlayer player, boolean onGround, boolean fluid) {
         // Creative flight and vehicle travel keep their existing allowance.
         if (vehicle != null || player.isFlying) return 1.3D;

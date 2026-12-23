@@ -156,6 +156,75 @@ class CreativeFlightTest {
         }
     }
 
+    /**
+     * The server sets a player sneaking in shallow water flying and sends it a velocity, and the client starts
+     * sprinting in the tick that takes it: Player#isAffectedByFluids is false in flight, so LivingEntity#travelInAir
+     * moves the player off the ground at getSpeed() with minecraft:sprinting.
+     */
+    @Test
+    void aVelocityTakenByAFlyerSprintingOffTheFloorOfAPoolIsNotFlagged() throws Exception {
+        try (var f = setFlyingInAPool(GROUND)) {
+            f.command(PlayerCommandAction.START_SPRINTING);
+
+            PredictionResult launch = launch(f, GROUND, SPRINT_GROUND_SPEED);
+            assertTrue(launch.selectionOffset() < 1.0E-5, "selection offset " + launch.selectionOffset());
+            assertEquals(0.0, antiKb(f), "the client took the velocity: " + describe(launch));
+        }
+    }
+
+    /** LivingEntity#getSpeed has no sprint speed without minecraft:sprinting. */
+    @Test
+    void aVelocityTakenByAFlyerOffTheFloorOfAPoolAtSprintSpeedWithoutSprintingFlags() throws Exception {
+        try (var f = setFlyingInAPool(GROUND)) {
+            PredictionResult launch = launch(f, GROUND, SPRINT_GROUND_SPEED);
+            assertTrue(antiKb(f) > 0, describe(launch));
+        }
+    }
+
+    /** Off the ground a sprinting flyer moves at Player#getFlyingSpeed. */
+    @Test
+    void aVelocityTakenByASprintingFlyerInWaterAboveTheFlyingSpeedFlags() throws Exception {
+        try (var f = setFlyingInAPool(HOVER)) {
+            f.command(PlayerCommandAction.START_SPRINTING);
+
+            PredictionResult launch = launch(f, HOVER, SPRINT_GROUND_SPEED);
+            assertTrue(antiKb(f) > 0, describe(launch));
+        }
+    }
+
+    /** A flyer that sprints off the floor of a pool and leaves out the velocity. */
+    @Test
+    void ignoringAVelocityWhileSprintingOffTheFloorOfAPoolInFlightFlags() throws Exception {
+        try (var f = setFlyingInAPool(GROUND)) {
+            f.command(PlayerCommandAction.START_SPRINTING);
+            f.pongThrough(f.velocity(new Vec3(0, 2, 0)));
+            f.input(FORWARD_SHIFT);
+
+            f.tick(GROUND.add(0, 0, (double) 0.98F * (double) SPRINT_GROUND_SPEED), true);
+            assertTrue(antiKb(f) > 0, "AntiKB violations " + antiKb(f));
+        }
+    }
+
+    /** A 1.21.11 player at rest at {@code at}, its feet in water, shift held, that the server sets flying. */
+    private static JavaTickFixture setFlyingInAPool(Vec3 at) throws Exception {
+        var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 2; z++) block(f, x, (int) at.y, z, BlockIds.WATER.defaultState());
+        }
+        f.place(at, Vec3.ZERO);
+        f.input(SHIFT);
+        f.tick(at, at.y == FLOOR_Y);
+        grantFlight(f, true);
+        return f;
+    }
+
+    /** The tick that takes an upward velocity with forward and shift held, moving at {@code speed}. */
+    private static PredictionResult launch(JavaTickFixture f, Vec3 from, float speed) {
+        f.pongThrough(f.velocity(new Vec3(0, 2, 0)));
+        f.input(FORWARD_SHIFT);
+        return f.tick(from.add(0, 2 - IMPULSE, (double) 0.98F * (double) speed), false);
+    }
+
     /** The impulse follows the reported keys, so a velocity raised by it while neither key is held flags. */
     @Test
     void anImpulseWithoutItsKeyFlags() throws Exception {
