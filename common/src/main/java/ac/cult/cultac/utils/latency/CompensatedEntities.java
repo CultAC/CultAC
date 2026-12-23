@@ -431,12 +431,13 @@ public class CompensatedEntities {
 
     /**
      * Starts following the InterpolationHandler of {@code rider}, a remote player that just mounted from riding
-     * nothing, from the handler it brings from where it stands. Only the 1.21.11 client's RemotePlayer#aiStep is
-     * modelled.
+     * nothing, from the handler it brings from where it stands. Only the RemotePlayer#aiStep of the 1.21.11 and 26.2
+     * clients is modelled.
      */
     public void startUntrackedRiderInterpolation(PacketEntity rider) {
+        ClientVersion version = player.getClientVersion();
         if (player.isBedrockMovement()
-                || player.getClientVersion() != ClientVersion.V_1_21_11
+                || version != ClientVersion.V_1_21_11 && version != ClientVersion.V_26_2
                 || !(rider instanceof PacketEntityPlayer)) return;
         SimpleCollisionBox box = rider.getPossibleMovementCollisionBoxes();
         Vec3 position = holdsOnePosition(rider, box) ? feet(box) : null;
@@ -454,8 +455,9 @@ public class CompensatedEntities {
     }
 
     /**
-     * Takes each followed rider's ride tick, once the client tick has stepped every vehicle; riders of the roots held
-     * after the local player tick with them in {@link #tickClientEntitiesAfterSelf()}.
+     * Takes each followed rider's ride tick, once the client tick has stepped every vehicle, those that share the local
+     * player's vehicle included: they push it from the tick it leaves. Riders of the roots held after the local player
+     * tick with them in {@link #tickClientEntitiesAfterSelf()}.
      */
     public void tickUntrackedRiderInterpolations() {
         tickUntrackedRiderInterpolations(false);
@@ -467,8 +469,7 @@ public class CompensatedEntities {
             UntrackedRiderInterpolation interpolation = rider.untrackedRiderInterpolation;
             if (interpolation == null
                     || rider.getTracker() != this
-                    || rider.getRiding() == null
-                    || !isUntrackedRider(rider)) {
+                    || rider.getRiding() == null) {
                 rider.untrackedRiderInterpolation = null;
                 interpolatingRiders.remove(i);
                 continue;

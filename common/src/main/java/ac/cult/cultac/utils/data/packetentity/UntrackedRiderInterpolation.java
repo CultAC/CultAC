@@ -10,19 +10,21 @@ import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * The 1.21.11 InterpolationHandler of a remote player that rides outside the local player's riding trees.
- * ClientLevel#tickPassenger runs its Entity#rideTick, whose RemotePlayer#aiStep takes InterpolationHandler#interpolate
- * before LivingEntity#pushEntities, and only then does Entity#positionRider reseat it. The server sends a passenger
- * nothing but ClientboundMoveEntityPacket.Rot, and ClientPacketListener#handleMoveEntity turns each into
+ * The 1.21.11 and 26.2 InterpolationHandler of a remote player that rides a vehicle. ClientLevel#tickPassenger runs its
+ * Entity#rideTick, whose RemotePlayer#aiStep takes InterpolationHandler#interpolate before LivingEntity#pushEntities,
+ * and only then does Entity#positionRider reseat it. ClientPacketListener#handleMoveEntity turns a
+ * ClientboundMoveEntityPacket.Rot, all a ServerEntity sends for a passenger, into
  * InterpolationHandler#interpolateTo(InterpolationHandler#position, yRot, xRot): a running handler keeps its target and
  * takes the rider's seat as its previous position, so the target stays put while the vehicle carries the seat on, and
- * the rider pushes from a lerp between its seat and that target.
+ * the rider pushes from a lerp between its seat and that target. A server that seats players on a vehicle only its
+ * clients know moves them with position packets, whose positions become the target.
  */
 public final class UntrackedRiderInterpolation {
     // InterpolationHandler.DEFAULT_INTERPOLATION_STEPS, the length LivingEntity gives its handler.
     private static final int STEPS = 3;
     // A lerp between two points rounds at most a few ulps outside their hull.
     private static final double HULL_EPSILON = 1.0E-7D;
+    private static final double MAX_INTERPOLATED_SYNC_SQR = 4096.0D;
 
     // Entity#position when the next ride tick begins: the last seat, or where the rider stood when it mounted.
     private double positionX;
@@ -91,6 +93,47 @@ public final class UntrackedRiderInterpolation {
         previousY = positionY;
         previousZ = positionZ;
         hasPrevious = true;
+    }
+
+    /**
+     * InterpolationHandler#interpolateTo from a ClientboundMoveEntityPacket.Pos or PosRot; a Pos keeps the handler's
+     * rotation.
+     */
+    public void onPosition(double x, double y, double z, boolean hasRotation, float yaw, float pitch) {
+        if (!hasRotation) {
+            yaw = yRot;
+            pitch = xRot;
+        }
+        if (steps > 0
+                && targetKnown
+                && Float.compare(yRot, yaw) == 0
+                && Float.compare(xRot, pitch) == 0
+                && targetX == x
+                && targetY == y
+                && targetZ == z) return;
+        steps = STEPS;
+        yRot = yaw;
+        xRot = pitch;
+        targetX = x;
+        targetY = y;
+        targetZ = z;
+        targetKnown = positionKnown;
+        previousX = positionX;
+        previousY = positionY;
+        previousZ = positionZ;
+        hasPrevious = true;
+    }
+
+    /**
+     * ClientPacketListener#handleEntityPositionSync: Entity#snapTo, which leaves the handler running, over 64 blocks
+     * from the rider, else InterpolationHandler#interpolateTo.
+     */
+    public void onPositionSync(double x, double y, double z, float yaw, float pitch) {
+        double dx = x - positionX;
+        double dy = y - positionY;
+        double dz = z - positionZ;
+        if (!positionKnown || dx * dx + dy * dy + dz * dz > MAX_INTERPOLATED_SYNC_SQR) lose();
+        else onPosition(x, y, z, true, yaw, pitch);
     }
 
     /** Whether the handler lerps the rider before its push in the next ride tick. */

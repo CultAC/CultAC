@@ -455,15 +455,44 @@ class JavaEntityPushTest {
         }
     }
 
+    /**
+     * A server that seats players on a vehicle only its clients know moves them with ClientboundMoveEntityPacket.Pos,
+     * whose position becomes the target of the rider's InterpolationHandler.
+     */
     @Test
-    void aPositionMoveLeavesARemoteRiderToItsSeatModel() throws Exception {
-        try (var f = standingBesideARemoteRider(LERP_MOUNTED_FROM, LERP_FIRST_TARGET)) {
-            move(f, RIDER_PLAYER, (short) 0, (short) 4096);
-            assertFalse(riderInterpolation(f).knowsPushPlace());
-            assertExact(f.tick(STANDING, true));
-            PredictionResult claimed = f.tick(STANDING.add(0, 0, PUSH), true);
-            assertFalse(exact(claimed), describe(claimed));
-            assertEquals(0, claimed.getSimulationContext().getWorldData().getNumPushing());
+    void aPositionMoveRestartsARemoteRidersInterpolationTowardItsPosition() throws Exception {
+        for (ClientVersion client : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2)) {
+            try (var f = standingBesideARemoteRider(client, FAR_VEHICLE, ROT_MOUNTED_FROM, ROT_TARGET)) {
+                for (int i = 0; i < 4; i++) assertExact(f.tick(STANDING, true));
+                assertFalse(riderInterpolation(f).running());
+                move(f, RIDER_PLAYER, (short) 0, (short) 0);
+                PredictionResult restarted = f.tick(STANDING, true);
+                assertExact(restarted);
+                assertEquals(0, restarted.getSimulationContext().getWorldData().getNumPushing());
+                assertExact(f.tick(STANDING.add(0, 0, PUSH), true));
+            }
+        }
+    }
+
+    /**
+     * A rider of the local player's vehicle steps its InterpolationHandler too: on the tick the player leaves for a
+     * teleport, the rider pushes it from a third of the way back from its seat to where the server moved it.
+     */
+    @Test
+    void aRiderOfTheVehicleThePlayerLeavesPushesFromItsInterpolationStep() throws Exception {
+        for (ClientVersion client : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2)) {
+            try (var f = standingBesideARemoteRider(client, FAR_VEHICLE, ROT_MOUNTED_FROM, ROT_TARGET)) {
+                f.setPassengers(100, List.of(f.player.entityID, RIDER_PLAYER));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                for (int i = 0; i < 4; i++) f.rideTick();
+                f.setPassengers(100, List.of(RIDER_PLAYER));
+                move(f, RIDER_PLAYER, (short) 0, (short) 0);
+                f.place(STANDING, Vec3.ZERO);
+                PredictionResult left = f.tick(STANDING, false);
+                assertExact(left);
+                assertEquals(0, left.getSimulationContext().getWorldData().getNumPushing());
+                assertExact(f.tick(STANDING.add(0, 0, PUSH), true));
+            }
         }
     }
 
@@ -1102,7 +1131,12 @@ class JavaEntityPushTest {
 
     private static JavaTickFixture standingBesideARemoteRider(Vec3 vehicle, Vec3 mountedFrom, Vec3 target)
             throws Exception {
-        JavaTickFixture f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
+        return standingBesideARemoteRider(ClientVersion.V_1_21_11, vehicle, mountedFrom, target);
+    }
+
+    private static JavaTickFixture standingBesideARemoteRider(
+            ClientVersion client, Vec3 vehicle, Vec3 mountedFrom, Vec3 target) throws Exception {
+        JavaTickFixture f = new JavaTickFixture(ProtocolVersion.of(client.getProtocolVersion()), client);
         f.place(STANDING, Vec3.ZERO);
         f.input(NONE);
         assertExact(f.tick(STANDING, true));

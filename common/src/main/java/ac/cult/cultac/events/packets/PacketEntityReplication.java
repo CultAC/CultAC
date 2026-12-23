@@ -2344,11 +2344,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         }
         applyEntityRotationAndGround(entity, movement);
         UntrackedRiderInterpolation riderInterpolation = entity.untrackedRiderInterpolation;
-        if (riderInterpolation != null) {
-            // A passenger's ServerEntity#sendChanges sends only rotations; anything else places it unknown.
-            if (movement.hasPosition) riderInterpolation.lose();
-            else if (movement.hasRotation) riderInterpolation.onRotation(movement.rotationYaw, movement.rotationPitch);
-        }
+        if (riderInterpolation != null) applyRiderMovement(riderInterpolation, movement);
         if (!applyClientPath(entity, movement)) {
             if (movement.kind == MovementKind.POSITION_SYNC) {
                 // ClientPacketListener#handleEntityPositionSync calls moveOrInterpolateTo: an entity placed at its
@@ -2382,6 +2378,25 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         entity.onSecondTransaction();
         player.compensatedEntities.onRiderVehicleMoved(entity);
         positionApplied(movement, movement.proofTransaction);
+    }
+
+    private static void applyRiderMovement(UntrackedRiderInterpolation rider, EntityMovement movement) {
+        if (!movement.hasPosition) {
+            if (movement.hasRotation) rider.onRotation(movement.rotationYaw, movement.rotationPitch);
+            return;
+        }
+        switch (movement.kind) {
+            case RELATIVE_ENTITY -> rider.onPosition(
+                    movement.x,
+                    movement.y,
+                    movement.z,
+                    movement.hasRotation,
+                    movement.rotationYaw,
+                    movement.rotationPitch);
+            case POSITION_SYNC -> rider.onPositionSync(
+                    movement.x, movement.y, movement.z, movement.rotationYaw, movement.rotationPitch);
+            default -> rider.lose();
+        }
     }
 
     private boolean applyClientPath(PacketEntity entity, EntityMovement movement) {
