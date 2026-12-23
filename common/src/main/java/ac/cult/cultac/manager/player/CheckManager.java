@@ -121,7 +121,6 @@ import ac.cult.cultac.utils.latency.CompensatedInventory;
 import ac.cult.cultac.utils.latency.KeepAliveProcessor;
 import ac.cult.cultac.utils.lists.EvictingQueue;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 import com.google.common.collect.ClassToInstanceMap;
 import com.google.common.collect.ImmutableClassToInstanceMap;
@@ -1300,11 +1299,10 @@ public class CheckManager {
         player.z = claimed.z;
 
         if (player.inVehicle()) {
-            Vec3 posFromVehicle = BoundingBoxSize.getRidingOffsetFromVehicle(
-                    player.compensatedEntities.getSelf().getRiding(), player);
-            player.x = posFromVehicle.x;
-            player.y = posFromVehicle.y;
-            player.z = posFromVehicle.z;
+            Vec3 rider = player.compensatedEntities.riderActionPosition();
+            player.x = rider.x;
+            player.y = rider.y;
+            player.z = rider.z;
         }
     }
 

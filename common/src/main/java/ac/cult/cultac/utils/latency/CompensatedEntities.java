@@ -1039,6 +1039,16 @@ public class CompensatedEntities {
         return answered;
     }
 
+    /**
+     * Where Minecraft#handleKeybinds finds the riding local player when it digs or uses: the position held since before
+     * the mount until the vehicle seats the player, then the seat.
+     */
+    public Vec3 riderActionPosition() {
+        return awaitsFirstSeat()
+                ? pickSeats().getFirst()
+                : BoundingBoxSize.getRidingOffsetFromVehicle(playerEntity.getRiding(), player);
+    }
+
     /** The seat the local player takes on {@code riding} for each position the vehicle may hold. */
     public List<Vec3> seatCandidates(PacketEntity riding) {
         List<Vec3> seats = new ArrayList<>();

@@ -10,7 +10,6 @@ import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.blockplace.SmoketestPredictionSafety;
 import ac.cult.cultac.utils.math.Vec3;
-import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.TraverseBlocks;
 import java.util.function.Supplier;
@@ -125,11 +124,10 @@ public class PlaceHandler {
 
         boolean riding = player.compensatedEntities.getSelf().getRiding() != null;
         if (riding) {
-            Vec3 posFromVehicle = BoundingBoxSize.getRidingOffsetFromVehicle(
-                    player.compensatedEntities.getSelf().getRiding(), player);
-            player.x = posFromVehicle.x;
-            player.y = posFromVehicle.y;
-            player.z = posFromVehicle.z;
+            Vec3 rider = player.compensatedEntities.riderActionPosition();
+            player.x = rider.x;
+            player.y = rider.y;
+            player.z = rider.z;
         }
 
         if (updateRotation) {
