@@ -10,7 +10,7 @@ import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * The 1.21.11 and 26.2 InterpolationHandler of a remote player that rides a vehicle. ClientLevel#tickPassenger runs its
+ * The 1.21.11 to 26.2 InterpolationHandler of a remote player that rides a vehicle. ClientLevel#tickPassenger runs its
  * Entity#rideTick, whose RemotePlayer#aiStep takes InterpolationHandler#interpolate before LivingEntity#pushEntities,
  * and only then does Entity#positionRider reseat it. ClientPacketListener#handleMoveEntity turns a
  * ClientboundMoveEntityPacket.Rot, all a ServerEntity sends for a passenger, into

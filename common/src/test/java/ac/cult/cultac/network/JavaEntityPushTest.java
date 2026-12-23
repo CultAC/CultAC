@@ -421,24 +421,28 @@ class JavaEntityPushTest {
      */
     @Test
     void aRotationRestartsARemoteRidersInterpolationTowardItsHeldTarget() throws Exception {
-        try (var f = standingBesideARemoteRider(ROT_MOUNTED_FROM, ROT_TARGET)) {
-            assertExact(f.tick(STANDING, true));
-            rotate(f, RIDER_PLAYER, 45.0F);
-            PredictionResult restarted = f.tick(STANDING, true);
-            assertExact(restarted);
-            assertEquals(0, restarted.getSimulationContext().getWorldData().getNumPushing());
-            assertExact(f.tick(STANDING.add(0, 0, PUSH), true));
+        for (ClientVersion client : INTERPOLATING_RIDERS) {
+            try (var f = standingBesideARemoteRider(client, FAR_VEHICLE, ROT_MOUNTED_FROM, ROT_TARGET)) {
+                assertExact(f.tick(STANDING, true));
+                rotate(f, RIDER_PLAYER, 45.0F);
+                PredictionResult restarted = f.tick(STANDING, true);
+                assertExact(restarted);
+                assertEquals(0, restarted.getSimulationContext().getWorldData().getNumPushing());
+                assertExact(f.tick(STANDING.add(0, 0, PUSH), true));
+            }
         }
     }
 
     @Test
     void aRemoteRiderWithoutARotationLeavesThePlayerUnpushed() throws Exception {
-        try (var f = standingBesideARemoteRider(ROT_MOUNTED_FROM, ROT_TARGET)) {
-            assertExact(f.tick(STANDING, true));
-            assertExact(f.tick(STANDING, true));
-            PredictionResult claimed = f.tick(STANDING.add(0, 0, PUSH), true);
-            assertFalse(exact(claimed), describe(claimed));
-            assertEquals(0, claimed.getSimulationContext().getWorldData().getNumPushing());
+        for (ClientVersion client : INTERPOLATING_RIDERS) {
+            try (var f = standingBesideARemoteRider(client, FAR_VEHICLE, ROT_MOUNTED_FROM, ROT_TARGET)) {
+                assertExact(f.tick(STANDING, true));
+                assertExact(f.tick(STANDING, true));
+                PredictionResult claimed = f.tick(STANDING.add(0, 0, PUSH), true);
+                assertFalse(exact(claimed), describe(claimed));
+                assertEquals(0, claimed.getSimulationContext().getWorldData().getNumPushing());
+            }
         }
     }
 
@@ -461,7 +465,7 @@ class JavaEntityPushTest {
      */
     @Test
     void aPositionMoveRestartsARemoteRidersInterpolationTowardItsPosition() throws Exception {
-        for (ClientVersion client : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2)) {
+        for (ClientVersion client : INTERPOLATING_RIDERS) {
             try (var f = standingBesideARemoteRider(client, FAR_VEHICLE, ROT_MOUNTED_FROM, ROT_TARGET)) {
                 for (int i = 0; i < 4; i++) assertExact(f.tick(STANDING, true));
                 assertFalse(riderInterpolation(f).running());
@@ -480,7 +484,7 @@ class JavaEntityPushTest {
      */
     @Test
     void aRiderOfTheVehicleThePlayerLeavesPushesFromItsInterpolationStep() throws Exception {
-        for (ClientVersion client : List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2)) {
+        for (ClientVersion client : INTERPOLATING_RIDERS) {
             try (var f = standingBesideARemoteRider(client, FAR_VEHICLE, ROT_MOUNTED_FROM, ROT_TARGET)) {
                 f.setPassengers(100, List.of(f.player.entityID, RIDER_PLAYER));
                 f.pongThrough(f.player.lastTransactionSent.get());
@@ -1122,6 +1126,10 @@ class JavaEntityPushTest {
     private static final Vec3 ROT_TARGET = new Vec3(0.5, FLOOR_Y + 1, 3 * 1.0 - 2 * FAR_VEHICLE.z);
     /** LivingEntity#getSpeed of a sprinting player on the ground. */
     private static final float SPRINT_SPEED = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
+
+    /** The clients whose riders lerp along an InterpolationHandler in RemotePlayer#aiStep. */
+    private static final List<ClientVersion> INTERPOLATING_RIDERS =
+            List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_1, ClientVersion.V_26_2);
 
     /**
      * A 1.21.11 player standing still at {@link #STANDING}, after remote player {@link #RIDER_PLAYER}, synced from

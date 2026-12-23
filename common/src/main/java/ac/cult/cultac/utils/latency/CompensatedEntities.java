@@ -566,13 +566,14 @@ public class CompensatedEntities {
 
     /**
      * Starts following the InterpolationHandler of {@code rider}, a remote player that just mounted from riding
-     * nothing, from the handler it brings from where it stands. Only the RemotePlayer#aiStep of the 1.21.11 and 26.2
+     * nothing, from the handler it brings from where it stands. Only the RemotePlayer#aiStep of 1.21.11 to 26.2
      * clients is modelled.
      */
     public void startUntrackedRiderInterpolation(PacketEntity rider) {
         ClientVersion version = player.getClientVersion();
         if (player.isBedrockMovement()
-                || version != ClientVersion.V_1_21_11 && version != ClientVersion.V_26_2
+                || version.isOlderThan(ClientVersion.V_1_21_11)
+                || version.isNewerThanOrEquals(ClientVersion.V_26_3)
                 || !(rider instanceof PacketEntityPlayer)) return;
         SimpleCollisionBox box = rider.getPossibleMovementCollisionBoxes();
         Vec3 position = holdsOnePosition(rider, box) ? feet(box) : null;
