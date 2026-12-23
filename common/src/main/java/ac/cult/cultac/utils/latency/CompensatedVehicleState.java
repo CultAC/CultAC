@@ -212,17 +212,34 @@ public final class CompensatedVehicleState implements Debuggable {
                 || entity.getRiding() != null
                 || !entity.passengers.isEmpty()
                 || entity.isDead) return;
-        Vec3 push = localPlayerPushOn(entity);
+        Vec3 push = localPlayerPushOn(entity, 0.0D, 0.0D);
         if (push != null) entity.deltaMovement = entity.deltaMovement.add(push);
     }
 
     /**
-     * Entity#push(Entity) of the local player against {@code entity} as {@code entity}'s pushEntities runs it: the
+     * AbstractBoat#tick of a boat the client does not control: it zeroes the delta movement, then pushes the boat and
+     * the local player apart when the player's box meets the boat's inflated by (0.2F, -0.01F, 0.2F), stands no higher
+     * than it (AbstractBoat#push) and the boat has no rider (Entity#push). EntitySelector#pushableBy offers a client's
+     * boat no other entity. Read from 1.21.1.
+     */
+    public void tickUncontrolledBoat(PacketEntity boat) {
+        if (player.isBedrockMovement()
+                || player.getClientVersion().isOlderThan(ClientVersion.V_1_21)
+                || !boat.passengers.isEmpty() && canClientAuthoritativelyMoveVisibleRoot(boat)) return;
+        Vec3 push = boat.getRiding() == null && boat.passengers.isEmpty()
+                ? localPlayerPushOn(boat, 0.2F, -0.01F)
+                : null;
+        boat.deltaMovement = push == null ? Vec3.ZERO : push;
+    }
+
+    /**
+     * Entity#push(Entity) of the local player against {@code entity} as {@code entity}'s tick runs it with its box
+     * inflated by {@code inflateXZ} and {@code inflateY}: the
      * impulse on {@code entity}, or null when the boxes do not intersect or neither takes it. The player is where its
      * last travel left it when {@code entity} ticks after it in ClientLevel#tickEntities, else where it began the
      * tick, with the noPhysics its last Player#tick assigned; a passenger is on its seat ({@link #seatWhenPushedBy}).
      */
-    private @Nullable Vec3 localPlayerPushOn(PacketEntity entity) {
+    private @Nullable Vec3 localPlayerPushOn(PacketEntity entity, double inflateXZ, double inflateY) {
         boolean before = entities.clientTickOrder(entity) < entities.clientTickOrder(entities.getSelf());
         if (!entity.clientPhysicalPositionExact
                 || player.isDead()
@@ -243,6 +260,8 @@ public final class CompensatedVehicleState implements Debuggable {
         SimpleCollisionBox self = GetBoundingBox.getPlayerBoundingBox(pushBox, player, from.x, from.y, from.z);
         SimpleCollisionBox box =
                 GetBoundingBox.getPacketEntityBoundingBox(pushOtherBox, player, at.x, at.y, at.z, entity);
+        if (entity.isBoat() && self.minY > box.minY) return null;
+        box.expand(inflateXZ, inflateY, inflateXZ);
         if (!self.intersects(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ)) return null;
         return JavaLivingEntityPushes.impulse(from, at);
     }

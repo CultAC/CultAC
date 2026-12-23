@@ -719,6 +719,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         // LivingEntity#aiStep replaces frost after interpolating, for remote entities too.
         entity.tickClientFrost(player);
         vehicles.pushRiderlessHorseByLocalPlayer(entity);
+        if (entity.isBoat()) vehicles.tickUncontrolledBoat(entity);
         return true;
     }
 

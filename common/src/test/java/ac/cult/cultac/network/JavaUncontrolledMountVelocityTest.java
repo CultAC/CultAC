@@ -123,4 +123,22 @@ class JavaUncontrolledMountVelocityTest {
                 Math.abs(scaled.y) < 0.003D ? 0.0D : scaled.y,
                 Math.abs(scaled.z) < 0.003D ? 0.0D : scaled.z);
     }
+
+    /** AbstractBoat#tick zeroes the delta movement of a boat Entity#isLocalInstanceAuthoritative is false for. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
+    void anUnriddenBoatHoldsNoMotionAfterItsTick(String release, ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            Vec3 beside = new Vec3(3.5, FLOOR_Y, 0.5);
+            f.place(beside, Vec3.ZERO);
+            f.addEntity(101, "minecraft:oak_boat", START);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            f.entityMotion(101, new Vec3(0.1, -0.04, 0.05));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertFalse(f.player.compensatedEntities.getEntity(101).deltaMovement.equals(Vec3.ZERO));
+            assertTrue(JavaTickFixture.exact(f.tick(beside, true)));
+            assertEquals(Vec3.ZERO, f.player.compensatedEntities.getEntity(101).deltaMovement);
+        }
+    }
 }
