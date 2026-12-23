@@ -106,6 +106,12 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
     // A Bedrock client's rotation at its last two tick ends, and at the one being ended.
     private float tickYaw, tickPitch, lastTickYaw, lastTickPitch, nextYaw, nextPitch;
 
+    /**
+     * The attacks of one client tick this check queues. Minecraft#handleKeybinds sends an attack for every click
+     * KeyMapping#click counted since the last tick.
+     */
+    public static final int ATTACKS_PER_TICK = 11;
+
     /** Attack packets this tick, every check's targets counted, so each attack's index is its place in the tick. */
     private int attacks;
     /** Client tick ends at which this check measured its attacks. */
@@ -153,8 +159,22 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
             PacketReceiveEvent<ServerboundInteract> event, CultPlayer player, ServerboundInteract packet) {
         if (packet != null && packet.action() == InteractAction.ATTACK && attack(packet.entityId(), null, 0, null)) {
             event.setCancelled(true);
-            player.onPacketCancel();
+            if (!waitsForCorrection()) player.onPacketCancel();
         }
+    }
+
+    /**
+     * Whether the attack just dropped is one of its tick's clicks that waits for the client to take the movement
+     * correction in flight. A client's ticks sent before it took the correction carry their attacks, so such an attack
+     * is no invalid packet.
+     */
+    private boolean waitsForCorrection() {
+        return awaitsCorrection() && attacks <= ATTACKS_PER_TICK;
+    }
+
+    private boolean awaitsCorrection() {
+        var setbacks = player.getSetbackTeleportUtil();
+        return setbacks.withholdsClientActions() || setbacks.shouldBlockMovement();
     }
 
     /**
@@ -190,8 +210,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
         if (!owns(targetType(entityId, entity))) return false;
 
         // Don't let the player teleport to bypass reach
-        var setbacks = player.getSetbackTeleportUtil();
-        if (setbacks.withholdsClientActions() || setbacks.shouldBlockMovement()) {
+        if (awaitsCorrection()) {
             debug(() -> {
                 return "cancelled = teleport";
             });
@@ -228,7 +247,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
 
         AttackReach reach = AttackReach.capture(player, visibility);
         BedrockAttackPick pick = player.isBedrockMovement() ? bedrockPick(hit, hitPrecision) : null;
-        boolean tooManyAttacks = playerAttackQueue.size() > 10;
+        boolean tooManyAttacks = playerAttackQueue.size() >= ATTACKS_PER_TICK;
         if (!tooManyAttacks) {
             // Queue for next tick for a precise post-rotation check. Vanilla computes
             // the hit result before sending the attack packet; movement and tick-end

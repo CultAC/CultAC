@@ -13,6 +13,8 @@ public class PacketStateData {
     public boolean teleportedThisClientTick = false;
     // Minecraft#tick sends ServerboundClientTickEndPacket after LocalPlayer#tick, proving whether movement happened.
     public boolean receivedMovementThisClientTick = false;
+    // The use_item_on packets of this client tick.
+    public int useItemOnsThisClientTick;
     // A flight stop LocalPlayer#aiStep may have sent after travel on landing; that tick still travelled flying.
     public boolean flyingStopAfterTravel = false;
     // A flight start LocalPlayer#aiStep sent this client tick, ahead of its player_input and move.
