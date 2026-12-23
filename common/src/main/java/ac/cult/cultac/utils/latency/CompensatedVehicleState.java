@@ -1263,6 +1263,7 @@ public final class CompensatedVehicleState implements Debuggable {
         }
 
         markVehicleSwitchBufferWindow(currentRoot == null ? previousRoot : currentRoot);
+        keepLeftRootVelocity(previousRoot);
         Vec3 rootDeltaMovement = currentRoot == null ? entities.playerEntity.deltaMovement : currentRoot.deltaMovement;
         player.checkManager.getSimulationProcessor().seedStartingVelocity(rootDeltaMovement);
         if (player.isBedrockMovement() && previousRoot != null && currentRoot == null) {
@@ -1270,6 +1271,24 @@ public final class CompensatedVehicleState implements Debuggable {
                     .vehicleTeleports()
                     .transferBedrockVehicleSetback(previousRoot.getEntityId());
         }
+    }
+
+    /**
+     * While the player rides a living root, the simulation's starting velocities are that root's delta movement.
+     * Entity#removeVehicle and Entity#removePassenger leave the vehicle's delta movement alone, so the root keeps the
+     * velocity its last tick left; its own aiStep damps it from there, and a later mount starts from it.
+     */
+    private void keepLeftRootVelocity(@Nullable PacketEntity previousRoot) {
+        if (previousRoot == null
+                || player.isBedrockMovement()
+                || !previousRoot.isLivingEntity()
+                || player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11)) return;
+        Vec3 unique = null;
+        for (Vec3 velocity : player.checkManager.getSimulationProcessor().getValidPlayerStartingVels()) {
+            if (unique != null && !unique.equals(velocity)) return;
+            unique = velocity;
+        }
+        if (unique != null) previousRoot.deltaMovement = unique;
     }
 
     private void markVehicleSwitchBufferWindow(@Nullable PacketEntity vehicle) {
