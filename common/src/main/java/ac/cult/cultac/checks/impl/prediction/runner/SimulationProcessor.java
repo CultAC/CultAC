@@ -3640,6 +3640,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
         context.setSprintModifier(this.sprintModifierAtTravel(player, riding));
         context.setSlowFallingAmplifier(player.compensatedEntities.getSlowFallingAmplifier());
+        context.setLevitationAmplifier(player.compensatedEntities.getLevitationAmplifier());
         DesyncStatus contextLastOnGround = riding == null
                 ? this.lastOnGround
                 : (player.packetStateData.vehicleMovementOnGroundPresent

@@ -99,7 +99,11 @@ public final class Friction {
 
     /** LivingEntity#travelInAir: the moved vertical velocity before vertical drag; levitation replaces gravity. */
     public static double applyAirGravity(CultPlayer player, double y, double gravity) {
-        Integer levitation = player.compensatedEntities.getLevitationAmplifier();
+        return applyAirGravity(player.compensatedEntities.getLevitationAmplifier(), y, gravity);
+    }
+
+    /** {@link #applyAirGravity(CultPlayer, double, double)} with the {@code levitation} amplifier, or null. */
+    public static double applyAirGravity(Integer levitation, double y, double gravity) {
         // This supports both positive and negative levitation
         return levitation != null ? y + (0.05 * (levitation + 1) - y) * 0.2 : y - gravity;
     }

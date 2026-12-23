@@ -15,6 +15,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.FluidFallingAdjustedMovement;
+import ac.cult.cultac.utils.nmsutil.Friction;
 import java.util.List;
 
 public class Ladder implements UncertaintyHandler {
@@ -59,7 +60,7 @@ public class Ladder implements UncertaintyHandler {
             double minimumPossibleY = start.y;
 
             // Ladders restrict the player's movement to 0.15 horizontally
-            // They set 0.2 to the end of the tick's velocity, before applying gravity
+            // They set 0.2 to the end of the tick's velocity, before applying gravity or the levitation that replaces it
             // There is an edge case when having slow falling for the first tick
             for (boolean falling : lastResult.getIsFalling().getStates()) {
                 double grav = player.compensatedEntities.getEntityInControl().gravity;
@@ -82,7 +83,9 @@ public class Ladder implements UncertaintyHandler {
                     maximumPossibleY = Math.max(maximumPossibleY, carried);
                     minimumPossibleY = Math.min(minimumPossibleY, carried);
                 } else if (!lastResult.getSimulationContext().getWorldData().mustBeInLiquid()) {
-                    double carried = afterPacketsThisTick(player, start, (0.2D - grav) * 0.98F);
+                    Integer levitation = lastResult.getSimulationContext().getLevitationAmplifier();
+                    double climb = Friction.applyAirGravity(levitation, 0.2D, grav);
+                    double carried = afterPacketsThisTick(player, start, climb * 0.98F);
                     maximumPossibleY = Math.max(maximumPossibleY, carried);
                     minimumPossibleY = Math.min(minimumPossibleY, carried);
                 }

@@ -93,6 +93,9 @@ public class SimulationContext implements DebugText.Recordable {
     /** The slow falling amplifier of the entity in control while this tick travels, or null. */
     @Setter
     Integer slowFallingAmplifier;
+    /** The levitation amplifier of the entity in control while this tick travels, or null. */
+    @Setter
+    Integer levitationAmplifier;
     float depthStriderLevel;
     int swiftSneakLevel;
 
@@ -787,6 +790,7 @@ public class SimulationContext implements DebugText.Recordable {
         sb.append(", gliding=").append(gliding);
         sb.append(", jumpAmplifier=").append(jumpAmplifier);
         sb.append(", slowFallingAmplifier=").append(slowFallingAmplifier);
+        sb.append(", levitationAmplifier=").append(levitationAmplifier);
         sb.append(", depthStriderLevel=").append(depthStriderLevel);
         sb.append(", swiftSneakLevel=").append(swiftSneakLevel);
         sb.append(", isSprinting=").append(isSprinting);
