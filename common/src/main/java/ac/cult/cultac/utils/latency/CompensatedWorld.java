@@ -2687,13 +2687,18 @@ public class CompensatedWorld {
             }
 
             Direction pushDirection = data.getFacing(player);
-            if (queryBox.isCollided(openShulkerCollisionBox(data))) {
-                queryBox.expand(
-                        Math.abs(pushDirection.getModX()),
-                        Math.abs(pushDirection.getModY()),
-                        Math.abs(pushDirection.getModZ()));
-                shulkerPushes.expandToCoordinate(
-                        pushDirection.getModX(), pushDirection.getModY(), pushDirection.getModZ());
+            double push;
+            if (data.entity instanceof PacketEntityShulker shulker && PacketEntityShulker.reportsEachStep(player)) {
+                push = shulker.push(data.getCollision(), queryBox);
+            } else {
+                push = queryBox.isCollided(openShulkerCollisionBox(data)) ? 1.0D : 0.0D;
+            }
+            if (push > 0.0D) {
+                double x = pushDirection.getModX() * push;
+                double y = pushDirection.getModY() * push;
+                double z = pushDirection.getModZ() * push;
+                queryBox.expand(Math.abs(x), Math.abs(y), Math.abs(z));
+                shulkerPushes.expandToCoordinate(x, y, z);
             }
         }
         return shulkerPushes;

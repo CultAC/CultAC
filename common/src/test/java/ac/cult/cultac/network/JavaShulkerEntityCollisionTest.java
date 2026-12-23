@@ -25,6 +25,7 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -37,6 +38,14 @@ class JavaShulkerEntityCollisionTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final double FALL = 0.0784000015258789;
+    private static final ServerboundPlayerInput FORWARD =
+            new ServerboundPlayerInput(true, false, false, false, false, false, false);
+    private static final ServerboundPlayerInput FORWARD_JUMP =
+            new ServerboundPlayerInput(true, false, false, false, true, false, false);
+    private static final ServerboundPlayerInput FORWARD_RIGHT_JUMP =
+            new ServerboundPlayerInput(true, false, false, true, true, false, false);
+    // The x of a player whose box touches the shulker's side.
+    private static final double BESIDE = 1.300000011920929;
     private static final int SHULKER = 100;
     private static final int PLAYER = 101;
     // A 1.21.4 client's offset from the shulker's position, the block centre the shulker sits on.
@@ -126,6 +135,191 @@ class JavaShulkerEntityCollisionTest {
             peek(f, 30);
             assertFalse(f.player.compensatedWorld.openShulkerBoxes.isEmpty());
             assertTrue(f.player.compensatedWorld.openShulkerBoxes.stream().noneMatch(ShulkerData::canPushEntities));
+        }
+    }
+
+    /**
+     * A 1.21.11 client's packets, x - 1025, y - 35 and z - 1091: it jumps along the side of a shulker that opens to
+     * DATA_PEEK_ID 30. Shulker#onPeekAmountChange moves only an entity inside the space the peek grows into, above the
+     * closed box, so the jump's own velocity carries on whichever of the opening's ticks it falls in.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3, 4, 5, 6, 7})
+    void aJumpBesideAnOpeningShulkerKeepsItsVelocity(int phase) throws Exception {
+        try (var f = fixture(ClientVersion.V_1_21_11)) {
+            shulker(f);
+            peek(f, 30);
+            ticks(f, phase);
+            Vec3 start = new Vec3(1.363819327798, FLOOR_Y, 0.2267065525057);
+            Vec3 last = start.subtract(new Vec3(1.4334816469259, FLOOR_Y, 0.0286530094606));
+            f.place(start, new Vec3(last.x * (0.6F * 0.91F), -FALL, last.z * (0.6F * 0.91F)));
+            f.player.lastOnGround = true;
+            f.input(FORWARD);
+            f.player.xRot = 21.177135F;
+            PredictionResult reached = f.tick(new Vec3(BESIDE, FLOOR_Y, 0.426226279754), true);
+            assertTrue(exact(reached), describe(reached));
+            f.input(FORWARD_JUMP);
+            f.player.xRot = 21.84239F;
+            PredictionResult jump = f.tick(new Vec3(BESIDE, FLOOR_Y + 0.41999998688697815, 0.6261297233684), false);
+            assertTrue(exact(jump), describe(jump));
+            f.input(FORWARD_RIGHT_JUMP);
+            f.player.xRot = 20.95538F;
+            PredictionResult rise = f.tick(new Vec3(BESIDE, FLOOR_Y + 0.7531999805212024, 0.743427393468), false);
+            assertTrue(exact(rise), describe(rise));
+            f.player.xRot = 13.548828F;
+            PredictionResult next = f.tick(new Vec3(BESIDE, FLOOR_Y + 1.0013359791121424, 0.860604509927), false);
+            assertTrue(exact(next), describe(next));
+        }
+    }
+
+    /** A player beside an opening shulker rises by nothing the shulker does. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_4", "V_1_21_11", "V_26_3"})
+    void aPlayerBesideAnOpeningShulkerIsNotLifted(ClientVersion version) throws Exception {
+        for (int phase = 0; phase < 5; phase++) {
+            try (var f = fixture(version)) {
+                shulker(f);
+                peek(f, 100);
+                ticks(f, phase);
+                f.place(new Vec3(BESIDE, FLOOR_Y, 0.5), new Vec3(0, -FALL, 0));
+                f.player.lastOnGround = true;
+                f.input(NONE);
+                PredictionResult lifted = f.tick(new Vec3(BESIDE, FLOOR_Y + 0.05, 0.5), false);
+                assertFalse(lifted.getFlags().isEmpty(), "phase " + phase + " " + describe(lifted));
+            }
+        }
+    }
+
+    /**
+     * Shulker#onPeekAmountChange lifts a player on the lid by each growth of Shulker#getPhysicalPeek, in the move of
+     * that client tick or of the next, as ClientLevel#tickEntities ticks the shulker before or after the player.
+     */
+    @ParameterizedTest
+    @CsvSource({"V_1_21_4,0", "V_1_21_11,0", "V_26_3,0", "V_1_21_4,1", "V_1_21_11,1", "V_26_3,1"})
+    void anOpeningShulkerLiftsThePlayerOnItsLid(ClientVersion version, int later) throws Exception {
+        try (var f = fixture(version)) {
+            shulker(f);
+            stand(f, FLOOR_Y + 1);
+            peek(f, 100);
+            float peek = 0.0F;
+            for (int tick = 1; tick <= 22; tick++) {
+                if (tick > later) peek = Math.min(peek + 0.05F, 1.0F);
+                PredictionResult lifted = f.tick(at(FLOOR_Y + 1 + (double) physicalPeek(version, peek)), true);
+                assertTrue(exact(lifted), "tick " + tick + " " + describe(lifted));
+            }
+        }
+    }
+
+    /** No Shulker#updatePeekAmount step grows the peek by more than 0.05F. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_4", "V_1_21_11", "V_26_3"})
+    void anOpeningShulkerLiftsNoFurtherThanItsStep(ClientVersion version) throws Exception {
+        try (var f = fixture(version)) {
+            shulker(f);
+            stand(f, FLOOR_Y + 1);
+            peek(f, 100);
+            for (int step = 1; step <= 5; step++) {
+                f.tick(at(FLOOR_Y + 1 + (double) physicalPeek(version, step * 0.05F)), true);
+            }
+            PredictionResult lifted = f.tick(at(FLOOR_Y + 1 + (double) physicalPeek(version, 0.5F)), true);
+            assertFalse(lifted.getFlags().isEmpty(), describe(lifted));
+        }
+    }
+
+    /**
+     * A jump off the lid in the client tick of the first step, which ClientLevel#tickEntities runs after the player: the
+     * player is above the space the lid grows into, and the jump's velocity carries on.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_4", "V_1_21_11", "V_26_3"})
+    void aJumpOffAShulkerThatStartsToOpenKeepsItsVelocity(ClientVersion version) throws Exception {
+        try (var f = fixture(version)) {
+            shulker(f);
+            stand(f, FLOOR_Y + 1);
+            PredictionResult still = f.tick(at(FLOOR_Y + 1), true);
+            assertTrue(exact(still), describe(still));
+            peek(f, 100);
+            f.input(new ServerboundPlayerInput(false, false, false, false, true, false, false));
+            double y = FLOOR_Y + 1, velocity = 0.42F;
+            for (int tick = 0; tick < 4; tick++) {
+                y += velocity;
+                PredictionResult jump = f.tick(at(y), false);
+                assertTrue(exact(jump), "tick " + tick + " " + describe(jump));
+                velocity = (velocity - 0.08D) * 0.98F;
+            }
+        }
+    }
+
+    /** Unanswered, no step lifts the player past the open lid, a block above the closed one. */
+    @ParameterizedTest
+    @ValueSource(doubles = {0.005, 0.05, 0.5})
+    void anUnansweredOpeningLiftsNoFurtherThanTheOpenLid(double rise) throws Exception {
+        try (var f = fixture(ClientVersion.V_1_21_11)) {
+            shulker(f);
+            stand(f, FLOOR_Y + 1);
+            sendPeek(f, 100);
+            double top = lift(f, 20);
+            assertEquals(FLOOR_Y + 2, top);
+            PredictionResult risen = f.tick(at(top + rise), true);
+            assertFalse(risen.getFlags().isEmpty(), describe(risen));
+        }
+    }
+
+    /** Unanswered, a step still lifts the player by its growth only, wherever in the opening the lid is. */
+    @ParameterizedTest
+    @ValueSource(ints = {1, 5, 10, 15, 19})
+    void anUnansweredOpeningLiftsNoFurtherThanItsStep(int steps) throws Exception {
+        try (var f = fixture(ClientVersion.V_1_21_11)) {
+            shulker(f);
+            stand(f, FLOOR_Y + 1);
+            sendPeek(f, 100);
+            double top = lift(f, steps);
+            PredictionResult lifted = f.tick(at(top + 0.1), true);
+            assertFalse(lifted.getFlags().isEmpty(), describe(lifted));
+        }
+    }
+
+    /** Beside the lid, no step of an unanswered opening holds a player in the air. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aPlayerBesideAnUnansweredOpeningCannotHover(boolean onGround) throws Exception {
+        try (var f = fixture(ClientVersion.V_1_21_11)) {
+            shulker(f);
+            sendPeek(f, 100);
+            Vec3 hover = new Vec3(BESIDE + 0.01, FLOOR_Y + 1.3, Z);
+            f.place(hover, Vec3.ZERO);
+            f.player.onGround = f.player.lastOnGround = false;
+            f.input(NONE);
+            int held = 0;
+            while (held < 5 && f.tick(hover, onGround).getFlags().isEmpty()) held++;
+            assertTrue(held <= 1, "held for " + held + " ticks");
+        }
+    }
+
+    /** Entity#collide stops a fast fall on the lid, which has moved the player by one step at most. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_4", "V_1_21_11", "V_26_3"})
+    void aFastFallOntoAnOpeningShulkerEndsOnItsNextStep(ClientVersion version) throws Exception {
+        for (double above : new double[] {0, 0.05, 0.3}) {
+            try (var f = fixture(version)) {
+                shulker(f);
+                peek(f, 100);
+                ticks(f, 5);
+                f.place(at(FLOOR_Y + 1 + (double) physicalPeek(version, peekAfter(5))), new Vec3(0, -0.5, 0));
+                f.player.onGround = f.player.lastOnGround = false;
+                f.input(NONE);
+                double step = FLOOR_Y + 1 + (double) physicalPeek(version, peekAfter(6));
+                PredictionResult landing = f.tick(at(step + above), true);
+                assertEquals(above == 0, landing.getFlags().isEmpty(), above + " " + describe(landing));
+            }
         }
     }
 
@@ -275,8 +469,12 @@ class JavaShulkerEntityCollisionTest {
     }
 
     private static JavaTickFixture legacyFixture() throws Exception {
+        return fixture(ClientVersion.V_1_21_4);
+    }
+
+    private static JavaTickFixture fixture(ClientVersion version) throws Exception {
         var f = new JavaTickFixture();
-        setField(CultPlayer.class, f.player, "resolvedClientVersion", ClientVersion.V_1_21_4);
+        setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
         return f;
     }
 
@@ -373,7 +571,11 @@ class JavaShulkerEntityCollisionTest {
 
     // Shulker#getPhysicalPeek on a 1.21.4 client.
     private static float physicalPeek(float peekAmount) {
-        return 0.5F - VanillaMath.sin(ClientVersion.V_1_21_4, (0.5F + peekAmount) * (float) Math.PI) * 0.5F;
+        return physicalPeek(ClientVersion.V_1_21_4, peekAmount);
+    }
+
+    private static float physicalPeek(ClientVersion version, float peekAmount) {
+        return 0.5F - VanillaMath.sin(version, (0.5F + peekAmount) * (float) Math.PI) * 0.5F;
     }
 
     /** The player on the ground at {@code y} after a grounded tick, LivingEntity#travel's gravity next. */
@@ -381,6 +583,24 @@ class JavaShulkerEntityCollisionTest {
         f.place(at(y), new Vec3(0, -FALL, 0));
         f.player.onGround = f.player.lastOnGround = true;
         f.input(NONE);
+    }
+
+    /** currentPeekAmount after {@code steps} steps of an opening. */
+    private static float peekAfter(int steps) {
+        float peek = 0.0F;
+        for (int step = 0; step < steps; step++) peek += 0.05F;
+        return Math.min(peek, 1.0F);
+    }
+
+    /** The lid lifts the player by {@code steps} steps; the y it then stands at. */
+    private static double lift(JavaTickFixture f, int steps) {
+        double top = FLOOR_Y + 1;
+        for (int step = 1; step <= steps; step++) {
+            top = FLOOR_Y + 1 + (double) physicalPeek(ClientVersion.V_1_21_11, peekAfter(step));
+            PredictionResult lifted = f.tick(at(top), true);
+            assertTrue(exact(lifted), "step " + step + " " + describe(lifted));
+        }
+        return top;
     }
 
     private static Vec3 at(double y) {

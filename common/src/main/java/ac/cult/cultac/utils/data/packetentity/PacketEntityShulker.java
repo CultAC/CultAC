@@ -34,6 +34,9 @@ public class PacketEntityShulker extends PacketEntity {
     private float smallestPhysicalPeek;
     private float nextPhysicalPeek;
     private boolean nextStepGrows;
+    // Shulker#onPeekAmountChange of the last client tick's step and of the next one.
+    private PeekGrowth lastGrowth = PeekGrowth.NONE;
+    private PeekGrowth nextGrowth = PeekGrowth.NONE;
     private boolean atRest = true;
 
     public PacketEntityShulker(CultPlayer player, int entityId, int type, double x, double y, double z) {
@@ -73,9 +76,11 @@ public class PacketEntityShulker extends PacketEntity {
     public void tickPeek() {
         if (!ticksOnClient(player)) {
             lastStepGrew = false;
+            lastGrowth = PeekGrowth.NONE;
             return;
         }
         lastStepGrew = nextStepGrows;
+        lastGrowth = nextGrowth;
         peeks = next();
         update();
     }
@@ -92,6 +97,53 @@ public class PacketEntityShulker extends PacketEntity {
      */
     public boolean mayPush() {
         return lastStepGrew || nextStepGrows && ticksOnClient(player);
+    }
+
+    /** Whether every client tick ends in a packet, so a move holds the pushes of the tick before it or its own. */
+    public static boolean reportsEachStep(CultPlayer player) {
+        return !player.isBedrockMovement() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
+    }
+
+    /**
+     * How far Shulker#onPeekAmountChange may push {@code entity} in the next move, at most: the growth of one step for
+     * a box that strictly intersects Shulker#getProgressDeltaAabb, the space {@code box}, the closed box, grows into,
+     * as Level#getEntities finds it. Zero for any other.
+     */
+    public double push(SimpleCollisionBox box, SimpleCollisionBox entity) {
+        double push = lastGrowth.reaches(this, box, entity) ? lastGrowth.step : 0.0D;
+        if (ticksOnClient(player) && nextGrowth.reaches(this, box, entity)) push = Math.max(push, nextGrowth.step);
+        return push * scale;
+    }
+
+    /**
+     * The smallest physical peek a growing step of one client tick may start from, the largest it may reach, and the
+     * largest growth of one step.
+     */
+    private record PeekGrowth(float from, float to, float step) {
+        private static final PeekGrowth NONE = new PeekGrowth(Float.MAX_VALUE, -Float.MAX_VALUE, 0.0F);
+
+        PeekGrowth with(float from, float to) {
+            return new PeekGrowth(Math.min(this.from, from), Math.max(this.to, to), Math.max(step, to - from));
+        }
+
+        boolean reaches(PacketEntityShulker shulker, SimpleCollisionBox box, SimpleCollisionBox entity) {
+            if (from >= to) return false;
+            Direction direction = shulker.facing.getOppositeFace();
+            SimpleCollisionBox space = shulker.grow(box.copy(), to);
+            double closed = (1.0D + from) * shulker.scale;
+            if (direction.getModX() > 0) space.minX += closed;
+            else if (direction.getModX() < 0) space.maxX -= closed;
+            else if (direction.getModY() > 0) space.minY += closed;
+            else if (direction.getModY() < 0) space.maxY -= closed;
+            else if (direction.getModZ() > 0) space.minZ += closed;
+            else space.maxZ -= closed;
+            return entity.minX < space.maxX
+                    && entity.maxX > space.minX
+                    && entity.minY < space.maxY
+                    && entity.maxY > space.minY
+                    && entity.minZ < space.maxZ
+                    && entity.maxZ > space.minZ;
+        }
     }
 
     /**
@@ -135,6 +187,7 @@ public class PacketEntityShulker extends PacketEntity {
         smallestPhysicalPeek = Float.MAX_VALUE;
         nextPhysicalPeek = 0.0F;
         nextStepGrows = false;
+        nextGrowth = PeekGrowth.NONE;
         atRest = peeks.size() == 1;
         for (float amount : peeks.keySet()) {
             physicalPeek = Math.max(physicalPeek, physicalPeek(amount));
@@ -143,7 +196,11 @@ public class PacketEntityShulker extends PacketEntity {
         forEachTarget((amount, target, sequence) -> {
             float next = physicalPeek(step(amount, target));
             nextPhysicalPeek = Math.max(nextPhysicalPeek, next);
-            nextStepGrows |= next > physicalPeek(amount);
+            float current = physicalPeek(amount);
+            if (next > current) {
+                nextStepGrows = true;
+                nextGrowth = nextGrowth.with(current, next);
+            }
             atRest &= target == amount;
         });
     }

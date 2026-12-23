@@ -10,6 +10,7 @@ import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.PistonPushes;
 import ac.cult.cultac.utils.data.ShulkerBoxShoveResult;
+import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.VectorUtils;
 import java.util.List;
@@ -110,6 +111,16 @@ public class PistonShulkerPush implements UncertaintyHandler {
             }
         }
         Vec3 cut = VectorUtils.cutBoxToVector(aim, expanded);
+        SimpleCollisionBox shulkerPush = snapshot.currentShulkerTargetEnvelope();
+        if (shulkerBoxShove == null
+                && !shulkerPush.isEmpty()
+                && snapshot.currentPistonTargetEnvelope().isEmpty()
+                && ExternalMovementUncertainty.reportsShulkerStepOnce(player)) {
+            cut = new Vec3(
+                    ontoLid(start.x, aim.x, cut.x, shulkerPush.minX, shulkerPush.maxX),
+                    ontoLid(start.y, aim.y, cut.y, shulkerPush.minY, shulkerPush.maxY),
+                    ontoLid(start.z, aim.z, cut.z, shulkerPush.minZ, shulkerPush.maxZ));
+        }
         PredVector moved = start.withXYZ(cut.x, cut.y, cut.z, "Piston/Shulker Push");
         Vec3 targetSpaceOffset = moved.subtract(start);
 
@@ -162,6 +173,17 @@ public class PistonShulkerPush implements UncertaintyHandler {
     /** Whether Entity#collide can leave {@code moved} of {@code velocity} and up to {@code added} either way. */
     private static boolean travels(double velocity, double moved, double added) {
         return moved >= Math.min(0.0D, velocity) - added && moved <= Math.max(0.0D, velocity) + added;
+    }
+
+    /**
+     * {@code cut} on one axis, or, where {@code start} travels back onto the lid that pushed the player, {@code start}
+     * plus the push that ends at {@code end}: Shulker#onPeekAmountChange runs before the travel, and Entity#collide then
+     * stops the travel on the lid.
+     */
+    private static double ontoLid(double start, double end, double cut, double minPush, double maxPush) {
+        if (start < 0.0D && end - start > maxPush && maxPush > 0.0D) return start + CultMath.clamp(end, 0.0D, maxPush);
+        if (start > 0.0D && end - start < minPush && minPush < 0.0D) return start + CultMath.clamp(end, minPush, 0.0D);
+        return cut;
     }
 
     /** A shove aim and the envelope it is cut to. */

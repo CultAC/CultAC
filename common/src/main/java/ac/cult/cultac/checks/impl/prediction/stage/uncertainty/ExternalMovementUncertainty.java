@@ -8,6 +8,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.NumFormatter;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.PistonPushes;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.math.Vec3;
 
 public final class ExternalMovementUncertainty {
@@ -56,7 +57,7 @@ public final class ExternalMovementUncertainty {
         PistonPushes lastPush = lastPushes(lastResult);
         PistonPushes currentPush = context.getWorldData().getPistonPushes();
         return !reportsPistonPassOnce(player) && present(lastPush, true)
-                || present(lastPush, false)
+                || present(lastPush, false) && !reportsShulkerStepOnce(player)
                 || present(currentPush, true)
                 || present(currentPush, false)
                 || currentPush != null && !currentPush.getShulkerBoxPush().isEmpty();
@@ -64,6 +65,15 @@ public final class ExternalMovementUncertainty {
 
     private static boolean reportsPistonPassOnce(CultPlayer player) {
         return !player.isBedrockMovement();
+    }
+
+    /**
+     * Whether the current packet's shulker push alone holds the Shulker#onPeekAmountChange calls the packet carries:
+     * {@link PacketEntityShulker#push(SimpleCollisionBox, SimpleCollisionBox)} answers for the last client tick's
+     * step, taken after its travel, and for this one's.
+     */
+    static boolean reportsShulkerStepOnce(CultPlayer player) {
+        return PacketEntityShulker.reportsEachStep(player);
     }
 
     private static boolean present(PistonPushes pushes, boolean piston) {
@@ -87,7 +97,8 @@ public final class ExternalMovementUncertainty {
         SimpleCollisionBox lastPiston = reportsPistonPassOnce(player)
                 ? emptyBox()
                 : scalePistonPushForStuckSpeedTarget(push(lastPush, true), context);
-        SimpleCollisionBox lastShulker = push(lastPush, false);
+        SimpleCollisionBox lastShulker =
+                present(lastPush, false) && !reportsShulkerStepOnce(player) ? push(lastPush, false) : emptyBox();
         // Minecraft#tick runs ClientLevel#tickEntities, then ClientLevel#tickBlockEntities,
         // and only after that sends ServerboundClientTickEndPacket. Cult's
         // CompensatedWorld already phases 1.21.5+ piston boxes to that tick-end
