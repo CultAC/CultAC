@@ -45,8 +45,6 @@ public class CompensatedEntities {
     /** LivingEntity#SPEED_MODIFIER_SPRINTING, which LivingEntity#setSprinting adds to movement_speed. */
     public static final AttributeModifier SPRINTING_SPEED_MODIFIER =
             new AttributeModifier(SPRINTING_MODIFIER_ID, 0.3F, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
-    /** EnderDragon#subEntities: head, neck, body, three tail segments and two wings. */
-    private static final int ENDER_DRAGON_PARTS = 8;
 
     public static final String SNOW_MODIFIER_ID = "minecraft:powder_snow";
     private static final Set<String> SPRINTING_MODIFIER_IDS = Set.of(SPRINTING_MODIFIER_ID);
@@ -88,6 +86,7 @@ public class CompensatedEntities {
     private List<PacketEntity> pushOrCollideCandidates = List.of();
     private List<PacketEntity> boats = List.of();
     private List<PacketEntityCamel> camels = List.of();
+    private List<PacketEntityEnderDragon> enderDragons = List.of();
     private List<PacketEntity> poseCollisionCandidates = List.of();
     private List<PacketEntity> unknownCollisionCandidates = List.of();
     // Refilled in place by refreshTypeViews.
@@ -183,6 +182,13 @@ public class CompensatedEntities {
         return camels;
     }
 
+    /** The ender dragons, in entityMap iteration order. Read only. */
+    public List<PacketEntityEnderDragon> enderDragons() {
+        if (entityMap.viewCount(EntityMap.ENDER_DRAGONS) <= 0) return enderDragons = List.of();
+        refreshTypeViews();
+        return enderDragons;
+    }
+
     /** The boats, shulkers and happy ghasts, in entityMap iteration order. Read only. */
     public List<PacketEntity> poseCollisionCandidates() {
         if (entityMap.viewCount(EntityMap.POSE_COLLISION) <= 0) return poseCollisionCandidates = List.of();
@@ -217,6 +223,8 @@ public class CompensatedEntities {
         ArrayList<PacketEntity> boatList = presized(EntityMap.BOATS);
         int camelCount = entityMap.viewCount(EntityMap.CAMELS);
         ArrayList<PacketEntityCamel> camelList = camelCount <= 0 ? null : new ArrayList<>(camelCount);
+        int dragonCount = entityMap.viewCount(EntityMap.ENDER_DRAGONS);
+        ArrayList<PacketEntityEnderDragon> dragonList = dragonCount <= 0 ? null : new ArrayList<>(dragonCount);
         ArrayList<PacketEntity> pose = presized(EntityMap.POSE_COLLISION);
         ArrayList<PacketEntity> unknown = presized(EntityMap.UNKNOWN_COLLISION);
         ArrayList<PacketEntity> collisionOrPlayer = collisionOrPlayerCandidates;
@@ -228,6 +236,7 @@ public class CompensatedEntities {
             boolean shulker = entity.type == EntityTypeIds.SHULKER;
             if (boatList != null && boat) boatList.add(entity);
             if (camelList != null && entity instanceof PacketEntityCamel camel) camelList.add(camel);
+            if (dragonList != null && entity instanceof PacketEntityEnderDragon dragon) dragonList.add(dragon);
             if (pose != null && (boat || shulker || entity.isHappyGhast())) pose.add(entity);
             boolean collision = boat || shulker || entity instanceof PacketEntityHappyGhast;
             if (unknown != null && collision) unknown.add(entity);
@@ -237,6 +246,7 @@ public class CompensatedEntities {
         pushOrCollideCandidates = pushOrCollide == null ? List.of() : pushOrCollide;
         boats = boatList == null ? List.of() : boatList;
         camels = camelList == null ? List.of() : camelList;
+        enderDragons = dragonList == null ? List.of() : dragonList;
         poseCollisionCandidates = pose == null ? List.of() : pose;
         unknownCollisionCandidates = unknown == null ? List.of() : unknown;
         typeViewsAt = entityMap.viewMutations;
@@ -1397,6 +1407,7 @@ public class CompensatedEntities {
         if (PacketEntityHurtingProjectile.isHurtingProjectile(entityType)) {
             return new PacketEntityHurtingProjectile(player, entityID, entityType, position, data);
         }
+        if (entityType == EntityTypeIds.ENDER_DRAGON) return new PacketEntityEnderDragon(player, entityID, position);
         if (entityType == EntityTypeIds.SHULKER_BULLET) return new PacketEntityShulkerBullet(player, entityID, position);
         if (entityType == EntityTypeIds.FALLING_BLOCK) {
             return new PacketEntityFallingBlock(player, entityID, position);
@@ -1416,7 +1427,7 @@ public class CompensatedEntities {
      * which EnderDragon#recreateFromPacket numbers from the dragon's id plus one.
      */
     public OptionalInt enderDragonOfPart(int entityID) {
-        for (int parent = entityID - ENDER_DRAGON_PARTS; parent < entityID; parent++) {
+        for (int parent = entityID - PacketEntityEnderDragon.PARTS; parent < entityID; parent++) {
             PacketEntity entity = entityMap.get(parent);
             TrackerData tracked = serverPositionsMap.get(parent);
             if ((entity != null && entity.type == EntityTypeIds.ENDER_DRAGON)
@@ -1575,6 +1586,7 @@ public class CompensatedEntities {
             // Pufferfish#onSyncedDataUpdated refreshes its dimensions on PUFF_STATE.
             pufferfish.refreshDimensions(player);
         }
+        if (entity instanceof PacketEntityEnderDragon dragon) dragon.updateMetadata(watchableObjects);
         if (entity instanceof PacketEntitySpider spider) {
             if (WatchableIndexUtil.value(watchableObjects, 16) instanceof Byte value)
                 spider.actionClimbing = (value & 1) != 0;
@@ -1953,10 +1965,11 @@ public class CompensatedEntities {
         static final int POSE_COLLISION = 3;
         static final int UNKNOWN_COLLISION = 4;
         static final int COLLISION_OR_PLAYER = 5;
+        static final int ENDER_DRAGONS = 6;
 
         private int mutations;
         private int viewMutations;
-        private final int[] viewCounts = new int[6];
+        private final int[] viewCounts = new int[7];
 
         public EntityMap() {
             super(40, 0.7f);
@@ -1969,6 +1982,7 @@ public class CompensatedEntities {
             boolean shulker = entity.type == EntityTypeIds.SHULKER;
             if (boat) mask |= 1 << BOATS;
             if (entity instanceof PacketEntityCamel) mask |= 1 << CAMELS;
+            if (entity instanceof PacketEntityEnderDragon) mask |= 1 << ENDER_DRAGONS;
             if (boat || shulker || entity.isHappyGhast()) mask |= 1 << POSE_COLLISION;
             boolean unknown = boat || shulker || entity instanceof PacketEntityHappyGhast;
             if (unknown) mask |= 1 << UNKNOWN_COLLISION;

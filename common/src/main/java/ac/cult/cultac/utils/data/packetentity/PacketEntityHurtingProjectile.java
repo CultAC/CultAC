@@ -16,7 +16,7 @@ import ac.cult.cultac.utils.nmsutil.ClientFluidQueries;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
 import ac.cult.cultac.utils.nmsutil.ReachUtils;
-import java.util.Optional;
+import java.util.List;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -139,7 +139,7 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
      * {@code AbstractHurtingProjectile#tick} on 1.21.2+ clients: {@code applyInertia}, then {@code setPos} to the first
      * hit of {@code ProjectileUtil#getHitResultOnMoveVector} or one delta movement on, then
      * {@code Projectile#checkLeftOwner}. Each possible location moves from its own position. Of the entities the move
-     * can hit, only the local player is modelled.
+     * can hit, the local player and the parts of ender dragons are modelled.
      */
     @Override
     public void onMovement(CultPlayer player, boolean tickingReliably) {
@@ -288,8 +288,8 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
 
     /**
      * {@code ProjectileUtil#getHitResult}: the block clip ends the move, then {@code getEntityHitResult} ends it where it
-     * enters {@code target} grown by {@code computeMargin}, when {@code target} meets the box swept along the delta
-     * and grown by 1.
+     * first enters {@code target} or a dragon's part grown by {@code computeMargin}, of those that meet the box swept
+     * along the delta and grown by 1.
      */
     private Vec3 step(CultPlayer player, Vec3 from, @Nullable SimpleCollisionBox target) {
         // ClipContext.Block.COLLIDER with CollisionContext.of(this projectile).
@@ -305,13 +305,48 @@ public final class PacketEntityHurtingProjectile extends PacketEntity {
                 ? from.add(deltaMovement)
                 : new Vec3(
                         hit.location().x(), hit.location().y(), hit.location().z());
-        if (target != null
-                && intersects(
-                        target, expandTowards(box(player, from), deltaMovement).inflate(1, 1, 1))) {
-            float margin = Math.max(0.0F, Math.min(0.3F, (tickCount - 2) / 20.0F));
-            Optional<Vec3> entityHit = target.inflate(margin, margin, margin).clip(from, to);
-            if (entityHit.isPresent()) return entityHit.get().subtract(from);
+        List<PacketEntityEnderDragon> dragons =
+                stopsAtDragonParts(player.getClientVersion()) ? player.compensatedEntities.enderDragons() : List.of();
+        if (target != null || !dragons.isEmpty()) {
+            SimpleCollisionBox search =
+                    expandTowards(box(player, from), deltaMovement).inflate(1, 1, 1);
+            Vec3 nearest = target == null ? null : clipTarget(target, search, from, to);
+            for (PacketEntityEnderDragon dragon : dragons) {
+                boolean beforeTick = ticksBefore(player, dragon);
+                for (int part = 0; part < PacketEntityEnderDragon.PARTS; part++) {
+                    SimpleCollisionBox box = dragon.part(part, beforeTick);
+                    Vec3 entityHit = box == null ? null : clipTarget(box, search, from, to);
+                    if (entityHit != null
+                            && (nearest == null || from.distanceToSqr(entityHit) < from.distanceToSqr(nearest)))
+                        nearest = entityHit;
+                }
+            }
+            if (nearest != null) return nearest.subtract(from);
         }
         return hit == null ? deltaMovement : to.subtract(from);
+    }
+
+    private @Nullable Vec3 clipTarget(SimpleCollisionBox target, SimpleCollisionBox search, Vec3 from, Vec3 to) {
+        if (!intersects(target, search)) return null;
+        float margin = Math.max(0.0F, Math.min(0.3F, (tickCount - 2) / 20.0F));
+        return target.inflate(margin, margin, margin).clip(from, to).orElse(null);
+    }
+
+    /**
+     * {@code Level#getEntities} adds every {@code ClientLevel#dragonParts} entry that meets the box, and
+     * {@code Projectile#canHitEntity} admits it whoever the owner is, since a part rides nothing: the 1.21.11, 26.2
+     * and 26.3 clients.
+     */
+    private static boolean stopsAtDragonParts(ClientVersion version) {
+        return version == ClientVersion.V_1_21_11 || version == ClientVersion.V_26_2 || version == ClientVersion.V_26_3;
+    }
+
+    /**
+     * Whether {@code dragon}'s latest tick here comes after this projectile's in {@code ClientLevel#tickEntities}. From
+     * 26.3 the entities tick here in that order, which leaves such a dragon its tick yet to come.
+     */
+    private boolean ticksBefore(CultPlayer player, PacketEntityEnderDragon dragon) {
+        return player.getClientVersion().isOlderThan(ClientVersion.V_26_3)
+                && getClientTickOrder() < player.compensatedEntities.clientTickOrder(dragon);
     }
 }

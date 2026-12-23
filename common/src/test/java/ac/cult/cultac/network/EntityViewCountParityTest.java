@@ -7,6 +7,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityCamel;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityEnderDragon;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.latency.CompensatedEntities;
@@ -33,6 +34,7 @@ class EntityViewCountParityTest {
                 new View("pushOrCollide", entities::pushOrCollideCandidates, PacketEntity::mayPushOrCollide),
                 new View("boats", entities::boats, PacketEntity::isBoat),
                 new View("camels", entities::camels, e -> e instanceof PacketEntityCamel),
+                new View("dragons", entities::enderDragons, e -> e instanceof PacketEntityEnderDragon),
                 new View(
                         "pose",
                         entities::poseCollisionCandidates,
@@ -60,9 +62,10 @@ class EntityViewCountParityTest {
             EntityTypeIds.HAPPY_GHAST,
             EntityTypeIds.PLAYER,
             EntityTypes.defaults().byKey("minecraft:camel").id(),
+            EntityTypeIds.ENDER_DRAGON,
             EntityTypeIds.ITEM
         };
-        int[] nonEmpty = new int[6];
+        int[] nonEmpty = new int[7];
         int emptyAfterNonEmpty = 0;
         for (int seed = 0; seed < 4; seed++) {
             try (var f = new JavaTickFixture()) {

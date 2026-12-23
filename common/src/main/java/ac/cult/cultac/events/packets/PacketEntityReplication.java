@@ -77,6 +77,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
 import ac.cult.cultac.utils.data.packetentity.RiderInterpolation;
 import ac.cult.cultac.utils.inventory.Inventory;
+import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.Collisions;
@@ -113,6 +114,8 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
     private long transformTick;
     // Whether the entities after the local player wait for the tick-end travel of this client tick.
     private boolean entitiesHeldAfterTravel;
+    // Reused by tickInEntityMapOrder.
+    private final List<PacketEntityHurtingProjectile> projectilesAfterDragons = new ArrayList<>();
     private int packetHandlerDeltaMovementSequence = 0;
     private int removedPlayerVehicleId = Integer.MIN_VALUE;
     // Movements reused on the packet owner; a set bit of freeMovementSlots marks a filled slot whose proof has run.
@@ -639,8 +642,28 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         } else {
             player.compensatedEntities.seatHeldRiders();
             player.compensatedEntities.findRideTicks();
-            player.compensatedEntities.forEachTrackedEntity(tick);
+            tickInEntityMapOrder(tick);
         }
+    }
+
+    /**
+     * Entity map order is not the client's: a projectile stops at the dragon parts its own place in the client's order
+     * gives it, which it reads once every dragon has ticked.
+     */
+    private void tickInEntityMapOrder(Consumer<PacketEntity> tick) {
+        CompensatedEntities entities = player.compensatedEntities;
+        if (entities.enderDragons().isEmpty()) {
+            entities.forEachTrackedEntity(tick);
+            return;
+        }
+        // CheckManager goes on after an exception in a tick, which leaves that tick's projectiles here.
+        projectilesAfterDragons.clear();
+        entities.forEachTrackedEntity(entity -> {
+            if (entity instanceof PacketEntityHurtingProjectile projectile) projectilesAfterDragons.add(projectile);
+            else tick.accept(entity);
+        });
+        projectilesAfterDragons.forEach(tick);
+        projectilesAfterDragons.clear();
     }
 
     /** Minecraft#tick sends ServerboundClientTickEndPacket after every ClientLevel#tickEntities. */
