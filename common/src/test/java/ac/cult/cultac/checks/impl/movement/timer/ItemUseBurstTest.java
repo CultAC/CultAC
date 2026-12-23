@@ -10,6 +10,7 @@ import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.checks.ItemUseAnalyzer;
+import ac.cult.cultac.events.packets.listeners.PacketPlayerCooldown;
 import ac.cult.cultac.manager.player.SetbackTeleportUtil;
 import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.event.PacketSendEvent;
@@ -19,6 +20,8 @@ import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundCooldown;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.BlockPos;
@@ -354,6 +357,51 @@ class ItemUseBurstTest {
             pressesOnAClearedCooldown(f, false, false, 5);
             assertTrue(f.check.violations > 0);
         });
+    }
+
+    /** ClientboundCooldown for the shield, which the client handles with its answer to {@code proof}. */
+    private static void sendCooldown(Fixture f, int ticks, int proof) {
+        var packet = new ClientboundCooldown("minecraft:shield", ticks);
+        var event = new PacketSendEvent<>(
+                f.original.user, ConnectionPhase.PLAY, ClientboundPackets.COOLDOWN, packet, false);
+        doReturn(new CultPlayer.TrackedTransaction(proof, null)).when(f.player).appendTrailingProofTransaction(event);
+        new PacketPlayerCooldown().onCooldown(event, f.player, packet);
+    }
+
+    private static void answer(Fixture f, int proof) {
+        f.player.lastTransactionReceived.set(proof);
+        f.player.latencyUtils.handleNettySyncTransaction(proof);
+        f.check.acknowledge(proof);
+    }
+
+    @Test
+    void theAnswerToTheServersClearEndsTheClientsCooldown() {
+        for (boolean answersFirst : new boolean[] {false, true}) {
+            run(f -> {
+                f.inventory()
+                        .inventory
+                        .getInventoryStorage()
+                        .setItem(Inventory.SLOT_OFFHAND, ItemUtil.modelItems().stack("minecraft:shield", 1));
+                for (int i = 0; i < 20; i++) {
+                    int proof = 1 + 3 * i;
+                    sendCooldown(f, 100, proof);
+                    answer(f, proof);
+                    sendCooldown(f, 0, proof + 1);
+                    if (answersFirst) answer(f, proof + 1);
+                    long press = f.now.get();
+                    f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.OFF_HAND, i + 1, 0, 0));
+                    if (!answersFirst) answer(f, proof + 1);
+                    f.check.serverFlags(USING_OFF_HAND, new CultPlayer.TrackedTransaction(proof + 2, null));
+                    f.now.set(press + 3 * TICK);
+                    answer(f, proof + 2);
+                    f.ticks(6);
+                    f.check.onPlayerAction(null, f.player, f.release());
+                    f.check.serverFlags((byte) 0, null);
+                    f.ticks(10);
+                }
+                assertEquals(answersFirst, f.check.violations > 0);
+            });
+        }
     }
 
     @Test
