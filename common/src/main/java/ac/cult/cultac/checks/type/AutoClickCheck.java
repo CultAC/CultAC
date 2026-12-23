@@ -141,7 +141,8 @@ public abstract class AutoClickCheck extends Check implements CheckListener, Cli
             case START_DESTROY_BLOCK:
                 diggingUnknown = false;
                 BlockPos blockPosition = action.position();
-                double damage = BlockBreakSpeed.getBlockDamage(player, blockPosition);
+                double damage = BlockBreakSpeed.getBlockDamage(
+                        player, player.compensatedWorld.clientLevelStateAt(blockPosition));
                 boolean wasInstabreak = (damage > 1 || (player.gamemode == GameMode.CREATIVE && damage != 0));
 
                 if (wasInstabreak) { // Client is done mining first tick, no more packets

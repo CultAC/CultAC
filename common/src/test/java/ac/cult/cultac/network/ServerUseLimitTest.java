@@ -7,14 +7,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.ClientClocks;
+import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.StampedConfig;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsH;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
+import ac.cult.cultac.checks.impl.breaking.AirLiquidBreak;
+import ac.cult.cultac.checks.impl.breaking.FastBreak;
+import ac.cult.cultac.checks.impl.breaking.PositionBreakA;
+import ac.cult.cultac.checks.impl.breaking.WrongBreak;
 import ac.cult.cultac.checks.impl.combat.ReachCheck;
 import ac.cult.cultac.checks.impl.groundspoof.NoFallExecutor;
+import ac.cult.cultac.checks.impl.multiactions.MultiActionsL;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.scaffolding.AirLiquidPlace;
 import ac.cult.cultac.checks.impl.scaffolding.FabricatedPlace;
+import ac.cult.cultac.checks.impl.visibility.BreakVisibility;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
+import ac.cult.cultac.events.packets.listeners.PacketPlayerDigging;
+import ac.cult.cultac.events.packets.listeners.PacketPlayerWindow;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.events.packets.worldreader.BasePacketWorldReader;
 import ac.cult.cultac.manager.player.SetbackFixtures;
@@ -23,6 +36,7 @@ import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.WorldPackets.BlockUpdate;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.world.PlatformWorld;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.player.PlayerObserver;
@@ -31,19 +45,23 @@ import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockChangedAck;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundOpenScreen;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
 import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.BlockActionReconciler;
 import ac.cult.cultac.utils.latency.ClientEnvironment;
@@ -94,6 +112,45 @@ class ServerUseLimitTest {
 
     private static final float WEST = 90F;
     private static final Vec3 RESTING = new Vec3(0, JavaTickFixture.RESTING_Y, 0);
+    private static final int NETHERRACK = state("netherrack");
+    /** Hardness 0.4 without the tool its drops need: 1 / 0.4 / 100 of the block each tick. */
+    private static final int NETHERRACK_BY_HAND_TICKS = 40;
+
+    private static final int SHORT_GRASS = state("short_grass");
+    private static final int LIGHT = state("light");
+    /** The recorded session: the block the first placement is made on, and where the two placements go. */
+    private static final BlockPos RECORDED_SUPPORT = new BlockPos(8, 69, 14);
+
+    private static final BlockPos RECORDED_FIRST = new BlockPos(8, 69, 13);
+    private static final BlockPos RECORDED_SECOND = new BlockPos(9, 69, 13);
+    /** The positions the two ticks' uses were sent from, those of the ticks before them. */
+    private static final Vec3 RECORDED_FIRST_USES_AT = new Vec3(9.69999998807907, 68.0, 12.96314309198414);
+
+    private static final Vec3 RECORDED_SECOND_USES_AT = new Vec3(9.69385238707927, 68.0, 12.463668438710336);
+    /** The recorded blocks around the two placements, by y, z and x, before the first. */
+    private static final String[][][] RECORDED_BLOCKS = {
+        {
+            {"polished_blackstone_bricks", "polished_blackstone_bricks", "basalt", "basalt"},
+            {"polished_blackstone_bricks", "polished_blackstone_bricks", "basalt", "basalt"},
+            {"netherrack", "netherrack", "netherrack", "netherrack"}
+        },
+        {
+            {"cracked_polished_blackstone_bricks", "polished_blackstone_bricks", "air", "netherrack"},
+            {"polished_blackstone_bricks", "polished_blackstone_bricks", "air", "netherrack"},
+            {"netherrack", "netherrack", "netherrack", "netherrack"}
+        },
+        {
+            {"cracked_polished_blackstone_bricks", "air", "air", "netherrack"},
+            {"air", "air", "air", "netherrack"},
+            {"netherrack", "netherrack", "netherrack", "netherrack"}
+        },
+        {
+            {"cracked_polished_blackstone_bricks", "air", "netherrack", "netherrack"},
+            {"air", "air", "air", "air"},
+            {"netherrack", "netherrack", "netherrack", "netherrack"}
+        }
+    };
+
     private static final ServerboundPlayerInput NO_KEYS =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
     private static final ServerboundPlayerInput JUMP =
@@ -237,6 +294,459 @@ class ServerUseLimitTest {
             assertTrue(sent.contains(new ClientboundBlockChangedAck(placement)), sent.toString());
             assertTrue(s.flags.isEmpty(), s.flags.toString());
         }
+    }
+
+    /** Minecraft#startAttack digs the block the ClientLevel holds, the prediction of a use the server never handled. */
+    @Test
+    void aDigOfTheBlockAWithheldPlacementLeftIsNotFlagged() throws Exception {
+        try (var s = Session.withBreakChecks(12)) {
+            s.f.player.checkManager.getCheck(AirLiquidBreak.class).setEnabled(true);
+            s.f.player.checkManager.getCheck(BreakVisibility.class).setEnabled(false);
+            withholdPlacementBeside(s);
+            assertEquals(STONE, s.clientLevel(PLACED_BESIDE));
+            assertEquals(AIR, s.world(PLACED_BESIDE));
+            s.dig(PLACED_BESIDE, Direction.UP);
+            s.endTick();
+            assertFalse(s.flags.containsKey("AirLiquidBreak"), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aDigOfAirBesideTheWithheldPlacementIsFlagged() throws Exception {
+        try (var s = Session.withBreakChecks(12)) {
+            s.f.player.checkManager.getCheck(AirLiquidBreak.class).setEnabled(true);
+            s.f.player.checkManager.getCheck(BreakVisibility.class).setEnabled(false);
+            withholdPlacementBeside(s);
+            s.dig(PLACED_BESIDE.relative(Direction.EAST), Direction.UP);
+            s.endTick();
+            assertTrue(s.flags.containsKey("AirLiquidBreak"), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aDigOfTheWithheldPlacementAfterTheClientTookItsCorrectionIsFlagged() throws Exception {
+        try (var s = Session.withBreakChecks(2)) {
+            s.f.player.checkManager.getCheck(AirLiquidBreak.class).setEnabled(true);
+            s.f.player.checkManager.getCheck(BreakVisibility.class).setEnabled(false);
+            withholdPlacementBeside(s);
+            for (int tick = 0; tick < 6; tick++) s.endTick();
+            assertEquals(AIR, s.clientLevel(PLACED_BESIDE));
+            s.dig(PLACED_BESIDE, Direction.UP);
+            s.endTick();
+            assertTrue(s.flags.containsKey("AirLiquidBreak"), s.flags.toString());
+        }
+    }
+
+    /** FastBreak times a dig of the block a withheld placement left by that block's own progress. */
+    @Test
+    void aStopOneTickAfterTheStartOnTheBlockAWithheldPlacementLeftIsFlagged() throws Exception {
+        try (var s = Session.withBreakChecks(12)) {
+            s.f.player.checkManager.getCheck(FastBreak.class).setEnabled(true);
+            s.f.player.checkManager.getCheck(BreakVisibility.class).setEnabled(false);
+            withholdPlacementBeside(s);
+            assertEquals(STONE, s.clientLevel(PLACED_BESIDE));
+            s.dig(PLACED_BESIDE, Direction.UP);
+            s.swing();
+            s.endTick();
+            s.dig(PLACED_BESIDE, Direction.UP, PlayerAction.STOP_DESTROY_BLOCK);
+            s.swing();
+            s.endTick();
+            assertTrue(s.flags.containsKey("FastBreak"), s.flags.toString());
+        }
+    }
+
+    /** MultiPlayerGameMode#continueDestroyBlock takes the block a withheld placement left through its own progress. */
+    @Test
+    void aFullDigOfABlockHeldOverAirIsNotFlagged() throws Exception {
+        assertFullDigNotFlagged(AIR);
+    }
+
+    @Test
+    void aFullDigOfABlockHeldOverShortGrassIsNotFlagged() throws Exception {
+        assertFullDigNotFlagged(SHORT_GRASS);
+    }
+
+    /** The light block has no destroy progress of its own. */
+    @Test
+    void aFullDigOfABlockHeldOverALightIsNotFlagged() throws Exception {
+        assertFullDigNotFlagged(LIGHT);
+    }
+
+    @Test
+    void aFullDigOfABlockHeldOverAFluidIsNotFlagged() throws Exception {
+        assertFullDigNotFlagged(WATER);
+        assertFullDigNotFlagged(state("lava"));
+    }
+
+    private static void assertFullDigNotFlagged(int server) throws Exception {
+        try (var s = heldNetherrack(80, server)) {
+            digOut(s);
+            assertNoDigFlags(s);
+        }
+    }
+
+    /** The block under a held one the client dug out is in its sight. */
+    @Test
+    void aDigThroughTheSpaceOfADugOutBlockHeldOverAirIsNotFlagged() throws Exception {
+        assertDigThroughDugOutNotFlagged(AIR);
+    }
+
+    @Test
+    void aDigThroughTheSpaceOfADugOutBlockHeldOverShortGrassIsNotFlagged() throws Exception {
+        assertDigThroughDugOutNotFlagged(SHORT_GRASS);
+    }
+
+    @Test
+    void aDigThroughTheSpaceOfADugOutBlockHeldOverALightIsNotFlagged() throws Exception {
+        assertDigThroughDugOutNotFlagged(LIGHT);
+    }
+
+    private static void assertDigThroughDugOutNotFlagged(int server) throws Exception {
+        try (var s = heldNetherrack(80, server)) {
+            digOut(s);
+            s.flags.clear();
+            for (int tick = 0; tick < 6; tick++) s.endTick();
+            s.dig(BESIDE, Direction.UP);
+            s.swing();
+            s.endTick();
+            assertNoDigFlags(s);
+        }
+    }
+
+    /** The client aborts the dig of a held block the correction turns to air. */
+    @Test
+    void aDigOfAHeldBlockTheCorrectionTurnsToAirIsNotFlagged() throws Exception {
+        assertInterruptedDigNotFlagged(AIR, PlayerAction.ABORT_DESTROY_BLOCK);
+    }
+
+    /** The next tick's progress finishes the dig of a held block the correction turns to grass. */
+    @Test
+    void aDigOfAHeldBlockTheCorrectionTurnsToShortGrassIsNotFlagged() throws Exception {
+        assertInterruptedDigNotFlagged(SHORT_GRASS, PlayerAction.STOP_DESTROY_BLOCK);
+    }
+
+    private static void assertInterruptedDigNotFlagged(int server, PlayerAction last) throws Exception {
+        try (var s = heldNetherrack(12, server)) {
+            s.dig(PLACED_BESIDE, Direction.UP);
+            s.swing();
+            s.endTick();
+            int ticks = 1;
+            for (; s.clientLevel(PLACED_BESIDE) == NETHERRACK; ticks++) {
+                s.swing();
+                s.endTick();
+            }
+            assertTrue(ticks > 2 && ticks < NETHERRACK_BY_HAND_TICKS, "the correction arrives mid-dig: " + ticks);
+            assertEquals(server, s.clientLevel(PLACED_BESIDE));
+            s.dig(PLACED_BESIDE, Direction.UP, last);
+            s.swing();
+            s.endTick();
+            assertNoDigFlags(s);
+        }
+    }
+
+    /**
+     * A START with the block in hand, then the slot of a hotbar key pressed in the START's tick: the golden shovel
+     * takes the held snow block at once, so the block under it is in the client's sight.
+     */
+    @Test
+    void aHeldBlockTheUnsentSlotBreaksAtOnceLeavesTheBlockUnderItVisible() throws Exception {
+        try (var s = heldSnowBlock(40, "minecraft:golden_shovel")) {
+            startThenSlotThenStartUnder(s);
+            assertNoDigFlags(s);
+            assertEquals(AIR, s.clientLevel(PLACED_BESIDE));
+        }
+    }
+
+    @Test
+    void aHeldBlockTheUnsentSlotLeavesStandingHidesTheBlockUnderIt() throws Exception {
+        try (var s = heldSnowBlock(40, "minecraft:stick")) {
+            startThenSlotThenStartUnder(s);
+            assertTrue(s.flags.containsKey("BreakVisibility"), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aStartOnTheAirTheCorrectionLeftIsFlaggedWhateverSlotFollows() throws Exception {
+        try (var s = heldSnowBlock(2, "minecraft:golden_shovel")) {
+            for (int tick = 0; tick < 6; tick++) s.endTick();
+            assertEquals(AIR, s.clientLevel(PLACED_BESIDE));
+            startThenSlotThenStartUnder(s);
+            assertTrue(s.flags.containsKey("AirLiquidBreak"), s.flags.toString());
+        }
+    }
+
+    private static Session heldSnowBlock(int pongDelayTicks, String nextSlot) throws Exception {
+        var s = held("snow_block", pongDelayTicks, AIR);
+        s.f.player
+                .getInventory()
+                .inventory
+                .getInventoryStorage()
+                .setItem(Inventory.HOTBAR_OFFSET + 1, OfflineCultTestBootstrap.item(nextSlot));
+        return s;
+    }
+
+    private static void startThenSlotThenStartUnder(Session s) {
+        s.dig(PLACED_BESIDE, Direction.UP);
+        s.swing();
+        s.endTick();
+        s.select(1);
+        s.dig(BESIDE, Direction.UP);
+        s.swing();
+        s.endTick();
+    }
+
+    /**
+     * Minecraft#startUseItem waits only for a block still being destroyed: slime breaks at its START. The use clicks
+     * the block the tick's pick hit.
+     */
+    @Test
+    void aUseAfterAStartThatBreaksAHeldBlockAtOnceIsNotFlagged() throws Exception {
+        try (var s = held("slime_block", 12, WATER)) {
+            s.dig(PLACED_BESIDE, Direction.UP);
+            s.place(PLACED_BESIDE, Direction.UP);
+            assertFalse(s.flags.containsKey("PacketOrderI"), s.flags.toString());
+            assertFalse(s.flags.containsKey("PlaceVisibility"), s.flags.toString());
+        }
+    }
+
+    /**
+     * Minecraft#startAttack starts no dig on the air that MultiPlayerGameMode#destroyBlock left in the ClientLevel. The
+     * client answers no ping here, and its held block still breaks once.
+     */
+    @Test
+    void aSecondStartOnAHeldBlockThatBrokeAtOnceIsFlagged() throws Exception {
+        for (int server : new int[] {AIR, WATER, state("lava")}) {
+            for (int ticksBetween = 0; ticksBetween < 2; ticksBetween++) {
+                try (var s = held("slime_block", 200, server)) {
+                    s.dig(PLACED_BESIDE, Direction.UP);
+                    assertNoDigFlags(s);
+                    assertEquals(AIR, s.clientLevel(PLACED_BESIDE));
+                    for (int tick = 0; tick < ticksBetween; tick++) s.endTick();
+                    s.dig(PLACED_BESIDE, Direction.UP);
+                    assertTrue(s.flags.containsKey("AirLiquidBreak"), s.flags.toString());
+                }
+            }
+        }
+    }
+
+    @Test
+    void aUseDuringTheDigOfAHeldBlockIsFlagged() throws Exception {
+        try (var s = held("netherrack", 12, AIR)) {
+            s.dig(PLACED_BESIDE, Direction.UP);
+            s.place(PLACED_BESIDE, Direction.UP);
+            assertTrue(s.flags.containsKey("PacketOrderI"), s.flags.toString());
+        }
+    }
+
+    /** A connection that stalls mid-dig delivers one swing per tick of the dig at once. */
+    @Test
+    void theSwingsOfAHeldBlocksDigAreNoClicks() throws Exception {
+        try (var s = held("obsidian", 200, AIR)) {
+            s.dig(PLACED_BESIDE, Direction.UP);
+            for (int tick = 0; tick < 170; tick++) {
+                s.swing();
+                s.endTick();
+            }
+            assertFalse(s.flags.containsKey("AutoClickerLimit"), s.flags.toString());
+        }
+    }
+
+    @Test
+    void swingsAfterAHeldBlockBrokeAtItsStartAreClicks() throws Exception {
+        try (var s = held("slime_block", 200, WATER)) {
+            s.dig(PLACED_BESIDE, Direction.UP);
+            for (int tick = 0; tick < 170; tick++) {
+                s.swing();
+                s.endTick();
+            }
+            assertTrue(s.flags.containsKey("AutoClickerLimit"), s.flags.toString());
+        }
+    }
+
+    private static Session heldNetherrack(int pongDelayTicks, int server) throws Exception {
+        return held("netherrack", pongDelayTicks, server);
+    }
+
+    /** A withheld placement of {@code block} over {@code server} at {@link #PLACED_BESIDE}, with the dig checks on. */
+    private static Session held(String block, int pongDelayTicks, int server) throws Exception {
+        var s = Session.withBreakChecks(pongDelayTicks);
+        s.f.player.checkManager.getCheck(AirLiquidBreak.class).setEnabled(true);
+        s.f.player.checkManager.getCheck(FastBreak.class).setEnabled(true);
+        s.f.player.compensatedWorld.updateBlock(PLACED_BESIDE, server);
+        s.f.player.getInventory().inventory.setHeldItem(ItemUtil.modelItems().stack("minecraft:" + block, 64));
+        withholdPlacementBeside(s);
+        // Minecraft#pick saw the block for the first time in the tick after the use.
+        s.endTick();
+        assertEquals(state(block), s.clientLevel(PLACED_BESIDE));
+        assertEquals(server, s.world(PLACED_BESIDE));
+        return s;
+    }
+
+    private static void digOut(Session s) {
+        s.dig(PLACED_BESIDE, Direction.UP);
+        s.swing();
+        s.endTick();
+        for (int tick = 1; tick < NETHERRACK_BY_HAND_TICKS; tick++) {
+            s.swing();
+            s.endTick();
+        }
+        s.dig(PLACED_BESIDE, Direction.UP, PlayerAction.STOP_DESTROY_BLOCK);
+        s.swing();
+        s.endTick();
+    }
+
+    private static void assertNoDigFlags(Session s) {
+        for (String check : List.of("AirLiquidBreak", "FastBreak", "BreakVisibility")) {
+            assertFalse(s.flags.containsKey(check), s.flags.toString());
+        }
+    }
+
+    /** WrongBreak takes a dig of the block a withheld placement left as one that lasts until its own STOP. */
+    @Test
+    void aStopOnAnotherBlockThanTheHeldOneBeingDugIsAWrongBreak() throws Exception {
+        for (BlockPos stopped : List.of(PLACED_BESIDE, SUPPORT)) {
+            try (var s = Session.withBreakChecks(12)) {
+                s.f.player.checkManager.getCheck(WrongBreak.class).setEnabled(true);
+                s.f.player.checkManager.getCheck(BreakVisibility.class).setEnabled(false);
+                withholdPlacementBeside(s);
+                assertEquals(STONE, s.clientLevel(PLACED_BESIDE));
+                s.dig(PLACED_BESIDE, Direction.UP);
+                s.endTick();
+                s.dig(stopped, Direction.UP, PlayerAction.STOP_DESTROY_BLOCK);
+                assertEquals(stopped.equals(SUPPORT), s.flags.containsKey("WrongBreak"), s.flags.toString());
+            }
+        }
+    }
+
+    /** PositionBreakA compares the eye with the outline of the block the client holds: a slab's top lies under it. */
+    @Test
+    void aDigOnTopOfAHeldBlockIsJudgedByItsOutline() throws Exception {
+        BlockPos held = PLACED_BESIDE.relative(Direction.UP);
+        for (String block : List.of("stone_slab", "stone")) {
+            try (var s = Session.withBreakChecks(12)) {
+                s.f.player.checkManager.getCheck(PositionBreakA.class).setEnabled(true);
+                s.f.player.checkManager.getCheck(BreakVisibility.class).setEnabled(false);
+                s.settle();
+                s.f.player.compensatedWorld.holdClientOnly(held, state(block), 1);
+                s.dig(held, Direction.UP);
+                assertEquals(block.equals("stone"), s.flags.containsKey("PositionBreakA"), s.flags.toString());
+            }
+        }
+    }
+
+    /** MultiActionsL lets 26.3's Minecraft#pauseGame abort the dig of a held block, and no other dig action. */
+    @Test
+    void theAbortOfAHeldBlocksDigOverAnOpenContainerIsNotFlaggedAndANewDigIs() throws Exception {
+        try (var s = Session.withBreakChecks(12)) {
+            MultiActionsL check = s.f.player.checkManager.getCheck(MultiActionsL.class);
+            check.setEnabled(true);
+            s.f.player.checkManager.getCheck(BreakVisibility.class).setEnabled(false);
+            withholdPlacementBeside(s);
+            assertEquals(STONE, s.clientLevel(PLACED_BESIDE));
+            s.dig(PLACED_BESIDE, Direction.UP);
+            s.endTick();
+            s.openChest();
+            assertTrue(s.f.player.openWindow.mustBeOpen());
+            s.dig(PLACED_BESIDE, Direction.DOWN, PlayerAction.ABORT_DESTROY_BLOCK);
+            assertFalse(s.flags.containsKey(check.getCheckName()), s.flags.toString());
+            s.dig(SUPPORT, Direction.UP);
+            assertTrue(s.flags.containsKey(check.getCheckName()), s.flags.toString());
+        }
+    }
+
+    /**
+     * A recorded session: the server answers an off-hand placement with air, the client places
+     * against its own prediction of it before that answer reaches it, then digs the second prediction before its
+     * answer arrives.
+     */
+    @Test
+    void theRecordedDigOfAnOffHandPlacementOnAnUnansweredOneIsNotFlagged() throws Exception {
+        try (var s = recordedOffHandPlacements()) {
+            assertEquals(NETHERRACK, s.clientLevel(RECORDED_SECOND));
+            assertEquals(AIR, s.world(RECORDED_SECOND));
+            s.receive(s.f.fixture.encode(
+                    ServerboundPackets.PLAYER_ACTION,
+                    new ServerboundPlayerAction(
+                            PlayerAction.START_DESTROY_BLOCK, RECORDED_SECOND, Direction.NORTH, 262)));
+            s.endTick();
+            assertFalse(s.flags.containsKey("AirLiquidBreak"), s.flags.toString());
+        }
+    }
+
+    @Test
+    void theRecordedDigOnceTheClientTookTheAnswerIsFlagged() throws Exception {
+        try (var s = recordedOffHandPlacements()) {
+            for (int tick = 0; tick < 2; tick++) s.endTick();
+            assertEquals(AIR, s.clientLevel(RECORDED_SECOND));
+            s.receive(s.f.fixture.encode(
+                    ServerboundPackets.PLAYER_ACTION,
+                    new ServerboundPlayerAction(
+                            PlayerAction.START_DESTROY_BLOCK, RECORDED_SECOND, Direction.NORTH, 262)));
+            s.endTick();
+            assertTrue(s.flags.containsKey("AirLiquidBreak"), s.flags.toString());
+        }
+    }
+
+    /**
+     * The recorded session's packets, with its blocks, hands, sequences, looks and four-tick
+     * ping; the player stands where it sent each tick's uses and sends no movement.
+     */
+    private static Session recordedOffHandPlacements() throws Exception {
+        var s = new Session(4, RECORDED_FIRST_USES_AT, 44.17919158935547F, 10.173733711242676F, true);
+        JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", ClientVersion.V_1_21_11);
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) s.f.player.compensatedWorld.ensureValidationChunkLoaded(x, z);
+        }
+        for (int y = 0; y < RECORDED_BLOCKS.length; y++) {
+            for (int z = 0; z < RECORDED_BLOCKS[y].length; z++) {
+                for (int x = 0; x < RECORDED_BLOCKS[y][z].length; x++) {
+                    s.f.player.compensatedWorld.updateBlock(
+                            new BlockPos(7 + x, 67 + y, 12 + z), state(RECORDED_BLOCKS[y][z][x]));
+                }
+            }
+        }
+        s.f.player.getInventory().inventory.setHeldItem(SimItemStack.EMPTY);
+        ItemUseTestSupport.setOffhand(s.f.player, ItemUtil.modelItems().stack("minecraft:netherrack", 64));
+        JavaTickFixture.setField(
+                BadPacketsH.class, s.f.player.checkManager.getCheck(BadPacketsH.class), "lastSequence", 255);
+        s.placement = AIR;
+        s.f.player.checkManager.getCheck(AirLiquidBreak.class).setEnabled(true);
+        s.f.player.checkManager.getCheck(BreakVisibility.class).setEnabled(false);
+        standAt(s, RECORDED_FIRST_USES_AT);
+        s.settle();
+
+        s.recordedUses(RECORDED_SUPPORT, Direction.NORTH, new Vec3d(0.6924505829811096, 0.36054834723472595, 0.0), 256);
+        assertEquals(2, s.placesHandled, "both use-ons reach the server, which answers with air");
+        assertTrue(s.flags.isEmpty(), s.flags.toString());
+        for (int tick = 0; tick < 3; tick++) s.endTick();
+        standAt(s, RECORDED_SECOND_USES_AT);
+        s.f.player.xRot = 37.18346405029297F;
+        s.f.player.yRot = 2.9281513690948486F;
+        s.recordedUses(RECORDED_FIRST, Direction.EAST, new Vec3d(1.0, 0.5612818598747253, 0.37827450037002563), 259);
+        assertEquals(2, s.placesHandled, "the use-ons on the client's own prediction are withheld");
+        assertEquals(NETHERRACK, s.clientLevel(RECORDED_FIRST));
+        for (int tick = 0; tick < 4; tick++) s.endTick();
+        return s;
+    }
+
+    /** The player at rest on the ground at {@code at}, sending no movement until it moves. */
+    private static void standAt(Session s, Vec3 at) {
+        s.f.place(at, RESTING);
+        s.f.player.onGround = s.f.player.lastOnGround = true;
+        s.f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
+        s.f.player.checkManager.getSimulationProcessor().seedStartingVelocity(RESTING);
+    }
+
+    /** Nine uses fill the server's window, so the placement on {@link #BESIDE} after them is withheld. */
+    private static void withholdPlacementBeside(Session s) {
+        s.settle();
+        s.f.player.yRot = PITCH_AT_BESIDE;
+        s.move(START, true);
+        s.endTick();
+        for (int use = 0; use < 9; use++) s.use();
+        s.endTick();
+        s.place(BESIDE, Direction.UP);
+        assertEquals(0, s.placesHandled);
     }
 
     @Test
@@ -710,6 +1220,15 @@ class ServerUseLimitTest {
         }
 
         Session(int pongDelayTicks, Vec3 start, float yaw, float pitch) throws Exception {
+            this(pongDelayTicks, start, yaw, pitch, false);
+        }
+
+        /** A session whose digs reach the break checks. */
+        static Session withBreakChecks(int pongDelayTicks) throws Exception {
+            return new Session(pongDelayTicks, START, -90F, 90F, true);
+        }
+
+        private Session(int pongDelayTicks, Vec3 start, float yaw, float pitch, boolean breakChecks) throws Exception {
             this.pongDelayTicks = pongDelayTicks;
             this.start = start;
             highest = start.y;
@@ -719,6 +1238,8 @@ class ServerUseLimitTest {
             f.fixture.registrar.register(routes -> {
                 var checks = new CheckManagerListener();
                 checks.registerForwardingEarlyReceivePackets(routes, PacketListenerPriority.LOW);
+                // PacketManager#registerListeners has the break checks judge a dig before its break is predicted.
+                if (breakChecks) routes.registerReceiveListener(PacketListenerPriority.LOW, new PacketPlayerDigging());
                 routes.registerReceiveListener(PacketListenerPriority.LOW, checks);
             });
             clock(f.player, nanos);
@@ -930,6 +1451,63 @@ class ServerUseLimitTest {
             placedByClient.add(support.relative(face));
             receive(frame);
             return sequence;
+        }
+
+        /**
+         * MultiPlayerGameMode#useItemOn with an empty main hand: the main hand's use-on and use pass, then the off
+         * hand's use-on at {@code sequence + 2}.
+         */
+        void recordedUses(BlockPos support, Direction face, Vec3d cursor, int sequence) {
+            recordedUseOn(Hand.MAIN_HAND, support, face, cursor, sequence);
+            ByteBuf use = f.fixture.id(ServerboundPackets.USE_ITEM, "use_item");
+            Wire.writeVarInt(use, Hand.MAIN_HAND.ordinal());
+            Wire.writeVarInt(use, sequence + 1);
+            use.writeFloat(f.player.xRot).writeFloat(f.player.yRot);
+            receive(use);
+            recordedUseOn(Hand.OFF_HAND, support, face, cursor, sequence + 2);
+        }
+
+        private void recordedUseOn(Hand hand, BlockPos support, Direction face, Vec3d cursor, int sequence) {
+            ByteBuf frame = f.fixture.id(ServerboundPackets.USE_ITEM_ON, "use_item_on");
+            Wire.writeVarInt(frame, hand.ordinal());
+            Wire.writeBlockPos(frame, support);
+            Wire.writeVarInt(frame, face.ordinal());
+            frame.writeFloat((float) cursor.x()).writeFloat((float) cursor.y()).writeFloat((float) cursor.z());
+            frame.writeBoolean(false).writeBoolean(false);
+            Wire.writeVarInt(frame, sequence);
+            receive(frame);
+        }
+
+        /** MultiPlayerGameMode#startDestroyBlock's START on {@code pos}. */
+        void dig(BlockPos pos, Direction face) {
+            dig(pos, face, PlayerAction.START_DESTROY_BLOCK);
+        }
+
+        void dig(BlockPos pos, Direction face, PlayerAction action) {
+            receive(f.fixture.encode(
+                    ServerboundPackets.PLAYER_ACTION, new ServerboundPlayerAction(action, pos, face, ++sequence)));
+        }
+
+        void select(int slot) {
+            ByteBuf frame = f.fixture.id(ServerboundPackets.SET_CARRIED_ITEM, "set_carried_item");
+            frame.writeShort(slot);
+            receive(frame);
+        }
+
+        /** LocalPlayer#swing's main-hand punch. */
+        void swing() {
+            receive(f.fixture.id(ServerboundPackets.SWING, "punch"));
+        }
+
+        /** A chest opens and stays open for three ticks. */
+        void openChest() {
+            var packet = new ClientboundOpenScreen(1, "minecraft:generic_9x3");
+            var event = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.OPEN_SCREEN, packet, false);
+            new PacketPlayerWindow().onOpenScreen(event, f.player, packet);
+            event.getTasksAfterSend().forEach(Runnable::run);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 3; tick++) endTick();
         }
 
         /** The position the client sent last, LocalPlayer#xLast. */

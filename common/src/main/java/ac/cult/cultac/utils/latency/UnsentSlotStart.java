@@ -61,7 +61,7 @@ public final class UnsentSlotStart {
         BlockPos position = start.position();
         pending = new Pending(
                 position,
-                player.compensatedWorld.getBlockStateIdAt(position),
+                player.compensatedWorld.clientLevelStateAt(position),
                 ClientMiningState.of(player),
                 localSequence,
                 start.sequence());
@@ -106,13 +106,23 @@ public final class UnsentSlotStart {
         pending = null;
         if (action != PlayerAction.START_DESTROY_BLOCK || dig.position().equals(start.position)) return;
         if (start.carried == null) return;
-        if (player.compensatedWorld.getBlockStateIdAt(start.position) != start.state) return;
+        if (player.compensatedWorld.clientLevelStateAt(start.position) != start.state) return;
         if (BlockBreakSpeed.getBlockDamage(player, start.carried, start.state, start.mining) < 1) return;
         player.compensatedWorld.predictEarlierAction(
                 start.localSequence,
                 start.wireSequence,
                 start.answeredBy,
-                () -> ClientBlockActions.breakBlock(player, start.position));
+                () -> breakInClientLevel(start.position));
+    }
+
+    /** MultiPlayerGameMode#destroyBlock breaks the block the ClientLevel holds. */
+    private void breakInClientLevel(BlockPos position) {
+        player.compensatedWorld.setClientOnlyView(true);
+        try {
+            ClientBlockActions.breakBlock(player, position);
+        } finally {
+            player.compensatedWorld.setClientOnlyView(false);
+        }
     }
 
     public void clear() {

@@ -150,7 +150,7 @@ public class FastBreak extends Check implements BlockBreakListener {
 
     private void updateMaximumBlockDamage() {
         if (targetBlockPosition != null) {
-            int block = player.compensatedWorld.getBlockStateIdAt(targetBlockPosition);
+            int block = player.compensatedWorld.clientLevelStateAt(targetBlockPosition);
             maximumBlockDamage = Math.max(maximumBlockDamage, blockDamage(block));
         }
     }

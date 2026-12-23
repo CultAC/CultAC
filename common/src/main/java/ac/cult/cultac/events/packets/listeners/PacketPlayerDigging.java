@@ -89,6 +89,7 @@ public class PacketPlayerDigging {
                 || action == PlayerAction.STOP_DESTROY_BLOCK
                 || action == PlayerAction.ABORT_DESTROY_BLOCK) {
             BlockPos blockPosition = packet.position();
+            // Minecraft#startAttack and continueAttack dig the block the ClientLevel holds.
             BlockBreak blockBreak = new BlockBreak(
                     player,
                     blockPosition,
@@ -96,7 +97,7 @@ public class PacketPlayerDigging {
                     packet.direction().ordinal(),
                     action,
                     packet.sequence(),
-                    player.compensatedWorld.getBlockStateIdAt(blockPosition));
+                    player.compensatedWorld.clientLevelStateAt(blockPosition));
 
             player.checkManager.onBlockBreak(blockBreak);
 
