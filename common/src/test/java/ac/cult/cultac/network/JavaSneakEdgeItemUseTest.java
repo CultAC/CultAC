@@ -14,6 +14,7 @@ import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -43,6 +44,21 @@ class JavaSneakEdgeItemUseTest {
     void releasingShiftWhileEatingReleasesTheVelocityTheEdgeHid() throws Exception {
         try (var f = new JavaTickFixture()) {
             double hidden = sneakAtTheEdgeWhileEating(f);
+            f.input(LEFT);
+            PredictionResult release = f.tick(new Vec3(EDGE_X + hidden + EATING_SNEAK_INPUT, FLOOR_Y, 0.5), true);
+            assertTrue(exact(release), describe(release));
+            assertEquals(hidden, release.getInitialStartingVel().x, 1.0E-12);
+        }
+    }
+
+    /**
+     * BrushItem#onUseTick ends a use whose ray misses the block without a packet, so a brush the server shows in use
+     * may slow the keys or not, and the edge backs both inputs off to the same position.
+     */
+    @Test
+    void releasingShiftWhileBrushingReleasesTheSlowedVelocityTheEdgeHid() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            double hidden = sneakAtTheEdgeWhileBrushing(f);
             f.input(LEFT);
             PredictionResult release = f.tick(new Vec3(EDGE_X + hidden + EATING_SNEAK_INPUT, FLOOR_Y, 0.5), true);
             assertTrue(exact(release), describe(release));
@@ -112,6 +128,25 @@ class JavaSneakEdgeItemUseTest {
         f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, food);
         f.place(new Vec3(EDGE_X, FLOOR_Y, 0.5), new Vec3(0, GROUNDED_Y, 0));
         f.player.clientItemUse.start(Hand.OFF_HAND, food, ClientItemUseState.duration(food), true);
+        f.input(SNEAK);
+        assertExact(-1, f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.5), true));
+
+        f.input(SNEAK_LEFT);
+        double velocity = 0.0;
+        for (int tick = 0; tick < EDGE_TICKS; tick++) {
+            assertExact(tick, f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.5), true));
+            velocity = (velocity + EATING_SNEAK_INPUT) * GROUND_FRICTION;
+        }
+        return velocity;
+    }
+
+    /** Holds the player at the edge, brushing and sneaking left; returns the x velocity the edge hid. */
+    private static double sneakAtTheEdgeWhileBrushing(JavaTickFixture f) {
+        var brush = ItemUtil.modelItems().stack("minecraft:brush", 1);
+        var storage = f.player.getInventory().inventory.getInventoryStorage();
+        storage.setItem(Inventory.SLOT_OFFHAND, brush);
+        f.place(new Vec3(EDGE_X, FLOOR_Y, 0.5), new Vec3(0, GROUNDED_Y, 0));
+        f.player.clientItemUse.serverFlags(true, Hand.OFF_HAND, brush, brush, List.of());
         f.input(SNEAK);
         assertExact(-1, f.tick(new Vec3(EDGE_X, FLOOR_Y, 0.5), true));
 

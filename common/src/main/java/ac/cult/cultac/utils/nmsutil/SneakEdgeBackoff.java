@@ -64,7 +64,7 @@ public final class SneakEdgeBackoff {
     // back-off and collision land elsewhere.
     private static final Vec3 NOT_SHORTENED = new Vec3(0.0D, 0.0D, 0.0D);
     private static final Vec3 ELSEWHERE = new Vec3(0.0D, 0.0D, 0.0D);
-    // How one reality reproduces the move: by one carry alone, by a carry or a whole delta, by a whole delta, with no
+    // How one reality reproduces the move: by one carry alone, by a carry or another delta, by a whole delta, with no
     // speed and multiplier the client allows, or unknown.
     private static final int CARRIED = 0;
     private static final int CARRIED_OR_WHOLE = 1;
@@ -364,6 +364,9 @@ public final class SneakEdgeBackoff {
      * Adds the carry for {@code movingSlowlyFactor} at the speed LivingEntity#getFrictionInfluencedSpeed gives in water,
      * on the ground or in the air, and at LocalPlayer#modifyInput's item-use multiplier, when one speed the client's
      * sprint state allows and one multiplier its item use allows alone reproduce the move with a shortened delta.
+     * Where the move fits both the slowed and the unslowed input of a use the client owes, which BrushItem#onUseTick may
+     * end unseen, the carry is the slowed one's: an edge that holds the whole move leaves nothing else to tell them
+     * apart.
      * Where the client may or may not be in water, only one of the two may reproduce the move. Returns how the client's
      * speeds and multipliers reproduce the move, with the water state that does above {@code STATE_SHIFT}.
      */
@@ -376,6 +379,7 @@ public final class SneakEdgeBackoff {
             Set<Vec3> out) {
         ClientItemUseState.Snapshot use = context.getItemUse();
         Vec3 found = null;
+        boolean owedFound = false;
         boolean whole = false;
         boolean tried = false;
         boolean elsewhere = true;
@@ -388,6 +392,7 @@ public final class SneakEdgeBackoff {
                 if (u > 0 && itemUse == itemUseMultiplier(use, 0) || u > 1 && itemUse == itemUseMultiplier(use, 1)) {
                     continue;
                 }
+                boolean owed = use.required() && itemUse == use.requiredMultiplier();
                 for (float speed : speeds) {
                     Vec3 carry = deltaMovementFrom(
                             player, result, context, accepted, inWater, itemUse, movingSlowlyFactor, speed);
@@ -403,8 +408,14 @@ public final class SneakEdgeBackoff {
                         continue;
                     }
                     if (carry == null) continue;
-                    if (found != null && !found.equals(carry)) return UNKNOWN;
+                    if (found != null && !found.equals(carry)) {
+                        if (owed == owedFound) return UNKNOWN;
+                        // The unslowed input of a use the client owes fits the move too.
+                        whole = true;
+                        if (owedFound) continue;
+                    }
                     found = carry;
+                    owedFound = owed;
                 }
             }
         }
