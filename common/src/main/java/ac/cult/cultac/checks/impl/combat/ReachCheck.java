@@ -110,6 +110,12 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
     // A Bedrock client's rotation at its last two tick ends, and at the one being ended.
     private float tickYaw, tickPitch, lastTickYaw, lastTickPitch, nextYaw, nextPitch;
 
+    /**
+     * The attacks of one client tick this check queues. Minecraft#handleKeybinds sends an attack for every click
+     * KeyMapping#click counted since the last tick.
+     */
+    public static final int ATTACKS_PER_TICK = 11;
+
     /** Attack packets this tick, every check's targets counted, so each attack's index is its place in the tick. */
     private int attacks;
     /** Client tick ends at which this check measured its attacks. */
@@ -241,7 +247,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
 
         AttackReach reach = AttackReach.capture(player, visibility);
         BedrockAttackPick pick = player.isBedrockMovement() ? bedrockPick(hit, hitPrecision) : null;
-        boolean tooManyAttacks = playerAttackQueue.size() > 10;
+        boolean tooManyAttacks = playerAttackQueue.size() >= ATTACKS_PER_TICK;
         if (!tooManyAttacks) {
             // Queue for next tick for a precise post-rotation check. Vanilla computes
             // the hit result before sending the attack packet; movement and tick-end

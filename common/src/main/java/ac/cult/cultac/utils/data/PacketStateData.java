@@ -14,6 +14,9 @@ public class PacketStateData {
     public boolean teleportedThisClientTick = false;
     // Minecraft#tick sends ServerboundClientTickEndPacket after LocalPlayer#tick, proving whether movement happened.
     public boolean receivedMovementThisClientTick = false;
+    // The use_item_on and use_item packets of this client tick.
+    public int useItemOnsThisClientTick;
+    public int useItemsThisClientTick;
     // This client tick's LocalPlayer#tick start has been applied, and whether LocalPlayer#tick ran in it.
     public boolean localPlayerTickStarted = false;
     public boolean localPlayerTickRan = false;

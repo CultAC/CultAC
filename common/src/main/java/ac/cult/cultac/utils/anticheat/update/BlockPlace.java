@@ -33,6 +33,7 @@ public class BlockPlace {
     boolean replaceClicked;
 
     boolean isCancelled = false;
+    private boolean invalid;
 
     @Getter
     @Setter
@@ -256,8 +257,20 @@ public class BlockPlace {
         return true;
     }
 
+    /** Cancels a placement a check rejects. */
     public void resync() {
         isCancelled = true;
+        invalid = true;
+    }
+
+    /** Cancels a placement the server does not receive, which an unmodified client can make. */
+    public void withhold() {
+        isCancelled = true;
+    }
+
+    /** Whether a check rejected the placement. */
+    public boolean isInvalid() {
+        return invalid;
     }
 
     public Vector3dm getClickedLocation() {

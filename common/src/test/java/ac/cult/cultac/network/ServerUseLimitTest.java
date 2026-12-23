@@ -18,10 +18,12 @@ import ac.cult.cultac.checks.impl.breaking.AirLiquidBreak;
 import ac.cult.cultac.checks.impl.breaking.FastBreak;
 import ac.cult.cultac.checks.impl.breaking.PositionBreakA;
 import ac.cult.cultac.checks.impl.breaking.WrongBreak;
+import ac.cult.cultac.checks.impl.combat.ReachCheck;
 import ac.cult.cultac.checks.impl.groundspoof.NoFallExecutor;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsL;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.scaffolding.AirLiquidPlace;
+import ac.cult.cultac.checks.impl.scaffolding.FabricatedPlace;
 import ac.cult.cultac.checks.impl.visibility.BreakVisibility;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerDigging;
@@ -732,7 +734,9 @@ class ServerUseLimitTest {
             s.f.player.yRot = PITCH_AT_BESIDE;
             s.move(START, true);
             s.endTick();
+            int before = s.f.player.cancelledPackets.get();
             s.place(PLACED_BESIDE, Direction.UP);
+            assertEquals(before + 1, s.f.player.cancelledPackets.get());
             s.endTick();
             assertTrue(s.flags.containsKey("AirLiquidPlace"), s.flags.toString());
         }
@@ -930,16 +934,90 @@ class ServerUseLimitTest {
         }
     }
 
+    // Minecraft#tick keeps running while the connection stalls, and the uses its ticks queued reach the server within
+    // one of its windows. KeyMapping#click counts every key repeat of a held use key.
     @Test
-    void withheldUsesCountAsCancelledPackets() throws Exception {
+    void aStalledClientsHeldUsePastTheLimitIsNoInvalidPacket() throws Exception {
         try (var s = new Session(2)) {
             s.settle();
-            for (int use = 0; use < 9; use++) s.use();
             int before = s.f.player.cancelledPackets.get();
-            for (int use = 0; use < 5; use++) s.use();
+            for (int tick = 0; tick < 156; tick++) {
+                s.use();
+                s.queuedTickEnd();
+            }
 
             assertEquals(9, s.usesHandled);
-            assertEquals(before + 5, s.f.player.cancelledPackets.get());
+            assertEquals(before, s.f.player.cancelledPackets.get());
+        }
+    }
+
+    // The first withheld placement leaves its block in the client's world. The look the client holds then hits its side,
+    // where a block would be in the player's own way, and MultiPlayerGameMode#useItemOn sends each click there.
+    @Test
+    void aStalledClientsHeldPlacementPastTheLimitIsNoInvalidPacket() throws Exception {
+        for (int servers : new int[] {AIR, LAVA}) {
+            try (var s = new Session(2)) {
+                s.f.player.checkManager.getCheck(AirLiquidPlace.class).setEnabled(true);
+                s.f.player.compensatedWorld.updateBlock(PLACED_BESIDE, servers);
+                s.settle();
+                s.f.player.yRot = PITCH_AT_BESIDE;
+                s.move(START, true);
+                s.endTick();
+                for (int use = 0; use < 9; use++) s.use();
+                s.queuedTickEnd();
+                int before = s.f.player.cancelledPackets.get();
+                s.place(BESIDE, Direction.UP);
+                s.queuedTickEnd();
+                for (int tick = 0; tick < 156; tick++) {
+                    assertTrue(s.f.player.compensatedWorld.holdsSupportServerLacks(PLACED_BESIDE));
+                    s.place(PLACED_BESIDE, Direction.WEST);
+                    s.queuedTickEnd();
+                }
+
+                assertEquals(0, s.placesHandled);
+                assertEquals(before, s.f.player.cancelledPackets.get());
+                assertTrue(s.flags.isEmpty(), s.flags.toString());
+            }
+        }
+    }
+
+    @Test
+    void aRejectedPlacementOnABlockOnlyTheClientHoldsStillCounts() throws Exception {
+        try (var s = new Session(2)) {
+            s.f.player.checkManager.getCheck(AirLiquidPlace.class).setEnabled(true);
+            s.f.player.checkManager.getCheck(FabricatedPlace.class).setEnabled(true);
+            s.f.player.compensatedWorld.updateBlock(PLACED_BESIDE, LAVA);
+            s.settle();
+            s.f.player.yRot = PITCH_AT_BESIDE;
+            s.move(START, true);
+            s.endTick();
+            for (int use = 0; use < 9; use++) s.use();
+            s.place(BESIDE, Direction.UP);
+            assertTrue(s.f.player.compensatedWorld.holdsSupportServerLacks(PLACED_BESIDE));
+            int before = s.f.player.cancelledPackets.get();
+            s.place(PLACED_BESIDE, Direction.WEST);
+            assertEquals(before, s.f.player.cancelledPackets.get());
+            for (int place = 0; place < 10; place++) s.place(PLACED_BESIDE, Direction.WEST, 3);
+            assertEquals(Integer.valueOf(10), s.flags.get("FabricatedPlace"), s.flags.toString());
+            assertTrue(s.f.player.cancelledPackets.get() > before);
+        }
+    }
+
+    // Minecraft#startUseItem sends at most one use_item and one use_item_on for each hand per click.
+    @Test
+    void usesWithheldPastATicksClicksCountAsCancelledPackets() throws Exception {
+        try (var s = new Session(2)) {
+            s.settle();
+            s.f.player.yRot = PITCH_AT_BESIDE;
+            int before = s.f.player.cancelledPackets.get();
+            for (int use = 0; use < 40; use++) s.use();
+            assertEquals(9, s.usesHandled);
+            assertEquals(before + 40 - 2 * ReachCheck.ATTACKS_PER_TICK, s.f.player.cancelledPackets.get());
+
+            before = s.f.player.cancelledPackets.get();
+            for (int place = 0; place < 40; place++) s.place(BESIDE, Direction.UP);
+            assertEquals(0, s.placesHandled);
+            assertEquals(before + 40 - 2 * ReachCheck.ATTACKS_PER_TICK, s.f.player.cancelledPackets.get());
         }
     }
 
@@ -1346,12 +1424,17 @@ class ServerUseLimitTest {
 
         /** A click on the middle of {@code face} of {@code support}; its sequence. */
         int place(BlockPos support, Direction face) {
+            return place(support, face, 0);
+        }
+
+        /** {@link #place(BlockPos, Direction)}, the clicked point {@code above} blocks higher. */
+        int place(BlockPos support, Direction face, float above) {
             ByteBuf frame = f.fixture.id(ServerboundPackets.USE_ITEM_ON, "use_item_on");
             Wire.writeVarInt(frame, Hand.MAIN_HAND.ordinal());
             Wire.writeBlockPos(frame, support);
             Wire.writeVarInt(frame, face.ordinal());
             frame.writeFloat(0.5F + 0.5F * face.getStepX())
-                    .writeFloat(0.5F + 0.5F * face.getStepY())
+                    .writeFloat(0.5F + 0.5F * face.getStepY() + above)
                     .writeFloat(0.5F + 0.5F * face.getStepZ());
             frame.writeBoolean(false).writeBoolean(false);
             Wire.writeVarInt(frame, ++sequence);
@@ -1437,6 +1520,13 @@ class ServerUseLimitTest {
             } catch (Exception e) {
                 throw new IllegalStateException(e);
             }
+        }
+
+        /** The end of a client tick whose packets reach the server together with the next tick's. */
+        void queuedTickEnd() {
+            aheadOfTheClock();
+            f.fixture.channel.writeInbound(f.fixture.id(ServerboundPackets.CLIENT_TICK_END, "client_tick_end"));
+            serverReads();
         }
 
         /** The client's tick end, then the server's: its block updates and acknowledgement, and the pings now due. */

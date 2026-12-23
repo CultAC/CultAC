@@ -11,6 +11,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.bedrock.player.BedrockPlayerState;
 import ac.cult.cultac.checks.impl.combat.BedrockEntityReach;
+import ac.cult.cultac.checks.impl.combat.ReachCheck;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
@@ -169,6 +170,41 @@ class CorrectionWindowActionsTest {
             s.player.blockActionReconciler.serverAckSent(s.sequence);
             assertEquals(List.of(s.menuSlot(Inventory.HOTBAR_OFFSET)),
                     slots(s.output()).stream().map(InventoryPackets.Slot::slot).toList());
+        }
+    }
+
+    // Minecraft#handleKeybinds repeats a held use once rightClickDelay runs out.
+    @Test
+    void aStalledClientsHeldUseWithheldForTheCorrectionIsNoInvalidPacket() throws Exception {
+        try (var s = new Setup()) {
+            s.pendCorrection();
+            for (int tick = 0; tick < 400; tick++) {
+                if (tick % 4 == 0) assertTrue(s.useItemOn(IN_FRONT).isCancelled());
+                assertTrue(s.move(.5, 64, .5).isCancelled());
+                s.endTick();
+            }
+            assertEquals(0, s.player.cancelledPackets.get());
+        }
+    }
+
+    @Test
+    void useItemOnsPastATicksClicksStillCountWhileACorrectionIsUnanswered() throws Exception {
+        try (var s = new Setup()) {
+            s.pendCorrection();
+            for (int use = 0; use < 111; use++) assertTrue(s.useItemOn(IN_FRONT).isCancelled());
+            assertEquals(111 - 2 * ReachCheck.ATTACKS_PER_TICK, s.player.cancelledPackets.get());
+        }
+    }
+
+    @Test
+    void usesOnABlockOnlyTheClientHoldsStillCountPastATicksClicks() throws Exception {
+        try (var s = new Setup()) {
+            s.holdStone();
+            var clicked = new BlockPos(0, 65, 1);
+            s.player.compensatedWorld.holdClientOnly(clicked, state("stone"), ++s.sequence);
+            assertTrue(s.player.compensatedWorld.holdsBlockServerLacks(clicked));
+            for (int use = 0; use < 30; use++) assertTrue(s.useItemOn(clicked, Direction.UP).isCancelled());
+            assertEquals(30 - 2 * ReachCheck.ATTACKS_PER_TICK, s.player.cancelledPackets.get());
         }
     }
 
@@ -331,11 +367,35 @@ class CorrectionWindowActionsTest {
         }
 
         PacketReceiveEvent<ServerboundUseItemOn> useItemOn(BlockPos pos) {
+            return useItemOn(pos, Direction.SOUTH);
+        }
+
+        PacketReceiveEvent<ServerboundUseItemOn> useItemOn(BlockPos pos, Direction face) {
             var packet = new ServerboundUseItemOn(
-                    Hand.MAIN_HAND, pos, Direction.SOUTH, new Vec3d(.5, .5, 0), false, false, ++sequence);
+                    Hand.MAIN_HAND,
+                    pos,
+                    face,
+                    face == Direction.UP ? new Vec3d(.5, 1, .5) : new Vec3d(.5, .5, 0),
+                    false,
+                    false,
+                    ++sequence);
             var event = route(ServerboundPackets.USE_ITEM_ON, packet);
             if (!event.isCancelled()) listener.onUseItemOn(event, player, packet);
             return event;
+        }
+
+        // A movement the engine sets back leaves the correction unanswered.
+        void pendCorrection() {
+            assertTrue(move(.5, 64, 3.5).isCancelled());
+            assertTrue(player.getSetbackTeleportUtil().isPendingSetback());
+            endTick();
+        }
+
+        void holdStone() {
+            SimItemStack stone = ItemUtil.modelItems().stack("minecraft:stone", 64);
+            serverSlot(Inventory.HOTBAR_OFFSET, stone);
+            player.getInventory().inventory.getInventoryStorage().setItem(Inventory.HOTBAR_OFFSET, stone);
+            player.getInventory().selectHotbarSlot(0);
         }
 
         PacketReceiveEvent<ServerboundInteract> interact() {

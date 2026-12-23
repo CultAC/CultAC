@@ -25,7 +25,7 @@ public class AirLiquidPlace extends BlockPlaceCheck {
         // A block only the client holds is the support its placement was made against; the server resolves the use
         // against its own liquid there, so the use goes no further.
         if (player.compensatedWorld.holdsSupportServerLacks(place.getPlacedAgainstBlockLocation())) {
-            if (shouldModifyPackets() && shouldCancel()) place.resync();
+            if (shouldModifyPackets() && shouldCancel()) place.withhold();
             return;
         }
         int placeAgainst = player.compensatedWorld.getBlockStateIdAt(place.getPlacedAgainstBlockLocation());
