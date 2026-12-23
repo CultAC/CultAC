@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
 import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerWindow;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -36,6 +37,7 @@ import java.util.Map;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /**
@@ -57,6 +59,7 @@ class JavaUncontrolledMountVelocityTest {
     private static final Vec3 FALL = new Vec3(0, -0.0783739241897089, 0);
 
     private static final short STEP = 600;
+    private static final double GROUND_FRICTION = 0.6F * 0.91F;
 
     static Stream<Arguments> saddleCases() {
         List<Arguments> cases = new ArrayList<>();
@@ -262,6 +265,58 @@ class JavaUncontrolledMountVelocityTest {
             assertFalse(f.player.compensatedEntities.getEntity(BOAT).deltaMovement.equals(Vec3.ZERO));
             assertTrue(exact(f.tick(BESIDE, true)));
             assertEquals(Vec3.ZERO, f.player.compensatedEntities.getEntity(BOAT).deltaMovement);
+        }
+    }
+
+    /**
+     * Saddled while it still steps along a server move: each travel starts from the motion the horse kept, ends on the
+     * floor and is carried into the interpolation target the horse's moves report, until the last step. The motion is
+     * the one a recorded 1.21.11 hand-over shows.
+     */
+    @ParameterizedTest(name = "{0} saddled {1} steps into the move")
+    @CsvSource({"V_1_21_11, 0", "V_1_21_11, 1", "V_26_2, 0", "V_26_2, 1"})
+    void aHorseSaddledDuringAStepKeepsItsMotion(ClientVersion version, int stepsBefore) throws Exception {
+        try (var f = fixture(version)) {
+            VehicleGround ground = enabled(f, VehicleGround.class);
+            VehicleOffset offset = enabled(f, VehicleOffset.class);
+            f.place(START.add(0, 1, 0), Vec3.ZERO);
+            addTamedHorse(f);
+            f.setPassengers(HORSE, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            Vec3 motion = new Vec3(0.027747142839630001, FALL.y, 0.048210881);
+            f.entityMotion(HORSE, motion);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            motion = horse(f).deltaMovement;
+            send(
+                    f,
+                    ClientboundPackets.MOVE_ENTITY,
+                    new ClientboundMoveEntity(
+                            HORSE, new EntityDelta.Linear(STEP, (short) 0, (short) 0), 0, 0, true, true, false));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < stepsBefore; tick++) f.rideTick();
+            openMountScreen(f);
+            click(
+                    f,
+                    HOTBAR_0,
+                    WindowClickType.QUICK_MOVE,
+                    Map.of(0, saddleItem(), HOTBAR_0, SimItemStack.EMPTY),
+                    SimItemStack.EMPTY);
+
+            Vec3 travel = new Vec3(motion.x, 0, motion.z);
+            Vec3 report = START.add(STEP / 4096.0, 0, 0);
+            Vec3 carried = Vec3.ZERO;
+            for (int step = stepsBefore; step < 5; step++) {
+                carried = carried.add(travel);
+                // Through the second step the move reports the target, which holds the travel of the ticks before.
+                Vec3 at = step < 2 ? report.add(carried.subtract(travel)) : report.add(carried);
+                PredictionResult result = f.rideTick(at, true);
+                assertFalse(result.hasFlag(VehicleOffset.class), "step " + step + " " + describe(result));
+                assertEquals(0, ground.violations, "step " + step);
+                travel = travel.multiply(GROUND_FRICTION, 0, GROUND_FRICTION);
+                if (travel.x < 0.003) travel = new Vec3(0, 0, travel.z);
+                if (travel.z < 0.003) travel = new Vec3(travel.x, 0, 0);
+            }
+            assertEquals(0, offset.violations);
         }
     }
 

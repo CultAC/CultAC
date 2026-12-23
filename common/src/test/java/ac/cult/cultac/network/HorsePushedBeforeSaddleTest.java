@@ -43,7 +43,7 @@ import org.junit.jupiter.params.provider.EnumSource;
  * moved 64 blocks along x and 32 along z onto the fixture's floor.
  */
 class HorsePushedBeforeSaddleTest {
-    private static final int HORSE = 1236;
+    static final int HORSE = 1236;
     private static final Vec3 HORSE_AT = new Vec3(0.5, FLOOR_Y, 3.5);
     /** The rider's walk toward the horse, one client tick each; the last is the tick it sends the interact. */
     private static final double[] WALK = {
@@ -187,7 +187,7 @@ class HorsePushedBeforeSaddleTest {
     }
 
     /** The mount screen with a saddle in the first hotbar slot, shift-clicked into the empty saddle slot. */
-    private static void saddle(JavaTickFixture f) {
+    static void saddle(JavaTickFixture f) {
         var open = new ClientboundMountScreenOpen(WINDOW, 0, HORSE);
         var openEvent = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.MOUNT_SCREEN_OPEN, open, false);

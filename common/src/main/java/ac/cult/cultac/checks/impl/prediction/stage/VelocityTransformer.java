@@ -37,6 +37,8 @@ public class VelocityTransformer {
 
     /** The reason of the step that adds LivingEntity#jumpFromGround's sprint boost to the jump before it. */
     public static final String SPRINT_JUMP_REASON = "Jumping sprinting";
+    /** A ridden living root's travel input from the keys its rider holds. */
+    public static final String RIDEABLE_INPUT_REASON = "rideable input";
     public static final String LIQUID_JUMP_REASON = "LivingEntity#jumpInLiquid";
 
     public List<PredVector> generateMovementVectors(CultPlayer player, List<PredVector> input) {
@@ -333,7 +335,7 @@ public class VelocityTransformer {
         }
         for (PredVector vector : input) {
             for (Vec3 inputVector : inputVectors) {
-                addDistinctPredVector(transformed, vector.add(inputVector, "rideable input"));
+                addDistinctPredVector(transformed, vector.add(inputVector, RIDEABLE_INPUT_REASON));
             }
         }
         return transformed;

@@ -3,9 +3,13 @@ package ac.cult.cultac.utils.latency;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.prediction.integration.BedrockVehiclePredictionState;
 import ac.cult.cultac.bedrock.prediction.state.BedrockHorseProperties;
+import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
+import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -23,6 +27,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
 import ac.cult.cultac.utils.debug.Debuggable;
 import ac.cult.cultac.utils.math.Vec3;
+import ac.cult.cultac.utils.nmsutil.Collisions;
 import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import java.util.ArrayList;
@@ -662,24 +667,81 @@ public final class CompensatedVehicleState implements Debuggable {
      * into the target on the next tick.
      */
     private void acceptSaddleHandOverMove(PredictionResult result, @Nullable PacketEntity vehicle) {
-        if (!isSaddleHandOverActiveFor(vehicle)
-                || !hasActiveServerPath(vehicle)
-                || result.getSimulationContext().getStart() == null) {
-            return;
-        }
+        if (vehicle == null || result.getSimulationContext().getStart() == null) return;
         Vec3 start = result.getSimulationContext().getStart();
-        Vec3 report = start.add(result.getTarget());
-        if (report.distanceTo(vehicle.newPacketLocation.targetPosition()) > SADDLE_HAND_OVER_REPORT_EPSILON) {
-            return;
-        }
-        result.removeFlags(VehicleOffset.class);
-        Vec3 travel = result.getAcceptedClosestToTarget();
-        result.setProfilePredictionVector(travel);
+        if (!reportsHandOverTarget(vehicle, start.add(result.getTarget()))) return;
+        Vec3 travel = acceptHandOverTravel(result);
         saddleHandOverTravelClientTick = player.packetStateData.acceptedClientTick;
         saddleHandOverTravel = new Vec3(travel.x, travel.y, travel.z);
         saddleHandOverPhysicalEnd = start.add(saddleHandOverTravel);
         saddleHandOverBoatYaw =
                 isHandOverBoat(vehicle) ? BoatTransform.predictedBoatYaw(player, result) : Float.NaN;
+    }
+
+    /** Whether {@code report}, the position of a move of {@code vehicle}, is the target of the path it still follows. */
+    public boolean reportsHandOverTarget(@Nullable PacketEntity vehicle, Vec3 report) {
+        return isSaddleHandOverActiveFor(vehicle)
+                && hasActiveServerPath(vehicle)
+                && report.distanceTo(vehicle.newPacketLocation.targetPosition()) <= SADDLE_HAND_OVER_REPORT_EPSILON;
+    }
+
+    /**
+     * The root's own travel under {@code result}, whose move reported the interpolation target. That report says
+     * nothing about the travel, so it is Entity#collide's answer to the delta movement and the held keys' input.
+     * {@code result} commits that travel.
+     */
+    public Vec3 acceptHandOverTravel(PredictionResult result) {
+        result.removeFlags(VehicleOffset.class);
+        Vec3 travel = handOverTravel(result);
+        result.setProfilePredictionVector(travel);
+        return travel;
+    }
+
+    private Vec3 handOverTravel(PredictionResult result) {
+        SimulationContext context = result.getSimulationContext();
+        PredVector start = result.getInitialStartingVel();
+        MovementTrace trace = result.getValidMovements().getClosestTrace();
+        // Without the held keys, the input nearest the report stands in for them.
+        boolean known = context.getVehicle().isBoat() || start.hasReason(VelocityTransformer.RIDEABLE_INPUT_REASON);
+        if (!known) {
+            Vec3 closest = result.getAcceptedClosestToTarget();
+            return new Vec3(closest.x, closest.y, closest.z);
+        }
+        Vec3 delta = trace.preCollisionMovement();
+        return Collisions.collideWithStepComparison(
+                        player,
+                        context.getFromActualPose(),
+                        delta.x,
+                        delta.y,
+                        delta.z,
+                        Collisions.getAxisStepOrder(delta),
+                        List.of(),
+                        context.getLastOnGround().determineOptimistically())
+                .movement();
+    }
+
+    /** Whether the last client tick's move of {@code vehicle} reported the target of the path it still follows. */
+    public boolean reportedHandOverTargetLastTick(PacketEntity vehicle) {
+        return saddleHandOverTravel != null
+                && saddleHandOverTravelClientTick + 1 == player.packetStateData.acceptedClientTick
+                && isSaddleHandOverActiveFor(vehicle)
+                && hasActiveServerPath(vehicle);
+    }
+
+    /** The travel {@link #reportedHandOverTargetLastTick} left the root with. */
+    public Vec3 lastHandOverTravel() {
+        return saddleHandOverTravel;
+    }
+
+    /** Leaves the root where {@code travel} took it in place of {@link #lastHandOverTravel()}. */
+    public void replaceHandOverTravel(PacketEntity vehicle, Vec3 travel) {
+        saddleHandOverPhysicalEnd = saddleHandOverPhysicalEnd.subtract(saddleHandOverTravel).add(travel);
+        saddleHandOverTravel = travel;
+        Vec3 end = saddleHandOverPhysicalEnd;
+        vehicle.moveLocallyControlledRoot(
+                GetBoundingBox.getPacketEntityBoundingBox(player, end.x, end.y, end.z, vehicle),
+                vehicle.clientPhysicalYaw,
+                vehicle.clientPhysicalPitch);
     }
 
     /**

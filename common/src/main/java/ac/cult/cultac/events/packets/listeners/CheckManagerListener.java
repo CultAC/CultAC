@@ -758,6 +758,11 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (root != null) {
             // Through 26.2 AbstractBoat#tick takes getStatus() and runs super.tick()'s fluid update before its own
             // InterpolationHandler#interpolate moves the boat. From 26.3 Entity#commonTick interpolates before tick().
+            if (tickMove) {
+                player.checkManager
+                        .getSimulationProcessor()
+                        .settleHandOverTravel(root, newPos, packet.yaw(), packet.pitch());
+            }
             boolean interpolatesBeforeBoatTick = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3);
             if (tickMove && interpolatesBeforeBoatTick) interpolateBeforeLocalTravel(player, root);
             if (tickMove && root.isBoat()) player.boatData.tick(player);

@@ -86,6 +86,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.enums.Pose;
+import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.lists.EvictingQueue;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.math.CultMath;
@@ -100,6 +101,7 @@ import ac.cult.cultac.utils.nmsutil.NextTickVelocityDeriver;
 import ac.cult.cultac.utils.nmsutil.PassengerRideTick;
 import ac.cult.cultac.utils.nmsutil.ReusableVelocitySet;
 import ac.cult.cultac.utils.nmsutil.RideTickStuckContact;
+import ac.cult.cultac.utils.nmsutil.RootVehicleInterpolationCollision;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -152,6 +154,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private boolean preferInFlight;
     // A tick without a position is judged by the prediction that probes it.
     private boolean judgesProbe;
+    /** The travels the last vehicle move may hide, and the starting velocities it left. */
+    private List<HandOverTravel> handOverTravels = List.of();
+
+    private Set<Vec3> handOverVelocities = Set.of();
     private PredictionResult lastSentLookProbe;
     // Whether the prediction under way is judged against a position the client sent.
     private boolean predictingReportedMove;
@@ -758,17 +764,109 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             }
         }
 
+        List<HandOverTravel> travels = this.possibleHandOverTravels(positionUpdate);
         PredictionResult result = this.callPrediction(
                 positionUpdate.getTo(),
                 positionUpdate.getFrom(),
                 positionUpdate.isOnGround(),
                 positionUpdate.getXRot(),
                 positionUpdate.getYRot());
+        this.handOverTravels = result == null ? List.of() : travels;
+        if (!travels.isEmpty()) this.handOverVelocities = Set.copyOf(this.validPlayerStartingVels);
         if (positionUpdate.isHasOnGround()) {
             this.lastOnGround = DesyncStatus.fromBoolean(positionUpdate.isOnGround());
         }
 
         return result;
+    }
+
+    /** A travel a root may have made while its move reported its interpolation target, and what it leaves. */
+    private record HandOverTravel(Vec3 travel, PredictionResult result, PredictionCommit commit) {}
+
+    /**
+     * The travel from each velocity the root may start with, when its move reports the interpolation target: that move
+     * tells none of them apart. Empty when one velocity is left.
+     */
+    private List<HandOverTravel> possibleHandOverTravels(VehiclePositionUpdate update) {
+        CompensatedVehicleState vehicles = this.player.compensatedEntities.vehicles;
+        Set<Vec3> starts = this.validPlayerStartingVels;
+        if (starts.size() < 2
+                || this.player.isBedrockMovement()
+                || !vehicles.reportsHandOverTarget(this.currentPredictionVehicle(), update.getTo())) return List.of();
+        MovementProfile profile = MovementProfiles.forPlayer(this.player);
+        List<HandOverTravel> travels = new ArrayList<>(starts.size());
+        try {
+            for (Vec3 start : List.copyOf(starts)) {
+                this.validPlayerStartingVels = new HashSet<>(Set.of(start));
+                PredictionResult result =
+                        this.probeVehicleMove(update.getFrom(), update.getTo(), update.getXRot(), update.getYRot());
+                Vec3 travel = vehicles.acceptHandOverTravel(result);
+                travels.add(new HandOverTravel(
+                        travel,
+                        result,
+                        MovementEngines.requireForProfile(profile)
+                                .commitNextTick(this.player, result, this.lastPrediction, travel, this.profileCarry)));
+            }
+        } finally {
+            this.validPlayerStartingVels = starts;
+        }
+        return travels;
+    }
+
+    /**
+     * Before {@code root} steps along the path whose target its last move reported: of the travels that move may hide,
+     * the root made the one this move, {@code report}, follows from. InterpolationHandler#interpolate carries the travel
+     * into the target, which the root reports until the last step and starts its next travel from after it.
+     */
+    public void settleHandOverTravel(PacketEntity root, Vec3 report, float xRot, float yRot) {
+        List<HandOverTravel> travels = this.handOverTravels;
+        this.handOverTravels = List.of();
+        CompensatedVehicleState vehicles = this.player.compensatedEntities.vehicles;
+        if (travels.isEmpty()
+                || !vehicles.reportedHandOverTargetLastTick(root)
+                || !this.handOverVelocities.equals(this.validPlayerStartingVels)) return;
+        PredictionCommit committed = this.getCurrentPredictionCommit();
+        PredictionResult last = this.lastPrediction;
+        HandOverTravel made = null;
+        try {
+            double best = this.missedBy(root, vehicles.lastHandOverTravel(), report, xRot, yRot);
+            for (HandOverTravel travel : travels) {
+                this.applyProfileCommit(travel.commit());
+                this.lastPrediction = travel.result();
+                double missed = this.missedBy(root, travel.travel(), report, xRot, yRot);
+                if (missed >= best) continue;
+                best = missed;
+                made = travel;
+            }
+        } finally {
+            this.applyProfileCommit(committed);
+            this.lastPrediction = last;
+        }
+        if (made == null) return;
+        this.applyProfileCommit(made.commit());
+        this.lastPrediction = made.result();
+        vehicles.replaceHandOverTravel(root, made.travel());
+    }
+
+    /** How far {@code report} is from the moves {@code root} can send after {@code travel}. */
+    private double missedBy(PacketEntity root, Vec3 travel, Vec3 report, float xRot, float yRot) {
+        Vec3 target = root.newPacketLocation.targetPosition();
+        if (RootVehicleInterpolationCollision.shouldShiftRootInterpolationTarget(this.player, root, target, travel)) {
+            target = target.add(travel);
+        }
+        if (root.newPacketLocation.remainingPathTicks() > 1) return report.distanceTo(target);
+        PredictionResult result = this.probeVehicleMove(target, report, xRot, yRot);
+        return result.getTarget().distanceTo(result.getAcceptedClosestToTarget());
+    }
+
+    private PredictionResult probeVehicleMove(Vec3 from, Vec3 to, float xRot, float yRot) {
+        this.judgesProbe = true;
+        try {
+            return this.callPrediction(
+                    to.subtract(from), from, to, true, xRot, yRot, null, MovementProfiles.forPlayer(this.player));
+        } finally {
+            this.judgesProbe = false;
+        }
     }
 
     // The client tick of the last Bedrock input, whether the player has died since one arrived, and whether a
