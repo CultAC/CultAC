@@ -2150,6 +2150,21 @@ public class PacketEntity {
         clientPositionChanged();
     }
 
+    /** Bat#isResting: the resting flag of the metadata the client has applied for a bat. */
+    public boolean batResting;
+
+    /**
+     * Bat#tick's end for a resting bat, which hangs it from the block above its feet's cell whatever its interpolation
+     * step left. The next InterpolationHandler#interpolate carries that move into its target.
+     */
+    public void hangRestingBat(CultPlayer player) {
+        if (!batResting || !clientPhysicalPositionExact) return;
+        Vec3 at = clientPhysicalPosition;
+        double y = CultMath.floor(at.y) + 1.0D - (double) BoundingBoxSize.getHeight(player, this);
+        if (y == at.y) return;
+        applyClientPosition(player, GetBoundingBox.getPacketEntityBoundingBox(player, at.x, y, at.z, this), null);
+    }
+
     public void setPassengerPosition(CultPlayer player, SimpleCollisionBox box) {
         if (player.isBedrockMovement() || player.getClientVersion().isOlderThan(ClientVersion.V_26_3)) {
             setPositionRaw(box);

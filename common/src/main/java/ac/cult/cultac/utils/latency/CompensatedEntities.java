@@ -1734,6 +1734,9 @@ public class CompensatedEntities {
             if (WatchableIndexUtil.value(watchableObjects, 16) instanceof Byte value)
                 spider.actionClimbing = (value & 1) != 0;
         }
+        if (entity.type == EntityTypeIds.BAT && WatchableIndexUtil.value(watchableObjects, 16) instanceof Byte value) {
+            entity.batResting = (value & 1) != 0;
+        }
         if (entity instanceof PacketEntityInteraction interaction) {
             if (WatchableIndexUtil.value(watchableObjects, 8) instanceof Float value) interaction.actionWidth = value;
             if (WatchableIndexUtil.value(watchableObjects, 9) instanceof Float value) interaction.actionHeight = value;
