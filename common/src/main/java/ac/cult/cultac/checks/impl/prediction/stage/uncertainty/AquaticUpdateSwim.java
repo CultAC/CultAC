@@ -34,6 +34,8 @@ public class AquaticUpdateSwim implements UncertaintyHandler {
         if (!exactInput && !context.getWorldData().isInWater()) return start;
         // Player#travel adjusts deltaMovement towards the look angle only while Entity#isSwimming is set.
         if (!player.isBedrockMovement() && !context.getWorldData().isSwimming()) return start;
+        // Player#causeExtraKnockback damps deltaMovement and clears the sprint together, before Entity#updateSwimming.
+        if (!player.isBedrockMovement() && start.getAttackSlows() > 0) return start;
 
         double lookYAmount = ReachUtils.getLook(
                         player,
