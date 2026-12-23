@@ -5,6 +5,7 @@ import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Riptide;
+import ac.cult.cultac.checks.impl.prediction.stage.world.WorldData;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.data.KnownInput;
@@ -720,26 +721,57 @@ public class VelocityTransformer {
     private List<PredVector> applyPushedMovementThreshold(
             CultPlayer player, List<PredVector> input, boolean abilityFlying) {
         ClientVersion version = simulationContext.getVersion();
+        boolean closestSpace = glidesFromClosestSpace();
+        List<PredVector> outputs = new ArrayList<>(closestSpace ? 2 * input.size() : input.size());
         // Player#isPushedByFluid is false in flight.
         if (abilityFlying) {
-            return applyMovementThreshold(input, version, true);
+            for (int i = 0; i < input.size(); i++) {
+                PredVector vector = input.get(i);
+                outputs.add(applyMovementThreshold(vector, version, true));
+                if (closestSpace) outputs.add(applyMovementThreshold(towardsClosestSpace(vector), version, true));
+            }
+            return outputs;
         }
 
-        List<PredVector> outputs = new ArrayList<>(input.size());
         boolean noCurrent = false;
         for (int i = 0; i < input.size(); i++) {
             PredVector vector = input.get(i);
             if (!mayFallUnderMovementThreshold(vector, version)) {
                 outputs.add(vector);
+                if (closestSpace) outputs.add(towardsClosestSpace(vector));
                 continue;
             }
 
             // Whether any current is added depends on the start box alone, not on the starting velocity.
-            Vec3 pushed = noCurrent ? vector : addFluidCurrents(player, vector);
+            PredVector pushed = noCurrent ? vector : addFluidCurrents(player, vector);
             noCurrent = pushed == vector;
             outputs.add(applyMovementThreshold(vector, pushed, version, true));
+            if (closestSpace) {
+                outputs.add(applyMovementThreshold(
+                        towardsClosestSpace(vector), towardsClosestSpace(pushed), version, true));
+            }
         }
         return outputs;
+    }
+
+    /** Whether LocalPlayer#moveTowardsClosestSpace moves a glider; InsideBlock holds the push of any other travel. */
+    private boolean glidesFromClosestSpace() {
+        return simulationContext.getVehicle() == null
+                && simulationContext.usesFallFlyingMovement()
+                && simulationContext.getWorldData().isMightBeInBlock()
+                && !simulationContext.getWorldData().mustBeInLiquid();
+    }
+
+    /**
+     * The velocity LocalPlayer#moveTowardsClosestSpace leaves of {@code vector}: 0.1 on each axis it pushes.
+     * LocalPlayer#aiStep runs it before LivingEntity#aiStep tests the movement threshold.
+     */
+    private PredVector towardsClosestSpace(PredVector vector) {
+        WorldData world = simulationContext.getWorldData();
+        int stepX = world.getClosestSpaceStepX();
+        int stepZ = world.getClosestSpaceStepZ();
+        return vector.withXYZOrSelf(
+                stepX == 0 ? vector.x : 0.1 * stepX, vector.y, stepZ == 0 ? vector.z : 0.1 * stepZ, "closest space");
     }
 
     /** Whether a water (at most 0.014) and lava (at most 0.007) current can leave an axis under the threshold. */

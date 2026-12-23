@@ -25,7 +25,7 @@ public class InsideBlock implements UncertaintyHandler {
         return !mightBePushed(context);
     }
 
-    /** ElytraTransform glides from the pushed velocity, so a certain fall-flying travel is not pushed here. */
+    /** VelocityTransformer pushes the start of a glide, so a certain fall-flying travel is not pushed here. */
     private static boolean mightBePushed(SimulationContext context) {
         return context.getWorldData().isMightBeInBlock()
                 && !(context.usesFallFlyingMovement() && !context.getWorldData().maybeInLiquid());
