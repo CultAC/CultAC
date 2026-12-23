@@ -54,6 +54,13 @@ public class Sneaking implements UncertaintyHandler {
                                     player, context, result.getInitialStartingVel(), shifted, start, pushes, end);
                 }
             } else {
+                if (hidesNothing(lastResult, lastOnEdge, start)) {
+                    double[] shift =
+                            SneakEdgeBackoff.backOffShift(player, context, result.getInitialStartingVel(), start, end);
+                    if (shift != null && SneakEdgeBackoff.reproducesMove(shift)) {
+                        return SneakEdgeBackoff.shifted(start, shift);
+                    }
+                }
                 start = withHiddenVelocity(player, result, context, lastResult, lastOnEdge, pushes, start, end);
             }
 
@@ -170,6 +177,14 @@ public class Sneaking implements UncertaintyHandler {
             CultMath.clamp(missing + SneakEdgeBackoff.STEP, min, max),
             CultMath.clamp(missing - SneakEdgeBackoff.STEP, min, max)
         };
+    }
+
+    /** A start the last tick derived away from an edge is the client's whole deltaMovement. */
+    private static boolean hidesNothing(PredictionResult lastResult, StuckEdgeData lastOnEdge, PredVector start) {
+        return lastResult != null
+                && lastResult.isSneakEdgeExact()
+                && (lastOnEdge == null || !lastOnEdge.isOnEdge())
+                && !start.isTickSkip();
     }
 
     /** The start widened by the velocity Player#maybeBackOffFromEdge may have hidden in deltaMovement. */

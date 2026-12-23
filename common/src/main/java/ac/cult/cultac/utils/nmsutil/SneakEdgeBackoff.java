@@ -85,13 +85,13 @@ public final class SneakEdgeBackoff {
 
     /**
      * What Player#maybeBackOffFromEdge takes off this tick's delta on x and z, and the input speed of the candidate it
-     * backs off, {@code {x, z, speed}}, for a tick whose {@code start} is the client's deltaMovement: Entity#move moves
-     * {@code start} plus that candidate's input plus the shift. A candidate is one speed the client's sprint state
-     * allows and one multiplier its item use allows; its input speed is the speed times the multiplier. The candidate
-     * is the one whose move, Entity#collide of its backed-off delta, lies nearest {@code end}, and of those equally
-     * near, the one with the longest input. The speed is NaN where the delta moves whole for every candidate.
-     * {@code initial} is the tick's starting velocity before collision and step, the delta's y
-     * Player#maybeBackOffFromEdge reads. Null when the back-off is outside this model.
+     * backs off, {@code {x, z, speed, distance}}, for a tick whose {@code start} is the client's deltaMovement:
+     * Entity#move moves {@code start} plus that candidate's input plus the shift. A candidate is one speed the client's
+     * sprint state allows and one multiplier its item use allows; its input speed is the speed times the multiplier.
+     * The candidate is the one whose move, Entity#collide of its backed-off delta, lies nearest {@code end}, and of
+     * those equally near, the one with the longest input; {@code distance} is what separates the two. The speed is NaN
+     * where the delta moves whole for every candidate. {@code initial} is the tick's starting velocity before collision
+     * and step, the delta's y Player#maybeBackOffFromEdge reads. Null when the back-off is outside this model.
      */
     public static double[] backOffShift(
             CultPlayer player, SimulationContext context, PredVector initial, PredVector start, Vec3 end) {
@@ -116,12 +116,13 @@ public final class SneakEdgeBackoff {
             double[] other = backOffShift(player, context, start, end, states[i]);
             if (other == null || other[0] != shift[0] || other[1] != shift[1]) return null;
             shift[2] = Math.max(shift[2], other[2]);
+            shift[3] = Math.max(shift[3], other[3]);
         }
         return shift;
     }
 
     private static double[] whole() {
-        return new double[] {0.0D, 0.0D, Double.NaN};
+        return new double[] {0.0D, 0.0D, Double.NaN, Double.NaN};
     }
 
     /** A carried start moved by one candidate's back-off, whose input is the one the tick's move adds to it. */
@@ -180,10 +181,20 @@ public final class SneakEdgeBackoff {
                         && (collided.x != 0.0D && !CultMath.equal(backedOff.x, collided.x)
                                 || collided.z != 0.0D && !CultMath.equal(backedOff.z, collided.z));
                 Vec3 displacement = stationaryContact ? moved : backedOff;
-                shift = new double[] {displacement.x - delta.x, displacement.z - delta.z, (double) speed * itemUse};
+                shift = new double[] {
+                    displacement.x - delta.x, displacement.z - delta.z, (double) speed * itemUse, distance
+                };
             }
         }
         return shift;
+    }
+
+    /**
+     * Whether {@code start} moved by {@code shift} plus one candidate's input ends at the tick's move, so the client's
+     * keys alone reproduce it.
+     */
+    public static boolean reproducesMove(double[] shift) {
+        return !Double.isNaN(shift[2]) && shift[3] <= 1.0E-7D;
     }
 
     /**
