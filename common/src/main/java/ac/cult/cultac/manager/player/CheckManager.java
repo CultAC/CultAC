@@ -764,6 +764,7 @@ public class CheckManager {
 
         registerRejectedTick(packetChecks.get(PacketOrderProcessor.class));
         registerRejectedTick(packetChecks.get(VehicleF.class));
+        registerRejectedTick(packetChecks.get(AutoclickerThrow.class));
         for (Class<? extends CheckListener> type : List.of(
                 PacketOrderI.class,
                 PacketOrderM.class,

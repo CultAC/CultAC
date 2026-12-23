@@ -87,6 +87,47 @@ class AutoclickerThrowTest {
         }
     }
 
+    /** A use key's throw in a tick whose end a timer rejects; Minecraft#runTick answers the next pings after it. */
+    @Test
+    void aThrowInATickWhoseEndIsRejectedDoesNotFlag() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var c = new Client(f, BOTTLE);
+            c.idle(1);
+            c.useInTick(false);
+            c.swing();
+            f.player.checkManager.dispatchRejectedTickEnd(false);
+            c.pong();
+            c.idle(IDLE + 2);
+            assertEquals(0, c.check.getViolations());
+        }
+    }
+
+    @Test
+    void aThrowInATickWhoseMovementIsRejectedDoesNotFlag() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var c = new Client(f, BOTTLE);
+            c.idle(1);
+            c.useInTick(false);
+            c.swing();
+            f.player.checkManager.dispatchRejectedTickMovement();
+            f.player.checkManager.dispatchRejectedTickEnd(true);
+            c.pong();
+            c.idle(IDLE + 2);
+            assertEquals(0, c.check.getViolations());
+        }
+    }
+
+    @Test
+    void aThrowOutsideATickStillFlagsWhenTheNextTickEndIsRejected() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            var c = new Client(f, BOTTLE);
+            c.tick(Throw.TAIL_FRAMED, true);
+            f.player.checkManager.dispatchRejectedTickEnd(false);
+            c.idle(IDLE + 2);
+            assertEquals(1, c.check.getViolations());
+        }
+    }
+
     @Test
     void singleThrowFrameInputCase() throws Exception {
         try (var f = new JavaTickFixture()) {
