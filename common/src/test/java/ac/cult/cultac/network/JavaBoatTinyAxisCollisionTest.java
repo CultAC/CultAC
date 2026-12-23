@@ -41,6 +41,7 @@ class JavaBoatTinyAxisCollisionTest {
     @ParameterizedTest
     @CsvSource({
         "true,  true,  true",
+        "true,  true,  false",
         "false, true,  false",
         "false, true,  true",
         "true,  false, true"
@@ -81,13 +82,15 @@ class JavaBoatTinyAxisCollisionTest {
             var collision = assertInstanceOf(JavaMoveCollision.class, result.getCollideAxisData());
             boolean vanillaGround = lateralBoat && tinyDownward;
             boolean shouldFlag = reportsGround != vanillaGround;
+            // VehicleGround gives no verdict on an airborne claim where only an entity may be the collider.
+            boolean vehicleGroundFlags = shouldFlag && reportsGround;
             assertAll(
                     () -> assertEquals(carryY - BOAT_GRAVITY, collision.attempted().y, collision::toString),
                     () -> assertEquals(vanillaGround ? 0.0 : collision.attempted().y, collision.collided().y),
                     () -> assertEquals(lateralBoat, collision.collidedZ(), collision::toString),
                     () -> assertEquals(vanillaGround, collision.verticalCollisionBelow(), collision::toString),
                     () -> assertEquals(shouldFlag, result.hasFlag(NoFallPseudo.class), describe(result)),
-                    () -> assertEquals(shouldFlag, vehicleGround.violations > 0.0, describe(result)),
+                    () -> assertEquals(vehicleGroundFlags, vehicleGround.violations > 0.0, describe(result)),
                     () -> assertEquals(vanillaGround, boat.onGround, "ground carried by the root"),
                     () -> assertEquals(DesyncStatus.fromBoolean(vanillaGround), runner.getLastOnGround()));
         }
