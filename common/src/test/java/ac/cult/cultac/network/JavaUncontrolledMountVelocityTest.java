@@ -248,10 +248,10 @@ class JavaUncontrolledMountVelocityTest {
         }
     }
 
-    /** Only LivingEntity#aiStep damps; a boat's own tick leaves an unridden boat's motion to AbstractBoat#tick. */
+    /** AbstractBoat#tick zeroes the delta movement of a boat Entity#isLocalInstanceAuthoritative is false for. */
     @ParameterizedTest
     @MethodSource("releases")
-    void anUnriddenBoatKeepsItsMotion(ClientVersion version) throws Exception {
+    void anUnriddenBoatHoldsNoMotionAfterItsTick(ClientVersion version) throws Exception {
         try (var f = fixture(version)) {
             f.place(BESIDE, Vec3.ZERO);
             f.addEntity(BOAT, "minecraft:oak_boat", START);
@@ -259,9 +259,9 @@ class JavaUncontrolledMountVelocityTest {
             Vec3 motion = new Vec3(0.1, -0.04, 0.05);
             f.entityMotion(BOAT, motion);
             f.pongThrough(f.player.lastTransactionSent.get());
-            Vec3 before = f.player.compensatedEntities.getEntity(BOAT).deltaMovement;
-            for (int tick = 0; tick < 3; tick++) assertTrue(exact(f.tick(BESIDE, true)));
-            assertEquals(before, f.player.compensatedEntities.getEntity(BOAT).deltaMovement);
+            assertFalse(f.player.compensatedEntities.getEntity(BOAT).deltaMovement.equals(Vec3.ZERO));
+            assertTrue(exact(f.tick(BESIDE, true)));
+            assertEquals(Vec3.ZERO, f.player.compensatedEntities.getEntity(BOAT).deltaMovement);
         }
     }
 
