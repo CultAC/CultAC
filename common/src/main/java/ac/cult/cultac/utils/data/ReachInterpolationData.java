@@ -325,6 +325,11 @@ public class ReachInterpolationData {
         return interpolationQueue != null;
     }
 
+    /** Where the last step, or the client's placement before the last path, left a stepped entity. */
+    public Transform steppedCurrent() {
+        return steppedCurrent;
+    }
+
     /** The end of the queued stepped path, with the rotation of the call that queued it. */
     public Transform steppedTarget() {
         return steppedTarget;

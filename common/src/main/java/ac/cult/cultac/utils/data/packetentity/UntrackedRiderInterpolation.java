@@ -1,5 +1,6 @@
 package ac.cult.cultac.utils.data.packetentity;
 
+import ac.cult.cultac.network.packet.EntityPositionPath;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.math.Vec3;
@@ -19,7 +20,7 @@ import org.jetbrains.annotations.Nullable;
  * the rider pushes from a lerp between its seat and that target. A server that seats players on a vehicle only its
  * clients know moves them with position packets, whose positions become the target.
  */
-public final class UntrackedRiderInterpolation {
+public final class UntrackedRiderInterpolation extends RiderInterpolation {
     // InterpolationHandler.DEFAULT_INTERPOLATION_STEPS, the length LivingEntity gives its handler.
     private static final int STEPS = 3;
     // A lerp between two points rounds at most a few ulps outside their hull.
@@ -50,9 +51,6 @@ public final class UntrackedRiderInterpolation {
     private double shiftedZ;
     private final SimpleCollisionBox scratch = new SimpleCollisionBox();
 
-    // Whether ClientLevel ticks the root of the vehicle chain in this client tick.
-    private boolean rideTicks = true;
-
     /**
      * The handler of a rider mounting from where it stands, at {@code position}, or at an unknown place when null. A
      * running handler keeps its target, steps and rotation, and {@code previous}, where its last step left the rider:
@@ -81,8 +79,18 @@ public final class UntrackedRiderInterpolation {
         targetKnown = positionKnown && target != null;
     }
 
+    @Override
+    public void onMove(@Nullable EntityPositionPath path, boolean hasRotation, float yaw, float pitch) {
+        if (path == null) {
+            if (hasRotation) onRotation(yaw, pitch);
+            return;
+        }
+        Vec3 target = path.endPosition();
+        onPosition(target.x, target.y, target.z, hasRotation, yaw, pitch);
+    }
+
     /** InterpolationHandler#interpolateTo from a ClientboundMoveEntityPacket.Rot. */
-    public void onRotation(float yaw, float pitch) {
+    private void onRotation(float yaw, float pitch) {
         boolean running = steps > 0;
         if (running && Float.compare(yRot, yaw) == 0 && Float.compare(xRot, pitch) == 0) return;
         if (!running) {
@@ -107,7 +115,7 @@ public final class UntrackedRiderInterpolation {
      * InterpolationHandler#interpolateTo from a ClientboundMoveEntityPacket.Pos or PosRot; a Pos keeps the handler's
      * rotation.
      */
-    public void onPosition(double x, double y, double z, boolean hasRotation, float yaw, float pitch) {
+    private void onPosition(double x, double y, double z, boolean hasRotation, float yaw, float pitch) {
         if (!hasRotation) {
             yaw = yRot;
             pitch = xRot;
@@ -132,24 +140,23 @@ public final class UntrackedRiderInterpolation {
         hasPrevious = true;
     }
 
-    /**
-     * ClientPacketListener#handleEntityPositionSync: Entity#snapTo, which leaves the handler running, over 64 blocks
-     * from the rider, else InterpolationHandler#interpolateTo.
-     */
-    public void onPositionSync(double x, double y, double z, float yaw, float pitch) {
-        double dx = x - positionX;
-        double dy = y - positionY;
-        double dz = z - positionZ;
+    @Override
+    public void onPositionSync(EntityPositionPath path, float yaw, float pitch) {
+        Vec3 target = path.endPosition();
+        double dx = target.x - positionX;
+        double dy = target.y - positionY;
+        double dz = target.z - positionZ;
         if (!positionKnown || dx * dx + dy * dy + dz * dz > MAX_INTERPOLATED_SYNC_SQR) lose();
-        else onPosition(x, y, z, true, yaw, pitch);
+        else onPosition(target.x, target.y, target.z, true, yaw, pitch);
     }
 
-    /** Whether the handler lerps the rider before its push in the next ride tick. */
+    @Override
     public boolean running() {
         return steps > 0;
     }
 
     /** Whether the handler lerps the rider to a known place before its push in the next ride tick. */
+    @Override
     public boolean knowsPushPlace() {
         return steps > 0 && positionKnown && targetKnown;
     }
@@ -185,6 +192,7 @@ public final class UntrackedRiderInterpolation {
      * Whether {@link #pushBox} can lie horizontally within {@code near}: the lerp lies between the position and the
      * target, shifted or not. Allocates nothing and reads no blocks.
      */
+    @Override
     public boolean mayReach(CultPlayer player, PacketEntity rider, SimpleCollisionBox near) {
         if (!knowsPushPlace()) return false;
         double minX = Math.min(positionX, targetX);
@@ -210,6 +218,7 @@ public final class UntrackedRiderInterpolation {
      * The box the rider pushes from in the next ride tick, after InterpolationHandler#interpolate, or null when
      * {@link #knowsPushPlace} is false. Allocates the box; rule far riders out with {@link #mayReach} first.
      */
+    @Override
     @Nullable
     public SimpleCollisionBox pushBox(CultPlayer player, PacketEntity rider) {
         if (!knowsPushPlace()) return null;
@@ -226,6 +235,7 @@ public final class UntrackedRiderInterpolation {
     /**
      * The ride tick: InterpolationHandler#interpolate, then Entity#positionRider at {@code seat}, null when unknown.
      */
+    @Override
     public void tick(CultPlayer player, PacketEntity rider, @Nullable Vec3 seat) {
         if (steps <= 0) {
             hasPrevious = false;
@@ -248,16 +258,13 @@ public final class UntrackedRiderInterpolation {
         setPosition(seat);
     }
 
-    /** Before the client tick steps any vehicle: whether it ticks the root of the rider's vehicle chain. */
-    public void setRideTicks(boolean rideTicks) {
-        this.rideTicks = rideTicks;
-    }
-
-    public boolean rideTicks() {
-        return rideTicks;
+    @Override
+    public void leave(CultPlayer player, PacketEntity rider, SimpleCollisionBox seat) {
+        rider.keepInterpolating(player, seat, this);
     }
 
     /** The client may have moved the rider to an unknown place: nothing about the handler is known after it. */
+    @Override
     public void lose() {
         positionKnown = false;
         targetKnown = false;

@@ -233,6 +233,37 @@ class DismountedRiderPathTest {
         }
     }
 
+    /**
+     * From 26.3 the server syncs a rider's own position before the passenger list without it. The rider's
+     * SteppedInterpolationHandler takes that step in the tick after Entity#stopRiding, and from 26.4 a third of it.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_26_3", "V_26_4"})
+    void aRiderSyncedBeforeItLeavesStepsThereInItsNextTick(ClientVersion version) throws Exception {
+        try (var f = eastbound(version)) {
+            double seat = centerX(box(f));
+            Vec3d beside = new Vec3d(TURNS_BEGAN - 1.5, FLOOR_Y, EAST_Z);
+            var packet = new ClientboundEntityPositionSync(
+                    TARGET,
+                    new PositionPath.Stepped(List.of(new PositionPath.Step(beside, 1))),
+                    20.0F,
+                    0.0F,
+                    true);
+            var event = new PacketSendEvent<>(
+                    f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, packet, false);
+            f.player.packetEntityReplication.onEntityPositionSync(event, f.player, packet);
+            event.tasksAfter().forEach(Runnable::run);
+            f.setPassengers(BOAT, List.of());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertEquals(seat, centerX(box(f)), 1.0E-6);
+            f.tickEnd();
+            double step = version == ClientVersion.V_26_3 ? 1.0 : 1.0 / 3.0;
+            assertEquals(seat + step * (beside.x() - seat), centerX(box(f)), 1.0E-6);
+        }
+    }
+
     /** The target on a boat that rests in the last loaded chunk. */
     private static JavaTickFixture eastbound(ClientVersion version) throws Exception {
         JavaTickFixture f = new JavaTickFixture();

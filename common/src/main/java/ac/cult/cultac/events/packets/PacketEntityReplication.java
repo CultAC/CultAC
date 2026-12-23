@@ -75,7 +75,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHurtingProjectile;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
-import ac.cult.cultac.utils.data.packetentity.UntrackedRiderInterpolation;
+import ac.cult.cultac.utils.data.packetentity.RiderInterpolation;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.Vec3;
@@ -2348,7 +2348,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             else horse.head.syncToSent();
         }
         applyEntityRotationAndGround(entity, movement);
-        UntrackedRiderInterpolation riderInterpolation = entity.untrackedRiderInterpolation;
+        RiderInterpolation riderInterpolation = entity.riderInterpolation;
         if (riderInterpolation != null) applyRiderMovement(riderInterpolation, movement);
         boolean teleport = movement.kind == MovementKind.TELEPORT_ENTITY;
         boolean teleportAnswered = teleport && player.compensatedEntities.takeAnsweredTeleport(entity);
@@ -2403,21 +2403,16 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         return entity.clientPhysicalPosition.distanceToSqr(movement.path().endPosition()) > 4096.0D;
     }
 
-    private static void applyRiderMovement(UntrackedRiderInterpolation rider, EntityMovement movement) {
+    private static void applyRiderMovement(RiderInterpolation rider, EntityMovement movement) {
         if (!movement.hasPosition) {
-            if (movement.hasRotation) rider.onRotation(movement.rotationYaw, movement.rotationPitch);
+            if (movement.hasRotation) rider.onMove(null, true, movement.rotationYaw, movement.rotationPitch);
             return;
         }
         switch (movement.kind) {
-            case RELATIVE_ENTITY -> rider.onPosition(
-                    movement.x,
-                    movement.y,
-                    movement.z,
-                    movement.hasRotation,
-                    movement.rotationYaw,
-                    movement.rotationPitch);
+            case RELATIVE_ENTITY -> rider.onMove(
+                    movement.path(), movement.hasRotation, movement.rotationYaw, movement.rotationPitch);
             case POSITION_SYNC -> rider.onPositionSync(
-                    movement.x, movement.y, movement.z, movement.rotationYaw, movement.rotationPitch);
+                    movement.path(), movement.rotationYaw, movement.rotationPitch);
             default -> rider.lose();
         }
     }

@@ -87,8 +87,8 @@ public class PacketEntity {
     public PacketEntity riding;
     // The counted client tick whose Entity#rideTick is this rider's first since it mounted from riding nothing.
     private int firstRideTick = Integer.MIN_VALUE;
-    // The InterpolationHandler of a remote player riding a vehicle; null when unmodelled.
-    public @Nullable UntrackedRiderInterpolation untrackedRiderInterpolation;
+    // The InterpolationHandler of this rider; null when unmodelled.
+    public @Nullable RiderInterpolation riderInterpolation;
     /** Where this rider stays until the next Entity#rideTick below its vehicle; null while its vehicle seats it. */
     public @Nullable HeldSeat heldSeat;
     // Mutated only through mount and eject, which keep the tracker's passenger count.
@@ -1648,6 +1648,18 @@ public class PacketEntity {
                 handler.xRot());
         while (path.remainingLerpSteps() > handler.steps()) path.tickMovement(true, true);
         path.setExactMovementLocation(stepped);
+        newPacketLocation = path;
+        recycleInterpolation(replaced);
+        snappedPhysicalBox = seat.copy();
+        keepPositionCertainty();
+    }
+
+    /**
+     * {@link #keepInterpolating(CultPlayer, SimpleCollisionBox, UntrackedRiderInterpolation)} for the running
+     * {@code path} of a SteppedInterpolationHandler, whose current transform is the one its last step left.
+     */
+    public void keepInterpolating(SimpleCollisionBox seat, ReachInterpolationData path) {
+        ReachInterpolationData replaced = newPacketLocation;
         newPacketLocation = path;
         recycleInterpolation(replaced);
         snappedPhysicalBox = seat.copy();

@@ -5,7 +5,7 @@ import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -500,6 +500,50 @@ class JavaEntityPushTest {
         }
     }
 
+    /**
+     * From 26.3 Entity#commonTick interpolates a passenger before its ride tick: the first step ends halfway from the
+     * seat to the position the server sent, over a player's update interval of 2 ticks, and from 26.4 a third of the way.
+     */
+    @Test
+    void aPositionMoveStepsARemoteRiderFromItsSeatFrom26Dot3() throws Exception {
+        for (ClientVersion client : List.of(ClientVersion.V_26_3, ClientVersion.V_26_4)) {
+            try (var f = standingBesideARemoteRider(client, FAR_VEHICLE, ROT_MOUNTED_FROM, firstStepTarget(client))) {
+                for (int i = 0; i < 6; i++) assertExact(f.tick(STANDING, true));
+                move(f, RIDER_PLAYER, (short) 0, (short) 0);
+                PredictionResult restarted = f.tick(STANDING, true);
+                assertExact(restarted);
+                assertEquals(0, restarted.getSimulationContext().getWorldData().getNumPushing());
+                assertExact(f.tick(STANDING.add(0, 0, PUSH), true));
+            }
+        }
+    }
+
+    @Test
+    void aRiderOfTheVehicleThePlayerLeavesPushesFromItsInterpolationStepFrom26Dot3() throws Exception {
+        for (ClientVersion client : List.of(ClientVersion.V_26_3, ClientVersion.V_26_4)) {
+            try (var f = standingBesideARemoteRider(client, FAR_VEHICLE, ROT_MOUNTED_FROM, firstStepTarget(client))) {
+                f.setPassengers(100, List.of(f.player.entityID, RIDER_PLAYER));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                for (int i = 0; i < 6; i++) f.rideTick();
+                f.setPassengers(100, List.of(RIDER_PLAYER));
+                move(f, RIDER_PLAYER, (short) 0, (short) 0);
+                f.place(STANDING, Vec3.ZERO);
+                assertExact(f.tick(STANDING, false));
+                assertExact(f.tick(STANDING.add(0, 0, PUSH), true));
+            }
+        }
+    }
+
+    /** A rider without a new packet pushes from its seat. */
+    @Test
+    void aRemoteRiderWithoutAPacketStaysAtItsSeatFrom26Dot3() throws Exception {
+        try (var f = standingBesideARemoteRider(ClientVersion.V_26_3, FAR_VEHICLE, ROT_MOUNTED_FROM, STEPPED_TARGET)) {
+            for (int i = 0; i < 7; i++) assertExact(f.tick(STANDING, true));
+            PredictionResult claimed = f.tick(STANDING.add(0, 0, PUSH), true);
+            assertFalse(exact(claimed), describe(claimed));
+        }
+    }
+
     /** ClientLevel#tickEntities runs no ride tick below a root that does not tick, so the handler takes no step. */
     @Test
     void aRemoteRiderBelowAnUntickedRootTakesNoInterpolationStep() throws Exception {
@@ -538,7 +582,7 @@ class JavaEntityPushTest {
             f.setPassengers(100, List.of());
             f.pongThrough(f.player.lastTransactionSent.get());
             f.tick(STANDING, true);
-            assertNull(f.player.compensatedEntities.getEntity(RIDER_PLAYER).untrackedRiderInterpolation);
+            assertNull(f.player.compensatedEntities.getEntity(RIDER_PLAYER).riderInterpolation);
         }
     }
 
@@ -549,7 +593,7 @@ class JavaEntityPushTest {
             assertTrue(riderInterpolation(f).knowsPushPlace());
             f.player.compensatedEntities.removeEntity(RIDER_PLAYER);
             f.tick(STANDING, true);
-            assertNull(rider.untrackedRiderInterpolation);
+            assertNull(rider.riderInterpolation);
         }
     }
 
@@ -1124,6 +1168,8 @@ class JavaEntityPushTest {
     private static final Vec3 ROT_MOUNTED_FROM = new Vec3(0.5, FLOOR_Y, 30.5);
     /** A third of the way to it from the seat on {@link #FAR_VEHICLE} lands the rider 0.5 along Z from STANDING. */
     private static final Vec3 ROT_TARGET = new Vec3(0.5, FLOOR_Y + 1, 3 * 1.0 - 2 * FAR_VEHICLE.z);
+    /** Half of the way to it from the seat on {@link #FAR_VEHICLE} lands the rider 0.5 along Z from STANDING. */
+    private static final Vec3 STEPPED_TARGET = new Vec3(0.5, FLOOR_Y + 1, 2 * 1.0 - FAR_VEHICLE.z);
     /** LivingEntity#getSpeed of a sprinting player on the ground. */
     private static final float SPRINT_SPEED = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
 
@@ -1158,11 +1204,14 @@ class JavaEntityPushTest {
         return f;
     }
 
+    private static Vec3 firstStepTarget(ClientVersion client) {
+        return client == ClientVersion.V_26_3 ? STEPPED_TARGET : ROT_TARGET;
+    }
+
     private static UntrackedRiderInterpolation riderInterpolation(JavaTickFixture f) {
-        UntrackedRiderInterpolation interpolation =
-                f.player.compensatedEntities.getEntity(RIDER_PLAYER).untrackedRiderInterpolation;
-        assertNotNull(interpolation);
-        return interpolation;
+        return assertInstanceOf(
+                UntrackedRiderInterpolation.class,
+                f.player.compensatedEntities.getEntity(RIDER_PLAYER).riderInterpolation);
     }
 
     /** ClientPacketListener#handleMoveEntity of a position-only move of entity {@code id} by wire units. */

@@ -104,8 +104,13 @@ public class CompensatedEntities {
     private List<Vec3> pickSeats = List.of();
     private boolean awaitsFirstSeat;
     private @Nullable PacketEntity answeredTeleport;
-    // The riders whose untrackedRiderInterpolation follows their client InterpolationHandler.
+    // The riders whose riderInterpolation follows their client InterpolationHandler.
     private final ArrayList<PacketEntity> interpolatingRiders = new ArrayList<>();
+    // The distance from the player within which an idle rider's seat is followed.
+    private static final double NEAR_RIDER_DISTANCE = 8.0D;
+    private final SimpleCollisionBox nearPlayerBox = new SimpleCollisionBox();
+    private final SimpleCollisionBox nearRiderBox = new SimpleCollisionBox();
+    private final SimpleCollisionBox nearRiderScratch = new SimpleCollisionBox();
     // The riders given a heldSeat, until a ride tick below their vehicle.
     private final ArrayList<PacketEntity> heldRiders = new ArrayList<>();
     private PacketEntity pickSeatsVehicle;
@@ -378,8 +383,8 @@ public class CompensatedEntities {
 
     // Entity#stopRiding leaves the rider's InterpolationHandler alone.
     private void keepRunningHandler(PacketEntity rider, SimpleCollisionBox seat) {
-        UntrackedRiderInterpolation handler = rider.untrackedRiderInterpolation;
-        if (handler != null && handler.knowsPushPlace()) rider.keepInterpolating(player, seat, handler);
+        RiderInterpolation handler = rider.riderInterpolation;
+        if (handler != null && handler.knowsPushPlace()) handler.leave(player, rider, seat);
     }
 
     /**
@@ -392,7 +397,10 @@ public class CompensatedEntities {
             settleIfUntrackedRider(rider);
         } else if (!player.isBedrockMovement() && rider != playerEntity) {
             rider.settleAtCommittedSeat(player);
-            keepRunningHandler(rider, rider.getPossibleMovementCollisionBoxes().copy());
+            // setPassengerPosition leaves a stepped path of the rider's own running.
+            if (rider.newPacketLocation == null || !rider.newPacketLocation.usesSteppedInterpolation()) {
+                keepRunningHandler(rider, rider.getPossibleMovementCollisionBoxes().copy());
+            }
         }
     }
 
@@ -565,32 +573,51 @@ public class CompensatedEntities {
     }
 
     /**
-     * Starts following the InterpolationHandler of {@code rider}, a remote player that just mounted from riding
-     * nothing, from the handler it brings from where it stands. Only the RemotePlayer#aiStep of 1.21.11 to 26.2
-     * clients is modelled.
+     * Starts following the InterpolationHandler of {@code rider}, which just mounted from riding nothing, from the
+     * handler it brings from where it stands. Remote players of the 1.21.11 to 26.2 clients and, from 26.3, every
+     * rider that pushes and has a SteppedInterpolationHandler are modelled.
      */
     public void startUntrackedRiderInterpolation(PacketEntity rider) {
-        ClientVersion version = player.getClientVersion();
-        if (player.isBedrockMovement()
-                || version.isOlderThan(ClientVersion.V_1_21_11)
-                || version.isNewerThanOrEquals(ClientVersion.V_26_3)
-                || !(rider instanceof PacketEntityPlayer)) return;
+        if (player.isBedrockMovement()) return;
         SimpleCollisionBox box = rider.getPossibleMovementCollisionBoxes();
         Vec3 position = holdsOnePosition(rider, box) ? feet(box) : null;
         ReachInterpolationData handler = rider.newPacketLocation;
+        RiderInterpolation interpolation = player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
+                ? steppedRiderInterpolation(rider, position, handler)
+                : lerpedRiderInterpolation(rider, position, handler);
+        if (interpolation == null) return;
+        if (rider.riderInterpolation == null) interpolatingRiders.add(rider);
+        rider.riderInterpolation = interpolation;
+    }
+
+    @Nullable
+    private RiderInterpolation steppedRiderInterpolation(
+            PacketEntity rider, @Nullable Vec3 position, @Nullable ReachInterpolationData handler) {
+        return rider.isLivingEntity()
+                        && rider.mayPushOrCollide()
+                        && handler != null
+                        && handler.usesSteppedInterpolation()
+                ? new SteppedRiderInterpolation(handler, position)
+                : null;
+    }
+
+    @Nullable
+    private RiderInterpolation lerpedRiderInterpolation(
+            PacketEntity rider, @Nullable Vec3 position, @Nullable ReachInterpolationData handler) {
+        if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21_11) || !(rider instanceof PacketEntityPlayer)) {
+            return null;
+        }
         boolean running = handler != null
                 && handler.hasActiveInterpolationTarget()
                 && !rider.spawnPlacedWithoutInterpolation(player);
         boolean exactStep = running && handler.getExactInterpolationStep() >= 0;
-        UntrackedRiderInterpolation interpolation = new UntrackedRiderInterpolation(
+        return new UntrackedRiderInterpolation(
                 position,
                 exactStep ? feet(handler.getExactMovementLocation()) : null,
                 exactStep ? handler.targetPosition() : null,
                 running ? handler.remainingPathTicks() : 0,
                 running ? handler.getTargetYaw() : rider.clientPhysicalYaw,
                 running ? handler.getTargetPitch() : rider.clientPhysicalPitch);
-        if (rider.untrackedRiderInterpolation == null) interpolatingRiders.add(rider);
-        rider.untrackedRiderInterpolation = interpolation;
     }
 
     /**
@@ -600,7 +627,7 @@ public class CompensatedEntities {
     public void findRideTicks() {
         for (int i = 0, size = interpolatingRiders.size(); i < size; i++) {
             PacketEntity rider = interpolatingRiders.get(i);
-            UntrackedRiderInterpolation interpolation = rider.untrackedRiderInterpolation;
+            RiderInterpolation interpolation = rider.riderInterpolation;
             if (interpolation != null) interpolation.setRideTicks(!seatsNoPassengers(rider));
         }
     }
@@ -617,11 +644,11 @@ public class CompensatedEntities {
     private void tickUntrackedRiderInterpolations(boolean heldRoots) {
         for (int i = interpolatingRiders.size() - 1; i >= 0; i--) {
             PacketEntity rider = interpolatingRiders.get(i);
-            UntrackedRiderInterpolation interpolation = rider.untrackedRiderInterpolation;
+            RiderInterpolation interpolation = rider.riderInterpolation;
             if (interpolation == null
                     || rider.getTracker() != this
                     || rider.getRiding() == null) {
-                rider.untrackedRiderInterpolation = null;
+                rider.riderInterpolation = null;
                 interpolatingRiders.remove(i);
                 continue;
             }
@@ -635,8 +662,15 @@ public class CompensatedEntities {
                 interpolation.lose();
                 continue;
             }
-            interpolation.tick(player, rider, oneSeat(rider, root));
+            interpolation.tick(player, rider, mayNeedSeat(rider, interpolation) ? oneSeat(rider, root) : null);
         }
+    }
+
+    // Whether a packet before the rider's next ride tick can bring it to the player: only then does its seat matter.
+    private boolean mayNeedSeat(PacketEntity rider, RiderInterpolation interpolation) {
+        if (rider instanceof PacketEntityPlayer || interpolation.running()) return true;
+        SimpleCollisionBox near = nearPlayerBox.set(player.boundingBox).expand(NEAR_RIDER_DISTANCE);
+        return untrackedRiderMayReach(rider, near, nearRiderBox, nearRiderScratch);
     }
 
     // The feet position Entity#positionRider gives rider while its root holds one position, else null.
