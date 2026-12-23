@@ -67,6 +67,16 @@ public class WorldData implements DebugText.Recordable {
     int numCarriedPushing;
     CarriedPush carriedPush;
 
+    /** The x/z range of the entity pushes in this travel's start, taken while shift was held; null if none. */
+    SimpleCollisionBox entityPushes;
+
+    /** The part of {@link #entityPushesAfterPlayer} from the riders in {@link #numRidersTickingAfterPlayer}. */
+    SimpleCollisionBox riderPushesAfterPlayer;
+
+    /** The x/z range of the entity pushes of this client tick after this travel, as {@link #entityPushes}. */
+    @Setter
+    SimpleCollisionBox entityPushesAfterPlayer;
+
     /** Whether Entity#push may move the player: not while it certainly carries a passenger (Entity#isVehicle). */
     boolean pushable;
 
@@ -166,6 +176,9 @@ public class WorldData implements DebugText.Recordable {
         sb.append(", numPushing=").append(numPushing);
         sb.append(", numCarriedPushing=").append(numCarriedPushing);
         sb.append(", carriedPush=").append(carriedPush);
+        sb.append(", entityPushes=").append(entityPushes);
+        sb.append(", riderPushesAfterPlayer=").append(riderPushesAfterPlayer);
+        sb.append(", entityPushesAfterPlayer=").append(entityPushesAfterPlayer);
         sb.append(", pushable=").append(pushable);
         sb.append(", onBlock=").append(onBlock);
         sb.append(", sneak=").append(sneak);
@@ -221,6 +234,9 @@ public class WorldData implements DebugText.Recordable {
                 numPushing,
                 numCarriedPushing,
                 carriedPush,
+                entityPushes,
+                riderPushesAfterPlayer,
+                entityPushesAfterPlayer,
                 pushable,
                 onBlock,
                 sneak,

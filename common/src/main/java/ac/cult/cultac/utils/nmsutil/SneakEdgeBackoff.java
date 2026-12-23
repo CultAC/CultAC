@@ -28,7 +28,8 @@ import java.util.Set;
  * in the client's latest PLAYER_INPUT, which LocalPlayer#sendChanges sends before the tick's position.
  */
 public final class SneakEdgeBackoff {
-    private static final double STEP = 0.05D;
+    /** The 0.05 by which Player#maybeBackOffFromEdge shortens a move at a time. */
+    public static final double STEP = 0.05D;
     // Bounds the 0.05 probe loop; a larger shortened delta keeps the engine's candidates.
     private static final double MAX_PROBED_AXIS = 1.0D;
 
@@ -372,6 +373,39 @@ public final class SneakEdgeBackoff {
             }
         }
         return inputs;
+    }
+
+    /**
+     * What the travel of a player without a reported jump adds to x and z of the deltaMovement {@code start} before
+     * Player#maybeBackOffFromEdge: the keys' input and the current, one per water state, speed and item-use multiplier
+     * the client may hold; none where the tick's state leaves them undecided.
+     */
+    public static Set<Vec3> travelAdditions(CultPlayer player, SimulationContext context, PredVector start) {
+        Set<Vec3> additions = new LinkedHashSet<>();
+        for (boolean water : waterStates(context)) {
+            float movingSlowlyFactor = movingSlowlyFactor(player, context, water);
+            for (float speed : speeds(player, start, context, water)) {
+                for (int u = 0; u < 3; u++) {
+                    Vec3 delta = delta(
+                            player,
+                            context,
+                            start,
+                            water,
+                            itemUseMultiplier(context.getItemUse(), u),
+                            movingSlowlyFactor,
+                            speed);
+                    if (delta != null) additions.add(new Vec3(delta.x - start.x, 0.0D, delta.z - start.z));
+                }
+            }
+        }
+        return additions;
+    }
+
+    /** Whether Player#maybeBackOffFromEdge shortens {@code move} while the reported keys hold shift. */
+    public static boolean backsOff(CultPlayer player, SimulationContext context, Vec3 move) {
+        if (!appliesTo(player) || !context.isSneaking() || context.getVehicle() != null || player.isFlying) return false;
+        Vec3 backedOff = backOff(player, context.getFromActualPose(), move, player.getMaxUpStep());
+        return backedOff.x != move.x || backedOff.z != move.z;
     }
 
     /** The speeds LivingEntity#travelInWater, on the ground or in the air, the client's sprint state allows. */

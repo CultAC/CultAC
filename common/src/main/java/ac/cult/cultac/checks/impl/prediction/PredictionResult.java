@@ -74,6 +74,14 @@ public class PredictionResult {
     double sneakEdgeSpeedBound = Double.POSITIVE_INFINITY;
 
     /**
+     * The x/z range of the client's deltaMovement at the next tick's start on each axis a sneaking edge holds, once
+     * Entity#push may have added to it; NaN on an axis whose move shows it, null without a held and pushed axis.
+     */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    SimpleCollisionBox sneakEdgeDelta;
+
+    /**
      * The Entity#isInWater whose travel friction applies to the sneaking edge's carries when they reproduce the move in
      * one water state only; null otherwise.
      */

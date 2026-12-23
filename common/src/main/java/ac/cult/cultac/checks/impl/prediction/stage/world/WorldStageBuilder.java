@@ -100,6 +100,8 @@ public class WorldStageBuilder {
     private int collidingTickingBeforePlayer;
     private int pushingTickingAfterPlayer;
     private int ridersTickingAfterPlayer;
+    private SimpleCollisionBox pushesBeforePlayer;
+    private SimpleCollisionBox riderPushesAfterPlayer;
     private int closestSpaceStepX;
     private int closestSpaceStepZ;
     private int closestSpaceEscapes;
@@ -227,6 +229,12 @@ public class WorldStageBuilder {
         boolean pushable =
                 player.isBedrockMovement() || !simulationContext.getEntities().selfCertainlyCarriesPassenger();
         int numPushing = (pushable ? collidingTickingBeforePlayer : 0) + numCarriedPushing;
+        SimpleCollisionBox entityPushes = pushable ? pushesBeforePlayer : null;
+        if (numCarriedPushing > 0) {
+            entityPushes = sum(
+                    entityPushes,
+                    lastPrediction.getSimulationContext().getWorldData().getEntityPushesAfterPlayer());
+        }
         int onBlock = BlockProperties.getOnPos(player, mainSupportingBlockData, to);
 
         SimpleCollisionBox minExtent = simulationContext.getFromMinimumExtent(extentBox);
@@ -358,6 +366,9 @@ public class WorldStageBuilder {
                 numPushing,
                 numCarriedPushing,
                 carriedPush,
+                entityPushes,
+                pushable ? riderPushesAfterPlayer : null,
+                pushable ? riderPushesAfterPlayer : null,
                 pushable,
                 onBlock,
                 stuckEdgeData,
@@ -825,6 +836,8 @@ public class WorldStageBuilder {
         collidingTickingBeforePlayer = 0;
         pushingTickingAfterPlayer = 0;
         ridersTickingAfterPlayer = 0;
+        pushesBeforePlayer = null;
+        riderPushesAfterPlayer = null;
         List<SimpleCollisionBox> entityCollisionBoxes = null;
         List<HardCollidingEntityCollision> hardCollidingEntityCollisions = null;
 
@@ -856,11 +869,17 @@ public class WorldStageBuilder {
                 if (entityBox == null) continue;
                 numColliding++;
                 if (entities.clientTickOrder(entity) < playerTickOrder) {
-                    if (pushesPlayer(entity, entityBox, sweep)) collidingTickingBeforePlayer++;
+                    if (pushesPlayer(entity, entityBox, sweep)) {
+                        collidingTickingBeforePlayer++;
+                        pushesBeforePlayer = addPush(player, entity, entityBox, context.getStart(), pushesBeforePlayer);
+                    }
                 } else {
                     if (pushesPlayer(entity, entityBox, sweep)) pushingTickingAfterPlayer++;
-                    if (entities.isUntrackedRider(entity, selfRidingRoot, serverVehicleRoot))
+                    if (entities.isUntrackedRider(entity, selfRidingRoot, serverVehicleRoot)) {
                         ridersTickingAfterPlayer++;
+                        riderPushesAfterPlayer =
+                                addPush(player, entity, entityBox, context.getEnd(), riderPushesAfterPlayer);
+                    }
                 }
                 boolean boatLike = entity.isBoat();
                 boolean minecartLike = entity.isMinecart();
@@ -1030,6 +1049,7 @@ public class WorldStageBuilder {
         PacketEntity serverVehicleRoot = entities.serverVehicleRoot();
         long playerTickOrder = entities.getSelf().getClientTickOrder();
         int tickingAfterPlayer = 0;
+        SimpleCollisionBox pushes = context.getWorldData().getRiderPushesAfterPlayer();
         List<PacketEntity> candidates = entities.pushOrCollideCandidates();
         for (int i = 0; i < candidates.size(); i++) {
             PacketEntity entity = candidates.get(i);
@@ -1046,10 +1066,37 @@ public class WorldStageBuilder {
                     playerBox,
                     entityBounds,
                     entityScratch);
-            if (entityBox != null && pushesPlayer(entity, entityBox, sweep)) tickingAfterPlayer++;
+            if (entityBox != null && pushesPlayer(entity, entityBox, sweep)) {
+                tickingAfterPlayer++;
+                pushes = addPush(player, entity, entityBox, context.getEnd(), pushes);
+            }
         }
         WorldData world = context.getWorldData();
         world.setNumCollidingTickingAfterPlayer(tickingAfterPlayer + world.getNumRidersTickingAfterPlayer());
+        world.setEntityPushesAfterPlayer(pushes);
+    }
+
+    /**
+     * {@code pushes}, null for none, with the Entity#push of {@code entity} within {@code box} on the player at
+     * {@code at}. Only a sneaking edge keeps pushes out of the position, so without shift there are none to hold.
+     */
+    private static SimpleCollisionBox addPush(
+            CultPlayer player, PacketEntity entity, SimpleCollisionBox box, Vec3 at, SimpleCollisionBox pushes) {
+        if (!player.isSneaking || player.isBedrockMovement()) return pushes;
+        SimpleCollisionBox sum = pushes == null ? new SimpleCollisionBox(0, 0, 0, 0, 0, 0) : pushes.copy();
+        addPushRange(player, entity, box, at.x, at.z, sum);
+        return sum;
+    }
+
+    private static SimpleCollisionBox sum(SimpleCollisionBox first, SimpleCollisionBox second) {
+        if (first == null || second == null) return first == null ? second : first;
+        return new SimpleCollisionBox(
+                first.minX + second.minX,
+                0,
+                first.minZ + second.minZ,
+                first.maxX + second.maxX,
+                0,
+                first.maxZ + second.maxZ);
     }
 
     /**
@@ -1079,14 +1126,25 @@ public class WorldStageBuilder {
                     entityBounds,
                     entityScratch);
             if (box == null) continue;
-            double width = BoundingBoxSize.getWidth(player, entity);
-            // The box holds every box the entity may have this tick; its centre spans the box less one size.
-            double minCentreX = Math.min(box.minX + width / 2.0, (box.minX + box.maxX) / 2.0);
-            double maxCentreX = Math.max(box.maxX - width / 2.0, (box.minX + box.maxX) / 2.0);
-            double minCentreZ = Math.min(box.minZ + width / 2.0, (box.minZ + box.maxZ) / 2.0);
-            double maxCentreZ = Math.max(box.maxZ - width / 2.0, (box.minZ + box.maxZ) / 2.0);
-            EntityPush.addPushRange(pushes, minCentreX - x, maxCentreX - x, minCentreZ - z, maxCentreZ - z);
+            addPushRange(player, entity, box, x, z, pushes);
         }
+    }
+
+    /** Adds the range of the Entity#push of {@code entity} within {@code box} on a player at {@code x}, {@code z}. */
+    private static void addPushRange(
+            CultPlayer player,
+            PacketEntity entity,
+            SimpleCollisionBox box,
+            double x,
+            double z,
+            SimpleCollisionBox pushes) {
+        double width = BoundingBoxSize.getWidth(player, entity);
+        // The box holds every box the entity may have this tick; its centre spans the box less one size.
+        double minCentreX = Math.min(box.minX + width / 2.0, (box.minX + box.maxX) / 2.0);
+        double maxCentreX = Math.max(box.maxX - width / 2.0, (box.minX + box.maxX) / 2.0);
+        double minCentreZ = Math.min(box.minZ + width / 2.0, (box.minZ + box.maxZ) / 2.0);
+        double maxCentreZ = Math.max(box.maxZ - width / 2.0, (box.minZ + box.maxZ) / 2.0);
+        EntityPush.addPushRange(pushes, minCentreX - x, maxCentreX - x, minCentreZ - z, maxCentreZ - z);
     }
 
     /** The box of an entity that pushes or collides with the player when it touches {@code playerBox}, else null. */

@@ -11,6 +11,7 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.PistonPushes;
+import ac.cult.cultac.utils.data.StuckEdgeData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
@@ -56,6 +57,83 @@ public final class VelocityCandidates {
         if (exact) return;
         result.setSneakEdgeSpeedBound(SneakEdgeBackoff.nextSpeedBound(
                 result, exactStart ? startSpeed(result) : lastPrediction.getSneakEdgeSpeedBound()));
+    }
+
+    /**
+     * {@link PredictionResult#getSneakEdgeDelta} after the accepted move {@code moved}. The pushes of a tick precede
+     * its travel, so Player#maybeBackOffFromEdge cuts them out of the position with the rest of the delta, on the side
+     * of the drop alone and never past zero, and leaves deltaMovement whole for LivingEntity#travel's friction. An axis
+     * whose move the edge can't have shortened shows its delta.
+     */
+    private static SimpleCollisionBox sneakEdgeDelta(
+            PredictionResult result, PredictionResult lastPrediction, Vec3 moved) {
+        SimulationContext context = result.getSimulationContext();
+        StuckEdgeData edge = context.getWorldData().getSneak();
+        PredVector start = result.getInitialStartingVel();
+        if (context.getVehicle() != null || !edge.isOnEdge() || start == null) return null;
+        // ClientPacketListener#handleSetEntityMotion replaces the deltaMovement an earlier edge held.
+        SimpleCollisionBox held =
+                lastPrediction == null || start.isEntityMotion() ? null : lastPrediction.getSneakEdgeDelta();
+        SimpleCollisionBox pushes = context.getWorldData().getEntityPushes();
+        if (held == null && pushes == null) return null;
+        SimpleCollisionBox added = null;
+        for (Vec3 option : SneakEdgeBackoff.travelAdditions(result.getPlayer(), context, start)) {
+            SimpleCollisionBox at = new SimpleCollisionBox(option.x, 0, option.z, option.x, 0, option.z);
+            added = added == null ? at : added.union(at);
+        }
+        if (added == null) return null;
+        boolean heldX = held != null && !Double.isNaN(held.minX);
+        boolean heldZ = held != null && !Double.isNaN(held.minZ);
+        double[] x = heldRange(
+                moved.x,
+                edge.isWest(),
+                edge.isEast(),
+                (heldX ? Math.min(held.minX, start.x) : start.x) + added.minX + (pushes == null ? 0.0D : pushes.minX),
+                (heldX ? Math.max(held.maxX, start.x) : start.x) + added.maxX + (pushes == null ? 0.0D : pushes.maxX));
+        double[] z = heldRange(
+                moved.z,
+                edge.isNorth(),
+                edge.isSouth(),
+                (heldZ ? Math.min(held.minZ, start.z) : start.z) + added.minZ + (pushes == null ? 0.0D : pushes.minZ),
+                (heldZ ? Math.max(held.maxZ, start.z) : start.z) + added.maxZ + (pushes == null ? 0.0D : pushes.maxZ));
+        if (x == null && z == null) return null;
+        SimpleCollisionBox delta = travelled(
+                result,
+                new Vec3(x == null ? 0.0D : x[0], 0.0D, z == null ? 0.0D : z[0]),
+                new Vec3(x == null ? 0.0D : x[1], 0.0D, z == null ? 0.0D : z[1]));
+        if (x == null) delta.minX = delta.maxX = Double.NaN;
+        if (z == null) delta.minZ = delta.maxZ = Double.NaN;
+        return delta;
+    }
+
+    /** The deltas {@code min} to {@code max} an edge may have shortened to {@code moved}; null when it shows the delta. */
+    private static double[] heldRange(double moved, boolean below, boolean above, double min, double max) {
+        boolean cutAbove = above && moved >= 0.0D;
+        boolean cutBelow = below && moved <= 0.0D;
+        if (!cutAbove && !cutBelow) return null;
+        double greatest = cutAbove ? Math.max(moved, max) : moved;
+        double least = cutBelow ? Math.min(moved, min) : moved;
+        if (!cutBelow) least = CultMath.clamp(min, moved, greatest);
+        if (!cutAbove) greatest = CultMath.clamp(max, least, moved);
+        return new double[] {least, greatest};
+    }
+
+    /** The bounds LivingEntity#travel's friction leaves of the deltas from {@code min} to {@code max}. */
+    private static SimpleCollisionBox travelled(PredictionResult result, Vec3 min, Vec3 max) {
+        CultPlayer player = result.getPlayer();
+        SimulationContext context = result.getSimulationContext();
+        float speedFactor = BlockSpeedFactors.nextTickForResult(player, result);
+        SimpleCollisionBox travelled = null;
+        for (boolean onGround : context.getWorldData().getLastOnGround().getStates()) {
+            for (Vec3 corner : new Vec3[] {min, max}) {
+                for (Vec3 delta : TravelVelocityTransformer.transform(
+                        player, onGround, context.getStart(), corner, result, speedFactor)) {
+                    SimpleCollisionBox at = new SimpleCollisionBox(delta.x, 0, delta.z, delta.x, 0, delta.z);
+                    travelled = travelled == null ? at : travelled.union(at);
+                }
+            }
+        }
+        return travelled;
     }
 
     /** The longest horizontal start of the result and its zero-flag realities. */
@@ -111,7 +189,10 @@ public final class VelocityCandidates {
                             ? SneakEdgeBackoff.addDeltaMovements(
                                     result, moved, validPlayerStartingVels, exactStart, dryCurrent)
                             : SneakEdgeBackoff.Carry.UNKNOWN;
-            if (commit) recordSneakEdge(result, lastPrediction, edge, exactStart);
+            if (commit) {
+                recordSneakEdge(result, lastPrediction, edge, exactStart);
+                result.setSneakEdgeDelta(sneakEdgeDelta(result, lastPrediction, moved));
+            }
             if (edge.found()) return validPlayerStartingVels;
             // A pre-move water state the engine cannot resolve leaves both LivingEntity#checkFallDamage branches open.
             if (!moved.equals(diff)
@@ -167,7 +248,6 @@ public final class VelocityCandidates {
         addVelocityCandidates(validPlayerStartingVels, diff, isX, isY, isZ);
         if (withoutCurrent != null) addVelocityCandidates(validPlayerStartingVels, withoutCurrent, isX, isY, isZ);
         addPostMoveDeltaMovementCandidates(validPlayerStartingVels, result, isX, isY, isZ, collisionMovementY, stepped);
-
         if (hasUnknownStuckSpeed(lastPrediction)) {
             validPlayerStartingVels.add(Vec3.ZERO);
         }

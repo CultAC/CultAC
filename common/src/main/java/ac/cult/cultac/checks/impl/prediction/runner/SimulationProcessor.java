@@ -655,6 +655,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (!this.player.compensatedEntities.getSelf().inVehicle()) {
             this.carriedPush = this.carriedPush.after(teleportData);
             this.keptVelocityTurn = this.player.isBedrockMovement() ? null : KeptVelocityTurn.of(teleportData);
+            // The teleport may turn or replace the deltaMovement the edge held.
+            if (this.lastPrediction != null && !teleportData.keepsVelocity()) this.lastPrediction.setSneakEdgeDelta(null);
             if (this.pushesWhileLoadingLevel != null) {
                 this.pushesWhileLoadingLevel = inheritedRange(teleportData, this.pushesWhileLoadingLevel);
                 if (this.pushesWhileLoadingLevel == null) this.ticksWhileLoadingLevel = 0;

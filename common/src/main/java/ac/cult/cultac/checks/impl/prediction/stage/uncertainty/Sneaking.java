@@ -44,12 +44,17 @@ public class Sneaking implements UncertaintyHandler {
         if (replaced != null && replaced.isKnockback() && !thisEdge.isOnEdge()) return start;
 
         if ((lastOnEdge != null && lastOnEdge.isOnEdge()) || thisEdge.isOnEdge()) {
+            SimpleCollisionBox pushes = hiddenPushes(lastResult, start);
             if (carried(lastResult, start)) {
                 double[] shift =
                         SneakEdgeBackoff.backOffShift(player, context, result.getInitialStartingVel(), start, end);
-                if (shift != null) return SneakEdgeBackoff.shifted(start, shift);
+                if (shift != null) {
+                    PredVector shifted = SneakEdgeBackoff.shifted(start, shift);
+                    return pushes == null ? shifted : withHiddenPushes(
+                                    player, context, result.getInitialStartingVel(), shifted, start, pushes, end);
+                }
             } else {
-                start = withHiddenVelocity(player, result, context, lastResult, lastOnEdge, start, end);
+                start = withHiddenVelocity(player, result, context, lastResult, lastOnEdge, pushes, start, end);
             }
 
             // Player#maybeBackOffFromEdge leaves a rising delta whole.
@@ -99,6 +104,74 @@ public class Sneaking implements UncertaintyHandler {
         return lastResult != null && lastResult.isSneakEdgeCarried() && !start.isTickSkip();
     }
 
+    /**
+     * The carried start with the pushes an earlier edge kept in deltaMovement that move it nearest the end, backed off
+     * as Player#maybeBackOffFromEdge backs off the whole delta; {@code shifted}, the back-off without them, when none
+     * comes nearer.
+     */
+    private static PredVector withHiddenPushes(
+            CultPlayer player,
+            SimulationContext context,
+            PredVector initial,
+            PredVector shifted,
+            PredVector start,
+            SimpleCollisionBox pushes,
+            Vec3 end) {
+        PredVector nearest = shifted;
+        double nearestDistance = Double.POSITIVE_INFINITY;
+        for (Vec3 added : SneakEdgeBackoff.travelAdditions(player, context, start)) {
+            nearestDistance = Math.min(nearestDistance, distance(shifted, added, end));
+        }
+        for (Vec3 added : SneakEdgeBackoff.travelAdditions(player, context, start)) {
+            for (double x : hiddenPushes(end.x - start.x - added.x, pushes.minX, pushes.maxX)) {
+                for (double z : hiddenPushes(end.z - start.z - added.z, pushes.minZ, pushes.maxZ)) {
+                    if (x == 0.0D && z == 0.0D) continue;
+                    PredVector pushed =
+                            start.withXYZ(start.x + x, start.y, start.z + z, "Sneaking hidden pushes");
+                    double[] shift = SneakEdgeBackoff.backOffShift(player, context, initial, pushed, end);
+                    if (shift == null) continue;
+                    PredVector backedOff = SneakEdgeBackoff.shifted(pushed, shift);
+                    double distance = distance(backedOff, added, end);
+                    if (distance >= nearestDistance) continue;
+                    nearest = backedOff;
+                    nearestDistance = distance;
+                }
+            }
+        }
+        return nearest;
+    }
+
+    private static double distance(PredVector start, Vec3 added, Vec3 end) {
+        return Math.hypot(end.x - start.x - added.x, end.z - start.z - added.z);
+    }
+
+    /** What {@code start} may miss of the deltaMovement an earlier edge held; null when nothing. */
+    private static SimpleCollisionBox hiddenPushes(PredictionResult lastResult, PredVector start) {
+        SimpleCollisionBox held = lastResult == null || start.isEntityMotion() ? null : lastResult.getSneakEdgeDelta();
+        if (held == null) return null;
+        SimpleCollisionBox pushes = new SimpleCollisionBox(0, 0, 0, 0, 0, 0);
+        if (!Double.isNaN(held.minX)) {
+            pushes.minX = Math.min(0.0D, held.minX - start.x);
+            pushes.maxX = Math.max(0.0D, held.maxX - start.x);
+        }
+        if (!Double.isNaN(held.minZ)) {
+            pushes.minZ = Math.min(0.0D, held.minZ - start.z);
+            pushes.maxZ = Math.max(0.0D, held.maxZ - start.z);
+        }
+        return pushes;
+    }
+
+    /** The pushes within the range that leave {@code missing} whole or after one step of the back-off. */
+    private static double[] hiddenPushes(double missing, double min, double max) {
+        if (min == 0.0D && max == 0.0D) return new double[] {0.0D};
+        return new double[] {
+            0.0D,
+            CultMath.clamp(missing, min, max),
+            CultMath.clamp(missing + SneakEdgeBackoff.STEP, min, max),
+            CultMath.clamp(missing - SneakEdgeBackoff.STEP, min, max)
+        };
+    }
+
     /** The start widened by the velocity Player#maybeBackOffFromEdge may have hidden in deltaMovement. */
     private static PredVector withHiddenVelocity(
             CultPlayer player,
@@ -106,6 +179,7 @@ public class Sneaking implements UncertaintyHandler {
             SimulationContext context,
             PredictionResult lastResult,
             StuckEdgeData lastOnEdge,
+            SimpleCollisionBox pushes,
             PredVector start,
             Vec3 end) {
         float blockUnderPlayer =
@@ -143,6 +217,12 @@ public class Sneaking implements UncertaintyHandler {
         }
 
         collide.expand(sprintingMovementHidden);
+        if (pushes != null && !SneakEdgeBackoff.backsOff(player, context, end)) {
+            collide.minX += pushes.minX;
+            collide.maxX += pushes.maxX;
+            collide.minZ += pushes.minZ;
+            collide.maxZ += pushes.maxZ;
+        }
         collide.minY = start.y;
         collide.maxY = start.y;
         return start.with(VectorUtils.cutBoxToVector(end, collide), "Sneaking hidden");

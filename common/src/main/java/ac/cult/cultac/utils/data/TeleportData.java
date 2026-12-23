@@ -283,6 +283,15 @@ public class TeleportData {
         return isRotateDelta() ? turned.yRot(-yawTurn(), roundedMth).xRot(-pitchTurn(), roundedMth) : turned;
     }
 
+    /** Whether the client's velocity stays as it is through this teleport. */
+    public boolean keepsVelocity() {
+        return isRelativeDeltaX()
+                && isRelativeDeltaY()
+                && isRelativeDeltaZ()
+                && deltaMovement.lengthSqr() == 0.0D
+                && (!isRotateDelta() || isRelativeYaw() && isRelativePitch() && yawTurn() == 0.0F && pitchTurn() == 0.0F);
+    }
+
     /** The angle in radians of PositionMoveRotation#calculateAbsolute's Vec3#yRot from the known source yaw. */
     public float yawTurn() {
         return (float) Math.toRadians(sourceYaw - finalYaw);
