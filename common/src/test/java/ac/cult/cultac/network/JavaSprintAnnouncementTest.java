@@ -290,6 +290,27 @@ class JavaSprintAnnouncementTest {
         }
     }
 
+    /** Under a one-block gap the engine's player crawls; before a correction the client may be anywhere. */
+    @Test
+    void aCrawlFlagsASprintStartUnlessACorrectionIsPending() throws Exception {
+        for (boolean pending : new boolean[] {false, true}) {
+            try (var f = fixture()) {
+                ceiling(f, BlockIds.STONE.defaultState());
+                Vec3[] state = {new Vec3(0.5, FLOOR_Y, 0.5), Vec3.ZERO};
+                // Player#updatePlayerPose follows aiStep, so the first tick still walks at full input.
+                groundTick(f, state, FORWARD, 1.0F, WALK);
+                groundTick(f, state, FORWARD, 0.3F, WALK);
+                SprintI check = sprintI(f);
+                if (pending) f.player.getSetbackTeleportUtil().executeForceResync("test");
+                command(f, PlayerCommandAction.START_SPRINTING);
+                Vec3 crawl = state[1].add(ClientMoveInput.of(f, FORWARD, 0.3F, SPRINT, 0.0F));
+                PredictionResult result = f.tick(state[0].add(crawl.x, 0.0, crawl.z), true);
+                assertEquals(pending, result.isExempt(), describe(result));
+                assertEquals(pending ? 0 : 1, check.violations, "pending: " + pending);
+            }
+        }
+    }
+
     @Test
     void aSprintKeptThroughARespawnEndsWithAStop() throws Exception {
         for (boolean stopAnnounced : new boolean[] {false, true}) {

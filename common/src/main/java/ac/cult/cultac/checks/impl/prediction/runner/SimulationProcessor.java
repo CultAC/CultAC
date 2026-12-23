@@ -2123,7 +2123,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             case FALSE -> {}
         }
         SprintBlock blocked = announcementBlock(this.player, result);
-        if (blocked != null) {
+        // The engine's place and pose are not the client's on a tick made before it applied a correction.
+        if (blocked != null && !(blocked == SprintBlock.MOVING_SLOWLY && result.isExempt())) {
             if (!state.announcementImpossible() && !state.startReported() && acceptsAny(result))
                 this.player.checkManager.getCheck(SprintI.class).onImpossibleAnnouncement(blocked);
             state.onImpossibleAnnouncement();
