@@ -4,6 +4,7 @@ import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.stage.MovementModifiers;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -35,7 +36,7 @@ public class SwimSpaceShift implements UncertaintyHandler {
         if (end.y - start.y > 0) {
             if (VelocityTransformer.jumpsInLiquid(player, context)) return start;
             double baseY = applyLivingEntityThresholdBeforeWaterJump(start.y);
-            return start.withY(CultMath.clamp(end.y, baseY, baseY + 0.04F), "swim space");
+            return start.withY(CultMath.clamp(end.y, baseY, baseY + maxJump(player, context, start)), "swim space");
         } else if (context.isSneaking()) {
             double sinkY = sunk(player, context, start.y, carryCutBeforeSink(context, start), start);
             return start.withY(CultMath.clamp(end.y, start.y, sinkY), "swim sneak");
@@ -63,10 +64,22 @@ public class SwimSpaceShift implements UncertaintyHandler {
         if (endY - y > 0) {
             if (VelocityTransformer.jumpsInLiquid(player, context)) return;
             double baseY = applyLivingEntityThresholdBeforeWaterJump(y);
-            xyz[1] = CultMath.clamp(endY, baseY, baseY + 0.04F);
+            xyz[1] = CultMath.clamp(endY, baseY, baseY + maxJump(player, context, carrier));
         } else if (context.isSneaking()) {
             xyz[1] = CultMath.clamp(endY, y, sunk(player, context, y, carryCutBeforeSink(context, carrier), carrier));
         }
+    }
+
+    /**
+     * The most jumpInLiquid adds to {@code vector}: nothing to the y LivingEntity#jumpOutOfFluid set while the reported
+     * keys hold no jump.
+     */
+    private static double maxJump(CultPlayer player, SimulationContext context, PredVector vector) {
+        return vector.hasReason(MovementModifiers.FLUID_HOP_REASON)
+                        && VelocityTransformer.reportsJumping(player, context)
+                        && !player.packetStateData.knownInput.jump()
+                ? 0.0D
+                : 0.04F;
     }
 
     /**

@@ -855,6 +855,18 @@ public class VelocityTransformer {
         return outputs;
     }
 
+    /**
+     * Whether the last PLAYER_INPUT holds the jump key LivingEntity#jumping follows: LocalPlayer#applyInput copies the
+     * keys only while LocalPlayer#isControlledCamera.
+     */
+    public static boolean reportsJumping(CultPlayer player, SimulationContext context) {
+        return !player.isBedrockMovement()
+                && player.packetStateData.clientMovementInputKnown
+                && context.getVehicle() == null
+                && player.cameraEntity.isSelf()
+                && context.getVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
+    }
+
     private PredVector applyHorseJump(PredVector input, double jumpFactor) {
         final PacketEntityHorse horse = (PacketEntityHorse) simulationContext.getVehicle();
         if (simulationContext.getLastOnGround().determineOptimistically() && horse.horseJump > 0.0F) {

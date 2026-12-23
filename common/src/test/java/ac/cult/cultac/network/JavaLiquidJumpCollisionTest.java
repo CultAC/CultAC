@@ -10,10 +10,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockDefinition;
 import ac.cult.blocksim.data.BlockIds;
+import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.Phase;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.math.Vec3;
@@ -220,6 +222,106 @@ class JavaLiquidJumpCollisionTest {
                 assertTrue(exact(step), client + " step: " + describe(step));
             }
         }
+    }
+
+    /**
+     * A recorded climb out of draining water in the corner of a wall and a slab. Sinking against the wall may arm
+     * jumpOutOfFluid's 0.3, but the fall lands on the slab and the step onto the wall zeroes the y velocity. With the
+     * jump key released, 0.3 does not reach the wall's top.
+     */
+    @Test
+    void aStepOutOfShallowWaterWithoutTheJumpKeyKeepsNoRise() throws Exception {
+        try (var f = shallowCorner()) {
+            Vec3 position = CORNER.subtract(CORNER_SINK);
+            f.place(position, new Vec3(0.0, CORNER_SINK.y, CORNER_DRIFT));
+            f.player.xRot = -85.78125F;
+            f.input(LEFT_FORWARD_JUMP);
+            PredictionResult sink = f.tick(CORNER, false);
+            assertTrue(exact(sink), "sink: " + describe(sink));
+
+            f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, 0), water("2"));
+            f.player.xRot = -87.1875F;
+            f.input(LEFT_FORWARD);
+            position = CORNER.add(CORNER_STEP);
+            PredictionResult step = f.tick(position, true);
+            assertTrue(exact(step), "step: " + describe(step));
+
+            f.input(NONE);
+            // LivingEntity#travelInAir's drag of the step's move, and no rise.
+            position = position.add(CORNER_STEP.x * 0.91F, 0.0, CORNER_STEP.z * 0.91F);
+            PredictionResult stand = f.tick(position, true);
+            assertTrue(exact(stand), "stand: " + describe(stand));
+        }
+    }
+
+    @Test
+    void aRiseInShallowWaterWithoutTheJumpKeyFlags() throws Exception {
+        for (ClientVersion client : CLIENTS) {
+            try (var f = shallowPool(client)) {
+                Vec3 position = sinkIntoShallowWater(f, client);
+                assertRejected(f.tick(position.add(0.0, 0.32D, 0.0), false), "VerticalOffset");
+            }
+        }
+    }
+
+    private static final ServerboundPlayerInput LEFT_FORWARD =
+            new ServerboundPlayerInput(true, false, true, false, false, false, false);
+    private static final ServerboundPlayerInput LEFT_FORWARD_JUMP =
+            new ServerboundPlayerInput(true, false, true, false, true, false, false);
+    /** The recorded feet before the step, the moves around them and the z velocity the first one started with. */
+    private static final Vec3 CORNER = new Vec3(0.6999999880791D, FLOOR_Y + 0.685483704956354D, 0.868234302055D);
+    private static final Vec3 CORNER_SINK = new Vec3(0.0D, -0.2394214079306778D, -0.020045030662004137D);
+    private static final Vec3 CORNER_STEP =
+            new Vec3(0.014817666375392946D, 0.31451629504364575D, -0.03167350998046459D);
+    private static final double CORNER_DRIFT = -0.007672170409932733D * 0.91F;
+
+    /** A falling water block beside slabs, with a full block at the corner the player steps onto. */
+    private static JavaTickFixture shallowCorner() throws Exception {
+        var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
+        var registry = DataTables.defaults().registry();
+        int slab = registry.block("minecraft:spruce_slab").defaultState();
+        int stone = BlockIds.STONE.defaultState();
+        for (int z = -2; z <= 2; z++) {
+            f.player.compensatedWorld.updateBlock(new BlockPos(1, FLOOR_Y, z), z > 0 ? stone : slab);
+        }
+        f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, 1), slab);
+        f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, 0), water("8"));
+        f.player.compensatedWorld.updateBlock(new BlockPos(-1, FLOOR_Y, 0), water("1"));
+        f.player.compensatedWorld.updateBlock(new BlockPos(-1, FLOOR_Y, 1), water("2"));
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        return f;
+    }
+
+    private static int water(String level) {
+        return DataTables.defaults().registry().with(BlockIds.WATER.defaultState(), "level", level);
+    }
+
+    private static final double SLAB_HEIGHT = 0.5D;
+    /** The recorded feet before the step, and the fall that left them there, over the floor. */
+    private static final double SHALLOW_Y = FLOOR_Y + 0.185483704956354D;
+    private static final double SHALLOW_FALL = -0.23942140579223633D;
+
+    private static Vec3 sinkIntoShallowWater(JavaTickFixture f, ClientVersion client) {
+        Vec3 position = wallPosition(SHALLOW_Y - SHALLOW_FALL);
+        f.place(position, new Vec3(0.0, SHALLOW_FALL, 0.0));
+        f.input(FORWARD);
+        position = new Vec3(position.x, position.y + SHALLOW_FALL, position.z);
+        PredictionResult sink = f.tick(position, false);
+        assertTrue(exact(sink), client + " sink: " + describe(sink));
+        return position;
+    }
+
+    /** Still water of level 3 over the floor, before a row of bottom slabs at {@link #WALL_Z}. */
+    private static JavaTickFixture shallowPool(ClientVersion client) throws Exception {
+        var f = pool(client, BlockIds.AIR, 0);
+        int water = water("3");
+        int slab = DataTables.defaults().registry().block("minecraft:stone_slab").defaultState();
+        for (int x = -8; x <= 8; x++) {
+            for (int z = -8; z <= 8; z++) {
+                f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y, z), z >= WALL_Z ? slab : water);
+            }
+        }
+        return f;
     }
 
     /** The step ends inside the wall, which Phase rejects. */
