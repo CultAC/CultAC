@@ -1494,6 +1494,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             if (player.compensatedEntities.vehicles.hasClientVisiblePendingDismount()) {
                 player.compensatedEntities.vehicles.applyClientVisibleDismount();
             }
+            if (!player.isBedrockMovement()) player.compensatedEntities.onAcceptedPosition();
             Vec3 target = accepted.getTeleportData().getLocation();
             handleFlying(player, target.x, target.y, target.z, yaw, pitch, true, hasLook, hasLook, false, accepted);
             return;
