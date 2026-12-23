@@ -231,7 +231,8 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         managed = null;
         serverFiles = new ServerFiles(trees(Provider::getValues), trees(Provider::getDefaults));
         if (CloudModule.manages(this)) manageAsBefore();
-        else if (!CloudModule.remoteConfig(this)) revisions().forget();
+        else if (CloudModule.remoteConfig(this)) revisions().withdraw();
+        else revisions().forget();
     }
 
     private RevisionStore revisions() {

@@ -120,18 +120,25 @@ public final class RevisionStore {
         }
     }
 
-    /** Ends an attempt; the revision that ran before it is the one that runs. */
-    public void withdraw() {
-        state.remove(TRIES);
+    /**
+     * Ends an attempt; the revision that ran before it is the one that runs. False when it had ended before: a load of
+     * files that let the service set nothing here ends it too.
+     */
+    public boolean withdraw() {
+        return state.remove(TRIES) != null;
     }
 
-    /** Ends an attempt with {@code revision}, null for the files alone, as the one this server runs from here on. */
-    public void keep(@Nullable Revision revision) throws IOException {
+    /**
+     * Ends an attempt with {@code revision}, null for the files alone, as the one this server runs from here on. False,
+     * and nothing changes, when it had ended before, as {@link #withdraw} says.
+     */
+    public boolean keep(@Nullable Revision revision) throws IOException {
         synchronized (state) {
             String tried = state.remove(TRIES);
+            if (tried == null) return false;
             String text = revision == null ? NONE : revision.saved();
             // What staff set during the attempt stands only in what was tried.
-            if (revision != null && tried != null && !tried.equals(NONE)) {
+            if (revision != null && !tried.equals(NONE)) {
                 Revision attempted = Revision.read(tried);
                 if (attempted.id().equals(revision.id())) text = tried;
             }
@@ -139,6 +146,7 @@ public final class RevisionStore {
             state.put(RUNS, text);
             if (revision == null) Files.deleteIfExists(file);
             else write(text);
+            return true;
         }
     }
 
@@ -158,9 +166,9 @@ public final class RevisionStore {
         }
     }
 
-    /** Gives the revision this server runs another number. */
-    public void number(int number) throws IOException {
-        change(RUNS, revision -> revision.numbered(number));
+    /** Gives the revision this server runs another number; false when it runs none, or has that number. */
+    public boolean number(int number) throws IOException {
+        return change(RUNS, revision -> revision.numbered(number));
     }
 
     /**

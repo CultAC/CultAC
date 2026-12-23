@@ -1,5 +1,6 @@
 package ac.cult.cultac.cloud.config;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -47,18 +48,22 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.api.function.ThrowingConsumer;
 import org.junit.jupiter.api.io.TempDir;
 
 /** One server between a real HTTP service and its own folder. */
@@ -113,10 +118,16 @@ class CloudConfigTest {
         private Runnable instead;
         /** Runs once in the next reload, after it read the files. */
         private Runnable duringReload = () -> {};
+        /** Runs once, after this many looks at the running config; the last of them still sees the one before. */
+        private int looks;
+
+        private Runnable afterLooks;
 
         @Override
         public ConfigManager running() {
-            return running;
+            ConfigManager seen = running;
+            if (looks > 0 && --looks == 0) afterLooks.run();
+            return seen;
         }
 
         @Override
@@ -134,8 +145,9 @@ class CloudConfigTest {
                 new BaseConfigManager().load(next);
                 running = next;
                 if (next.managed() != null) RevisionStore.at(folder).heard(next.serverFiles());
-                duringReload.run();
+                Runnable during = duringReload;
                 duringReload = () -> {};
+                during.run();
                 return CompletableFuture.completedFuture(true);
             } catch (RuntimeException unreadable) {
                 return CompletableFuture.completedFuture(false);
@@ -827,6 +839,155 @@ class CloudConfigTest {
         poll();
         assertEquals("second", prefix());
         assertEquals("applied", results(2).getLast().get("state").getAsString());
+    }
+
+    @Test
+    void aSwitchOffWhileARevisionIsTakenLeavesNothingOfItAndIsNoFailure() throws Throwable {
+        String own = prefix();
+        whileARevisionIsTaken(
+                () -> {
+                    turn("remote-config", false);
+                    reloadByStaff();
+                },
+                when -> {
+                    assertEquals(own, prefix(), when);
+                    assertFalse(Files.exists(saved()), when);
+                    assertNull(RevisionStore.at(folder).runs(), when);
+                    turn("remote-config", true);
+                    reloadByStaff();
+                    assertEquals(own, prefix(), when + ", on again before the service answers");
+                    poll();
+                    assertEquals("second", prefix(), when + ", on again");
+                });
+    }
+
+    @Test
+    void aSwitchOffReadWhileARevisionIsTakenLeavesNothingOfItAndIsNoFailure() throws Throwable {
+        String own = prefix();
+        whileARevisionIsTaken(
+                () -> {
+                    turn("remote-config", false);
+                    TestConfigFiles.read(folder, "en");
+                },
+                when -> {
+                    assertFalse(Files.exists(saved()), when);
+                    assertNull(RevisionStore.at(folder).runs(), when);
+                    reloadByStaff();
+                    assertEquals(own, prefix(), when);
+                    turn("remote-config", true);
+                    reloadByStaff();
+                    assertEquals(own, prefix(), when + ", on again before the service answers");
+                });
+    }
+
+    @Test
+    void aSwitchOffAndOnAgainWhileARevisionIsTakenHasTheServerTakeItAfresh() throws Throwable {
+        String own = prefix();
+        whileARevisionIsTaken(
+                () -> {
+                    turn("remote-config", false);
+                    reloadByStaff();
+                    turn("remote-config", true);
+                    reloadByStaff();
+                },
+                when -> {
+                    assertEquals(own, prefix(), when);
+                    assertFalse(Files.exists(saved()), when);
+                    poll();
+                    assertTrue(
+                            lastGet().uri().contains("&have=&"),
+                            when + ": " + lastGet().uri());
+                    assertEquals("second", prefix(), when);
+                });
+    }
+
+    @Test
+    void anUploadTurnedOffWhileARevisionIsTakenKeepsOneForLaterAndIsNoFailure() throws Throwable {
+        String own = prefix();
+        whileARevisionIsTaken(
+                () -> {
+                    turn("enabled", false);
+                    reloadByStaff();
+                },
+                when -> {
+                    assertEquals(own, prefix(), when);
+                    String kept = TestRevisions.saved(Files.readString(saved())).id();
+                    turn("enabled", true);
+                    reloadByStaff();
+                    assertEquals(kept.equals(FIRST) ? "first" : "second", prefix(), when);
+                    poll();
+                    assertEquals("second", prefix(), when);
+                });
+    }
+
+    @Test
+    void aSwitchOffInFilesThatDoNotLoadIsNoFailureOfARevisionAndEndsItsTries() throws Exception {
+        pending = push(FIRST, 1, Map.of("prefix", "first"));
+        poll();
+        pending = push(SECOND, 2, Map.of("prefix", "second"));
+        turn("remote-config", false);
+        TestRevisions.write(folder.resolve("config.yml"), "check-name-version", 99);
+        int reloads = server.reloads;
+        poll();
+        poll();
+        assertEquals(reloads + 1, server.reloads);
+        assertEquals("first", prefix(), "a reload that fails changes nothing that runs");
+        assertFalse(Files.exists(saved()));
+        results(1);
+    }
+
+    /**
+     * Has a server that runs version 1 take version 2, again and again: {@code meanwhile} comes right after the reload,
+     * then after the first look the apply takes at the running config, and so on. A version that was not kept by then is
+     * not said to run. {@code then} sees how each one ended.
+     */
+    private void whileARevisionIsTaken(Executable meanwhile, ThrowingConsumer<String> then) throws Throwable {
+        AtomicBoolean came = new AtomicBoolean(true);
+        AtomicBoolean kept = new AtomicBoolean();
+        int look = 0;
+        for (; came.getAndSet(false); look++) {
+            pending = push(FIRST, 1, Map.of("prefix", "first"));
+            poll();
+            assertEquals("first", prefix());
+            pending = push(SECOND, 2, Map.of("prefix", "second"));
+            int looks = look;
+            server.afterLooks = () -> {
+                came.set(true);
+                kept.set(RevisionStore.at(folder).runs().id().equals(SECOND));
+                assertDoesNotThrow(meanwhile);
+            };
+            server.duringReload = () -> {
+                server.looks = looks;
+                if (looks == 0) server.afterLooks.run();
+            };
+            lines();
+            poll();
+            server.looks = 0;
+            if (!came.get()) continue;
+            boolean runs = lines().stream().anyMatch(line -> line.contains("running version 2"));
+            assertTrue(kept.get() || !runs, "after look " + look);
+            then.accept("after look " + look);
+        }
+        assertTrue(look > 2, "the apply looks at the running config");
+        await(() -> json(posts("/result").getLast()).get("number").getAsInt() == 2);
+        assertEquals(
+                Set.of("applied"),
+                posts("/result").stream()
+                        .map(post -> json(post).get("state").getAsString())
+                        .collect(Collectors.toSet()));
+    }
+
+    private void turn(String option, boolean on) throws IOException {
+        String after = option.equals("enabled") ? "\n  url" : "";
+        edit("config.yml", "  " + option + ": " + !on + after, "  " + option + ": " + on + after);
+    }
+
+    /** A reload staff ask for, with what its configure does here. */
+    private void reloadByStaff() {
+        assertTrue(server.reload().join());
+        generation.next();
+        memory.configured();
+        if (!CloudModule.manages(server.running())) memory.forget();
     }
 
     @Test

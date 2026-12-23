@@ -499,17 +499,18 @@ public final class CloudConfig {
         return host.reload()
                 .handleAsync(
                         (reloaded, error) -> {
-                            if (error == null && reloaded && switchedOff())
-                                return CompletableFuture.<Void>completedFuture(null);
-                            Map<String, String> wrong = error == null && reloaded
+                            boolean loaded = error == null && reloaded;
+                            Map<String, String> wrong = loaded
                                     ? unread(over)
                                     : Map.of(WHOLE, "This server could not reload its config. Its console says why.");
                             if (wrong.isEmpty()) {
                                 keep(candidate, before, started);
                                 return CompletableFuture.<Void>completedFuture(null);
                             }
-                            memory.rejected = pushed;
-                            store.withdraw();
+                            boolean stands = store.withdraw();
+                            if (stands || !loaded) memory.rejected = pushed;
+                            // Files that let the service set nothing here end the attempt: no failure of the revision.
+                            if (!stands) return CompletableFuture.<Void>completedFuture(null);
                             return putBack().<Void>handle((back, failure) -> {
                                 rolledBack(candidate, wrong, started, failure == null && back);
                                 return null;
@@ -519,33 +520,29 @@ public final class CloudConfig {
                 .thenCompose(Function.identity());
     }
 
-    /** Whether the files just read let the service set nothing here: it is not told how the revision went. */
-    private boolean switchedOff() {
-        return host.running() instanceof ConfigManagerFileImpl files && !CloudModule.manages(files);
-    }
-
     private void refuse(Revision candidate, Map<String, String> reasons, long started) {
         LogUtil.warn("Cloud config: refused version " + candidate.number() + ", and nothing changed: " + text(reasons));
         report(candidate, result(REFUSED, candidate, null, reasons), millis(started));
     }
 
-    /** A change of the save. */
+    /** A change of the save; false when it changed nothing. */
     private interface Saving {
-        void run() throws IOException;
+        boolean run() throws IOException;
     }
 
-    private static void save(Saving change) {
+    private static boolean save(Saving change) {
         try {
-            change.run();
+            return change.run();
         } catch (IOException unsaved) {
             LogUtil.warn("Cloud config: cannot save " + RevisionStore.FILE + ", so a restart without the cloud service"
                     + " runs the config saved before: " + unsaved);
+            return true;
         }
     }
 
     private void keep(@Nullable Revision revision, Map<String, Object> before, long started) {
         boolean nothing = revision == null || revision.setsNothing();
-        save(() -> store.keep(nothing ? null : revision));
+        if (!save(() -> store.keep(nothing ? null : revision))) return;
         if (host.running() instanceof ConfigManagerFileImpl files) store.heard(files.serverFiles());
         Map<String, String> waiting = new LinkedHashMap<>();
         values(applying(JOIN), host.running()).forEach((key, value) -> {
@@ -553,13 +550,15 @@ public final class CloudConfig {
         });
         memory.atNextJoin = waiting;
         ManagedConfig config = managed();
-        if (nothing || config == null) {
+        if (nothing) {
             memory.reported = null;
             LogUtil.info("Cloud config: the cloud portal sets nothing here, and this server's own files decide ("
                     + millis(started) + " ms)");
             if (revision != null) tookNothing(revision, millis(started));
             return;
         }
+        // Another reload can take it away again at any time.
+        if (config == null) return;
         JsonObject result = result(APPLIED, revision, config, Map.of());
         LogUtil.info("Cloud config: running version " + revision.number() + " with "
                 + revision.values().size() + " values (" + millis(started) + " ms)" + notes(config));
