@@ -25,12 +25,13 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.GameEventType;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.protocol.value.MovementEffect;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
 import ac.cult.cultac.utils.data.TeleportData;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedChunk;
 import ac.cult.cultac.utils.latency.CompensatedWorld.CachedSection;
-import ac.cult.cultac.utils.latency.CompensatedWorld;
 import ac.cult.cultac.utils.latency.PalettedSection;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
@@ -200,6 +201,59 @@ class JavaSpectatorStuckSpeedTest {
                 () -> spectated(version, false), JavaSpectatorStuckSpeedTest::zeroMoveAtTheRoundStart, FALL);
     }
 
+    /** The other blocks that call Entity#makeStuckInBlock, with their vertical multiplier. */
+    private enum StuckBlock {
+        COBWEB_UNDER_WEAVING(BlockIds.COBWEB.defaultState(), 0.25),
+        SWEET_BERRY_BUSH(BlockIds.SWEET_BERRY_BUSH.defaultState(), 0.75),
+        POWDER_SNOW(BlockIds.POWDER_SNOW.defaultState(), 1.5);
+
+        private final int state;
+        private final double vertical;
+
+        StuckBlock(int state, double vertical) {
+            this.state = state;
+            this.vertical = vertical;
+        }
+
+        private JavaTickFixture spectated(ClientVersion version) throws Exception {
+            var f = standing(version, this.state, this == COBWEB_UNDER_WEAVING);
+            spectate(f, IN_WEB, LAST_RISE);
+            return f;
+        }
+    }
+
+    private static Stream<Arguments> versionsAndBlocks() {
+        return Stream.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3)
+                .flatMap(version -> Stream.of(StuckBlock.values()).map(block -> Arguments.of(version, block)));
+    }
+
+    /** Back in survival where it hovered, the client moves by the block's multiplier once, then falls from rest. */
+    @ParameterizedTest
+    @MethodSource("versionsAndBlocks")
+    void theFirstSurvivalMoveIsScaledByTheBlock(ClientVersion version, StuckBlock block) throws Exception {
+        try (var f = block.spectated(version)) {
+            survival(f);
+            Vec3 at = new Vec3(f.player.x, f.player.y + LAST_RISE * 0.6 * block.vertical, f.player.z);
+            f.tick(at, false);
+            assertFallsFromRest(f, at);
+        }
+    }
+
+    /** The two falls after a teleport back: the full one, and the scaled one of a client that skips a zero move. */
+    @ParameterizedTest
+    @MethodSource("versionsAndBlocks")
+    void theFallAfterATeleportIsFullOrScaledByTheBlock(ClientVersion version, StuckBlock block) throws Exception {
+        try (var f = block.spectated(version)) {
+            assertFallsFromRest(f, zeroMoveAtTheRoundStart(f));
+        }
+        try (var f = block.spectated(version)) {
+            Vec3 at = zeroMoveAtTheRoundStart(f).add(0, FALL * block.vertical, 0);
+            PredictionResult scaled = f.tick(at, false);
+            assertTrue(JavaTickFixture.exact(scaled), JavaTickFixture.describe(scaled));
+            assertFallsFromRest(f, at);
+        }
+    }
+
     private enum WebArrives {
         AS_A_BLOCK,
         IN_A_COLUMN
@@ -351,14 +405,19 @@ class JavaSpectatorStuckSpeedTest {
     }
 
     private static JavaTickFixture standing(ClientVersion version, boolean web) throws Exception {
+        return standing(version, web ? BlockIds.COBWEB.defaultState() : BlockIds.AIR.defaultState(), false);
+    }
+
+    private static JavaTickFixture standing(ClientVersion version, int inside, boolean weaving) throws Exception {
         var f = new JavaTickFixture();
         JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
         f.player.nettyScheduler.removeScheduler();
         f.player.packetStateData.playerLoadedIntoLevel = true;
         f.place(IN_WEB, Vec3.ZERO);
         SetbackFixtures.seedSafePosition(f.player, new SetbackPosWithVector(IN_WEB, Vec3.ZERO));
-        if (web) {
-            web(f, new BlockPos(0, FLOOR_Y, 0));
+        if (weaving) f.player.compensatedEntities.getSelf().addPotionEffect(MovementEffect.WEAVING, 0);
+        if (inside != BlockIds.AIR.defaultState()) {
+            f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, 0), inside);
             for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
         }
         f.input(NONE);
