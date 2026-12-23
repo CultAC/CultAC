@@ -20,12 +20,15 @@ import ac.cult.cultac.checks.impl.multiactions.MultiActionsS;
 import ac.cult.cultac.checks.impl.visibility.AttackEntityVisibility;
 import ac.cult.cultac.checks.impl.visibility.InteractEntityVisibility;
 import ac.cult.cultac.checks.impl.visibility.InteractPlayerVisibility;
+import ac.cult.cultac.checks.info.CheckCatalog;
+import ac.cult.cultac.manager.config.BaseConfigManager;
 import ac.cult.cultac.network.TestUsers;
 import ac.cult.cultac.network.protocol.player.User;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
 import ac.cult.cultac.player.CultPlayer;
 import ac.grim.grimac.api.config.ConfigManager;
 import io.netty.channel.embedded.EmbeddedChannel;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -290,6 +293,93 @@ class CheckNamesTest {
             assertTrue(freecam.isEnabled());
             player.punishmentManager.reload(punishments(3, "FreecamA"));
             assertFalse(freecam.isEnabled());
+        } finally {
+            player.onRemove();
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    @Test
+    void version5NamesTheSwingOfInventoryDInventoryL() {
+        OfflineCultTestBootstrap.installConfig();
+        UUID uuid = UUID.randomUUID();
+        EmbeddedChannel channel = new EmbeddedChannel();
+        User user = TestUsers.create(new User.Profile(uuid, ".Check_Swing"), channel);
+        CultPlayer player = new CultPlayer(user);
+        try {
+            PlatformPlayer platform = mock(PlatformPlayer.class);
+            when(platform.hasPermission("cult.exempt.inventoryd")).thenReturn(true);
+            player.platformPlayer = platform;
+            Check swing = player.checkManager.getCheck(MultiActionsS.class);
+            List<String> names = new ArrayList<>();
+            List<Boolean> exempt = new ArrayList<>();
+            for (int version = CheckNames.FIRST; version <= 5; version++) {
+                swing.reload(StampedConfig.of(Map.of(CheckNames.CONFIG_KEY, version)));
+                swing.updatePermissions();
+                assertEquals(swing.getCheckName(), swing.getConfigName());
+                names.add(swing.getCheckName());
+                exempt.add(swing.isExemptPermission());
+            }
+            assertEquals(List.of("MultiActionsS", "MultiActionsS", "InventoryD", "InventoryD", "InventoryL"), names);
+            assertEquals(List.of(false, false, true, true, false), exempt);
+            when(platform.hasPermission("cult.exempt.inventoryl")).thenReturn(true);
+            swing.updatePermissions();
+            assertTrue(swing.isExemptPermission());
+            assertEquals("cult.multiactions.inventory_swing", swing.getStableKey());
+
+            assertEquals(
+                    List.of("cult.multiactions.inventory_swing"),
+                    CheckCatalog.ENTRIES.stream()
+                            .filter(entry -> !entry.name(4).equals(entry.name(5)))
+                            .map(CheckCatalog.Entry::stableKey)
+                            .toList());
+        } finally {
+            player.onRemove();
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    @Test
+    void anInventoryDInChecksOffLeavesTheSwingOn() {
+        for (int version = CheckNames.FIRST; version <= 5; version++) {
+            BaseConfigManager config = new BaseConfigManager();
+            config.load(StampedConfig.of(
+                    Map.of(CheckNames.CONFIG_KEY, version, BaseConfigManager.CHECKS_OFF_KEY, List.of("InventoryD"))));
+            assertFalse(config.getChecksOff().contains("cult.multiactions.inventory_swing"), "version " + version);
+            for (String name : List.of("MultiActionsS", "InventoryL")) {
+                config.load(StampedConfig.of(
+                        Map.of(CheckNames.CONFIG_KEY, version, BaseConfigManager.CHECKS_OFF_KEY, List.of(name))));
+                assertTrue(config.getChecksOff().contains("cult.multiactions.inventory_swing"), name);
+            }
+        }
+    }
+
+    @Test
+    void punishmentsOfEachVersionSelectTheSwingByItsNameThere() {
+        OfflineCultTestBootstrap.installConfig();
+        UUID uuid = UUID.randomUUID();
+        EmbeddedChannel channel = new EmbeddedChannel();
+        User user = TestUsers.create(new User.Profile(uuid, ".Check_Swings"), channel);
+        CultPlayer player = new CultPlayer(user);
+        try {
+            List<Check> merged = merged(player);
+            List<Boolean> none = List.of(false, false, false, false, false);
+            List<Boolean> swing = List.of(false, false, false, false, true);
+            List<Boolean> others = List.of(true, true, true, true, false);
+            List<Boolean> all = List.of(true, true, true, true, true);
+            Map<String, List<List<Boolean>>> selected = new LinkedHashMap<>();
+            selected.put("MultiActionsS", List.of(swing, swing, none, none, none));
+            selected.put("InventoryD", List.of(none, none, all, all, others));
+            selected.put("InventoryL", List.of(none, none, none, none, swing));
+            selected.put("Inventory", List.of(none, none, all, all, all));
+            selected.put("=InventoryD", List.of(none, none, none, none, others));
+            selected.put("=InventoryL", List.of(none, none, none, none, swing));
+            selected.forEach((selector, byVersion) -> {
+                for (int version = CheckNames.FIRST; version <= byVersion.size(); version++) {
+                    player.punishmentManager.reload(punishments(version, selector));
+                    assertEquals(byVersion.get(version - 1), enabled(merged), selector + " in version " + version);
+                }
+            });
         } finally {
             player.onRemove();
             channel.finishAndReleaseAll();

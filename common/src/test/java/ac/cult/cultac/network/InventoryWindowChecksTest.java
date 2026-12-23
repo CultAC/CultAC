@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.data.ItemDefinition;
 import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.cultac.CultAPI;
 import ac.cult.cultac.checks.StampedConfig;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsP;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsWindow;
@@ -51,14 +52,17 @@ import ac.cult.cultac.utils.inventory.ItemTypes;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.inventory.inventory.MenuType;
 import ac.cult.cultac.utils.inventory.inventory.WindowClickType;
+import ac.grim.grimac.api.event.events.FlagEvent;
 import io.netty.buffer.ByteBuf;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class InventoryWindowChecksTest {
@@ -197,6 +201,31 @@ class InventoryWindowChecksTest {
             check.onDecodedPacketReceive(swing);
             check.onDecodedPacketReceive(clickEvent(f, click(0, 36, WindowClickType.PICKUP)));
             verify(check).flag();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2,''", "3,action=swing", "4,action=swing", "5,''"})
+    void aSwingNamesItsActionWhereItSharesItsNameWithOtherActions(int nameVersion, String expected) {
+        try (var f = new RecordReceiveFixture(ProtocolVersion.MODEL)) {
+            f.player.openWindow.onClientOpenOrCloseWindow(true);
+            f.player.setExperimentalChecks(true);
+            var check = new MultiActionsS(f.player);
+            check.reload(StampedConfig.nameVersion(nameVersion));
+            var flagged = new ArrayList<String>();
+            FlagEvent.Channel flags = CultAPI.INSTANCE.getEventBus().get(FlagEvent.class);
+            FlagEvent.SupplierHandler record = (user, by, verbose, cancelled) -> {
+                if (by == check) flagged.add(verbose.get());
+                return true;
+            };
+            flags.onFlagSupplier(CultAPI.INSTANCE.getGrimPlugin(), record, 0, false);
+            try {
+                check.onDecodedPacketReceive(swing(f));
+                check.onDecodedPacketReceive(swing(f));
+            } finally {
+                flags.unsubscribe(record);
+            }
+            assertEquals(List.of(expected), flagged);
         }
     }
 

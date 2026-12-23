@@ -73,6 +73,23 @@ class CheckNameAuditTest {
     }
 
     @Test
+    void anEntryForExactlyOneCheckIsReadByItsWholeName() {
+        List<String> older = CheckNameAudit.warnings(config(5, 5, List.of("=MultiActionsJ"), null));
+        assertEquals(1, older.size(), older.toString());
+        assertTrue(older.get(0).startsWith("punishments.yml: \"=multiactionsj\" selects no check."), older.get(0));
+        assertTrue(older.get(0).endsWith("where that check is InventoryD"), older.get(0));
+        assertEquals(List.of(), CheckNameAudit.warnings(config(2, 2, List.of("=MultiActionsJ"), null)));
+
+        // Version 5 takes InventoryL out of InventoryD, which only an entry for exactly InventoryD means to leave out.
+        assertEquals(
+                List.of("punishments.yml: \"inventoryd\" selects InventoryL as name version 4 names it, and"
+                        + " punishment-check-name-version is 5, where no group selects it"),
+                CheckNameAudit.warnings(config(5, 5, List.of("InventoryD"), null)));
+        assertEquals(List.of(), CheckNameAudit.warnings(config(5, 5, List.of("InventoryD", "!=InventoryL"), null)));
+        assertEquals(List.of(), CheckNameAudit.warnings(config(5, 5, List.of("=InventoryD"), null)));
+    }
+
+    @Test
     void settingsUnderANameOfAnotherVersionAreNamed() {
         List<String> newer = CheckNameAudit.warnings(config(1, 1, List.of(), "AttackEntityVisibility"));
         assertEquals(1, newer.size(), newer.toString());

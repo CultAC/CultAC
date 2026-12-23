@@ -144,10 +144,10 @@ class NetSettingsTest {
         }
 
         @Override
-        public CompletableFuture<Boolean> observeOnly(boolean observeOnly) {
-            if (loadedObserveOnly != observeOnly) {
+        public CompletableFuture<Boolean> observeOnly(Value observe) {
+            if (loadedObserveOnly != observe.on()) {
                 reloads.incrementAndGet();
-                loadedObserveOnly = observeOnly;
+                loadedObserveOnly = observe.on();
                 reloaded.run();
             }
             return CompletableFuture.completedFuture(true);

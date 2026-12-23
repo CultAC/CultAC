@@ -953,6 +953,22 @@ public final class GenerationManager implements AutoCloseable {
             long bindingOrder) {}
 
     public CompletableFuture<Boolean> reload(Object configuration) {
+        return reload(configuration, false);
+    }
+
+    /** {@link #reload} through {@link RuntimeInstance#applyReloadKeepingCounts} in every live runtime. */
+    CompletableFuture<Boolean> reloadKeepingCounts(Object configuration) {
+        return reload(configuration, true);
+    }
+
+    private static boolean apply(Generation generation, Object configuration, boolean keepCounts, boolean undo)
+            throws Exception {
+        return keepCounts
+                ? generation.runtime.applyReloadKeepingCounts(configuration, undo)
+                : generation.runtime.applyReload(configuration);
+    }
+
+    private CompletableFuture<Boolean> reload(Object configuration, boolean keepCounts) {
         return CompletableFuture.supplyAsync(
                 () -> {
                     var live = snapshot();
@@ -972,7 +988,7 @@ public final class GenerationManager implements AutoCloseable {
                         }
                         for (var generation : live) {
                             applied.add(generation);
-                            if (!invoke(generation, () -> generation.runtime.applyReload(next.get(generation))))
+                            if (!invoke(generation, () -> apply(generation, next.get(generation), keepCounts, false)))
                                 throw new IllegalStateException(
                                         "Configuration rejected by " + generation.artifact.build());
                         }
@@ -990,7 +1006,7 @@ public final class GenerationManager implements AutoCloseable {
                         Collections.reverse(applied);
                         for (var generation : applied) {
                             try {
-                                invoke(generation, () -> generation.runtime.applyReload(old.get(generation)));
+                                invoke(generation, () -> apply(generation, old.get(generation), keepCounts, true));
                             } catch (Exception rollback) {
                                 report.accept("CultAC configuration rollback failed: " + rollback);
                             }
@@ -1305,6 +1321,10 @@ public final class GenerationManager implements AutoCloseable {
             } catch (RuntimeException failure) {
                 return CompletableFuture.failedFuture(failure);
             }
+        }
+
+        public CompletionStage<Boolean> reloadKeepingCounts() {
+            return GenerationManager.this.reloadKeepingCounts(null);
         }
     }
 

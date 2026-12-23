@@ -1,2 +1,4 @@
 # Trailing tabs preserve empty columns in the source audit tables.
 block-sim/manifest/*.tsv whitespace=-blank-at-eol
+# The cloud service pins the same bytes.
+common/src/main/resources/config-rules.json text eol=lf

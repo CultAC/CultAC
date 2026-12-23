@@ -1,0 +1,9 @@
+{
+  "pollSeconds" : 5,
+  "report" : false,
+  "config" : {
+    "revision" : "41b0d035945a9021d0c321547d2afb54fed6d018c3f803ca30fb789e81d96604",
+    "number" : 2,
+    "base" : "files"
+  }
+}

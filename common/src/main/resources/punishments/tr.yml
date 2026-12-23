@@ -11,9 +11,13 @@ Punishments:
   Simulation:
     # Kaç saniye sonra ihlaller kaldırılsın?
     remove-violations-after: 300
+    # İsteğe bağlı, "minimum-checks: 2": konsol komutları yalnızca ihlaller 2 farklı kontrolden geldiğinde çalışır
     # Bu bölüm, aşağıdaki adlara sahip tüm kontrollerle eşleşecektir,
     # Aksi takdirde eşleşecek bir denetimi hariç tutmak için, isminin önüne ünlem işareti koyun
     # Örnek olarak, !BadPacketsN
+    # "=İsim" yalnızca tam olarak bu ada sahip kontrolle eşleşir, "!=İsim" yalnızca onu hariç tutar
+    # "=cloud:AimAssist 1" yalnızca bu kontrolün bulut flagleriyle eşleşir, adı bulut panelindeki gibi yazılır
+    # "=İsim", "!=İsim", "=cloud:" ve minimum-checks yalnızca punishment-check-name-version: 5 ile çalışır
     checks:
       - "Simulation"
       - "BedrockMovement"
@@ -151,7 +155,8 @@ Punishments:
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
 #      "MultiActions" selects MultiActionsA to E, and "Inventory" selects the Inventory checks.
 #   4: Freecam is FreecamA.
+#   5: InventoryD's arm swing is a check of its own, InventoryL.
 # A file without this line is read as version 1.
-punishment-check-name-version: 4
+punishment-check-name-version: 5
 
 cult-config-version: 6

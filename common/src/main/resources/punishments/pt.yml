@@ -11,9 +11,13 @@ Punishments:
   Simulation:
     # Depois de quantos segundos a violação deve expirar?
     remove-violations-after: 300
+    # Opcional, "minimum-checks: 2": os comandos do console só são executados se as violações vierem de 2 verificações diferentes
     # Essa sessão combina todas as verificações com os nomes listados abaixo.
     # Para excluir uma verificação que estaria combinada, adicione uma exclamação na frente do nome.
     # Por exemplo: - "!BadPacketsN"
+    # "=Nome" combina somente a verificação com exatamente esse nome, "!=Nome" exclui somente essa
+    # "=cloud:AimAssist 1" combina somente as flags da nuvem dessa verificação, com o nome que ela tem no painel
+    # "=Nome", "!=Nome", "=cloud:" e minimum-checks só funcionam com punishment-check-name-version: 5
     checks:
       - "Simulation"
       - "BedrockMovement"
@@ -153,7 +157,8 @@ Punishments:
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
 #      "MultiActions" selects MultiActionsA to E, and "Inventory" selects the Inventory checks.
 #   4: Freecam is FreecamA.
+#   5: InventoryD's arm swing is a check of its own, InventoryL.
 # A file without this line is read as version 1.
-punishment-check-name-version: 4
+punishment-check-name-version: 5
 
 cult-config-version: 6

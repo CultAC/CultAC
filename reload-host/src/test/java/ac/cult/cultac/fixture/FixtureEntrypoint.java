@@ -154,7 +154,18 @@ public final class FixtureEntrypoint implements RuntimeEntrypoint, RuntimeInstan
     }
 
     public boolean applyReload(Object next) {
-        events.add(variant + ":apply:" + next);
+        return apply("apply", next);
+    }
+
+    public boolean applyReloadKeepingCounts(Object next, boolean undo) throws Exception {
+        // An engine built before this method has only the interface's.
+        if (controls.containsKey("older:" + variant)) return RuntimeInstance.super.applyReloadKeepingCounts(next, undo);
+        return apply(undo ? "undo" : "keep", next);
+    }
+
+    private boolean apply(String kind, Object next) {
+        events.add(variant + ":" + kind + ":" + next);
+        if (next.equals("prepared") && controls.containsKey("refuse:" + variant)) return false;
         configuration = next;
         return true;
     }

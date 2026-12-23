@@ -15,6 +15,7 @@ import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.CheckInfo;
 import ac.cult.cultac.checks.CheckNames;
+import ac.cult.cultac.checks.CloudVerboseOnly;
 import ac.cult.cultac.checks.impl.aim.AimDuplicateLook;
 import ac.cult.cultac.checks.impl.aim.AimModulo360;
 import ac.cult.cultac.checks.impl.autoclicker.AutoclickerLimit;
@@ -228,6 +229,9 @@ public final class CheckCatalog {
      * @param altName the second name punishments match; {@link CheckData#NO_ALTERNATIVE_NAME} for a {@code @CheckData}
      *     check without one, {@code null} for a {@code CheckInfo} check without one
      * @param stableKey the check's identity, the same under every name and in every build
+     * @param decay the check's {@code decay} where no file sets it
+     * @param setback the check's {@code setbackvl} where no file sets it
+     * @param onTrial whether its flags reach no alert and no punishment, as {@link CloudVerboseOnly} says
      */
     public record Entry(
             CheckNames names,
@@ -235,7 +239,10 @@ public final class CheckCatalog {
             @Nullable String altName,
             boolean experimental,
             CheckCategory category,
-            String stableKey) {
+            String stableKey,
+            double decay,
+            double setback,
+            boolean onTrial) {
         /** The check's name in the newest name version; {@code check-info/en.yml} explains the check under it. */
         public String name() {
             return names.latest();
@@ -449,7 +456,7 @@ public final class CheckCatalog {
             check(CloudExploit.class, CLOUD),
             check(CloudExploitExperimental.class, CLOUD));
 
-    private record Query(String name, String latestName, int nameVersion) {}
+    private record Query(String name, String listedName, int nameVersion) {}
 
     // query runs for every alert; the catalog is searched once per name and name version.
     private static final Map<Query, String> QUERIES = new ConcurrentHashMap<>();
@@ -465,7 +472,10 @@ public final class CheckCatalog {
                 data.alternativeName(),
                 data.experimental(),
                 category,
-                data.stableKey());
+                data.stableKey(),
+                data.decay(),
+                data.setback(),
+                type.isAnnotationPresent(CloudVerboseOnly.class));
     }
 
     private static Entry check(CheckInfo info, CheckCategory category) {
@@ -475,7 +485,10 @@ public final class CheckCatalog {
                 info.getAltName(),
                 info.isExperimental(),
                 category,
-                info.getStableKey());
+                info.getStableKey(),
+                info.getDecay(),
+                info.getSetback(),
+                false);
     }
 
     /**
@@ -507,6 +520,27 @@ public final class CheckCatalog {
         return null;
     }
 
+    /**
+     * Every check {@code typed} names, whatever its case, as name version {@code nameVersion} names checks: the checks
+     * {@link #find(String, int)} chooses among, else the checks the next later version with that name gives it, else
+     * those the first version with it does, else the check whose stable key it is. Empty when it names none. What a
+     * name means in a file therefore stays the same when a version is added.
+     */
+    public static List<Entry> named(String typed, int nameVersion) {
+        for (int version = nameVersion; version <= CheckNames.LATEST; version++) {
+            List<Entry> named = withName(typed, version);
+            if (!named.isEmpty()) return named;
+        }
+        for (int version = CheckNames.FIRST; version < nameVersion; version++) {
+            List<Entry> named = withName(typed, version);
+            if (!named.isEmpty()) return named;
+        }
+        for (Entry entry : ENTRIES) {
+            if (entry.stableKey().equalsIgnoreCase(typed)) return List.of(entry);
+        }
+        return List.of();
+    }
+
     /** The check whose stable key is {@code stableKey}; null when this build has none. */
     public static @Nullable Entry byStableKey(String stableKey) {
         for (Entry entry : ENTRIES) {
@@ -532,16 +566,19 @@ public final class CheckCatalog {
     }
 
     /**
-     * What {@link #find(String, int)} finds the check named {@code latestName} by: {@code name}, its name in
-     * {@code nameVersion}, unless that finds another check there, else {@code latestName}.
+     * What {@link #find(String, int)} finds the check by that lists of a file of {@code nameVersion} name {@code
+     * listedName}, its name in {@link CheckNames#listed}: {@code name}, its name in {@code nameVersion}, unless that finds
+     * a check they name otherwise, else {@code listedName}.
      */
-    public static String query(String name, String latestName, int nameVersion) {
-        return QUERIES.computeIfAbsent(new Query(name, latestName, nameVersion), CheckCatalog::query);
+    public static String query(String name, String listedName, int nameVersion) {
+        return QUERIES.computeIfAbsent(new Query(name, listedName, nameVersion), CheckCatalog::query);
     }
 
     private static String query(Query query) {
         Entry found = find(query.name(), query.nameVersion());
-        return found != null && found.name().equals(query.latestName()) ? query.name() : query.latestName();
+        boolean same = found != null
+                && found.name(CheckNames.listed(query.nameVersion())).equals(query.listedName());
+        return same ? query.name() : query.listedName();
     }
 
     /** The checks whose name, config name or alternative name in {@code nameVersion} is {@code query}, in order. */

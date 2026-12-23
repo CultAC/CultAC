@@ -45,6 +45,19 @@ public final class CloudModule {
         PredictionDiagnostics.readServerFields();
     }
 
+    /** Whether {@code config}, the server's own files, lets the cloud portal set this server's config. */
+    public static boolean remoteConfig(ConfigManager config) {
+        return config.getBooleanElse("cloud.remote-config", false);
+    }
+
+    /** Whether the cloud portal sets this server's config: its own files let it, and the upload is configured. */
+    public static boolean manages(ConfigManager config) {
+        return remoteConfig(config)
+                && config.getBooleanElse("cloud.enabled", true)
+                && !url(config).isEmpty()
+                && !apiKey(config, System::getenv).isEmpty();
+    }
+
     /** The service's address, {@code cloud.url}; empty is off. */
     static String url(ConfigManager config) {
         String value = config.getStringElse("cloud.url", "");

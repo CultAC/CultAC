@@ -49,6 +49,7 @@ class CheckNameStampUpgradeTest {
         assertEquals(1, upgrade(CheckNames.CONFIG_KEY + ": 1\n").get(CheckNames.CONFIG_KEY));
         assertEquals(2, upgrade(CheckNames.CONFIG_KEY + ": 2\n").get(CheckNames.CONFIG_KEY));
         assertEquals(3, upgrade(CheckNames.CONFIG_KEY + ": 3\n").get(CheckNames.CONFIG_KEY));
+        assertEquals(4, upgrade(CheckNames.CONFIG_KEY + ": 4\n").get(CheckNames.CONFIG_KEY));
     }
 
     @Test

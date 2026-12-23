@@ -258,6 +258,12 @@ cloud:
   # when the intake service asks, so the cloud portal lists them in this server's organization while it has team
   # sync on. Off by default.
   team-sync: false
+  # true: クラウドポータルの Config ページの設定を使います。false: ここのファイルだけが有効です。
+  remote-config: false
+  # このサーバー自身が決めるもの: 設定 (Simulation.threshold, alerts)、on:<check>、または punishments。
+  remote-config-keep: []
+  # クラウドポータルの処罰グループがキックと BAN のほかにここで実行できるコマンド。
+  remote-config-commands: [warn, mute, tempmute]
   # Panel bans: staff ban a player from the cloud panel, and the one server that claims the ban runs it once, as
   # console, in observe-only mode too. Placeholders: %player% %uuid% %reason% %reason_label% (the reason as staff
   # saw it) %cheat% %cheat_id% %duration% (30m, 12h, 7d; for a permanent ban the value your ban policy sends for
@@ -462,8 +468,9 @@ cult:
 #      check, InventoryD, whose verbose names the action. MultiActionsM, N, O, P, Q, R and T
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
 #   4: Freecam is FreecamA.
+#   5: InventoryD's arm swing is a check of its own, InventoryL.
 # A file without this line is read as version 1.
-check-name-version: 4
+check-name-version: 5
 
 config-flavor: V2
-config-version: 24
+config-version: 25

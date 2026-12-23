@@ -5,6 +5,8 @@ import ac.cult.cultac.checks.impl.prediction.runner.SimulationProcessor;
 import ac.cult.cultac.checks.info.CheckCatalog;
 import ac.cult.cultac.command.commands.CultReload;
 import ac.cult.cultac.manager.config.BaseConfigManager;
+import ac.cult.cultac.manager.config.ConfigManagerFileImpl;
+import ac.cult.cultac.manager.config.managed.RevisionStore;
 import ac.cult.cultac.network.DormancyController;
 import ac.cult.cultac.network.routing.NetworkPlatform.Holder;
 import ac.cult.cultac.network.routing.NetworkPlatform.OnlinePlayer;
@@ -46,9 +48,11 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import net.kyori.adventure.text.Component;
 import org.jetbrains.annotations.Nullable;
@@ -275,6 +279,16 @@ final class NetCommands {
             return NetSettings.Baseline.DEFAULT;
         }
 
+        /** By key, when the website set each shared setting it holds here; a record from before decides nothing here. */
+        default Map<String, Long> since() {
+            return Map.of();
+        }
+
+        /** Whether {@link #baseline}'s value of {@code key} is the website's and not config.yml's. */
+        default boolean fromWebsite(String key) {
+            return false;
+        }
+
         /** Where the shared settings are kept; null keeps them in memory only. */
         default @Nullable Path stateFile() {
             return null;
@@ -290,12 +304,17 @@ final class NetCommands {
             return CompletableFuture.completedFuture(true);
         }
 
+        /** This instance's own mode, as the loaded config holds it. */
+        default boolean observesOnly() {
+            return baseline().observeOnly();
+        }
+
         /**
-         * Brings the loaded config, which this instance's own mode reads, to {@code observeOnly}, the network's value for
+         * Brings the loaded config, which this instance's own mode reads, to {@code observe}, the network's value for
          * this instance: reloads when the loaded config differs and config.yml holds the value, as no reload reaches a
          * value config.yml lacks; completes with whether the loaded config holds it.
          */
-        default CompletableFuture<Boolean> observeOnly(boolean observeOnly) {
+        default CompletableFuture<Boolean> observeOnly(NetSettings.Value observe) {
             return CompletableFuture.completedFuture(true);
         }
 
@@ -399,6 +418,19 @@ final class NetCommands {
         }
 
         @Override
+        public Map<String, Long> since() {
+            return CultAPI.INSTANCE.getConfigManager().getConfig() instanceof ConfigManagerFileImpl files
+                    ? NetSettings.since(files.managed())
+                    : Map.of();
+        }
+
+        @Override
+        public boolean fromWebsite(String key) {
+            return CultAPI.INSTANCE.getConfigManager().getConfig() instanceof ConfigManagerFileImpl files
+                    && NetSettings.fromWebsite(files.managed(), key);
+        }
+
+        @Override
         public Path stateFile() {
             return directory().resolve(NetSettings.FILE);
         }
@@ -414,12 +446,13 @@ final class NetCommands {
         }
 
         @Override
-        public CompletableFuture<Boolean> observeOnly(boolean observeOnly) {
-            if (CultAPI.INSTANCE.getConfigManager().isObserveOnly() == observeOnly)
-                return CompletableFuture.completedFuture(true);
-            if (!configHolds(observeOnly)) return CompletableFuture.completedFuture(false);
-            return CultReload.reloadAsync()
-                    .thenApply(ok -> ok && CultAPI.INSTANCE.getConfigManager().isObserveOnly() == observeOnly);
+        public boolean observesOnly() {
+            return CultAPI.INSTANCE.getConfigManager().isObserveOnly();
+        }
+
+        @Override
+        public CompletableFuture<Boolean> observeOnly(NetSettings.Value observe) {
+            return NetCommands.observeOnly(observe, this::observesOnly, configFile(), CultReload::reloadAsync);
         }
 
         @Override
@@ -432,15 +465,6 @@ final class NetCommands {
             return DormancyController.dormantPlayers(backends);
         }
 
-        private boolean configHolds(boolean observeOnly) {
-            try {
-                return Boolean.valueOf(observeOnly)
-                        .equals(NetStateFile.readConfig(configFile()).get(BaseConfigManager.OBSERVE_ONLY_KEY));
-            } catch (IOException | RuntimeException unreadable) {
-                return false;
-            }
-        }
-
         // Every generation of the host reads config.yml from, and keeps the shared settings in, the host's folder.
         private Path directory() {
             HostContext host = RuntimeEnvironment.host();
@@ -449,6 +473,33 @@ final class NetCommands {
                     : host.directory();
         }
     };
+
+    /**
+     * {@link Local#observeOnly} where {@code reload} reads the mode {@code loaded} from {@code config}: {@code observe}
+     * holds over an older word of the website.
+     */
+    static CompletableFuture<Boolean> observeOnly(
+            NetSettings.Value observe,
+            BooleanSupplier loaded,
+            Path config,
+            Supplier<CompletableFuture<Boolean>> reload) {
+        boolean observeOnly = observe.on();
+        boolean holds = loaded.getAsBoolean() == observeOnly;
+        NetSettings.Record record = observe.record();
+        RevisionStore store = RevisionStore.at(config.getParent());
+        if (holds && (record == null || !store.sets(BaseConfigManager.OBSERVE_ONLY_KEY)))
+            return CompletableFuture.completedFuture(true);
+        try {
+            if (!Boolean.valueOf(observeOnly)
+                    .equals(NetStateFile.readConfig(config).get(BaseConfigManager.OBSERVE_ONLY_KEY)))
+                return CompletableFuture.completedFuture(holds);
+        } catch (IOException | RuntimeException unreadable) {
+            return CompletableFuture.completedFuture(holds);
+        }
+        if (record != null) store.staffSet(BaseConfigManager.OBSERVE_ONLY_KEY, record.at());
+        if (holds) return CompletableFuture.completedFuture(true);
+        return reload.get().thenApply(ok -> ok && loaded.getAsBoolean() == observeOnly);
+    }
 
     /** A message key with its English text, which the bundled messages files repeat. */
     record Text(String key, String fallback) {
@@ -583,6 +634,8 @@ final class NetCommands {
     private @Nullable CompletableFuture<Boolean> observeSync;
     /** The value {@link #observeSync} brings the loaded config to; guarded by {@code this}. */
     private boolean observeSyncTarget;
+    /** The value the last run of {@link #syncObserve} did not bring the loaded config to, null when it did. */
+    private volatile @Nullable NetSettings.Value unreached;
 
     /** Commands for {@code service}; {@code host} shares the claimed command ids with the other generations. */
     NetCommands(NetworkService service, LongSupplier clock, Local local, @Nullable HostContext host) {
@@ -623,11 +676,13 @@ final class NetCommands {
 
     /**
      * Brings the loaded config to the instance's observe value through {@link Local#observeOnly}; a call while a run for
-     * the same value is in progress shares it, and one for another value follows it. Completes with whether the loaded
-     * config holds the value.
+     * the same value is in progress shares it, and one for another value follows it. A record whose value one reload did
+     * not bring starts no other. Completes with whether the loaded config holds the value.
      */
     CompletableFuture<Boolean> syncObserve() {
-        boolean target = service.netSettings().value(NetSettings.OBSERVE).on();
+        NetSettings.Value value = service.netSettings().value(NetSettings.OBSERVE);
+        boolean target = value.on();
+        if (value.equals(unreached) && local.observesOnly() != target) return CompletableFuture.completedFuture(false);
         CompletableFuture<Boolean> running;
         CompletableFuture<Boolean> started = new CompletableFuture<>();
         synchronized (this) {
@@ -642,12 +697,13 @@ final class NetCommands {
         if (running != null) return running.handle((ok, failure) -> null).thenCompose(ignored -> syncObserve());
         CompletionStage<Boolean> sync;
         try {
-            sync = local.observeOnly(target);
+            sync = local.observeOnly(value);
         } catch (RuntimeException failure) {
             sync = CompletableFuture.failedFuture(failure);
         }
         sync.whenComplete((ok, failure) -> {
             synchronized (this) {
+                unreached = Boolean.TRUE.equals(ok) ? null : value;
                 if (observeSync == started) observeSync = null;
             }
             if (failure != null) started.completeExceptionally(failure);
@@ -1164,7 +1220,7 @@ final class NetCommands {
         return grouped(groups);
     }
 
-    private static String describe(String key, NetSettings.Value value, boolean source) {
+    private String describe(String key, NetSettings.Value value, boolean source) {
         String state = switch (key) {
             case NetSettings.OBSERVE -> value.on() ? "observe-only" : "enforcing";
             case NetSettings.PUNISH -> value.on() ? "punishing" : "punishments paused";
@@ -1173,6 +1229,7 @@ final class NetCommands {
         };
         if (!source) return state;
         NetSettings.Record record = value.record();
+        if (record == null && local.fromWebsite(key)) return state + " (from the cloud portal)";
         return record == null || record.by().equals(NetSettings.HAND_EDIT)
                 ? state + " (from config.yml)"
                 : state + " (set by " + record.by() + " for " + record.t() + ")";

@@ -136,6 +136,7 @@ public final class CheckPermissions {
             "inventoryi",
             "inventoryj",
             "inventoryk",
+            "inventoryl",
             "itemuseburst",
             "keepsprint",
             "knockback",

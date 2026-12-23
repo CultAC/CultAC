@@ -578,6 +578,74 @@ class GenerationManagerTest {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    private HostContext host(String variant) {
+        return ((WeakReference<HostContext>) controls.get("host:" + variant)).get();
+    }
+
+    @Test
+    void aReloadThatKeepsCountsReachesEveryLiveGeneration() throws Exception {
+        var manager = start();
+        try {
+            drainInitial(manager);
+            assertTrue(await(host("next").reloadKeepingCounts()));
+            assertEquals(
+                    List.of("initial:validate", "next:validate", "initial:keep:prepared", "next:keep:prepared"),
+                    events);
+            events.clear();
+            assertTrue(await(manager.reload(null)));
+            assertEquals(
+                    List.of("initial:validate", "next:validate", "initial:apply:prepared", "next:apply:prepared"),
+                    events);
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
+    void settingsOneGenerationRefusesAreTakenBackInEveryOne() throws Exception {
+        var manager = start();
+        try {
+            drainInitial(manager);
+            controls.put("refuse:next", true);
+            assertFalse(await(host("initial").reloadKeepingCounts()));
+            assertEquals(
+                    List.of(
+                            "initial:validate",
+                            "next:validate",
+                            "initial:keep:prepared",
+                            "next:keep:prepared",
+                            "next:undo:original",
+                            "initial:undo:original"),
+                    events);
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    @Test
+    void aGenerationThatCannotKeepCountsStartsThemOver() throws Exception {
+        var manager = start();
+        try {
+            drainInitial(manager);
+            controls.put("older:initial", true);
+            assertTrue(await(host("next").reloadKeepingCounts()));
+            assertEquals(
+                    List.of("initial:validate", "next:validate", "initial:apply:prepared", "next:keep:prepared"),
+                    events);
+        } finally {
+            await(manager.stop());
+        }
+    }
+
+    /** Leaves two live generations: the initial one, held by a connection, and the current one, next. */
+    private void drainInitial(GenerationManager manager) throws Exception {
+        manager.attach("pinned", null);
+        artifact("next.jar", "2", "next", "paper");
+        await(manager.update("next.jar"));
+        events.clear();
+    }
+
     @Test
     void aReplacedGenerationIsToldOnceBeforeItDrains() throws Exception {
         var manager = start();

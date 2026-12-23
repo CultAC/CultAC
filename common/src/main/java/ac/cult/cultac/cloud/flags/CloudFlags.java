@@ -1,12 +1,14 @@
 package ac.cult.cultac.cloud.flags;
 
 import ac.cult.cultac.CultAPI;
+import ac.cult.cultac.checks.CloudCause;
 import ac.cult.cultac.checks.impl.cloud.CloudFlagCheck;
 import ac.cult.cultac.cloud.CloudHttp;
 import ac.cult.cultac.cloud.CloudSettings;
 import ac.cult.cultac.cloud.Generation;
 import ac.cult.cultac.cloud.LeasedJobs;
 import ac.cult.cultac.cloud.Pace;
+import ac.cult.cultac.manager.config.managed.ConfigKey;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.LogThrottle;
 import ac.cult.cultac.utils.anticheat.LogUtil;
@@ -61,6 +63,10 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
     /** Flags claimed per player this hour, across reloads. */
     private static final Pace<UUID> PACE = new Pace<>(3_600_000, MAX_PER_PLAYER_HOUR);
     private static final Kind KIND = new Kind("Cloud flags", "cloud-flags", "flags", "flag");
+    /** Asks the service to tell the exact check behind each flag. */
+    private static final String EXACT = "exact=1";
+    /** Tells the service that the cloud portal sets this server's config. */
+    private static final String MANAGED = "&config=1";
 
     /** The most categories read from a flag, and the most characters of each. */
     static final int MAX_CATEGORIES = 32;
@@ -68,10 +74,12 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
     static final int MAX_CATEGORY = 40;
 
     /**
-     * One pending flag: its id, the player, the flag's check name and the display names of the categories the player is
-     * suspected of, the flag's own first; none when the service names none.
+     * One pending flag: its id, the player, the category it flags them under, what the service told of the check behind
+     * it, null when it told nothing, and the display names of the categories the player is suspected of, the flag's own
+     * first; none when the service names none.
      */
-    public record Flag(String id, UUID player, String flag, List<String> categories) {}
+    public record Flag(
+            String id, UUID player, String flag, @Nullable CloudCause cause, List<String> categories) {}
 
     /** Where flags are raised: whether a player is connected here, and their check on their packet thread. */
     interface Host {
@@ -88,6 +96,7 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
 
     private final Host host;
     private final Pace<UUID> pace;
+    private final String takes;
 
     CloudFlags(
             String base,
@@ -99,17 +108,19 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
             Generation generation,
             Handled handled,
             Pace<UUID> pace,
-            LongFunction<Executor> after) {
+            LongFunction<Executor> after,
+            boolean managed) {
         super(KIND, base, apiKey, serverId, http, executor, generation, handled, after);
         this.host = host;
         this.pace = pace;
+        this.takes = managed ? EXACT + MANAGED : EXACT;
     }
 
     /**
      * Applies a configure: polling starts when the upload is configured and this instance has a {@code serverId}; any
-     * chain an earlier configure started stops.
+     * chain an earlier configure started stops. {@code managed}: whether the cloud portal sets this server's config.
      */
-    public static void configure(CloudSettings settings, @Nullable String serverId) {
+    public static void configure(CloudSettings settings, @Nullable String serverId, boolean managed) {
         if (!settings.enabled() || serverId == null) {
             stop();
             return;
@@ -124,7 +135,8 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
                         GENERATION,
                         HANDLED,
                         PACE,
-                        seconds -> CompletableFuture.delayedExecutor(seconds, TimeUnit.SECONDS, CloudHttp.CALLS))
+                        seconds -> CompletableFuture.delayedExecutor(seconds, TimeUnit.SECONDS, CloudHttp.CALLS),
+                        managed)
                 .start();
     }
 
@@ -143,7 +155,12 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
 
     @Override
     protected String pendingQuery() {
-        return "?server=" + URLEncoder.encode(serverId, StandardCharsets.UTF_8);
+        return "?server=" + URLEncoder.encode(serverId, StandardCharsets.UTF_8) + "&" + takes;
+    }
+
+    @Override
+    protected String claimQuery() {
+        return "?" + takes;
     }
 
     @Override
@@ -196,7 +213,9 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
                             return;
                         }
                         try {
-                            refused.set(!check.raise(flag.categories()));
+                            CloudCause cause = flag.cause();
+                            List<String> suspected = flag.categories();
+                            refused.set(!(cause == null ? check.raise(suspected) : check.raise(cause, suspected)));
                             raised.complete(true);
                         } catch (RuntimeException failure) {
                             raised.completeExceptionally(failure);
@@ -237,7 +256,7 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
                 || player == null
                 || !ID.matcher(player).matches()
                 || name == null) return null;
-        return new Flag(id, UUID.fromString(player), name, categories(flag));
+        return new Flag(id, UUID.fromString(player), name, cause(flag), categories(flag));
     }
 
     private static List<String> categories(JsonObject flag) {
@@ -250,6 +269,22 @@ public final class CloudFlags extends LeasedJobs<CloudFlags.Flag> {
             if (!line.isEmpty()) categories.add(line);
         }
         return List.copyOf(categories);
+    }
+
+    /**
+     * What a flag tells of the check behind it, {@code check} ({@code c:AimAssist1}), {@code name} ({@code AimAssist 1})
+     * and {@code broad}; null when it tells neither the check nor whether its category may punish. One that tells the
+     * check alone punishes only where that check is named.
+     */
+    private static @Nullable CloudCause cause(JsonObject flag) {
+        String check = text(flag, "check");
+        JsonElement broad = flag.get("broad");
+        boolean told = broad instanceof JsonPrimitive value && value.isBoolean();
+        if (check == null && !told) return null;
+        boolean punishes = told && broad.getAsBoolean();
+        if (check == null || !check.startsWith(ConfigKey.CLOUD)) return new CloudCause(null, punishes);
+        String name = text(flag, "name");
+        return new CloudCause(name != null ? name : check.substring(ConfigKey.CLOUD.length()), check, punishes);
     }
 
     /** The running platform: a player is online here while CultAC tracks them on a connection this instance holds. */

@@ -311,6 +311,15 @@ public class Check extends CultProcessor implements AbstractCheck {
     }
 
     /**
+     * Flags as {@link #flag()} does. The punishment groups count the flag as one of the exact cloud check {@code cause}
+     * names, and alerts and ban reports name that check.
+     */
+    protected final boolean flagFor(@NotNull CloudCause cause) {
+        Supplier<String> empty = memoize(constant(""));
+        return recordFlag(empty, empty, null, cause);
+    }
+
+    /**
      * Records a violation and alerts, unless the check is exempt or a FlagEvent handler cancels the flag.
      *
      * <p>When the player's {@link FlagArbiter} defers the flag, this returns true at once and the violation,
@@ -419,11 +428,19 @@ public class Check extends CultProcessor implements AbstractCheck {
         return recordFlag(verbose, alertText, null);
     }
 
-    /** {@code recorded} is the verbose only the player's observer reads; null gives it {@code verbose}. */
     private boolean recordFlag(
             @NotNull Supplier<String> verbose,
             @NotNull Supplier<String> alertText,
             @Nullable Supplier<String> recorded) {
+        return recordFlag(verbose, alertText, recorded, null);
+    }
+
+    /** {@code recorded} is the verbose only the player's observer reads; null gives it {@code verbose}. */
+    private boolean recordFlag(
+            @NotNull Supplier<String> verbose,
+            @NotNull Supplier<String> alertText,
+            @Nullable Supplier<String> recorded,
+            @Nullable CloudCause cloud) {
         if (cloudVerboseOnly) return observeFlag(recorded != null ? recorded : verbose);
         if (!canRecordFlags()) return countUnheldFlag(); // Avoid calling event if disabled
 
@@ -431,8 +448,8 @@ public class Check extends CultProcessor implements AbstractCheck {
             return false;
 
         FlagArbiter arbiter = player.getFlagArbiter();
-        if (arbiter == null || !defer(arbiter, verbose, null, alertText, recorded)) {
-            commitFlag(null, verbose, alertText, recorded);
+        if (arbiter == null || !defer(arbiter, verbose, null, alertText, recorded, cloud)) {
+            commitFlag(null, verbose, alertText, recorded, cloud);
         }
         return true;
     }
@@ -451,34 +468,35 @@ public class Check extends CultProcessor implements AbstractCheck {
                 RuntimeEnvironment.outwardVerbose(rendered))) return false;
 
         FlagArbiter arbiter = player.getFlagArbiter();
-        if (arbiter == null || !defer(arbiter, rendered, verboseData, alertText, recorded)) {
-            commitFlag(verboseData, rendered, alertText, recorded);
+        if (arbiter == null || !defer(arbiter, rendered, verboseData, alertText, recorded, null)) {
+            commitFlag(verboseData, rendered, alertText, recorded, null);
         }
         return true;
     }
 
     /**
      * {@code verboseData} is null for a text verbose, which stores no binary flag row; {@code recorded} is null unless
-     * the observer reads a verbose of its own.
+     * the observer reads a verbose of its own, and {@code cloud} unless {@link #flagFor} raised it.
      */
     private void commitFlag(
             byte @Nullable [] verboseData,
             @NotNull Supplier<String> verbose,
             @NotNull Supplier<String> alertText,
-            @Nullable Supplier<String> recorded) {
+            @Nullable Supplier<String> recorded,
+            @Nullable CloudCause cloud) {
         lastFlagStoredBinaryVerbose = verboseData != null;
-        player.punishmentManager.handleViolation(this);
+        player.punishmentManager.handleViolation(this, cloud);
         lastViolationTime = System.currentTimeMillis();
         violations++;
         PlayerObserver observer = player.observer;
         if (observer != null) observer.flagged(this, violations, recorded != null ? recorded : verbose);
-        if (verboseData != null) {
+        if (verboseData != null && player.punishmentManager.savesFlags(this)) {
             CultAPI.INSTANCE
                     .getDataStoreLifecycle()
                     .liveWriteHooks()
                     .recordFlagDataFromCheck(player, this, violations, verboseData);
         }
-        player.punishmentManager.handleAlert(player, memoize(alertText), memoize(verbose), this);
+        player.punishmentManager.handleAlert(player, memoize(alertText), memoize(verbose), this, cloud);
     }
 
     private boolean defer(
@@ -486,15 +504,16 @@ public class Check extends CultProcessor implements AbstractCheck {
             @NotNull Supplier<String> verbose,
             byte @Nullable [] verboseData,
             @NotNull Supplier<String> alertText,
-            @Nullable Supplier<String> recorded) {
+            @Nullable Supplier<String> recorded,
+            @Nullable CloudCause cloud) {
         double prospective = violations + deferredFlags + 1;
         Supplier<String> alert = memoize(alertText);
-        if (!arbiter.defer(this, verbose, prospective, new DeferredFlag(verboseData, verbose, alert, recorded)))
-            return false;
+        DeferredFlag deferred = new DeferredFlag(verboseData, verbose, alert, recorded, cloud);
+        if (!arbiter.defer(this, verbose, prospective, deferred)) return false;
         deferredFlags++;
         // The verdict commits after this prediction's listeners, too late for a Cult Log identifier the alert shows to
         // build its log. Render the alert now if committing could render it.
-        if (player.punishmentManager.mayRenderVerbose(this, deferredFlags)) alert.get();
+        if (player.punishmentManager.mayRenderVerbose(this, cloud, deferredFlags)) alert.get();
         return true;
     }
 
@@ -639,22 +658,25 @@ public class Check extends CultProcessor implements AbstractCheck {
         private final @NotNull Supplier<String> verbose;
         private final @NotNull Supplier<String> alertText;
         private final @Nullable Supplier<String> recorded;
+        private final @Nullable CloudCause cloud;
 
         private DeferredFlag(
                 byte @Nullable [] verboseData,
                 @NotNull Supplier<String> verbose,
                 @NotNull Supplier<String> alertText,
-                @Nullable Supplier<String> recorded) {
+                @Nullable Supplier<String> recorded,
+                @Nullable CloudCause cloud) {
             this.verboseData = verboseData;
             this.verbose = verbose;
             this.alertText = alertText;
             this.recorded = recorded;
+            this.cloud = cloud;
         }
 
         @Override
         public void commit() {
             deferredFlags--;
-            if (!switchedOff && records()) commitFlag(verboseData, verbose, alertText, recorded);
+            if (!switchedOff && records()) commitFlag(verboseData, verbose, alertText, recorded, cloud);
         }
 
         @Override

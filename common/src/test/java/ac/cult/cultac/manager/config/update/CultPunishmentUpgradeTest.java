@@ -110,6 +110,25 @@ class CultPunishmentUpgradeTest {
     }
 
     @Test
+    void anEntryForExactlyOneCheckMeansNothingInAFileBeforeTheUpgrade() throws Exception {
+        Path file = write(ORIGINAL.replace("[Knockback, Explosion]", "[Knockback, Explosion, '=KeepSprint']")
+                .replace("[Interact, Aim]", "[Interact, Aim, '=Attack', '!=AttackPlayerVisibility']")
+                .replace("[NoSlow, Sprint, Place, Break]", "[NoSlow, Sprint, Place, Break, '=Phase']"));
+        upgrade(file);
+        var data = read(file);
+        assertEquals(List.of("Knockback", "Explosion", "=KeepSprint", "KeepSprint"), checks(data, "Knockback"));
+        assertEquals(
+                List.of(
+                        "Interact",
+                        "Aim",
+                        "=Attack",
+                        "!=AttackPlayerVisibility",
+                        "AttackPlayerVisibility",
+                        "AttackMobVisibility"),
+                checks(data, "Combat"));
+    }
+
+    @Test
     void extendsRenamedGroupsWithTheirExistingCommands() throws Exception {
         Path file = write(ORIGINAL.replace("  Knockback:", "  VelocityRules:").replace("  Combat:", "  FightRules:"));
         upgrade(file);

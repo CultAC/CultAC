@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import ac.cult.cultac.checks.CheckNames;
 import ac.cult.cultac.checks.info.CheckCatalog;
+import ac.cult.cultac.checks.info.CheckCategory;
 import ac.cult.cultac.checks.info.CheckPolicy;
 import ac.cult.cultac.checks.info.CheckPolicy.Handling;
 import ac.cult.cultac.checks.info.CheckTexts;
@@ -22,6 +23,8 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class CheckInfoLinesTest {
     private static final CheckCatalog.Entry SPRINT_A = CheckCatalog.find("SprintA");
@@ -32,6 +35,17 @@ class CheckInfoLinesTest {
     @BeforeAll
     static void bootstrap() {
         OfflineCultTestBootstrap.installConfig();
+    }
+
+    /** The default templates without the placeholders that need the platform. */
+    private static ConfigManager plainConfig() {
+        ConfigManager config = mock(ConfigManager.class);
+        when(config.getStringElse(anyString(), anyString()))
+                .thenAnswer(invocation -> invocation
+                        .<String>getArgument(1)
+                        .replace("%prefix% ", "")
+                        .replace("%command%", "cult"));
+        return config;
     }
 
     @Test
@@ -104,9 +118,50 @@ class CheckInfoLinesTest {
     void aMergedCheckListsEachFormerName() {
         CheckInfoLines.View view = view(stamped(3));
         assertEquals(
-                List.of("Formerly MultiActionsI, MultiActionsJ, MultiActionsK, MultiActionsL, MultiActionsS"
-                        + " (check names 1-2)"),
+                List.of(
+                        "Formerly MultiActionsI, MultiActionsJ, MultiActionsK, MultiActionsL, MultiActionsS"
+                                + " (check names 1-2)",
+                        "Renamed InventoryD, InventoryL (check names 5)"),
                 nameLines(view, view.find("InventoryD"), "InventoryD"));
+    }
+
+    /** Until name version 5 the check for an arm swing was one of those named InventoryD. */
+    @ParameterizedTest
+    @CsvSource({"3, 11, 1, 0", "4, 11, 1, 0", "5, 12, 1, 1"})
+    void aCheckSplitOffLaterIsListedWithTheOthersUntilTheFileTakesItsName(int version, int count, int d, int l) {
+        ConfigManager config = plainConfig();
+        when(config.<Object>getElse(CheckNames.CONFIG_KEY, null)).thenReturn(version);
+        CheckInfoLines.View view = view(config);
+        assertEquals(count, view.count(CheckCatalog.byCategory(CheckCategory.INVENTORY)));
+        List<String> lines = CheckInfoLines.group(mock(Sender.class), view, CheckCategory.INVENTORY).stream()
+                .map(PlainTextComponentSerializer.plainText()::serialize)
+                .toList();
+        assertEquals("Inventory & Items checks (" + count + ") - click one for info", lines.getFirst());
+        String listed = String.join("\n", lines);
+        assertEquals(d, listed.split("InventoryD", -1).length - 1, listed);
+        assertEquals(l, listed.split("InventoryL", -1).length - 1, listed);
+        assertEquals(l == 0 ? "InventoryD" : "InventoryL", view.query(CheckCatalog.find("InventoryL")));
+    }
+
+    @Test
+    void aCheckTakenOutOfAMergedOneIsNamedWhereItWasOneOfThem() {
+        CheckInfoLines.View view = view(stamped(5));
+        assertEquals(
+                List.of(
+                        "Formerly MultiActionsI, MultiActionsJ, MultiActionsK, MultiActionsL (check names 1-2)",
+                        "InventoryD (check names 3-4) is InventoryD, InventoryL here"),
+                nameLines(view, view.find("InventoryD"), "InventoryD"));
+        assertEquals(
+                List.of("Formerly MultiActionsS (check names 1-2), InventoryD (check names 3-4)"),
+                nameLines(view, view.find("InventoryL"), "InventoryL"));
+    }
+
+    @Test
+    void aCheckSplitSinceListsBothNamesOnce() {
+        CheckInfoLines.View view = view(stamped(1));
+        assertEquals(
+                List.of("Renamed InteractEntityVisibility, InteractPlayerVisibility (check names 2-5)"),
+                nameLines(view, view.find("InteractEntityVisibility"), "InteractEntityVisibility"));
     }
 
     @Test

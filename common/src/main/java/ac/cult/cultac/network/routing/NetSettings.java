@@ -7,6 +7,8 @@ import static ac.cult.cultac.manager.config.BaseConfigManager.PAUSE_PUNISHMENTS_
 
 import ac.cult.cultac.checks.info.CheckCatalog;
 import ac.cult.cultac.manager.config.BaseConfigManager;
+import ac.cult.cultac.manager.config.managed.ManagedConfig;
+import ac.cult.cultac.manager.config.managed.ServerChecks;
 import ac.cult.cultac.network.routing.NetCommands.Target;
 import ac.cult.cultac.network.routing.NetCommands.Term;
 import ac.cult.cultac.network.routing.NetworkService.Registration;
@@ -53,8 +55,8 @@ import org.jetbrains.annotations.Nullable;
  * of its key; past {@value #MAX_RECORDS} records, those that decide nothing go first, the {@code all} ones last. A
  * setting's {@link Value} here is that of its newest record whose target names this instance ({@code all},
  * {@code proxies} on a proxy, its id or a pattern matching it) or, for a player, their backend server, else
- * config.yml's. The records of a command {@code network.commands} keeps this instance from taking decide nothing here;
- * the table still keeps and forwards them.
+ * config.yml's. The records of a command {@code network.commands} keeps this instance from taking decide nothing here,
+ * nor do those older than what the website set the same switch to here; the table still keeps and forwards them.
  *
  * <p>A setting command's issuer merges its record and ships it in the command. Every roster carries the table, a full
  * one all of it and a delta the records new since the last. Starting, an instance broadcasts {@value #SYNC} with its
@@ -312,6 +314,9 @@ public final class NetSettings {
     private volatile @Nullable View view;
     private volatile Baseline baseline;
     private volatile NetCommands.Options options;
+    /** By key, the time before which a record decides nothing here, as the website set the switch then. */
+    private volatile Map<String, Long> since;
+
     private volatile long syncedAll = Long.MIN_VALUE;
     /** Whether a peer sent its table in a {@value #STATE}. */
     private volatile boolean stateHeard;
@@ -325,6 +330,7 @@ public final class NetSettings {
         this.file = quietly(local::stateFile, null);
         this.baseline = quietly(local::baseline, Baseline.DEFAULT);
         this.options = quietly(local::options, NetCommands.Options.DEFAULT);
+        this.since = quietly(local::since, Map.of());
         Path config = quietly(local::configFile, null);
         Supplier<AtomicReference<Map<String, Object>>> load =
                 () -> new AtomicReference<>(NetStateFile.read(file, config));
@@ -407,7 +413,7 @@ public final class NetSettings {
         String self = service.instanceId();
         boolean proxy = service.proxy();
         for (Entry entry : current.of(key)) {
-            if (entry.target().instanceWide(self, proxy)) return false;
+            if (older(entry, key) || entry.target().instanceWide(self, proxy)) return false;
             for (Term term : entry.target().terms()) {
                 if (term.kind() == Term.Kind.NAME) return true;
             }
@@ -465,11 +471,11 @@ public final class NetSettings {
     /**
      * The record of a setting command: {@code setting} for {@code target}, by {@code by}, command {@code id}, at this
      * clock or one past the newest record of its key held here, whichever is later, so that it supersedes every record
-     * its issuer has seen. Null when an argument cannot stand in a record.
+     * its issuer has seen, and what the website set here. Null when an argument cannot stand in a record.
      */
     @Nullable
     Record stamp(Setting setting, String target, String by, String id) {
-        long newest = Long.MIN_VALUE;
+        long newest = since.getOrDefault(setting.key(), Long.MIN_VALUE);
         for (Entry entry : view().of(setting.key()))
             newest = Math.max(newest, entry.record().at());
         long now = clock.getAsLong();
@@ -513,6 +519,7 @@ public final class NetSettings {
     void configLoaded() {
         baseline = quietly(local::baseline, baseline);
         options = quietly(local::options, options);
+        since = quietly(local::since, since);
         serially(this::takeHandEdits);
     }
 
@@ -805,9 +812,50 @@ public final class NetSettings {
         String self = service.instanceId();
         boolean proxy = service.proxy();
         for (Entry entry : current.of(key)) {
+            if (older(entry, key)) return null;
             if (names(entry.target(), self, proxy, backend)) return entry.record();
         }
         return null;
+    }
+
+    /** Whether the website set the switch {@code key} here after {@code entry}'s command did. */
+    private boolean older(Entry entry, String key) {
+        Long taken = since.get(key);
+        return taken != null && entry.record().at() < taken;
+    }
+
+    /** The keys here of {@code setting}, a switch as a config of the website names it. */
+    static List<String> keys(String setting) {
+        for (Map.Entry<String, String> key : CONFIG_KEYS.entrySet())
+            if (key.getValue().equals(setting)) return List.of(key.getKey());
+        if (!setting.startsWith("on:")) return List.of();
+        return ServerChecks.named(setting.substring("on:".length())).stream()
+                .map(check -> CHECK + check.stableKey())
+                .toList();
+    }
+
+    /** By key here, when the website set each switch of {@code managed}, this server's config, null for none. */
+    static Map<String, Long> since(@Nullable ManagedConfig managed) {
+        Map<String, Long> since = new HashMap<>();
+        if (managed != null)
+            managed.switches().forEach((setting, at) -> keys(setting).forEach(key -> since.put(key, at)));
+        return since;
+    }
+
+    /** Whether the website's value of {@code key}, one with a config.yml key of its own, is the loaded one. */
+    static boolean fromWebsite(@Nullable ManagedConfig managed, String key) {
+        String setting = CONFIG_KEYS.get(key);
+        return managed != null && setting != null && managed.settings().containsKey(setting);
+    }
+
+    /** The time of the newest record of {@code setting}, a switch as a config of the website names it; 0 for none. */
+    long lastSet(String setting) {
+        View current = view();
+        long last = 0;
+        for (String key : keys(setting))
+            for (Entry entry : current.of(key))
+                last = Math.max(last, entry.record().at());
+        return last;
     }
 
     /** The network command that sets {@code key}. */

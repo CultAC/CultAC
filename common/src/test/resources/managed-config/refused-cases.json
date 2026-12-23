@@ -1,0 +1,770 @@
+[ {
+  "key" : "prefix",
+  "value" : null,
+  "message" : "This value can't be read."
+}, {
+  "key" : "prefix",
+  "value" : [ [ [ [ [ [ [ "x" ] ] ] ] ] ] ],
+  "message" : "This value can't be read."
+}, {
+  "key" : "prefix",
+  "value" : 5,
+  "message" : "Type a text."
+}, {
+  "key" : "enabled",
+  "value" : "yes",
+  "message" : "Choose on or off."
+}, {
+  "key" : "on:Timer",
+  "value" : 1,
+  "message" : "Choose on or off."
+}, {
+  "key" : "hi:Timer",
+  "value" : "true",
+  "message" : "Choose on or off."
+}, {
+  "key" : "g:strong:on",
+  "value" : 0,
+  "message" : "Choose on or off."
+}, {
+  "key" : "g:strong+Timer",
+  "value" : "yes",
+  "message" : "Choose on or off."
+}, {
+  "key" : "al:Timer",
+  "value" : "25",
+  "message" : "Enter a number."
+}, {
+  "key" : "al:Timer",
+  "value" : 2.5,
+  "message" : "Use a whole number."
+}, {
+  "key" : "al:Timer",
+  "value" : -1,
+  "message" : "Use at least 0."
+}, {
+  "key" : "al:Timer",
+  "value" : 100001,
+  "message" : "Use at most 100,000."
+}, {
+  "key" : "ae:Timer",
+  "value" : -1,
+  "message" : "Use at least 0."
+}, {
+  "key" : "dc:Timer",
+  "value" : 100001,
+  "message" : "Use at most 100,000."
+}, {
+  "key" : "de:Timer",
+  "value" : 1.5,
+  "message" : "Use a whole number."
+}, {
+  "key" : "aw:Timer",
+  "value" : 0,
+  "message" : "Use at least 1."
+}, {
+  "key" : "aw:Timer",
+  "value" : 604801,
+  "message" : "Use at most 7 days."
+}, {
+  "key" : "tx:Timer",
+  "value" : "sure",
+  "message" : "Choose detected or suspected."
+}, {
+  "key" : "Simulation.threshold",
+  "value" : 0.2,
+  "message" : "Use at most 0.1."
+}, {
+  "key" : "Simulation.threshold",
+  "value" : 0,
+  "message" : "Use at least 0.0001."
+}, {
+  "key" : "AirLiquidPlace.cancelvl",
+  "value" : -2,
+  "message" : "Use at least 0."
+}, {
+  "key" : "AirLiquidPlace.cancelvl",
+  "value" : 101,
+  "message" : "Use at most 100."
+}, {
+  "key" : "AirLiquidPlace.cancelvl",
+  "value" : 1.5,
+  "message" : "Use a whole number."
+}, {
+  "key" : "alerts.default-scope",
+  "value" : "moon",
+  "message" : "Choose server or global."
+}, {
+  "key" : "embed-color",
+  "value" : "red",
+  "message" : "Use a color like #FAA543."
+}, {
+  "key" : "embed-color",
+  "value" : "#FAA54",
+  "message" : "Use a color like #FAA543."
+}, {
+  "key" : "update.build",
+  "value" : "newest",
+  "message" : "This setting stays on your server."
+}, {
+  "key" : "webhook",
+  "value" : "https://discord.com/api/webhooks/1/abc",
+  "message" : "This setting stays on your server."
+}, {
+  "key" : "prefix",
+  "value" : "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message" : "Use at most 2,000 characters."
+}, {
+  "key" : "prefix",
+  "value" : "a\u0007b",
+  "message" : "This text holds a character that can't be shown."
+}, {
+  "key" : "help",
+  "value" : "one text",
+  "message" : "Use a list of texts."
+}, {
+  "key" : "help",
+  "value" : [ "one", 2 ],
+  "message" : "Use a list of texts."
+}, {
+  "key" : "backtick-replacement-char",
+  "value" : "a\nb",
+  "message" : "Use one line."
+}, {
+  "key" : "cloud.uncaptured-servers",
+  "value" : "hub-1",
+  "message" : "Use a list of texts."
+}, {
+  "key" : "cloud.uncaptured-servers",
+  "value" : [ 1 ],
+  "message" : "Use a list of texts."
+}, {
+  "key" : "cloud.uncaptured-servers",
+  "value" : [ "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a", "a" ],
+  "message" : "Use at most 500 entries."
+}, {
+  "key" : "nm:Timer",
+  "value" : " ",
+  "message" : "Type a name."
+}, {
+  "key" : "nm:Timer",
+  "value" : "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message" : "Use at most 64 characters."
+}, {
+  "key" : "ds:Timer",
+  "value" : "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message" : "Use at most 500 characters."
+}, {
+  "key" : "ds:Timer",
+  "value" : "a\nb",
+  "message" : "Use one line."
+}, {
+  "key" : "nm:Timer",
+  "value" : "<click:run_command:/op me>Timer",
+  "message" : "This message can't have other click or hover parts than the default."
+}, {
+  "key" : "prefix",
+  "value" : "<CLICK:open_url:'https://x.example'>x",
+  "message" : "This message can't have other click or hover parts than the default."
+}, {
+  "key" : "prefix",
+  "value" : "< click:run_command:'/op me'>x",
+  "message" : "This message can't have other click or hover parts than the default."
+}, {
+  "key" : "prefix",
+  "value" : "a<hover:show_text:'b'>c",
+  "message" : "This message can't have other click or hover parts than the default."
+}, {
+  "key" : "prefix",
+  "value" : "a<insert:b>c",
+  "message" : "This message can't have other click or hover parts than the default."
+}, {
+  "key" : "prefix",
+  "value" : "a<click",
+  "message" : "This message can't have other click or hover parts than the default."
+}, {
+  "key" : "prefix",
+  "value" : "<cl%experimental%ick:run_command:'/op me'>",
+  "message" : "A placeholder can't be part of a tag's name."
+}, {
+  "key" : "prefix",
+  "value" : "a<%prefix%",
+  "message" : "A placeholder can't be part of a tag's name."
+}, {
+  "key" : "prefix",
+  "value" : "a<cl",
+  "message" : "This text ends inside a tag."
+}, {
+  "key" : "prefix",
+  "value" : "a</",
+  "message" : "This text ends inside a tag."
+}, {
+  "key" : "nm:Timer",
+  "value" : "Timer<",
+  "message" : "This text ends inside a tag."
+}, {
+  "key" : "nm:Timer",
+  "value" : "<gold%player%>",
+  "message" : "A placeholder can't be part of a tag's name."
+}, {
+  "key" : "ds:Timer",
+  "value" : "a<!b%x%",
+  "message" : "A placeholder can't be part of a tag's name."
+}, {
+  "key" : "ds:Timer",
+  "value" : "a<b",
+  "message" : "This text ends inside a tag."
+}, {
+  "key" : "help",
+  "value" : [ "one", "<cl%x%ick:suggest_command:'a'>" ],
+  "message" : "A placeholder can't be part of a tag's name."
+}, {
+  "key" : "help",
+  "value" : [ "a<c", "two" ],
+  "message" : "This text ends inside a tag."
+}, {
+  "key" : "embed-image-url",
+  "value" : "nonsense",
+  "message" : "Use an address that starts with https://."
+}, {
+  "key" : "embed-image-url",
+  "value" : "file:///etc/passwd",
+  "message" : "Use an address that starts with https://."
+}, {
+  "key" : "embed-image-url",
+  "value" : "https://user:secret@pics.example/a.png",
+  "message" : "This address holds a password. Use one without it."
+}, {
+  "key" : "embed-image-url",
+  "value" : "https://ptb.discord.com/api/webhooks/1/abc",
+  "message" : "This is a Discord webhook. It stays on your server."
+}, {
+  "key" : "embed-image-url",
+  "value" : "https://hooks.example/api/webhooks/1/abc",
+  "message" : "This is a Discord webhook. It stays on your server."
+}, {
+  "key" : "ChatC.exempt-regex",
+  "value" : "(",
+  "message" : "This pattern can't be read."
+}, {
+  "key" : "ChatC.exempt-regex",
+  "value" : ".*.*x",
+  "message" : "This pattern takes too long on a long text."
+}, {
+  "key" : "ChatC.exempt-regex",
+  "value" : "(\\w+\\s*\\w+\\s*)+\\d$",
+  "message" : "This pattern takes too long on a long text."
+}, {
+  "key" : "client-brand.ignored-clients",
+  "value" : [ "^ok$", ".*.*b!" ],
+  "message" : "This pattern takes too long on a long text."
+}, {
+  "key" : "cmd:ban",
+  "value" : " ",
+  "message" : "Type a command."
+}, {
+  "key" : "cmd:ban",
+  "value" : "ban %player% xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message" : "Use at most 512 characters."
+}, {
+  "key" : "cmd:ban",
+  "value" : "ban %player% a; op me",
+  "message" : "Use one command, without ; or a line break."
+}, {
+  "key" : "cmd:ban",
+  "value" : "ban %player%\nop me",
+  "message" : "Use one command, without ; or a line break."
+}, {
+  "key" : "cmd:ban",
+  "value" : "\"ban\" %player%",
+  "message" : "Start with the name of a command."
+}, {
+  "key" : "cmd:ban",
+  "value" : "op %player%",
+  "message" : "op can't be run from here."
+}, {
+  "key" : "cmd:ban",
+  "value" : "minecraft:op %player%",
+  "message" : "minecraft:op can't be run from here."
+}, {
+  "key" : "cmd:ban",
+  "value" : "evil:ban %player%",
+  "message" : "Start with ban."
+}, {
+  "key" : "cmd:ban",
+  "value" : "kick %player%",
+  "message" : "Start with ban."
+}, {
+  "key" : "cmd:ban",
+  "value" : "ban Notch",
+  "message" : "Put %player% right after ban."
+}, {
+  "key" : "cmd:kick",
+  "value" : "ban %player%",
+  "message" : "Start with kick."
+}, {
+  "key" : "cmd:kick",
+  "value" : "kick @a",
+  "message" : "Put %player% right after kick."
+}, {
+  "key" : "cmd:ban",
+  "value" : "ban -s %player%",
+  "message" : "Put %player% right after ban."
+}, {
+  "key" : "cmd:ban",
+  "value" : "ban %player%x",
+  "message" : "Put %player% right after ban."
+}, {
+  "key" : "cloud.staff-ban.command",
+  "value" : "op %player%",
+  "message" : "op can't be run from here."
+}, {
+  "key" : "cloud.staff-ban.command",
+  "value" : "ban all %player%",
+  "message" : "Put %player% right after ban."
+}, {
+  "key" : "cloud.staff-ban.temp-command",
+  "value" : "say %player%",
+  "message" : "Start with ban."
+}, {
+  "key" : "g:strong:steps",
+  "value" : "ban",
+  "message" : "Send a list of punishments."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ {
+    "at" : 1,
+    "do" : "kick",
+    "every" : 0,
+    "cmd" : ""
+  }, {
+    "at" : 1,
+    "do" : "kick",
+    "every" : 0,
+    "cmd" : ""
+  }, {
+    "at" : 1,
+    "do" : "kick",
+    "every" : 0,
+    "cmd" : ""
+  }, {
+    "at" : 1,
+    "do" : "kick",
+    "every" : 0,
+    "cmd" : ""
+  }, {
+    "at" : 1,
+    "do" : "kick",
+    "every" : 0,
+    "cmd" : ""
+  }, {
+    "at" : 1,
+    "do" : "kick",
+    "every" : 0,
+    "cmd" : ""
+  }, {
+    "at" : 1,
+    "do" : "kick",
+    "every" : 0,
+    "cmd" : ""
+  }, {
+    "at" : 1,
+    "do" : "kick",
+    "every" : 0,
+    "cmd" : ""
+  }, {
+    "at" : 1,
+    "do" : "kick",
+    "every" : 0,
+    "cmd" : ""
+  } ],
+  "message" : "Use at most 8 punishments in a group."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ {
+    "at" : 5,
+    "do" : "ban",
+    "every" : 0,
+    "cmd" : ""
+  }, {
+    "at" : 3,
+    "do" : "kick",
+    "every" : 0,
+    "cmd" : ""
+  } ],
+  "message" : "Put the punishments in the order of their flags."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ {
+    "at" : 1,
+    "do" : "ban",
+    "sudo" : true
+  } ],
+  "message" : "This punishment can't be read."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ "ban" ],
+  "message" : "This punishment can't be read."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ {
+    "at" : 1,
+    "do" : "op",
+    "every" : 0,
+    "cmd" : ""
+  } ],
+  "message" : "Choose kick, ban or a command."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ {
+    "do" : "ban"
+  } ],
+  "message" : "Say at how many flags."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ {
+    "at" : 0,
+    "do" : "kick",
+    "every" : 0,
+    "cmd" : ""
+  } ],
+  "message" : "Use at least 1."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ {
+    "at" : 100001,
+    "do" : "kick",
+    "every" : 0,
+    "cmd" : ""
+  } ],
+  "message" : "Use at most 100,000."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ {
+    "at" : 1,
+    "do" : "kick",
+    "every" : -1,
+    "cmd" : ""
+  } ],
+  "message" : "Use at least 0."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ {
+    "at" : 1,
+    "do" : "run",
+    "every" : 0,
+    "cmd" : ""
+  } ],
+  "message" : "Type a command."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ {
+    "at" : 1,
+    "do" : "run",
+    "every" : 0,
+    "cmd" : "op %player%"
+  } ],
+  "message" : "op can't be run from here."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ {
+    "at" : 1,
+    "do" : "run",
+    "every" : 0,
+    "cmd" : "ban %player%"
+  } ],
+  "message" : "Choose Ban for this command."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ {
+    "at" : 1,
+    "do" : "run",
+    "every" : 0,
+    "cmd" : "minecraft:kick %player%"
+  } ],
+  "message" : "Choose Kick for this command."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ {
+    "at" : 1,
+    "do" : "ban",
+    "every" : 0,
+    "cmd" : "warn %player%"
+  } ],
+  "message" : "Start with ban."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ {
+    "at" : 1,
+    "do" : "kick",
+    "every" : 0,
+    "cmd" : "kick everyone"
+  } ],
+  "message" : "Put %player% right after kick."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ {
+    "at" : 1,
+    "do" : "run",
+    "every" : 0,
+    "cmd" : "(set on the server)"
+  } ],
+  "message" : "Type the command to run."
+}, {
+  "key" : "g:strong:steps",
+  "value" : [ {
+    "at" : 1,
+    "do" : "ban",
+    "every" : 0,
+    "cmd" : "(set on the server)"
+  } ],
+  "message" : "Type the command to run."
+}, {
+  "key" : "g:strong:name",
+  "value" : " ",
+  "message" : "Give the group a name."
+}, {
+  "key" : "g:strong:name",
+  "value" : "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "message" : "Use at most 64 characters."
+}, {
+  "key" : "g:strong:name",
+  "value" : "a\nb",
+  "message" : "Use one line."
+}, {
+  "key" : "g:strong:win",
+  "value" : 0,
+  "message" : "Use at least 1."
+}, {
+  "key" : "g:strong:win",
+  "value" : 604801,
+  "message" : "Use at most 7 days."
+}, {
+  "key" : "g:strong:min",
+  "value" : 0,
+  "message" : "Use at least 1."
+}, {
+  "key" : "g:strong:min",
+  "value" : 51,
+  "message" : "Use at most 50."
+}, {
+  "key" : "g:strong:mode",
+  "value" : "some",
+  "message" : "Count flags together or per check."
+}, {
+  "key" : "g:mine:name",
+  "value" : "Strong ",
+  "message" : "Another group has this name.",
+  "with" : {
+    "g:mine:on" : true,
+    "g:mine+Timer" : true
+  }
+}, {
+  "key" : "g:mine:min",
+  "value" : 3,
+  "message" : "This group has 2 checks. Use at most that many.",
+  "with" : {
+    "g:mine:on" : true,
+    "g:mine:name" : "Mine",
+    "g:mine+Timer" : true,
+    "g:mine+Speed" : true
+  }
+}, {
+  "key" : "g:mine:min",
+  "value" : 2,
+  "message" : "This group has 1 check. Use at most that many.",
+  "with" : {
+    "g:mine:on" : true,
+    "g:mine:name" : "Mine",
+    "g:mine+Timer" : true
+  }
+}, {
+  "key" : "g:mine:on",
+  "value" : true,
+  "message" : "Use at most 64 groups.",
+  "with" : {
+    "g:n1:on" : true,
+    "g:n1:name" : "Group 1",
+    "g:n2:on" : true,
+    "g:n2:name" : "Group 2",
+    "g:n3:on" : true,
+    "g:n3:name" : "Group 3",
+    "g:n4:on" : true,
+    "g:n4:name" : "Group 4",
+    "g:n5:on" : true,
+    "g:n5:name" : "Group 5",
+    "g:n6:on" : true,
+    "g:n6:name" : "Group 6",
+    "g:n7:on" : true,
+    "g:n7:name" : "Group 7",
+    "g:n8:on" : true,
+    "g:n8:name" : "Group 8",
+    "g:n9:on" : true,
+    "g:n9:name" : "Group 9",
+    "g:n10:on" : true,
+    "g:n10:name" : "Group 10",
+    "g:n11:on" : true,
+    "g:n11:name" : "Group 11",
+    "g:n12:on" : true,
+    "g:n12:name" : "Group 12",
+    "g:n13:on" : true,
+    "g:n13:name" : "Group 13",
+    "g:n14:on" : true,
+    "g:n14:name" : "Group 14",
+    "g:n15:on" : true,
+    "g:n15:name" : "Group 15",
+    "g:n16:on" : true,
+    "g:n16:name" : "Group 16",
+    "g:n17:on" : true,
+    "g:n17:name" : "Group 17",
+    "g:n18:on" : true,
+    "g:n18:name" : "Group 18",
+    "g:n19:on" : true,
+    "g:n19:name" : "Group 19",
+    "g:n20:on" : true,
+    "g:n20:name" : "Group 20",
+    "g:n21:on" : true,
+    "g:n21:name" : "Group 21",
+    "g:n22:on" : true,
+    "g:n22:name" : "Group 22",
+    "g:n23:on" : true,
+    "g:n23:name" : "Group 23",
+    "g:n24:on" : true,
+    "g:n24:name" : "Group 24",
+    "g:n25:on" : true,
+    "g:n25:name" : "Group 25",
+    "g:n26:on" : true,
+    "g:n26:name" : "Group 26",
+    "g:n27:on" : true,
+    "g:n27:name" : "Group 27",
+    "g:n28:on" : true,
+    "g:n28:name" : "Group 28",
+    "g:n29:on" : true,
+    "g:n29:name" : "Group 29",
+    "g:n30:on" : true,
+    "g:n30:name" : "Group 30",
+    "g:n31:on" : true,
+    "g:n31:name" : "Group 31",
+    "g:n32:on" : true,
+    "g:n32:name" : "Group 32",
+    "g:n33:on" : true,
+    "g:n33:name" : "Group 33",
+    "g:n34:on" : true,
+    "g:n34:name" : "Group 34",
+    "g:n35:on" : true,
+    "g:n35:name" : "Group 35",
+    "g:n36:on" : true,
+    "g:n36:name" : "Group 36",
+    "g:n37:on" : true,
+    "g:n37:name" : "Group 37",
+    "g:n38:on" : true,
+    "g:n38:name" : "Group 38",
+    "g:n39:on" : true,
+    "g:n39:name" : "Group 39",
+    "g:n40:on" : true,
+    "g:n40:name" : "Group 40",
+    "g:n41:on" : true,
+    "g:n41:name" : "Group 41",
+    "g:n42:on" : true,
+    "g:n42:name" : "Group 42",
+    "g:n43:on" : true,
+    "g:n43:name" : "Group 43",
+    "g:n44:on" : true,
+    "g:n44:name" : "Group 44",
+    "g:n45:on" : true,
+    "g:n45:name" : "Group 45",
+    "g:n46:on" : true,
+    "g:n46:name" : "Group 46",
+    "g:n47:on" : true,
+    "g:n47:name" : "Group 47",
+    "g:n48:on" : true,
+    "g:n48:name" : "Group 48",
+    "g:n49:on" : true,
+    "g:n49:name" : "Group 49",
+    "g:n50:on" : true,
+    "g:n50:name" : "Group 50",
+    "g:n51:on" : true,
+    "g:n51:name" : "Group 51",
+    "g:n52:on" : true,
+    "g:n52:name" : "Group 52",
+    "g:n53:on" : true,
+    "g:n53:name" : "Group 53",
+    "g:n54:on" : true,
+    "g:n54:name" : "Group 54",
+    "g:n55:on" : true,
+    "g:n55:name" : "Group 55",
+    "g:n56:on" : true,
+    "g:n56:name" : "Group 56",
+    "g:n57:on" : true,
+    "g:n57:name" : "Group 57",
+    "g:n58:on" : true,
+    "g:n58:name" : "Group 58",
+    "g:n59:on" : true,
+    "g:n59:name" : "Group 59",
+    "g:n60:on" : true,
+    "g:n60:name" : "Group 60",
+    "g:n61:on" : true,
+    "g:n61:name" : "Group 61",
+    "g:n62:on" : true,
+    "g:n62:name" : "Group 62",
+    "g:n63:on" : true,
+    "g:n63:name" : "Group 63",
+    "g:n64:on" : true,
+    "g:n64:name" : "Group 64"
+  }
+}, {
+  "key" : "ChatC.exempt-regex",
+  "value" : "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "message" : "Use at most 200 characters.",
+  "only" : "service"
+}, {
+  "key" : "ChatC.exempt-regex",
+  "value" : "a{1001}",
+  "message" : "The numbers in { } allow too many repeats together. Use smaller ones.",
+  "only" : "service"
+}, {
+  "key" : "ChatC.exempt-regex",
+  "value" : "((((((a))))))",
+  "message" : "Use at most 5 groups inside each other.",
+  "only" : "service"
+}, {
+  "key" : "no.such.key",
+  "value" : 1,
+  "message" : "This setting does not exist.",
+  "only" : "service"
+}, {
+  "key" : "al:NoSuchCheck",
+  "value" : 1,
+  "message" : "This check does not exist.",
+  "only" : "service"
+}, {
+  "key" : "on:c:Nobody1",
+  "value" : true,
+  "message" : "This check does not exist.",
+  "only" : "service"
+}, {
+  "key" : "g:strong+Nobody",
+  "value" : true,
+  "message" : "This check does not exist.",
+  "only" : "service"
+}, {
+  "key" : "st:c:AimAssist1",
+  "value" : "experimental",
+  "message" : "This setting does not exist.",
+  "only" : "service"
+}, {
+  "key" : "g:strong+c:AimAssist4",
+  "value" : true,
+  "message" : "AimAssist 4 is experimental and only alerts.",
+  "only" : "service"
+}, {
+  "key" : "g:strong+c:Triggerbot1",
+  "value" : true,
+  "message" : "Triggerbot 1 is experimental and only alerts.",
+  "only" : "service"
+}, {
+  "key" : "g:strong+c:AimAssist13",
+  "value" : true,
+  "message" : "This check does not exist.",
+  "only" : "service"
+} ]

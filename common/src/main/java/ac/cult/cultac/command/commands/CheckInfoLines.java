@@ -56,7 +56,7 @@ final class CheckInfoLines {
         /** What {@code /cult info check} finds {@code entry} by under the name version of {@code config.yml}. */
         String query(CheckCatalog.Entry entry) {
             int nameVersion = nameVersion();
-            return CheckCatalog.query(entry.name(nameVersion), entry.name(), nameVersion);
+            return CheckCatalog.query(entry.name(nameVersion), entry.name(CheckNames.listed(nameVersion)), nameVersion);
         }
 
         @Nullable
@@ -149,11 +149,15 @@ final class CheckInfoLines {
         String name = entry.name(nameVersion);
         Map<String, List<Integer>> earlier = new LinkedHashMap<>();
         Map<String, List<Integer>> later = new LinkedHashMap<>();
-        for (CheckCatalog.Entry named : CheckCatalog.ENTRIES) {
-            if (!named.name(nameVersion).equals(name)) continue;
+        List<CheckCatalog.Entry> shown = CheckCatalog.ENTRIES.stream()
+                .filter(named -> named.name(nameVersion).equals(name))
+                .toList();
+        for (CheckCatalog.Entry named : shown) {
             for (int version = CheckNames.FIRST; version <= CheckNames.LATEST; version++) {
+                int there = version;
+                // A name that only some of these checks have there is listed with the others' names.
+                if (shown.stream().allMatch(each -> each.name(there).equalsIgnoreCase(name))) continue;
                 String other = named.name(version);
-                if (other.equalsIgnoreCase(name)) continue;
                 List<Integer> versions =
                         (version < nameVersion ? earlier : later).computeIfAbsent(other, ignored -> new ArrayList<>());
                 if (!versions.contains(version)) versions.add(version);
@@ -184,6 +188,7 @@ final class CheckInfoLines {
         for (Map.Entry<List<CheckCatalog.Entry>, List<Integer>> each : elsewhere.entrySet()) {
             Set<String> checks = new LinkedHashSet<>();
             for (CheckCatalog.Entry named : each.getKey()) checks.add(named.name(nameVersion));
+            if (checks.equals(Set.of(meant))) continue;
             lines.add(render(
                     sender,
                     view.template("info-name-elsewhere"),

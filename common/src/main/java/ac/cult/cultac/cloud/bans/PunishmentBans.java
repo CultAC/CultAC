@@ -38,12 +38,17 @@ public final class PunishmentBans {
 
     private static final Pattern CHECK = Pattern.compile("[A-Za-z0-9._-]{1,64}");
     private static final Pattern CHECK_KEY = Pattern.compile("[A-Za-z0-9._-]{1,128}");
+    /** What the stable keys of the checks cloud flags raise start with. */
+    private static final String CLOUD_KEY = "cult.cloud.";
+    /** The name the service itself shows a cloud check by, such as {@code AimAssist 1}. */
+    private static final Pattern CLOUD_CHECK = Pattern.compile("[^\\p{C}\\p{Zl}\\p{Zp}]{1,64}");
 
     private PunishmentBans() {}
 
     /**
-     * Reports that {@code group} ran a ban command on {@code player} for a flag of {@code check};
-     * {@code causes} are the group's flags by check when it ran, which the service splits the ban across.
+     * Reports that {@code group} ran a ban command on {@code player} for a flag of {@code check}, a cloud flag's
+     * category; {@code causes} are the group's flags by check when it ran, which the service splits the ban across, and
+     * they alone name an exact cloud check: a service refuses the whole report for a {@code check} with a space in it.
      */
     public static void report(
             CloudSettings settings,
@@ -104,9 +109,7 @@ public final class PunishmentBans {
     static JsonArray checks(List<BanCause> causes) {
         Map<String, BanCause> merged = new LinkedHashMap<>();
         for (BanCause cause : causes) {
-            if (cause.flags() <= 0
-                    || cause.check() == null
-                    || !CHECK.matcher(cause.check()).matches()) continue;
+            if (cause.flags() <= 0 || !names(cause.check(), cause.checkKey())) continue;
             merged.merge(
                     cause.check(),
                     cause,
@@ -126,6 +129,15 @@ public final class PunishmentBans {
             checks.add(entry);
         }
         return checks;
+    }
+
+    /** Whether {@code check} names the check with the stable key {@code key} in the report's {@code checks}. */
+    private static boolean names(@Nullable String check, @Nullable String key) {
+        if (check == null) return false;
+        return CHECK.matcher(check).matches()
+                || key != null
+                        && key.startsWith(CLOUD_KEY)
+                        && CLOUD_CHECK.matcher(check).matches();
     }
 
     private static boolean current(CloudSettings settings) {

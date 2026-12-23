@@ -243,6 +243,12 @@ cloud:
   # офлайн, коли сервіс прийому про це запитує, — щоб хмарний портал показував їх в організації цього сервера, поки
   # в ній увімкнена синхронізація команди. За замовчуванням вимкнено.
   team-sync: false
+  # true: використовувати налаштування зі сторінки Config хмарного порталу. false: діють лише ці файли.
+  remote-config: false
+  # Що сервер вирішує сам: налаштування (Simulation.threshold, alerts), on:<check> або punishments.
+  remote-config-keep: []
+  # Що групи покарань порталу можуть виконувати тут, крім кіків і банів.
+  remote-config-commands: [warn, mute, tempmute]
   # Бани з панелі: модератори банять гравця в хмарній панелі, а той один сервер, що забрав бан, виконує його один раз
   # від імені консолі, зокрема й у режимі observe-only. Плейсхолдери: %player% %uuid% %reason% %reason_label% (причина
   # так, як її бачив модератор) %cheat% %cheat_id% %duration% (30m, 12h, 7d; для безстрокового бану — значення, яке ваша
@@ -451,8 +457,9 @@ cult:
 #      check, InventoryD, whose verbose names the action. MultiActionsM, N, O, P, Q, R and T
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
 #   4: Freecam is FreecamA.
+#   5: InventoryD's arm swing is a check of its own, InventoryL.
 # A file without this line is read as version 1.
-check-name-version: 4
+check-name-version: 5
 
 # Маркери схеми — змінюйте, лише якщо знаєте, що робите.
 #   config-flavor:  V2 = збірка Cult 2.x, V3 = Cult 3.x. Плагін відмовляється
@@ -463,4 +470,4 @@ check-name-version: 4
 #                   конфігурації автоматично мігрують вбудованим оновлювачем
 #                   під час наступного запуску.
 config-flavor: V2
-config-version: 24
+config-version: 25

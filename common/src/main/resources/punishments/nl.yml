@@ -11,9 +11,13 @@ Punishments:
   Simulation:
     # Na hoeveel seconden moet een overtreding worden verwijderd?
     remove-violations-after: 300
+    # Optioneel, "minimum-checks: 2": consolecommando's worden alleen uitgevoerd als de overtredingen van 2 verschillende controles komen
     # Deze sectie zal overeenkomen met alle controles met de naam,
     # Om een controle uit te sluiten die anders wel overeen zou komen, zet je een uitroepteken voor de naam.
     # Bijvoorbeeld, !BadPacketsN
+    # "=Naam" komt alleen overeen met de controle met precies die naam, "!=Naam" sluit alleen die uit
+    # "=cloud:AimAssist 1" komt alleen overeen met de cloudflags van die controle, met de naam uit het cloudpaneel
+    # "=Naam", "!=Naam", "=cloud:" en minimum-checks werken alleen met punishment-check-name-version: 5
     checks:
       - "Simulation"
       - "BedrockMovement"
@@ -153,7 +157,8 @@ Punishments:
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
 #      "MultiActions" selects MultiActionsA to E, and "Inventory" selects the Inventory checks.
 #   4: Freecam is FreecamA.
+#   5: InventoryD's arm swing is a check of its own, InventoryL.
 # A file without this line is read as version 1.
-punishment-check-name-version: 4
+punishment-check-name-version: 5
 
 cult-config-version: 6

@@ -1,0 +1,5 @@
+{
+  "pollSeconds" : 5,
+  "report" : false,
+  "config" : null
+}

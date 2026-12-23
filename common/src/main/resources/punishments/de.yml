@@ -11,9 +11,13 @@ Punishments:
   Simulation:
     # Nach wie vielen Sekunden soll ein Verstoß entfernt werden?
     remove-violations-after: 300
+    # Optional, "minimum-checks: 2": Konsolenbefehle laufen nur, wenn die Verstöße von 2 verschiedenen Prüfungen stammen
     # In diesem Abschnitt werden alle Prüfungen mit dem Namen gefunden,
     # Um eine Prüfung auszuschließen, die sonst übereinstimmen würde, setzen Sie ein Ausrufezeichen vor den Namen
     # Zum Beispiel, !BadPacketsN
+    # "=Name" trifft nur die Prüfung mit genau diesem Namen, "!=Name" schließt nur diese aus
+    # "=cloud:AimAssist 1" trifft nur die Cloud-Flags dieser Prüfung, benannt wie im Cloud-Panel
+    # "=Name", "!=Name", "=cloud:" und minimum-checks wirken nur mit punishment-check-name-version: 5
     checks:
       - "Simulation"
       - "BedrockMovement"
@@ -153,7 +157,8 @@ Punishments:
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
 #      "MultiActions" selects MultiActionsA to E, and "Inventory" selects the Inventory checks.
 #   4: Freecam is FreecamA.
+#   5: InventoryD's arm swing is a check of its own, InventoryL.
 # A file without this line is read as version 1.
-punishment-check-name-version: 4
+punishment-check-name-version: 5
 
 cult-config-version: 6

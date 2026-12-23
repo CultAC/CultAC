@@ -11,9 +11,13 @@ Punishments:
   Simulation:
     # Через сколько секунд нарушение должно быть удалено?
     remove-violations-after: 300
+    # Необязательно, "minimum-checks: 2": консольные команды выполняются, только если нарушения от 2 разных проверок
     # Этот раздел будет соответствовать всем проверкам с указанным именем,
     # Чтобы исключить проверку, которая в противном случае была бы найдена, поставьте восклицательный знак перед именем.
     # Например, !BadPacketsN
+    # "=Имя" выбирает только проверку с точно таким именем, "!=Имя" исключает только её
+    # "=cloud:AimAssist 1" выбирает только облачные флаги этой проверки, названной как в облачной панели
+    # "=Имя", "!=Имя", "=cloud:" и minimum-checks работают только с punishment-check-name-version: 5
     checks:
       - "Simulation"
       - "BedrockMovement"
@@ -153,7 +157,8 @@ Punishments:
 #      are InventoryE to K. MultiActionsE, F and G are MultiActionsC, D and E.
 #      "MultiActions" selects MultiActionsA to E, and "Inventory" selects the Inventory checks.
 #   4: Freecam is FreecamA.
+#   5: InventoryD's arm swing is a check of its own, InventoryL.
 # A file without this line is read as version 1.
-punishment-check-name-version: 4
+punishment-check-name-version: 5
 
 cult-config-version: 6
