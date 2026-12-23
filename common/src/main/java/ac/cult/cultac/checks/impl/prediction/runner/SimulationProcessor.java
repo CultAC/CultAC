@@ -472,7 +472,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                         PredictionResult result;
                         this.predictingSyntheticTickEnd = event.isSynthetic();
                         try {
-                            result = this.advanceNoPositionClientTick(from, this.player.xRot, this.player.yRot);
+                            result = this.advanceNoPositionClientTick(
+                                    from,
+                                    this.player.xRot,
+                                    this.player.yRot,
+                                    this.player.cameraEntity.mayLeaveTicksUnreported());
                         } finally {
                             this.predictingSyntheticTickEnd = false;
                         }
@@ -542,11 +546,12 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 // A rotation-only packet answering a teleport came from the packet handler, not LocalPlayer#tick.
                 if (!teleport) {
                     if (!this.isPassengerRotationOnlyTick(packet)) {
+                        this.player.cameraEntity.onOwnCameraMove();
                         this.player.onGround = flying.onGround();
                         Vec3 from = new Vec3(this.player.x, this.player.y, this.player.z);
                         this.player.checkManager.getExplosionHandler().beforeLocalTravel(from);
                         PredictionResult result =
-                                this.advanceNoPositionClientTick(from, this.player.xRot, this.player.yRot);
+                                this.advanceNoPositionClientTick(from, this.player.xRot, this.player.yRot, false);
                         boolean isPointThree = this.isAcceptedNoPositionTick(result);
                         if (isPointThree) {
                             this.couldPotentiallyTickSkip = true;
@@ -593,6 +598,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (positionUpdate.getTeleportData().isTeleport()) {
             this.handleTeleport(positionUpdate.getTeleportData());
         } else {
+            this.player.cameraEntity.onOwnCameraMove();
             this.player.checkManager.getExplosionHandler().beforeLocalTravel(positionUpdate.getFrom());
             if (!this.player.isBedrockMovement()
                     && (this.player.checkManager.getKnockbackHandler().hasPacketVelocity()
@@ -1993,11 +1999,19 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         }
     }
 
-    private PredictionResult advanceNoPositionClientTick(Vec3 position, float xRot, float yRot) {
+    /**
+     * @param unreported whether the tick sent nothing because another entity may be the camera: LocalPlayer#sendPosition
+     *     then sends no move however far the tick travelled
+     */
+    private PredictionResult advanceNoPositionClientTick(
+            Vec3 position, float xRot, float yRot, boolean unreported) {
         boolean flyingThroughTravel = this.keepsFlyingThroughTravel(this.player.onGround);
         // LocalPlayer#sendPosition withholds a move within 2.0E-4 of xLast; no travel reaches one past the guard.
         Vec3 sent = this.player.packetStateData.lastSentTickPosition;
-        Vec3 end = sent == null || sent.equals(position) || sent.distanceToSqr(position) > TRAVEL_FLAG_DISTANCE_SQR
+        Vec3 end = unreported
+                        || sent == null
+                        || sent.equals(position)
+                        || sent.distanceToSqr(position) > TRAVEL_FLAG_DISTANCE_SQR
                 ? position
                 : sent;
         Vec3 movement = end == position ? Vec3.ZERO : end.subtract(position);
@@ -2012,6 +2026,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         this.groundHold.apply(result);
         this.handlePossibleRealities(result);
         this.player.compensatedEntities.vehicles.consumeVehicleSwitchPredictionOffset(result);
+        // Standing still does not explain this tick, and nothing the client sent says that it stood still.
+        if (unreported && !result.getFlags().isEmpty()) result.exempt();
         if (result.getFlags().isEmpty() && !result.isExempt() && !result.isGroundHeld()) {
             PredictionResult committed = result;
             if (end != position) {

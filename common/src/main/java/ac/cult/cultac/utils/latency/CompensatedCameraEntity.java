@@ -17,6 +17,8 @@ public class CompensatedCameraEntity extends Check {
     private PacketEntity only;
     // Whether only is the player's own entity; refreshed whenever only or the own entity changes.
     private boolean onlySelf;
+    // Whether a move of the client's shows that it handled the camera's return, whose ping it has not answered.
+    private boolean returnShown;
 
     public CompensatedCameraEntity(CultPlayer player) {
         super(player);
@@ -33,6 +35,7 @@ public class CompensatedCameraEntity extends Check {
                 entities.add(entity);
                 refreshOnly();
             }
+            if (entity != player.compensatedEntities.getSelf()) returnShown = false;
         });
 
         player.latencyUtils.addRealTimeTaskNext(() -> {
@@ -59,6 +62,22 @@ public class CompensatedCameraEntity extends Check {
         return true;
     }
 
+    /**
+     * LocalPlayer#sendPosition ran, which sends only while LocalPlayer#isControlledCamera: where the client held another
+     * camera and its return is on the way, it has handled that return.
+     */
+    public void onOwnCameraMove() {
+        PacketEntity self = player.compensatedEntities.getSelf();
+        // A camera the client may still have to handle leaves the own one ahead of it.
+        boolean returnSent = serverCamera == player.entityID || serverCamera == NO_SERVER_CAMERA;
+        if (returnSent && !entities.isEmpty() && entities.peekFirst() != self) returnShown = true;
+    }
+
+    /** Whether another entity may be the camera, so that LocalPlayer#sendPosition sends nothing for a tick's travel. */
+    public boolean mayLeaveTicksUnreported() {
+        return !returnShown && !isSelf();
+    }
+
     public boolean isServerCamera(int entityId) {
         return entityId == serverCamera;
     }
@@ -76,6 +95,7 @@ public class CompensatedCameraEntity extends Check {
     public void reset() {
         entities.clear();
         entities.add(player.compensatedEntities.getSelf());
+        returnShown = false;
         refreshOnly();
     }
 
