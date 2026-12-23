@@ -9,6 +9,7 @@ import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.update.RotationUpdate;
+import ac.cult.cultac.utils.data.HeadRotation;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import org.jetbrains.annotations.NotNull;
 
@@ -19,6 +20,15 @@ import org.jetbrains.annotations.NotNull;
         stableKey = "cult.multiactions.inventory_rotation",
         description = "Rotating while in an inventory")
 public class MultiActionsO extends Check implements RotationListener, ClientTickEndListener {
+    // The look LocalPlayer#sendPosition last sent.
+    private HeadRotation sentLook;
+    // The look the last teleport answer gave the client, until its ticks send one.
+    private HeadRotation answeredLook;
+    // The last sent look, where the engine put it back over answeredLook with a screen open. The server still holds
+    // answeredLook then, so sending any other look is a turn, this one included.
+    private HeadRotation restoredLook;
+    // CultPlayer#serverTurns at the last teleport answer.
+    private int turnsAtAnswer;
     // From 26.3, a boat rider's Rot awaiting the tick end: the client sends it before the vehicle move that carries the
     // turn AbstractBoat#positionRider gave it this tick.
     private boolean boatLookPending;
@@ -42,6 +52,9 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
 
     @Override
     protected void onResume() {
+        sentLook = null;
+        answeredLook = null;
+        restoredLook = null;
         boatLookPending = false;
         boatLookSeen = false;
         rideTickBoat = null;
@@ -50,16 +63,46 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
 
     @Override
     public void process(@NotNull RotationUpdate rotationUpdate) {
-        if (rotationUpdate.isTeleport()) return;
+        HeadRotation from = rotationUpdate.getFrom();
+        HeadRotation to = rotationUpdate.getTo();
+        if (rotationUpdate.isTeleport()) {
+            answeredLook = to;
+            restoredLook = null;
+            turnsAtAnswer = player.serverTurns;
+            return;
+        }
+        boolean screenOpen = player.openWindow.mustBeOpen() && player.openWindow.getLocalPlayerTicksOpen() != 0;
+        boolean riding = player.compensatedEntities.getSelf().inVehicle();
+        // A look the server gave the client after the answer replaces the answer's.
+        boolean turnedByServer = player.serverTurns != turnsAtAnswer;
+        boolean restored = false;
+        float pitchFrom = from.pitch();
+        if (rotationUpdate.isSent()) {
+            HeadRotation answered = answeredLook;
+            restored = from.equals(restoredLook);
+            answeredLook = null;
+            restoredLook = null;
+            if (!riding) sentLook = to;
+            if (restored && !turnedByServer) {
+                if (screenOpen && !to.equals(answered)) flagRotation();
+                return;
+            }
+            // A boat mount turns only the yaw, so the client still holds the answer's pitch.
+            if (restored) pitchFrom = answered.pitch();
+        } else if (!turnedByServer && !riding && from.equals(answeredLook) && to.equals(sentLook)) {
+            // Some clients keep a teleport's look without sending it, which is no turn. A passenger sends its look on
+            // every tick.
+            if (screenOpen && !from.equals(to)) restoredLook = to;
+            return;
+        }
         // LocalPlayer#sendChanges sends a passenger's Rot every tick, changed or not, where sendPosition only sends a
-        // Rot that changed. A look that did not change is not a rotation.
-        if (rotationUpdate.getFrom().equals(rotationUpdate.getTo())) return;
-        if (!player.openWindow.mustBeOpen() || player.openWindow.getLocalPlayerTicksOpen() == 0) return;
+        // Rot that changed. A look that did not change is not a rotation, except the restored one: a turn from the look
+        // the server gave.
+        if (!screenOpen || from.equals(to) && !restored) return;
         // positionRider runs once per client tick, so only a tick's first Rot can carry a boat's turn.
         if (!boatLookSeen && ridesBoat()) {
             boatLookSeen = true;
             if (player.getClientVersion().isOlderThan(ClientVersion.V_26_3)) {
-                float pitchFrom = rotationUpdate.getFrom().pitch();
                 if (rideTickKnown
                         && (rotationUpdate.getTo().yaw() != rideTurnedYaw()
                                 || rotationUpdate.getTo().pitch() != pitchFrom)) {
@@ -69,7 +112,7 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
             }
             boatLookPending = true;
             yawBefore = player.yawBeforeLook;
-            pitchBefore = rotationUpdate.getFrom().pitch();
+            pitchBefore = pitchFrom;
             sentYaw = rotationUpdate.getTo().yaw();
             sentPitch = rotationUpdate.getTo().pitch();
             return;

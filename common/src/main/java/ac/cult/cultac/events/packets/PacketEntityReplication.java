@@ -745,6 +745,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
      * every set_passengers that lists it.
      */
     private void turnToHorseLook(PacketEntityHorse horse) {
+        player.serverTurns++;
         if (!horse.head.knowsRiderLook(horse.clientPhysicalYawCurrent)) {
             horse.head.riderLooks(player.horseMountLook, horse.clientPhysicalPitch);
             return;
@@ -1706,6 +1707,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                 player.headArcFrom = Float.NaN;
                 player.boatYawBeforeTurn = mounted.clientPhysicalYaw;
                 player.mountYaw = mounted.clientPhysicalYaw;
+                player.serverTurns++;
                 if (!player.isBedrockMovement()) player.boatData.useInputOf(mounted);
             }
             if (resyncState != null) {

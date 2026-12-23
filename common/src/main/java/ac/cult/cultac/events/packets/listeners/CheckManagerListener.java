@@ -383,6 +383,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     lastSentLook ? state.lastSendPositionPitch : packet.pitchOr(player.yRot),
                     packet.hasPosition(),
                     packet.hasRotation() || lastSentLook,
+                    packet.hasRotation(),
                     packet.onGround(),
                     teleport);
 
@@ -461,7 +462,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 player.lastTickXRot = player.xRot;
                 player.lastTickYRot = player.yRot;
             }
-            applyRotation(player, yaw, pitch, teleport);
+            applyRotation(player, yaw, pitch, packet.hasRotation(), teleport);
         }
         player.checkManager.doChecksWithKnownLook();
         if (packet.hasPosition()) state.clientSidePosition = position;
@@ -541,6 +542,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                     packet.yaw(),
                     packet.pitch(),
                     false,
+                    true,
                     true,
                     packet.onGround(),
                     new TeleportAcceptData());
@@ -1322,7 +1324,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 player.compensatedEntities.vehicles.applyClientVisibleDismount();
             }
             Vec3 target = accepted.getTeleportData().getLocation();
-            handleFlying(player, target.x, target.y, target.z, yaw, pitch, true, hasLook, false, accepted);
+            handleFlying(player, target.x, target.y, target.z, yaw, pitch, true, hasLook, hasLook, false, accepted);
             return;
         }
         // ClientPacketListener#handleMovePlayer leaves a passenger in place and only takes the look.
@@ -1331,7 +1333,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 player.lastTickXRot = player.xRot;
                 player.lastTickYRot = player.yRot;
             }
-            applyRotation(player, yaw, pitch, accepted);
+            applyRotation(player, yaw, pitch, true, accepted);
         }
         Vec3 position = new Vec3(player.x, player.y, player.z);
         player.getSetbackTeleportUtil()
@@ -1360,7 +1362,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         return new HeadRotation(previousYaw, previousPitch);
     }
 
-    private static void applyRotation(CultPlayer player, float yaw, float pitch, TeleportAcceptData accepted) {
+    private static void applyRotation(
+            CultPlayer player, float yaw, float pitch, boolean lookSent, TeleportAcceptData accepted) {
         boolean changed = player.xRot != yaw || player.yRot != pitch;
         HeadRotation from = rotationOrigin(player.xRot, player.yRot, yaw, pitch, accepted);
         player.yawBeforeLook = Float.isNaN(player.mountYaw) ? player.xRot : player.mountYaw;
@@ -1373,7 +1376,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 new HeadRotation(player.xRot, player.yRot),
                 player.xRot - from.yaw(),
                 player.yRot - from.pitch(),
-                accepted.isTeleport());
+                accepted.isTeleport(),
+                lookSent);
         if (changed) {
             player.lastRotated = System.currentTimeMillis();
         }
@@ -1389,6 +1393,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             float pitch,
             boolean hasPosition,
             boolean hasLook,
+            boolean lookSent,
             boolean onGround,
             TeleportAcceptData teleportData) {
         boolean teleport = teleportData.isTeleport();
@@ -1406,7 +1411,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
 
         if (!teleport) player.packetStateData.packetPlayerOnGround = onGround;
 
-        if (hasLook) applyRotation(player, yaw, pitch, teleportData);
+        if (hasLook) applyRotation(player, yaw, pitch, lookSent, teleportData);
 
         player.checkManager.doChecksWithKnownLook();
 
