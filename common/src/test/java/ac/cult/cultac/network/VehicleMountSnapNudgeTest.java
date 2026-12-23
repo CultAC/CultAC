@@ -9,6 +9,8 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.MovementPlatform;
 import ac.cult.cultac.checks.impl.movement.timer.TickTimer;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
@@ -172,6 +174,24 @@ class VehicleMountSnapNudgeTest {
             assertTrue(answers(f, bobbed, false));
             assertTrue(answers(f, bobbed, false));
             assertFalse(answers(f, bobbed, false));
+        }
+    }
+
+    /** ClientPacketListener#handleMoveVehicle compares positions from 1.21.2 on; an older client snaps every time. */
+    @Test
+    void aClientThatAlwaysSnapsAnswersOnlyFromThePacketsPosition() throws Exception {
+        for (ClientVersion version : new ClientVersion[] {ClientVersion.V_1_21, ClientVersion.V_26_3}) {
+            try (var f = new JavaTickFixture()) {
+                JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+                Vec3 tracked = new Vec3(0.6875, FLOOR_Y, 0.6875);
+                addVehicle(f, EntityTypeIds.OAK_BOAT, tracked, tracked);
+                Vec3 first = position(mountMoves(f).getFirst());
+
+                f.pongThrough(f.player.lastTransactionSent.get() - 1);
+                boolean compares = version != ClientVersion.V_1_21;
+                assertEquals(compares, answers(f, first.add(0, 4.0E-6, 0), false), version.toString());
+                if (!compares) assertTrue(answers(f, first, false), "the packet's position");
+            }
         }
     }
 

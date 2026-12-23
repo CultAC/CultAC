@@ -305,7 +305,7 @@ public final class VehicleTeleportTracker {
      */
     public void addMountResync(int vehicleId, int transaction, Vec3 position, float yaw) {
         vehicleTeleports.add(new VehicleTeleport(
-                vehicleId, transaction, position, null, NO_SNAP_DISTANCE, transaction - 1, false, false, yaw));
+                vehicleId, transaction, position, null, noSnapDistance(), transaction - 1, false, false, yaw));
     }
 
     /**
@@ -314,7 +314,12 @@ public final class VehicleTeleportTracker {
      */
     public void addSnapNudge(int vehicleId, int transaction, Vec3 position, float yaw) {
         vehicleTeleports.add(new VehicleTeleport(
-                vehicleId, transaction, position, null, NO_SNAP_DISTANCE, transaction - 1, false, true, yaw));
+                vehicleId, transaction, position, null, noSnapDistance(), transaction - 1, false, true, yaw));
+    }
+
+    /** How far from a move_vehicle's position the client can leave the vehicle: nowhere if it always snaps. */
+    private double noSnapDistance() {
+        return player.compensatedEntities.vehicles.comparesMoveVehicleWithClientPosition() ? NO_SNAP_DISTANCE : 0.0D;
     }
 
     public void addBedrockVehicleTeleport(int vehicleId, int transaction, Vec3 position) {
