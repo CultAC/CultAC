@@ -1141,6 +1141,17 @@ public class CompensatedWorld {
                 false);
     }
 
+    /** Ends the hold {@link #holdClientOnly} made at {@code pos} with {@code sequence}, unless a later one replaced it. */
+    public void forgetClientOnly(BlockPos pos, int sequence) {
+        long position = pos.asLong();
+        if (clientOnly.holds(position) && clientOnly.sequence(position) == sequence) clientOnly.forget(position);
+    }
+
+    /** Whether the movement from {@code from} to {@code to} meets the block at {@code pos}. */
+    public boolean movementMeets(BlockPos pos, Vec3 from, Vec3 to) {
+        return movementBox(from, to).isIntersected(new SimpleCollisionBox(pos));
+    }
+
     /** Whether the client holds a block state the server does not have. */
     public boolean holdsClientOnly() {
         return !clientOnly.isEmpty();

@@ -2,6 +2,7 @@ package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.DataTables;
@@ -310,6 +311,80 @@ class UnsentSlotStartTest {
         return digs;
     }
 
+    /** Entity#move falls in the START's tick through the block the shovel broke, ahead of the shovel's slot. */
+    @Test
+    void theClientFallsThroughTheBlockUnderItBeforeTheSlotFollows() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = standingOnDirt(s, PICKAXE_EFFICIENCY);
+
+            digs.receive(PlayerAction.START_DESTROY_BLOCK, UNDER, Direction.UP);
+            s.move(FALLEN, false);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertTrue(s.f.player.compensatedWorld.holdsClientOnly());
+            s.endTick();
+            digs.select(SHOVEL_SLOT);
+            double velocity = (JavaTickFixture.RESTING_Y - 0.08) * (double) 0.98F;
+            s.move(FALLEN.add(0.0, velocity, 0.0), false);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+            assertTrue(s.f.player.compensatedWorld.holdsClientOnly(), "the acknowledgement ends the client's break");
+
+            digs.acknowledge();
+            s.f.pongThrough(s.f.player.lastTransactionSent.get());
+            assertFalse(s.f.player.compensatedWorld.holdsClientOnly());
+            assertEquals(DIRT, s.world(UNDER));
+        }
+    }
+
+    @Test
+    void aFallThroughTheBlockNoHotbarItemBreaksAtOnceFlags() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = standingOnDirt(s, 0);
+
+            digs.receive(PlayerAction.START_DESTROY_BLOCK, UNDER, Direction.UP);
+            s.move(FALLEN, false);
+            assertTrue(s.flags.containsKey("Simulation"), s.flags.toString());
+            assertFalse(s.f.player.compensatedWorld.holdsClientOnly());
+        }
+    }
+
+    @Test
+    void aFallWithNoStartFlags() throws Exception {
+        try (var s = new Session(LATE)) {
+            standingOnDirt(s, PICKAXE_EFFICIENCY);
+
+            s.move(FALLEN, false);
+            assertTrue(s.flags.containsKey("Simulation"), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aFallTheNextSlotCannotExplainKeepsNoBreak() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = standingOnDirt(s, PICKAXE_EFFICIENCY);
+            digs.receive(PlayerAction.START_DESTROY_BLOCK, UNDER, Direction.UP);
+            s.move(FALLEN, false);
+            s.endTick();
+            digs.select(STICK_SLOT);
+            assertFalse(s.f.player.compensatedWorld.holdsClientOnly());
+        }
+        try (var s = new Session(LATE)) {
+            var digs = standingOnDirt(s, PICKAXE_EFFICIENCY);
+            digs.receive(PlayerAction.START_DESTROY_BLOCK, UNDER, Direction.UP);
+            s.move(FALLEN, false);
+            s.endTick();
+            s.endTick();
+            assertFalse(s.f.player.compensatedWorld.holdsClientOnly(), "no slot followed");
+        }
+    }
+
+    private static final BlockPos UNDER = new BlockPos(0, FLOOR_Y - 1, 0);
+    private static final Vec3 FALLEN = START.add(0.0, JavaTickFixture.RESTING_Y, 0.0);
+
+    private static Digs standingOnDirt(Session s, double efficiency) throws Exception {
+        s.f.player.compensatedWorld.updateBlock(UNDER, DIRT);
+        return setUp(s, efficiency);
+    }
+
     private static Digs setUp(Session s, double efficiency) {
         return setUp(s, efficiency, DIRT);
     }
@@ -368,9 +443,12 @@ class UnsentSlotStartTest {
         }
 
         void receive(PlayerAction action, BlockPos pos) {
-            Direction face = Direction.WEST;
+            receive(action, pos, Direction.WEST);
+        }
+
+        void receive(PlayerAction action, BlockPos pos, Direction face) {
             double x = pos.getX() + 0.5 + 0.5 * face.getStepX() - START.x;
-            double y = pos.getY() + 0.5 - (START.y + 1.62F);
+            double y = pos.getY() + 0.5 + 0.5 * face.getStepY() - (START.y + 1.62F);
             double z = pos.getZ() + 0.5 - START.z;
             s.f.player.xRot = (float) Math.toDegrees(Math.atan2(-x, z));
             s.f.player.yRot = (float) Math.toDegrees(Math.atan2(-y, Math.sqrt(x * x + z * z)));

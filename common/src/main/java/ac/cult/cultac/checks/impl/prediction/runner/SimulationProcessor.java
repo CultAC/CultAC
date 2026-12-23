@@ -89,6 +89,7 @@ import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.lists.EvictingQueue;
 import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.latency.UnsentSlotStart;
 import ac.cult.cultac.utils.math.CultMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.VectorUtils;
@@ -2334,6 +2335,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * <p>A movement that flags beside a placement the client has not ended is predicted with the server's states at
      * the positions predicted for it: the client holds those wherever its own prediction changed nothing.
      * GhostBlockMitigator resyncs that movement as well.
+     *
+     * <p>Last, it is predicted without the block a START may have broken at once with a slot the client has yet to
+     * send ({@link UnsentSlotStart#holdBroken}); a movement that accepts leaves the break held.
      */
     private PredictionResult predictClientOnlyBlocks(
             CultPlayer player,
@@ -2391,10 +2395,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 && player.getGhostBlockMitigator().meetsPendingPlacement(start, end);
         boolean preferred = this.preferInFlight;
         long[] placed = world.placedBlocksMeeting(start, end);
-        for (int view = 0; view < placed.length + 2; view++) {
+        for (int view = 0; view < placed.length + 3; view++) {
             boolean rest = view < placed.length;
-            boolean clientOnly = view == placed.length;
-            if (!rest && (clientOnly ? !world.holdsClientOnly() : !pending)) continue;
+            boolean broken = view == placed.length + 2;
+            boolean clientOnly = view == placed.length || broken;
+            if (broken) {
+                if (!world.unsentSlotStart().holdBroken(start, end)) continue;
+            } else if (!rest && (clientOnly ? !world.holdsClientOnly() : !pending)) continue;
             // Both memos hold colliders gathered in the other world.
             stepCollisionMemo.open(memoise);
             collisionProbe.openGatherMemo(memoise);
@@ -2432,6 +2439,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 stepCollisionMemo.open(memoise);
                 collisionProbe.openGatherMemo(memoise);
             }
+            if (broken) world.unsentSlotStart().releaseBroken();
         }
         return selected;
     }
