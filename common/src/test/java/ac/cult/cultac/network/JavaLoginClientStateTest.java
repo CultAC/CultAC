@@ -90,6 +90,7 @@ class JavaLoginClientStateTest {
             assertEquals(
                     new KnownInput(true, false, false, false, true, true, false), f.player.boatData.nextVehicleKeys);
             switchBackend(f, true);
+            load(f);
             assertEquals(0, click(f));
             assertEquals(KnownInput.DEFAULT, f.player.packetStateData.knownInput);
             assertEquals(KnownInput.DEFAULT, f.player.boatData.nextVehicleKeys);
@@ -100,6 +101,7 @@ class JavaLoginClientStateTest {
     void movementKeysPressedAfterABackendSwitchAreHeld() throws Exception {
         try (var f = new JavaTickFixture()) {
             switchBackend(f, true);
+            load(f);
             f.input(FORWARD);
             assertEquals(1, click(f));
         }
@@ -114,6 +116,12 @@ class JavaLoginClientStateTest {
         int ping = ItemUseTestSupport.login(f.player, GameMode.SURVIVAL);
         if (received) f.pongThrough(ping);
         return ping;
+    }
+
+    /** The client's player_loaded, from which on LocalPlayer sends its input. */
+    private static void load(JavaTickFixture f) {
+        var packet = ServerboundPackets.PLAYER_LOADED.opaqueValue();
+        f.listener.onPlayerLoaded(f.event(ServerboundPackets.PLAYER_LOADED, packet), f.player, packet);
     }
 
     /** A set_carried_item for {@code slot}; the BadPacketsA violations it added. */
