@@ -692,11 +692,12 @@ public class CompensatedEntities {
         return untrackedRiderMayReach(rider, near, nearRiderBox, nearRiderScratch);
     }
 
-    // The feet position Entity#positionRider gives rider while its root holds one position, else null.
+    // The feet position Entity#positionRider gives rider while its root holds one position, else null. The client tick
+    // has stepped the root; ClientLevel#tickPassenger seats every vehicle between it and the rider before the rider.
     @Nullable
     private Vec3 oneSeat(PacketEntity rider, PacketEntity root) {
         if (!holdsOnePosition(root, root.getPossibleMovementCollisionBoxes())) return null;
-        SimpleCollisionBox seat = untrackedRiderSeat(rider, 0);
+        SimpleCollisionBox seat = riderSeat(rider, true, 0);
         return seat == null ? null : feet(seat);
     }
 
@@ -716,12 +717,19 @@ public class CompensatedEntities {
     // The seat box positionPassenger would give rider, with every untracked vehicle above it seated the same way.
     @Nullable
     private SimpleCollisionBox untrackedRiderSeat(PacketEntity rider, int hops) {
+        return riderSeat(rider, false, hops);
+    }
+
+    // With fromRoot, the vehicles of the local player's own trees are seated like untracked ones: their own places are
+    // the last tick's until updatePassengerPositions.
+    @Nullable
+    private SimpleCollisionBox riderSeat(PacketEntity rider, boolean fromRoot, int hops) {
         PacketEntity vehicle = rider.getRiding();
         if (vehicle == null || hops > entityMap.size()) return null;
         if (rider.heldSeat != null) return rider.heldSeat.box().copy();
         SimpleCollisionBox vehicleBox;
-        if (isUntrackedRider(vehicle)) {
-            vehicleBox = untrackedRiderSeat(vehicle, hops + 1);
+        if (isUntrackedRider(vehicle) || fromRoot && vehicle != playerEntity && vehicle.getRiding() != null) {
+            vehicleBox = riderSeat(vehicle, fromRoot, hops + 1);
             if (vehicleBox == null) return null;
         } else {
             vehicleBox = vehicle.getPossibleMovementCollisionBoxes();

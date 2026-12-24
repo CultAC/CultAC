@@ -501,6 +501,32 @@ class JavaEntityPushTest {
     }
 
     /**
+     * ClientLevel#tickPassenger seats a vehicle that rides another before it ticks that vehicle's riders, so a rider's
+     * seat follows the root in the same tick, also in the riding tree of the local player.
+     */
+    @Test
+    void aRiderOfAVehicleThatRidesAnotherTakesItsSeatInTheTickTheRootMoves() throws Exception {
+        for (ClientVersion client : INTERPOLATING_RIDERS) {
+            try (var f = standingBesideARemoteRider(client, FAR_VEHICLE, ROT_MOUNTED_FROM, ROT_TARGET)) {
+                PacketEntity root = entity(f, 101, FAR_VEHICLE);
+                f.setPassengers(101, List.of(100));
+                f.setPassengers(100, List.of(f.player.entityID, RIDER_PLAYER));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                for (int i = 0; i < 4; i++) f.rideTick();
+
+                Vec3 moved = FAR_VEHICLE.add(0, 0, 2);
+                snap(f, root, moved);
+                move(f, RIDER_PLAYER, (short) 0, (short) 0);
+                f.rideTick();
+                SimpleCollisionBox next = riderInterpolation(f)
+                        .pushBox(f.player, f.player.compensatedEntities.getEntity(RIDER_PLAYER));
+                double step = (ROT_TARGET.z - FAR_VEHICLE.z) / 3;
+                assertEquals(moved.z + step, (next.minZ + next.maxZ) / 2, 1.0E-6, client.toString());
+            }
+        }
+    }
+
+    /**
      * From 26.3 Entity#commonTick interpolates a passenger before its ride tick: the first step ends halfway from the
      * seat to the position the server sent, over a player's update interval of 2 ticks, and from 26.4 a third of the way.
      */
