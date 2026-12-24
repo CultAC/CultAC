@@ -1373,6 +1373,17 @@ public class PacketEntity {
         return box == null ? null : positionFromCollisionBox(box, clientPhysicalPosition);
     }
 
+    /**
+     * Moves {@code box}, the bounds of {@link #getPossibleMovementCollisionBoxes()}, to where this client tick's
+     * interpolation step leaves the entity, read before the tick runs it. A packet the client may not have handled keeps
+     * the bounds it leaves open, and an inexact step leaves {@code box} alone.
+     */
+    public SimpleCollisionBox stepForClientTick(CultPlayer player, SimpleCollisionBox box) {
+        SimpleCollisionBox stepped = exactInterpolatedLocationAfterClientTick(player);
+        if (stepped == null) return box;
+        return oldPacketLocation == null ? box.set(stepped) : box.union(stepped);
+    }
+
     private SimpleCollisionBox exactInterpolatedLocationAfterClientTick(CultPlayer player) {
         exactAfterClientTickPosition = null;
         if (newPacketLocation == null) return null;

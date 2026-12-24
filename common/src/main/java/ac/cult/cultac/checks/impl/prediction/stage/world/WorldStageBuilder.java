@@ -857,6 +857,7 @@ public class WorldStageBuilder {
             List<PacketEntity> candidates = entities.pushOrCollideCandidates();
             for (int i = 0; i < candidates.size(); i++) {
                 PacketEntity entity = candidates.get(i);
+                boolean ticksBeforePlayer = entities.clientTickOrder(entity) < playerTickOrder;
                 SimpleCollisionBox entityBox = collidingPusherBox(
                         player,
                         entities,
@@ -866,10 +867,11 @@ public class WorldStageBuilder {
                         serverVehicleRoot,
                         playerBox,
                         entityBounds,
-                        entityScratch);
+                        entityScratch,
+                        ticksBeforePlayer);
                 if (entityBox == null) continue;
                 numColliding++;
-                if (entities.clientTickOrder(entity) < playerTickOrder) {
+                if (ticksBeforePlayer) {
                     if (pushesPlayer(entity, entityBox, sweep)) {
                         collidingTickingBeforePlayer++;
                         pushesBeforePlayer = addPush(player, entity, entityBox, context.getStart(), pushesBeforePlayer);
@@ -1066,7 +1068,8 @@ public class WorldStageBuilder {
                     serverVehicleRoot,
                     playerBox,
                     entityBounds,
-                    entityScratch);
+                    entityScratch,
+                    false);
             if (entityBox != null && pushesPlayer(entity, entityBox, sweep)) {
                 tickingAfterPlayer++;
                 pushes = addPush(player, entity, entityBox, context.getEnd(), pushes);
@@ -1125,7 +1128,8 @@ public class WorldStageBuilder {
                     serverVehicleRoot,
                     playerBox,
                     entityBounds,
-                    entityScratch);
+                    entityScratch,
+                    false);
             if (box == null) continue;
             addPushRange(player, entity, box, x, z, pushes);
         }
@@ -1148,7 +1152,11 @@ public class WorldStageBuilder {
         EntityPush.addPushRange(pushes, minCentreX - x, maxCentreX - x, minCentreZ - z, maxCentreZ - z);
     }
 
-    /** The box of an entity that pushes or collides with the player when it touches {@code playerBox}, else null. */
+    /**
+     * The box of an entity that pushes or collides with the player when it touches {@code playerBox}, else null. A living
+     * entity that ticks before the player runs its interpolation step and then LivingEntity#pushEntities ahead of the
+     * player's travel, so with {@code ticksBeforePlayer} its box is the one that step leaves.
+     */
     private static SimpleCollisionBox collidingPusherBox(
             CultPlayer player,
             CompensatedEntities entities,
@@ -1158,7 +1166,8 @@ public class WorldStageBuilder {
             PacketEntity serverVehicleRoot,
             SimpleCollisionBox playerBox,
             SimpleCollisionBox entityBounds,
-            SimpleCollisionBox entityScratch) {
+            SimpleCollisionBox entityScratch,
+            boolean ticksBeforePlayer) {
         if (!entity.mayPushOrCollide()) return null;
         if (entities.sharesRootVehicleWithSelf(entity, rootOfSelf)) return null;
 
@@ -1183,8 +1192,11 @@ public class WorldStageBuilder {
         } else {
             // MCP-Reborn push/collision checks use the entity's concrete
             // bounding box, not the reach-expanded uncertainty box.
-            entityBox =
-                    entity.toBoundingBox(player, entity.getPossibleMovementCollisionBoxes(entityBounds, entityScratch));
+            SimpleCollisionBox place = entity.getPossibleMovementCollisionBoxes(entityBounds, entityScratch);
+            if (ticksBeforePlayer && entity.isLivingEntity() && !player.isBedrockMovement()) {
+                place = entity.stepForClientTick(player, place);
+            }
+            entityBox = entity.toBoundingBox(player, place);
         }
         return playerBox.isCollided(entityBox) ? entityBox : null;
     }

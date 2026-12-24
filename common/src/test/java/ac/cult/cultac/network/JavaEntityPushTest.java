@@ -134,6 +134,34 @@ class JavaEntityPushTest {
         }
     }
 
+    /** Its tick steps it into the player and pushes, all ahead of LocalPlayer#tick's travel. */
+    @Test
+    void anEntityTickingBeforeThePlayerPushesFromWhereItsInterpolationStepLeavesIt() throws Exception {
+        try (var f = falling()) {
+            stepping(f, STEPPING_FROM, STEPPING_DZ);
+
+            assertExact(f.tick(START.add(0, FIRST_FALL, PUSH), false));
+        }
+    }
+
+    @Test
+    void anEntityThatStepsAwayBeforeThePlayerTicksDoesNotPushIt() throws Exception {
+        try (var f = falling()) {
+            stepping(f, TOUCHING, -STEPPING_DZ);
+
+            PredictionResult pushed = f.tick(START.add(0, FIRST_FALL, PUSH), false);
+            assertFalse(exact(pushed), describe(pushed));
+        }
+    }
+
+    /** An entity ticking before the player at {@code from}, with a packet answered that moves it by {@code dz}. */
+    private static void stepping(JavaTickFixture f, Vec3 from, double dz) {
+        PacketEntity entity = entity(f, 100, from);
+        entity.setClientTickOrder(-1L);
+        entity.onBundleFirstTransaction(true, true, 0, 0, dz, f.player);
+        entity.onSecondTransaction();
+    }
+
     /** AABB spans a negative height below the position, and LivingEntity#pushEntities pushes from that box. */
     @Test
     void aSlimeOfNegativeSizePushesFromBelowItsPosition() throws Exception {
