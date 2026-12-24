@@ -15,6 +15,8 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * A use_item sent on a frame between two client ticks carries that frame's camera rotation, which lies on the mouse
@@ -534,15 +536,52 @@ class BadPacketsJFrameUseTest {
         }
     }
 
-    @Test
-    void aFrameUseBehindTheHeldRotationFlags() throws Exception {
-        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
-            var t = new Ticks(f, PAST_FROM_YAW, PAST_FROM_PITCH);
+    /** The mouse first turned away from the rotation the next tick sends, then towards it. */
+    @ParameterizedTest
+    @CsvSource({
+        "10, 5, 9.5, 5, 30, 5",
+        "10, 5, 10.5, 5, -10, 5",
+        "10, 5, 10, 4.5, 10, 25",
+        "10, 5, 10, 5.5, 10, -15",
+        "10, 5, 9.5, 5.5, 10.25, 5",
+        "10, 5, 8.5, 15, 12, 25",
+        "179.75, 5, -179.75, 5, 160, 5",
+        "-179.75, 5, 179.75, 5, 200, 5",
+        "2169.75, 5, 9.5, 5, 2190, 5"
+    })
+    void aFrameUseTheMouseCarriedBehindTheHeldRotationIsOnThePath(
+            float fromYaw, float fromPitch, float useYaw, float usePitch, float toYaw, float toPitch)
+            throws Exception {
+        assertEquals(0, frameUse(fromYaw, fromPitch, useYaw, usePitch, toYaw, toPitch));
+    }
 
-            t.useItem(PAST_FROM_YAW - 0.5f, PAST_FROM_PITCH);
-            t.posRot(PAST_TO_YAW, PAST_TO_PITCH);
+    @ParameterizedTest
+    @CsvSource({
+        "10, 5, 0, 5, 30, 5",
+        "10, 5, 20, 5, -10, 5",
+        "10, 5, 10, -5, 10, 25",
+        "10, 5, 6.5, 5, 30, 5",
+        "10, 5, 7.5, 2.5, 30, 25",
+        "10, 5, 7.5, 27.5, 30, 25",
+        "179.75, 5, -170.25, 5, 160, 5",
+        "2170, 5, 0, 5, 2190, 5"
+    })
+    void aFrameUseFarBehindTheHeldRotationFlags(
+            float fromYaw, float fromPitch, float useYaw, float usePitch, float toYaw, float toPitch)
+            throws Exception {
+        assertEquals(1, frameUse(fromYaw, fromPitch, useYaw, usePitch, toYaw, toPitch));
+    }
+
+    /** The violations of a frame use between a tick that sent the first rotation and one that sends the last. */
+    private static double frameUse(
+            float fromYaw, float fromPitch, float useYaw, float usePitch, float toYaw, float toPitch)
+            throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            var t = new Ticks(f, fromYaw, fromPitch);
+            t.useItem(useYaw, usePitch);
+            t.posRot(toYaw, toPitch);
             f.tickEnd();
-            assertEquals(1, t.check.getViolations());
+            return t.check.getViolations();
         }
     }
 

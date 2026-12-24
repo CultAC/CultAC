@@ -22,7 +22,7 @@ import ac.cult.cultac.utils.nmsutil.BoatRiderYaw;
         description = "Rotation in use item packet did not match tick rotation")
 public class BadPacketsJ extends Check implements CameraDetachListener, ClientTickEndListener {
     private static final String MINECART_IMPROVEMENTS = "minecraft:minecart_improvements";
-    // The furthest a frame use's camera reaches past the next tick's rotation, in degrees of aim
+    // The furthest a frame use's camera reaches past either end of its mouse path, in degrees of aim
     private static final double TURN_BACK = 3.0;
     private float yaw;
     private float pitch;
@@ -225,20 +225,17 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
     // A use sent on a frame between two ticks carries the camera rotation of that frame, which the mouse turned from
     // the rotation the client held towards the next tick's rotation, along the shorter arc between their facings. A
     // boat that turns its rider moves the tick's yaw off that path.
-    // The mouse may carry that camera past the next tick's rotation and turn it back before the tick.
+    // The mouse may turn back within the tick and carry that camera past either end of the path.
     private boolean onMousePath(float tickYaw, float tickPitch, boolean minecartYaw) {
         double pathEnd = this.pathYaw + wrapDegrees(tickYaw - (double) this.pathYaw);
-        double yawPast = minecartYaw ? 0.0 : pastPathEnd(this.minYaw, this.maxYaw, this.pathYaw, pathEnd);
-        double pitchPast = pastPathEnd(this.minPitch, this.maxPitch, this.pathPitch, tickPitch);
-        return yawPast >= 0.0 && pitchPast >= 0.0 && Math.hypot(yawPast, pitchPast) <= TURN_BACK;
+        double yawPast = minecartYaw ? 0.0 : pastPath(this.minYaw, this.maxYaw, this.pathYaw, pathEnd);
+        double pitchPast = pastPath(this.minPitch, this.maxPitch, this.pathPitch, tickPitch);
+        return Math.hypot(yawPast, pitchPast) <= TURN_BACK;
     }
 
-    // How far the rotations [min, max] reach past the path's end `to`, or -1 when they reach back past its start `from`.
-    // A path that does not move has its end on both sides.
-    private static double pastPathEnd(double min, double max, double from, double to) {
-        if (from < to) return min < from ? -1.0 : Math.max(0.0, max - to);
-        if (from > to) return max > from ? -1.0 : Math.max(0.0, to - min);
-        return Math.max(Math.max(0.0, max - to), to - min);
+    // How far the rotations [min, max] reach past the nearer end of the path between `from` and `to`
+    private static double pastPath(double min, double max, double from, double to) {
+        return Math.max(0.0, Math.max(max - Math.max(from, to), Math.min(from, to) - min));
     }
 
     private static double wrapDegrees(double degrees) {
