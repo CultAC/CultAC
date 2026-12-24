@@ -1180,8 +1180,6 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
         if (slot < 0 || slot > 8) return;
         if (inventory.selected != slot) player.packetStateData.carriedItemChangedThisClientTick = true;
         inventory.selected = slot;
-        if (player.usesModernJavaItemUse() && player.packetStateData.lastSlotSelected != slot)
-            player.clientItemUse.claimedSlotChanged();
         player.packetStateData.lastSlotSelected = slot;
         player.compensatedEntities.vehicles.markItemControlledVehicleControlSwitch();
     }

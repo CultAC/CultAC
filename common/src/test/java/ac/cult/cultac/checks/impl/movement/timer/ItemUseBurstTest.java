@@ -24,6 +24,7 @@ import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundCooldown;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityEvent;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
@@ -804,6 +805,32 @@ class ItemUseBurstTest {
             verify(f.player, never()).resyncItemUse();
             f.now.addAndGet(32 * TICK);
             finish(f);
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    @Test
+    void theFirstSlotChangeOfTheConnectionEndsTheUse() {
+        run(f -> {
+            f.start();
+            f.ticks(10);
+            // PacketPlayerDigging takes the claimed slot ahead of the checks.
+            f.player.packetStateData.lastSlotSelected = 1;
+            f.check.onSetCarriedItem(null, f.player, new ServerboundSetCarriedItem(1));
+            f.unslowedTicks(40);
+            f.check.serverFlags((byte) 0, null);
+            assertEquals(0, f.check.violations);
+        });
+    }
+
+    @Test
+    void theSameSlotAgainLeavesTheUseOwed() {
+        run(f -> {
+            f.start();
+            f.ticks(10);
+            f.check.onSetCarriedItem(null, f.player, new ServerboundSetCarriedItem(0));
+            f.unslowedTicks(40);
+            f.check.serverFlags((byte) 0, null);
             assertEquals(1, f.check.violations);
         });
     }

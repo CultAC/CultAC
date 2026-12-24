@@ -59,6 +59,8 @@ public class PacketStateData {
     // it are cancelled: ServerGamePacketListenerImpl#hasClientLoaded drops them on vanilla.
     public boolean localPlayerTickedSinceSpawn = true;
     public int lastSlotSelected;
+    // The server's selected hotbar slot: the last it sent, or took from a set_carried_item.
+    public int serverSelectedSlot;
     // The block state MultiPlayerGameMode#startDestroyBlock judged for the last START_DESTROY_BLOCK, before its own break.
     public int startDestroyBlockState;
     // MultiPlayerGameMode#startDestroyBlock sent ABORT_DESTROY_BLOCK for the dig it replaces, whose destroyProgress its

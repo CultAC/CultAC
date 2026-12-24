@@ -190,7 +190,7 @@ class ClientItemUseStateTest {
         var state = new ClientItemUseState();
         var food = food();
         state.start(Hand.MAIN_HAND, food, ClientItemUseState.duration(food), true);
-        state.claimedSlotChanged();
+        state.claimedSlotChanged(0);
         var snapshot = state.prepare(0, 3, ClientVersion.V_1_21_2, food, SimItemStack.EMPTY, hotbar(food));
         assertTrue(snapshot.definitelyUsing());
         assertEquals(0.2F, snapshot.legalMultiplier());
@@ -202,7 +202,7 @@ class ClientItemUseStateTest {
         var state = new ClientItemUseState();
         var food = food();
         state.start(Hand.OFF_HAND, food, ClientItemUseState.duration(food), true);
-        state.claimedSlotChanged();
+        state.claimedSlotChanged(0);
         assertTrue(state.prepare(0, 3, ClientVersion.V_1_21_2, SimItemStack.EMPTY, food, hotbar(SimItemStack.EMPTY))
                 .required());
     }

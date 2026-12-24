@@ -209,7 +209,7 @@ class ClientItemUseRestartTest {
     void aSlotChangeKeepsARestartedConsumable() {
         var food = food();
         var main = mainHandRestart(food);
-        main.claimedSlotChanged();
+        main.claimedSlotChanged(0);
         assertEquals(
                 List.of(1.0F, 0.2F),
                 main.prepare(1, 3, VERSION, food, SimItemStack.EMPTY, hotbar(food))
@@ -217,17 +217,23 @@ class ClientItemUseRestartTest {
     }
 
     @Test
-    void aSlotChangeEndsAMainHandRestartHeldUntilARelease() {
+    void aSlotChangeKeepsAMainHandRestartWhileTheHandHoldsItsItem() {
+        // LivingEntity#updatingUsingItem compares the item, not the slot.
         var bow = bow();
         var offhand = restartedAndCompleted(bow);
-        offhand.claimedSlotChanged();
+        offhand.claimedSlotChanged(0);
         assertEquals(List.of(1.0F, 0.2F), prepare(offhand, bow).multipliers());
 
         var main = mainHandRestart(bow);
-        main.claimedSlotChanged();
+        main.claimedSlotChanged(0);
+        assertEquals(
+                List.of(1.0F, 0.2F),
+                main.prepare(1, 3, VERSION, bow, SimItemStack.EMPTY, hotbar(bow))
+                        .multipliers());
+        var stone = ItemUtil.modelItems().stack("minecraft:stone", 1);
         assertEquals(
                 List.of(1.0F),
-                main.prepare(1, 3, VERSION, bow, SimItemStack.EMPTY, hotbar(bow))
+                main.prepare(2, 3, VERSION, stone, SimItemStack.EMPTY, hotbar(stone))
                         .multipliers());
     }
 
