@@ -2074,11 +2074,14 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             }
             this.callPredictionEndListeners(committed, null, end == position ? null : end);
             this.commitPredictionState(committed, end, movement, xRot, yRot, movementProfile);
-        } else if (!result.isExempt()) {
+        } else if (!result.isExempt()
+                || end != position && !this.player.getSetbackTeleportUtil().shouldBlockMovement()) {
             // LocalPlayer#sendPosition withholds a position only within 2.0E-4 of xLast and before the 20th tick, so
             // this tick ended there; no candidate leaves the client there. Judge it like a sent move.
             if (end != position) this.commitPlayerPosition(end);
-            this.prepareFlaggedPrediction(result, movementProfile.shouldCreateVerboseLog(this.player, result));
+            if (!result.isExempt()) {
+                this.prepareFlaggedPrediction(result, movementProfile.shouldCreateVerboseLog(this.player, result));
+            }
             this.callPredictionEndListeners(result, null);
             this.commitPredictionState(result, end, movement, xRot, yRot, movementProfile);
         } else if (result.isExempt()) {
