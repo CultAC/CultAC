@@ -18,6 +18,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientSleepingPosition;
+import ac.cult.cultac.utils.nmsutil.EntityTypeUtil;
 import ac.cult.cultac.utils.nmsutil.RiptideUtil;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import java.util.ArrayList;
@@ -210,17 +211,17 @@ public class PacketSelfMetadataListener {
             for (int i = 0; i < packedItems.size(); i++) {
                 EntityMetadata.Entry packedItem = packedItems.get(i);
                 if (packedItem.id() == WatchableIndexUtil.LIVING_HEALTH && packedItem.value() instanceof Float health) {
+                    TrackerData tracked = player.compensatedEntities.getTrackedEntity(observedEntityId);
+                    // This index is health only on a living entity; an Interaction keeps its height there.
+                    if (tracked == null || !EntityTypeUtil.isLiving(tracked.getEntityType())) break;
                     if (health <= 0.0f) {
                         break;
                     } // don't spoof dead entities
-                    TrackerData tracked = player.compensatedEntities.getTrackedEntity(observedEntityId);
+                    tracked.setHealth(health);
                     // don't spoof health of rideable entities if they aren't tracked
-                    if (tracked != null) {
-                        tracked.setHealth(health);
-                        if (PacketEntityUtil.isRideable(tracked.getEntityType())
-                                && player.lastTransactionSent.get() <= tracked.getLastTransactionHung()) {
-                            break;
-                        }
+                    if (PacketEntityUtil.isRideable(tracked.getEntityType())
+                            && player.lastTransactionSent.get() <= tracked.getLastTransactionHung()) {
+                        break;
                     }
                     // show true health for players with health permission
                     if (player.healthPermission) {

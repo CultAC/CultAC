@@ -44,6 +44,7 @@ import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.utils.anticheat.update.BlockPlace;
 import ac.cult.cultac.utils.data.PacketStateData;
 import ac.cult.cultac.utils.data.SetbackPosWithVector;
+import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntitySelf;
 import ac.cult.cultac.utils.inventory.InventoryClick;
@@ -333,6 +334,8 @@ class ObserveOnlyTest {
             CultPlayer player = mock(CultPlayer.class);
             player.spoofHealth = true;
             player.compensatedEntities = mock(CompensatedEntities.class);
+            when(player.compensatedEntities.getTrackedEntity(99))
+                    .thenReturn(new TrackerData(0, 64, 0, 0, 0, EntityTypeIds.ZOMBIE, 0));
             User user = user(new EmbeddedChannel());
             EntityMetadata packet = new EntityMetadata(
                     99,
