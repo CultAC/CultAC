@@ -1781,7 +1781,10 @@ public class CompensatedEntities {
             List<EntityMetadata.Entry> watchableObjects,
             WatchableIndexUtil.Layout layout) {
         if (WatchableIndexUtil.value(watchableObjects, layout.happyGhastStaysStill()) instanceof Boolean staysStill) {
+            // HappyGhast#getControllingPassenger has no controller while the ghast stays still.
+            boolean controlled = vehicles.canClientAuthoritativelyMoveVisibleRoot(happyGhast);
             happyGhast.staysStill = staysStill;
+            vehicles.markSaddleControlSwitch(happyGhast, controlled);
         }
     }
 

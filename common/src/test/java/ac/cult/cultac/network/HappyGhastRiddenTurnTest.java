@@ -9,6 +9,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.WorldPackets;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
@@ -21,6 +22,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.math.Vec3;
+import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -35,6 +37,9 @@ import org.junit.jupiter.params.provider.MethodSource;
  */
 class HappyGhastRiddenTurnTest {
     private static final int VEHICLE = 100;
+    /** HappyGhast#STAYS_STILL in the 26.3 metadata layout. */
+    private static final int STAYS_STILL = 19;
+
     private static final Vec3 GHAST_AT = new Vec3(0.5, FLOOR_Y + 8, 0.5);
     private static final float STEP_YAW = 45.0F;
     private static final float RIDER_YAW = 170.0F;
@@ -116,32 +121,48 @@ class HappyGhastRiddenTurnTest {
     }
 
     /**
+     * HappyGhast#getControllingPassenger is null while the ghast stays still for a player above it: its rider gets
+     * control when the server clears the flag, with the ghast on its steps.
+     */
+    @Test
+    void aGhastThatStopsStayingStillDuringItsStepsReportsTheirTarget() throws Exception {
+        try (var ignored = JavaTickFixture.observeOnly();
+                var f = mountedDuringSteps(true)) {
+            assertRidesThroughTheSteps(f);
+        }
+    }
+
+    /**
      * A ghast mounted while it lerps to a server place turns the same 8% from the yaw InterpolationHandler#interpolate
      * gave it. While steps are left the move reports their target, which each step shifts by the last travel and turn.
      */
     @Test
     void aGhastMountedDuringItsStepsTurnsFromTheYawTheyGiveIt() throws Exception {
         try (var ignored = JavaTickFixture.observeOnly();
-                var f = mountedDuringSteps()) {
-            VanillaGhast ghast = new VanillaGhast(GHAST_AT, 0.0F);
-            ghast.interpolateTo(GHAST_AT, STEP_YAW, 0.0F);
-            var keys = keys(true, false, false, true);
-            f.input(keys);
-            for (int tick = 0; tick < 8; tick++) {
-                ghast.interpolate();
-                ghast.tick(RIDER_YAW, RIDER_PITCH);
-                if (tick == 0) ghast.press(keys);
-                PredictionResult result = clientTick(f, ghast, RIDER_YAW, RIDER_PITCH);
-                assertTrue(result.getFlags().isEmpty(), "tick " + tick + ": " + describe(result));
-                if (tick > 2) assertTrue(exact(result), "tick " + tick + ": " + describe(result));
-            }
+                var f = mountedDuringSteps(false)) {
+            assertRidesThroughTheSteps(f);
+        }
+    }
+
+    private static void assertRidesThroughTheSteps(JavaTickFixture f) {
+        VanillaGhast ghast = new VanillaGhast(GHAST_AT, 0.0F);
+        ghast.interpolateTo(GHAST_AT, STEP_YAW, 0.0F);
+        var keys = keys(true, false, false, true);
+        f.input(keys);
+        for (int tick = 0; tick < 8; tick++) {
+            ghast.interpolate();
+            ghast.tick(RIDER_YAW, RIDER_PITCH);
+            if (tick == 0) ghast.press(keys);
+            PredictionResult result = clientTick(f, ghast, RIDER_YAW, RIDER_PITCH);
+            assertTrue(result.getFlags().isEmpty(), "tick " + tick + ": " + describe(result));
+            if (tick > 2) assertTrue(exact(result), "tick " + tick + ": " + describe(result));
         }
     }
 
     @Test
     void aGhastMountedDuringItsStepsAlongTheRidersYawIsRejected() throws Exception {
         try (var ignored = JavaTickFixture.observeOnly();
-                var f = mountedDuringSteps()) {
+                var f = mountedDuringSteps(false)) {
             VanillaGhast ghast = new VanillaGhast(GHAST_AT, 0.0F);
             ghast.interpolateTo(GHAST_AT, STEP_YAW, 0.0F);
             var keys = keys(true, false, false, true);
@@ -158,8 +179,11 @@ class HappyGhastRiddenTurnTest {
         }
     }
 
-    /** A harnessed ghast at rest at yaw 0, turned by the server in the bundle that seats the player on it. */
-    private static JavaTickFixture mountedDuringSteps() throws Exception {
+    /**
+     * A harnessed ghast at rest at yaw 0, turned by the server in the bundle that gives the player its control: the
+     * one that seats the player on it, or a later one that ends its {@code stayedStill}.
+     */
+    private static JavaTickFixture mountedDuringSteps(boolean stayedStill) throws Exception {
         var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11);
         f.player.checkManager.getCheck(VehicleOffset.class).setEnabled(true);
         f.place(GHAST_AT.add(3, 0, 0), Vec3.ZERO);
@@ -167,16 +191,30 @@ class HappyGhastRiddenTurnTest {
         f.addEntity(VEHICLE, "minecraft:happy_ghast", GHAST_AT);
         f.pongThrough(f.player.lastTransactionSent.get());
         ((PacketEntityHappyGhast) f.player.compensatedEntities.getEntity(VEHICLE)).hasBodyArmor = true;
-        for (int tick = 0; tick < 5; tick++) f.tickEnd();
+        if (stayedStill) {
+            stayStill(f, true);
+            f.setPassengers(VEHICLE, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+        }
+        for (int tick = 0; tick < 7; tick++) {
+            if (stayedStill) f.rideTick();
+            else f.tickEnd();
+        }
         var packet = new ClientboundMoveEntity(VEHICLE, EntityDelta.ZERO, STEP_YAW, 0.0F, false, false, true);
         var event = new PacketSendEvent<>(
                 f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.MOVE_ENTITY, packet, false);
         f.player.packetEntityReplication.onMoveEntity(event, f.player, packet);
         event.tasksAfter().forEach(Runnable::run);
-        f.setPassengers(VEHICLE, List.of(f.player.entityID));
+        if (!stayedStill) f.setPassengers(VEHICLE, List.of(f.player.entityID));
         f.pongThrough(f.player.lastTransactionSent.get());
+        if (stayedStill) stayStill(f, false);
         assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
         return f;
+    }
+
+    private static void stayStill(JavaTickFixture f, boolean still) {
+        f.player.compensatedEntities.updateEntityMetadata(
+                VEHICLE, List.of(new EntityMetadata.Entry(STAYS_STILL, still, ByteBuffer.allocate(0))));
     }
 
     /** A client tick of the rider's Rot and the ghast's MoveVehicle, as LocalPlayer sends them after the root ticks. */
