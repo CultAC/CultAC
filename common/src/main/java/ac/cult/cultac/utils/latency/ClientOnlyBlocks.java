@@ -55,6 +55,11 @@ final class ClientOnlyBlocks {
         return false;
     }
 
+    /** The sequence of the use that wrote the state held at {@code position}. */
+    int sequence(long position) {
+        return sequences.get(position);
+    }
+
     /** The hold at {@code position}, where the client has {@code clientState}. */
     Held held(long position, int clientState) {
         return new Held(clientState, sequences.get(position), placed.contains(position));

@@ -283,6 +283,13 @@ public final class ClientBlockActions {
         return prediction.result().decline() == null && prediction.result().accepted();
     }
 
+    /** The block writes of {@link #breakBlock}, none when it declines; nothing is applied. */
+    public static List<Map.Entry<BlockPos, Integer>> breakWrites(CultPlayer player, BlockPos pos) {
+        var prediction = predict(player, new SimAction.DestroyBlock(position(pos)), player.xRot, player.yRot);
+        if (prediction.result().decline() != null || !prediction.result().accepted()) return List.of();
+        return List.copyOf(prediction.writes());
+    }
+
     /** This connection's simulator for its current received registry, tag and feature generation. */
     public static ClientComponentRegistries.SimulationActions binding(CultPlayer player) {
         player.registryState();

@@ -10,8 +10,10 @@ import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.utils.blockplace.ClientBlockActions;
 import ac.cult.cultac.utils.inventory.Inventory;
+import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BlockBreakSpeed;
 import ac.cult.cultac.utils.nmsutil.ClientMiningState;
+import java.util.ArrayList;
 import java.util.List;
 import org.jetbrains.annotations.Nullable;
 
@@ -29,6 +31,9 @@ import org.jetbrains.annotations.Nullable;
  * scroll's ahead of Minecraft#handleKeybinds, and the next scroll waits for the next tick. So that slot's item dug the
  * START, and where it leaves the block standing the client's level keeps a block the server breaks at once with the
  * slot it holds. Minecraft#continueAttack then digs on with MultiPlayerGameMode#continueDestroyBlock, which sends it.
+ *
+ * <p>Until the next dig the client's own movement shows the break: Entity#move collides with a ClientLevel that lacks
+ * the block. {@link #holdBroken} keeps that level while the slot the START was dug with can still be the client's.
  *
  * <p>Owner thread only.
  */
@@ -51,6 +56,8 @@ public final class UnsentSlotStart {
         int tickEnds;
         @Nullable SimItemStack carried;
         int answeredBy = NOT_ANSWERED;
+        /** The blocks {@link #holdBroken} holds, or null. */
+        @Nullable List<BlockPos> held;
 
         Pending(
                 BlockPos position,
@@ -112,7 +119,10 @@ public final class UnsentSlotStart {
         if (start == null || start.carried != null || slot < 0 || slot > 8) return;
         start.carried =
                 player.getInventory().inventory.getInventoryStorage().getItem(Inventory.HOTBAR_OFFSET + slot);
-        if (start.broke == null) return;
+        if (start.broke == null) {
+            if (!breaks(start, start.carried)) release(start);
+            return;
+        }
         pending = null;
         // The client answers pings between its ticks, so a pong since the START puts the slot in another tick.
         if (start.tickEnds > 0 || player.lastTransactionReceived.get() != start.transaction) return;
@@ -126,7 +136,9 @@ public final class UnsentSlotStart {
      */
     public void tickEnded() {
         Pending start = pending;
-        if (start != null && ++start.tickEnds >= 2 && start.carried == null) pending = null;
+        if (start == null || ++start.tickEnds < 2 || start.carried != null) return;
+        release(start);
+        pending = null;
     }
 
     /** An acknowledgement of {@code sequence} written ahead of the ping {@code transaction}. */
@@ -145,15 +157,64 @@ public final class UnsentSlotStart {
         Pending start = pending;
         if (start == null) return;
         pending = null;
+        release(start);
         if (action != PlayerAction.START_DESTROY_BLOCK || dig.position().equals(start.position)) return;
         if (start.broke != null || start.carried == null) return;
         if (player.compensatedWorld.clientLevelStateAt(start.position) != start.state) return;
-        if (BlockBreakSpeed.getBlockDamage(player, start.carried, start.state, start.mining) < 1) return;
+        if (!breaks(start, start.carried)) return;
         player.compensatedWorld.predictEarlierAction(
                 start.localSequence,
                 start.wireSequence,
                 start.answeredBy,
                 () -> breakInClientLevel(start.position));
+    }
+
+    /**
+     * Holds the START's break as states only the client has, where the movement from {@code from} to {@code to} meets
+     * the block and the item the START was dug with may break it at once: that of the slot sent after it, or, in the
+     * START's tick, of any hotbar slot. False when it holds nothing new. {@link #releaseBroken} takes it back.
+     */
+    public boolean holdBroken(Vec3 from, Vec3 to) {
+        Pending start = pending;
+        CompensatedWorld world = player.compensatedWorld;
+        if (start == null || start.broke != null || start.held != null || !mayBreak(start)) return false;
+        if (start.answeredBy != NOT_ANSWERED && player.lastTransactionReceived.get() >= start.answeredBy) return false;
+        if (!world.movementMeets(start.position, from, to)
+                || world.clientLevelStateAt(start.position) != start.state) return false;
+        List<BlockPos> held = new ArrayList<>();
+        for (var write : ClientBlockActions.breakWrites(player, start.position)) {
+            world.holdClientOnly(write.getKey(), write.getValue(), start.wireSequence);
+            held.add(write.getKey());
+        }
+        if (held.isEmpty()) return false;
+        start.held = held;
+        return true;
+    }
+
+    /** The movement does not show the break {@link #holdBroken} holds. */
+    public void releaseBroken() {
+        if (pending != null) release(pending);
+    }
+
+    private void release(Pending start) {
+        if (start.held == null) return;
+        for (BlockPos position : start.held) player.compensatedWorld.forgetClientOnly(position, start.wireSequence);
+        start.held = null;
+    }
+
+    private boolean mayBreak(Pending start) {
+        if (start.carried != null) return breaks(start, start.carried);
+        // MultiPlayerGameMode#tick sends the slot ahead of the next tick's movement.
+        if (start.tickEnds > 0) return false;
+        var storage = player.getInventory().inventory.getInventoryStorage();
+        for (int slot = 0; slot < 9; slot++) {
+            if (breaks(start, storage.getItem(Inventory.HOTBAR_OFFSET + slot))) return true;
+        }
+        return false;
+    }
+
+    private boolean breaks(Pending start, SimItemStack item) {
+        return BlockBreakSpeed.getBlockDamage(player, item, start.state, start.mining) >= 1;
     }
 
     /** MultiPlayerGameMode#destroyBlock breaks the block the ClientLevel holds. */
