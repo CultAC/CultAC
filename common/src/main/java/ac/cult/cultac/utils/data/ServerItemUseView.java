@@ -333,7 +333,9 @@ public final class ServerItemUseView {
                 stallCharged = maxPeriod;
             } else if (stallFrom != Long.MIN_VALUE) {
                 long end = serverActive() ? now : Math.min(now, serverEnd);
-                stallCharged += maxPeriod - Math.min(maxPeriod, Math.max(0, end - usingFrom(previous)));
+                // The due ticks of a later late frame are not the stall's: the use already charges their time.
+                double passed = (double) Math.max(0, end - usingFrom(previous)) / maxPeriod + due;
+                stallCharged += (long) (maxPeriod * Math.max(0, 1 - passed));
             }
         }
 
