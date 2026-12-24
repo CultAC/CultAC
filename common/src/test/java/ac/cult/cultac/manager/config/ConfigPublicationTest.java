@@ -86,4 +86,31 @@ class ConfigPublicationTest {
         Files.writeString(folder.resolve("discord.yml"), "config-flavor: V2\nconfig-version: 4\n");
         assertEquals(Set.of("discord.yml"), read("updated").publication().keySet());
     }
+
+    @Test
+    void whatStaffSaveWhileAReloadUpdatesTheFileStays() throws IOException {
+        Path file = folder.resolve("discord.yml");
+        Files.writeString(file, "config-flavor: V2\nconfig-version: 4\n");
+        ConfigManagerFileImpl update = read("update");
+        String edited = "config-flavor: V2\nconfig-version: 4\nembed-color: \"#123456\"\n";
+        Files.writeString(file, edited);
+        publish(update.publication());
+        assertEquals(edited, Files.readString(file));
+        ConfigManagerFileImpl next = read("next");
+        assertEquals(Set.of("discord.yml"), next.publication().keySet());
+        assertEquals("#123456", next.getStringElse("embed-color", ""));
+    }
+
+    @Test
+    void aFileReadWhileStaffWriteItIsNotFilledUpWithDefaults() throws IOException {
+        Path file = folder.resolve("config.yml");
+        String whole = Files.readString(file).replace("max-transaction-time: 60", "max-transaction-time: 61");
+        assertTrue(whole.contains("max-transaction-time: 61"));
+        Files.writeString(file, whole.substring(0, whole.indexOf("max-transaction-time")));
+        ConfigManagerFileImpl reload = read("half");
+        assertEquals(Set.of("config.yml"), reload.publication().keySet());
+        Files.writeString(file, whole);
+        publish(reload.publication());
+        assertEquals(whole, Files.readString(file));
+    }
 }
