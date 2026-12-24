@@ -785,6 +785,28 @@ class SteeringItemChangeTest {
         }
     }
 
+    /** A rider who steers by key, but neither did before the gap nor claimed the item, followed its movement. */
+    @ParameterizedTest
+    @CsvSource({
+        "pig,V_1_21_11", "pig,V_26_2", "pig,V_26_3", "strider,V_1_21_11", "strider,V_26_2", "strider,V_26_3"
+    })
+    void aRiderWhoDidNotSteerFollowsTheLastSync(String type, ClientVersion version) throws Exception {
+        for (boolean follows : new boolean[] {true, false}) {
+            try (var m = new Mount(type, version)) {
+                m.ride(5);
+                m.select(OTHER);
+                for (int tick = 0; tick < 3; tick++) m.away();
+                Vec3 near = m.at.subtract(0, 0, 0.3);
+                m.sync(near, true);
+                if (follows) m.path(near);
+                VehicleOffset check = m.f.player.checkManager.getCheck(VehicleOffset.class);
+                double before = check.violations;
+                m.withheld(0);
+                assertEquals(!follows, check.violations > before);
+            }
+        }
+    }
+
     @ParameterizedTest
     @CsvSource({"pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_11", "strider,V_26_2"})
     void aFasterMountWithoutAClaimedItemIsSetBack(String type, ClientVersion version) throws Exception {
