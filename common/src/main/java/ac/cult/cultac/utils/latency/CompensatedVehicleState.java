@@ -1094,6 +1094,13 @@ public final class CompensatedVehicleState implements Debuggable {
                 && player.lastTransactionReceived.get() >= serverPlayerVehicleTransaction - 1;
     }
 
+    /** Whether the ping of the mount the server now has the player in follows the ping {@code transaction}. */
+    public boolean seatedAgainAfter(int transaction) {
+        return containsLocalPlayer(serverPlayerVehiclePassengers)
+                && serverPlayerVehicleTransaction != null
+                && serverPlayerVehicleTransaction > transaction;
+    }
+
     public boolean hasPendingServerDismount() {
         return serverPlayerVehicle != null
                 && serverPlayerVehiclePassengers == null

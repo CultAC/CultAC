@@ -9,6 +9,7 @@ import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.data.VehicleTeleportData;
+import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -98,6 +99,7 @@ public final class VehicleTeleportTracker {
                 }
                 break;
             }
+            if (vehicleId == null && serverMovedOnFrom(teleportPos) && !reachedMove(teleportPos)) break;
 
             Vec3 position = teleportPos.position();
             double tolerance = answerTolerance(teleportPos);
@@ -190,7 +192,7 @@ public final class VehicleTeleportTracker {
     public Integer nextAnswerFrom(Vec3 at) {
         int lastTransaction = player.lastTransactionReceived.get();
         for (VehicleTeleport next : vehicleTeleports) {
-            if (next.rewind()) return null;
+            if (next.rewind() || !reachedMove(next)) return null;
             if (matchesVehicleTeleportPosition(next.position(), at.x, at.y, at.z, answerTolerance(next)))
                 return next.vehicleId();
             // Past the ping after it, the client has handled a move it does not answer.
@@ -199,10 +201,19 @@ public final class VehicleTeleportTracker {
         return null;
     }
 
-    /** Whether the server sent a mount on another vehicle, or the removal of this one, behind {@code teleport}. */
+    /** Whether the client answered the ping before {@code teleport}, which it does before it handles the move. */
+    private boolean reachedMove(VehicleTeleport teleport) {
+        return player.lastTransactionReceived.get() >= teleport.transaction() - 1;
+    }
+
+    /** Whether the server sent a mount, or the removal of this vehicle, behind {@code teleport}. */
     private boolean serverMovedOnFrom(VehicleTeleport teleport) {
-        Integer serverVehicle = player.compensatedEntities.vehicles.serverPlayerVehicle;
-        return !player.isBedrockMovement() && (serverVehicle == null || serverVehicle != teleport.vehicleId());
+        if (player.isBedrockMovement()) return false;
+        CompensatedVehicleState vehicles = player.compensatedEntities.vehicles;
+        Integer serverVehicle = vehicles.serverPlayerVehicle;
+        return serverVehicle == null
+                || serverVehicle != teleport.vehicleId()
+                || vehicles.seatedAgainAfter(teleport.transaction());
     }
 
     /** A required correction among {@code dropped} stays pending until the client is off its vehicle. */

@@ -17,13 +17,17 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketDirection;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundAcceptTeleportation;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.protocol.wire.Wire;
+import ac.cult.cultac.utils.data.TeleportData;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.math.Vec3;
 import io.netty.buffer.ByteBuf;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -116,6 +120,7 @@ class PassengerVehicleCorrectionTest {
     void aCorrectionIgnoredAcrossAHopMovesNoOtherBoat() throws Exception {
         try (var f = client()) {
             ignoreCorrectionAcrossAHop(f, f.player.entityID);
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
             f.pongThrough(f.player.lastTransactionSent.get());
             assertTrue(tickMove(f, NEXT_BOAT_AT).isCancelled());
             assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
@@ -128,6 +133,34 @@ class PassengerVehicleCorrectionTest {
             ignoreCorrectionAcrossAHop(f, DRIVER, f.player.entityID);
             f.pongThrough(f.player.lastTransactionSent.get());
             assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
+    /**
+     * A server's hop writes a player_position with its dismount, which is then the teleport the client has to accept in
+     * place of the vehicle correction. The next boat gets no move for it, and its moves are judged.
+     */
+    @Test
+    void aCorrectionIgnoredAcrossAHopWithItsTeleportLeavesTheNextBoatJudged() throws Exception {
+        try (var f = clientWithTeleports()) {
+            ignoreCorrectionAcrossAHop(f, f.player.entityID);
+            acceptEveryTeleport(f);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+
+            assertFalse(tickMove(f, NEXT_BOAT_AT).isCancelled());
+            assertTrue(tickMove(f, NEXT_BOAT_AT.add(0, 3, 0)).isCancelled());
+        }
+    }
+
+    @Test
+    void aCorrectionIgnoredAcrossAHopWithItsTeleportToASecondSeatEnds() throws Exception {
+        try (var f = clientWithTeleports()) {
+            ignoreCorrectionAcrossAHop(f, DRIVER, f.player.entityID);
+            acceptEveryTeleport(f);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+            assertTrue(tickMove(f, NEXT_BOAT_AT.add(0.2, 0, 0)).isCancelled());
+            readSilently(f);
+            driverLeaves(f, NEXT_BOAT, NEXT_BOAT_AT);
         }
     }
 
@@ -250,7 +283,6 @@ class PassengerVehicleCorrectionTest {
             }
         }
         assertEquals(correction, correctionTransaction(f));
-        assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
     }
 
     private static int correctionTransaction(JavaTickFixture f) {
@@ -328,6 +360,32 @@ class PassengerVehicleCorrectionTest {
         f.addEntity(DRIVER, "minecraft:pig", new Vec3(5.5, FLOOR_Y, 5.5));
         f.pongThrough(f.player.lastTransactionSent.get());
         return f;
+    }
+
+    /** As {@link #client()}, with the listener for the player_position of a dismount. */
+    private static JavaTickFixture clientWithTeleports() throws Exception {
+        var f = client();
+        f.fixture.registrar.register(routes -> routes.send(
+                ClientboundPackets.PLAYER_POSITION,
+                PacketListenerPriority.LOW,
+                (event, player, packet) -> new PacketServerTeleport().onPlayerPosition(event, player, packet)));
+        return f;
+    }
+
+    /** The client reads every packet in order: each teleport is accepted once the ping before it is answered. */
+    private static void acceptEveryTeleport(JavaTickFixture f) {
+        var pending = List.copyOf(f.player.getSetbackTeleportUtil().pendingTeleports);
+        assertFalse(pending.isEmpty());
+        for (TeleportData teleport : pending) {
+            f.pongThrough(teleport.getTransaction());
+            Vec3 at = teleport.getLocation();
+            var packet =
+                    new ServerboundAcceptTeleportation(teleport.getTeleportId(), new Vec3d(at.x, at.y, at.z), 0, 0);
+            var event = f.event(ServerboundPackets.ACCEPT_TELEPORTATION, packet);
+            new PacketServerTeleport().onAcceptTeleportation(event, f.player, packet);
+            assertFalse(event.isCancelled());
+        }
+        f.pongThrough(f.player.lastTransactionSent.get());
     }
 
     private static void boat(JavaTickFixture f, int id, Vec3 at) {

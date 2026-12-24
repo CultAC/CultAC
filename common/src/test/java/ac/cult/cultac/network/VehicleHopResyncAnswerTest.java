@@ -170,6 +170,87 @@ class VehicleHopResyncAnswerTest {
         }
     }
 
+    /** The ping before a move is answered before the move: until then the client is on no boat. */
+    @Test
+    void aBoatTheClientHasNotReachedTakesNoAnswer() throws Exception {
+        try (var f = onFoot()) {
+            Resync first = mount(f, BOAT, List.of(f.player.entityID));
+            f.setPassengers(BOAT, List.of());
+            mount(f, NEXT_BOAT, List.of(f.player.entityID));
+            assertEquals(first.pingBefore(), f.player.lastTransactionReceived.get());
+            f.player.lastTransactionReceived.set(first.pingBefore() - 1);
+            Vec3 stood = new Vec3(f.player.x, f.player.y, f.player.z);
+
+            for (Vec3 at : first.moves()) {
+                var move = f.moveVehicle(at, 0, 0, false);
+                assertFalse(move.answersTeleport());
+                assertEquals(stood, new Vec3(f.player.x, f.player.y, f.player.z));
+            }
+        }
+    }
+
+    @Test
+    void aSecondAnswerFromTheBoatBetweenTwoHopsIsFlagged() throws Exception {
+        try (var f = onFoot()) {
+            Resync first = mount(f, BOAT, List.of(f.player.entityID));
+            f.setPassengers(BOAT, List.of());
+            mount(f, NEXT_BOAT, List.of(f.player.entityID));
+            answer(f, first);
+            assertFalse(f.moveVehicle(first.moves().getLast(), 0, 0, false).answersTeleport());
+            tickMove(f, BOAT_AT);
+            assertTrue(flagged(f));
+        }
+    }
+
+    @Test
+    void aMoveAwayFromTheBoatBetweenTwoHopsIsFlagged() throws Exception {
+        try (var f = onFoot()) {
+            Resync first = mount(f, BOAT, List.of(f.player.entityID));
+            f.setPassengers(BOAT, List.of());
+            mount(f, NEXT_BOAT, List.of(f.player.entityID));
+            f.pongThrough(first.pingBefore());
+            assertFalse(f.moveVehicle(BOAT_AT.add(0.3, 0, 0), 0, 0, false).answersTeleport());
+            tickMove(f, BOAT_AT);
+            assertTrue(flagged(f));
+        }
+    }
+
+    /** The server's second mount of the same boat brings a resync of its own. */
+    @Test
+    void aNudgeAnsweredAloneAcrossAHopAndBackWritesNoCorrection() throws Exception {
+        try (var f = riding()) {
+            Resync resync = mount(f, BOAT, List.of(f.player.entityID, OTHER_PLAYER));
+            hopAndBack(f);
+
+            f.pongThrough(resync.pingBefore());
+            assertTrue(f.moveVehicle(resync.moves().getFirst(), 0, 0, false).answersTeleport());
+            tickMove(f, BOAT_AT);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
+    @Test
+    void theAnswersAcrossAHopAndBackAreNoMovesOfTheTick() throws Exception {
+        try (var f = riding()) {
+            Resync resync = mount(f, BOAT, List.of(f.player.entityID, OTHER_PLAYER));
+            List<Resync> hops = hopAndBack(f);
+
+            answer(f, resync);
+            for (Resync hop : hops) answer(f, hop);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertFalse(tickMove(f, BOAT_AT).isCancelled());
+            assertViolations(f, 0, 0);
+            assertEquals(0, queued(f));
+        }
+    }
+
+    private static List<Resync> hopAndBack(JavaTickFixture f) {
+        dismount(f, List.of(OTHER_PLAYER));
+        Resync next = mount(f, NEXT_BOAT, List.of(f.player.entityID));
+        f.setPassengers(NEXT_BOAT, List.of());
+        return List.of(next, mount(f, BOAT, List.of(f.player.entityID)));
+    }
+
     /** Geyser moves a Bedrock rider's vehicle outside the client's ping order. */
     @Test
     void aBedrockRidersAnswersEndWhenTheHopIsSent() throws Exception {
