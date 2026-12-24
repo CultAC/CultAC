@@ -213,7 +213,7 @@ public final class VelocityCandidates {
                         && result.getCollideAxisData().getYPos().isLikelyCollide()
                 || result.getCollideAxisData().getYNeg() != null
                         && result.getCollideAxisData().getYNeg().isLikelyCollide()
-                || result.getValidMovements().isCanStep();
+                || result.getValidMovements().isCanStep() && mayHaveClippedVertically(result);
         boolean isZ = result.getCollideAxisData().getZ().isLikelyCollide();
         if (player != null && !result.isClientOnlyWorld()) {
             isX |= meetsClientOnlyBlock(player, result, committed, true);
@@ -339,7 +339,7 @@ public final class VelocityCandidates {
             if (reality == result
                     || reality.getFlagSeverity() != 0.0
                     || !(preCollisionVelocity(reality).y < 0.0D)
-                    || !reality.getValidMovements().isCanStep() && !clipsFall(reality)) continue;
+                    || !clipsFall(reality)) continue;
             double landed = afterVerticalCollision(reality, clippedY);
             addVelocityCandidates(candidates, new Vec3(moved.x, landed, moved.z), isX, false, isZ);
         }

@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.blocksim.data.DataTables;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
@@ -39,7 +40,7 @@ class JavaLandingVelocityTest {
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
-            names = {"V_1_21_11", "V_26_3"})
+            names = {"V_1_21_4", "V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
     void aStepUpInWaterLeavesNoRise(ClientVersion version) throws Exception {
         try (var f = stepUp(version)) {
             PredictionResult walk = f.tick(new Vec3(0.5, LEDGE, 0.7 + INPUT + INPUT * 0.8F + INPUT), true);
@@ -55,8 +56,7 @@ class JavaLandingVelocityTest {
         try (var f = stepUp(version)) {
             double rise = 0.3;
             assertRejected(
-                    f.tick(new Vec3(0.5, LEDGE + rise, 0.7 + INPUT + INPUT * 0.8F + INPUT), false),
-                    "VerticalOffset");
+                    f.tick(new Vec3(0.5, LEDGE + rise, 0.7 + INPUT + INPUT * 0.8F + INPUT), false), "VerticalOffset");
         }
     }
 
@@ -89,6 +89,28 @@ class JavaLandingVelocityTest {
         }
     }
 
+    /** A player that walks along a wall off a ledge falls from the tick it leaves it, with nothing to land on. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+    void aWalkOffALedgeAlongAWallKeepsFalling(ClientVersion version) throws Exception {
+        try (var walk = new WallWalk(version)) {
+            for (int tick = 0; tick < 3; tick++) walk.assertFalls();
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+    void aFallAlongAWallThatRestartsFlags(ClientVersion version) throws Exception {
+        try (var walk = new WallWalk(version)) {
+            walk.fall = 0.0;
+            assertRejected(walk.airborne(), "VerticalOffset");
+        }
+    }
+
     /** 26.2 Entity#restituteMovementAfterCollisions on slime, whose restitution is 1. */
     private static double bounce(double fall) {
         double portion = -DROP / fall;
@@ -105,7 +127,8 @@ class JavaLandingVelocityTest {
         }
         settle(f);
         f.place(new Vec3(0.5, LEDGE + DROP, 0.5), Vec3.ZERO);
-        f.player.checkManager
+        f.player
+                .checkManager
                 .getSimulationProcessor()
                 .seedStartingVelocities(List.of(new Vec3(0, FALLS[0], 0), new Vec3(0, FALLS[1], 0)));
         PredictionResult landing = f.tick(new Vec3(0.5, LEDGE, 0.5), true);
@@ -128,7 +151,8 @@ class JavaLandingVelocityTest {
         var against = new ServerboundMovePlayer(0.5, y, 0.7, 0.0F, 0.0F, false, true, true, true);
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, against), f.player, against);
         f.tickEnd();
-        PredictionResult sinking = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+        PredictionResult sinking =
+                f.player.checkManager.getSimulationProcessor().getLastPrediction();
         assertTrue(exact(sinking), describe(sinking));
         PredictionResult step = f.tick(new Vec3(0.5, LEDGE, 0.7 + INPUT), true);
         assertTrue(exact(step), describe(step));
@@ -141,5 +165,64 @@ class JavaLandingVelocityTest {
 
     private static void settle(JavaTickFixture f) {
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+    }
+
+    /** A client walking along +x, pressed against a wall on +z, that has just moved past the ledge it stood on. */
+    private static final class WallWalk implements AutoCloseable {
+        final JavaTickFixture f;
+        private final double airInput;
+        private Vec3 at = new Vec3(1.2, LEDGE, 0.7);
+        /** The x of deltaMovement after LivingEntity#travelInAir's friction, which it reads before the move. */
+        private double carried;
+
+        double fall = JavaTickFixture.RESTING_Y;
+
+        WallWalk(ClientVersion version) throws Exception {
+            f = new JavaTickFixture(ProtocolVersion.MODEL, version);
+            for (int x = -2; x <= 6; x++) {
+                if (x <= 0) set(f, x, FLOOR_Y, 0, BlockIds.STONE.defaultState());
+                for (int y = 0; y <= 4; y++) set(f, x, FLOOR_Y + y, 1, BlockIds.STONE.defaultState());
+            }
+            settle(f);
+            f.player.xRot = -45.0F;
+            f.place(at, new Vec3(0.0, JavaTickFixture.RESTING_Y, 0.0));
+            f.player.onGround = f.player.lastOnGround = true;
+            f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
+            f.input(FORWARD);
+            airInput = ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, -45.0F).x;
+            double groundInput = ClientMoveInput.of(f, FORWARD, 1.0F, 0.1F, -45.0F).x;
+            for (int tick = 0; tick < 3; tick++) {
+                boolean ledge = tick < 2;
+                assertExact(move(carried + groundInput, ledge ? 0.0 : fall, 0.6F * 0.91F, ledge));
+            }
+        }
+
+        void assertFalls() {
+            assertExact(airborne());
+        }
+
+        /** LivingEntity#travelInAir after the tick before: gravity and drag, then the move. */
+        PredictionResult airborne() {
+            fall = (fall - 0.08) * (double) 0.98F;
+            return move(carried + airInput, fall, 0.91F, false);
+        }
+
+        private PredictionResult move(double x, double y, float friction, boolean onGround) {
+            carried = x * friction;
+            at = at.add(x, y, 0.0);
+            var packet = new ServerboundMovePlayer(at.x, at.y, at.z, -45.0F, 0.0F, onGround, true, true, true);
+            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, packet), f.player, packet);
+            f.tickEnd();
+            return f.player.checkManager.getSimulationProcessor().getLastPrediction();
+        }
+
+        private static void assertExact(PredictionResult result) {
+            assertTrue(exact(result), describe(result));
+        }
+
+        @Override
+        public void close() throws Exception {
+            f.close();
+        }
     }
 }
