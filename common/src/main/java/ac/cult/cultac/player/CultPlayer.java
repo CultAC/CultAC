@@ -853,6 +853,7 @@ public class CultPlayer implements GrimUser {
 
         // A transaction response marks a new tick boundary for latency-compensated tasks
         latencyUtils.handleNettySyncTransaction(lastTransactionReceived.get());
+        compensatedEntities.pongAnswered(playerClockAtLeast, System.nanoTime());
         return acknowledged;
     }
 

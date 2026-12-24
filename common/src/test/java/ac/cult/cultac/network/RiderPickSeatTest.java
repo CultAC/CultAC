@@ -42,6 +42,7 @@ import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
+import ac.cult.cultac.utils.latency.CompensatedEntities;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.BoundingBoxSize;
 import java.util.ArrayList;
@@ -68,6 +69,7 @@ class RiderPickSeatTest {
     private static final int UPPER_STAND = 103;
     private static final int VEHICLE = 104;
     private static final byte MARKER = 16;
+    private static final long MS = 1_000_000L;
     private static final Vec3 STANDING = new Vec3(0.5, FLOOR_Y, 0.5);
     private static final Vec3 DISPLAY_AT = new Vec3(0.5, FLOOR_Y + 3.0, 0.5);
     private static final ServerboundPlayerInput NONE =
@@ -239,6 +241,117 @@ class RiderPickSeatTest {
             assertEquals(0, hitboxes.violations, "the look from the standing position hits");
             attack(f, 0.0F, 0.0F);
             assertTrue(hitboxes.violations > 0, "the first ride tick seated the attacker above the target");
+        }
+    }
+
+    /** Minecraft#runTick handles every queued packet of a frame before the ticks it owes, so these all precede the tick. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void pongsOfTheFramesBeforeTheTickLeaveTheMountedPlayerWhereItStood(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            mountStand(f, STANDING.add(0, 0, 2.5));
+            var entities = f.player.compensatedEntities;
+            long mounted = System.nanoTime();
+            // Frames shorter than a tick.
+            for (int ms = 5; ms <= 45; ms += 5) entities.pongAnswered(mounted + ms * MS, mounted + (ms + 1) * MS);
+            // A frame that stalled for five seconds answers every ping of that time at once.
+            for (int ms = 50; ms <= 5000; ms += 50) entities.pongAnswered(mounted + ms * MS, mounted + 5001 * MS);
+            // Pings that still reached the queue of that frame.
+            for (int ms = 5002; ms <= 5500; ms += 50) entities.pongAnswered(mounted + ms * MS, mounted + (ms + 1) * MS);
+            assertEquals(List.of(STANDING), f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins());
+            assertEquals(0, attack(f, 0.0F, 0.0F).violations, "the look from the standing position hits");
+        }
+    }
+
+    /** Minecraft#runTick counts the ticks it owes before it handles the packets, so the frame of the mount may owe none. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void pongsOfTheFrameOfTheMountLeaveThePlayerWhereItStood(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            mountStand(f, STANDING.add(0, 0, 2.5));
+            var entities = f.player.compensatedEntities;
+            long mounted = System.nanoTime();
+            // The frame of the mount still drains its queue at 160 ms, and the next one answers the rest before its ticks.
+            entities.pongAnswered(mounted + 150 * MS, mounted + 160 * MS);
+            for (int ms = 200; ms <= 1500; ms += 50) entities.pongAnswered(mounted + ms * MS, mounted + 1510 * MS);
+            assertEquals(List.of(STANDING), f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins());
+            assertEquals(0, attack(f, 0.0F, 0.0F).violations, "the look from the standing position hits");
+        }
+    }
+
+    /**
+     * DeltaTracker counts a frame's ticks at the rate the client had when the frame began. At one tick a second the frame
+     * that begins 990 ms after the mount's owes none, although a faster rate or a freeze is among the packets it handles.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_11, false", "V_1_21_11, true", "V_26_2, false", "V_26_2, true", "V_26_3, false", "V_26_3, true"
+    })
+    void aFrameThatBeganAtTheSlowRateOwesNoTickYet(ClientVersion version, boolean freeze) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            var state = f.player.packetStateData;
+            state.serverTickRate = 1.0F;
+            // TickRateManager#tick puts a freeze into force, so a client that has not ticked since still counts slowly.
+            state.serverTicksFrozen = freeze;
+            mountStand(f, STANDING.add(0, 0, 2.5));
+            var entities = f.player.compensatedEntities;
+            long mounted = System.nanoTime();
+            for (int ms = 50; ms <= 950; ms += 50) entities.pongAnswered(mounted + ms * MS, mounted + (ms + 5) * MS);
+            if (!freeze) state.serverTickRate = 20.0F;
+            // The frame from 990 ms to 1070 ms owes no tick.
+            entities.pongAnswered(mounted + 1060 * MS, mounted + 1070 * MS);
+            // The next one begins at 2300 ms and handles these before its ticks.
+            for (int ms = 1100; ms <= 2250; ms += 50) entities.pongAnswered(mounted + ms * MS, mounted + 2300 * MS);
+            assertEquals(List.of(STANDING), f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins());
+        }
+    }
+
+    /** The answers to real pings reach the seat the same way. */
+    @Test
+    void anAnsweredPingOfAFrameAfterTheOwedRideTickSeatsThePlayer() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            mountStand(f, STANDING.add(0, 0, 2.5));
+            var entities = f.player.compensatedEntities;
+            var reach = f.player.checkManager.getCheck(PlayerReach.class);
+            answerPing(f);
+            assertEquals(List.of(STANDING), reach.getAttackOrigins());
+            JavaTickFixture.setField(CompensatedEntities.class, entities, "mountAnsweredAt", System.nanoTime() - 1100 * MS);
+            answerPing(f);
+            assertEquals(List.of(STANDING), reach.getAttackOrigins());
+            JavaTickFixture.setField(CompensatedEntities.class, entities, "tickOwedAt", System.nanoTime() - 1100 * MS);
+            answerPing(f);
+            assertTrue(reach.getAttackOrigins().getFirst().y > STANDING.y + 1.0, "on the seat");
+        }
+    }
+
+    private static void answerPing(JavaTickFixture f) {
+        var ping = f.player.createTrackedTransactionPacketForDeferredSend();
+        f.player.markTrackedTransactionPacketSent(ping);
+        assertTrue(f.player.addTransactionResponse(ping.id()));
+    }
+
+    /** Entity#rideTick in the tick a frame owes puts the player on its seat before the next frame answers a ping. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aPongOfAFrameAfterTheOwedRideTickSeatsThePlayer(ClientVersion version) throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            mountStand(f, STANDING.add(0, 0, 2.5));
+            long mounted = System.nanoTime();
+            for (int ms = 50; ms <= 2500; ms += 50)
+                f.player.compensatedEntities.pongAnswered(mounted + ms * MS, mounted + (ms + 30) * MS);
+            Vec3 origin = f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins().getFirst();
+            assertTrue(origin.y > STANDING.y + 1.0, "on the seat: " + origin);
+            assertTrue(attack(f, 0.0F, 0.0F).violations > 0, "the look hits only from where the player stood");
         }
     }
 

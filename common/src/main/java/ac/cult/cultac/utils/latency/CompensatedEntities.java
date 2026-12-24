@@ -5,6 +5,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.bedrock.prediction.integration.BedrockPassengerPosition;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsM;
+import ac.cult.cultac.checks.impl.movement.timer.ItemUseBurst;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaBlockEntityPath;
 import ac.cult.cultac.network.packet.EntityMetadata;
@@ -113,6 +114,14 @@ public class CompensatedEntities {
     private List<Vec3> rideTickSeats = List.of();
     // Where the client holds the local player on a vehicle it mounted since its last tick, else null.
     private @Nullable Vec3 mountPosition;
+    // Two pings written this far apart are taken to be answered in two frames; PacketProcessor#processQueuedPackets
+    // drains its queue until it is empty, which has no upper bound of its own.
+    private static final long FRAME_NANOS = 1_000_000_000L;
+    // System#nanoTime at the mount's pong, and at the first later pong of a frame that owed a client tick; 0 for none.
+    private long mountAnsweredAt;
+    private long tickOwedAt;
+    // The longest client tick since the mount.
+    private long mountTickNanos;
     // The vehicle whose far teleport the client answered since its last tick, and the seat that gave the player.
     private @Nullable PacketEntity answeredVehicle;
     private @Nullable Vec3 answeredSeat;
@@ -1312,6 +1321,10 @@ public class CompensatedEntities {
      */
     void localPlayerMounted() {
         if (player.isBedrockMovement()) return;
+        mountAnsweredAt = System.nanoTime();
+        tickOwedAt = 0;
+        mountTickNanos = 0;
+        noteMountTickRate();
         mountPosition = answeredVehicle != null && answeredVehicle == playerEntity.getRiding()
                 ? answeredSeat
                 : player.packetStateData.clientSidePosition;
@@ -1320,6 +1333,29 @@ public class CompensatedEntities {
     /** The client ran the tick whose end the timer rejects: its Entity#rideTick seated the player on what it rides. */
     public void onRejectedTickEnd() {
         if (!player.isBedrockMovement() && playerEntity.getRiding() != null) recordRideTickSeat();
+    }
+
+    /**
+     * A pong of a ping written at {@code sentAt} arrived at {@code now}. Minecraft#runTick handles the queued packets of
+     * a frame and then runs the client ticks it counted as owed before them. A ping written over a frame and a tick after
+     * the mount's pong arrived is of a later frame, which owes a tick, and one written over a frame after that ping's pong
+     * is of a frame after that tick: its Entity#rideTick has seated the player.
+     */
+    public void pongAnswered(long sentAt, long now) {
+        if (mountPosition == null || playerEntity.getRiding() == null || !picksFromHeldSeat()) return;
+        noteMountTickRate();
+        if (tickOwedAt == 0) {
+            if (sentAt - mountAnsweredAt > FRAME_NANOS + mountTickNanos) tickOwedAt = now;
+        } else if (sentAt - tickOwedAt > FRAME_NANOS) {
+            recordRideTickSeat();
+        }
+    }
+
+    // DeltaTracker counts a frame's ticks at the rate the client had when the frame began, and TickRateManager#tick puts a
+    // freeze into force only with the next tick.
+    private void noteMountTickRate() {
+        mountTickNanos =
+                Math.max(mountTickNanos, ItemUseBurst.periodNanos(player.packetStateData.serverTickRate, false));
     }
 
     /**
