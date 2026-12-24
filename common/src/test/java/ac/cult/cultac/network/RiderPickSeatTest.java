@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
+import ac.cult.blocksim.entity.EntityTypes;
 import ac.cult.cultac.checks.impl.combat.PlayerHitboxes;
 import ac.cult.cultac.checks.impl.combat.PlayerReach;
 import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
@@ -46,6 +47,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -526,6 +528,85 @@ class RiderPickSeatTest {
         assertEquals(1, answered, "the dismount wrote no teleport");
     }
 
+    /** ClientLevel#tickNonPassenger interpolates the vehicle in a tick whose end the timer rejects as in any other. */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_11, armor_stand", "V_26_2, armor_stand", "V_26_3, armor_stand",
+        "V_1_21_11, minecart", "V_26_2, minecart", "V_26_3, minecart",
+        "V_1_21_11, horse", "V_26_2, horse", "V_26_3, horse",
+        "V_1_21_11, bat", "V_26_2, bat", "V_26_3, bat"
+    })
+    void aRejectedRideTickTakesTheVehiclesInterpolationStep(ClientVersion version, String type) throws Exception {
+        List<List<Vec3>> accepted = ridePath(version, type, -1, null);
+        assertTrue(accepted.stream().distinct().count() > 3, "the vehicle moves in steps: " + accepted);
+        for (int rejected = 0; rejected < 3; rejected++) {
+            assertEquals(accepted, ridePath(version, type, rejected, null), "rejected tick " + rejected);
+        }
+    }
+
+    /** The seats a moving vehicle takes are the only places its rider attacks from, one tick at a time. */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_11, armor_stand", "V_26_2, armor_stand", "V_26_3, armor_stand",
+        "V_1_21_11, minecart", "V_26_2, minecart", "V_26_3, minecart"
+    })
+    void anAttackAfterARejectedRideTickReachesOnlyFromThatTicksSeat(ClientVersion version, String type)
+            throws Exception {
+        List<List<Vec3>> accepted = ridePath(version, type, -1, null);
+        Vec3 seat = accepted.get(1).getFirst();
+        assertEquals(0, attackAfterRejectedStep(version, type, seat), "from the seat of the rejected tick");
+        // Its seats before and after, and one the vehicle never had.
+        for (Vec3 other : List.of(accepted.get(0).getFirst(), accepted.get(2).getFirst(), seat.add(-3.0, 0, 0)))
+            assertTrue(attackAfterRejectedStep(version, type, other) > 0, "from " + other + " instead of " + seat);
+    }
+
+    private static double attackAfterRejectedStep(ClientVersion version, String type, Vec3 seat) throws Exception {
+        double[] violations = {-1};
+        ridePath(version, type, 0, f -> {
+            f.addRemotePlayer(TARGET + 100, seat.add(0, 0, 2.5), GameMode.SURVIVAL);
+            f.pongThrough(f.player.lastTransactionSent.get());
+        }, f -> violations[0] = attack(f, TARGET + 100, 0.0F, 0.0F).violations);
+        return violations[0];
+    }
+
+    private static List<List<Vec3>> ridePath(
+            ClientVersion version, String type, int rejected, Consumer<JavaTickFixture> before) throws Exception {
+        return ridePath(version, type, rejected, before, null);
+    }
+
+    /**
+     * The rider's attack origins as its vehicle follows a sync three blocks along X: before the first tick after it, and
+     * after each of five. The timer rejects the end of tick {@code rejected}, after which {@code then} may end the ride.
+     */
+    private static List<List<Vec3>> ridePath(
+            ClientVersion version,
+            String type,
+            int rejected,
+            Consumer<JavaTickFixture> before,
+            Consumer<JavaTickFixture> then)
+            throws Exception {
+        try (var f = new JavaTickFixture()) {
+            JavaTickFixture.setField(CultPlayer.class, f.player, "resolvedClientVersion", version);
+            mount(f, VEHICLE, EntityTypes.defaults().byKey("minecraft:" + type).id(), DISPLAY_AT.add(0, 20.0, 0));
+            // Bat#tick hangs a resting bat from the block above it after each interpolation step.
+            f.player.compensatedEntities.getEntity(VEHICLE).batResting = type.equals("bat");
+            for (int tick = 0; tick < 4; tick++) f.rideTick();
+            if (before != null) before.accept(f);
+            place(f, VEHICLE, DISPLAY_AT.add(3.0, 0, 0), true);
+            List<List<Vec3>> origins = new ArrayList<>(List.of(origins(f)));
+            for (int tick = 0; tick < 5; tick++) {
+                if (tick == rejected) rejectRideTick(f);
+                else f.rideTick();
+                origins.add(origins(f));
+                if (tick == rejected && then != null) {
+                    then.accept(f);
+                    break;
+                }
+            }
+            return origins;
+        }
+    }
+
     /** A passive ride tick whose end is over the timer's budget, below the violations that set back. */
     static void rejectRideTick(JavaTickFixture f) throws Exception {
         TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
@@ -849,10 +930,18 @@ class RiderPickSeatTest {
     }
 
     /** Attacks {@link #TARGET} with the look {@code yaw}, {@code pitch} and ends the tick; the PlayerHitboxes check. */
+    private static List<Vec3> origins(JavaTickFixture f) {
+        return List.copyOf(f.player.checkManager.getCheck(PlayerReach.class).getAttackOrigins());
+    }
+
     private static PlayerHitboxes attack(JavaTickFixture f, float yaw, float pitch) {
+        return attack(f, TARGET, yaw, pitch);
+    }
+
+    private static PlayerHitboxes attack(JavaTickFixture f, int target, float yaw, float pitch) {
         f.player.xRot = yaw;
         f.player.yRot = pitch;
-        var packet = new ServerboundInteract(TARGET, InteractAction.ATTACK, Hand.MAIN_HAND, Optional.empty(), false);
+        var packet = new ServerboundInteract(target, InteractAction.ATTACK, Hand.MAIN_HAND, Optional.empty(), false);
         var event = new PacketReceiveEvent<>(f.player.user, ConnectionPhase.PLAY, ServerboundPackets.INTERACT, packet);
         f.player.checkManager.getCheck(PlayerReach.class).onInteract(event, f.player, packet);
         f.rideTick();

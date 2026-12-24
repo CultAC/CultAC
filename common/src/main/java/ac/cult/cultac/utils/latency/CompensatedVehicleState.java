@@ -113,19 +113,23 @@ public final class CompensatedVehicleState implements Debuggable {
 
     public void onClientTickEnd() {
         PacketEntity root = getVelocityMovementVehicle();
-        if (!player.isBedrockMovement()
-                && root != null
-                && !clientTicksOwnRoot(root)
-                && !canServerPlayerVehicleBeLocalAuthoritative()
-                && !hasActiveInterpolationTarget(root)) {
-            snapToTrackedServerPosition(root);
-            root.hangRestingBat(player);
-        }
+        settleUncontrolledRoot(root);
         if (decaysAsUncontrolledRoot(root)) {
             decayUncontrolledRootVelocity(root);
         }
 
         entities.updatePassengerPositions();
+    }
+
+    /** A root the client does not move rests on its tracked server position once its interpolation has ended. */
+    void settleUncontrolledRoot(@Nullable PacketEntity root) {
+        if (player.isBedrockMovement()
+                || root == null
+                || clientTicksOwnRoot(root)
+                || canServerPlayerVehicleBeLocalAuthoritative()
+                || hasActiveInterpolationTarget(root)) return;
+        snapToTrackedServerPosition(root);
+        root.hangRestingBat(player);
     }
 
     /** Whether {@link #onClientTickEnd} takes this root's LivingEntity#aiStep damping. */

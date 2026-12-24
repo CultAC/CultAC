@@ -1251,9 +1251,15 @@ public class CompensatedEntities {
         recordPickSeats();
     }
 
-    /** The client ran the tick whose end the timer rejects: its Entity#rideTick seated the player on what it rides. */
+    /**
+     * The client ran the tick whose end the timer rejects: the vehicle took that tick's interpolation step and
+     * Entity#positionRider seated the player on it.
+     */
     public void onRejectedTickEnd() {
         if (player.isBedrockMovement() || playerEntity.getRiding() == null) return;
+        player.packetEntityReplication.tickOwnVehicle();
+        vehicles.settleUncontrolledRoot(selfRidingRoot());
+        updatePassengerPositions();
         player.checkManager.getSimulationProcessor().recordRideTick();
         recordRideTickSeat();
     }
@@ -2135,6 +2141,12 @@ public class CompensatedEntities {
         if (entity.type == EntityTypeIds.PLAYER) return true;
         for (PacketEntity passenger : entity.passengers) if (containsPlayer(passenger)) return true;
         return false;
+    }
+
+    /** Ticks and seats the local player's own riding tree, unless the player steers its root. */
+    public void tickOwnTree(Consumer<PacketEntity> tick) {
+        PacketEntity root = selfRidingRoot();
+        if (root != null && isTicking(root) && !vehicles.isLocallyTickedVelocityRoot(root)) tickEntityTree(root, tick);
     }
 
     private void tickEntityTree(PacketEntity entity, Consumer<PacketEntity> tick) {

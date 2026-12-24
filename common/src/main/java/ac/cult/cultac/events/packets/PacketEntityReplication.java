@@ -655,14 +655,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                         && vehicles.isLocallyTickedVelocityRoot(velocityVehicle)
                 ? velocityVehicle
                 : null;
-        Consumer<PacketEntity> tick = entity -> {
-            if (entity.keptFallDistance != 0.0) JavaFallDistance.tickKept(player, entity);
-            if (entity instanceof PacketEntityHorse horse) {
-                tickHorseAtClientTickEnd(horse, vehicles, locallyTickedRoot, tickingReliably);
-            } else {
-                tickJavaEntityAtClientTickEnd(entity, vehicles, locallyTickedRoot, tickingReliably);
-            }
-        };
+        Consumer<PacketEntity> tick = entity -> tickJavaEntity(entity, vehicles, locallyTickedRoot, tickingReliably);
         if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)) {
             player.compensatedEntities.findRideTicks();
             entitiesHeldAfterTravel = player.compensatedEntities.tickClientEntities(tick, holdAfterSelf);
@@ -671,6 +664,25 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             player.compensatedEntities.findRideTicks();
             entitiesHeldAfterTravel = tickInEntityMapOrder(tick, holdAfterSelf);
         }
+    }
+
+    private void tickJavaEntity(
+            PacketEntity entity,
+            CompensatedVehicleState vehicles,
+            @Nullable PacketEntity locallyTickedRoot,
+            boolean highBound) {
+        if (entity.keptFallDistance != 0.0) JavaFallDistance.tickKept(player, entity);
+        if (entity instanceof PacketEntityHorse horse) {
+            tickHorseAtClientTickEnd(horse, vehicles, locallyTickedRoot, highBound);
+        } else {
+            tickJavaEntityAtClientTickEnd(entity, vehicles, locallyTickedRoot, highBound);
+        }
+    }
+
+    /** One client tick of the vehicle that carries the local player as a passenger, and of all it carries. */
+    public void tickOwnVehicle() {
+        CompensatedVehicleState vehicles = player.compensatedEntities.vehicles;
+        player.compensatedEntities.tickOwnTree(entity -> tickJavaEntity(entity, vehicles, null, true));
     }
 
     /**
