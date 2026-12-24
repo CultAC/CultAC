@@ -271,15 +271,37 @@ public final class VelocityCandidates {
             // LivingEntity#floatInWaterWhileRidden, or jumpOutOfFluid; it cannot
             // be derived directly from the full accepted packet delta.
             validPlayerStartingVels.clear();
-            Vec3 current = stuckResetCurrent(player, result);
-            addVelocityCandidates(validPlayerStartingVels, current, isX, isY, isZ);
-            if (!current.equals(Vec3.ZERO)
-                    && result.getSimulationContext().getWorldData().getInWater() == DesyncStatus.UNKNOWN) {
-                validPlayerStartingVels.add(Vec3.ZERO);
-            }
+            addStuckReset(validPlayerStartingVels, player, result, isX, isY, isZ);
+        } else if (anotherMoveConsumedStuckSpeed(result)) {
+            addStuckReset(validPlayerStartingVels, player, result, isX, isY, isZ);
         }
 
         return validPlayerStartingVels;
+    }
+
+    private static void addStuckReset(
+            Set<Vec3> candidates,
+            CultPlayer player,
+            PredictionResult result,
+            boolean canZeroX,
+            boolean canZeroY,
+            boolean canZeroZ) {
+        Vec3 current = stuckResetCurrent(player, result);
+        addVelocityCandidates(candidates, current, canZeroX, canZeroY, canZeroZ);
+        if (!current.equals(Vec3.ZERO)
+                && result.getSimulationContext().getWorldData().getInWater() == DesyncStatus.UNKNOWN) {
+            candidates.add(Vec3.ZERO);
+        }
+    }
+
+    /** Whether a clean move beside the committed one took a stuck-speed multiplier the committed one did not. */
+    private static boolean anotherMoveConsumedStuckSpeed(PredictionResult result) {
+        List<PredictionResult> realities = result.getRealities();
+        for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
+            PredictionResult reality = realities.get(i);
+            if (reality.getFlagSeverity() == 0.0 && consumedRequiredStuckSpeedThisMove(reality)) return true;
+        }
+        return false;
     }
 
     /**

@@ -33,6 +33,9 @@ class JavaSwimEndPoseWebTest {
     /** WebBlock#entityInside. */
     private static final double STUCK = 0.25;
 
+    private static final double WEB_Y = 0.05F;
+    private static final double RISE_FROM = FLOOR_Y + 0.2;
+
     @ParameterizedTest
     @EnumSource(
             value = ClientVersion.class,
@@ -88,6 +91,73 @@ class JavaSwimEndPoseWebTest {
                     assertNull(reality.getSimulationContext().getRequiredCurrentMoveStuckSpeed(), describe(result));
             }
         }
+    }
+
+    /**
+     * While the water may still be there the slowed move also fits an unslowed one in water. Entity#move zeroed the
+     * deltaMovement of the client it slowed, and the next move falls from rest.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+    void aFallTheWebSlowedGoesOnFromRest(ClientVersion version) throws Exception {
+        for (double rise = 0.03; rise < 0.06; rise += 0.0031) {
+            try (var f = risingBelowWebs(version, rise)) {
+                double y = slowedFall(f, rise);
+                for (int tick = 0; tick < 3; tick++) {
+                    y += fall(0.0) * WEB_Y;
+                    PredictionResult result = f.tick(new Vec3(0.5, y, 0.5), false);
+                    assertTrue(exact(result), rise + " " + describe(result));
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_1", "V_26_2", "V_26_3"})
+    void hoveringInTheWebAfterASlowedFallFlags(ClientVersion version) throws Exception {
+        try (var f = risingBelowWebs(version, 0.04)) {
+            double y = slowedFall(f, 0.04);
+            PredictionResult result = f.tick(new Vec3(0.5, y + 0.001, 0.5), false);
+            assertFalse(result.isExempt(), describe(result));
+            assertFalse(result.getFlags().isEmpty(), describe(result));
+        }
+    }
+
+    /** The water goes under a rising swimmer: the last rise, the first fall, and the fall the web slows. */
+    private static double slowedFall(JavaTickFixture f, double rise) {
+        for (int x = -2; x <= 2; x++) {
+            for (int z = -2; z <= 4; z++) {
+                f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y, z), BlockIds.AIR.defaultState());
+            }
+        }
+        double y = RISE_FROM + rise;
+        assertExact(f.tick(new Vec3(0.5, y, 0.5), false));
+        double velocity = fall(rise);
+        y += velocity;
+        assertExact(f.tick(new Vec3(0.5, y, 0.5), false));
+        y += fall(velocity) * WEB_Y;
+        assertExact(f.tick(new Vec3(0.5, y, 0.5), false));
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        return y;
+    }
+
+    /** LivingEntity#travelInAir's gravity and drag. */
+    private static double fall(double velocity) {
+        return (velocity - 0.08) * (double) 0.98F;
+    }
+
+    private static JavaTickFixture risingBelowWebs(ClientVersion version, double rise) throws Exception {
+        var f = swimmingBelowWebs(version);
+        f.player.yRot = -80;
+        f.place(new Vec3(0.5, RISE_FROM, 0.5), new Vec3(0.0, rise, 0.0));
+        // LocalPlayer#aiStep stops the sprint after Entity#updateSwimming read it.
+        f.player.isSprinting = false;
+        f.input(new ServerboundPlayerInput(false, false, false, false, false, false, false));
+        return f;
     }
 
     /** The crawling tick that ends the swim and the full input of the tick after it, both free of the web. */
