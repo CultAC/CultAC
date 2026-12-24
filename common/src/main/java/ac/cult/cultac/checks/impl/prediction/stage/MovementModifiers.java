@@ -107,16 +107,17 @@ public class MovementModifiers {
                 && lastResult.getSimulationContext().getWorldData().isSpinAttackTarget()
                 && state.getVehicle() == null
                 && state.getSpinRebound() != SpinRebound.NONE) {
+            // MCP-Reborn Player#causeExtraKnockback damps attacker X/Z by 0.6
+            // before LivingEntity#checkAutoSpinAttack applies the -0.2 rebound.
+            boolean sprintAttack =
+                    lastResult.getSimulationContext().getWorldData().isSpinAttackPlayer()
+                            && lastResult.getSimulationContext().getIsSprinting().determineOptimistically();
             for (Vec3 vector : initial) {
-                PredVector riptideAttack = PredVector.fromStartingVector(vector).multiply(-0.2, RIPTIDE_ATTACK);
-                start.add(riptideAttack);
-
-                // MCP-Reborn Player#causeExtraKnockback damps attacker X/Z by 0.6
-                // before LivingEntity#checkAutoSpinAttack applies the -0.2 rebound.
-                if (lastResult.getSimulationContext().getWorldData().isSpinAttackPlayer()
-                        && lastResult.getSimulationContext().getIsSprinting().determineOptimistically()) {
-                    start.add(riptideAttack.withXYZ(
-                            riptideAttack.x * 0.6, riptideAttack.y, riptideAttack.z * 0.6, "riptide sprint attack"));
+                PredVector carried = PredVector.fromStartingVector(vector);
+                addSpinRebound(start, carried, sprintAttack);
+                // LivingEntity#jumpOutOfFluid ends the travel that LivingEntity#checkAutoSpinAttack follows.
+                if (canStartWithFluidHop) {
+                    addSpinRebound(start, carried.withY(FLUID_HOP_Y, FLUID_HOP_REASON), sprintAttack);
                 }
             }
         }
@@ -286,6 +287,14 @@ public class MovementModifiers {
                 double z = direction.getModZ() == 0 ? vector.getZ() : direction.getModZ();
                 start.add(vector.withXYZ(x, y, z, SLIME_BLOCK_LAUNCH));
             }
+        }
+    }
+
+    private static void addSpinRebound(List<PredVector> start, PredVector vector, boolean sprintAttack) {
+        PredVector rebound = vector.multiply(-0.2, RIPTIDE_ATTACK);
+        start.add(rebound);
+        if (sprintAttack) {
+            start.add(rebound.withXYZ(rebound.x * 0.6, rebound.y, rebound.z * 0.6, "riptide sprint attack"));
         }
     }
 
