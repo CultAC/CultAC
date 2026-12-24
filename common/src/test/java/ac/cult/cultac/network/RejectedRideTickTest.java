@@ -203,6 +203,47 @@ class RejectedRideTickTest {
         }
     }
 
+    /** The timer rejects the pig's move of a tick, in which Pig#tickRidden advanced the boost all the same. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void aSteeredPigsBoostRunsOnThroughARejectedMove(ClientVersion version) throws Exception {
+        for (int moves : new int[] {1, 3}) {
+            try (JavaTickFixture f = new JavaTickFixture(ProtocolVersion.MODEL, version)) {
+                f.place(AT, Vec3.ZERO);
+                f.player.compensatedEntities.addEntity(HORSE, EntityTypeIds.PIG, AT, 0, 0, 0);
+                var pig = (PacketEntityRideable) f.player.compensatedEntities.getEntity(HORSE);
+                pig.onGround = true;
+                pig.hasSaddle = true;
+                f.player
+                        .getInventory()
+                        .inventory
+                        .setHeldItem(ItemUtil.modelItems().stack("minecraft:carrot_on_a_stick", 1));
+                f.setPassengers(HORSE, List.of(f.player.entityID));
+                f.pongThrough(f.player.lastTransactionSent.get());
+                pig.boost.onSynced(20, false);
+                VehicleTimer timer = f.player.checkManager.getCheck(VehicleTimer.class);
+                for (int tick = 1; tick <= 3; tick++) {
+                    for (int sent = 0; sent < (tick == 2 ? moves : 1); sent++) {
+                        rot(f);
+                        if (tick == 2) {
+                            timer.onRejectedTickEnd();
+                            timer.setEnabled(true);
+                            setTimer(timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+                        }
+                        var event = move(f, AT);
+                        if (tick == 2) assertTrue(event.isCancelled(), "the move was accepted");
+                        timer.setEnabled(false);
+                    }
+                    f.tickEnd();
+                    assertEquals(
+                            1.0F + 1.15F * VanillaMath.sin(version, (float) tick / 20 * (float) Math.PI),
+                            pig.boost.factor(version),
+                            moves + " moves, tick " + tick);
+                }
+            }
+        }
+    }
+
     /** The five client ticks after a mount end with the fifth the client ran. */
     @ParameterizedTest
     @MethodSource("versions")

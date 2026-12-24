@@ -768,6 +768,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 // A setback in flight snaps the boat's yaw.
                 if (!setbackBlocksVehicleMovement(player)) root.clientPhysicalYaw += player.boatData.deltaRotation;
             }
+            if (ranTick && paired) tickBoost(player, root);
             if (startedOnGround && root instanceof PacketEntityHorse horse && horse.horseJump > 0.0D) {
                 horse.takeRidingJump();
             }
@@ -775,15 +776,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             return;
         }
         // A paired move is a client tick move, never a teleport answer, so it has a root.
-        if (paired
-                && root instanceof PacketEntityRideable rideable
-                // Pig#tickRidden and Strider#tickRidden tick the boost inside travelRidden, gated on isAlive().
-                && rideable.actionAlive
-                && rideable.hasSaddle
-                && vehicles.passengerIndex(rideable) == 0) {
-            // Count even if its prediction subsequently requires a correction.
-            rideable.boost.tick(state.acceptedClientTick);
-        }
+        // Count even if its prediction subsequently requires a correction.
+        if (paired) tickBoost(player, root);
         state.vehicleMovementStartOnGround = root == null ? packet.onGround() : root.onGround;
         state.vehicleMovementOnGroundPresent = clientReportsOnGround;
         if (root != null) {
@@ -868,6 +862,16 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 && root != null
                 && (serverVehicle == null || serverVehicle != root.getEntityId())) {
             event.setCancelled(true);
+        }
+    }
+
+    /** Pig#tickRidden and Strider#tickRidden tick the boost inside travelRidden, gated on isAlive(). */
+    private static void tickBoost(CultPlayer player, PacketEntity root) {
+        if (root instanceof PacketEntityRideable rideable
+                && rideable.actionAlive
+                && rideable.hasSaddle
+                && player.compensatedEntities.vehicles.passengerIndex(rideable) == 0) {
+            rideable.boost.tick(player.packetStateData.acceptedClientTick);
         }
     }
 
