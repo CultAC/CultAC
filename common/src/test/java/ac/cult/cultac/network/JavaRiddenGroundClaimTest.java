@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.cultac.checks.impl.groundspoof.NoFallExecutor;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
 import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -54,6 +55,17 @@ class JavaRiddenGroundClaimTest {
                 assertTrue(move.getPacket().onGround(), "the server received the airborne claim of tick " + tick);
                 assertEquals(1.0, claims(f) - before, 0.1, "the claim of tick " + tick + " " + describe(result));
             }
+        }
+    }
+
+    /** A root that ends clear of the floor its move hit made another move, which VehicleOffset reports. */
+    @Test
+    void anAirborneClaimOfAFlaggedMoveRaisesOnlyItsOffsetAndReachesTheServerOnTheGround() throws Exception {
+        try (var f = riding()) {
+            PacketReceiveEvent<ServerboundMoveVehicle> move = ride(f, AT.add(0, 0.02, 0), false);
+            assertEquals(1, f.player.checkManager.getListener(VehicleOffset.class).violations);
+            assertEquals(0, f.player.checkManager.getNoFallPseudo().violations);
+            assertTrue(move.getPacket().onGround(), "the server received the airborne claim");
         }
     }
 

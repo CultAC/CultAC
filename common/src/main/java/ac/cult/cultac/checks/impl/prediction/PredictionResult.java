@@ -319,12 +319,17 @@ public class PredictionResult {
     }
 
     public void addFlag(Check check, StringReturner message, double flagSeverity) {
+        addFlag(check, message, flagSeverity, true);
+    }
+
+    /** {@code raised} is false for a verdict another flag of this result already raises. */
+    public void addFlag(Check check, StringReturner message, double flagSeverity, boolean raised) {
         if (!MovementProfiles.forPlayer(player).shouldRunPseudoCheck(check.getClass())) {
             return;
         }
         this.flagSeverity += flagSeverity;
         if (flags.isEmpty()) flags = new ArrayList<>(2);
-        flags.add(new Flag(check, message, flagSeverity));
+        flags.add(new Flag(check, message, flagSeverity, raised));
     }
 
     /** Drops the flags of {@code check} and their severity, leaving every other flag on this result. */
@@ -348,6 +353,14 @@ public class PredictionResult {
 
     public boolean hasFlag(Class<? extends Check> check) {
         return getFlag(check) != null;
+    }
+
+    /** Whether a flag of {@code check} on this result counts as a violation of its own. */
+    public boolean raises(Class<? extends Check> check) {
+        for (Flag flag : flags) {
+            if (flag.isRaised() && flag.getCheck().getClass() == check) return true;
+        }
+        return false;
     }
 
     public Flag getFlag(Class<? extends Check> check) {
@@ -461,6 +474,12 @@ public class PredictionResult {
         Check check;
         StringReturner verbose;
         double severity;
+        /** Whether the check raises a violation for it. The result is judged by the flag either way. */
+        boolean raised;
+
+        public Flag(Check check, StringReturner verbose, double severity) {
+            this(check, verbose, severity, true);
+        }
 
         @Override
         public String toString() {

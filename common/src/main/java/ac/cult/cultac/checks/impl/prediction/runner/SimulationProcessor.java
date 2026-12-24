@@ -967,7 +967,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                                 this.player.packetStateData.stageDesiredOnGround(desiredOnGround);
                             }
 
-                            if (didFlagNoFall && !result.isExempt()) {
+                            if (result.raises(NoFallPseudo.class) && !result.isExempt()) {
                                 ((NoFallExecutor) this.player.checkManager.getListener(NoFallExecutor.class))
                                         .flag("nopos,g=" + flying.onGround());
                             }

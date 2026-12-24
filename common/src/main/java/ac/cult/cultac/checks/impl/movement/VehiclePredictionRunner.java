@@ -148,7 +148,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     /** A ground claim the root's own move disproves where VehicleGround's bounds leave the ground open. */
     private void flagRootGround(PredictionResult result) {
         PredictionResult.Flag claim = result.getFlag(NoFallPseudo.class);
-        if (claim == null || result.isExempt() || !player.shouldEnforceMovementSetbacks()) return;
+        if (claim == null || !claim.isRaised() || result.isExempt() || !player.shouldEnforceMovementSetbacks()) return;
         player.checkManager.getNoFallPseudo().flag(claim.getVerbose()::getString);
     }
 
