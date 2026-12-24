@@ -1008,6 +1008,57 @@ class SteeringItemChangeTest {
         }
     }
 
+    /**
+     * ServerGamePacketListenerImpl#handleMoveVehicle leaves its mount behind while the claimed slot doesn't steer it. It
+     * takes moves again a tick after the claim, and answers each one more than 10 blocks off with its own place, also
+     * those sent before the client read the first answer.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "pig,V_1_21_11", "pig,V_26_2", "pig,V_26_3", "strider,V_1_21_11", "strider,V_26_2", "strider,V_26_3"
+    })
+    void aLateClaimMeetsTheServersMount(String type, ClientVersion version) throws Exception {
+        for (int silent : new int[] {20, 100, 140}) {
+            for (int lag = 0; lag <= 4; lag++) {
+                try (var m = new Mount(type, version)) {
+                    for (int x = -1; x <= 1; x++)
+                        for (int z = 0; z <= 31; z++)
+                            m.f.player.compensatedWorld.updateBlock(
+                                    new BlockPos(x, FLOOR_Y - 1, z),
+                                    DataTables.defaults().registry().block("minecraft:stone").defaultState());
+                    for (int tick = 0; tick < 3; tick++) m.f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+                    m.ride(5);
+                    Vec3 server = m.at;
+                    m.select(OTHER);
+                    m.ride(silent);
+                    boolean tooFar = m.at.distanceTo(server) > 10;
+                    m.select(ITEM);
+                    var answers = new ArrayDeque<Integer>();
+                    int back = 0;
+                    for (int tick = 0; tick < 24; tick++) {
+                        while (!answers.isEmpty() && answers.peek() <= tick) {
+                            answers.poll();
+                            m.reads(m.serverMoves.poll(), true);
+                            back++;
+                        }
+                        m.ride(1);
+                        String row = silent + " silent, lag " + lag + ", tick " + tick;
+                        assertEquals("", m.first, row);
+                        m.assertClean();
+                        if (tick == 0) continue;
+                        if (m.at.distanceTo(server) > 10) {
+                            m.serverSends(server);
+                            answers.add(tick + 1 + lag);
+                        } else server = m.at;
+                    }
+                    assertEquals(tooFar, back > 0);
+                    assertTrue(m.at.distanceTo(server) < 1.0E-9);
+                    assertTrue(m.corrections.isEmpty());
+                }
+            }
+        }
+    }
+
     /** A move the mount can't make doesn't place it, also while a correction is on its way. */
     @ParameterizedTest
     @CsvSource({"pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_11", "strider,V_26_2"})
@@ -1108,6 +1159,9 @@ class SteeringItemChangeTest {
         return m;
     }
 
+    /** A move_vehicle of the server between its two pings. */
+    private record ServerMove(Vec3 to, int before, int after) {}
+
     /** A saddled mount on a flat floor, moved as LivingEntity#aiStep and InterpolationHandler#interpolate move it. */
     private static final class Mount implements AutoCloseable {
         private final JavaTickFixture f;
@@ -1125,6 +1179,7 @@ class SteeringItemChangeTest {
         private float progress;
         private boolean claimsAfterMove;
         private Act actsAfterMove;
+        private final ArrayDeque<ServerMove> serverMoves = new ArrayDeque<>();
         private boolean withholds;
         private boolean withheld;
         private final ArrayDeque<Object> sent = new ArrayDeque<>();
@@ -1269,19 +1324,27 @@ class SteeringItemChangeTest {
 
         /** A move_vehicle the server sends on its own; {@code steers}: the client holds the item when it reads it. */
         private void serverMoves(Vec3 to, boolean steers) {
+            serverSends(to);
+            reads(serverMoves.poll(), steers);
+        }
+
+        private void serverSends(Vec3 to) {
             f.player.sendTransaction();
             int before = f.player.lastTransactionSent.get();
             f.serverMoveVehicle(to, 0, 0);
-            f.player.sendTransaction();
-            f.pongThrough(before);
+            serverMoves.add(new ServerMove(to, before, f.player.lastTransactionSent.get()));
+        }
+
+        private void reads(ServerMove move, boolean steers) {
+            f.pongThrough(move.before());
             if (steers) {
-                if (to.distanceTo(steps > 0 ? target : at) > 1.0E-5F) {
+                if (move.to().distanceTo(steps > 0 ? target : at) > 1.0E-5F) {
                     steps = 0;
-                    at = to;
+                    at = move.to();
                 }
                 f.moveVehicle(steps > 0 ? target : at, 0, 0, onGround);
             }
-            f.pongThrough(f.player.lastTransactionSent.get());
+            f.pongThrough(move.after());
         }
 
         /** The client reads the corrections and velocities it was sent; {@code steers}: it holds the item meanwhile. */
