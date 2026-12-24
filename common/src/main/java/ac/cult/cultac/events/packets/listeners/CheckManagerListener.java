@@ -76,6 +76,7 @@ import ac.cult.cultac.utils.data.SetBackData;
 import ac.cult.cultac.utils.data.TeleportAcceptData;
 import ac.cult.cultac.utils.data.VehicleTeleportData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemTypes;
@@ -686,6 +687,13 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         // handler, which snaps state without advancing AbstractBoat#tick state.
         boolean paired = state.isAwaitingVehicleMoveAfterPassengerRotation();
         boolean firstTickMove = !state.clientTickVehicleMoveThisClientTick;
+        // 1.21.2/1.21.3 MoveVehicle has no on-ground field. ViaBackwards
+        // 1.21.4 -> 1.21.2 appends literal true when upgrading that packet,
+        // so the observed codec's field presence alone is not client evidence.
+        // Keep the raw packet intact and use collision-derived ground carry
+        // unless both the original client and observed layout report the bit.
+        boolean clientReportsOnGround =
+                packet.hasOnGround() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_4);
         boolean fromClientTick = paired || (state.hasPassengerRotationThisClientTick() && firstTickMove);
         PacketEntity root = currentVehicleRoot(player, fromClientTick);
         if (!fromClientTick) {
@@ -735,6 +743,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             }
         }
         state.markVehicleMove(tickMove);
+        boolean startedOnGround = tickMove && clientReportsOnGround && !vehicles.clientHoldsAirborne(root);
         if (tickMove) {
             boolean claimsAir = packet.hasOnGround()
                     && !packet.onGround()
@@ -756,6 +765,10 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         // A timer rejection must take effect before interpolation, boat state, or pig/strider boost advances.
         if (event.isCancelled() && !teleport.isTeleport()) {
             if (withheldTick && root.isBoat()) BoatTransform.turnWithheldTick(player);
+            if (startedOnGround && root instanceof PacketEntityHorse horse && horse.horseJump > 0.0D) {
+                horse.takeRidingJump();
+            }
+            if (tickMove && clientReportsOnGround) state.withheldVehicleGround = packet.onGround();
             return;
         }
         // A paired move is a client tick move, never a teleport answer, so it has a root.
@@ -768,13 +781,6 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             // Count even if its prediction subsequently requires a correction.
             rideable.boost.tick(state.acceptedClientTick);
         }
-        // 1.21.2/1.21.3 MoveVehicle has no on-ground field. ViaBackwards
-        // 1.21.4 -> 1.21.2 appends literal true when upgrading that packet,
-        // so the observed codec's field presence alone is not client evidence.
-        // Keep the raw packet intact and use collision-derived ground carry
-        // unless both the original client and observed layout report the bit.
-        boolean clientReportsOnGround =
-                packet.hasOnGround() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_4);
         state.vehicleMovementStartOnGround = root == null ? packet.onGround() : root.onGround;
         state.vehicleMovementOnGroundPresent = clientReportsOnGround;
         if (root != null) {
@@ -820,6 +826,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 boolean onEntity = runner.takeOnEntity();
                 float correctedYaw = runner.takeCorrectedYaw();
                 if (setbackBlocksVehicleMovement(player)) {
+                    if (clientReportsOnGround) state.withheldVehicleGround = packet.onGround();
                     event.setCancelled(true);
                     player.lastX = lastX;
                     player.lastY = lastY;
@@ -1299,6 +1306,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             if (state.serverFrozenTickStepsRemaining > 0) state.serverFrozenTickStepsRemaining--;
             state.teleportedThisClientTick = false;
         } finally {
+            state.withheldVehicleGround = null;
             endPacket(player);
         }
     }

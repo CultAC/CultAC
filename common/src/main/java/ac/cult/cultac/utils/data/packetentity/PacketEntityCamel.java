@@ -43,12 +43,20 @@ public class PacketEntityCamel extends PacketEntityHorse {
         firstTick = false;
     }
 
+    /** Camel#executeRidersJump starts the dash. */
+    @Override
+    public void takeRidingJump() {
+        super.takeRidingJump();
+        dashCooldown = 55;
+        dashing = true;
+    }
+
     /**
      * Camel#onPlayerJump: a saddled camel takes the riding jump only on the ground with no dash cooldown left. The
      * rider's LocalPlayer#aiStep releases it after Camel#tick, so read this after the camel's move and
      * tickDashCooldown.
      */
-    public boolean takesRidingJump() {
+    public boolean takesRidingJump(boolean onGround) {
         return hasSaddle && dashCooldown <= 0 && onGround;
     }
 

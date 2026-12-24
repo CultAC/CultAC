@@ -2,6 +2,7 @@ package ac.cult.cultac.utils.data;
 
 import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.utils.math.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 // This is to keep all the packet data out of the main player class
 // Helps clean up the player class and makes devs aware they are sync'd to the netty thread
@@ -123,6 +124,10 @@ public class PacketStateData {
     public boolean vehicleMovementStartOnGround = false;
     // Original-client-reported ground, excluding fields synthesized by protocol translation.
     public boolean vehicleMovementOnGroundPresent = true;
+    /** The onGround of this client tick's vehicle move, if that move was withheld and reports one. */
+    @Nullable
+    public Boolean withheldVehicleGround;
+
     // Transaction observed at the last tick-end packet; used to prove tick-boundary state ordering.
     public int lastClientTickEndTransaction = Integer.MIN_VALUE;
     // Transaction observed at the last tick-end of a Java client tick whose LocalPlayer#tick or Entity#rideTick ran.

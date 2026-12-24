@@ -88,6 +88,11 @@ public class PacketEntityHorse extends PacketEntityTrackXRot {
         }
     }
 
+    /** AbstractHorse#tickRidden takes the pending jump in a tick that starts on the ground. */
+    public void takeRidingJump() {
+        horseJump = 0.0D;
+    }
+
     /** The riding jump LocalPlayer#aiStep would release this tick, for a vehicle that cannot jump after its tick. */
     public void dropRidingJump() {
         nextHorseJump = 0.0D;

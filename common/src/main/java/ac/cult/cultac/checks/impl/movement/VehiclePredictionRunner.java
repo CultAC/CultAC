@@ -120,7 +120,8 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             // camel's tick, and Camel#canJump is false while the camel refuses to move. Camel#onPlayerJump then reads
             // the ground the camel's move and the cooldown the tickDashCooldown above left.
             if (horse instanceof PacketEntityCamel camel
-                    && (camel.refuseToMove(player.compensatedWorld.endedTickGameTime()) || !camel.takesRidingJump())) {
+                    && (camel.refuseToMove(player.compensatedWorld.endedTickGameTime())
+                            || !camel.takesRidingJump(tickEndedOnGround(camel)))) {
                 camel.dropRidingJump();
             }
             // MCP-Reborn ClientLevel#tickPassenger runs LocalPlayer#rideTick
@@ -144,6 +145,12 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         }
 
         promoteInputAfterClientTickEnd();
+    }
+
+    /** The ground the camel's own tick left, which Camel#onPlayerJump reads, also when its move was withheld. */
+    private boolean tickEndedOnGround(PacketEntityCamel camel) {
+        Boolean withheldGround = player.packetStateData.withheldVehicleGround;
+        return withheldGround != null ? withheldGround : camel.onGround;
     }
 
     @Override
@@ -368,11 +375,7 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
                 // regardless of whether executeRidersJump runs or the horse is
                 // already jumping. So a client-grounded tick provably consumes
                 // the currently active pending jump scale.
-                horse.horseJump = 0.0D;
-                if (horse instanceof PacketEntityCamel camel) {
-                    camel.dashCooldown = 55;
-                    camel.dashing = true;
-                }
+                horse.takeRidingJump();
             }
         }
     }
