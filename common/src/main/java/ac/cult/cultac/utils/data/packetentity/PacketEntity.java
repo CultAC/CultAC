@@ -1639,6 +1639,39 @@ public class PacketEntity {
         }
     }
 
+    /** The one position box the client holds the entity in, before and after its interpolation's next steps, else null. */
+    public @Nullable SimpleCollisionBox restingBox() {
+        if (riding != null || oldPacketLocation != null || newPacketLocation == null) return null;
+        List<SimpleCollisionBox> boxes = getPossibleMovementCollisionBoxCandidates();
+        SimpleCollisionBox resting = boxes.getFirst();
+        for (int i = 1; i < boxes.size(); i++) {
+            if (!samePlace(resting, boxes.get(i))) return null;
+        }
+        return newPacketLocation.hasActiveInterpolationTarget()
+                        && !samePlace(resting, newPacketLocation.getTargetLocation())
+                ? null
+                : resting;
+    }
+
+    private static boolean samePlace(SimpleCollisionBox a, SimpleCollisionBox b) {
+        return Math.abs(a.minX - b.minX) < SimpleCollisionBox.COLLISION_EPSILON
+                && Math.abs(a.minY - b.minY) < SimpleCollisionBox.COLLISION_EPSILON
+                && Math.abs(a.minZ - b.minZ) < SimpleCollisionBox.COLLISION_EPSILON
+                && Math.abs(a.maxX - b.maxX) < SimpleCollisionBox.COLLISION_EPSILON
+                && Math.abs(a.maxZ - b.maxZ) < SimpleCollisionBox.COLLISION_EPSILON;
+    }
+
+    /**
+     * Places a resting entity at {@code box}, where an Entity#move of the client's own left it. Entity#setPos leaves the
+     * codec base alone: the server's next relative move adds to the last position it sent.
+     */
+    public void moveResting(SimpleCollisionBox box) {
+        Vec3 codecBase = desyncClientPos;
+        setPositionRaw(box, clientPhysicalYaw, clientPhysicalPitch);
+        markPositionInexact();
+        desyncClientPos = codecBase;
+    }
+
     /**
      * Gives a rider just settled at {@code seat} the running path of {@code handler}. The next tick shifts the target by
      * the rider's move since the handler's last step where its box fits there, and steps on from the seat.
