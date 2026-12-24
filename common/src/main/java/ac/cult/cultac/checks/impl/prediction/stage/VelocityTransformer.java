@@ -47,6 +47,15 @@ public class VelocityTransformer {
     /** The reason of the step that adds LivingEntity#jumpFromGround's sprint boost to the jump before it. */
     public static final String SPRINT_JUMP_REASON = "Jumping sprinting";
 
+    /** The reason of the step Camel#travel zeroes the horizontal deltaMovement in. */
+    public static final String CAMEL_REFUSAL_REASON = "camel refuses to move";
+
+    /** The reason of the step that sets the axis LocalPlayer#moveTowardsClosestSpace pushes along. */
+    public static final String PUSH_OUT_REASON = "LocalPlayer#moveTowardsClosestSpace";
+
+    /** The reason of each axis LivingEntity#aiStep's 0.003 cutoff zeroed. */
+    public static final String THRESHOLD_REASON = "Inertia threshold";
+
     public List<PredVector> generateMovementVectors(CultPlayer player, List<PredVector> input) {
         if (JavaRiddenTravel.clearsWithoutTravel(simulationContext)) {
             List<PredVector> stopped = new ArrayList<>(input.size());
@@ -70,8 +79,7 @@ public class VelocityTransformer {
                 pushed.add(
                         moved == velocity
                                 ? velocity
-                                : JavaVelocityRange.afterAxisWrite(
-                                        velocity, velocity.with(moved, "LocalPlayer#moveTowardsClosestSpace")));
+                                : JavaVelocityRange.afterAxisWrite(velocity, velocity.with(moved, PUSH_OUT_REASON)));
             }
             input = pushed;
         }
@@ -349,7 +357,7 @@ public class VelocityTransformer {
         for (PredVector vector : input) {
             for (boolean onGround : simulationContext.getLastOnGround().getStates()) {
                 addDistinctPredVector(
-                        refused, onGround ? vector.withXYZ(0.0D, vector.y, 0.0D, "camel refuses to move") : vector);
+                        refused, onGround ? vector.withXYZ(0.0D, vector.y, 0.0D, CAMEL_REFUSAL_REASON) : vector);
             }
         }
         return refused;
@@ -757,21 +765,21 @@ public class VelocityTransformer {
         // horizontal-length cutoff in 1.21.5. Ridden entities retain per-axis cutoffs.
         if (playerEntity && version.isNewerThanOrEquals(ClientVersion.V_1_21_5)) {
             if (vector.x * vector.x + vector.z * vector.z < minimumMovement * minimumMovement) {
-                vector = vector.withXYZOrSelf(0, vector.y, vector.z, "Inertia threshold")
-                        .withXYZOrSelf(0, vector.y, 0, "Inertia threshold");
+                vector = vector.withXYZOrSelf(0, vector.y, vector.z, THRESHOLD_REASON)
+                        .withXYZOrSelf(0, vector.y, 0, THRESHOLD_REASON);
             }
         } else {
             if (Math.abs(vector.x) < minimumMovement) {
-                vector = vector.withXYZOrSelf(0, vector.y, vector.z, "Inertia threshold");
+                vector = vector.withXYZOrSelf(0, vector.y, vector.z, THRESHOLD_REASON);
             }
 
             if (Math.abs(vector.z) < minimumMovement) {
-                vector = vector.withXYZOrSelf(vector.x, vector.y, 0, "Inertia threshold");
+                vector = vector.withXYZOrSelf(vector.x, vector.y, 0, THRESHOLD_REASON);
             }
         }
 
         if (Math.abs(vector.y) < minimumMovement) {
-            vector = vector.withXYZOrSelf(vector.x, 0, vector.z, "Inertia threshold");
+            vector = vector.withXYZOrSelf(vector.x, 0, vector.z, THRESHOLD_REASON);
         }
 
         return JavaVelocityRange.afterThreshold(

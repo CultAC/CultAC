@@ -24,6 +24,9 @@ import java.util.List;
 public final class JavaForwardMove {
     private static final Vec3 NO_STUCK_SPEED = new Vec3(1.0D, 1.0D, 1.0D);
 
+    /** Past Mth#equal's 1.0E-5 and the rounding of a reported position. */
+    private static final double CONTACT = 1.0E-4D;
+
     private JavaForwardMove() {}
 
     /** A forward move: the trace at its end and the collision that got it there. */
@@ -214,6 +217,21 @@ public final class JavaForwardMove {
         List<SimpleCollisionBox> entities = EntityPositionWorlds.colliders(player, mover, Collisions.feet(box), region);
         Vec3 collided = collide(player, box, delta, onGround, stepHeight, actor, entities);
         return JavaMoveCollision.of(delta, collided, NO_STUCK_SPEED, entities);
+    }
+
+    /** The colliders the mover rests against after {@code travel}, on the side of each axis {@code toward} points to. */
+    public static JavaMoveCollision contactsAfter(PredictionResult result, Vec3 travel, Vec3 toward) {
+        CultPlayer player = result.getPlayer();
+        SimulationContext context = result.getSimulationContext();
+        return collide(
+                player,
+                context,
+                context.getFromActualPose().offset(travel),
+                new Vec3(
+                        Math.signum(toward.x) * CONTACT, Math.signum(toward.y) * CONTACT, Math.signum(toward.z) * CONTACT),
+                false,
+                0.0D,
+                JavaFallDistance.beforeMove(player, context, result.getInitialStartingVel()));
     }
 
     /** Entity#move's setPos guard: the collided move, or zero where it skips setPos for a move under 1.0E-7. */

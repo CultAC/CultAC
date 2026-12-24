@@ -5,6 +5,7 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.CultProcessor;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRootGround;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.checks.impl.vehicle.VehicleC;
@@ -144,6 +145,13 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         promoteInputAfterClientTickEnd();
     }
 
+    /** A ground claim the root's own move disproves where VehicleGround's bounds leave the ground open. */
+    private void flagRootGround(PredictionResult result) {
+        PredictionResult.Flag claim = result.getFlag(NoFallPseudo.class);
+        if (claim == null || !claim.isRaised() || result.isExempt() || !player.shouldEnforceMovementSetbacks()) return;
+        player.checkManager.getNoFallPseudo().flag(claim.getVerbose()::getString);
+    }
+
     @Override
     public void process(final VehiclePositionUpdate vehicleUpdate) {
         correctedOnGround = null;
@@ -270,6 +278,8 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             // by the collision is neither the state Paper should read nor the state the next tick starts from.
             if (VehicleGround.disproves(reported, nextLastOnGround)) {
                 correctedOnGround = nextLastOnGround.determinePessimistically();
+            } else {
+                flagRootGround(result);
             }
             // MCP-Reborn LocalPlayer#tick sends ServerboundMoveVehiclePacket.fromEntity(rootVehicle)
             // after the root tick, and ServerboundMoveVehiclePacket#fromEntity copies the

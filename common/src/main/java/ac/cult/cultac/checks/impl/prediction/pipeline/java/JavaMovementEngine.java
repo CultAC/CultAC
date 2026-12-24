@@ -291,6 +291,57 @@ public final class JavaMovementEngine implements MovementEngine {
         }
     }
 
+    /** {@link NextTickVelocityDeriver#carriedDifference} in the fluids and positions the commit read. */
+    public static Vec3 carriedDifference(
+            CultPlayer player, PredictionResult result, PredictionResult lastPrediction, Vec3 entering) {
+        if (entering.equals(Vec3.ZERO) && !result.hasEffectiveFlags()) return Vec3.ZERO;
+        player.compensatedEntities.beginMovementPositionReads();
+        boolean simulatedBuild =
+                player.loaderFluids.select(result.getSimulationContext().isLoaderWithoutCurrent());
+        boolean previousMath = JavaMovementMath.select(player, result.getInitialStartingVel());
+        try (var ignored =
+                ClientFluidTagOrder.use(player, result.getSimulationContext().getFluidTagOrder())) {
+            return NextTickVelocityDeriver.carriedDifference(
+                    player, result, lastPrediction, entering, velocity -> afterTravel(player, result, velocity));
+        } finally {
+            JavaMovementMath.restore(player, previousMath);
+            player.loaderFluids.restore(simulatedBuild);
+            player.compensatedEntities.endMovementPositionReads();
+        }
+    }
+
+    /** The deltaMovement the client tick of {@code result} ends with when its travel leaves {@code velocity}. */
+    private static Vec3 afterTravel(CultPlayer player, PredictionResult result, Vec3 velocity) {
+        SimulationContext context = result.getSimulationContext();
+        if (!contextUsesExactEffects(context))
+            return JavaEntityVelocityTicks.afterPlayerTick(
+                            player,
+                            context,
+                            result.getInitialStartingVel(),
+                            context.getEnd(),
+                            NextTickVelocityDeriver.afterTravelBeforeExactEffects(player, result, velocity))
+                    .getFirst();
+        JavaFallDistance.Moved moved = result.getJavaCommittedMove();
+        if (moved == null) return velocity;
+        boolean clientLevel = player.compensatedWorld.holdsClientOnly()
+                && player.compensatedWorld.showClientLevel(JavaInsideBlockEffects.reach(result, moved.movement()));
+        try {
+            return carriedStates(
+                            player,
+                            result,
+                            moved,
+                            JavaInsideBlockEffects.scan(player, result, moved.movement()),
+                            context.getStart().add(moved.movement()),
+                            Set.of(velocity),
+                            0.0D,
+                            tickGround(player, context, moved))
+                    .getFirst()
+                    .velocity();
+        } finally {
+            if (clientLevel) player.compensatedWorld.setClientOnlyView(false);
+        }
+    }
+
     private static PredictionCommit commitNextTick(
             CultPlayer player,
             PredictionResult result,
@@ -1120,6 +1171,28 @@ public final class JavaMovementEngine implements MovementEngine {
         WorldData world = context.getWorldData();
         world.setMainSupportingBlockPos(support);
         world.setOnBlock(BlockProperties.getOnPos(player, support, end));
+    }
+
+    /**
+     * {@code carry} plus, for each state, the stuck state that {@code last}'s move resolves against the current
+     * world: LivingEntity#aiStep's applyEffectsFromBlocks sets Entity#stuckSpeedMultiplier from the world the client
+     * has when it ends that tick, which can hold a block the model learned of only after it.
+     */
+    public static JavaPredictionCarry withStuckStatesFromCurrentWorld(
+            CultPlayer player, PredictionResult last, JavaPredictionCarry carry) {
+        JavaFallDistance.Moved moved = last.getJavaCommittedMove();
+        if (moved == null) return carry;
+        JavaInsideBlockEffects.Scan scan = JavaInsideBlockEffects.scan(player, last, moved.movement());
+        if (scan == null) return carry;
+        List<JavaPredictionCarry.State> states = new ArrayList<>(carry.states());
+        for (JavaPredictionCarry.State state : carry.states()) {
+            var effects = JavaInsideBlockEffects.resolveAfterMove(player, last, scan, moved, state.velocity());
+            if (effects.stuckSpeed() == null || effects.stuckSpeed().equals(state.stuckSpeed())) continue;
+            var stuck = state.withStuckSpeed(effects.stuckSpeed())
+                    .withFallDistance(effects.fallDistance(), effects.fallDistance());
+            if (!states.contains(stuck)) states.add(stuck);
+        }
+        return states.size() == carry.states().size() ? carry : carry.withStates(states);
     }
 
     private static JavaInsideBlockEffects.State afterActorTick(

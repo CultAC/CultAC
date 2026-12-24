@@ -8,6 +8,7 @@ import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundContainerClose;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPong;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
@@ -53,6 +54,18 @@ class BadPacketsJFrameUseTest {
     private static final float NILT_FROM_YAW = 1.6323601f;
     private static final float NILT_USE_YAW = 1.7144341f;
     private static final float NILT_TO_YAW = 4.6501746f;
+
+    // A frame use whose yaw the mouse carried past the tick's and turned back from
+    private static final float PAST_FROM_YAW = 1305.0224609375f;
+    private static final float PAST_FROM_PITCH = 1.2000237703323364f;
+    private static final float PAST_USE_YAW = 1325.0224609375f;
+    private static final float PAST_USE_PITCH = 85.0f;
+    private static final float PAST_TO_YAW = 1323.522216796875f;
+    private static final float PAST_TO_PITCH = 85.45000457763672f;
+
+    // A frame use whose pitch left a held -90 and came back before the tick
+    private static final float STILL_YAW = 715.0f;
+    private static final float STILL_USE_PITCH = -89.9000015258789f;
 
     // A use at the held rotation sent within the tick that turns
     private static final float IN_TICK_FROM_YAW = 2766.041259765625f;
@@ -117,11 +130,11 @@ class BadPacketsJFrameUseTest {
     }
 
     @Test
-    void aUseTurnedPastTheTicksRotationFlags() throws Exception {
+    void aUseTurnedFarPastTheTicksRotationFlags() throws Exception {
         try (var f = new JavaTickFixture()) {
             var t = new Ticks(f, FROM_YAW, FROM_PITCH);
 
-            t.useItem(Math.nextUp(TO_YAW), TO_PITCH);
+            t.useItem(TO_YAW + 10.0f, TO_PITCH);
             t.pong();
             t.posRot(TO_YAW, TO_PITCH);
             f.tickEnd();
@@ -161,7 +174,7 @@ class BadPacketsJFrameUseTest {
         try (var f = new JavaTickFixture()) {
             var t = new Ticks(f, HELD_YAW, UP);
 
-            t.useItem(TURNED_YAW, UP);
+            t.useItem(HELD_YAW + 10.0f, UP);
             t.pong();
             f.tickEnd();
             assertEquals(1, t.check.getViolations());
@@ -169,10 +182,11 @@ class BadPacketsJFrameUseTest {
     }
 
     @Test
-    void aUseAtTheHeldRotationIsOnThePath() throws Exception {
+    void aUseAtTheHeldRotationAfterAnotherPacketIsOnThePath() throws Exception {
         try (var f = new JavaTickFixture()) {
             var t = new Ticks(f, IN_TICK_FROM_YAW, IN_TICK_FROM_PITCH);
 
+            t.closeScreen();
             t.useItem(IN_TICK_FROM_YAW, IN_TICK_FROM_PITCH);
             t.posRot(IN_TICK_TO_YAW, IN_TICK_TO_PITCH);
             f.tickEnd();
@@ -350,7 +364,7 @@ class BadPacketsJFrameUseTest {
         try (var f = new JavaTickFixture()) {
             var t = new Ticks(f, WRAPPED_TICK_YAW, WRAPPED_PITCH);
 
-            t.useItem(WRAPPED_USE_YAW + 0.01f, WRAPPED_PITCH);
+            t.useItem(WRAPPED_USE_YAW + 10.0f, WRAPPED_PITCH);
             t.posRot(WRAPPED_TICK_YAW, WRAPPED_PITCH);
             f.tickEnd();
             assertEquals(1, t.check.getViolations());
@@ -454,7 +468,7 @@ class BadPacketsJFrameUseTest {
             var t = new Ticks(f, NILT_FROM_YAW, 0.0f);
 
             t.useItem(Hand.MAIN_HAND, NILT_USE_YAW, 0.0f);
-            t.useItem(Hand.OFF_HAND, NILT_TO_YAW + 0.5f, 0.0f);
+            t.useItem(Hand.OFF_HAND, NILT_TO_YAW + 10.0f, 0.0f);
             t.posRot(NILT_TO_YAW, 0.0f);
             f.tickEnd();
             assertEquals(2, t.check.getViolations());
@@ -468,6 +482,76 @@ class BadPacketsJFrameUseTest {
 
             t.useItem(NILT_USE_YAW, 30.0f);
             t.posRot(NILT_TO_YAW, 0.0f);
+            f.tickEnd();
+            assertEquals(1, t.check.getViolations());
+        }
+    }
+
+    @Test
+    void aFrameUseTheMouseCarriedPastTheTicksRotationIsOnThePath() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            var t = new Ticks(f, PAST_FROM_YAW, PAST_FROM_PITCH);
+
+            t.useItem(PAST_USE_YAW, PAST_USE_PITCH);
+            t.posRot(PAST_TO_YAW, PAST_TO_PITCH);
+            f.tickEnd();
+            assertEquals(0, t.check.getViolations());
+        }
+    }
+
+    @Test
+    void aFrameUseOffAStillRotationAndBackIsOnThePath() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            var t = new Ticks(f, STILL_YAW, UP);
+
+            t.useItem(STILL_YAW, STILL_USE_PITCH);
+            f.tickEnd();
+            assertEquals(0, t.check.getViolations());
+        }
+    }
+
+    @Test
+    void aFrameUseFarPastTheTicksRotationFlags() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            var t = new Ticks(f, PAST_FROM_YAW, PAST_FROM_PITCH);
+
+            t.useItem(PAST_TO_YAW + 10.0f, PAST_USE_PITCH);
+            t.posRot(PAST_TO_YAW, PAST_TO_PITCH);
+            f.tickEnd();
+            assertEquals(1, t.check.getViolations());
+        }
+    }
+
+    @Test
+    void aFrameUsePastTheTicksRotationOnBothAxesFlagsByTheAimBetweenThem() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            var t = new Ticks(f, 0.0f, 0.0f);
+
+            t.useItem(22.5f, 22.5f);
+            t.posRot(20.0f, 20.0f);
+            f.tickEnd();
+            assertEquals(1, t.check.getViolations());
+        }
+    }
+
+    @Test
+    void aFrameUseBehindTheHeldRotationFlags() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            var t = new Ticks(f, PAST_FROM_YAW, PAST_FROM_PITCH);
+
+            t.useItem(PAST_FROM_YAW - 0.5f, PAST_FROM_PITCH);
+            t.posRot(PAST_TO_YAW, PAST_TO_PITCH);
+            f.tickEnd();
+            assertEquals(1, t.check.getViolations());
+        }
+    }
+
+    @Test
+    void aFrameUseFarOffAStillRotationFlags() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+            var t = new Ticks(f, STILL_YAW, UP);
+
+            t.useItem(STILL_YAW, UP + 10.0f);
             f.tickEnd();
             assertEquals(1, t.check.getViolations());
         }
@@ -494,6 +578,11 @@ class BadPacketsJFrameUseTest {
         void useItem(Hand hand, float yaw, float pitch) {
             var packet = new ServerboundUseItem(hand, ++sequence, yaw, pitch);
             f.listener.onUseItem(f.event(ServerboundPackets.USE_ITEM, packet), f.player, packet);
+        }
+
+        /** The client closes a screen on a frame before the tick. */
+        void closeScreen() {
+            f.event(ServerboundPackets.CONTAINER_CLOSE, new ServerboundContainerClose(0));
         }
 
         /** A pong answering one of the server's pings. */

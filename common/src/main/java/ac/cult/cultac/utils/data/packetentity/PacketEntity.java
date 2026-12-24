@@ -164,6 +164,8 @@ public class PacketEntity {
     private int dataProvenAt = Integer.MIN_VALUE;
     public boolean onGround = false;
     public Vec3 deltaMovement = Vec3.ZERO;
+    // The part of the deltaMovement of a root the player left that only its flagged reports explain.
+    public Vec3 reportedDeltaMovement = Vec3.ZERO;
     public Vec3 clientPhysicalPosition;
     public boolean clientPhysicalPositionExact = true;
     public float clientPhysicalYaw = 0.0F;
@@ -235,6 +237,7 @@ public class PacketEntity {
     public void setPacketDeltaMovement(Vec3 movement) {
         if (runPhysicsPaths(() -> setPacketDeltaMovement(movement))) return;
         deltaMovement = movement;
+        reportedDeltaMovement = Vec3.ZERO;
     }
 
     /** ClientPacketListener#handleAddEntityMotion: the delta movement gains the impulse. */

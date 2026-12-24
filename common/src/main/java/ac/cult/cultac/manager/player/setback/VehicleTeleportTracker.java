@@ -138,7 +138,7 @@ public final class VehicleTeleportTracker {
                 return completeMountMove(teleportPos, x, y, z);
             }
 
-            VehicleTeleportData state = teleportPos.state();
+            VehicleTeleportData state = teleportPos.mountMove() ? null : teleportPos.state();
             if (teleportPos.handled() != null) {
                 // A response comes from the handler, before any later tick; a tick move follows the proof that
                 // resolved it.
@@ -148,14 +148,9 @@ public final class VehicleTeleportTracker {
             boolean correction =
                     state != null && state.getApplication() != VehicleTeleportData.Application.ENTITY_TELEPORT;
             if (correction) {
-                var root = player.compensatedEntities.getEntity(teleportPos.vehicleId());
-                Vec3 serialized = root == null
-                        ? null
-                        : root.newPacketLocation != null && root.newPacketLocation.hasActiveInterpolationTarget()
-                                ? root.newPacketLocation.targetPosition()
-                                : root.clientPhysicalPosition;
                 // Receipt can follow more client ticks than send. handleMoveVehicle compares the target it has NOW.
-                boolean snaps = serialized == null || state.getPosition().distanceTo(serialized) > (double) 1.0E-5F;
+                Vec3 serialized = serializedPosition(teleportPos.vehicleId());
+                boolean snaps = snaps(serialized, state.getPosition());
                 position = snaps ? state.getPosition() : serialized;
                 state = VehicleTeleportData.correction(
                         state.getEntityId(), state.getPosition(), state.getYaw(), state.getPitch(), snaps);
@@ -216,11 +211,30 @@ public final class VehicleTeleportTracker {
         return acceptData;
     }
 
-    /** A mount resync's or its nudge's answer: one off its position comes from a vehicle that did not snap to it. */
+    /** What ServerboundMoveVehiclePacket#fromEntity reports for the vehicle now, or null while it is not known. */
+    private @Nullable Vec3 serializedPosition(int vehicleId) {
+        var root = player.compensatedEntities.getEntity(vehicleId);
+        if (root == null) return null;
+        return root.newPacketLocation != null && root.newPacketLocation.hasActiveInterpolationTarget()
+                ? root.newPacketLocation.targetPosition()
+                : root.clientPhysicalPosition;
+    }
+
+    private static boolean snaps(@Nullable Vec3 serialized, Vec3 position) {
+        return serialized == null || position.distanceTo(serialized) > NO_SNAP_DISTANCE;
+    }
+
+    /**
+     * A mount resync's or its nudge's answer: one off its position comes from a vehicle that did not snap to it, and
+     * one from a vehicle that did carries the yaw it was sent with.
+     */
     private TeleportAcceptData completeMountMove(VehicleTeleport move, double x, double y, double z) {
-        VehicleTeleportData state = matchesVehicleTeleportPosition(move.position(), x, y, z, 0.0D)
-                ? null
-                : VehicleTeleportData.correction(move.vehicleId(), move.position(), 0.0F, 0.0F, false);
+        VehicleTeleportData state;
+        if (!matchesVehicleTeleportPosition(move.position(), x, y, z, 0.0D)) {
+            state = VehicleTeleportData.correction(move.vehicleId(), move.position(), 0.0F, 0.0F, false);
+        } else {
+            state = snaps(serializedPosition(move.vehicleId()), move.position()) ? move.state() : null;
+        }
         return completeVehicleTeleport(move, move.position(), state);
     }
 
@@ -342,19 +356,27 @@ public final class VehicleTeleportTracker {
      * after it: an answer that is not at {@code position}, from a vehicle too close to it to snap, follows the pong
      * before that one.
      */
-    public void addMountResync(int vehicleId, int transaction, Vec3 position) {
-        vehicleTeleports.add(new VehicleTeleport(
-                vehicleId, transaction, position, null, NO_SNAP_DISTANCE, transaction - 1, false, false, null));
+    public void addMountResync(int vehicleId, int transaction, Vec3 position, float yaw, float pitch) {
+        addMountMove(vehicleId, transaction, position, yaw, pitch, false);
     }
 
     /**
      * A Java mount resync's snap nudge, answered only together with the resync queued right behind it, at the same
      * transaction.
      */
-    public void addSnapNudge(int vehicleId, int transaction, Vec3 position) {
+    public void addSnapNudge(int vehicleId, int transaction, Vec3 position, float yaw, float pitch) {
         forgetSnapNudges();
+        addMountMove(vehicleId, transaction, position, yaw, pitch, true);
+    }
+
+    private void addMountMove(
+            int vehicleId, int transaction, Vec3 position, float yaw, float pitch, boolean snapNudge) {
+        // Entity#absSnapRotationTo keeps the yaw within one turn. Geyser moves a Bedrock rider's vehicle itself.
+        VehicleTeleportData state = player.isBedrockMovement()
+                ? null
+                : VehicleTeleportData.correction(vehicleId, position, yaw % 360.0F, pitch, true);
         vehicleTeleports.add(new VehicleTeleport(
-                vehicleId, transaction, position, null, NO_SNAP_DISTANCE, transaction - 1, false, true, null));
+                vehicleId, transaction, position, state, NO_SNAP_DISTANCE, transaction - 1, false, snapNudge, null));
     }
 
     public void addBedrockVehicleTeleport(int vehicleId, int transaction, Vec3 position) {

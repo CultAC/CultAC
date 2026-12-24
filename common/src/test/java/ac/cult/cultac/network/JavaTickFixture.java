@@ -501,6 +501,7 @@ final class JavaTickFixture implements AutoCloseable {
     }
 
     <T extends ServerboundPacket> PacketReceiveEvent<T> event(PacketType<T> type, T packet) {
+        player.clientTickOrder.received(type);
         return new PacketReceiveEvent<>(fixture.user, ConnectionPhase.PLAY, type, packet);
     }
 

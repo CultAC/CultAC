@@ -148,7 +148,7 @@ public final class ClientKeyInput {
         if (context.usesFallFlyingMovement() && !context.getWorldData().isInLiquid()) return List.of(Vec3.ZERO);
         KnownInput keys = player.packetStateData.knownInput;
         ClientItemUseState.Snapshot use = context.getItemUse();
-        List<Float> itemUses = use.multipliers();
+        List<Float> itemUses = use.travelMultipliers();
         float[] slows = movingSlowlyFactors(player, context);
         List<Vec3> inputs = new ArrayList<>(2);
         for (float speed : moveRelativeSpeeds(player, context, candidate)) {
@@ -203,7 +203,7 @@ public final class ClientKeyInput {
         if (!player.compensatedEntities.getSelf().actionAlive || !player.isBedrockMovement() && player.isInBed)
             return List.of(Vec3.ZERO);
         ClientItemUseState.Snapshot use = context.getItemUse();
-        List<Float> itemUses = use.multipliers();
+        List<Float> itemUses = use.travelMultipliers();
         if (use.legalMultiplier() < 1.0F && !itemUses.contains(1.0F)) {
             itemUses = new ArrayList<>(itemUses);
             itemUses.add(1.0F);
@@ -248,7 +248,7 @@ public final class ClientKeyInput {
         if (context.usesFallFlyingMovement() && !context.getWorldData().isInLiquid()) return List.of(Vec3.ZERO);
         if (!player.compensatedEntities.getSelf().actionAlive) return List.of(Vec3.ZERO);
         ClientItemUseState.Snapshot use = context.getItemUse();
-        List<Float> itemUses = use.multipliers();
+        List<Float> itemUses = use.travelMultipliers();
         float[] slows = movingSlowlyFactors(player, context);
         var inputs = new ArrayList<Vec3>();
         for (int forward = -1; forward <= 1; forward++) {

@@ -62,7 +62,7 @@ class BadPacketsJTickRotationTest {
             var t = new Ticks(f);
             mountBeforeTheClientSeesIt(f, t);
 
-            t.useItem(YAW_AFTER);
+            t.useItem(YAW + 10.0f);
             assertTrue(t.posRot(START, YAW).isCancelled(), "the passenger gate let the move through");
             f.tickEnd();
             assertEquals(1, t.check.getViolations());

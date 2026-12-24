@@ -533,6 +533,13 @@ public class BoatTransform implements UncertaintyHandler {
         data.deltaRotation = applyBoatControlDelta(deltaRotation, boat.boatInput);
     }
 
+    /** What AbstractBoat#floatBoat leaves of {@code velocity}; its water-entry setPos skips the friction. */
+    public static Vec3 afterFloatBoat(CultPlayer player, PredictionResult result, Vec3 velocity) {
+        if (result.getValidMovements().getClosestTrace().position().hasReason(WATER_ENTRY_SET_POS)) return velocity;
+        float friction = invFriction(player.boatData.status, player.boatData.landFriction);
+        return velocity.multiply(friction, 1.0D, friction);
+    }
+
     /** AbstractBoat#floatBoat's invFriction for {@code status}; it starts at 0.05 before any status sets it. */
     private static float invFriction(BoatEntityStatus status, float landFriction) {
         if (status == null) return 0.05F;

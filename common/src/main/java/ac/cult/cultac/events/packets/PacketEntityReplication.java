@@ -2034,11 +2034,21 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
             if (resyncState.snapNudge() != null) {
                 player.getSetbackTeleportUtil()
                         .vehicleTeleports()
-                        .addSnapNudge(resyncState.vehicleId(), transaction, resyncState.snapNudge());
+                        .addSnapNudge(
+                                resyncState.vehicleId(),
+                                transaction,
+                                resyncState.snapNudge(),
+                                resyncState.yaw(),
+                                resyncState.pitch());
             }
             player.getSetbackTeleportUtil()
                     .vehicleTeleports()
-                    .addMountResync(resyncState.vehicleId(), transaction, resyncState.position());
+                    .addMountResync(
+                            resyncState.vehicleId(),
+                            transaction,
+                            resyncState.position(),
+                            resyncState.yaw(),
+                            resyncState.pitch());
         }
         player.getSetbackTeleportUtil()
                 .updateSafeVehiclePosition(resyncState.vehicleId(), transaction, resyncState.position());

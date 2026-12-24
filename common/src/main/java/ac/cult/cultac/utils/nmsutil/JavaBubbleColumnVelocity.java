@@ -18,7 +18,7 @@ public final class JavaBubbleColumnVelocity {
     public static Vec3 afterTravel(CultPlayer player, PredictionResult result, Vec3 velocity, boolean preciseGate) {
         SimulationContext context = result.getSimulationContext();
         if (!carries(player, context) || !VelocityCandidates.hasEngineTrace(result)) return velocity;
-        Vec3 movement = result.hasEffectiveFlags()
+        Vec3 movement = result.hasEffectiveFlags() && !result.isAcceptedInPlaceOfSetback()
                 ? result.getLegacyLikePredictionVector().multiply(context.getLastStuckSpeed())
                 : context.getEnd().subtract(context.getStart());
         return apply(player, context, JavaInsideBlockEffects.scan(player, result, movement), velocity, preciseGate);

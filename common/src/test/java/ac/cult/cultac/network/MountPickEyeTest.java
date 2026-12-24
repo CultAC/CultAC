@@ -25,6 +25,8 @@ import io.netty.buffer.ByteBuf;
 import java.lang.reflect.Field;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * ClientPacketListener#handleSetEntityPassengersPacket runs Entity#startRiding, which moves nothing; the first
@@ -39,9 +41,13 @@ class MountPickEyeTest {
     /** At the client's eyes, east of {@link #START}; its west face faces them. */
     private static final BlockPos AT_EYES = new BlockPos(1, FLOOR_Y + 1, 0);
 
-    @Test
-    void aDigInTheTickTheClientHandlesTheMountIsPickedFromWhereThePlayerStood() throws Exception {
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aDigInTheTickTheClientHandlesTheMountIsPickedFromWhereThePlayerStood(ClientVersion version) throws Exception {
         try (var s = new Session(0)) {
+            JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", version);
             setUp(s);
             mountAtTickStart(s);
             assertNotNull(s.f.player.compensatedEntities.getSelf().getRiding(), "the client handled the mount");
@@ -49,20 +55,16 @@ class MountPickEyeTest {
             dig(s, AT_EYES);
             assertTrue(s.flags.isEmpty(), s.flags.toString());
         }
-        try (var s = new Session(0)) {
-            setUp(s);
-            JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", ClientVersion.V_26_2);
-            mountAtTickStart(s);
-
-            dig(s, AT_EYES);
-            assertTrue(s.flags.isEmpty(), s.flags.toString());
-        }
     }
 
     /** Entity#rideTick seats the player on the vehicle at the first tick's end, so the next pick is from the seat. */
-    @Test
-    void aDigAfterTheFirstRideTickIsPickedFromTheSeat() throws Exception {
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aDigAfterTheFirstRideTickIsPickedFromTheSeat(ClientVersion version) throws Exception {
         try (var s = new Session(0)) {
+            JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", version);
             setUp(s);
             mountAtTickStart(s);
             s.endTick();

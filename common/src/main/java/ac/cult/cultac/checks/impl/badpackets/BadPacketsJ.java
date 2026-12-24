@@ -22,6 +22,8 @@ import ac.cult.cultac.utils.nmsutil.BoatRiderYaw;
         description = "Rotation in use item packet did not match tick rotation")
 public class BadPacketsJ extends Check implements CameraDetachListener, ClientTickEndListener {
     private static final String MINECART_IMPROVEMENTS = "minecraft:minecart_improvements";
+    // The furthest a frame use's camera reaches past the next tick's rotation, in degrees of aim
+    private static final double TURN_BACK = 3.0;
     private float yaw;
     private float pitch;
     private int rotations;
@@ -64,6 +66,14 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
         // Entity#turn ends a boat rider's mouse turn with AbstractBoat#clampRotation against the boat's yaw, which only
         // the client tick after this use_item changes; without a mouse turn the yaw is the one the client last sent.
         PacketEntity boat = riddenBoat();
+        // The client last sent its rotation in the tick its ServerboundClientTickEndPacket closed, where the path to the
+        // next tick's rotation starts; AutoclickerThrow judges such a use of a client off a boat.
+        if (boat == null
+                && framesUses()
+                && player.clientTickOrder.firstAfterTickEnd()
+                && sameYaw(yaw, player.packetStateData.lastSentTickYaw)
+                && pitch == player.packetStateData.lastSentTickPitch) return;
+
         if (boat != null
                 && !sameYaw(yaw, player.xRot)
                 && (drives(boat) || boat.clientPhysicalYawCurrent)
@@ -215,14 +225,20 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
     // A use sent on a frame between two ticks carries the camera rotation of that frame, which the mouse turned from
     // the rotation the client held towards the next tick's rotation, along the shorter arc between their facings. A
     // boat that turns its rider moves the tick's yaw off that path.
+    // The mouse may carry that camera past the next tick's rotation and turn it back before the tick.
     private boolean onMousePath(float tickYaw, float tickPitch, boolean minecartYaw) {
         double pathEnd = this.pathYaw + wrapDegrees(tickYaw - (double) this.pathYaw);
-        boolean yawOnPath = minecartYaw || between(this.minYaw, this.maxYaw, this.pathYaw, pathEnd);
-        return yawOnPath && between(this.minPitch, this.maxPitch, this.pathPitch, tickPitch);
+        double yawPast = minecartYaw ? 0.0 : pastPathEnd(this.minYaw, this.maxYaw, this.pathYaw, pathEnd);
+        double pitchPast = pastPathEnd(this.minPitch, this.maxPitch, this.pathPitch, tickPitch);
+        return yawPast >= 0.0 && pitchPast >= 0.0 && Math.hypot(yawPast, pitchPast) <= TURN_BACK;
     }
 
-    private static boolean between(double min, double max, double from, double to) {
-        return min >= Math.min(from, to) && max <= Math.max(from, to);
+    // How far the rotations [min, max] reach past the path's end `to`, or -1 when they reach back past its start `from`.
+    // A path that does not move has its end on both sides.
+    private static double pastPathEnd(double min, double max, double from, double to) {
+        if (from < to) return min < from ? -1.0 : Math.max(0.0, max - to);
+        if (from > to) return max > from ? -1.0 : Math.max(0.0, to - min);
+        return Math.max(Math.max(0.0, max - to), to - min);
     }
 
     private static double wrapDegrees(double degrees) {
@@ -233,7 +249,7 @@ public class BadPacketsJ extends Check implements CameraDetachListener, ClientTi
     }
 
     // Yaws whole turns apart face one direction, compared at the float precision of a client's whole-turn arithmetic
-    private static boolean sameYaw(float yaw, float reference) {
+    public static boolean sameYaw(float yaw, float reference) {
         if (yaw == reference) return true;
         double difference = yaw - (double) reference;
         double turns = Math.rint(difference / 360.0);

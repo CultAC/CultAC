@@ -19,6 +19,7 @@ import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.WorldPackets.EnabledFeatures;
 import ac.cult.cultac.network.packet.WorldPackets.TimeUpdate;
 import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.network.protocol.teleport.RelativeFlag;
 import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
@@ -288,6 +289,55 @@ class MountedPlaceChecksTest {
             assertEquals(flagged, rotation.violations, "RotationPlace");
             assertEquals(state("stone"), f.player.compensatedWorld.getBlockStateIdAt(stone.north()));
         }
+    }
+
+    /**
+     * A rider ejected and teleported between two client ticks picks its next place from the teleport's position:
+     * ClientPacketListener#handleMovePlayer moved it off the seat its last Entity#rideTick gave it.
+     */
+    @Test
+    void aPlaceAfterTheTeleportOffAVehicleIsPickedFromItsDestination() throws Exception {
+        try (var f = teleportedOffAMinecart(new Vec3(7.5, FLOOR_Y, 7.5))) {
+            var far = enable(f, FarPlace.class);
+            use(f, new BlockPos(8, FLOOR_Y - 1, 7), Direction.UP, new Vec3d(.5, 1, .5), 1);
+            assertEquals(0, far.violations, "FarPlace");
+        }
+    }
+
+    @Test
+    void aPlaceBesideTheVehicleAfterTheTeleportOffItIsFlagged() throws Exception {
+        try (var f = teleportedOffAMinecart(new Vec3(7.5, FLOOR_Y, 7.5))) {
+            var far = enable(f, FarPlace.class);
+            use(f, new BlockPos(-1, FLOOR_Y - 1, 0), Direction.UP, new Vec3d(.5, 1, .5), 1);
+            assertTrue(far.violations > 0, "FarPlace violations " + far.violations);
+        }
+    }
+
+    /** Entity#startRiding moves nothing either: a mount behind the teleport leaves the pick at its destination. */
+    @Test
+    void aMountAfterTheTeleportOffAVehicleLeavesThePickAtTheDestination() throws Exception {
+        Vec3 destination = new Vec3(7.5, FLOOR_Y, 7.5);
+        try (var f = teleportedOffAMinecart(destination)) {
+            assertEquals(List.of(destination), f.player.compensatedEntities.pickPositions());
+            f.setPassengers(MINECART, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
+            assertEquals(List.of(destination), f.player.compensatedEntities.pickPositions());
+        }
+    }
+
+    private static JavaTickFixture teleportedOffAMinecart(Vec3 target) throws Exception {
+        var f = new JavaTickFixture();
+        f.player.setExperimentalChecks(true);
+        f.place(BOAT_AT, Vec3.ZERO);
+        f.player.compensatedEntities.addEntity(MINECART, EntityTypeIds.MINECART, BOAT_AT, 0, 0, 0);
+        f.setPassengers(MINECART, List.of(f.player.entityID));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.player.getInventory().inventory.setHeldItem(ItemUtil.modelItems().stack("minecraft:stone", 64));
+        for (int tick = 0; tick < 3; tick++) f.rideTick();
+        f.setPassengers(MINECART, List.of());
+        f.teleport(target, new RelativeFlag(0));
+        return f;
     }
 
     private static <T extends Check> T enable(JavaTickFixture f, Class<T> type) {

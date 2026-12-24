@@ -6,8 +6,11 @@ import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaForwardMove;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaHiddenTravelInput;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPassAfterTravel;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPredictionCarry;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaRiddenTravel;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Ladder;
@@ -28,6 +31,8 @@ import java.util.Set;
 
 public final class VelocityCandidates {
     private static final Vec3 NO_STUCK_SPEED = new Vec3(1.0D, 1.0D, 1.0D);
+
+    private static final Vec3 DOWN = new Vec3(0.0D, -1.0D, 0.0D);
 
     private VelocityCandidates() {}
 
@@ -79,6 +84,12 @@ public final class VelocityCandidates {
 
     /** Entity#move's stored deltaMovement, before block speed and travel drag, in the climbable branch order. */
     static List<Moved> engineCandidates(PredictionResult result, PredictionResult lastPrediction) {
+        return engineCandidates(result, lastPrediction, reportedDifference(result));
+    }
+
+    /** As {@link #engineCandidates(PredictionResult, PredictionResult)}, moving {@code difference} further. */
+    static List<Moved> engineCandidates(
+            PredictionResult result, PredictionResult lastPrediction, Vec3 difference) {
         if (result.getSimulationContext().isNoPhysics()) {
             // Entity#move's early noPhysics branch changes position only; it never clips or clears deltaMovement.
             // The reported move is that deltaMovement.
@@ -93,7 +104,10 @@ public final class VelocityCandidates {
             // run.
             return afterMove(result, Vec3.ZERO, acceptedInput(result), true, null);
         }
-        Vec3 carried = preCollisionVelocity(result);
+        // The report of a root still interpolating is the path the server authored, never deltaMovement.
+        if (result.isAcceptedInPlaceOfSetback() && result.getJavaReportedMovement() == null)
+            return afterAcceptedMove(result);
+        Vec3 carried = preCollisionVelocity(result).add(difference);
         Vec3 input = acceptedInput(result);
         CultPlayer player = result.getPlayer();
         SimulationContext context = result.getSimulationContext();
@@ -116,6 +130,90 @@ public final class VelocityCandidates {
                 return List.of(new Moved(edge, collidedHorizontally(result)));
         }
         return travelCandidates(result, lastPrediction, carried, input, null);
+    }
+
+    /**
+     * The deltaMovement observe-only's accepted travel leaves. Entity#move ran on the client's travel, so an axis that
+     * ended against a collider holds its collision response; stopping there unclipped leaves the travel itself.
+     */
+    private static List<Moved> afterAcceptedMove(PredictionResult result) {
+        SimulationContext context = result.getSimulationContext();
+        Vec3 travel = context.getPacketMovement().subtract(context.getPreTravelMovement());
+        // A step ends grounded: Entity#move's vertical collision was the one below, so the step's height never reaches
+        // deltaMovement.
+        boolean stepped = result.getPlayer().onGround
+                && travel.y > 0.0D
+                && travel.y <= result.getInitialStartingVel().maxUpStep(result.getPlayer())
+                && JavaForwardMove.contactsAfter(result, travel, DOWN).verticalCollision();
+        JavaMoveCollision contacts = JavaForwardMove.contactsAfter(result, travel, travel);
+        Vec3 velocity = applyPostMoveLivingFluidCurrent(result.getPlayer(), result, travel);
+        double restitution = horizontalRestitution(result);
+        double y = stepped || contacts.verticalCollision()
+                ? afterVerticalCollision(
+                        result.getPlayer(),
+                        context.getVehicle() == null ? context.getEntities().getSelf() : context.getVehicle(),
+                        context.getWorldData().getOnBlock(),
+                        isSuppressingBounce(context),
+                        livingMover(context),
+                        stepped || travel.y < 0.0D,
+                        stepped ? Math.min(preCollisionVelocity(result).y, 0.0D) : velocity.y,
+                        stepped ? 0.0D : travel.y)
+                : velocity.y;
+        List<Moved> moved = new ArrayList<>(4);
+        for (int clip = 0; clip < 4; clip++) {
+            boolean x = (clip & 1) != 0, z = (clip & 2) != 0;
+            if (x && !contacts.collidedX() || z && !contacts.collidedZ()) continue;
+            moved.add(new Moved(
+                    new Vec3(
+                            x ? restitution == 0.0D ? 0.0D : -velocity.x * restitution : velocity.x,
+                            y,
+                            z ? restitution == 0.0D ? 0.0D : -velocity.z * restitution : velocity.z),
+                    x || z));
+        }
+        return moved;
+    }
+
+    /**
+     * How far the client's own move carries past a flagged travel. Entity#move leaves the move the client reports as its
+     * deltaMovement whatever the engine predicted, and no setback replaces it. Only the horizontal part within one
+     * tick's input allowance of the travel before its input counts: a move beyond that keeps the engine's velocity for
+     * the rest. The setback budget is charged for what this carries: SimulationProcessor#carriedDifference.
+     */
+    static Vec3 reportedDifference(PredictionResult result) {
+        // The report of a root still interpolating is the path the server authored.
+        if (!result.hasEffectiveFlags()
+                || result.isAcceptedInPlaceOfSetback()
+                || result.getJavaReportedMovement() != null) return Vec3.ZERO;
+        PredVector start = result.getInitialStartingVel();
+        SimulationContext context = result.getSimulationContext();
+        // A player's travel without an exact input already took this allowance toward the report.
+        boolean ridden = context.getVehicle() != null;
+        if (!ridden && !start.hasTravelInput()) return Vec3.ZERO;
+        // LivingEntity#travelFallFlying moves without moveRelative, so a dry glide has no input allowance.
+        if (context.usesFallFlyingMovement() && !context.getWorldData().isInLiquid()) return Vec3.ZERO;
+        JavaMoveCollision forward = forwardMove(result);
+        CultPlayer player = result.getPlayer();
+        double radius = ridden
+                ? context.getMaxSpeed(player)
+                : context.getHorizontalInputAllowance(player, context.getSprintOutcome(player, start));
+        Vec3 predicted = result.getLegacyLikePredictionVector();
+        // A root's travel holds its rider's exact input, and the reported move is measured from that travel.
+        Vec3 input = ridden ? Vec3.ZERO : start.getTravelInput();
+        JavaPassAfterTravel pass = JavaMovementEngine.passAfterTravel(result);
+        boolean fixedX = pass != null && pass.result().fixedX();
+        boolean fixedZ = pass != null && pass.result().fixedZ();
+        boolean collidedX = forward != null && forward.collidedX();
+        boolean collidedZ = forward != null && forward.collidedZ();
+        PredVector before = new PredVector(new Vec3(
+                collidedX || fixedX ? predicted.x : predicted.x - input.x,
+                predicted.y,
+                collidedZ || fixedZ ? predicted.z : predicted.z - input.z));
+        Vec3 reported = result.getTarget();
+        Vec3 reached = UncertaintyHelper.handleCircular(
+                before,
+                new Vec3(fixedX ? predicted.x : reported.x, predicted.y, fixedZ ? predicted.z : reported.z),
+                radius);
+        return new Vec3(reached.x - predicted.x, 0, reached.z - predicted.z);
     }
 
     /** The climbable branches of the travel that added {@code input} to {@code carried}. */

@@ -95,6 +95,15 @@ public class PredictionResult {
     @Setter
     boolean isTeleport = false;
 
+    /**
+     * Observe-only took the client's move in place of the setback this flagged result raised: the tick commits the
+     * packet's move, as the next tick after a setback starts from the position the client accepted.
+     */
+    @Setter(AccessLevel.NONE)
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    boolean acceptedInPlaceOfSetback = false;
+
     @Getter
     @Setter
     ItemUseTickResult itemUseResult;
@@ -131,6 +140,11 @@ public class PredictionResult {
     @Getter
     @Setter
     Boolean desiredOnGround = null;
+
+    /** Whether the client's own travel ended in the air over the floor the accepted move landed on. */
+    @Getter
+    @Setter
+    boolean endedOffFloor;
 
     /** Whether the position the client sent rises though the accepted move does not. */
     @Getter
@@ -304,13 +318,23 @@ public class PredictionResult {
         flagSeverity = 0;
     }
 
+    /** Commits the client's move in place of the setback that an enforcing server would send for this flag. */
+    public void acceptInPlaceOfSetback() {
+        acceptedInPlaceOfSetback = true;
+    }
+
     public void addFlag(Check check, StringReturner message, double flagSeverity) {
+        addFlag(check, message, flagSeverity, true);
+    }
+
+    /** {@code raised} is false for a verdict another flag of this result already raises. */
+    public void addFlag(Check check, StringReturner message, double flagSeverity, boolean raised) {
         if (!MovementProfiles.forPlayer(player).shouldRunPseudoCheck(check.getClass())) {
             return;
         }
         this.flagSeverity += flagSeverity;
         if (flags.isEmpty()) flags = new ArrayList<>(2);
-        flags.add(new Flag(check, message, flagSeverity));
+        flags.add(new Flag(check, message, flagSeverity, raised));
     }
 
     /** Drops the flags of {@code check} and their severity, leaving every other flag on this result. */
@@ -334,6 +358,14 @@ public class PredictionResult {
 
     public boolean hasFlag(Class<? extends Check> check) {
         return getFlag(check) != null;
+    }
+
+    /** Whether a flag of {@code check} on this result counts as a violation of its own. */
+    public boolean raises(Class<? extends Check> check) {
+        for (Flag flag : flags) {
+            if (flag.isRaised() && flag.getCheck().getClass() == check) return true;
+        }
+        return false;
     }
 
     public Flag getFlag(Class<? extends Check> check) {
@@ -447,6 +479,12 @@ public class PredictionResult {
         Check check;
         StringReturner verbose;
         double severity;
+        /** Whether the check raises a violation for it. The result is judged by the flag either way. */
+        boolean raised;
+
+        public Flag(Check check, StringReturner verbose, double severity) {
+            this(check, verbose, severity, true);
+        }
 
         @Override
         public String toString() {

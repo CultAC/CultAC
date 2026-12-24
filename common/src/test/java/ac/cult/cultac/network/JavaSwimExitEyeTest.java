@@ -1,9 +1,11 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
+import static ac.cult.cultac.network.JavaTickFixture.assertRejected;
 import static ac.cult.cultac.network.JavaTickFixture.describe;
 import static ac.cult.cultac.network.JavaTickFixture.exact;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.data.BlockIds;
@@ -130,6 +132,71 @@ class JavaSwimExitEyeTest {
             attacked(f, velocity);
             assertEquals(List.of(SWIM, STAND), f.player.getPossibleEyeHeights());
         }
+    }
+
+    /**
+     * A sprinting swimmer's travel leaves no gravity in water, so only Player#travel's pull towards the look moves it
+     * down onto the floor. The tick whose attack took it out of the swim moves by no Y and leaves the ground.
+     */
+    @Test
+    void anAttackThatEndsTheSwimLeavesTheFloorForItsTick() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 velocity = swimAlongTheFloor(f);
+            attack(f);
+            Vec3 delta = new Vec3(velocity.x * 0.6, 0.0, velocity.z * 0.6).add(input(f));
+            position = position.add(delta.x, 0.0, delta.z);
+            PredictionResult attacked = f.tick(position, false);
+            assertTrue(exact(attacked), describe(attacked));
+
+            delta = slowed(delta).add(input(f));
+            position = position.add(delta.x, 0.0, delta.z);
+            PredictionResult next = f.tick(position, true);
+            assertTrue(exact(next), describe(next));
+        }
+    }
+
+    /** Without the damping the attack left the client in the swim, which presses it onto the floor. */
+    @Test
+    void anUndampedSwimmerCannotLeaveTheFloor() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 velocity = swimAlongTheFloor(f);
+            attack(f);
+            Vec3 delta = velocity.add(input(f));
+            position = position.add(delta.x, 0.0, delta.z);
+            PredictionResult result = f.tick(position, false);
+            assertFalse(result.getFlags().isEmpty(), describe(result));
+        }
+    }
+
+    @Test
+    void aSwimmerThatAttackedNothingCannotLeaveTheFloor() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 velocity = swimAlongTheFloor(f);
+            Vec3 delta = velocity.add(input(f));
+            position = position.add(delta.x, 0.0, delta.z);
+            assertRejected(f.tick(position, false), "GroundSpoof");
+        }
+    }
+
+    /** Sprint-swimming ticks along the floor, looking down at it; the velocity carried into the next tick. */
+    private Vec3 swimAlongTheFloor(JavaTickFixture f) {
+        f.water(new BlockPos(-8, FLOOR_Y, -4), new BlockPos(8, FLOOR_Y + 3, 8));
+        f.player.xRot = YAW;
+        f.player.yRot = 20.0F;
+        position = new Vec3(0.5, FLOOR_Y, 0.5);
+        f.place(position, Vec3.ZERO);
+        f.command(PlayerCommandAction.START_SPRINTING);
+        f.input(SPRINT);
+        Vec3 velocity = Vec3.ZERO;
+        for (int tick = 0; tick < 6; tick++) {
+            Vec3 delta = velocity.add(input(f));
+            position = position.add(delta.x, 0.0, delta.z);
+            PredictionResult result = f.tick(position, true);
+            assertTrue(exact(result), "tick " + tick + ": " + describe(result));
+            velocity = slowed(delta);
+        }
+        assertTrue(f.player.swimState.swimming());
+        return velocity;
     }
 
     /** A sprint-swim whose water then ends below the swimming eye, and one tick there; the velocity carried on. */

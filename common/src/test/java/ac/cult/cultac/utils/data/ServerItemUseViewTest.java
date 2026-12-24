@@ -145,6 +145,68 @@ class ServerItemUseViewTest {
         assertEquals(9, h.last().debt(), 1e-9);
     }
 
+    private static final int STALL = 48;
+    private static final int BURST = 5;
+    private static final int SHORT_STALL = 10;
+    private static final int CONFIRMATION_DELAY = 60;
+    private static final int LONG_CONFIRMATION = 100;
+
+    /**
+     * {@link #stalledUse} whose use flag the server sends only after the release: {@code quiet} periods later,
+     * then {@code ticksAfter} tick ends after that.
+     */
+    private static Harness stalledUseConfirmedLate(
+            int stall, int burst, ServerItemUseView.Evidence evidence, int quiet, int ticksAfter) {
+        var h = new Harness();
+        h.view.use(false, 1, h.now, List.of());
+        h.ticks(10, SLOWED, false);
+        h.now += stall * TICK;
+        for (int i = 0; i < burst; i++) h.view.tickEnd(evidence, 0, h.now);
+        h.view.release(h.now);
+        h.now += quiet * TICK;
+        h.ticks(ticksAfter, SLOWED, false);
+        h.view.serverFlags(true, false, 1, h.now);
+        return h;
+    }
+
+    private static void assertSameOutcome(ServerItemUseView.Outcome expected, ServerItemUseView.Outcome actual) {
+        assertEquals(expected.expected(), actual.expected(), 1e-9);
+        assertEquals(expected.ticks(), actual.ticks());
+        assertEquals(expected.unslowed(), actual.unslowed());
+        assertEquals(expected.debt(), actual.debt(), 1e-9);
+    }
+
+    @Test
+    void aStallInAUseTheServerConfirmsAfterItsReleaseIsChargedByTheTicksSentForIt() {
+        var h = stalledUseConfirmedLate(STALL, BURST, SLOWED, CONFIRMATION_DELAY, 0);
+        assertTrue(h.traced("use already stopped"));
+        assertSameOutcome(stalledUse(STALL, BURST, SLOWED).last(), h.last());
+    }
+
+    @Test
+    void aStallInAUseConfirmedPastTheEvidenceHistoryIsChargedByTheTicksSentForIt() {
+        var h = stalledUseConfirmedLate(STALL, BURST, SLOWED, 0, LONG_CONFIRMATION);
+        assertSameOutcome(stalledUse(STALL, BURST, SLOWED).last(), h.last());
+    }
+
+    @Test
+    void ticksWithheldThroughAStallInALateConfirmedUseStillPayForTheirTime() {
+        var h = stalledUseConfirmedLate(STALL, STALL, UNSLOWED, CONFIRMATION_DELAY, 0);
+        assertSameOutcome(stalledUse(STALL, STALL, UNSLOWED).last(), h.last());
+    }
+
+    @Test
+    void aStallInALateConfirmedUseGainsNoMoreThanTheUnslowedTicksSentAfterIt() {
+        var h = stalledUseConfirmedLate(STALL, BURST, UNSLOWED, CONFIRMATION_DELAY, 0);
+        assertSameOutcome(stalledUse(STALL, BURST, UNSLOWED).last(), h.last());
+    }
+
+    @Test
+    void aGapCaughtUpWithinOneFrameInALateConfirmedUseIsNoStall() {
+        var h = stalledUseConfirmedLate(SHORT_STALL, 1, SLOWED, CONFIRMATION_DELAY, 0);
+        assertSameOutcome(stalledUse(SHORT_STALL, 1, SLOWED).last(), h.last());
+    }
+
     /** A use with 10 slowed ticks, then no tick end for {@code stall} periods, then a release and its tick end. */
     private static Harness releasedAfterAStall(int stall) {
         var h = new Harness();

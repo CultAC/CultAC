@@ -45,6 +45,9 @@ checks:
   AutoClickerLimit:
     summary: "Clicked too fast"
     details: "Their clicking was too fast for normal play. Autoclickers and click macros do this, including the macro tools that come with some gaming mice."
+  AutoClickerThrow:
+    summary: "Threw items automatically"
+    details: "Mods that keep throwing experience bottles, wind charges or other items for the player while the use key is held do this."
   bAttackEntityVisibility:
     summary: "Attacked a mob through blocks on Bedrock Edition"
     details: "Blocks between you and a mob stop your hits. This hit went through them, which a modified Bedrock client can do."

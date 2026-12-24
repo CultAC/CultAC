@@ -4,6 +4,8 @@ import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckInfo;
 import ac.cult.cultac.checks.type.PostPredictionListener;
 import ac.cult.cultac.player.CultPlayer;
+import java.util.function.Supplier;
+import org.jetbrains.annotations.NotNull;
 
 public class NoFallPseudo extends Check implements PostPredictionListener {
     public static final CheckInfo INFO = CheckInfo.builder()
@@ -16,5 +18,14 @@ public class NoFallPseudo extends Check implements PostPredictionListener {
 
     public NoFallPseudo(CultPlayer cultPlayer) {
         super(cultPlayer, INFO);
+    }
+
+    /** VehiclePredictionRunner reports a ridden root's claim, once VehicleGround has judged it. */
+    @Override
+    public boolean flag(
+            @NotNull Supplier<String> verbose,
+            @NotNull Supplier<String> alertText,
+            @NotNull Supplier<String> recorded) {
+        return !player.inVehicle() && super.flag(verbose, alertText, recorded);
     }
 }

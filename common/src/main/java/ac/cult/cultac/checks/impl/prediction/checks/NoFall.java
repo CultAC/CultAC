@@ -2,9 +2,14 @@ package ac.cult.cultac.checks.impl.prediction.checks;
 
 import ac.cult.cultac.bedrock.prediction.BedrockPredictionResult;
 import ac.cult.cultac.bedrock.prediction.BedrockVerticalCollisionVerdict;
+import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
+import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.ElytraPseudo;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VerticalOffset;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaPassAfterTravel;
@@ -16,6 +21,9 @@ import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.CollideAxisData;
 
 public class NoFall implements EngineCheck {
+    /** LivingEntity#travelInAir's first fall from rest under Slow Falling, the shortest a vanished floor starts. */
+    private static final double SLOWEST_FALL = 0.01D * 0.98F;
+
     @Override
     public void handleResult(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
         BedrockPredictionResult bedrockResult = result.getProfileResult(BedrockPredictionResult.class);
@@ -63,8 +71,14 @@ public class NoFall implements EngineCheck {
             boolean reported = result.getSimulationContext().isOnGround();
             desiredOnGround = forward.verticalCollisionBelow();
             if (reported != desiredOnGround) {
-                result.addFlag(noFallPseudo, () -> String.valueOf(reported), 0.1);
-                flaggedNoFall = true;
+                if (!reported && fallsPastFloor(result, forward)) {
+                    result.setDesiredOnGround(true);
+                } else {
+                    boolean raised = reported || !followsCountedTravel(player, result, forward);
+                    result.setEndedOffFloor(!reported && endsOffFloor(result, forward));
+                    result.addFlag(noFallPseudo, () -> String.valueOf(reported), 0.1, raised);
+                    flaggedNoFall = true;
+                }
             } else if (reported
                     && !endsOnFloor(downCollide, travelY, stuckSpeedY)
                     && !canStandAtDestination(player, result)) {
@@ -124,7 +138,13 @@ public class NoFall implements EngineCheck {
         if (moved == null) return;
         boolean reported = player.packetStateData.vehicleMovementReportedOnGround;
         if (reported == moved || VehiclePredictionRunner.groundFollowsBorderGather(player, result, reported)) return;
-        result.addFlag(player.checkManager.getListener(NoFallPseudo.class), () -> String.valueOf(reported), 0.1);
+        JavaPassAfterTravel pass = JavaMovementEngine.passAfterTravel(result);
+        boolean raised = reported
+                || pass != null && pass.result().moved()
+                || !(result.getCollideAxisData() instanceof JavaMoveCollision move)
+                || !followsCountedTravel(player, result, move);
+        result.addFlag(
+                player.checkManager.getListener(NoFallPseudo.class), () -> String.valueOf(reported), 0.1, raised);
         result.setDesiredOnGround(moved);
     }
 
@@ -139,6 +159,45 @@ public class NoFall implements EngineCheck {
         return downCollide != null
                 && downCollide.isLikelyCollide()
                 && travelY * stuckSpeedY <= downCollide.inMovementSpace(stuckSpeedY) + 0.001;
+    }
+
+    /**
+     * Whether the travel is the whole fall {@code move} asked for, past the floor that stopped it. Entity#move makes
+     * that travel, and reports it airborne, only where the client holds no such floor: the fall is what no move
+     * explains, and the report follows from it. The server still lands it on the floor.
+     */
+    private static boolean fallsPastFloor(PredictionResult result, JavaMoveCollision move) {
+        double travelled = travelledY(result);
+        return Math.abs(travelled - move.attempted().y) <= 0.001 && move.collided().y - travelled >= SLOWEST_FALL;
+    }
+
+    /**
+     * Whether the travel ended off the floor {@code move} hit and a movement check counts it. Entity#move sets onGround
+     * from its own collision, so the airborne report belongs to that same wrong travel. The checks before this one in
+     * {@link PredCheckRunner} have already judged the movement.
+     */
+    private static boolean followsCountedTravel(CultPlayer player, PredictionResult result, JavaMoveCollision move) {
+        if (!endsOffFloor(result, move)) return false;
+        boolean flagged = false;
+        for (PredictionResult.Flag flag : result.getFlags()) {
+            Check check = flag.getCheck();
+            if (!(check instanceof VerticalOffset || check instanceof ElytraPseudo || check instanceof VehicleOffset)) {
+                continue;
+            }
+            if (check.canRecordFlags()) return true;
+            flagged = true;
+        }
+        OffsetHandler offset = player.checkManager.getOffsetHandler();
+        return flagged && offset.canRecordFlags() && !offset.accepts(result);
+    }
+
+    private static boolean endsOffFloor(PredictionResult result, JavaMoveCollision move) {
+        return Math.abs(travelledY(result) - move.collided().y) > 0.001;
+    }
+
+    private static double travelledY(PredictionResult result) {
+        return result.getTarget().y * result.getSimulationContext().getLastStuckSpeed().y
+                - result.getPositionOnlyDelta().y;
     }
 
     private static void handleBedrockResult(

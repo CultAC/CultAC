@@ -40,10 +40,25 @@ public final class JavaEntityVelocityTicks {
                         player,
                         velocity,
                         () -> apply(ticks, velocity, ReachUtils.getLook(player, context.getXRot(), context.getYRot())));
-                candidates.add(withScaledRange(velocity.with(transformed, "entities before player"), scale));
+                candidates.add(withScaledRange(new Ticked(velocity, transformed, scale), scale));
             }
         }
         return candidates;
+    }
+
+    /** How much of the velocity {@code start} carried into its tick the entities ticking before its travel kept. */
+    static double keptBeforeTravel(PredVector start) {
+        Ticked ticked = start.firstInLineage(Ticked.class);
+        return ticked == null ? 1.0D : ticked.kept;
+    }
+
+    private static final class Ticked extends PredVector {
+        private final double kept;
+
+        private Ticked(PredVector before, Vec3 after, double kept) {
+            super(after, before, "entities before player");
+            this.kept = kept;
+        }
     }
 
     public static List<Vec3> afterTravel(

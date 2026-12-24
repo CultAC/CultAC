@@ -237,6 +237,42 @@ class TeleportSkippedZeroMoveTest {
         }
     }
 
+    /**
+     * The server sends the player its zero delta movement right behind the teleport, as ServerEntity#sendChanges does
+     * for a hurtMarked player. The held claim's tick starts from it and applies it whole.
+     */
+    @Test
+    void aVelocityBehindTheTeleportOfAHeldClaimIsTaken() throws Exception {
+        for (ClientVersion client : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_3}) {
+            try (var f = onFloor(client)) {
+                f.teleport(ABOVE_FLOOR, new RelativeFlag(0));
+                f.pongThrough(f.velocity(Vec3.ZERO));
+                assertClean(move(f, ABOVE_FLOOR, true), client + " accept tick");
+                assertEquals(0, f.player.checkManager.getKnockbackHandler().violations, client.toString());
+                assertClean(move(f, ABOVE_FLOOR.add(0, RESTING_Y, 0), false), client + " fall from rest");
+                assertEquals(0, f.player.checkManager.getKnockbackHandler().violations, client.toString());
+            }
+        }
+    }
+
+    @Test
+    void aVelocityAHeldClaimIgnoresFlags() throws Exception {
+        try (var f = onFloor()) {
+            f.teleport(ABOVE_FLOOR, new RelativeFlag(0));
+            f.pongThrough(f.velocity(new Vec3(0.4, 0.3, 0)));
+            move(f, ABOVE_FLOOR, true);
+            assertTrue(f.player.checkManager.getKnockbackHandler().violations > 0);
+        }
+    }
+
+    private static JavaTickFixture onFloor(ClientVersion client) throws Exception {
+        if (client != ClientVersion.V_26_3) return onFloor();
+        JavaTickFixture f = new JavaTickFixture();
+        f.place(STANDING, Vec3.ZERO);
+        f.tick(STANDING, true);
+        return f;
+    }
+
     private static JavaTickFixture onFloor() throws Exception {
         JavaTickFixture f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
         f.player.checkManager.getListener(NoFallExecutor.class).setEnabled(true);

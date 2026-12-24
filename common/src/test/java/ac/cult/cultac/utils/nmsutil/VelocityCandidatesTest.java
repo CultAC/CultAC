@@ -222,6 +222,17 @@ class VelocityCandidatesTest {
     }
 
     @Test
+    void anAcceptedReportOfAnInterpolatingRootIsNoVelocity() {
+        // The root reports the target of the path the server authored; its own travel is what it simulated.
+        PredVector velocity = new PredVector(new Vec3(0.1, -0.078, 0.2));
+        PredictionResult result = result(velocity, velocity, Vec3.ZERO);
+        when(result.isAcceptedInPlaceOfSetback()).thenReturn(true);
+        when(result.getJavaReportedMovement()).thenReturn(velocity);
+        when(result.getSimulationContext().getPacketMovement()).thenReturn(new Vec3(1.5, 0, 0));
+        assertEquals(Set.of(velocity), derive(result));
+    }
+
+    @Test
     void preRestitutionSlimeAndBedBouncesScaleNonLivingMovers() {
         assertEquals(
                 0.8,

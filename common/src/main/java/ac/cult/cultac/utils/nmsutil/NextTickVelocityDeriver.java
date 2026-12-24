@@ -2,6 +2,7 @@ package ac.cult.cultac.utils.nmsutil;
 
 import ac.cult.blocksim.data.BlockIds;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaInsideBlockEffects;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMovementEngine;
@@ -10,8 +11,12 @@ import ac.cult.cultac.utils.math.Vec3;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 public final class NextTickVelocityDeriver {
+    /** The square of a velocity whose whole coasting distance is far below any reported one. */
+    private static final double NEGLIGIBLE = 1.0E-14D;
+
     private NextTickVelocityDeriver() {}
 
     /**
@@ -56,6 +61,53 @@ public final class NextTickVelocityDeriver {
         return findVelocities(player, result, lastPrediction, false, scratch);
     }
 
+    /**
+     * The part of the deltaMovement {@code result} carries into the next client tick that its own prediction does not
+     * explain: {@code entering}, the part its Entity#move started with, and what a flagged report adds, through the same
+     * collisions, friction and {@code afterTravel}, the rest of the client tick.
+     */
+    public static Vec3 carriedDifference(
+            CultPlayer player,
+            PredictionResult result,
+            PredictionResult lastPrediction,
+            Vec3 entering,
+            UnaryOperator<Vec3> afterTravel) {
+        if (result.isAcceptedInPlaceOfSetback() || !VelocityCandidates.hasEngineTrace(result))
+            return Vec3.ZERO;
+        Vec3 reported = VelocityCandidates.reportedDifference(result);
+        if (entering.equals(Vec3.ZERO) && reported.equals(Vec3.ZERO)) return Vec3.ZERO;
+        float blockSpeedFactor = result.getSimulationContext().isNoPhysics()
+                ? 1.0F
+                : BlockSpeedFactors.nextTickForResult(player, result);
+        Vec3 carried = travelled(player, result, lastPrediction, reported, blockSpeedFactor);
+        Vec3 predicted = travelled(player, result, lastPrediction, entering.scale(-1.0D), blockSpeedFactor);
+        if (carried.equals(predicted)) return Vec3.ZERO;
+        Vec3 difference = afterTravel.apply(carried).subtract(afterTravel.apply(predicted));
+        return difference.lengthSqr() < NEGLIGIBLE ? Vec3.ZERO : difference;
+    }
+
+    /** The first velocity {@code result}'s travel leaves when it moves {@code difference} further. */
+    private static Vec3 travelled(
+            CultPlayer player,
+            PredictionResult result,
+            PredictionResult lastPrediction,
+            Vec3 difference,
+            float blockSpeedFactor) {
+        VelocityCandidates.Moved moved =
+                VelocityCandidates.engineCandidates(result, lastPrediction, difference).getFirst();
+        SimulationContext context = result.getSimulationContext();
+        return TravelVelocityTransformer.transform(
+                        player,
+                        context.getLastOnGround().getStates().getFirst(),
+                        context.getStart(),
+                        moved.velocity(),
+                        moved.horizontalCollision(),
+                        result,
+                        blockSpeedFactor,
+                        false)
+                .getFirst();
+    }
+
     private static Set<Vec3> findVelocities(
             CultPlayer player,
             PredictionResult result,
@@ -88,6 +140,11 @@ public final class NextTickVelocityDeriver {
 
     private static int bubbleBranches(CultPlayer player, PredictionResult result) {
         return JavaBubbleColumnVelocity.hasPrecisionAlternatives(player, result.getSimulationContext()) ? 2 : 1;
+    }
+
+    /** The rest of the client tick before 1.21.2, whose block callbacks run inside the travel's Entity#move. */
+    public static Vec3 afterTravelBeforeExactEffects(CultPlayer player, PredictionResult result, Vec3 velocity) {
+        return postTravelPoint(player, result, velocity, true, false);
     }
 
     private static Vec3 postTravelPoint(

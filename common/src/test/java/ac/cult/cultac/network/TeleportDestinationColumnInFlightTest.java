@@ -27,6 +27,7 @@ import ac.cult.cultac.protocol.value.AttributeModifier;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.ClientItemUseState;
 import ac.cult.cultac.utils.data.TeleportData;
@@ -100,6 +101,25 @@ class TeleportDestinationColumnInFlightTest {
                 assertTrue(move.event().getPacket().onGround(), "tick " + tick + ": the floor's ground was rewritten");
             }
             assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "a setback was sent");
+        }
+    }
+
+    /** The hold excuses the fall a missing floor would give, not a velocity off that floor. */
+    @Test
+    void aVerticalVelocityIgnoredWhileTheColumnIsInFlightFlags() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            f.pongThrough(f.velocity(new Vec3(0, 0.4, 0)));
+            move(f, FAR, true);
+            assertTrue(f.player.checkManager.getKnockbackHandler().violations > 0);
+        }
+    }
+
+    @Test
+    void aZeroVelocityWhileTheColumnIsInFlightIsTaken() throws Exception {
+        try (var f = teleportedTo(FAR)) {
+            f.pongThrough(f.velocity(Vec3.ZERO));
+            assertHeld(f, move(f, FAR, true), "held");
+            assertEquals(0, f.player.checkManager.getKnockbackHandler().violations);
         }
     }
 
@@ -752,6 +772,146 @@ class TeleportDestinationColumnInFlightTest {
             assertTrue(sentChunk(f, 8, 8) == secondResend);
             assertTrue(world.getChunk(8, 8) != secondResend);
         }
+    }
+
+    /**
+     * A destination 0.3 above a cobweb's top in the column the fixture never loads: the third tick of a fall enters
+     * it.
+     */
+    private static final Vec3 ABOVE_WEB = new Vec3(8 * 16 + 0.5, FLOOR_Y + 1.3, 8 * 16 + 0.5);
+
+    /**
+     * Entity#makeStuckInBlock for WebBlock#entityInside; LivingEntity#aiStep resolves it in applyEffectsFromBlocks
+     * after the tick's move, so the move after the one that enters the web takes it.
+     */
+    private static final Vec3 WEB_STUCK = new Vec3(0.25, 0.05F, 0.25);
+
+    @Test
+    void fallingIntoACobwebOfAColumnProvenAfterTheMoveThatEntersItRaisesNoFlag() throws Exception {
+        try (var f = teleportedTo(ABOVE_WEB)) {
+            int proof = sendColumnWithWeb(f, true);
+            Vec3 entered = fallIntoWeb(f);
+            prove(f, proof);
+            Vec3 stuck = entered.add(0, stuckFall(fall(3) - fall(2)), 0);
+            PredictionResult first = move(f, stuck, false).result();
+            assertTrue(first.getFlags().isEmpty() && first.getOffset() <= 1.0E-5, describe(first));
+            PredictionResult second = move(f, stuck.add(0, stuckFall(0.0D), 0), false).result();
+            assertTrue(second.getFlags().isEmpty() && second.getOffset() <= 1.0E-5, describe(second));
+        }
+    }
+
+    @Test
+    void fallingOnThroughACobwebOfAColumnProvenAfterItsSlowdownFlags() throws Exception {
+        try (var f = teleportedTo(ABOVE_WEB)) {
+            int proof = sendColumnWithWeb(f, true);
+            Vec3 entered = fallIntoWeb(f);
+            prove(f, proof);
+            Vec3 stuck = entered.add(0, stuckFall(fall(3) - fall(2)), 0);
+            PredictionResult first = move(f, stuck, false).result();
+            assertTrue(first.getFlags().isEmpty(), describe(first));
+            PredictionResult through = move(f, stuck.add(0, (0.0D - 0.08D) * (double) 0.98F, 0), false).result();
+            assertFalse(through.getFlags().isEmpty(), describe(through));
+        }
+    }
+
+    @Test
+    void theCobwebSlowdownInAProvenColumnOfAirFlags() throws Exception {
+        try (var f = teleportedTo(ABOVE_WEB)) {
+            int proof = sendColumnWithWeb(f, false);
+            Vec3 entered = fallIntoWeb(f);
+            prove(f, proof);
+            PredictionResult stuck = move(f, entered.add(0, stuckFall(fall(3) - fall(2)), 0), false).result();
+            assertFalse(stuck.getFlags().isEmpty(), describe(stuck));
+        }
+    }
+
+    @Test
+    void theCobwebSlowdownFromAColumnSentAfterTheMoveThatEntersItFlags() throws Exception {
+        try (var f = teleportedTo(ABOVE_WEB)) {
+            sendColumnWithWeb(f, false);
+            Vec3 entered = fallIntoWeb(f);
+            prove(f, sendColumnWithWeb(f, true));
+            PredictionResult stuck = move(f, entered.add(0, stuckFall(fall(3) - fall(2)), 0), false).result();
+            assertFalse(stuck.getFlags().isEmpty(), describe(stuck));
+        }
+    }
+
+    @Test
+    void theSameFallPastTheCobwebOfAColumnProvenAfterTheMoveThatEntersItRaisesNoFlag() throws Exception {
+        try (var f = teleportedTo(ABOVE_WEB)) {
+            int proof = sendColumnWithWeb(f, true);
+            fallIntoWeb(f);
+            prove(f, proof);
+            PredictionResult free = move(f, ABOVE_WEB.add(0, fall(4), 0), false).result();
+            assertTrue(free.getFlags().isEmpty(), describe(free));
+        }
+    }
+
+    @Test
+    void sprintingIntoACobwebOfAColumnProvenAfterTheMoveThatEntersItRaisesNoFlag() throws Exception {
+        try (var f = teleportedTo(ABOVE_WEB)) {
+            int proof = sendColumnWithWeb(f, true);
+            PredictionResult accept = move(f, ABOVE_WEB, false).result();
+            assertTrue(accept.getFlags().isEmpty(), "accept tick " + describe(accept));
+            f.command(PlayerCommandAction.START_SPRINTING);
+            float yaw = -90.0F;
+            f.player.xRot = yaw;
+            Vec3 input = ClientMoveInput.of(f, SPRINT_FORWARD, 1.0F, 0.025999999F, yaw);
+            Vec3 position = ABOVE_WEB;
+            Vec3 velocity = new Vec3(0.0D, (0.0D - 0.08D) * (double) 0.98F, 0.0D);
+            for (int tick = 1; tick <= 5; tick++) {
+                if (tick == 4) prove(f, proof);
+                f.input(SPRINT_FORWARD);
+                Vec3 move = velocity.add(input.x, 0.0D, input.z);
+                boolean stuck = tick >= 4;
+                if (stuck) move = move.multiply(WEB_STUCK);
+                position = position.add(move);
+                PredictionResult result = move(f, position, false).result();
+                assertTrue(
+                        result.getFlags().isEmpty() && result.getOffset() <= 1.0E-5,
+                        "tick " + tick + " " + describe(result));
+                Vec3 kept = stuck ? Vec3.ZERO : move;
+                velocity = new Vec3(
+                        kept.x * (double) 0.91F, (kept.y - 0.08D) * (double) 0.98F, kept.z * (double) 0.91F);
+            }
+        }
+    }
+
+    private static final ServerboundPlayerInput SPRINT_FORWARD =
+            new ServerboundPlayerInput(true, false, false, false, false, false, true);
+
+    /** The accept tick, then three ticks of fall from rest; the third ends inside the web. Returns where it ends. */
+    private static Vec3 fallIntoWeb(JavaTickFixture f) {
+        PredictionResult accept = move(f, ABOVE_WEB, false).result();
+        assertTrue(accept.getFlags().isEmpty(), "accept tick " + describe(accept));
+        for (int tick = 1; tick <= 3; tick++) {
+            PredictionResult result = move(f, ABOVE_WEB.add(0, fall(tick), 0), false).result();
+            assertTrue(result.getFlags().isEmpty(), "tick " + tick + " " + describe(result));
+        }
+        return ABOVE_WEB.add(0, fall(3), 0);
+    }
+
+    /** The move LivingEntity#travel makes from vertical velocity {@code velocity} while stuck in a web. */
+    private static double stuckFall(double velocity) {
+        return (velocity - 0.08D) * (double) 0.98F * WEB_STUCK.y;
+    }
+
+    /**
+     * The column under {@link #ABOVE_WEB}, sent behind its own proof ping and not yet answered, with a cobweb in the
+     * block one level under the destination's feet when {@code web}, else air; its proof transaction.
+     */
+    private static int sendColumnWithWeb(JavaTickFixture f, boolean web) {
+        CompensatedWorld world = f.player.compensatedWorld;
+        CachedSection[] sections = new CachedSection[16];
+        if (web) {
+            PalettedSection states = PalettedSection.blocks();
+            states.getAndSet(CachedChunk.index(0, FLOOR_Y & 15, 0), BlockIds.COBWEB.defaultState());
+            sections[(FLOOR_Y - world.getMinHeight()) >> 4] = CachedSection.received(states, 1, 0);
+        }
+        int proof = f.player.sendTrailingTransaction();
+        world.addToCache(
+                new CachedChunk(sections, proof), "minecraft:overworld", proof, chunk(ABOVE_WEB.x), chunk(ABOVE_WEB.z));
+        return proof;
     }
 
     /** The column the in-flight view shows at the chunk position. */

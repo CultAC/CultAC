@@ -396,6 +396,11 @@ public class Check extends CultProcessor implements AbstractCheck {
                 && !exemptPermission;
     }
 
+    /** Whether a violation of this check may set back: a flag of it reaches its consumers or counts unheld. */
+    protected final boolean flagsCount() {
+        return !cloudVerboseOnly && flagsApply() && (records() || runsUnheld);
+    }
+
     /**
      * A flag of a check on trial: the player's observer takes it with its verbose, unless the check is switched off or
      * the player is disabled or exempt from it. False as for a flag that does not apply, so nothing a caller does on a

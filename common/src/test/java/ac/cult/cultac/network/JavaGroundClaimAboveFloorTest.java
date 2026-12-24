@@ -11,9 +11,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import ac.cult.cultac.checks.impl.groundspoof.NoFallExecutor;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.checks.impl.prediction.checks.psuedo.NoFallPseudo;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.utils.math.Vec3;
 import org.junit.jupiter.api.Test;
 
@@ -72,6 +76,299 @@ class JavaGroundClaimAboveFloorTest {
                     DesyncStatus.TRUE,
                     f.player.checkManager.getSimulationProcessor().getLastOnGround());
         }
+    }
+
+    private static final Vec3 FALL = new Vec3(0, -0.4, 0);
+
+    @Test
+    void anAirborneClaimOnTheFloorTheFallHitReachesTheServerOnTheGround() throws Exception {
+        try (var f = falling()) {
+            PacketReceiveEvent<ServerboundMovePlayer> move = f.move(new Vec3(HOVER.x, FLOOR_Y, HOVER.z), false);
+            f.tickEnd();
+
+            assertRejected(f.player.checkManager.getSimulationProcessor().getLastPrediction(), "GroundSpoof");
+            assertTrue(move.getPacket().onGround(), "the server received the airborne claim");
+        }
+    }
+
+    /** The whole fall past the floor: the client holds none, and the server lands the fall it makes there. */
+    @Test
+    void anAirborneFallPastTheFloorFlagsItsMovementAndReachesTheServerOnTheGround() throws Exception {
+        try (var f = falling()) {
+            PacketReceiveEvent<ServerboundMovePlayer> move = f.move(HOVER.add(0, FALL.y, 0), false);
+            f.tickEnd();
+            PredictionResult result = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+
+            assertRejected(result, "VerticalOffset");
+            assertFalse(result.hasFlag(NoFallPseudo.class), describe(result));
+            assertTrue(move.getPacket().onGround(), "the server received the airborne claim");
+        }
+    }
+
+    @Test
+    void anAirborneClaimNearTheFloorTheFallHitIsAFalseOne() throws Exception {
+        for (double offset : new double[] {0.04, 0.002, -0.002, -0.2}) {
+            try (var f = falling()) {
+                PacketReceiveEvent<ServerboundMovePlayer> move =
+                        f.move(new Vec3(HOVER.x, FLOOR_Y + offset, HOVER.z), false);
+                f.tickEnd();
+                assertRejected(f.player.checkManager.getSimulationProcessor().getLastPrediction(), "GroundSpoof");
+                assertTrue(move.getPacket().onGround(), "the server received the airborne claim at " + offset);
+            }
+        }
+    }
+
+    /** ServerGamePacketListenerImpl#doCheckFallDamage never lands a player that repeats an airborne report. */
+    @Test
+    void aRepeatedAirborneHoverOverTheFloorStaysOnTheServersGround() throws Exception {
+        for (double offset : new double[] {0.0015, 0.002, 0.01}) {
+            try (var f = new JavaTickFixture(ProtocolVersion.MODEL, ClientVersion.V_1_21_11)) {
+                f.player.checkManager.getListener(NoFallExecutor.class).setEnabled(true);
+                f.place(HOVER, FALL);
+                Vec3 above = new Vec3(HOVER.x, FLOOR_Y + offset, HOVER.z);
+                for (int tick = 0; tick < 40; tick++) {
+                    PacketReceiveEvent<ServerboundMovePlayer> move = f.move(above, false);
+                    f.tickEnd();
+                    String at = offset + " over the floor, tick " + tick;
+                    assertFalse(move.isCancelled(), at);
+                    assertRejected(f.player.checkManager.getSimulationProcessor().getLastPrediction(), "GroundSpoof");
+                    assertTrue(move.getPacket().onGround(), "the server received the airborne claim " + at);
+                }
+            }
+        }
+    }
+
+    /** Entity#move sets onGround from its own collision: a move that ends elsewhere made none, and is one wrong move. */
+    @Test
+    void anAirborneClaimOfAFlaggedFallRaisesOnlyItsMovementAndReachesTheServerOnTheGround() throws Exception {
+        for (double offset : new double[] {0.04, 0.0125, 0.002, -0.002, -0.2}) {
+            try (var f = falling()) {
+                PacketReceiveEvent<ServerboundMovePlayer> move =
+                        f.move(new Vec3(HOVER.x, FLOOR_Y + offset, HOVER.z), false);
+                f.tickEnd();
+                assertEquals(1, f.player.checkManager.getVerticalOffset().violations, "movement at " + offset);
+                assertEquals(1, f.player.checkManager.getOffsetHandler().violations, "offset at " + offset);
+                assertEquals(0, f.player.checkManager.getNoFallPseudo().violations, "ground claim at " + offset);
+                assertTrue(move.getPacket().onGround(), "the server received the airborne claim at " + offset);
+                assertEquals(
+                        DesyncStatus.FALSE,
+                        f.player.checkManager.getSimulationProcessor().getLastOnGround());
+            }
+        }
+    }
+
+    /**
+     * Entity#move left the client in the air, so its next travel takes LivingEntity#getFrictionInfluencedSpeed's air
+     * speed and falls on to the floor.
+     */
+    @Test
+    void aClientLeftInTheAirByAFlaggedMoveLandsFromTheAir() throws Exception {
+        try (var f = falling()) {
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            f.player.xRot = 0;
+            double input = 0.02F * 0.98F;
+            Vec3 above = new Vec3(HOVER.x, FLOOR_Y + 0.02, HOVER.z + input);
+            PacketReceiveEvent<ServerboundMovePlayer> move = f.move(above, false);
+            f.tickEnd();
+            assertEquals(1, f.player.checkManager.getVerticalOffset().violations);
+            assertTrue(move.getPacket().onGround(), "the server received the airborne claim");
+
+            PredictionResult landing = f.tick(new Vec3(HOVER.x, FLOOR_Y, above.z + input * 0.91F + input), true);
+            assertTrue(exact(landing), describe(landing));
+            assertEquals(
+                    DesyncStatus.TRUE,
+                    f.player.checkManager.getSimulationProcessor().getLastOnGround());
+        }
+    }
+
+    /** From the air over a floor within its reach, the next fall ends on that floor: a client still above it is not. */
+    @Test
+    void onlyTheFirstTickOffTheFloorStartsTheNextInTheAir() throws Exception {
+        for (double step : new double[] {0, 0.001}) {
+            try (var f = falling()) {
+                for (int tick = 0; tick < 10; tick++) {
+                    PacketReceiveEvent<ServerboundMovePlayer> move =
+                            f.move(new Vec3(HOVER.x, FLOOR_Y + 0.02 - tick * step, HOVER.z), false);
+                    f.tickEnd();
+                    assertTrue(move.getPacket().onGround(), "tick " + tick);
+                    assertEquals(
+                            tick == 0 ? DesyncStatus.FALSE : DesyncStatus.TRUE,
+                            f.player.checkManager.getSimulationProcessor().getLastOnGround(),
+                            "tick " + tick);
+                }
+            }
+        }
+    }
+
+    /** No Entity#move rises where every accepted one falls: that client is set back, not followed into the air. */
+    @Test
+    void aRiseFromAFallLeavesTheClientOnTheFloorItHit() throws Exception {
+        try (var f = falling()) {
+            f.place(HOVER.subtract(FALL), FALL);
+            assertTrue(exact(f.tick(HOVER, false)));
+            f.tick(HOVER.add(0, 0.05, 0), false);
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+            assertEquals(
+                    DesyncStatus.TRUE,
+                    f.player.checkManager.getSimulationProcessor().getLastOnGround());
+        }
+    }
+
+    /**
+     * The air keeps 0.91 of a player's speed, stone's friction 0.546 of it. A client held over the floor by its reports
+     * keeps the ground's friction from its second tick there, and gets no jump.
+     */
+    @Test
+    void anAirborneClientHeldOverTheFloorCoastsNoFurther() throws Exception {
+        for (int period : new int[] {1, 2, 3}) {
+            try (var f = falling()) {
+                f.place(HOVER, new Vec3(0, FALL.y, 0.5));
+                Vec3 at = HOVER;
+                double speed = 0.5;
+                int setback = -1;
+                for (int tick = 0; tick < 10 && setback < 0; tick++) {
+                    boolean lands = tick % period == period - 1 && period > 1;
+                    at = new Vec3(at.x, FLOOR_Y + (lands ? 0 : 0.01), at.z + speed);
+                    f.tick(at, lands);
+                    if (f.player.getSetbackTeleportUtil().isPendingSetback()) setback = tick;
+                    speed *= 0.91F;
+                }
+                assertEquals(2, setback, "one landing in " + period);
+            }
+        }
+        try (var f = falling()) {
+            f.input(new ServerboundPlayerInput(false, false, false, false, true, false, false));
+            Vec3 above = new Vec3(HOVER.x, FLOOR_Y + 0.01, HOVER.z);
+            f.tick(above, false);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+            f.tick(above.add(0, 0.42F, 0), false);
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
+    /** An accepted travel that ends on a floor on its way down is an Entity#move that landed there: the client may jump. */
+    @Test
+    void aClientThatLandsWithAnAcceptedMoveJumpsFromThatFloor() throws Exception {
+        Vec3 high = HOVER.add(0, 1.35, 0);
+        Vec3 landed = new Vec3(HOVER.x, FLOOR_Y, HOVER.z);
+        try (var f = new JavaTickFixture();
+                var ignored = JavaTickFixture.observeOnly()) {
+            f.place(high, FALL);
+            assertTrue(exact(f.tick(high.add(FALL), false)));
+            f.input(new ServerboundPlayerInput(false, false, false, false, true, false, false));
+            PredictionResult landing = f.tick(landed, true);
+            assertRejected(landing, "VerticalOffset");
+            assertTrue(landing.isAcceptedInPlaceOfSetback());
+            PredictionResult jump = f.tick(landed.add(0, 0.42F, 0), false);
+            assertTrue(exact(jump), describe(jump));
+        }
+        try (var f = new JavaTickFixture();
+                var ignored = JavaTickFixture.observeOnly()) {
+            f.place(high, FALL);
+            assertTrue(exact(f.tick(high.add(FALL), false)));
+            f.tick(landed.add(0, 0.01, 0), true);
+            assertEquals(
+                    DesyncStatus.FALSE,
+                    f.player.checkManager.getSimulationProcessor().getLastOnGround());
+        }
+        try (var f = falling()) {
+            f.place(high, FALL);
+            assertTrue(exact(f.tick(high.add(FALL), false)));
+            f.tick(landed, true);
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+            assertEquals(
+                    DesyncStatus.FALSE,
+                    f.player.checkManager.getSimulationProcessor().getLastOnGround());
+        }
+    }
+
+    /** The travel's own checks and the offset check: while one of them counts the move, its report is no second one. */
+    @Test
+    void anAirborneClaimIsRaisedWhereNoCheckCountsItsTravel() throws Exception {
+        for (boolean travel : new boolean[] {false, true}) {
+            for (boolean offset : new boolean[] {false, true}) {
+                try (var f = falling()) {
+                    f.player.checkManager.getVerticalOffset().setSwitchedOff(!travel);
+                    f.player.checkManager.getOffsetHandler().setSwitchedOff(!offset);
+                    PacketReceiveEvent<ServerboundMovePlayer> move =
+                            f.move(new Vec3(HOVER.x, FLOOR_Y + 0.0125, HOVER.z), false);
+                    f.tickEnd();
+                    String counted = "travel " + travel + ", offset " + offset;
+                    assertEquals(travel ? 1 : 0, f.player.checkManager.getVerticalOffset().violations, counted);
+                    assertEquals(offset ? 1 : 0, f.player.checkManager.getOffsetHandler().violations, counted);
+                    assertEquals(
+                            travel || offset ? 0 : 1, f.player.checkManager.getNoFallPseudo().violations, counted);
+                    assertTrue(move.getPacket().onGround(), counted);
+                }
+            }
+        }
+    }
+
+    @Test
+    void aRepeatedAirborneHoverOverTheFloorIsRaisedEveryTick() throws Exception {
+        for (double offset : new double[] {0.0005, 0.0015, 0.01}) {
+            try (var f = falling()) {
+                for (int tick = 1; tick <= 40; tick++) {
+                    PacketReceiveEvent<ServerboundMovePlayer> move =
+                            f.move(new Vec3(HOVER.x, FLOOR_Y + offset, HOVER.z), false);
+                    f.tickEnd();
+                    double raised = f.player.checkManager.getOffsetHandler().violations
+                            + f.player.checkManager.getNoFallPseudo().violations;
+                    assertEquals(tick, raised, 1, offset + " over the floor");
+                    assertTrue(move.getPacket().onGround(), offset + " over the floor, tick " + tick);
+                }
+            }
+        }
+    }
+
+    /** A status-only packet reports the ground of a tick whose fall the client left out. */
+    @Test
+    void anAirborneStatusOverTheFloorRaisesOnlyItsMissingFall() throws Exception {
+        try (var f = falling()) {
+            var status = new ServerboundMovePlayer(0, 0, 0, f.player.xRot, f.player.yRot, false, false, false, false);
+            PacketReceiveEvent<ServerboundMovePlayer> event = f.event(ServerboundPackets.MOVE_PLAYER, status);
+            f.listener.onMovePlayer(event, f.player, status);
+            f.tickEnd();
+
+            assertEquals(1, f.player.checkManager.getVerticalOffset().violations);
+            assertEquals(0, f.player.checkManager.getNoFallPseudo().violations);
+            assertEquals(0, f.player.checkManager.getListener(NoFallExecutor.class).violations);
+            assertTrue(event.getPacket().onGround(), "the server received the airborne claim");
+        }
+    }
+
+    /** Where no movement check flags the travel, the claim itself is raised. */
+    @Test
+    void anAirborneClaimOfAnUnflaggedFallIsRaised() throws Exception {
+        for (double offset : new double[] {0, 0.0005, 0.0009}) {
+            try (var f = falling()) {
+                PacketReceiveEvent<ServerboundMovePlayer> move =
+                        f.move(new Vec3(HOVER.x, FLOOR_Y + offset, HOVER.z), false);
+                f.tickEnd();
+                assertEquals(0, f.player.checkManager.getVerticalOffset().violations, "movement at " + offset);
+                assertEquals(1, f.player.checkManager.getNoFallPseudo().violations, "ground claim at " + offset);
+                assertTrue(move.getPacket().onGround(), "the server received the airborne claim at " + offset);
+            }
+        }
+    }
+
+    /** A sideways offset says nothing about a fall that ends on the floor it hit. */
+    @Test
+    void anAirborneClaimOnTheFloorIsRaisedBesideASidewaysOffset() throws Exception {
+        try (var f = falling()) {
+            PacketReceiveEvent<ServerboundMovePlayer> move = f.move(new Vec3(HOVER.x + 0.3, FLOOR_Y, HOVER.z), false);
+            f.tickEnd();
+            assertEquals(1, f.player.checkManager.getOffsetHandler().violations);
+            assertEquals(1, f.player.checkManager.getNoFallPseudo().violations);
+            assertTrue(move.getPacket().onGround(), "the server received the airborne claim");
+        }
+    }
+
+    private static JavaTickFixture falling() throws Exception {
+        JavaTickFixture f = new JavaTickFixture();
+        f.player.checkManager.getListener(NoFallExecutor.class).setEnabled(true);
+        f.place(HOVER, FALL);
+        return f;
     }
 
     private static JavaTickFixture restingAfterAWithheldTick(Vec3 at) throws Exception {

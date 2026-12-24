@@ -102,6 +102,7 @@ class UseItemTickRotationForwardTest {
         try (var f = new JavaTickFixture()) {
             var t = new Ticks(f);
             t.start();
+            t.closeScreen();
 
             t.use(1, YAW, PITCH);
             assertEquals(List.of(), t.forwarded(), "the use went to the server before its tick ended");
@@ -168,6 +169,7 @@ class UseItemTickRotationForwardTest {
         try (var f = new JavaTickFixture()) {
             var t = new Ticks(f);
             t.start();
+            t.closeScreen();
             var connection = f.fixture.connection;
             var context = f.fixture.channel.pipeline().context(CultDecoder.NAME);
 
@@ -294,6 +296,7 @@ class UseItemTickRotationForwardTest {
         try (var f = new JavaTickFixture()) {
             var t = new Ticks(f);
             t.start();
+            t.closeScreen();
 
             ByteBuf use = t.use(1, YAW, PITCH);
             assertEquals(1, use.refCnt(), "the use is not held");
@@ -325,6 +328,7 @@ class UseItemTickRotationForwardTest {
         try (var f = new JavaTickFixture()) {
             var t = new Ticks(f);
             t.start();
+            t.closeScreen();
 
             t.use(1, YAW, PITCH);
             for (int i = 0; i < ForwardHold.MAX_PACKETS; i++) t.carry(i % 9);
@@ -430,6 +434,12 @@ class UseItemTickRotationForwardTest {
             frame.writeFloat(yaw).writeFloat(pitch);
             f.fixture.channel.writeInbound(frame);
             return frame;
+        }
+
+        /** The client closes a screen on a frame before the tick; not held. */
+        void closeScreen() {
+            receive(ServerboundPackets.CONTAINER_CLOSE, new ServerboundContainerClose(0));
+            forwarded();
         }
 
         void carry(int slot) {

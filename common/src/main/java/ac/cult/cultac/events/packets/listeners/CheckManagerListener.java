@@ -15,6 +15,7 @@ import ac.cult.cultac.checks.impl.movement.timer.TickTimer;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
+import ac.cult.cultac.checks.impl.prediction.runner.UnsentLook;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaAiStepSprint;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.checks.impl.vehicle.VehicleGround;
@@ -383,6 +384,13 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         setbacks.holdSafePosition();
         try {
             boolean lastSentLook = !packet.hasRotation() && keepsLastSentRotation(player, teleport);
+            UnsentLook unsentLook = player.checkManager.getSimulationProcessor().getUnsentLook();
+            if (packet.hasRotation()) {
+                unsentLook.rotationSent(packet.yaw());
+            } else if (lastSentLook && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)) {
+                unsentLook.turnedWithoutSending(player.xRot, player.yRot, state.lastSendPositionYaw);
+            }
+            unsentLook.tickMovementSent();
             handleFlying(
                     player,
                     position.x,
@@ -437,6 +445,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             event.replace(packet.withPosition(forwarded.x, forwarded.y, forwarded.z, false));
         }
         updatePassengerRotationPair(player, false, true);
+        player.checkManager.getSimulationProcessor().getUnsentLook().teleportAnswered();
         player.checkManager.dispatchPrePredictionReceive(event);
         applyTeleportResponse(
                 player, teleport, packet.yawOr(player.xRot), packet.pitchOr(player.yRot), packet.hasRotation());
@@ -1502,6 +1511,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             if (player.compensatedEntities.vehicles.hasClientVisiblePendingDismount()) {
                 player.compensatedEntities.vehicles.applyClientVisibleDismount();
             }
+            if (!player.isBedrockMovement()) player.compensatedEntities.onAcceptedPosition();
             Vec3 target = accepted.getTeleportData().getLocation();
             handleFlying(player, target.x, target.y, target.z, yaw, pitch, true, hasLook, hasLook, false, accepted);
             return;

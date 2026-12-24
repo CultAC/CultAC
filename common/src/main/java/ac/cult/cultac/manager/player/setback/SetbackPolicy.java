@@ -25,6 +25,7 @@ import java.util.function.BooleanSupplier;
  *       never one who is dead or not yet placed.
  *   <li>A setback in an unloaded chunk ticks nothing and resyncs fully.
  *   <li>A correction the client ignored is sent again; observe-only lets go of it and of the held stand-in move.
+ *   <li>Observe-only accepts a flagged movement in place of its violation setback: the tick commits the client's move.
  * </ul>
  */
 public final class SetbackPolicy {
@@ -121,7 +122,12 @@ public final class SetbackPolicy {
 
     /** As {@link #executeViolationSetback(PredictionResult)}, for a violation of {@code check}, or null. */
     public boolean executeViolationSetback(PredictionResult flagged, Check check) {
-        if (isExempt() || (check != null && check.isSwitchedOff())) return false;
+        if (check != null && check.isSwitchedOff()) return false;
+        if (player.isObserveOnly()) {
+            if (flagged != null && !withholdsSetbacks()) flagged.acceptInPlaceOfSetback();
+            return false;
+        }
+        if (isExempt()) return false;
         if (corrections.isPending()) { // Don't spam setbacks
             return false;
         }
@@ -164,7 +170,11 @@ public final class SetbackPolicy {
     }
 
     private boolean isExempt() {
-        if (player.isObserveOnly()) return true;
+        return player.isObserveOnly() || withholdsSetbacks();
+    }
+
+    /** Whether a setback is withheld for a reason other than observe-only. */
+    private boolean withholdsSetbacks() {
         // Not exempting spectators here because timer check for spectators is actually valid.
         // Player hasn't spawned yet
         if (safePositions.current() == null) return true;
