@@ -1937,6 +1937,13 @@ public class CompensatedWorld {
         return hasRecentClientFluidChanges(queryBox, RECENT_FLUID_WATER);
     }
 
+    /** {@link #hasRecentClientWaterChanges} for the block at {@code pos} alone. */
+    public boolean waterChangedRecently(BlockPos pos) {
+        long key = pos.asLong();
+        return recentClientFluidChanges.containsKey(key)
+                && (recentClientFluidChangeKinds.get(key) & RECENT_FLUID_WATER) != 0;
+    }
+
     public boolean hasRecentClientLavaChanges(SimpleCollisionBox queryBox) {
         return hasRecentClientFluidChanges(queryBox, RECENT_FLUID_LAVA);
     }

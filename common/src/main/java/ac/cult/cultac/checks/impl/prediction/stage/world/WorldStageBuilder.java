@@ -144,11 +144,13 @@ public class WorldStageBuilder {
 
         boolean poseBandOnly = isInWater == DesyncStatus.UNKNOWN && player.packetStateData.riptideLevel <= 0;
         if (minFluidState.isWaterTimingUncertain() || maxFluidState.isWaterTimingUncertain()) {
+            isInFlowingFluid = DesyncStatus.UNKNOWN;
+        }
+        if (minFluidState.leavesInWaterOpen() || maxFluidState.leavesInWaterOpen()) {
             poseBandOnly = player.packetStateData.riptideLevel <= 0
                     && !minFluidState.isWaterUntimed()
                     && !maxFluidState.isWaterUntimed();
-            isInWater = DesyncStatus.UNKNOWN;
-            isInFlowingFluid = DesyncStatus.UNKNOWN;
+            isInWater = poseInSettledWater(player, simulationContext) ? DesyncStatus.TRUE : DesyncStatus.UNKNOWN;
         }
         if (minFluidState.isLavaTimingUncertain() || maxFluidState.isLavaTimingUncertain()) {
             isInLava = DesyncStatus.UNKNOWN;
@@ -473,6 +475,14 @@ public class WorldStageBuilder {
         return state.isWaterUntimed() || state.isInWater();
     }
 
+    /** Whether the box Entity#baseTick samples, that of the pose the player ended the last tick in, is in settled water. */
+    private boolean poseInSettledWater(CultPlayer player, SimulationContext context) {
+        return context.getVehicle() == null
+                && !context.isPoseMayBeOutOfSwim()
+                && samplesPoseBox(player, context.getVersion())
+                && bodyFluid(player, context.getStart(), player.pose).isInSettledWater();
+    }
+
     /** The fluid Entity#baseTick finds in the box of {@code pose} at {@code from}. */
     private FluidState bodyFluid(CultPlayer player, Vec3 from, Pose pose) {
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
@@ -521,13 +531,15 @@ public class WorldStageBuilder {
 
     private DesyncStatus waterAt(CultPlayer player, SimpleCollisionBox body) {
         FluidState fluid = getFluidState(player, body.expand(-0.001), body.minY);
-        return fluid.isWaterTimingUncertain() ? DesyncStatus.UNKNOWN : DesyncStatus.fromBoolean(fluid.isInWater());
+        return fluid.leavesInWaterOpen() ? DesyncStatus.UNKNOWN : DesyncStatus.fromBoolean(fluid.isInWater());
     }
 
     private static boolean poseBoxDecidesSwim(CultPlayer player, SimulationContext context, boolean poseBandOnly) {
-        ClientVersion version = context.getVersion();
-        return poseBandOnly
-                && !player.isBedrockMovement()
+        return poseBandOnly && samplesPoseBox(player, context.getVersion());
+    }
+
+    private static boolean samplesPoseBox(CultPlayer player, ClientVersion version) {
+        return !player.isBedrockMovement()
                 && (version == ClientVersion.V_1_21_11 || version.isNewerThanOrEquals(ClientVersion.V_26_3));
     }
 
@@ -613,6 +625,13 @@ public class WorldStageBuilder {
         boolean waterTimingUncertain;
         boolean waterUntimed;
         boolean lavaTimingUncertain;
+        /** Whether the box is in water of a block that did not change recently, below one that did not either. */
+        boolean inSettledWater;
+
+        /** Whether a recent water change leaves Entity#isInWater open: any one block's water in the box sets it. */
+        private boolean leavesInWaterOpen() {
+            return waterTimingUncertain && !inSettledWater;
+        }
 
         /** Whether a shallow fluid leaves the ground jump; with {@code everyFluid}, only while no fluid is deep. */
         private boolean canGroundJumpFromFluid(boolean everyFluid) {
@@ -623,7 +642,7 @@ public class WorldStageBuilder {
     }
 
     private FluidState getFluidState(CultPlayer player, SimpleCollisionBox box, double entityBoundingBoxMinY) {
-        FluidState state = new FluidState(false, false, false, 0.0D, 0.0D, false, false, false);
+        FluidState state = new FluidState(false, false, false, 0.0D, 0.0D, false, false, false, false);
         state.setWaterTimingUncertain(player.compensatedWorld.hasRecentClientWaterChanges(box));
         state.setWaterUntimed(
                 state.isWaterTimingUncertain() && player.compensatedWorld.hasUntimedRecentClientWaterChanges(box));
@@ -650,6 +669,12 @@ public class WorldStageBuilder {
                 if (status) {
                     state.setMaxWaterHeight(
                             Math.max(state.getMaxWaterHeight(), getFluidHeightAboveMinY(depthMinY, fluidTop)));
+                    if (state.isWaterTimingUncertain()
+                            && !state.isInSettledWater()
+                            && !player.compensatedWorld.waterChangedRecently(pos)
+                            && !player.compensatedWorld.waterChangedRecently(pos.above())) {
+                        state.setInSettledWater(true);
+                    }
                 }
                 isInsideFluid = status;
             }
