@@ -221,7 +221,9 @@ public final class VelocityCandidates {
         // replace its falling/zero carry with a mandatory bounce from a probe.
         OptionalDouble requiredPostCollisionY =
                 player != null ? requiredPacketVisibleSlimeBounceY(result, collisionMovementY) : OptionalDouble.empty();
-        if (requiredPostCollisionY.isEmpty() && player != null) requiredPostCollisionY = risingMoveY(player, result);
+        if (requiredPostCollisionY.isEmpty() && player != null) {
+            requiredPostCollisionY = risingMoveY(player, result, collisionMovementY);
+        }
         if (requiredPostCollisionY.isPresent()) {
             diff = new Vec3(diff.x, requiredPostCollisionY.getAsDouble(), diff.z);
             if (withoutCurrent != null) withoutCurrent = new Vec3(withoutCurrent.x, diff.y, withoutCurrent.z);
@@ -442,9 +444,10 @@ public final class VelocityCandidates {
      * Before 26.2, SlimeBlock and BedBlock#updateEntityMovementAfterFallOn bounce only a falling deltaMovement
      * (SlimeBlock#bounceUp), so Entity#move keeps a rising one whether or not a ceiling clipped the move. Every other
      * Entity#getOnPosLegacy block runs Block#updateEntityMovementAfterFallOn, which zeroes the y of a clipped rising
-     * move.
+     * move. A rise no ceiling clipped shows its delta in {@code movedY}, which a delta modelled from an uncertain fluid
+     * may miss.
      */
-    private static OptionalDouble risingMoveY(CultPlayer player, PredictionResult result) {
+    private static OptionalDouble risingMoveY(CultPlayer player, PredictionResult result, double movedY) {
         SimulationContext context = result.getSimulationContext();
         if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_2)
                 || result.getInitialStartingVel() == null
@@ -455,7 +458,10 @@ public final class VelocityCandidates {
         if (!suppressesBounce(context)
                 && (BlockIds.is(onBlock, BlockIds.SLIME_BLOCK) || ClientBlockProperties.isBed(onBlock))) {
             double deltaY = travelledDeltaY(player, result);
-            return deltaY > 0.0D ? OptionalDouble.of(deltaY) : OptionalDouble.empty();
+            if (deltaY <= 0.0D) return OptionalDouble.empty();
+            if (!tracesVerticalClip(result, result.getValidMovements().getClosestTrace())
+                    || clippedVertically(result)) return OptionalDouble.of(deltaY);
+            return movedY > 0.0D ? OptionalDouble.of(movedY) : OptionalDouble.empty();
         }
         if (preCollisionVelocity(result).y <= 0.0D) return OptionalDouble.empty();
         return clippedVertically(result) ? OptionalDouble.of(0.0D) : OptionalDouble.empty();
