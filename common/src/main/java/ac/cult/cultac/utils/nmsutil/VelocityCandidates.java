@@ -662,7 +662,8 @@ public final class VelocityCandidates {
 
     /**
      * Whether the box of {@code trace}'s move rests on a block or a possible entity box after its vertical part, which
-     * Entity#collide resolves first (Direction#axisStepOrder), or at its end, where a step leaves it. Entity#collide
+     * Entity#collide resolves first (Direction#axisStepOrder), or at the client's end, where a step leaves it: the
+     * trace holds no LivingEntity#moveRelative input, which can alone take a step over its ledge. Entity#collide
      * clips a downward move only onto a collider's top, so after that clip the box cannot move down at all. The probe
      * continues the clipped move from 1.21.11: a query reaching only the collision epsilon below the
      * box can miss the collider it touches, as BlockCollisions keeps only shapes the query overlaps.
@@ -678,8 +679,10 @@ public final class VelocityCandidates {
                 ? Math.min(trace.preCollisionMovement().y - trace.position().y, -SimpleCollisionBox.COLLISION_EPSILON)
                 : -SimpleCollisionBox.COLLISION_EPSILON;
         SimpleCollisionBox start = context.getFromActualPose();
-        return stopsFall(player, start.copy().offset(trace.position()), probe)
-                || stopsFall(player, start.copy().offset(0.0D, trace.position().y, 0.0D), probe);
+        Vec3 moved = context.getEnd().subtract(context.getStart());
+        double y = trace.position().y;
+        return stopsFall(player, start.copy().offset(moved.x, y, moved.z), probe)
+                || stopsFall(player, start.copy().offset(0.0D, y, 0.0D), probe);
     }
 
     private static boolean stopsFall(CultPlayer player, SimpleCollisionBox box, double fall) {
