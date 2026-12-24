@@ -189,7 +189,15 @@ public class PacketEntity {
             int interpolatedTick,
             int localInterpolationTick,
             @Nullable Vec3 beforeLocalInterpolation,
-            boolean positionInexact) {}
+            boolean positionInexact,
+            @Nullable PacketEntityRideable.BaseTick baseTick) {}
+
+    @Nullable
+    PacketEntityRideable.BaseTick captureBaseTick() {
+        return null;
+    }
+
+    void restoreBaseTick(PacketEntityRideable.BaseTick state) {}
 
     RootState captureRootState() {
         return new RootState(
@@ -197,7 +205,8 @@ public class PacketEntity {
                 activeInterpolationClientTick,
                 localInterpolationClientTick,
                 positionBeforeLocalInterpolation,
-                trackedPositionInexact);
+                trackedPositionInexact,
+                captureBaseTick());
     }
 
     void restoreRootState(RootState state) {
@@ -206,6 +215,7 @@ public class PacketEntity {
         localInterpolationClientTick = state.localInterpolationTick();
         positionBeforeLocalInterpolation = state.beforeLocalInterpolation();
         trackedPositionInexact = state.positionInexact();
+        if (state.baseTick() != null) restoreBaseTick(state.baseTick());
     }
 
     /** While set, a replayed position is not the entity's; clearing it announces the position it is left at. */

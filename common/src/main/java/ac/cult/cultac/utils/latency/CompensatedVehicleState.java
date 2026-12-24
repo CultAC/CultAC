@@ -151,7 +151,7 @@ public final class CompensatedVehicleState implements Debuggable {
         else if (itemControlDecision) rootPaths.controlledTick(root);
         else
             rootPaths.uncontrolledTick(root, controlledBefore, () -> {
-                root.stepRootInterpolation(player);
+                ((PacketEntityRideable) root).baseTickAndInterpolate(player);
                 tickUncontrolledRootVelocity(root);
             });
 
@@ -1539,7 +1539,7 @@ public final class CompensatedVehicleState implements Debuggable {
 
             @Override
             public boolean explains(PacketEntity root) {
-                root.stepRootInterpolation(player);
+                ((PacketEntityRideable) root).baseTickAndInterpolate(player);
                 from = root.clientPhysicalPosition;
                 if (from == null) return false;
                 player.onGround = root.onGround;

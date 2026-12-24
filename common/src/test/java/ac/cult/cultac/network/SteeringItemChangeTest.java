@@ -32,11 +32,13 @@ import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
+import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
+import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.util.List;
@@ -454,6 +456,37 @@ class SteeringItemChangeTest {
             }
     }
 
+    /**
+     * Entity#baseTick pushes the mount with the currents where it stands, and Strider#floatStrider lifts it in lava,
+     * whoever steers it. Only the mount that followed the sync reaches the liquid.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_11,pig,water", "V_26_2,pig,water", "V_26_3,pig,water",
+        "V_1_21_11,strider,water", "V_26_2,strider,water", "V_26_3,strider,water",
+        "V_1_21_11,strider,lava", "V_26_2,strider,lava", "V_26_3,strider,lava"
+    })
+    void aLiquidMovesTheMountWhereItsStateIs(ClientVersion version, String type, String liquid) throws Exception {
+        for (boolean followed : new boolean[] {false, true}) {
+            try (var m = new Mount(type, version)) {
+                while (m.at.z < 1.48) m.ride(1);
+                m.liquid(liquid);
+                Vec3 near = m.at.subtract(0, 0, 0.25);
+                m.sync(near, true);
+                if (followed) m.path(near);
+                m.select(OTHER);
+                for (int tick = 0; tick < 5; tick++) m.away();
+                Vec3 ahead = new Vec3(0.5, FLOOR_Y, 2.5);
+                m.sync(ahead, true);
+                m.path(ahead);
+                for (int tick = 0; tick < 6; tick++) m.away();
+                m.select(ITEM);
+                m.ride(6);
+                m.assertClean();
+            }
+        }
+    }
+
     /** A sync the client {@code followed} or not, then a teleport, whose path hides where each state is. */
     private static void twoStatesOneTarget(Mount m, boolean followed) throws Exception {
         m.ride(8);
@@ -500,6 +533,9 @@ class SteeringItemChangeTest {
         private float progress;
         private boolean peeking;
         private float peek;
+        private String liquid;
+        private boolean inLava;
+        private final double height;
         private int steps;
         private boolean flagged;
         private String first = "";
@@ -521,6 +557,7 @@ class SteeringItemChangeTest {
                         })));
             }
             boolean pig = type.equals("pig");
+            height = pig ? 0.9F : 1.7F;
             speed = pig ? (float) (0.25 * 0.225) : (float) ((0.175F + 0.175F * (double) -0.34F) * 0.35F);
             f.player.xRot = 0;
             f.player.yRot = 0;
@@ -710,6 +747,27 @@ class SteeringItemChangeTest {
             if (steered) onGround = false;
         }
 
+        /** Flowing from the block behind into the one the mount left last. */
+        private void liquid(String name) {
+            BlockRegistry blocks = DataTables.defaults().registry();
+            int still = blocks.block("minecraft:" + name).defaultState();
+            f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, -1), still);
+            f.player.compensatedWorld.updateBlock(new BlockPos(0, FLOOR_Y, 0), blocks.with(still, "level", "2"));
+            for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff();
+            this.liquid = name;
+        }
+
+        private void currents() {
+            if (liquid == null) return;
+            var box = new SimpleCollisionBox(
+                    at.x - HALF_WIDTH, at.y, at.z - HALF_WIDTH, at.x + HALF_WIDTH, at.y + height, at.z + HALF_WIDTH, false);
+            Vec3 pushed = WaterCurrent.withNonPlayerCurrents(f.player, box, new Vec3(x, y, z));
+            x = pushed.x;
+            y = pushed.y;
+            z = pushed.z;
+            inLava = liquid.equals("lava") && at.z - HALF_WIDTH < 1;
+        }
+
         private void away() {
             aiStep(false);
             blockEntities(false);
@@ -735,8 +793,9 @@ class SteeringItemChangeTest {
             boolean ground = onGround;
             // LivingEntity#travelInAir: a controlled mount in the air moves with a tenth of its ridden speed.
             z += (ground ? speed * (0.21600002F / (0.6F * 0.6F * 0.6F)) : speed * 0.1F) + further;
-            at = at.add(x, 0, z);
-            onGround = y < 0;
+            double landed = Math.max(at.y + y, FLOOR_Y);
+            onGround = landed != at.y + y;
+            at = new Vec3(at.x + x, landed, at.z + z);
             y = ((onGround ? 0 : y) - 0.08) * (double) 0.98F;
             z *= ground ? GROUND_FRICTION : 0.91F;
             x *= ground ? GROUND_FRICTION : 0.91F;
@@ -749,6 +808,7 @@ class SteeringItemChangeTest {
         }
 
         private void aiStep(boolean steered) {
+            if (!reportsLast()) currents();
             boolean interpolates = steps > 0;
             if (interpolates) {
                 Vec3 shifted = target.add(at.x - steppedX, 0, at.z - steppedZ);
@@ -759,7 +819,10 @@ class SteeringItemChangeTest {
                 steppedZ = at.z;
             }
             // From 26.3 Entity#commonTick steps the path before LivingEntity#aiStep asks whether one is left.
-            if (reportsLast()) interpolates = steps > 0;
+            if (reportsLast()) {
+                interpolates = steps > 0;
+                currents();
+            }
             if (!interpolates && !steered) {
                 x *= 0.98;
                 z *= 0.98;
@@ -768,6 +831,11 @@ class SteeringItemChangeTest {
             if (Math.abs(x) < 0.003) x = 0;
             if (Math.abs(z) < 0.003) z = 0;
             if (Math.abs(y) < 0.003) y = 0;
+            if (inLava && !steered) {
+                x *= 0.5;
+                y = y * 0.5 + 0.05;
+                z *= 0.5;
+            }
         }
 
         private void assertClean() {

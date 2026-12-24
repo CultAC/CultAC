@@ -97,7 +97,7 @@ public final class JavaRemoteBlockEntityPass {
     private static void moveState(CultPlayer player, PacketEntity root, ClientBlockEntityPass pass) {
         if (!startsPass(root) || !mayReach(pass, root.getPossibleMovementCollisionBoxes())) return;
         var start = new JavaBlockEntityPass.EntityStart(root, start(root));
-        keep(player, start, JavaBlockEntityPass.runEntities(player, List.of(start), pass).getFirst().state(), pass);
+        keep(player, start, JavaBlockEntityPass.runEntities(player, List.of(start), pass).getFirst(), pass);
     }
 
     /** The Entity fields the root carries into the pass. */
@@ -117,9 +117,11 @@ public final class JavaRemoteBlockEntityPass {
     private static void keep(
             CultPlayer player,
             JavaBlockEntityPass.EntityStart entry,
-            JavaPassState result,
+            JavaBlockEntityPass.Result replay,
             ClientBlockEntityPass pass) {
         PacketEntity actor = entry.actor();
+        if (actor instanceof PacketEntityStrider strider) strider.commitFluidHeights(replay.fluidHeights());
+        JavaPassState result = replay.state();
         actor.blockEntityState = result;
         actor.deltaMovement = result.velocity();
         actor.onGround = result.onGround();
@@ -157,8 +159,7 @@ public final class JavaRemoteBlockEntityPass {
             ClientBlockEntityPass pass,
             int riderPass) {
         PacketEntity actor = entry.actor();
-        if (actor instanceof PacketEntityStrider strider) strider.commitFluidHeights(replay.fluidHeights());
-        keep(player, entry, replay.state(), pass);
+        keep(player, entry, replay, pass);
         if (!actor.passengers.isEmpty()) {
             var entities = player.compensatedEntities;
             // The riders of the player's own riding trees are positioned, and never push it.

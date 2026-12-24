@@ -19,6 +19,7 @@ import org.jetbrains.annotations.Nullable;
 
 public class PacketEntityStrider extends PacketEntityRideable {
     private boolean suffocating;
+    private boolean suffocatingModifier;
     private ClientFluidHeights fluidHeights = ClientFluidHeights.EMPTY;
     // LivingEntity#walkAnimation: WalkAnimationState's speed, its position before scaling, and the positionScale its
     // last update set.
@@ -109,6 +110,27 @@ public class PacketEntityStrider extends PacketEntityRideable {
         return suffocating;
     }
 
+    /** What Strider#tick set from the blocks and lava around the strider. */
+    record Warmth(boolean suffocating, boolean modifier, ClientFluidHeights fluidHeights) {}
+
+    @Override
+    BaseTick captureBaseTick() {
+        BaseTick base = super.captureBaseTick();
+        return new BaseTick(
+                base.position(), base.clientTick(), new Warmth(suffocating, suffocatingModifier, fluidHeights));
+    }
+
+    @Override
+    void restoreBaseTick(BaseTick state) {
+        super.restoreBaseTick(state);
+        suffocating = state.strider().suffocating();
+        fluidHeights = state.strider().fluidHeights();
+        if (suffocatingModifier == state.strider().modifier()) return;
+        suffocatingModifier = state.strider().modifier();
+        movementSpeed.setStriderSuffocating(suffocatingModifier);
+        refreshRiddenMovementSpeed();
+    }
+
     @Override
     protected void onBaseTick(CultPlayer player, Vec3 at) {
         if (!noAI) {
@@ -123,6 +145,7 @@ public class PacketEntityStrider extends PacketEntityRideable {
             suffocating = player.getClientVersion().isOlderThan(ClientVersion.V_26_1)
                     ? !warm || parent != null && parent.isSuffocating()
                     : !warm && (parent == null || parent.isSuffocating());
+            suffocatingModifier = suffocating;
             movementSpeed.setStriderSuffocating(suffocating);
             refreshRiddenMovementSpeed();
         }
