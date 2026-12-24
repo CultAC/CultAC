@@ -81,6 +81,78 @@ class MultiActionsOTeleportLookTest {
         }
     }
 
+    /** The answer names the yaw within half a turn of 0, the looks around it count the turns: the direction is the same. */
+    @Test
+    void anAnswerWithTheGivenYawWithoutItsWholeTurnsIsNoTurn() throws Exception {
+        for (boolean latest : new boolean[] {false, true}) {
+            for (float[] look : new float[][] {{SENT, GIVEN}, {-477.44992F, -117.449905F}, {-337.9499F, 22.050097F}}) {
+                try (var f = latest ? chestOpen(ProtocolVersion.MODEL, ClientVersion.V_26_3) : chestOpen()) {
+                    if (look[0] != SENT) look(f, look[0], PITCH);
+                    double before = violations(f);
+                    teleport(f, LOOK_RELATIVE, look[0], PITCH, AT, look[1], PITCH);
+                    move(f);
+                    assertEquals(before, violations(f), "latest " + latest + ", sent " + look[0]);
+                    look(f, look[0] + 1.0F, PITCH);
+                    assertEquals(before + 1, violations(f), "a turn after it, latest " + latest + ", sent " + look[0]);
+                }
+            }
+        }
+    }
+
+    /** The answer names the look the teleport gave, not the one the client held before it. */
+    @Test
+    void anAnswerWithAnotherYawTheTeleportGaveWithoutItsWholeTurnsIsNoTurn() throws Exception {
+        RelativeFlag none = new RelativeFlag(0);
+        for (boolean latest : new boolean[] {false, true}) {
+            for (float[] look : new float[][] {
+                {270.0F, 270.0F, -90.0F},
+                {540.0F, 540.0F, 180.0F},
+                {540.0F, 540.0F, -180.0F},
+                {0, 745.3F, 25.299988F},
+                {90.0F, 835.0F, 115.0F},
+                {-720.0F, 25.299988F, 25.3F}
+            }) {
+                boolean relative = look[0] != look[1];
+                try (var f = latest ? chestOpen(ProtocolVersion.MODEL, ClientVersion.V_26_3) : chestOpen()) {
+                    float held = relative ? look[1] - look[0] : SENT;
+                    if (held != SENT) look(f, held, PITCH);
+                    double before = violations(f);
+                    teleport(f, relative ? LOOK_RELATIVE : none, look[1], PITCH, AT, look[2], PITCH);
+                    move(f);
+                    assertEquals(before, violations(f), "latest " + latest + ", given " + look[1]);
+                }
+            }
+        }
+    }
+
+    @Test
+    void anAnswerWithinHalfATurnInAnotherDirectionIsATurn() throws Exception {
+        for (boolean latest : new boolean[] {false, true}) {
+            for (float answer : new float[] {GIVEN + 0.5F, GIVEN + 10.0F, GIVEN - 180.0F}) {
+                try (var f = latest ? chestOpen(ProtocolVersion.MODEL, ClientVersion.V_26_3) : chestOpen()) {
+                    teleport(f, LOOK_RELATIVE, SENT, PITCH, AT, answer, PITCH);
+                    move(f);
+                    assertEquals(1, violations(f), "latest " + latest + ", answer " + answer);
+                }
+            }
+            // The teleport turns the client to another direction, and the answer names the one it held before.
+            try (var f = latest ? chestOpen(ProtocolVersion.MODEL, ClientVersion.V_26_3) : chestOpen()) {
+                teleport(f, new RelativeFlag(0), 90.0F, PITCH, AT, GIVEN, PITCH);
+                move(f);
+                assertEquals(1, violations(f), "latest " + latest + ", the direction held before");
+            }
+        }
+    }
+
+    @Test
+    void anAnswerWithTheGivenYawAndAnotherPitchIsATurn() throws Exception {
+        try (var f = chestOpen()) {
+            teleport(f, LOOK_RELATIVE, SENT, PITCH, AT, GIVEN, GIVEN_PITCH);
+            move(f);
+            assertEquals(1, violations(f));
+        }
+    }
+
     @Test
     void aRelativeTeleportAnsweredWithTheLookItGivesIsNoTurn() throws Exception {
         for (boolean latest : new boolean[] {false, true}) {
