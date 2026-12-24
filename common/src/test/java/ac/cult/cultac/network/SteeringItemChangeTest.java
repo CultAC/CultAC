@@ -12,10 +12,13 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.Check;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsVehicle;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
+import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.events.packets.worldreader.PacketWorldReaderTwentySix;
+import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -23,11 +26,14 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
 import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockEvent;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.EntityDelta;
@@ -46,6 +52,7 @@ import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -560,6 +567,73 @@ class SteeringItemChangeTest {
         }
     }
 
+    /**
+     * Minecraft#handleKeybinds selects a slot after MultiPlayerGameMode#tick claimed one, so a tick can steer with the
+     * item before the client claims it. The claim comes with the next tick. Without one the mount is set back, and only a
+     * claimed item lets it go on.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "pig,V_1_21_11", "pig,V_26_2", "pig,V_26_3", "strider,V_1_21_11", "strider,V_26_2", "strider,V_26_3"
+    })
+    void aMountSteeredWithoutAClaimedItemIsSetBack(String type, ClientVersion version) throws Exception {
+        for (Between between : Between.values()) {
+            try (var m = new Mount(type, version)) {
+                m.ride(5);
+                m.select(OTHER);
+                m.ride(1);
+                m.assertClean();
+                if (between == Between.PAUSE) for (int tick = 0; tick < 30; tick++) m.away();
+                m.ride(1);
+                m.assertClean();
+                switch (between) {
+                    case NOTHING -> {}
+                    case PAUSE -> m.away();
+                    case REMOUNT -> m.mountAgain(MOUNT);
+                    case ANOTHER_MOUNT -> {
+                        m.f.addEntity(SECOND, "minecraft:" + type, m.at);
+                        m.f.equip(SECOND, EquipmentSlot.SADDLE, ItemUtil.modelItems().stack("minecraft:saddle", 1));
+                        m.mountAgain(SECOND);
+                    }
+                    case CORRECTION -> {
+                        m.f.player.getSetbackTeleportUtil().executeForceResync("test");
+                        m.answerCorrection();
+                    }
+                }
+                assertTrue(m.refused(), between.name());
+                assertTrue(m.isCorrected(), between.name());
+                assertEquals(0, m.f.player.checkManager.getCheck(BadPacketsVehicle.class).violations);
+                m.answerCorrection();
+                for (int tick = 0; tick < 3; tick++) assertTrue(m.refused(), between + " again");
+            }
+        }
+    }
+
+    private enum Between {
+        NOTHING,
+        PAUSE,
+        REMOUNT,
+        ANOTHER_MOUNT,
+        CORRECTION
+    }
+
+    /** A tick can claim the item at its start and another slot for an attack; both ways the item was claimed. */
+    @ParameterizedTest
+    @CsvSource({"pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_11", "strider,V_26_2"})
+    void aClaimedItemLetsTheMountGoOn(String type, ClientVersion version) throws Exception {
+        try (var m = new Mount(type, version)) {
+            m.ride(5);
+            for (int swap = 0; swap < 4; swap++) {
+                m.select(OTHER);
+                m.ride(2);
+                m.select(ITEM);
+                if (swap % 2 == 0) m.select(OTHER);
+                m.ride(1);
+            }
+            m.assertClean();
+        }
+    }
+
     /** A sync the client {@code followed} or not, then a teleport, whose path hides where each state is. */
     private static void twoStatesOneTarget(Mount m, boolean followed) throws Exception {
         m.ride(8);
@@ -604,6 +678,7 @@ class SteeringItemChangeTest {
         private String block;
         private int moves;
         private float progress;
+        private final List<ClientboundMoveVehicle> corrections = new ArrayList<>();
         private boolean peeking;
         private float peek;
         private String liquid;
@@ -619,6 +694,11 @@ class SteeringItemChangeTest {
 
         private Mount(String type, ClientVersion version, boolean besideShulker) throws Exception {
             f = new JavaTickFixture(ProtocolVersion.MODEL, version);
+            f.fixture.registrar.register(routes -> routes.send(
+                    ClientboundPackets.MOVE_VEHICLE, PacketListenerPriority.LOW, (event, player, packet) -> {
+                        corrections.add(packet);
+                        new PacketServerTeleport().onMoveVehicle(event, player, packet);
+                    }));
             if (besideShulker) {
                 // ClientLevel#tickEntities runs the entities in the order they were added.
                 f.addEntity(SHULKER, "minecraft:shulker", new Vec3(-0.5, FLOOR_Y, 1.5));
@@ -663,6 +743,36 @@ class SteeringItemChangeTest {
                     EquipmentSlot.SADDLE,
                     on ? ItemUtil.modelItems().stack("minecraft:saddle", 1) : SimItemStack.EMPTY);
             f.pongThrough(f.player.lastTransactionSent.get());
+        }
+
+        /** One steered client tick; whether its move stays from the server. */
+        private boolean refused() {
+            var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, onGround, false, false, true);
+            f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+            boolean cancelled = f.moveVehicle(at, 0, 0, onGround).isCancelled();
+            f.tickEnd();
+            return cancelled;
+        }
+
+        /** An answer to the correction, which ClientPacketListener#handleMoveVehicle gives for a mount the rider steers. */
+        private void answerCorrection() {
+            f.pongThrough(f.player.lastTransactionSent.get());
+            Vec3d to = corrections.getLast().position();
+            f.moveVehicle(new Vec3(to.x(), to.y(), to.z()), 0, 0, onGround);
+        }
+
+        private boolean isCorrected() {
+            var setback = f.player.getSetbackTeleportUtil().getRequiredSetBack();
+            return setback != null && !setback.isComplete();
+        }
+
+        private void mountAgain(int mount) {
+            f.setPassengers(MOUNT, List.of());
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 2; tick++) f.tick(new Vec3(f.player.x, f.player.y, f.player.z), false);
+            f.setPassengers(mount, List.of(f.player.entityID));
+            f.pongThrough(f.player.lastTransactionSent.get());
+            for (int tick = 0; tick < 4; tick++) f.rideTick();
         }
 
         private void secondRider() {

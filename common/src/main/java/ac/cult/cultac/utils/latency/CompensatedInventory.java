@@ -1141,6 +1141,7 @@ public class CompensatedInventory extends CultProcessor implements CheckListener
     public void onSetCarriedItem(
             PacketReceiveEvent<ServerboundSetCarriedItem> event, CultPlayer player, ServerboundSetCarriedItem packet) {
         selectHotbarSlot(packet.slot());
+        player.compensatedEntities.vehicles.onSlotClaimed();
         unsentSlotDrop.carried(packet.slot() + Inventory.HOTBAR_OFFSET, player.packetStateData.acceptedClientTick);
         player.compensatedWorld.unsentSlotStart().carried(packet.slot());
         // A claim after the tick's first cannot name a slot the previous Player#tick saw.

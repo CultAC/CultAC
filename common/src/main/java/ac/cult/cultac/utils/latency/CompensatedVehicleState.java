@@ -1,5 +1,6 @@
 package ac.cult.cultac.utils.latency;
 
+import ac.cult.blocksim.data.ItemDefinition;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl;
 import ac.cult.cultac.bedrock.prediction.integration.BedrockVehiclePredictionState;
@@ -45,6 +46,7 @@ import java.util.List;
 import org.jetbrains.annotations.Nullable;
 
 public final class CompensatedVehicleState implements Debuggable {
+    private static final int MAX_UNCLAIMED_STEER_TICKS = 2;
     private static final String DEBUG_NAME = "Buffer";
     private static final int VEHICLE_SWITCH_BUFFER_CLIENT_TICKS = 5;
     private static final double VEHICLE_SWITCH_BUFFER_MAX = 0.20D;
@@ -72,6 +74,10 @@ public final class CompensatedVehicleState implements Debuggable {
     private PacketEntity itemControlRoot;
     private boolean itemControlDecision;
     private final ClientRootPaths rootPaths;
+    /** The ticks that steered an item-controlled mount since the client last claimed a slot with its item. */
+    private int unclaimedSteerTicks;
+    /** Whether a slot the client claimed in this client tick holds the mount's item. */
+    private boolean steeringItemClaimed;
     /** Whether a movement packet is being applied as to a root the rider does not control. */
     private boolean handlesAsUncontrolled;
 
@@ -140,7 +146,10 @@ public final class CompensatedVehicleState implements Debuggable {
             itemControlDecisionTick = player.packetStateData.acceptedClientTick;
             itemControlRoot = root;
             itemControlDecision = player.packetStateData.clientTickVehicleMoveThisClientTick;
+            if (steeringItemClaimed || holdsSteeringItem(root)) unclaimedSteerTicks = 0;
+            else if (itemControlDecision) unclaimedSteerTicks++;
         }
+        steeringItemClaimed = false;
         if (!player.isBedrockMovement()
                 && rootTicked
                 && root.isLivingEntity()
@@ -1575,16 +1584,37 @@ public final class CompensatedVehicleState implements Debuggable {
         }
     }
 
+    /** Call when the client claims a slot: a tick claims one at its start and may claim another for an attack or a use. */
+    public void onSlotClaimed() {
+        PacketEntity root = getVelocityMovementVehicle();
+        steeringItemClaimed |= root != null && isItemControlledVehicleType(root) && holdsSteeringItem(root);
+    }
+
+    /**
+     * Whether the client can have steered {@code vehicle} in this tick. Minecraft#handleKeybinds selects a slot after
+     * MultiPlayerGameMode#tick claimed one, so a tick can steer with an item its claimed slot does not hold.
+     */
+    public boolean maySteerWithItem(PacketEntity vehicle) {
+        if (player.isBedrockMovement()
+                || !isItemControlledVehicleType(vehicle)
+                || steeringItemClaimed
+                || holdsSteeringItem(vehicle)) return true;
+        return unclaimedSteerTicks < MAX_UNCLAIMED_STEER_TICKS
+                && player.getInventory().hasClientSelectableHandItem(steeringItem(vehicle));
+    }
+
+    private static ItemDefinition steeringItem(PacketEntity vehicle) {
+        return vehicle.type == EntityTypeIds.PIG
+                ? ItemTypes.CARROT_ON_A_STICK
+                : ItemTypes.WARPED_FUNGUS_ON_A_STICK;
+    }
+
     /**
      * Whether the hand MultiPlayerGameMode#tick last reported steers {@code vehicle}: once the tick's movement arrives,
      * the hand its client tick began with, since a tick that begins with another hand reports it first.
      */
     private boolean holdsSteeringItem(PacketEntity vehicle) {
-        return player.getInventory()
-                .hasClientSelectedHandItem(
-                        vehicle.type == EntityTypeIds.PIG
-                                ? ItemTypes.CARROT_ON_A_STICK
-                                : ItemTypes.WARPED_FUNGUS_ON_A_STICK);
+        return player.getInventory().hasClientSelectedHandItem(steeringItem(vehicle));
     }
 
     /**

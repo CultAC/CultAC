@@ -772,6 +772,10 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         // another entity, even one the player controls.
         boolean clientRoot = root != null && root.getRiding() == null;
         boolean tickMove = fromClientTick && clientRoot && canMove && !teleport.isTeleport();
+        if (tickMove && !vehicles.maySteerWithItem(root)) {
+            setbacks.executeForceResync("mount steered without its item");
+            tickMove = false;
+        }
         if (!teleport.isTeleport() && !tickMove) {
             rejectVehicleMove(event, player, packet, clientRoot ? root : null, root, fromClientTick);
             return;
