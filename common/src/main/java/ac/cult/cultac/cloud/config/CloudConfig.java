@@ -74,9 +74,9 @@ public final class CloudConfig {
 
     private static final int MAX_BODY = 4 << 20;
     /** How long a kind of problem that came back stays unlogged. */
+    private static final long QUIET_NANOS = TimeUnit.MINUTES.toNanos(10);
     /** How long a return to the server's own files that failed waits before it is tried again. */
     static final long RETURN_NANOS = TimeUnit.MINUTES.toNanos(1);
-    private static final long QUIET_NANOS = TimeUnit.MINUTES.toNanos(10);
 
     private static final int MAX_LOGGED = 300;
 
