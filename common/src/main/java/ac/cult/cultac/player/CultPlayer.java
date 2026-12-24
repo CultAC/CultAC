@@ -1479,6 +1479,21 @@ public class CultPlayer implements GrimUser {
     }
 
     /**
+     * {@link #canPlayerFitWithinBlocksAndEntitiesWhen} for the crouching pose with every border the client can hold.
+     * Call on this player's packet thread only: the query uses per-player scratch boxes.
+     */
+    public boolean crouchCertainlyFits(double x, double y, double z) {
+        return canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, x, y, z)
+                && !outsideBorderMayCollide(fitBox, x, z);
+    }
+
+    private boolean outsideBorderMayCollide(SimpleCollisionBox box, double x, double z) {
+        return !isBedrockMovement()
+                && getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
+                && checkManager.getWorldBorder().mayCollide(x, z, box);
+    }
+
+    /**
      * Whether the {@code newPose} box at the position may fit within blocks and entities: false when blocks or an
      * entity at each of its possible positions overlap it.
      * Call on this player's packet thread only: the query uses per-player scratch boxes.
@@ -1540,8 +1555,8 @@ public class CultPlayer implements GrimUser {
     }
 
     /**
-     * {@link #canPlayerFitWithinBlocksAndEntitiesWhen} for the crouching pose where the crouching box at the position
-     * is known to be empty of blocks: only its entity and outside-border parts are left to test.
+     * {@link #crouchCertainlyFits} where the crouching box at the position is known to be empty of blocks: only its
+     * entity and outside-border parts are left to test.
      * Call on this player's packet thread only: the query uses per-player scratch boxes.
      */
     public boolean crouchFitsGivenBlocksEmpty(double x, double y, double z) {
@@ -1549,7 +1564,7 @@ public class CultPlayer implements GrimUser {
         SimpleCollisionBox box = GetBoundingBox.getBoundingBoxFromPosAndSize(
                         fitBox, x, y, z, Pose.CROUCHING.width * getScale(), Pose.CROUCHING.height * getScale())
                 .expand(-1.0E-7D);
-        return hasNoEntityCollision(box) && !outsideBorderCollides(box, x, z);
+        return hasNoEntityCollision(box) && !outsideBorderMayCollide(box, x, z);
     }
 
     /**

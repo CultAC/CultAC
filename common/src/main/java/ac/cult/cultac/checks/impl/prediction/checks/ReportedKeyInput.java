@@ -370,7 +370,7 @@ public final class ReportedKeyInput {
         boolean scanned = player.checkManager.getWorldBorder().hasClockIndependentDiameter();
         boolean crouchFits = scanned
                 ? player.crouchFitsGivenBlocksEmpty(from.x, from.y, from.z)
-                : player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z);
+                : player.crouchCertainlyFits(from.x, from.y, from.z);
         if (context.isLastSneaking()) return crouchFits ? slows(out, sneaking) : slows(out, sneaking, 1.0F);
         if (player.isInBed
                 || !(scanned

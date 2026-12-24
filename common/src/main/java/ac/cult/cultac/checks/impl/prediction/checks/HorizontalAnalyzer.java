@@ -136,7 +136,7 @@ public class HorizontalAnalyzer implements EngineCheck {
         if (isSlowed
                 && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_14)
                 && pose != Pose.SWIMMING
-                && !player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z)) {
+                && !player.crouchCertainlyFits(from.x, from.y, from.z)) {
             isSlowed = false;
         }
         // LocalPlayer#aiStep crouches a player in water only when Entity#updateSwimming, which needs the sprint flag,
@@ -144,7 +144,7 @@ public class HorizontalAnalyzer implements EngineCheck {
         if (isSlowed
                 && result.getSimulationContext().getWorldData().getInWater() != DesyncStatus.FALSE
                 && (player.sprintState.flagBeforeAiStep()
-                        || !player.canPlayerFitWithinBlocksAndEntitiesWhen(Pose.CROUCHING, from.x, from.y, from.z))) {
+                        || !player.crouchCertainlyFits(from.x, from.y, from.z))) {
             isSlowed = false;
         }
         // FluidPush grants the on-foot current as a radius around the prediction, which does not keep the residual
