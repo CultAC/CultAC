@@ -363,6 +363,48 @@ class VisibilityRejectionRollbackTest {
         }
     }
 
+    /** Minecraft#handleKeybinds breaks and uses with one hit result, picked before either. */
+    @Test
+    void aUseOfTheBlockItsTickBrokeIsAgainstThatBlockWithTheStackAUseEmptied() throws Exception {
+        try (var setup = lastBlockUsedThenTorchBroken()) {
+            var air = setup.player.checkManager.getCheck(AirLiquidPlace.class);
+            assertTrue(setup.use(Hand.MAIN_HAND, TORCH, Direction.UP, new Vec3d(.5, .625, .5), 3));
+            assertEquals(0, air.violations);
+        }
+    }
+
+    /** Minecraft#tick picks again, and the broken block is no longer there to pick. */
+    @Test
+    void aUseInALaterTickOfTheBlockThatBrokeFlagsWithTheStackAUseEmptied() throws Exception {
+        try (var setup = lastBlockUsedThenTorchBroken()) {
+            var air = setup.player.checkManager.getCheck(AirLiquidPlace.class);
+            setup.tickEnd();
+            assertFalse(setup.use(Hand.MAIN_HAND, TORCH, Direction.UP, new Vec3d(.5, .625, .5), 3));
+            assertTrue(air.violations > 0);
+        }
+    }
+
+    private static final BlockPos TORCH = new BlockPos(3, 64, -2);
+
+    private static Setup lastBlockUsedThenTorchBroken() throws Exception {
+        var setup = new Setup();
+        setup.visibilityOff();
+        setup.player.checkManager.getCheck(BreakVisibility.class).setEnabled(false);
+        setup.player.checkManager.getCheck(AirLiquidPlace.class).setEnabled(true);
+        setup.serverHeld("stone", 1);
+        BlockPos legal = new BlockPos(2, 63, -3);
+        setup.block(legal, "stone");
+        setup.block(TORCH.below(), "stone");
+        setup.block(TORCH, "torch");
+        assertTrue(setup.use(Hand.MAIN_HAND, legal, Direction.UP, new Vec3d(.5, 1, .5), 1));
+        assertTrue(setup.player.getInventory().getHeldItem().isEmpty(), "the client's");
+        setup.tickEnd();
+        setup.fixture.forward(
+                setup.encode(new ServerboundPlayerAction(PlayerAction.START_DESTROY_BLOCK, TORCH, Direction.UP, 2)));
+        assertEquals(state("air"), setup.player.compensatedWorld.getBlockStateIdAt(TORCH));
+        return setup;
+    }
+
     private static final BlockPos SNOW = new BlockPos(2, 64, -3);
 
     @Test
