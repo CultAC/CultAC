@@ -82,6 +82,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityNautilus;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.inventory.InventoryClick;
 import ac.cult.cultac.utils.inventory.ItemTypes;
+import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.VectorUtils;
@@ -345,6 +346,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             // Rot follows Entity#positionRider, which may have turned it since.
             if (packet.hasRotation() && !passengerRotation) player.lookPlaceRecheck.yawKnown(packet.yaw());
             player.lookPlaceRecheck.tickEnded();
+            player.clientFluidShapes.clicksEnded();
             player.blockActionReconciler.clientTickEnded();
             player.bundleDrops.movementSent(player);
             laterMovementThisClientTick = state.sentPositionCache.tickSentMovement()
@@ -1316,27 +1318,73 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             SimItemStack restartStack = restart ? player.getInventory().getHandItem(packet.hand()) : null;
             // The blocks of a use the server does not receive stay the server's.
             boolean entersWorld = reachesServer(event, player) || player.isBedrockMovement();
-            var applied = entersWorld
-                    ? PlaceHandler.handleQueuedUseItem(player, packet)
-                    : PlaceHandler.handleWithheldUseItem(player, packet);
-            int batch = player.compensatedWorld.clientPredictionSequence();
+            var use = new PredictedUse(player, packet, entersWorld);
+            use.predict();
+            player.clientFluidShapes.onSuccess(use::predictAgain);
             player.lastBlockPlaceUseItem = System.currentTimeMillis();
             player.checkManager.dispatchReceiveHandlers(event);
             if (reachesServer(event, player)) {
                 ForwardHold.Settlement settlement = forwarded -> {
                     if (forwarded) player.blockActionReconciler.forwarded(packet.sequence());
-                    else if (applied != null) player.blockActionReconciler.rejectUse(packet, applied, batch);
+                    else use.reject();
                 };
                 if (!player.user.getCultConnection().forwardHold().whenSettled(settlement)) settlement.settled(true);
                 if (restart)
                     player.clientItemUse.restarted(
                             packet.hand(), restartStack, packet.sequence(), player.packetStateData.acceptedClientTick);
-            } else if (applied != null) {
-                if (entersWorld) player.blockActionReconciler.rejectUse(packet, applied, batch);
-                else player.blockActionReconciler.rejectUse(packet, applied);
+            } else {
+                use.reject();
             }
         } finally {
             endPacket(player);
+        }
+    }
+
+    /** A use_item's prediction and the correction a use the server does not receive needs. */
+    private static final class PredictedUse {
+        private final CultPlayer player;
+        private final ServerboundUseItem packet;
+        private final SimItemStack held;
+        private boolean entersWorld;
+        private ClientBlockActions.Prediction applied;
+        private int batch;
+        private boolean rejected;
+
+        PredictedUse(CultPlayer player, ServerboundUseItem packet, boolean entersWorld) {
+            this.player = player;
+            this.packet = packet;
+            this.held = ItemUtil.copy(player.getInventory().getHandItem(packet.hand()));
+            this.entersWorld = entersWorld;
+        }
+
+        void predict() {
+            applied = entersWorld
+                    ? PlaceHandler.handleQueuedUseItem(player, packet)
+                    : PlaceHandler.handleWithheldUseItem(player, packet);
+            batch = player.compensatedWorld.clientPredictionSequence();
+        }
+
+        void predictAgain() {
+            if (entersWorld
+                    && !player.compensatedWorld.repeatPrediction(
+                            batch, packet.sequence(), () -> applied = PlaceHandler.repeatUseItem(player, packet))) {
+                // The client has the server's blocks back, and the stack its use left until the server sends another.
+                if (!held.matches(player.getInventory().getHandItem(packet.hand()))) return;
+                entersWorld = false;
+            }
+            if (!entersWorld) applied = PlaceHandler.handleWithheldUseItem(player, packet);
+            if (rejected) reject();
+        }
+
+        void reject() {
+            rejected = true;
+            if (applied == null) return;
+            if (player.isObserveOnly()) {
+                player.blockActionReconciler.forwarded(packet.sequence());
+                return;
+            }
+            if (entersWorld) player.blockActionReconciler.rejectUse(packet, applied, batch);
+            else player.blockActionReconciler.rejectUse(packet, applied);
         }
     }
 
@@ -1349,6 +1397,10 @@ public class CheckManagerListener implements OpaqueReceiveListener {
     public static void processClientTickEndReceive(PacketReceiveEvent<?> event, CultPlayer player) {
         if (event.getPhase() != ConnectionPhase.PLAY) return;
         player.lookPlaceRecheck.tickEnded();
+        // A tick end made for a stalled client says nothing of the packets still on their way.
+        if (event.isSynthetic()) player.clientFluidShapes.interrupted();
+        else player.clientFluidShapes.clicksEnded();
+        if (!event.isSynthetic()) player.useSwing.tickEnded();
         player.blockActionReconciler.clientTickEnded();
         player.compensatedEntities.vehicles.onSlotTickEnd();
         player.compensatedWorld.unsentSlotStart().tickEnded();
@@ -1640,6 +1692,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         public void handle(PacketReceiveEvent event, CultPlayer player, Object packet) {
             if (event.getPhase() != ConnectionPhase.PLAY) return;
             if (packet instanceof ServerboundSwing swing) {
+                if (player.useSwing.swung(swing.hand())) player.clientFluidShapes.swung(swing.hand());
+                else player.clientFluidShapes.maySwing();
                 player.serverSwingEcho.classify(swing.hand(), player.lastTransactionReceived.get());
             }
             if (!player.isBedrockMovement() && sentAfterAiStepStart(packet)) onAiStepStarted(player);
@@ -1648,12 +1702,25 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             // The checks of a dig read the level an earlier tick's START left.
             var declared = player.compensatedWorld.declaredPlacements();
             if (packet instanceof ServerboundPlayerAction dig) {
+                // Before the dig's own prediction takes the next sequence.
+                player.clientFluidShapes.clicksEnded();
+                player.useSwing.dug(dig);
                 player.compensatedWorld.unsentSlotStart().dug(dig);
                 declared.dug(dig);
             } else if (packet instanceof ServerboundUseItemOn
                     || packet instanceof ServerboundUseItem
                     || packet instanceof ServerboundInteract interact && interact.action() != InteractAction.ATTACK) {
                 declared.used();
+            }
+            if (packet instanceof ServerboundUseItemOn use) {
+                player.clientFluidShapes.using(use.hand(), true);
+                player.useSwing.using(use.blockPosition());
+            } else if (packet instanceof ServerboundUseItem use) {
+                player.clientFluidShapes.using(use.hand(), false);
+                player.useSwing.using(null);
+            } else if (packet instanceof ServerboundInteract) {
+                player.clientFluidShapes.interrupted();
+                player.useSwing.clickedEntity();
             }
             player.checkManager.dispatchEarlyReceive(event);
             // An early cancel ends this packet's dispatch before the ordinary route.

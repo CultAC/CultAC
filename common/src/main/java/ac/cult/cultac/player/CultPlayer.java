@@ -47,6 +47,8 @@ import ac.cult.cultac.protocol.value.GameMode;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.MessageUtil;
 import ac.cult.cultac.utils.anticheat.NettyScheduler;
+import ac.cult.cultac.utils.blockplace.ClientFluidShapes;
+import ac.cult.cultac.utils.blockplace.UseSwing;
 import ac.cult.cultac.utils.blockplace.LookPlaceRecheck;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
 import ac.cult.cultac.utils.data.BoatData;
@@ -251,6 +253,8 @@ public class CultPlayer implements GrimUser {
     public final ac.cult.cultac.utils.latency.BlockActionReconciler blockActionReconciler =
             new ac.cult.cultac.utils.latency.BlockActionReconciler(this);
     public final LookPlaceRecheck lookPlaceRecheck = new LookPlaceRecheck(this);
+    public final ClientFluidShapes clientFluidShapes = new ClientFluidShapes(this);
+    public final UseSwing useSwing = new UseSwing(this);
     public long rawTransactionPing = 0;
     public long lastTransSent = 0;
 

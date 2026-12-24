@@ -178,7 +178,8 @@ public final class ClientBlockActions {
         }
         var item = player.getInventory().getHandItem(hand);
         boolean wasUsingItem = player.isClientUsingItem();
-        var prediction = predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot);
+        var prediction = player.clientFluidShapes.predict(
+                hand, () -> predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot));
         apply(player, prediction, null);
         var result = prediction.result();
         if (!wasUsingItem
@@ -200,7 +201,8 @@ public final class ClientBlockActions {
     public static @Nullable Prediction useWithheld(CultPlayer player, Hand hand) {
         if (player.getInventory().getHandItem(hand).is("minecraft:trident")) return null;
         boolean wasUsingItem = player.isClientUsingItem();
-        var prediction = predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot);
+        var prediction = player.clientFluidShapes.predict(
+                hand, () -> predict(player, new SimAction.Use(hand(hand)), player.xRot, player.yRot));
         var result = prediction.result();
         if (result.decline() != null) return prediction;
         // MultiPlayerGameMode#useItem sets the held item the use transformed to until the correction restores it.
@@ -446,7 +448,8 @@ public final class ClientBlockActions {
                 active,
                 new SimPlayer.Sight(
                         new Vec3(player.x, player.y + player.getEyeHeight(), player.z),
-                        player.compensatedEntities.getSelf().getBlockInteractionRange()),
+                        player.compensatedEntities.getSelf().getBlockInteractionRange(),
+                        player.clientFluidShapes::lookUp),
                 new EntityCollisionContext(
                         player.boundingBox.minY,
                         player.isServerShiftKeyDown(),

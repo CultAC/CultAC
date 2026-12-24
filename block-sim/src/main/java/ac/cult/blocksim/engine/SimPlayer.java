@@ -1,6 +1,7 @@
 package ac.cult.blocksim.engine;
 
 import ac.cult.blocksim.interaction.Hand;
+import java.util.function.Predicate;
 
 /** Proven tick state and action-local hands. It never reads a server player. */
 public final class SimPlayer {
@@ -17,7 +18,12 @@ public final class SimPlayer {
     }
     private final State state;
     private final SimInventory inventory;
-    public record Sight(Vec3 eyePosition, double blockInteractionRange) { }
+    /** {@code wholeBlockFluids}: the fluid states this client's raycasts hit as whole blocks; see {@link FluidQueries#shape}. */
+    public record Sight(Vec3 eyePosition, double blockInteractionRange, Predicate<SimFluidState> wholeBlockFluids) {
+        public Sight(Vec3 eyePosition, double blockInteractionRange) {
+            this(eyePosition, blockInteractionRange, fluid -> false);
+        }
+    }
     private final Sight sight;
     private final EntityCollisionContext collision;
     public record Movement(boolean fallFlying) { }
