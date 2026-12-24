@@ -52,6 +52,7 @@ import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.nmsutil.JavaCollisionState;
 import ac.cult.cultac.utils.nmsutil.NativeBlockCollisionHelper;
 import ac.cult.cultac.utils.nmsutil.RiptideUtil;
+import ac.cult.cultac.utils.nmsutil.SneakEdgeBackoff;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.List;
@@ -69,7 +70,7 @@ public class WorldStageBuilder {
     private static final List<Direction.Axis> Y_Z_X = List.of(Direction.Axis.Y, Direction.Axis.Z, Direction.Axis.X);
     private static final List<Direction.Axis> Y_X_Z = List.of(Direction.Axis.Y, Direction.Axis.X, Direction.Axis.Z);
     /** Never written: StuckEdgeData has no mutating caller. */
-    private static final StuckEdgeData NOT_ON_EDGE = new StuckEdgeData(false, false, false, false, false);
+    private static final StuckEdgeData NOT_ON_EDGE = new StuckEdgeData(false, false, false, false, false, false);
     /** Never written: BubbleColumnData has no mutating caller. */
     private static final BubbleColumnData NO_BUBBLE_COLUMN = new BubbleColumnData(0, 0, 0, 0);
     private static final IntPredicate IS_BUBBLE_COLUMN = state -> BlockIds.is(state, BlockIds.BUBBLE_COLUMN);
@@ -1245,7 +1246,16 @@ public class WorldStageBuilder {
 
             boolean zeroHorizBug = target.x == 0 && target.z == 0 && (isEast || isWest || isNorth || isSouth);
 
-            return new StuckEdgeData(isNorth, isSouth, isEast, isWest, zeroHorizBug);
+            boolean gap = !isEast
+                    && !isWest
+                    && !isNorth
+                    && !isSouth
+                    && (SneakEdgeBackoff.meetsGap(player, player.boundingBox, posX, true)
+                            || SneakEdgeBackoff.meetsGap(player, player.boundingBox, negX, true)
+                            || SneakEdgeBackoff.meetsGap(player, player.boundingBox, posZ, false)
+                            || SneakEdgeBackoff.meetsGap(player, player.boundingBox, negZ, false));
+
+            return new StuckEdgeData(isNorth, isSouth, isEast, isWest, zeroHorizBug, gap);
         }
         return NOT_ON_EDGE;
     }

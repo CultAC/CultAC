@@ -856,6 +856,29 @@ public final class SneakEdgeBackoff {
         return new Vec3(deltaX, delta.y, deltaZ);
     }
 
+    /**
+     * Whether a move along one horizontal axis of at most {@code reach} can end where Player#canFallAtLeast holds: just
+     * past one of the supports it leaves, before the next one holds the box.
+     */
+    public static boolean meetsGap(CultPlayer player, SimpleCollisionBox box, double reach, boolean xAxis) {
+        float maxDownStep = player.getMaxUpStep();
+        SimpleCollisionBox swept = new SimpleCollisionBox(
+                box.minX, box.minY - maxDownStep, box.minZ, box.maxX, box.minY, box.maxZ);
+        swept.expandToCoordinate(xAxis ? reach : 0.0D, 0.0D, xAxis ? 0.0D : reach);
+        List<SimpleCollisionBox> supports = new ArrayList<>();
+        Collisions.getCollisionBoxes(player, swept, supports, false, box.minY);
+        SimpleCollisionBox probe = new SimpleCollisionBox();
+        for (int i = 0, size = supports.size(); i < size; i++) {
+            SimpleCollisionBox support = supports.get(i);
+            double left = xAxis
+                    ? reach > 0.0D ? support.maxX - box.minX : support.minX - box.maxX
+                    : reach > 0.0D ? support.maxZ - box.minZ : support.minZ - box.maxZ;
+            if (!(left * reach > 0.0D) || !(Math.abs(left) < Math.abs(reach))) continue;
+            if (canFallAtLeast(player, box, probe, xAxis ? left : 0.0D, xAxis ? 0.0D : left, maxDownStep)) return true;
+        }
+        return false;
+    }
+
     /** Player#canFallAtLeast: nothing collides in the slab {@code minHeight} below the moved box's feet. */
     private static boolean canFallAtLeast(
             CultPlayer player,

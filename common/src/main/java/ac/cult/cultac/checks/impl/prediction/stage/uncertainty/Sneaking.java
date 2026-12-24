@@ -22,8 +22,8 @@ public class Sneaking implements UncertaintyHandler {
         StuckEdgeData lastOnEdge = lastResult == null
                 ? null
                 : lastResult.getSimulationContext().getWorldData().getSneak();
-        return (lastOnEdge == null || !lastOnEdge.isOnEdge())
-                && !context.getWorldData().getSneak().isOnEdge();
+        StuckEdgeData thisEdge = context.getWorldData().getSneak();
+        return (lastOnEdge == null || !lastOnEdge.isOnEdge()) && !thisEdge.isOnEdge() && !thisEdge.isGap();
     }
 
     @Override
@@ -42,6 +42,19 @@ public class Sneaking implements UncertaintyHandler {
         // ClientPacketListener#handleSetEntityMotion replaces deltaMovement, so no velocity an earlier edge hid remains.
         PredVector replaced = result.getInitialStartingVel();
         if (replaced != null && replaced.isKnockback() && !thisEdge.isOnEdge()) return start;
+
+        if (thisEdge.isGap() && (lastOnEdge == null || !lastOnEdge.isOnEdge())) {
+            if (!carried(lastResult, start) && !hidesNothing(lastResult, lastOnEdge, start)) return start;
+            // Player#maybeBackOffFromEdge reads the delta itself, without the unsent move PointThree adds to it. The
+            // shift is the accepted move's for every end tested, which keeps the extents around the shifted start.
+            Vec3 delta = start.vectorBeforeFirstReason(UncertaintyHelper.CIRCULAR);
+            PredVector exact = start.withXYZOrSelf(delta.x, start.y, delta.z, "Sneaking gap");
+            double[] shift = SneakEdgeBackoff.backOffShift(
+                    player, context, lastResult, result.getInitialStartingVel(), exact, result.getTarget());
+            return shift != null && SneakEdgeBackoff.reproducesMove(shift)
+                    ? SneakEdgeBackoff.shifted(exact, shift)
+                    : start;
+        }
 
         if ((lastOnEdge != null && lastOnEdge.isOnEdge()) || thisEdge.isOnEdge()) {
             SimpleCollisionBox pushes = hiddenPushes(lastResult, start);
