@@ -11,11 +11,17 @@ import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
+import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.WorldPackets;
+import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.packet.ClientboundPackets;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.GameMode;
+import ac.cult.cultac.protocol.value.PositionPath;
+import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHappyGhast;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
@@ -222,6 +228,18 @@ class VehicleWallCollisionTest {
         assertExact(flyIntoHappyGhast(false, GHAST_FLIGHT));
     }
 
+    /**
+     * ClientLevel#tickEntities steps the entities in the order the level added them: a ridden happy ghast meets one
+     * added before it where this tick's interpolation leaves it, and one added after it where the last tick did.
+     */
+    @Test
+    void aRiddenHappyGhastMeetsAnotherWhereItsPlaceInTheTickOrderPutsIt() throws Exception {
+        assertExact(flyAtApproachingHappyGhast(true, GHAST_GAP));
+        assertRejected(flyAtApproachingHappyGhast(true, GHAST_FLIGHT), "VehicleOffset");
+        assertExact(flyAtApproachingHappyGhast(false, GHAST_FLIGHT));
+        assertRejected(flyAtApproachingHappyGhast(false, GHAST_GAP), "VehicleOffset");
+    }
+
     /** A horse facing -z towards a grounded happy ghast, ridden forward; its move after the input ends at {@code z}. */
     private static PredictionResult rideIntoHappyGhast(boolean staysStill, double z) throws Exception {
         try (var f = new JavaTickFixture()) {
@@ -246,6 +264,16 @@ class VehicleWallCollisionTest {
      * carries a remote player when {@code otherRidden}; the move after the input moves the ghast by {@code dz}.
      */
     private static PredictionResult flyIntoHappyGhast(boolean otherRidden, double dz) throws Exception {
+        return flyIntoHappyGhast(otherRidden, 0.0, false, dz);
+    }
+
+    /** The same flight towards a ridden happy ghast that steps up to {@link #GHAST_GAP} in the tick of the move. */
+    private static PredictionResult flyAtApproachingHappyGhast(boolean otherTicksFirst, double dz) throws Exception {
+        return flyIntoHappyGhast(true, 1.0, otherTicksFirst, dz);
+    }
+
+    private static PredictionResult flyIntoHappyGhast(
+            boolean otherRidden, double approach, boolean otherTicksFirst, double dz) throws Exception {
         Vec3 seat = new Vec3(0.5, FLOOR_Y, 0.0);
         try (var f = new JavaTickFixture()) {
             f.place(seat, Vec3.ZERO);
@@ -254,7 +282,10 @@ class VehicleWallCollisionTest {
             ((PacketEntityHappyGhast) f.player.compensatedEntities.getEntity(VEHICLE)).hasBodyArmor = true;
             f.setPassengers(VEHICLE, List.of(f.player.entityID));
             Vec3 other = new Vec3(seat.x, FLOOR_Y, seat.z + 4.0 + GHAST_GAP);
-            f.player.compensatedEntities.addEntity(VEHICLE + 1, EntityTypeIds.HAPPY_GHAST, other, 0, 0, 0);
+            f.player.packetEntityReplication.addEntity(
+                    VEHICLE + 1, EntityTypeIds.HAPPY_GHAST, other.add(0, 0, approach), 0, 0, 0, -1);
+            f.pongThrough(f.player.lastTransactionSent.get());
+            if (otherTicksFirst) f.player.compensatedEntities.getEntity(VEHICLE + 1).setClientTickOrder(-1L);
             if (otherRidden) {
                 f.addRemotePlayer(VEHICLE + 2, other.add(0, 4, 0), GameMode.SURVIVAL);
                 f.setPassengers(VEHICLE + 1, List.of(VEHICLE + 2));
@@ -264,8 +295,20 @@ class VehicleWallCollisionTest {
             for (int tick = 0; tick < 5; tick++) assertExact(f.rideTick(seat, true));
             f.input(FORWARD);
             assertExact(f.rideTick(seat, true));
+            if (approach > 0.0) stepTo(f, VEHICLE + 1, other);
             return f.rideTick(new Vec3(seat.x, seat.y, seat.z + dz), true);
         }
+    }
+
+    /** An entity_position_sync whose path the entity's next interpolation step ends. */
+    private static void stepTo(JavaTickFixture f, int entity, Vec3 to) {
+        var path = new PositionPath.Stepped(List.of(new PositionPath.Step(new Vec3d(to.x, to.y, to.z), 1)));
+        var packet = new ClientboundEntityPositionSync(entity, path, 0.0F, 0.0F, false);
+        var event = new PacketSendEvent<>(
+                f.fixture.user, ConnectionPhase.PLAY, ClientboundPackets.ENTITY_POSITION_SYNC, packet, false);
+        f.player.packetEntityReplication.onEntityPositionSync(event, f.player, packet);
+        event.tasksAfter().forEach(Runnable::run);
+        f.pongThrough(f.player.lastTransactionSent.get());
     }
 
     /**

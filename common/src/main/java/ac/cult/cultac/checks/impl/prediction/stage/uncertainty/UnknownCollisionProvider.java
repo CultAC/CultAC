@@ -89,7 +89,10 @@ public final class UnknownCollisionProvider {
 
             if (entity instanceof PacketEntityHappyGhast happyGhast
                     && !happyGhast.hasPassenger(player.compensatedEntities.getSelf())) {
-                SimpleCollisionBox box = happyGhast.getPossibleMovementCollisionBoxes(entityBox, scratch);
+                SimpleCollisionBox stepped = EntityPositionWorlds.boxAfterItsTick(player, vehicle, happyGhast);
+                SimpleCollisionBox box = stepped != null
+                        ? stepped
+                        : happyGhast.getPossibleMovementCollisionBoxes(entityBox, scratch);
                 if (canBeCollidedWith(happyGhast, box, vehicle, playerPos)) addIntersecting(boxes, box, queryBox);
             }
 
