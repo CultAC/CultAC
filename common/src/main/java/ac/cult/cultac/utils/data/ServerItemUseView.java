@@ -63,7 +63,9 @@ import java.util.function.Supplier;
  * 10 periods apart are a stall in which the client's use advanced only by the ticks it sends. The wall time of such a
  * stall within the server's use is not charged; the late tick end and every counted tick end after it each charge back
  * one period less the part of its own gap the use already charges, so ticks withheld and sent later pay for the time
- * they cover however they are spaced. A use the server confirms after some of its ticks arrived replays them at their
+ * they cover however they are spaced. The client can process the server's end, or press again, ahead of that late tick
+ * end; the stall then counts the same, and the tick ends past one frame's 10 that follow it ahead of the clock are
+ * charged back though the use is over. A use the server confirms after some of its ticks arrived replays them at their
  * arrival times. A release, swap or slot change sent before the late tick end opens that tick's stall itself. A client
  * sends a release only while it still uses (Minecraft#handleKeybinds), and LivingEntity#completeUsingItem changes
  * nothing on a client that stopped, so a release that arrives after an end the server sent inside the stall, before the
@@ -310,6 +312,37 @@ public final class ServerItemUseView {
         }
     }
 
+    /**
+     * The uncharged time of a stall the client ended its use behind. Minecraft#runTick runs at most 10 due ticks
+     * in the frame after it, so further tick ends ahead of the clock were withheld and pay for that time.
+     */
+    private static final class DroppedTicks {
+        final long from;
+        final long period;
+        final long until;
+        final double uncharged;
+        double charged;
+        int ticks;
+
+        DroppedTicks(long from, long period, long span, DroppedTicks earlier) {
+            boolean open = earlier != null && from <= earlier.until;
+            this.from = from;
+            this.period = period;
+            this.uncharged = (double) span / period + (open ? earlier.uncharged - earlier.charged : 0);
+            this.until = from + (long) (uncharged * period);
+        }
+
+        /** A tick end arriving {@code now}. Returns the periods it newly charges back. */
+        double arrival(long now) {
+            ticks++;
+            double ahead = ticks - (double) (now - from) / period - STALL_PERIODS;
+            double owed = Math.min(ahead, uncharged) - charged;
+            if (owed <= 0) return 0;
+            charged += owed;
+            return owed;
+        }
+    }
+
     private final Evidence[] history = new Evidence[HISTORY];
     private final long[] arrivals = new long[ARRIVALS];
     private final ArrayDeque<Candidate> candidates = new ArrayDeque<>();
@@ -326,6 +359,7 @@ public final class ServerItemUseView {
     private final ArrayDeque<Session> ended = new ArrayDeque<>();
     private int tick;
     private long lastTickEnd = Long.MIN_VALUE;
+    private DroppedTicks droppedTicks;
     private boolean pendingClear;
     // The newest flag clear the client has not acknowledged yet.
     private int clearProof = NO_PROOF;
@@ -409,7 +443,7 @@ public final class ServerItemUseView {
         }
         // A vanilla client cannot send a use before processing the previous stop, so the
         // previous use's client window cannot extend past this packet.
-        if (session != null) finish(session, false);
+        if (session != null) finishAtArrival(session, now);
         if (candidates.size() == MAX_CANDIDATES) candidates.removeFirst();
         var candidate = new Candidate(offhand, sequence, now, tick, List.copyOf(captured), clientCanStart, period);
         // A clear whose proof is still unanswered reaches the client after this press.
@@ -715,7 +749,7 @@ public final class ServerItemUseView {
         }
         if (session.proof != transaction) return;
         trace(() -> "proof " + transaction + " acknowledged: client processed the stop");
-        finish(session, false);
+        finishAtArrival(session, now);
     }
 
     private void acknowledgeEnded(int transaction) {
@@ -759,6 +793,7 @@ public final class ServerItemUseView {
         lastTickEnd = now;
         history[Math.floorMod(tick, HISTORY)] = evidence;
         arrivals[Math.floorMod(tick, ARRIVALS)] = now;
+        chargeWithheldTick(now);
         for (Session open : ended) {
             if (open.paused()) continue;
             open.arrival(previous, gap, now);
@@ -786,8 +821,21 @@ public final class ServerItemUseView {
         }
     }
 
+    private void chargeWithheldTick(long now) {
+        if (droppedTicks == null) return;
+        if (now > droppedTicks.until) {
+            droppedTicks = null;
+            return;
+        }
+        double owed = droppedTicks.arrival(now);
+        if (owed <= 0) return;
+        trace(() -> String.format(Locale.ROOT, "tick withheld through a finished use's stall: %.2f charged", owed));
+        onFinished.accept(new Outcome(owed * charge, 0, 0, false));
+    }
+
     public void reset() {
         if (tracking()) trace(() -> "reset");
+        droppedTicks = null;
         candidates.clear();
         localUse = null;
         session = null;
@@ -833,8 +881,7 @@ public final class ServerItemUseView {
             return;
         }
         // Minecraft#tick sends a stop before its ServerboundClientTickEnd: a late stop carries its tick's stall.
-        if (lastTickEnd != Long.MIN_VALUE && now - lastTickEnd > STALL_PERIODS * session.maxPeriod)
-            session.arrival(lastTickEnd, now - lastTickEnd, now);
+        if (late(session, now)) session.arrival(lastTickEnd, now - lastTickEnd, now);
         if (session.stoppedLocally()) {
             trace(() -> cause + " ends the use at its local stop " + at(session.stopTime));
             session.endAtLocalStop();
@@ -846,10 +893,30 @@ public final class ServerItemUseView {
         finish(session, lastTickMayBeLocal);
     }
 
+    /** Whether a packet arriving {@code now} belongs to a client tick more than one frame's ticks after the last. */
+    private boolean late(Session session, long now) {
+        return lastTickEnd != Long.MIN_VALUE && now - lastTickEnd > STALL_PERIODS * session.maxPeriod;
+    }
+
+    /**
+     * The client processed the server's end, or pressed again, before its first tick end behind a stall: the stall
+     * is charged as at that tick end.
+     */
+    private void finishAtArrival(Session finished, long now) {
+        if (!finished.paused() && late(finished, now)) {
+            long before = finished.stalled(finished.serverEnd);
+            finished.arrival(lastTickEnd, now - lastTickEnd, now);
+            long excluded = finished.stalled(finished.serverEnd) - before;
+            if (finished.tracked() && excluded > 0)
+                droppedTicks = new DroppedTicks(now, finished.maxPeriod, excluded, droppedTicks);
+        }
+        finish(finished, false);
+    }
+
     /** A release of a use the server ended and the client has not acknowledged ending. */
     private void stopAfterServerEnd(String cause, long now, boolean lastTickMayBeLocal) {
         if (session.paused()) return;
-        boolean late = lastTickEnd != Long.MIN_VALUE && now - lastTickEnd > STALL_PERIODS * session.maxPeriod;
+        boolean late = late(session, now);
         if (late ? session.serverEnd <= Math.max(lastTickEnd, session.start) : !session.endedInStall()) return;
         if (late) session.arrival(lastTickEnd, now - lastTickEnd, now);
         trace(() -> cause + " ends the client's use before it processed the server's end in a stall, after ticks="
