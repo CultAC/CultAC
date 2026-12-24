@@ -215,6 +215,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** The on-foot candidates a mount temporarily replaces before the first actual passenger tick. */
     @Nullable
     private Set<Vec3> startingVelsBeforeRide;
+    // The carriedDifference of startingVelsBeforeRide.
+    private Vec3 differenceBeforeRide = Vec3.ZERO;
     /** Whether a dismount after a passenger tick precedes the next prediction. */
     private boolean rideTicksSinceLastPrediction;
     /** Whether the last prediction was a Java LocalPlayer that a login or respawn has since replaced. */
@@ -2282,6 +2284,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             this.profileCarry = carry.withVelocityY(0);
         if (this.startingVelsBeforeRide != null) this.startingVelsBeforeRide = withZeroY(this.startingVelsBeforeRide);
         this.carriedDifference = this.carriedDifference.with(Direction.Axis.Y, 0);
+        this.differenceBeforeRide = this.differenceBeforeRide.with(Direction.Axis.Y, 0);
         this.passengerRideTick.setMotionY(0);
         self.deltaMovement = self.deltaMovement.with(Direction.Axis.Y, 0);
         // Pending packet modifiers are a decomposition of that same delta. Zero only the contributions already
@@ -2372,6 +2375,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** A passenger packet changes the simulated actor, but does not consume the player's on-foot motion. */
     public void beginRide() {
         this.startingVelsBeforeRide = new HashSet<>(this.validPlayerStartingVels);
+        this.differenceBeforeRide = this.carriedDifference;
         // The first ride tick's travel replays the movements the local player recorded on foot.
         this.passengerRideTick.begin(this.player, this.profileCarry, this.lastOnGround,
                 this.recordedMovesActor == this.player.compensatedEntities.getSelf() ? this.recordedMoves : List.of());
@@ -2420,7 +2424,10 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     /** A set_entity_motion of the local passenger sets the delta it rides with and a dismount keeps. */
     public void replaceRideTickVelocity(Vec3 velocity) {
         if (this.rideTicked) this.passengerRideTick.setMotion(velocity);
-        else if (this.startingVelsBeforeRide != null) this.startingVelsBeforeRide = new HashSet<>(List.of(velocity));
+        else if (this.startingVelsBeforeRide != null) {
+            this.startingVelsBeforeRide = new HashSet<>(List.of(velocity));
+            this.differenceBeforeRide = Vec3.ZERO;
+        }
     }
 
     /**
@@ -2436,9 +2443,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     public void seedRideTickVelocity() {
         if (!this.rideTicked) {
             if (this.startingVelsBeforeRide != null) {
-                Vec3 difference = this.carriedDifference;
                 this.seedStartingVelocities(this.startingVelsBeforeRide);
-                this.carriedDifference = difference;
+                this.carriedDifference = this.differenceBeforeRide;
             }
             return;
         }

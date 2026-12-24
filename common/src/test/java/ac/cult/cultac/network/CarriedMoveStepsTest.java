@@ -18,6 +18,7 @@ import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.math.Vector3dm;
 import ac.cult.cultac.utils.nmsutil.ReachUtils;
 import java.lang.reflect.Field;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -41,6 +42,7 @@ class CarriedMoveStepsTest {
             DataTables.defaults().registry().block("minecraft:ice").defaultState();
     private static final float PITCH = 5.0F;
     private static final int ROCKET = 4242;
+    private static final int MOUNT = 100;
 
     /** The tick that set the client back, or -1, and the highest setback budget. */
     private record Run(int setback, double charged) {}
@@ -138,6 +140,42 @@ class CarriedMoveStepsTest {
     void slimeSlowsTheCarriedPush() throws Exception {
         assertWithin(
                 0.128, sliding(BlockIds.SLIME_BLOCK.defaultState(), 0.8F * AIR * (0.4 + 0.0784 * 0.2), 0.09, 100, 30));
+    }
+
+    /** A passenger packet and the one that ends the ride in the same tick leave the on-foot velocity as it was. */
+    @Test
+    void aMountAndDismountInOneTickKeepTheCarriedPush() throws Exception {
+        Run onFoot = falling(false), mounted = falling(true);
+        assertTrue(onFoot.setback() > 6, onFoot.toString());
+        assertEquals(onFoot.setback(), mounted.setback());
+    }
+
+    private static Run falling(boolean mount) throws Exception {
+        try (var f = fixture(ClientVersion.V_26_3)) {
+            Vec3 at = new Vec3(0.5, FLOOR_Y + 60, 0.5);
+            f.place(at, Vec3.ZERO);
+            f.input(NONE);
+            double x = 0, y = 0;
+            var budget = new Budget();
+            for (int tick = 0; tick < 40; tick++) {
+                x = x * AIR + (tick < 4 ? 0.0255 : 0);
+                at = at.add(x, y, 0);
+                f.tick(at, false);
+                if (budget.setBack(f, tick)) break;
+                y = (y - 0.08) * (double) 0.98F;
+                if (mount && tick == 4) {
+                    // The server writes no velocity of its own with either packet.
+                    try (var ignored = JavaTickFixture.observeOnly()) {
+                        f.addEntity(MOUNT, "minecraft:minecart", at);
+                        f.setPassengers(MOUNT, List.of(f.player.entityID));
+                        f.pongThrough(f.player.lastTransactionSent.get());
+                        f.setPassengers(MOUNT, List.of());
+                        f.pongThrough(f.player.lastTransactionSent.get());
+                    }
+                }
+            }
+            return budget.run();
+        }
     }
 
     /** A fall in which the client moves {@code x}, {@code z} further once and keeps it, then a glide. */
