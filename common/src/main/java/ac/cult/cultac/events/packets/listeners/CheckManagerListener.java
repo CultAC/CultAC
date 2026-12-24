@@ -1523,28 +1523,31 @@ public class CheckManagerListener implements OpaqueReceiveListener {
     static HeadRotation rotationOrigin(
             float previousYaw, float previousPitch, float yaw, float pitch, TeleportAcceptData accepted) {
         var sent = accepted == null ? null : accepted.getTeleportData();
-        if (accepted != null
-                && accepted.isTeleport()
-                && sent != null
-                && (!sent.isSentWhileVehicle() || sent.isRotationOnly())
-                && yaw == sent.getFinalYaw()
-                && pitch == sent.getFinalPitch()) {
-            if (sent.getPlayerRotation() != null) {
-                // The turn from the last report to the rotation handleRotatePlayer started from is the player's.
-                return new HeadRotation(
-                        RotationUpdate.finiteFloat((double) sent.getFinalYaw() - sent.getSourceYaw() + previousYaw),
-                        RotationUpdate.finiteFloat(
-                                (double) sent.getFinalPitch() - sent.getSourcePitch() + previousPitch));
-            }
-            return new HeadRotation(sent.getFinalYaw(), sent.getFinalPitch());
+        return sent != null && yaw == sent.getFinalYaw() && pitch == sent.getFinalPitch()
+                ? givenLook(previousYaw, previousPitch, accepted)
+                : new HeadRotation(previousYaw, previousPitch);
+    }
+
+    /** The look an accepted teleport leaves a client with that held the previous one. */
+    private static HeadRotation givenLook(float previousYaw, float previousPitch, TeleportAcceptData accepted) {
+        var sent = accepted.getTeleportData();
+        if (!accepted.isTeleport() || sent == null || sent.isSentWhileVehicle() && !sent.isRotationOnly()) {
+            return new HeadRotation(previousYaw, previousPitch);
         }
-        return new HeadRotation(previousYaw, previousPitch);
+        if (sent.getPlayerRotation() != null) {
+            // The turn from the last report to the rotation handleRotatePlayer started from is the player's.
+            return new HeadRotation(
+                    RotationUpdate.finiteFloat((double) sent.getFinalYaw() - sent.getSourceYaw() + previousYaw),
+                    RotationUpdate.finiteFloat((double) sent.getFinalPitch() - sent.getSourcePitch() + previousPitch));
+        }
+        return new HeadRotation(sent.getFinalYaw(), sent.getFinalPitch());
     }
 
     private static void applyRotation(
             CultPlayer player, float yaw, float pitch, boolean lookSent, TeleportAcceptData accepted) {
         boolean changed = player.xRot != yaw || player.yRot != pitch;
         HeadRotation from = rotationOrigin(player.xRot, player.yRot, yaw, pitch, accepted);
+        HeadRotation given = accepted.isTeleport() ? givenLook(player.xRot, player.yRot, accepted) : null;
         player.yawBeforeLook = Float.isNaN(player.mountYaw) ? player.xRot : player.mountYaw;
         player.mountYaw = Float.NaN;
         player.horseMountLook.clear();
@@ -1555,7 +1558,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 new HeadRotation(player.xRot, player.yRot),
                 player.xRot - from.yaw(),
                 player.yRot - from.pitch(),
-                accepted.isTeleport(),
+                given,
                 lookSent);
         if (changed) {
             player.lastRotated = System.currentTimeMillis();

@@ -11,6 +11,7 @@ import ac.cult.cultac.player.CultPlayer;
 import ac.cult.cultac.utils.anticheat.update.RotationUpdate;
 import ac.cult.cultac.utils.data.HeadRotation;
 import ac.cult.cultac.utils.data.packetentity.PacketEntity;
+import ac.cult.cultac.utils.math.CultMath;
 import org.jetbrains.annotations.NotNull;
 
 // cinematic camera doesn't apply in inventories.
@@ -20,9 +21,11 @@ import org.jetbrains.annotations.NotNull;
         stableKey = "cult.multiactions.inventory_rotation",
         description = "Rotating while in an inventory")
 public class MultiActionsO extends Check implements RotationListener, ClientTickEndListener {
+    private static final float MAX_YAW_ROUNDING = 0.01F;
+
     // The look LocalPlayer#sendPosition last sent.
     private HeadRotation sentLook;
-    // The look the last teleport gave the client, where it answered exactly that, until its ticks send one.
+    // The answer to the last teleport, where it names the look the teleport gave, until the client's ticks send one.
     private HeadRotation answeredLook;
     // The last sent look, where the engine put it back over answeredLook with a screen open. The server still holds
     // answeredLook then, so sending any other look is a turn, this one included.
@@ -66,8 +69,7 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
         HeadRotation from = rotationUpdate.getFrom();
         HeadRotation to = rotationUpdate.getTo();
         if (rotationUpdate.isTeleport()) {
-            // Its origin is the look the server gave only where the answer is exactly that look.
-            answeredLook = from.equals(to) ? to : null;
+            answeredLook = from.equals(to) || dropsWholeTurns(rotationUpdate.getGiven(), from, to) ? to : null;
             restoredLook = null;
             turnsAtAnswer = player.serverTurns;
             return;
@@ -146,6 +148,16 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
             return rideTickYaw;
         }
         return player.yawBeforeLook;
+    }
+
+    // Some clients hold their yaw within half a turn of 0 and can count the whole turns into the looks they send. Their
+    // answer names the given yaw without its whole turns, a float rounding of the larger yaw apart.
+    private static boolean dropsWholeTurns(HeadRotation given, HeadRotation held, HeadRotation answer) {
+        float rounding = Math.ulp(Math.max(Math.abs(given.yaw()), Math.abs(held.yaw())));
+        return given.pitch() == answer.pitch()
+                && Math.abs(answer.yaw()) <= 180.0F
+                && Math.abs(CultMath.wrapDegrees((double) given.yaw() - answer.yaw()))
+                        <= Math.min(rounding, MAX_YAW_ROUNDING);
     }
 
     private boolean ridesBoat() {
