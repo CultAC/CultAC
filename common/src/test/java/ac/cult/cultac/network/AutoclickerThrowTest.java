@@ -109,7 +109,7 @@ class AutoclickerThrowTest {
             c.idle(1);
             c.useInTick(false);
             c.swing();
-            f.player.checkManager.dispatchRejectedTickMovement();
+            f.player.checkManager.dispatchRejectedTickMovement(true);
             f.player.checkManager.dispatchRejectedTickEnd(true);
             c.pong();
             c.idle(IDLE + 2);
