@@ -763,6 +763,7 @@ public class CheckManager {
         for (Class<? extends CheckListener> type : List.of(
                 PacketOrderI.class,
                 PacketOrderM.class,
+                BadPacketsE.class,
                 BadPacketsX.class,
                 MultiInteractA.class,
                 MultiInteractB.class,
@@ -1132,11 +1133,11 @@ public class CheckManager {
     }
 
     /** A timer rejected a movement LocalPlayer#sendPosition sent; see {@link RejectedTickListener}. */
-    public void dispatchRejectedTickMovement() {
+    public void dispatchRejectedTickMovement(boolean hasPosition) {
         boolean skips = skipsUnheld;
         for (int i = 0, n = rejectedTickListeners.size(); i < n; i++) {
             RejectedTickListener listener = rejectedTickListeners.get(i);
-            if (!skips || runs(listener)) listener.onRejectedTickMovement();
+            if (!skips || runs(listener)) listener.onRejectedTickMovement(hasPosition);
         }
     }
 

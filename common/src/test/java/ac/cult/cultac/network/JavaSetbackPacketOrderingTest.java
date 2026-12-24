@@ -287,7 +287,8 @@ class JavaSetbackPacketOrderingTest {
             assertTrue(setup.move(true, .6, 0).isCancelled());
             assertEquals(.5, setup.player.x, 1.0E-12);
             assertEquals(predictions, runner.getLastMovementTime().size());
-            assertEquals(19, intField(BadPacketsE.class, reminder, "noReminderTicks"));
+            // The tick's own movement restarts the client's reminder; a second one in its tick is none it sent.
+            assertEquals(timer.equals("DumbTimer") ? 0 : 19, intField(BadPacketsE.class, reminder, "noReminderTicks"));
         }
     }
 

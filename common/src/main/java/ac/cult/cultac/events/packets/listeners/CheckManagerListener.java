@@ -370,7 +370,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             // only a timer rejects a movement the client's tick did send.
             if (event.isTimerRejected() && !laterMovementThisClientTick) {
                 // LocalPlayer#sendPosition follows the tick's handleKeybinds actions and its input and sprint commands.
-                player.checkManager.dispatchRejectedTickMovement();
+                player.checkManager.dispatchRejectedTickMovement(packet.hasPosition());
                 claimRejectedTickMovement(player, packet, position, teleport);
             }
             return;
