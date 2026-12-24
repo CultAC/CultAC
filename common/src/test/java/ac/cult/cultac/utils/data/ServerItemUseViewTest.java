@@ -442,6 +442,85 @@ class ServerItemUseViewTest {
         assertEquals(31, h.last().debt(), 1e-9);
     }
 
+    /**
+     * A use of 10 slowed ticks, then a stall of {@code stall} periods the server ends the use {@code end} periods into.
+     * The late frame processes that end, or only presses again, before its {@code burst} tick ends.
+     */
+    private static Harness endedByTheFirstPacketBehindAStall(int stall, int end, boolean pressesAgain, int burst) {
+        var h = new Harness();
+        h.start(1);
+        h.ticks(10, SLOWED, false);
+        long stallFrom = h.now;
+        h.view.serverComplete(2, stallFrom + end * TICK, TICK);
+        h.now = stallFrom + stall * TICK;
+        if (pressesAgain) h.view.use(false, 2, h.now, List.of());
+        else h.view.acknowledge(2, h.now);
+        for (int i = 0; i < burst; i++) h.view.tickEnd(UNSLOWED, 0, h.now);
+        return h;
+    }
+
+    private static double totalDebt(Harness h) {
+        return h.finished.stream().mapToDouble(ServerItemUseView.Outcome::debt).sum();
+    }
+
+    @Test
+    void anEndProcessedAheadOfTheLateTickEndCountsItsStall() {
+        // Minecraft#runTick handles the queued packets, then runs at most 10 due ticks and drops the rest.
+        for (boolean pressesAgain : new boolean[] {false, true}) {
+            var h = endedByTheFirstPacketBehindAStall(48, 22, pressesAgain, 10);
+            assertEquals(1, h.finished.size());
+            assertEquals(11, h.last().expected(), 1e-9);
+            assertEquals(10, h.last().ticks());
+            assertEquals(1, totalDebt(h), 1e-9);
+        }
+    }
+
+    @Test
+    void ticksWithheldUntilTheEndIsProcessedStillPayForTheStall() {
+        for (boolean pressesAgain : new boolean[] {false, true}) {
+            assertEquals(1 + 21, totalDebt(endedByTheFirstPacketBehindAStall(48, 22, pressesAgain, 48)), 1e-9);
+            assertEquals(1 + 5, totalDebt(endedByTheFirstPacketBehindAStall(48, 22, pressesAgain, 15)), 1e-9);
+        }
+    }
+
+    @Test
+    void withheldTicksSentABitFasterThanTheClockPayForTheStall() {
+        var h = endedByTheFirstPacketBehindAStall(48, 22, false, 0);
+        for (int i = 0; i < 40; i++) {
+            h.view.tickEnd(UNSLOWED, 0, h.now);
+            h.now += TICK / 2;
+        }
+        assertEquals(1 + 10.5, totalDebt(h), 1e-9);
+    }
+
+    @Test
+    void ordinaryTicksBehindAStall() {
+        var h = endedByTheFirstPacketBehindAStall(48, 22, false, 10);
+        h.ticks(100, UNSLOWED, false);
+        assertEquals(1, totalDebt(h), 1e-9);
+    }
+
+    @Test
+    void aSecondStallKeepsTheFirstOnesWithheldTicksOwed() {
+        var h = endedByTheFirstPacketBehindAStall(48, 22, false, 0);
+        h.start(3);
+        h.ticks(1, SLOWED, false);
+        long stallFrom = h.now;
+        h.view.serverComplete(4, stallFrom + 16 * TICK, TICK);
+        h.now = stallFrom + 17 * TICK;
+        h.view.acknowledge(4, h.now);
+        double before = totalDebt(h);
+        for (int i = 0; i < 48; i++) h.view.tickEnd(UNSLOWED, 0, h.now);
+        assertEquals(21 + 15, totalDebt(h) - before, 1e-9);
+    }
+
+    @Test
+    void anEndProcessedWithinOneFramesTicksCountsNoStall() {
+        var h = endedByTheFirstPacketBehindAStall(10, 10, false, 1);
+        assertEquals(20, h.last().expected(), 1e-9);
+        assertEquals(10, h.last().debt(), 1e-9);
+    }
+
     @Test
     void anUnfinishedUseExcludesOnlyTheStallItsProvenClockReached() {
         var h = new Harness();
