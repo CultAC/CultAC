@@ -40,7 +40,7 @@ public final class PacketEntityArmorStand extends PacketEntity {
     public Box actionBounds(SimpleCollisionBox position) {
         var type = EntityTypes.defaults().byKey("minecraft:armor_stand");
         float factor = (actionFlags & 1) != 0 ? .5F : 1.0F;
-        float width = type.width() * factor * scale, height = type.height() * factor * scale;
+        float width = type.width() * factor * dimensionScale, height = type.height() * factor * dimensionScale;
         if (actionMarker()) {
             width = 0;
             height = 0;

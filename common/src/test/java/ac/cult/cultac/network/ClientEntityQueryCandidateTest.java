@@ -195,7 +195,9 @@ class ClientEntityQueryCandidateTest {
             if (random.nextInt(4) == 0) entity.onSecondTransaction();
             if (random.nextBoolean()) entity.onMovement(f.player, true);
             entity.actionPose = random.nextInt(4) == 0 ? EntityPose.SLEEPING : EntityPose.STANDING;
-            if (random.nextInt(5) == 0) entity.scale = random.nextFloat() * 2;
+            if (random.nextInt(5) == 0) {
+                entity.dimensionScale = entity.scale = random.nextFloat() * 2;
+            }
             entity.actionAlive = random.nextInt(5) > 0;
             if (entity instanceof PacketEntityHappyGhast ghast) {
                 ghast.staysStill = random.nextBoolean();

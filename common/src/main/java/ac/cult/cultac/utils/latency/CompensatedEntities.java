@@ -112,6 +112,9 @@ public class CompensatedEntities {
     private final SimpleCollisionBox nearRiderScratch = new SimpleCollisionBox();
     // The riders given a heldSeat, until a ride tick below their vehicle.
     private final ArrayList<PacketEntity> heldRiders = new ArrayList<>();
+    // The entities whose scale the client handled since their last tick, and those of them the ending tick ticks.
+    private final ArrayList<PacketEntity> resizing = new ArrayList<>();
+    private final ArrayList<PacketEntity> tickedResizing = new ArrayList<>();
     private PacketEntity pickSeatsVehicle;
     // Until the client answers this transaction, it may hold no passenger on the local player.
     private int selfPassengersMayEmptyUntil = Integer.MIN_VALUE;
@@ -153,6 +156,8 @@ public class CompensatedEntities {
         for (PacketEntity entity : entityMap.values()) untrack(entity);
         for (PacketEntity rider : heldRiders) rider.heldSeat = null;
         heldRiders.clear();
+        resizing.clear();
+        tickedResizing.clear();
         entityMap.clear();
         clientItems.levelDropHandled();
         addOrder.clear();
@@ -421,14 +426,18 @@ public class CompensatedEntities {
      */
     public void holdRiderSeats(PacketEntity vehicle) {
         for (PacketEntity rider : vehicle.passengers) {
-            // A rider above a held one is held too or takes its seat from the held one.
-            if (rider.heldSeat != null || !isUntrackedRider(rider)) continue;
-            SimpleCollisionBox seat = untrackedRiderSeat(rider, 0);
-            SimpleCollisionBox pushBox = untrackedRiderPushBox(rider);
-            if (seat == null || pushBox == null) continue;
-            holdSeat(rider, new PacketEntity.HeldSeat(seat, pushBox));
-            holdRiderSeats(rider);
+            holdSeatOf(rider);
         }
+    }
+
+    private void holdSeatOf(PacketEntity rider) {
+        // A rider above a held one is held too or takes its seat from the held one.
+        if (rider.heldSeat != null || !isUntrackedRider(rider)) return;
+        SimpleCollisionBox seat = untrackedRiderSeat(rider, 0);
+        SimpleCollisionBox pushBox = untrackedRiderPushBox(rider);
+        if (seat == null || pushBox == null) return;
+        holdSeat(rider, new PacketEntity.HeldSeat(seat, pushBox));
+        holdRiderSeats(rider);
     }
 
     private void holdSeat(PacketEntity rider, PacketEntity.HeldSeat seat) {
@@ -574,7 +583,7 @@ public class CompensatedEntities {
             if (vehicle.isAvatar()) {
                 drop += Math.max(
                         0.0F,
-                        PacketEntity.avatarHeight(EntityPose.STANDING, vehicle.scale) - vehicle.leastPoseHeight());
+                        PacketEntity.avatarHeight(EntityPose.STANDING, vehicle.dimensionScale) - vehicle.leastPoseHeight());
             }
             if (!isUntrackedRider(vehicle)) break;
             entity = vehicle;
@@ -932,12 +941,8 @@ public class CompensatedEntities {
         return player.isBedrockMovement() || player.getClientVersion().isNewerThanOrEquals(since);
     }
 
+    /** Applies objects, which the client has handled. */
     public void updateAttributes(int entityID, List<AttributeSnapshot> objects) {
-        updateAttributes(entityID, objects, player.lastTransactionSent.get() + 1);
-    }
-
-    /** Applies objects, which the client has applied once it answers provenAt. */
-    public void updateAttributes(int entityID, List<AttributeSnapshot> objects, int provenAt) {
         boolean selfScaleChanged = false;
         if (entityID == player.entityID) {
             for (AttributeSnapshot snapshot : objects) {
@@ -984,15 +989,13 @@ public class CompensatedEntities {
         }
 
         PacketEntity entity = player.compensatedEntities.getEntity(entityID);
-        boolean entityScaleChanged = false;
         // ClientPacketListener#handleUpdateAttributes drops the update for an id the client lacks.
         if (entity == null && entityID != player.entityID) return;
 
         if (entity != null && entityID != player.entityID) {
             for (AttributeSnapshot snapshot : objects) {
                 if (matchesAttribute(snapshot, "scale")) {
-                    entity.onScale((float) calculateAttribute(snapshot, 0.0625, 16.0), provenAt);
-                    entityScaleChanged = true;
+                    scaleEntity(entity, (float) calculateAttribute(snapshot, 0.0625, 16.0));
                 }
 
                 if (matchesAttribute(snapshot, "gravity")) {
@@ -1074,11 +1077,64 @@ public class CompensatedEntities {
         if (selfScaleChanged
                 && (player.isBedrockMovement()
                         || player.compensatedEntities.getSelf().inVehicle())) {
+            float pickScale = player.pickScale;
             player.refreshPlayerPose();
+            if (!player.isBedrockMovement()) player.pickScale = pickScale;
         }
-        if (entityScaleChanged && entityID != player.entityID) {
+    }
+
+    /**
+     * ClientPacketListener#handleUpdateAttributes only marks the scale; LivingEntity#tick ends with
+     * refreshDirtyAttributes, which refreshes the dimensions. Until that tick the entity keeps its box, its riders
+     * their seats and an entity riding its own.
+     */
+    private void scaleEntity(PacketEntity entity, float scale) {
+        if (player.isBedrockMovement()) {
+            entity.onScale(scale);
             entity.refreshDimensions(player);
+            return;
         }
+        holdSeatOf(entity);
+        holdRiderSeats(entity);
+        entity.onScale(scale);
+        if (!player.knowsActingPose()) entity.mayHaveResized(player);
+        if (entity.isResizing() && !resizing.contains(entity)) resizing.add(entity);
+    }
+
+    /** Before a client tick steps any entity: the resizing entities that tick in it. */
+    public void findTickedResizing() {
+        for (int i = resizing.size() - 1; i >= 0; i--) {
+            PacketEntity entity = resizing.get(i);
+            boolean gone = !entity.isResizing() || entityMap.get(entity.getEntityId()) != entity;
+            if (!gone && !takesTick(entity)) continue;
+            resizing.remove(i);
+            if (!gone) tickedResizing.add(entity);
+        }
+    }
+
+    /** At a client tick's end, once every push of that tick is counted: LivingEntity#refreshDirtyAttributes. */
+    public void refreshTickedResizing() {
+        for (int i = 0, size = tickedResizing.size(); i < size; i++) {
+            PacketEntity entity = tickedResizing.get(i);
+            if (entity.isResizing()) entity.refreshDimensions(player);
+        }
+        tickedResizing.clear();
+    }
+
+    private boolean takesTick(PacketEntity entity) {
+        PacketEntity root = entity.getRiding() == null ? entity : rootOf(entity);
+        if (root == null || !isTicking(root) || areTicksFrozen() && !containsPlayer(root)) return false;
+        return entity == root || ticksRider(entity, currentMovementBox(entity));
+    }
+
+    /**
+     * The scale of {@code entity}'s box while the local player moves: ClientLevel#tickEntities has already run the
+     * refreshDirtyAttributes of one that ticks before the player.
+     */
+    public float scaleInSelfTick(PacketEntity entity) {
+        return entity.isResizing() && clientTickOrder(entity) < clientTickOrder(getSelf()) && takesTick(entity)
+                ? entity.scale
+                : entity.dimensionScale;
     }
 
     private boolean matchesAttribute(AttributeSnapshot snapshot, String path) {
@@ -1571,7 +1627,11 @@ public class CompensatedEntities {
         if (entity instanceof PacketEntityCat cat)
             cat.updateActionMetadata(
                     watchableObjects, player.user.getCultConnection().getObservedProtocol());
-        if (entity instanceof PacketEntityArmorStand stand) stand.updateActionMetadata(watchableObjects);
+        if (entity instanceof PacketEntityArmorStand stand) {
+            stand.updateActionMetadata(watchableObjects);
+            // ArmorStand#onSyncedDataUpdated refreshes its dimensions on DATA_CLIENT_FLAGS.
+            if (stand.isResizing() && WatchableIndexUtil.has(watchableObjects, 15)) stand.refreshDimensions(player);
+        }
         if (WatchableIndexUtil.value(watchableObjects, WatchableIndexUtil.ENTITY_SHARED_FLAGS) instanceof Byte value)
             entity.actionSharedFlags = value;
         if (entity.isDisplay()) {
@@ -1582,6 +1642,8 @@ public class CompensatedEntities {
             if (WatchableIndexUtil.value(watchableObjects, WatchableIndexUtil.ENTITY_POSE)
                     instanceof EntityPose value) {
                 entity.onPose(value, provenAt);
+                // Entity#onSyncedDataUpdated refreshes the dimensions on any DATA_POSE, at the scale handled so far.
+                if (entity != playerEntity && entity.isResizing()) entity.refreshDimensions(player);
             }
             if (WatchableIndexUtil.value(watchableObjects, WatchableIndexUtil.LIVING_HEALTH) instanceof Float value) {
                 if (entity instanceof PacketEntitySelf self) {
@@ -1628,6 +1690,17 @@ public class CompensatedEntities {
         WatchableIndexUtil.Layout layout = WatchableIndexUtil.forModel(version);
         applyAgeableMetadata(entity, watchableObjects);
         applySizeMetadata(entity, watchableObjects, layout);
+        // Shulker#onSyncedDataUpdated remakes its box at the current scale on DATA_ATTACH_FACE_ID; Sniffer's and
+        // Salmon's refresh the dimensions on DATA_STATE and DATA_TYPE.
+        if (entity.isResizing()
+                && (entity instanceof PacketEntityShulker
+                                && WatchableIndexUtil.has(watchableObjects, WatchableIndexUtil.SHULKER_ATTACH_FACE)
+                        || EntityTypeUtil.isType(entity.type, "sniffer")
+                                && WatchableIndexUtil.has(watchableObjects, WatchableIndexUtil.snifferState(version))
+                        || EntityTypeUtil.isType(entity.type, "salmon")
+                                && WatchableIndexUtil.has(watchableObjects, WatchableIndexUtil.SALMON_TYPE))) {
+            entity.refreshDimensions(player);
+        }
         if (entity instanceof PacketEntityShulker) {
             applyShulkerMetadata(entity, watchableObjects, provenAt);
         }

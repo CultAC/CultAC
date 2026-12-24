@@ -547,7 +547,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
                     .append(EntityTypeUtil.getKey(target.getRiding().type).getPath());
         }
         appendScale(context, " scale=", self.scale);
-        appendScale(context, " target-scale=", target.scale);
+        appendScale(context, " target-scale=", target.dimensionScale);
         return context.toString();
     }
 
@@ -650,7 +650,7 @@ public abstract class ReachCheck extends Check implements CheckListener, ClientT
         }
         // BoundingBoxSize scales linearly; the camel's sitting, the goat's long jump and the warden's digging and
         // emerging poses still take the standing size.
-        double least = reachEntity.leastScale() / reachEntity.scale;
+        double least = reachEntity.leastScale() / reachEntity.dimensionScale;
         double width = least
                 * Math.max(
                         BoundingBoxSize.getWidth(player, reachEntity),

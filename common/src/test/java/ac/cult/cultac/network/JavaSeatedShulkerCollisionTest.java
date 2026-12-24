@@ -117,8 +117,7 @@ class JavaSeatedShulkerCollisionTest {
         f.addEntity(SHULKER, "minecraft:shulker", new Vec3(0.5D, FLOOR_Y, 0.5D));
         f.pongThrough(f.player.lastTransactionSent.get());
         var shulker = f.player.compensatedEntities.getEntity(SHULKER);
-        shulker.onScale(SCALE, 0);
-        shulker.onSizeHandled(0);
+        shulker.onScale(SCALE);
         shulker.refreshDimensions(f.player);
         f.setPassengers(DISPLAY, List.of(SHULKER));
         f.pongThrough(f.player.lastTransactionSent.get());

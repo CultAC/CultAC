@@ -960,6 +960,7 @@ public class WorldStageBuilder {
                 entityBox = entity.toBoundingBox(
                         player, entity.getPossibleMovementCollisionBoxes(entityBounds, entityScratch));
             }
+            entity.atScale(player, entityBox, entities.scaleInSelfTick(entity));
             if (!intersects(entityBox, 0.0D, 0.0D, sweep)) continue;
             if (entity instanceof PacketEntityPlayer) return SpinTarget.PLAYER;
             target = SpinTarget.LIVING;
@@ -987,6 +988,7 @@ public class WorldStageBuilder {
                     || !entity.hasCertainBox(received)) continue;
             SimpleCollisionBox entityBox = entity.toBoundingBox(
                     player, entity.getExactMovementCollisionBox().copy());
+            entity.atScale(player, entityBox, context.getEntities().scaleInSelfTick(entity));
             if (intersects(entityBox, 0.0D, 0.0D, sweep)) return true;
         }
         return false;

@@ -1301,6 +1301,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             // The client ran the tick whose end the timer rejects.
             if (!event.isSynthetic()) {
                 state.sentPositionCache.onClientTickEnd();
+                player.compensatedEntities.findTickedResizing();
+                player.compensatedEntities.refreshTickedResizing();
                 // Its use-ons and digs that no movement followed were picked with the look the client still holds.
                 player.checkManager.doChecksWithKnownLook();
                 BadPacketsJ useRotation = player.checkManager.getListener(BadPacketsJ.class);

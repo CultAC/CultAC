@@ -18,6 +18,7 @@ import ac.cult.cultac.checks.impl.combat.ReachCheck;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.verbose.VerboseCodecs;
+import ac.cult.cultac.checks.impl.visibility.AttackEntityVisibility;
 import ac.cult.cultac.checks.impl.visibility.AttackPlayerVisibility;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketPlayerRespawn;
@@ -27,6 +28,7 @@ import ac.cult.cultac.network.codec.ModelRegistryNamesState;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.packet.EntityMetadata;
 import ac.cult.cultac.network.packet.EntityPositionPath;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.platform.api.player.PlatformPlayer;
@@ -54,6 +56,7 @@ import ac.cult.cultac.protocol.packet.serverbound.ServerboundSetCarriedItem;
 import ac.cult.cultac.protocol.value.AttributeModifier;
 import ac.cult.cultac.protocol.value.AttributeSnapshot;
 import ac.cult.cultac.protocol.value.BlockPos;
+import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.EntityPose;
 import ac.cult.cultac.protocol.value.GameMode;
@@ -70,6 +73,7 @@ import ac.cult.cultac.utils.nmsutil.GetBoundingBox;
 import ac.cult.cultac.utils.visibility.ClientVisibilityProcessor;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -79,6 +83,8 @@ import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 import java.util.function.ObjIntConsumer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 
 class ReachInteractionRangeTest {
@@ -529,6 +535,273 @@ class ReachInteractionRangeTest {
     void aScaleForTheLastOfManyUnansweredSpawnsIsHeld() throws Exception {
         try (var setup = new Setup()) {
             assertEquals(List.of(), setup.horseScaledAfterManySpawns());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ProtocolVersion.class,
+            names = {"V1_21_11", "V26_1", "V26_2", "V26_3", "V26_4"})
+    void aShrunkTargetKeepsItsBoxUntilItsNextTick(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            int id = setup.scaledAhead(3.5, 2);
+            setup.answeredScale(id, 1);
+            assertEquals(List.of(), setup.attackEntity(id, EntityTypeIds.PLAYER, () -> setup.rotate(0, 0)));
+            assertEquals(
+                    List.of("PlayerReach"),
+                    setup.attackEntity(id, EntityTypeIds.PLAYER, () -> setup.rotate(0, 0)));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ProtocolVersion.class,
+            names = {"V1_21_11", "V26_1", "V26_2", "V26_3", "V26_4"})
+    void aGrownTargetKeepsItsBoxUntilItsNextTick(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            int id = setup.scaledAhead(3.5, 1);
+            setup.answeredScale(id, 2);
+            assertEquals(
+                    List.of("PlayerReach"),
+                    setup.attackEntity(id, EntityTypeIds.PLAYER, () -> setup.rotate(0, 0)));
+            assertEquals(List.of(), setup.attackEntity(id, EntityTypeIds.PLAYER, () -> setup.rotate(0, 0)));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ProtocolVersion.class,
+            names = {"V1_21_11", "V26_1", "V26_2", "V26_3", "V26_4"})
+    void anAttackPastTheOldBoxOfAShrunkTargetFlags(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            int id = setup.scaledAhead(3.7, 2);
+            setup.answeredScale(id, 1);
+            assertEquals(
+                    List.of("PlayerReach"),
+                    setup.attackEntity(id, EntityTypeIds.PLAYER, () -> setup.rotate(0, 0)));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ProtocolVersion.class,
+            names = {"V1_21_11", "V26_1", "V26_2", "V26_3", "V26_4"})
+    void aLookOnlyTheGrownBoxCrossesMissesUntilTheTargetTicks(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            int id = setup.scaledAhead(2, 1);
+            setup.rotate(20, 0);
+            setup.tickEnd();
+            setup.rotate(15, 0);
+            setup.tickEnd();
+            setup.answeredScale(id, 2);
+            assertEquals(
+                    List.of("PlayerHitboxes"),
+                    setup.attackEntity(id, EntityTypeIds.PLAYER, () -> setup.rotate(15, 0)));
+            assertEquals(List.of(), setup.attackEntity(id, EntityTypeIds.PLAYER, () -> setup.rotate(15, 0)));
+        }
+    }
+
+    @Test
+    void aShulkerMovedAfterItGrewHasItsNewBoxAtOnce() throws Exception {
+        for (var version : List.of(
+                ProtocolVersion.V1_21_11,
+                ProtocolVersion.V26_1,
+                ProtocolVersion.V26_2,
+                ProtocolVersion.V26_3,
+                ProtocolVersion.V26_4)) {
+            try (var setup = new Setup(version)) {
+                Check visibility = setup.player.checkManager.getCheck(AttackEntityVisibility.class);
+                visibility.setEnabled(true);
+                int id = setup.scaledAt(EntityTypeIds.SHULKER, new Vec3(.5, 65, 3.5), 1);
+                setup.answeredScale(id, 3);
+                setup.bundledPositionSync(id, new Vec3(.5, 65, 2.5));
+                assertEquals(false, setup.routedAttack(id).cancelled(), version::toString);
+                assertEquals(0, visibility.violations, version::toString);
+            }
+        }
+    }
+
+    @Test
+    void aShulkerMovedAfterItShrankHasItsNewBoxAtOnce() throws Exception {
+        for (var version : List.of(
+                ProtocolVersion.V1_21_11,
+                ProtocolVersion.V26_1,
+                ProtocolVersion.V26_2,
+                ProtocolVersion.V26_3,
+                ProtocolVersion.V26_4)) {
+            try (var setup = new Setup(version)) {
+                Check visibility = setup.player.checkManager.getCheck(AttackEntityVisibility.class);
+                visibility.setEnabled(true);
+                int id = setup.scaledAt(EntityTypeIds.SHULKER, new Vec3(.5, 65, 3.5), 3);
+                setup.answeredScale(id, 1);
+                setup.bundledPositionSync(id, new Vec3(.5, 65, 2.5));
+                assertEquals(true, setup.routedAttack(id).cancelled(), version::toString);
+                assertEquals(1, visibility.violations, version::toString);
+            }
+        }
+    }
+
+    @Test
+    void aShulkerMovedBeforeItGrewKeepsItsBoxUntilItTicks() throws Exception {
+        for (var version : List.of(
+                ProtocolVersion.V1_21_11,
+                ProtocolVersion.V26_1,
+                ProtocolVersion.V26_2,
+                ProtocolVersion.V26_3,
+                ProtocolVersion.V26_4)) {
+            try (var setup = new Setup(version)) {
+                Check visibility = setup.player.checkManager.getCheck(AttackEntityVisibility.class);
+                visibility.setEnabled(true);
+                int id = setup.scaledAt(EntityTypeIds.SHULKER, new Vec3(.5, 65, 3.5), 1);
+                setup.bundledPositionSync(id, new Vec3(.5, 65, 2.5));
+                setup.answeredScale(id, 3);
+                assertEquals(true, setup.routedAttack(id).cancelled(), version::toString);
+                assertEquals(1, visibility.violations, version::toString);
+            }
+        }
+    }
+
+    @Test
+    void aShulkerMovedBeforeItShrankKeepsItsBoxUntilItTicks() throws Exception {
+        for (var version : List.of(
+                ProtocolVersion.V1_21_11,
+                ProtocolVersion.V26_1,
+                ProtocolVersion.V26_2,
+                ProtocolVersion.V26_3,
+                ProtocolVersion.V26_4)) {
+            try (var setup = new Setup(version)) {
+                Check visibility = setup.player.checkManager.getCheck(AttackEntityVisibility.class);
+                visibility.setEnabled(true);
+                int id = setup.scaledAt(EntityTypeIds.SHULKER, new Vec3(.5, 65, 3.5), 3);
+                setup.bundledPositionSync(id, new Vec3(.5, 65, 2.5));
+                setup.answeredScale(id, 1);
+                assertEquals(false, setup.routedAttack(id).cancelled(), version::toString);
+                assertEquals(0, visibility.violations, version::toString);
+            }
+        }
+    }
+
+    @Test
+    void anAttackOutsideBothBoxesOfAMovedShulkerFlags() throws Exception {
+        for (var version : List.of(
+                ProtocolVersion.V1_21_11,
+                ProtocolVersion.V26_1,
+                ProtocolVersion.V26_2,
+                ProtocolVersion.V26_3,
+                ProtocolVersion.V26_4)) {
+            try (var setup = new Setup(version)) {
+                Check visibility = setup.player.checkManager.getCheck(AttackEntityVisibility.class);
+                visibility.setEnabled(true);
+                int id = setup.scaledAt(EntityTypeIds.SHULKER, new Vec3(.5, 65, 4.5), 1);
+                setup.answeredScale(id, 3);
+                setup.bundledPositionSync(id, new Vec3(.5, 65, 3.5));
+                assertEquals(true, setup.routedAttack(id).cancelled(), version::toString);
+                assertEquals(1, visibility.violations, version::toString);
+            }
+        }
+    }
+
+    @Test
+    void anAttackOutsideBothBoxesOfAMovedShrunkShulkerFlags() throws Exception {
+        for (var version : List.of(
+                ProtocolVersion.V1_21_11,
+                ProtocolVersion.V26_1,
+                ProtocolVersion.V26_2,
+                ProtocolVersion.V26_3,
+                ProtocolVersion.V26_4)) {
+            try (var setup = new Setup(version)) {
+                Check visibility = setup.player.checkManager.getCheck(AttackEntityVisibility.class);
+                visibility.setEnabled(true);
+                int id = setup.scaledAt(EntityTypeIds.SHULKER, new Vec3(.5, 65, 4.5), 3);
+                setup.answeredScale(id, 1);
+                setup.bundledPositionSync(id, new Vec3(.5, 65, 3.5));
+                assertEquals(true, setup.routedAttack(id).cancelled(), version::toString);
+                assertEquals(1, visibility.violations, version::toString);
+            }
+        }
+    }
+
+    @Test
+    void dataWhoseHandlerSizesTheEntityAppliesItsScaleAtOnce() throws Exception {
+        for (var version : List.of(ProtocolVersion.V1_21_11, ProtocolVersion.V26_2, ProtocolVersion.V26_3)) {
+            try (var setup = new Setup(version)) {
+                int state = version == ProtocolVersion.V1_21_11 ? 17 : 18;
+                assertEquals(2F, setup.sizeAfterData("shulker", 16, Direction.UP));
+                assertEquals(1F, setup.sizeAfterData("shulker", 17, (byte) 0));
+                assertEquals(2F, setup.sizeAfterData("sniffer", state, 0));
+                assertEquals(1F, setup.sizeAfterData("sniffer", state + 1, 0));
+                assertEquals(2F, setup.sizeAfterData("salmon", 17, 0));
+                assertEquals(1F, setup.sizeAfterData("salmon", 16, false));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ProtocolVersion.class,
+            names = {"V1_21_11", "V26_1", "V26_2", "V26_3", "V26_4"})
+    void aPoseResizesTheTargetAtOnce(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            int id = setup.scaledAhead(3.5, 2);
+            setup.answeredScale(id, 1);
+            setup.player.compensatedEntities.updateEntityMetadata(
+                    id,
+                    List.of(new EntityMetadata.Entry(6, EntityPose.STANDING, ByteBuffer.allocate(0))));
+            assertEquals(
+                    List.of("PlayerReach"),
+                    setup.attackEntity(id, EntityTypeIds.PLAYER, () -> setup.rotate(0, 0)));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ProtocolVersion.class,
+            names = {"V1_21_11", "V26_1", "V26_2", "V26_3", "V26_4"})
+    void aTargetOutsideTheLoadedChunksKeepsItsBox(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            float yaw = (float) Math.toDegrees(Math.atan2(1.1, 3.3));
+            int id = setup.scaledAt(EntityTypeIds.ZOMBIE, new Vec3(setup.player.x - 1.1, 64, setup.player.z + 3.3), 1);
+            setup.player.compensatedEntities.getEntity(id).refreshDimensions(setup.player);
+            setup.rotate(yaw, 0);
+            setup.tickEnd();
+            setup.answeredScale(id, 2);
+            for (int tick = 0; tick < 3; tick++) {
+                assertEquals(
+                        List.of("EntityReach"),
+                        setup.attackEntity(id, EntityTypeIds.ZOMBIE, () -> setup.rotate(yaw, 0)));
+            }
+            setup.player.compensatedWorld.ensureValidationChunkLoaded(-1, 0);
+            setup.tickEnd();
+            assertEquals(List.of(), setup.attackEntity(id, EntityTypeIds.ZOMBIE, () -> setup.rotate(yaw, 0)));
+        }
+    }
+
+    @Test
+    void aClientWithoutTickEndsMayShowEitherSizeUntilItsNextKnownTick() throws Exception {
+        for (double[] change : new double[][] {{1, 2}, {2, 1}}) {
+            try (var setup = new Setup(ProtocolVersion.V1_21_11)) {
+                int id = setup.scaledAhead(3.5, change[0]);
+                ClientVersionFixtures.setClientVersion(setup.player, ClientVersion.V_1_21);
+                setup.answeredScale(id, change[1]);
+                assertEquals(List.of(), setup.attackEntity(id, EntityTypeIds.PLAYER, () -> setup.rotate(0, 0)));
+                assertEquals(
+                        change[1] == 2 ? List.of() : List.of("PlayerReach"),
+                        setup.attackEntity(id, EntityTypeIds.PLAYER, () -> setup.rotate(0, 0)));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ProtocolVersion.class,
+            names = {"V1_21_11", "V26_1", "V26_2", "V26_3", "V26_4"})
+    void aRidersOwnScaleReachesThePickEyeOnlyAfterTheClientTicks(ProtocolVersion version) throws Exception {
+        try (var setup = new Setup(version)) {
+            setup.board(0);
+            setup.selfScale(2);
+            assertEquals(1F, setup.player.pickEyeScale());
+            setup.tickEnd();
+            assertEquals(2F, setup.player.pickEyeScale());
         }
     }
 
@@ -1415,6 +1688,35 @@ class ReachInteractionRangeTest {
             return attackEntity(id, EntityTypeIds.PLAYER, () -> rotate(0, 0));
         }
 
+        // A player this far ahead at the attacker's height, which the client has ticked at this scale.
+        int scaledAhead(double distance, double base) {
+            return scaledAt(EntityTypeIds.PLAYER, new Vec3(player.x, player.y, player.z + distance), base);
+        }
+
+        int scaledAt(int type, Vec3 position, double base) {
+            int id = nextEntity++;
+            player.compensatedEntities.addEntity(id, type, position, 0, 0, 0);
+            answeredScale(id, base);
+            rotate(0, 0);
+            tickEnd();
+            return id;
+        }
+
+        // The scale of an entity's box once the client handled a scale of 2 and then this entry, before any tick.
+        float sizeAfterData(String type, int index, Object value) {
+            int id = scaledAt(EntityTypes.defaults().byKey("minecraft:" + type).id(), new Vec3(.5, 65, 5.5), 1);
+            answeredScale(id, 2);
+            player.compensatedEntities.updateEntityMetadata(
+                    id, List.of(new EntityMetadata.Entry(index, value, ByteBuffer.allocate(0))));
+            return player.compensatedEntities.getEntity(id).dimensionScale;
+        }
+
+        void answeredScale(int id, double base) {
+            scale(id, base);
+            pongThrough(player.lastTransactionSent.get());
+            assertEquals((float) base, player.compensatedEntities.getEntity(id).scale);
+        }
+
         // An update_attributes setting this entity's scale base.
         private void scale(int id, double base) {
             attribute(id, "minecraft:scale", base);
@@ -1447,9 +1749,9 @@ class ReachInteractionRangeTest {
             pongThrough(player.lastTransactionSent.get() + 1);
             PacketEntity horse = player.compensatedEntities.getEntity(id);
             assertEquals(2F, horse.scale);
-            assertEquals(2F, horse.leastScale());
             rotate(0, 0);
             tickEnd();
+            assertEquals(2F, horse.leastScale());
             return attackEntity(id, EntityTypeIds.HORSE, () -> rotate(0, 0));
         }
 

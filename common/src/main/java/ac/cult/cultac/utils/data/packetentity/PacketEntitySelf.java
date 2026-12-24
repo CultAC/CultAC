@@ -163,6 +163,7 @@ public class PacketEntitySelf extends PacketEntity {
 
     private void refreshAttributeValues() {
         scale = (float) scaleAttribute.value();
+        dimensionScale = scale;
         gravity = gravityAttribute.value();
         stepHeightAttribute = stepHeight.value();
         playerSpeed = movementSpeedAttribute.value();

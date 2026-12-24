@@ -57,6 +57,7 @@ public final class EntityPositionWorlds {
             }
             SimpleCollisionBox stepped = boxAfterItsTick(player, vehicle, entity);
             if (!boundingBox(
+                            player,
                             entity,
                             stepped != null
                                     ? envelope.set(stepped)
@@ -69,6 +70,7 @@ public final class EntityPositionWorlds {
             int count = stepped != null ? 1 : entity.possibleMovementCollisionBoxCandidateCount();
             for (int i = 0; i < count; i++) {
                 SimpleCollisionBox box = boundingBox(
+                        player,
                         entity,
                         stepped != null
                                 ? scratch.set(stepped)
@@ -132,8 +134,10 @@ public final class EntityPositionWorlds {
     }
 
     /** The bounding box of {@code entity} at {@code box}, one of its position boxes. */
-    private static SimpleCollisionBox boundingBox(PacketEntity entity, SimpleCollisionBox box) {
-        return entity instanceof PacketEntityShulker shulker ? shulker.boundingBox(box) : box;
+    private static SimpleCollisionBox boundingBox(CultPlayer player, PacketEntity entity, SimpleCollisionBox box) {
+        return entity instanceof PacketEntityShulker shulker
+                ? shulker.boundingBox(box)
+                : entity.atScale(player, box, player.compensatedEntities.scaleInSelfTick(entity));
     }
 
     /** Whether {@code worlds} is the one empty world. */

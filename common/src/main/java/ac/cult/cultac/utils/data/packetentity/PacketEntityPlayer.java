@@ -30,7 +30,7 @@ public final class PacketEntityPlayer extends PacketEntity {
     }
 
     public Box actionBounds(SimpleCollisionBox position) {
-        float width = avatarWidth(actionPose, scale), height = avatarHeight(actionPose, scale);
+        float width = avatarWidth(actionPose, dimensionScale), height = avatarHeight(actionPose, dimensionScale);
         double x = position.minX + .5 * (position.maxX - position.minX);
         double z = position.minZ + .5 * (position.maxZ - position.minZ), radius = width / 2.0F;
         return new Box(x - radius, position.minY, z - radius, x + radius, position.minY + height, z + radius);

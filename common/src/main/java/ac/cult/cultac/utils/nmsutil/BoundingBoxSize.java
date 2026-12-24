@@ -38,7 +38,7 @@ public class BoundingBoxSize {
                             : packetEntity.bedrockBoat.dimensions().width());
         }
         if (bedrock && BedrockHorseProperties.supports(packetEntity.type)) {
-            return 1.3965F * ((packetEntity.isBaby ? 0.5F : 1.0F) * packetEntity.scale);
+            return 1.3965F * ((packetEntity.isBaby ? 0.5F : 1.0F) * packetEntity.dimensionScale);
         }
         return width(packetEntity, version, bedrock);
     }
@@ -89,7 +89,7 @@ public class BoundingBoxSize {
             width = independent == null ? width * getBabyScale(entity, version) : independent;
         }
         // AABB orders the corners, so a negative width spans the same box.
-        return Math.abs(width) * entity.scale;
+        return Math.abs(width) * entity.dimensionScale;
     }
 
     public static Vec3 getRidingOffsetFromVehicle(PacketEntity entity, CultPlayer player) {
@@ -231,7 +231,8 @@ public class BoundingBoxSize {
     private static double getCamelBodyAnchorYOffset(
             PacketEntityCamel camel, ClientVersion version, boolean isFront, float scale, long poseTime) {
         double ageSitYOffset = camel.isBaby ? 0.09375 : 0.375;
-        double baseSitOffset = getCamelPoseHeight(camel, version) - ageSitYOffset;
+        double baseSitOffset =
+                getCamelPoseHeight(camel, version) * (camel.scale / camel.dimensionScale) - ageSitYOffset;
         float sittingHeightDifference = scale * 1.43F;
         float verticalDrop = sittingHeightDifference - scale * 0.2F;
         float bottomPoint = sittingHeightDifference - verticalDrop;
@@ -277,12 +278,12 @@ public class BoundingBoxSize {
         }
         float adultSitting = baseDimensions(camel).height() - 1.43F;
         if (!camel.isBaby) {
-            return adultSitting * camel.scale;
+            return adultSitting * camel.dimensionScale;
         }
         float babySitting = version.isNewerThanOrEquals(ClientVersion.V_26_2)
                 ? 0.425F
                 : adultSitting * getBabyScale(camel, version);
-        return babySitting * camel.scale;
+        return babySitting * camel.dimensionScale;
     }
 
     private static Vec3 getBoatPassengerAttachmentPoint(
@@ -329,7 +330,7 @@ public class BoundingBoxSize {
                             : packetEntity.bedrockBoat.dimensions().height());
         }
         if (bedrock && BedrockHorseProperties.supports(packetEntity.type)) {
-            return 1.6F * ((packetEntity.isBaby ? 0.5F : 1.0F) * packetEntity.scale);
+            return 1.6F * ((packetEntity.isBaby ? 0.5F : 1.0F) * packetEntity.dimensionScale);
         }
         return height(packetEntity, version, bedrock);
     }
@@ -380,7 +381,7 @@ public class BoundingBoxSize {
             Float independent = independentBabyHeight(entity, version);
             height = independent == null ? height * getBabyScale(entity, version) : independent;
         }
-        return Math.abs(height) * entity.scale;
+        return Math.abs(height) * entity.dimensionScale;
     }
 
     /** Whether the entity's height is negative, which {@code AABB} spans below its position. */

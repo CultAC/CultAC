@@ -12,7 +12,7 @@ class CameraEyeHeightTest {
     @Test
     void remotePlayerCameraUsesItsOwnPoseAndFloatScale() {
         var camera = new PacketEntity(EntityTypeIds.PLAYER, 1);
-        camera.scale = 2;
+        camera.dimensionScale = 2;
         camera.actionPose = EntityPose.CROUCHING;
         assertEquals(1.27F * 2, CameraEyeHeight.of(camera, ClientVersion.V_26_2));
         camera.actionPose = EntityPose.SWIMMING;
@@ -27,7 +27,7 @@ class CameraEyeHeightTest {
     void babyCowUsesItsIndependentNativeEyeHeight() {
         var camera = new PacketEntity(EntityTypeIds.COW, 1);
         camera.isBaby = true;
-        camera.scale = .75F;
+        camera.dimensionScale = .75F;
         assertEquals(.69F * .75F, CameraEyeHeight.of(camera, ClientVersion.V_26_2));
     }
 }

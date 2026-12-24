@@ -1201,6 +1201,7 @@ public class CheckManager {
                     if (!skips || runs(handler.listener)) handler.handle(packet, player);
                 }
                 player.packetEntityReplication.tickEntitiesAfterTravel();
+                player.compensatedEntities.refreshTickedResizing();
                 player.compensatedWorld.tickClientBlockEntities();
                 PlayerObserver observer = player.observer;
                 if (observer != null && !packet.isSynthetic()) observer.tickEnded();

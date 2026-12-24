@@ -73,6 +73,7 @@ import ac.cult.cultac.utils.data.packetentity.PacketEntityHook;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHurtingProjectile;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityPlayer;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityShulker;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityStrider;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityTrackXRot;
 import ac.cult.cultac.utils.data.packetentity.RiderInterpolation;
@@ -562,6 +563,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
 
     @Override
     public void onPlayerTickEnd(PacketReceiveEvent event) {
+        if (player.checkManager.isDispatchingTickEnd()) player.compensatedEntities.findTickedResizing();
         tickEntityInterpolationAtClientTickEnd(holdsEntitiesAfterUnsentTravel());
         player.compensatedEntities.tickUntrackedRiderInterpolations();
         if (!entitiesHeldAfterTravel) recountPushersAfterPlayer();
@@ -1500,18 +1502,10 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         boolean affectsPlayer = entityID == player.entityID || isDirectlyAffectingPlayer(player, entityID);
         int proven = proveHandled(event, affectsPlayer ? Proof.BEFORE_NEXT_TICK : entityProof());
         player.latencyUtils.addRealTimeTask(
-                proven, sinceLastLogin(() -> player.compensatedEntities.updateAttributes(entityID, values, proven)));
-        if (hasScale(values)) retireSizeAt(entityID, proven);
+                proven, sinceLastLogin(() -> player.compensatedEntities.updateAttributes(entityID, values)));
     }
 
-    private static boolean hasScale(List<AttributeSnapshot> values) {
-        for (AttributeSnapshot snapshot : values) {
-            if (snapshot.attribute().equals("minecraft:scale")) return true;
-        }
-        return false;
-    }
-
-    // Once the client answers provenAt, entityID's size replacements proven by it are retired.
+    // Once the client answers provenAt, entityID's pose replacements proven by it are retired.
     private void retireSizeAt(int entityID, int provenAt) {
         player.latencyUtils.addRealTimeTask(provenAt, () -> {
             PacketEntity entity = player.compensatedEntities.getEntity(entityID);
@@ -2446,6 +2440,11 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                         movement.rotationPitch,
                         player);
             }
+        }
+        // A shulker has no interpolation: Entity#setPos remakes its box, which Shulker#makeBoundingBox sizes at the
+        // current scale.
+        if (movement.hasPosition && entity instanceof PacketEntityShulker && entity.isResizing()) {
+            entity.refreshDimensions(player);
         }
         markUncertainPosition(entity, movement);
         applyDeltaMovementUpdate(entity, movement.deltaMovement);

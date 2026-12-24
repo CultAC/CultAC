@@ -61,7 +61,7 @@ public class BadPacketsT extends Check implements CheckListener {
             return;
         }
 
-        final float scale = packetEntity.scale;
+        final float scale = packetEntity.dimensionScale;
         if (targetVector.y() > (minVerticalDisplacement * scale)
                 && targetVector.y() < (maxVerticalDisplacement * scale)
                 && Math.abs(targetVector.x()) < (maxHorizontalDisplacement * scale)
