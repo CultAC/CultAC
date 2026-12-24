@@ -9,6 +9,7 @@ import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
+import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.protocol.ClientVersion;
@@ -19,10 +20,10 @@ import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMoveVehicle;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.TrackerData;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
-import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.latency.CompensatedVehicleState;
@@ -112,25 +113,53 @@ class RejectedRideTickTest {
     @ParameterizedTest
     @MethodSource("versions")
     void aHorseReportsItsTeleportsTargetPastARejectedTick(ClientVersion version) throws Exception {
-        for (int rejected = 0; rejected < 3; rejected++) {
-            try (JavaTickFixture f = mount(version)) {
-                for (int tick = 0; tick < 20; tick++) tick(f, AT);
-                Vec3 target = AT.add(0, 0, 0.6);
-                teleportHorse(f, target);
-                for (int tick = 0; tick < 6; tick++) {
-                    rot(f);
-                    f.moveVehicle(target, 0, 0, tick > 0);
-                    var prediction = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-                    if (tick == rejected) rejectedTickEnd(f);
-                    else f.tickEnd();
-                    assertTrue(
-                            !prediction.hasEffectiveFlags() && !prediction.isExempt(),
-                            "rejected " + rejected + ", tick " + tick + ": " + JavaTickFixture.describe(prediction));
-                    assertEquals(
-                            tick < 2,
-                            horse(f).newPacketLocation.hasActiveInterpolationTarget(),
-                            "path running, rejected " + rejected + ", tick " + tick);
+        for (Set<Integer> rejected : PATH_REJECTIONS) followPath(version, rejected, false);
+    }
+
+    /** The horse travels on its rider's keys during the path too, and each travel moves the path's target along. */
+    @ParameterizedTest
+    @MethodSource("versions")
+    void aWalkingHorseReportsItsTeleportsMovedTargetPastARejectedTick(ClientVersion version) throws Exception {
+        for (Set<Integer> rejected : PATH_REJECTIONS) followPath(version, rejected, true);
+    }
+
+    private static final List<Set<Integer>> PATH_REJECTIONS =
+            List.of(Set.of(), Set.of(0), Set.of(1), Set.of(2), Set.of(0, 1), Set.of(1, 2), Set.of(2, 3));
+
+    private static void followPath(ClientVersion version, Set<Integer> rejected, boolean walks) throws Exception {
+        try (JavaTickFixture f = mount(version)) {
+            for (int tick = 0; tick < 19; tick++) tick(f, AT);
+            if (walks) f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            tick(f, AT);
+            double target = AT.z + 0.6;
+            teleportHorse(f, new Vec3(AT.x, AT.y, target));
+            double z = AT.z;
+            double last = z;
+            double velocity = 0;
+            for (int tick = 0; tick < 6; tick++) {
+                if (tick < 3) {
+                    // AbstractInterpolationHandler#interpolate
+                    target += z - last;
+                    z += (target - z) / (3 - tick);
+                    last = z;
                 }
+                // LivingEntity#travelInAir: the first tick, with no fall to stop, leaves the ground for the second,
+                // whose drag the third carries.
+                double friction = tick == 2 ? 0.91F : 0.6F * 0.91F;
+                double input = !walks ? 0 : 0.98F * (tick == 1 ? 0.225F * 0.1F : 0.225F);
+                velocity = velocity * friction + input;
+                z += velocity;
+                rot(f);
+                f.moveVehicle(new Vec3(AT.x, AT.y, tick < 2 ? target : z), 0, 0, tick > 0);
+                var prediction = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                if (rejected.contains(tick)) rejectedTickEnd(f);
+                else f.tickEnd();
+                String at = "walks " + walks + ", rejected " + rejected + ", tick " + tick;
+                assertTrue(
+                        !prediction.hasEffectiveFlags() && !prediction.isExempt(),
+                        at + ": " + JavaTickFixture.describe(prediction));
+                assertEquals(
+                        tick < 2, horse(f).newPacketLocation.hasActiveInterpolationTarget(), "path running, " + at);
             }
         }
     }
