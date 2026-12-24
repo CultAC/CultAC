@@ -72,9 +72,8 @@ public final class NextTickVelocityDeriver {
             PredictionResult lastPrediction,
             Vec3 entering,
             UnaryOperator<Vec3> afterTravel) {
-        if (result.getSimulationContext().getVehicle() != null
-                || result.isAcceptedInPlaceOfSetback()
-                || !VelocityCandidates.hasEngineTrace(result)) return Vec3.ZERO;
+        if (result.isAcceptedInPlaceOfSetback() || !VelocityCandidates.hasEngineTrace(result))
+            return Vec3.ZERO;
         Vec3 reported = VelocityCandidates.reportedDifference(result);
         if (entering.equals(Vec3.ZERO) && reported.equals(Vec3.ZERO)) return Vec3.ZERO;
         float blockSpeedFactor = result.getSimulationContext().isNoPhysics()

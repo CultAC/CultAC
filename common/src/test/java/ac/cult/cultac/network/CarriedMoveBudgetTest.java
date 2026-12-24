@@ -35,6 +35,8 @@ class CarriedMoveBudgetTest {
     private static final double STONE = 0.6F * 0.91F;
     private static final double ICE = 0.98F * 0.91F;
     private static final double WATER = 0.8F;
+    /** AbstractBoat#floatBoat's invFriction in water. */
+    private static final double BOAT = 0.9F;
     private static final int ICE_BLOCK =
             DataTables.defaults().registry().block("minecraft:ice").defaultState();
     private static final int TICKS = 40;
@@ -91,6 +93,40 @@ class CarriedMoveBudgetTest {
     @CsvSource({"minecraft:horse,38", "minecraft:camel,38", "minecraft:oak_boat,38"})
     void coastingOnAMountAfterPushes(String mount, int setback) throws Exception {
         assertEquals(setback, riding(mount, 0.064, 2), mount);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"40,6", "2,35"})
+    void pushingAFloatingBoatWithoutKeys(int pushes, int setback) throws Exception {
+        try (var f = fixture()) {
+            Vec3 at = afloat(f);
+            double z = 0;
+            int pending = -1;
+            for (int tick = 0; tick < TICKS && pending < 0; tick++) {
+                z = z * BOAT + (tick % PERIOD < pushes ? 0.0195 : 0);
+                at = at.add(0, 0, z);
+                f.rideTick(at, false);
+                if (f.player.getSetbackTeleportUtil().isPendingSetback()) pending = tick;
+            }
+            assertEquals(setback, pending);
+        }
+    }
+
+    /** LivingEntity#travel and AbstractBoat#floatBoat damp the deltaMovement the root moved with, whoever knew of it. */
+    @ParameterizedTest
+    @CsvSource({"minecraft:horse,0.03", "minecraft:oak_boat,0.0195"})
+    void aMountGoesOnFromItsFlaggedMove(String mount, double z) throws Exception {
+        try (var f = fixture()) {
+            boolean boat = mount.endsWith("boat");
+            Vec3 at = boat ? afloat(f) : mounted(f, mount, new Vec3(0.5, FLOOR_Y, -6.5));
+            for (int tick = 0; tick < 4; tick++) {
+                at = at.add(0, 0, z);
+                PredictionResult result = f.rideTick(at, !boat);
+                assertEquals(tick != 0, exact(result), tick + ": " + describe(result));
+                assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "tick " + tick);
+                z *= boat ? BOAT : STONE;
+            }
+        }
     }
 
     @Test
@@ -159,20 +195,7 @@ class CarriedMoveBudgetTest {
 
     private static int riding(String mount, double push, int pushes) throws Exception {
         try (var f = fixture()) {
-            Vec3 at = new Vec3(0.5, FLOOR_Y, -6.5);
-            f.place(at.add(0, 1, 0), Vec3.ZERO);
-            f.addEntity(MOUNT, mount, at);
-            f.pongThrough(f.player.lastTransactionSent.get());
-            f.setPassengers(MOUNT, List.of(f.player.entityID));
-            f.pongThrough(f.player.lastTransactionSent.get());
-            if (!mount.endsWith("boat")) {
-                for (int tick = 0; tick < 20; tick++) f.rideTick();
-                f.equip(MOUNT, EquipmentSlot.SADDLE, ItemUtil.modelItems().stack("minecraft:saddle", 1));
-                f.pongThrough(f.player.lastTransactionSent.get());
-            }
-            f.rideTick(at, false);
-            for (int tick = 0; tick < 4; tick++) f.rideTick(at, true);
-            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "at rest");
+            Vec3 at = mounted(f, mount, new Vec3(0.5, FLOOR_Y, -6.5));
             double z = 0;
             for (int tick = 0; tick < TICKS; tick++) {
                 z = z * STONE + (tick % PERIOD < pushes ? push : 0);
@@ -182,6 +205,32 @@ class CarriedMoveBudgetTest {
             }
             return -1;
         }
+    }
+
+    /** A rider at rest in control of {@code mount}, and where that mount stands. */
+    private static Vec3 mounted(JavaTickFixture f, String mount, Vec3 at) throws Exception {
+        boolean onGround = at.y == FLOOR_Y;
+        f.place(at.add(0, 1, 0), Vec3.ZERO);
+        f.addEntity(MOUNT, mount, at);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.setPassengers(MOUNT, List.of(f.player.entityID));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        if (!mount.endsWith("boat")) {
+            for (int tick = 0; tick < 20; tick++) f.rideTick();
+            f.equip(MOUNT, EquipmentSlot.SADDLE, ItemUtil.modelItems().stack("minecraft:saddle", 1));
+            f.pongThrough(f.player.lastTransactionSent.get());
+        }
+        f.rideTick(at, false);
+        for (int tick = 0; tick < 4; tick++) f.rideTick(at, onGround);
+        assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "at rest");
+        return at;
+    }
+
+    /** A driven boat at rest where AbstractBoat#floatBoat's buoyancy equals its gravity. */
+    private static Vec3 afloat(JavaTickFixture f) throws Exception {
+        f.water(new BlockPos(-8, FLOOR_Y, -8), new BlockPos(8, FLOOR_Y + 2, 8));
+        double surface = FLOOR_Y + 2 + 8.0F / 9.0F;
+        return mounted(f, "minecraft:oak_boat", new Vec3(0.5, surface - 0.65 * 0.5625F, -6.5));
     }
 
     private static JavaTickFixture fixture() throws Exception {

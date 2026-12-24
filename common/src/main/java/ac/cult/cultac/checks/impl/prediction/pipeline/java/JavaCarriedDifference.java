@@ -4,6 +4,7 @@ import ac.cult.cultac.checks.impl.prediction.PredVector;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.SimulationContext;
 import ac.cult.cultac.checks.impl.prediction.stage.VelocityTransformer;
+import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.BoatTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.ElytraTransform;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.Ladder;
 import ac.cult.cultac.checks.impl.prediction.stage.uncertainty.MovementTrace;
@@ -26,6 +27,9 @@ public final class JavaCarriedDifference {
         // Player#causeExtraKnockback damps X and Z, then the entities ticking before the player write its velocity.
         double slowed = Math.pow(0.6D, start.getAttackSlows());
         Vec3 difference = carried.multiply(slowed, 1.0D, slowed).scale(JavaEntityVelocityTicks.keptBeforeTravel(start));
+        if (context.getVehicle() != null && context.getVehicle().isBoat())
+            return BoatTransform.afterFloatBoat(player, result, difference);
+        if (start.hasReason(VelocityTransformer.CAMEL_REFUSAL_REASON)) difference = new Vec3(0.0D, difference.y, 0.0D);
         Vec3 pushedOut = start.additionOfReason(VelocityTransformer.PUSH_OUT_REASON);
         if (pushedOut.x != 0.0D) difference = new Vec3(0.0D, difference.y, difference.z);
         if (pushedOut.z != 0.0D) difference = new Vec3(difference.x, difference.y, 0.0D);
@@ -50,7 +54,8 @@ public final class JavaCarriedDifference {
     }
 
     private static Vec3 threshold(Vec3 velocity, SimulationContext context) {
-        return VelocityTransformer.applyMovementThreshold(new PredVector(velocity), context.getVersion(), true);
+        return VelocityTransformer.applyMovementThreshold(
+                new PredVector(velocity), context.getVersion(), context.getVehicle() == null);
     }
 
     /**

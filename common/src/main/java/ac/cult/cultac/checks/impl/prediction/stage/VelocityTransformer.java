@@ -47,6 +47,9 @@ public class VelocityTransformer {
     /** The reason of the step that adds LivingEntity#jumpFromGround's sprint boost to the jump before it. */
     public static final String SPRINT_JUMP_REASON = "Jumping sprinting";
 
+    /** The reason of the step Camel#travel zeroes the horizontal deltaMovement in. */
+    public static final String CAMEL_REFUSAL_REASON = "camel refuses to move";
+
     /** The reason of the step that sets the axis LocalPlayer#moveTowardsClosestSpace pushes along. */
     public static final String PUSH_OUT_REASON = "LocalPlayer#moveTowardsClosestSpace";
 
@@ -354,7 +357,7 @@ public class VelocityTransformer {
         for (PredVector vector : input) {
             for (boolean onGround : simulationContext.getLastOnGround().getStates()) {
                 addDistinctPredVector(
-                        refused, onGround ? vector.withXYZ(0.0D, vector.y, 0.0D, "camel refuses to move") : vector);
+                        refused, onGround ? vector.withXYZ(0.0D, vector.y, 0.0D, CAMEL_REFUSAL_REASON) : vector);
             }
         }
         return refused;

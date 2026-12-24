@@ -180,19 +180,25 @@ public final class VelocityCandidates {
      * the rest. The setback budget is charged for what this carries: SimulationProcessor#carriedDifference.
      */
     static Vec3 reportedDifference(PredictionResult result) {
-        if (!result.hasEffectiveFlags() || result.isAcceptedInPlaceOfSetback()) return Vec3.ZERO;
+        // The report of a root still interpolating is the path the server authored.
+        if (!result.hasEffectiveFlags()
+                || result.isAcceptedInPlaceOfSetback()
+                || result.getJavaReportedMovement() != null) return Vec3.ZERO;
         PredVector start = result.getInitialStartingVel();
         SimulationContext context = result.getSimulationContext();
-        // A vehicle's predicted travel already holds its rider's input, and a player's travel without an exact input
-        // already took this allowance toward the report.
-        if (context.getVehicle() != null || !start.hasTravelInput()) return Vec3.ZERO;
+        // A player's travel without an exact input already took this allowance toward the report.
+        boolean ridden = context.getVehicle() != null;
+        if (!ridden && !start.hasTravelInput()) return Vec3.ZERO;
         // LivingEntity#travelFallFlying moves without moveRelative, so a dry glide has no input allowance.
         if (context.usesFallFlyingMovement() && !context.getWorldData().isInLiquid()) return Vec3.ZERO;
         JavaMoveCollision forward = forwardMove(result);
         CultPlayer player = result.getPlayer();
-        double radius = context.getHorizontalInputAllowance(player, context.getSprintOutcome(player, start));
+        double radius = ridden
+                ? context.getMaxSpeed(player)
+                : context.getHorizontalInputAllowance(player, context.getSprintOutcome(player, start));
         Vec3 predicted = result.getLegacyLikePredictionVector();
-        Vec3 input = start.getTravelInput();
+        // A root's travel holds its rider's exact input, and the reported move is measured from that travel.
+        Vec3 input = ridden ? Vec3.ZERO : start.getTravelInput();
         JavaPassAfterTravel pass = JavaMovementEngine.passAfterTravel(result);
         boolean fixedX = pass != null && pass.result().fixedX();
         boolean fixedZ = pass != null && pass.result().fixedZ();

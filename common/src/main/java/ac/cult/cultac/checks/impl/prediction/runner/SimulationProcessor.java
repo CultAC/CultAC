@@ -155,7 +155,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     EvictingQueue<Long> lastMovementTime = new EvictingQueue(3);
     private boolean predictingStationaryTick;
     Set<Vec3> validPlayerStartingVels = new HashSet<>();
-    // The part of the player's carried velocity that only flagged reports explain.
+    // The part of the carried velocity of the player, or of the root it controls, that only flagged reports explain.
     private Vec3 carriedDifference = Vec3.ZERO;
     PredictionResult lastPrediction = null;
     /** The supporting block an accepted correction set after {@link #lastPrediction}; null when none did. */
@@ -2368,13 +2368,14 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 || start == null
                 || start.isKnockback()
                 || start.isEntityMotion()
-                || result.getSimulationContext().getVehicle() != null
                 || !VelocityCandidates.hasEngineTrace(result)) return Vec3.ZERO;
         return JavaCarriedDifference.beforeMove(this.player, result, this.carriedDifference);
     }
 
     /** {@code result}'s move without the velocity only earlier flagged reports explain, or null when it carried none. */
     public Vec3 moveWithoutCarriedDifference(PredictionResult result) {
+        // The report of a root still interpolating is the path the server authored, whatever its own travel carries.
+        if (result.getJavaReportedMovement() != null) return null;
         Vec3 difference = this.carriedDifference(result);
         if (difference.lengthSqr() == 0) return null;
         this.showWorldOf(result);
