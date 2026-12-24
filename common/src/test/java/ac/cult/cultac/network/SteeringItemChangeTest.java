@@ -757,33 +757,62 @@ class SteeringItemChangeTest {
      */
     @ParameterizedTest
     @CsvSource({
+        "pig,V_1_21_11,false", "pig,V_26_2,false", "pig,V_26_3,false",
+        "strider,V_1_21_11,false", "strider,V_26_2,false", "strider,V_26_3,false",
+        "pig,V_1_21_11,true", "pig,V_26_2,true", "pig,V_26_3,true",
+        "strider,V_1_21_11,true", "strider,V_26_2,true", "strider,V_26_3,true"
+    })
+    void aCorrectedMountGoesOnFromTheTicksBeforeTheAnswer(String type, ClientVersion version, boolean boosted)
+            throws Exception {
+        for (int withheld = 0; withheld < 5; withheld++) {
+            for (boolean obeys : new boolean[] {true, false}) {
+                try (var m = new Mount(type, version)) {
+                    String row = withheld + " ticks" + (obeys ? "" : " unread");
+                    m.ride(8);
+                    if (boosted) m.boost(140);
+                    m.correctedOnItsPath();
+                    for (int tick = 0; tick < withheld; tick++) assertTrue(m.withheld(0), row);
+                    if (!obeys) {
+                        m.select(OTHER);
+                        m.readCorrections(false);
+                        for (int tick = 0; tick < 4; tick++) m.away();
+                        m.select(ITEM);
+                        assertTrue(m.withheld(0), row);
+                    }
+                    m.readCorrections(true);
+                    assertFalse(m.isCorrected(), row);
+                    for (int tick = 0; tick < 6; tick++) {
+                        m.ride(1);
+                        assertEquals("", m.first, row);
+                    }
+                    m.assertClean();
+                }
+            }
+        }
+    }
+
+    /**
+     * From 26.3 ServerGamePacketListenerImpl#handleMoveVehicle sends a mount back where the server has it when the slot
+     * the client claimed doesn't steer it. ClientPacketListener#handleMoveVehicle reads the hand of that moment.
+     */
+    @ParameterizedTest
+    @CsvSource({
         "pig,V_1_21_11", "pig,V_26_2", "pig,V_26_3", "strider,V_1_21_11", "strider,V_26_2", "strider,V_26_3"
     })
-    void aCorrectedMountGoesOnFromTheTicksBeforeTheAnswer(String type, ClientVersion version) throws Exception {
-        for (int withheld = 0; withheld < 5; withheld++) {
-            for (boolean boosted : new boolean[] {false, true}) {
-                for (boolean obeys : new boolean[] {true, false}) {
-                    try (var m = new Mount(type, version)) {
-                        String row = withheld + " ticks" + (boosted ? " boosted" : "") + (obeys ? "" : " unread");
-                        m.ride(8);
-                        if (boosted) m.boost(140);
-                        m.correctedOnItsPath();
-                        for (int tick = 0; tick < withheld; tick++) assertTrue(m.withheld(0), row);
-                        if (!obeys) {
-                            m.select(OTHER);
-                            m.readCorrections(false);
-                            for (int tick = 0; tick < 4; tick++) m.away();
-                            m.select(ITEM);
-                            assertTrue(m.withheld(0), row);
-                        }
-                        m.readCorrections(true);
-                        assertFalse(m.isCorrected(), row);
-                        for (int tick = 0; tick < 6; tick++) {
-                            m.ride(1);
-                            assertEquals("", m.first, row);
-                        }
-                        m.assertClean();
+    void theServersOwnMoveMeetsEitherHand(String type, ClientVersion version) throws Exception {
+        for (double back : new double[] {0, 0.15, 1.2}) {
+            for (int steersAt = 0; steersAt < 8; steersAt++) {
+                try (var m = new Mount(type, version)) {
+                    m.ride(12);
+                    m.select(OTHER);
+                    for (int move = 0; move < 3; move++) {
+                        m.ride(4);
+                        m.serverMoves(m.at.subtract(0, 0, back), (steersAt >> move & 1) == 1);
                     }
+                    m.ride(6);
+                    assertEquals("", m.first, back + " back, " + steersAt);
+                    m.assertClean();
+                    assertTrue(m.corrections.isEmpty());
                 }
             }
         }
@@ -1028,6 +1057,23 @@ class SteeringItemChangeTest {
             step(further);
             withholds = false;
             return withheld;
+        }
+
+        /** A move_vehicle the server sends on its own; {@code steers}: the client holds the item when it reads it. */
+        private void serverMoves(Vec3 to, boolean steers) {
+            f.player.sendTransaction();
+            int before = f.player.lastTransactionSent.get();
+            f.serverMoveVehicle(to, 0, 0);
+            f.player.sendTransaction();
+            f.pongThrough(before);
+            if (steers) {
+                if (to.distanceTo(steps > 0 ? target : at) > 1.0E-5F) {
+                    steps = 0;
+                    at = to;
+                }
+                f.moveVehicle(steps > 0 ? target : at, 0, 0, onGround);
+            }
+            f.pongThrough(f.player.lastTransactionSent.get());
         }
 
         /** The client reads the corrections and velocities it was sent; {@code steers}: it holds the item meanwhile. */
