@@ -21,6 +21,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -152,9 +153,9 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
                     try {
                         if (Files.exists(source)) {
                             Files.createDirectories(target.getParent());
-                            byte[] file = Files.readAllBytes(source);
-                            Files.write(target, file);
-                            taken.put(name, file);
+                            // A copy has the mode of the file, which can hold keys and passwords.
+                            Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+                            taken.put(name, Files.readAllBytes(target));
                         }
                     } catch (IOException failure) {
                         throw new IllegalStateException("Cannot snapshot configuration " + name, failure);

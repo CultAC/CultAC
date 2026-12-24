@@ -2,11 +2,16 @@ package ac.cult.cultac.manager.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import ac.cult.cultac.bedrock.replay.offline.OfflineCultTestBootstrap;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeAll;
@@ -58,6 +63,21 @@ class ConfigPublicationTest {
         publish(reload.publication());
         assertEquals(edited, Files.readString(file));
         assertTrue(read("next").getBooleanElse("cloud.remote-config", false));
+    }
+
+    /** They hold the key of the cloud service and the passwords of databases. */
+    @Test
+    void theCopyAReloadReadsIsAsPrivateAsTheFile() throws IOException {
+        assumeTrue(Files.getFileStore(folder).supportsFileAttributeView(PosixFileAttributeView.class));
+        Set<PosixFilePermission> owner = PosixFilePermissions.fromString("rw-------");
+        for (String file : List.of("config.yml", "databases/mysql.yml"))
+            Files.setPosixFilePermissions(folder.resolve(file), owner);
+        read("reload");
+        for (String file : List.of("config.yml", "databases/mysql.yml"))
+            assertEquals(
+                    owner,
+                    Files.getPosixFilePermissions(directory.resolve("reload").resolve(file)),
+                    file);
     }
 
     @Test
