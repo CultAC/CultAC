@@ -152,8 +152,7 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
         return player.yawBeforeLook;
     }
 
-    // Some clients hold their yaw within half a turn of 0 and can count the whole turns into the looks they send. Their
-    // answer names the given yaw without its whole turns, a float rounding of the larger yaw apart.
+    // Yaws whole turns apart are one direction.
     private static boolean dropsWholeTurns(HeadRotation given, HeadRotation held, HeadRotation answer) {
         float rounding = Math.ulp(Math.max(Math.abs(given.yaw()), Math.abs(held.yaw())));
         return given.pitch() == answer.pitch()
