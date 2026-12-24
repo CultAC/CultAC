@@ -584,7 +584,9 @@ public final class CompensatedWorldPistons {
                 unionSignedAxis(pistonPushes, direction, shove);
             }
 
-            if (movementIntersects && data.hasSlimeBlock) {
+            if (movementIntersects
+                    && data.hasSlimeBlock
+                    && (!currentPass || reportedEnd == null || endsAtSweep(movementBoxes, direction, reportedEnd))) {
                 if (launches == null) launches = new HashSet<>();
                 launches.add(direction);
             }
@@ -657,6 +659,19 @@ public final class CompensatedWorldPistons {
         if (!z && (end.maxZ - eps <= area.minZ || end.minZ + eps >= area.maxZ)) return false;
         double past = -movementNeededToExit(area, direction, end);
         return Math.abs(past - PISTON_ENTITY_PUSH_EPSILON) <= eps;
+    }
+
+    /**
+     * Whether {@code end} is no farther along the movement than a shove out of one of {@code areas} leaves a box: past
+     * that, PistonMovingBlockEntity#moveCollidedEntities did not reach the box where its travel ended.
+     */
+    private static boolean endsAtSweep(
+            List<SimpleCollisionBox> areas, Direction direction, SimpleCollisionBox end) {
+        for (SimpleCollisionBox area : areas) {
+            if (movementNeededToExit(area, direction, end)
+                    >= -PISTON_ENTITY_PUSH_EPSILON - SimpleCollisionBox.COLLISION_EPSILON) return true;
+        }
+        return false;
     }
 
     private static boolean intersectsAny(SimpleCollisionBox playerBox, List<SimpleCollisionBox> boxes) {

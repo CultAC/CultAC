@@ -210,9 +210,8 @@ public class MovementModifiers {
 
         // The legacy launch happened in the preceding block-entity pass,
         // before this tick's queued velocity/explosion packets were processed.
-        if (includeSlimePistonLaunches) {
-            addSlimePistonLaunches(start, state);
-        }
+        SimulationContext launched = includeSlimePistonLaunches ? passBeforeTravel(player, state, lastResult) : null;
+        if (launched != null) addSlimePistonLaunches(start, launched);
 
         return start;
     }
@@ -276,6 +275,22 @@ public class MovementModifiers {
             PredVector vector = start.get(i);
             if (vector.y != 0.0D) start.add(vector.withY(0.0D, "Piston Step"));
         }
+    }
+
+    /**
+     * The context holding the pushes of the block-entity pass before this travel. From 26.3 Minecraft#tick runs
+     * Level#tickBlockEntities between the travel and LocalPlayer#sendChanges, so that pass's pushes came with the last
+     * packet.
+     */
+    private static SimulationContext passBeforeTravel(
+            CultPlayer player, SimulationContext state, PredictionResult lastResult) {
+        if (player.compensatedWorld == null || !player.compensatedWorld.pistons.reportsAfterBlockEntities()) {
+            return state;
+        }
+        SimulationContext last = lastResult == null ? null : lastResult.getSimulationContext();
+        return last == null || last.getWorldData() == null || last.getWorldData().getPistonPushes() == null
+                ? null
+                : last;
     }
 
     private static void addSlimePistonLaunches(List<PredVector> start, SimulationContext state) {
