@@ -381,7 +381,10 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         return names;
     }
 
-    /** The files this load made or changed, for the loader to write into the server's folder, by name. */
+    /**
+     * The files this load made or changed, for the loader to write into the server's folder, by name. None once staff
+     * saved one of those since: the next load makes the whole change again, on what they saved.
+     */
     public Map<String, byte[]> publication() throws IOException {
         if (snapshotDirectory == null) return Map.of();
         var files = new LinkedHashMap<String, byte[]>();
@@ -389,7 +392,11 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
             var path = snapshotDirectory.toPath().resolve(name);
             if (!Files.exists(path)) continue;
             byte[] file = Files.readAllBytes(path);
-            if (!Arrays.equals(file, taken.get(name))) files.put(name, file);
+            byte[] before = taken.get(name);
+            if (Arrays.equals(file, before)) continue;
+            var source = canonicalDirectory.resolve(name);
+            if (!Arrays.equals(before, Files.exists(source) ? Files.readAllBytes(source) : null)) return Map.of();
+            files.put(name, file);
         }
         return files;
     }
