@@ -115,16 +115,15 @@ public final class ClientRootPaths {
     /**
      * Before the root's reported move is judged: leaves the root in the first state whose {@code travel} makes that
      * move, if its present one does not. {@code controlledBefore}: the rider also controlled it at the last tick end.
-     * the hand can have left it in between, even one that steers it again now. {@code steering}: the hand this tick
-     * began with steers it. One that did neither before nor then changed within this tick, after the packets.
+     * The hand can have left it in between, or held its item in between, whatever the client claims.
      */
-    public void settle(PacketEntity root, boolean controlledBefore, boolean steering, Travel travel) {
+    public void settle(PacketEntity root, boolean controlledBefore, Travel travel) {
         if (root != entity) {
             clear();
             return;
         }
         List<Path> paths = new ArrayList<>(kept);
-        if (controlledBefore || steering) for (Path path : controlledBefore ? with : without) paths.addFirst(path);
+        for (Path path : controlledBefore ? with : without) paths.addFirst(path);
         kept = without = with = List.of();
         if (paths.isEmpty()) return;
         Path present = capture(root);

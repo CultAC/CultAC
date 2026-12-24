@@ -46,7 +46,6 @@ import java.util.List;
 import org.jetbrains.annotations.Nullable;
 
 public final class CompensatedVehicleState implements Debuggable {
-    private static final int MAX_UNCLAIMED_STEER_TICKS = 2;
     private static final String DEBUG_NAME = "Buffer";
     private static final int VEHICLE_SWITCH_BUFFER_CLIENT_TICKS = 5;
     private static final double VEHICLE_SWITCH_BUFFER_MAX = 0.20D;
@@ -74,12 +73,14 @@ public final class CompensatedVehicleState implements Debuggable {
     private PacketEntity itemControlRoot;
     private boolean itemControlDecision;
     private final ClientRootPaths rootPaths;
-    /** The ticks that steered an item-controlled mount since the client last claimed a slot with its item. */
-    private int unclaimedSteerTicks;
-    /** Whether a slot claimed in this client tick holds the mount's item. */
-    private boolean steeringItemClaimed;
-    /** Whether a move of this client tick came while the claimed slot did not hold the mount's item. */
-    private boolean steeredWithoutClaim;
+    /** Whether this client tick claimed a slot. */
+    private boolean slotClaimed;
+    /** Whether the slot claimed last stays the hand's until this client tick ends. */
+    private boolean handSettled;
+    /** Whether this client tick steered a mount with an item of the hotbar. */
+    private boolean steeredWithItem;
+    /** Whether this client tick claimed a slot where vanilla claims none. */
+    private boolean impossibleClaim;
     /** Whether a movement packet is being applied as to a root the rider does not control. */
     private boolean handlesAsUncontrolled;
 
@@ -148,10 +149,7 @@ public final class CompensatedVehicleState implements Debuggable {
             itemControlDecisionTick = player.packetStateData.acceptedClientTick;
             itemControlRoot = root;
             itemControlDecision = player.packetStateData.clientTickVehicleMoveThisClientTick;
-            if (steeredWithoutClaim) unclaimedSteerTicks++;
-            else if (steeringItemClaimed || holdsSteeringItem(root)) unclaimedSteerTicks = 0;
         }
-        steeringItemClaimed = steeredWithoutClaim = false;
         if (!player.isBedrockMovement()
                 && rootTicked
                 && root.isLivingEntity()
@@ -1579,33 +1577,45 @@ public final class CompensatedVehicleState implements Debuggable {
             }
         };
         try {
-            rootPaths.settle(
-                    vehicle, controlledAtLastTickEnd(vehicle), holdsSteeringItem(vehicle), travels);
+            rootPaths.settle(vehicle, controlledAtLastTickEnd(vehicle), travels);
         } finally {
             player.onGround = playerOnGround;
         }
     }
 
-    /**
-     * Call when the client claims a slot. The claim at the start of a tick names the slot the last tick's hotbar key
-     * selected, so it answers for that tick also when another claim follows.
-     */
+    /** Call when the client claims a slot. */
     public void onSlotClaimed() {
-        PacketEntity root = getVelocityMovementVehicle();
-        steeringItemClaimed |= root != null && isItemControlledVehicleType(root) && holdsSteeringItem(root);
+        if (handSettled || steeredWithItem) impossibleClaim = true;
+        // MultiPlayerGameMode#tick claims one slot; only an attack or a use, after the hotbar keys, claims another.
+        handSettled |= slotClaimed;
+        slotClaimed = true;
+        if (steeredWithItem) player.getSetbackTeleportUtil().executeForceResync("slot claimed after the mount moved");
+    }
+
+    /** Call when the client sends an action before which MultiPlayerGameMode#ensureHasSentCarriedItem claims its slot. */
+    public void onSlotUsed() {
+        handSettled = true;
+    }
+
+    /** Call when a client tick ended. */
+    public void tickEnded() {
+        slotClaimed = handSettled = steeredWithItem = impossibleClaim = false;
     }
 
     /**
-     * Whether the client can have steered {@code vehicle} with the move at hand. Minecraft#handleKeybinds selects a slot
-     * after MultiPlayerGameMode#tick claimed one, so a tick can steer with an item its claimed slot does not hold. An
-     * attack or a use claims the slot after the hotbar keys, and nothing claims one after the entities' tick: only the
-     * slot claimed last before the move counts, whatever the tick claims around it.
+     * Whether the client can have steered {@code vehicle} with the move at hand. The wheel turns between two ticks and
+     * Minecraft#handleKeybinds selects a slot after MultiPlayerGameMode#tick claimed one, so a rider can steer any
+     * number of ticks with an item no claimed slot holds. An attack or a use claims the slot after the hotbar keys, and
+     * nothing claims one after the entities' tick.
      */
     public boolean steersWithItem(PacketEntity vehicle) {
-        if (player.isBedrockMovement() || !isItemControlledVehicleType(vehicle) || holdsSteeringItem(vehicle)) return true;
-        steeredWithoutClaim = true;
-        return unclaimedSteerTicks < MAX_UNCLAIMED_STEER_TICKS
-                && player.getInventory().hasClientSelectableHandItem(steeringItem(vehicle));
+        if (player.isBedrockMovement()
+                || !isItemControlledVehicleType(vehicle)
+                || player.getInventory().getOffHand().getItem() == steeringItem(vehicle)) return true;
+        steeredWithItem = true;
+        return !impossibleClaim
+                && (holdsSteeringItem(vehicle)
+                        || !handSettled && player.getInventory().hasClientSelectableHandItem(steeringItem(vehicle)));
     }
 
     private static ItemDefinition steeringItem(PacketEntity vehicle) {

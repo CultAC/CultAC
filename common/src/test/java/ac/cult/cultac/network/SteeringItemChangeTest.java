@@ -17,6 +17,7 @@ import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
 import ac.cult.cultac.checks.impl.vehicle.VehicleC;
+import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
 import ac.cult.cultac.events.packets.listeners.PacketServerTeleport;
 import ac.cult.cultac.events.packets.worldreader.PacketWorldReaderTwentySix;
 import ac.cult.cultac.network.event.PacketListenerPriority;
@@ -34,11 +35,19 @@ import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveEntity;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundMoveVehicle;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundInteract;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundMovePlayer;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPacket;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerAction;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItem;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundUseItemOn;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.EntityDelta;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
+import ac.cult.cultac.protocol.value.Hand;
+import ac.cult.cultac.protocol.value.InteractAction;
+import ac.cult.cultac.protocol.value.PlayerAction;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
@@ -55,6 +64,7 @@ import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -569,53 +579,47 @@ class SteeringItemChangeTest {
     }
 
     /**
-     * Minecraft#handleKeybinds selects a slot after MultiPlayerGameMode#tick claimed one, so a tick can steer with the
-     * item before the client claims it. The claim comes with the next tick. Without one the mount is set back, and only a
-     * claimed item lets it go on.
+     * Minecraft#handleKeybinds selects a slot after MultiPlayerGameMode#tick claimed one, and the wheel can turn before
+     * the next claim: a rider can steer any number of ticks without a claimed item. The server's movement meets either
+     * hand between them.
      */
     @ParameterizedTest
     @CsvSource({
         "pig,V_1_21_11", "pig,V_26_2", "pig,V_26_3", "strider,V_1_21_11", "strider,V_26_2", "strider,V_26_3"
     })
-    void aMountSteeredWithoutAClaimedItemIsSetBack(String type, ClientVersion version) throws Exception {
-        for (Between between : Between.values()) {
-            try (var m = new Mount(type, version)) {
-                m.ride(5);
-                m.select(OTHER);
-                m.ride(1);
-                m.assertClean();
-                if (between == Between.PAUSE) for (int tick = 0; tick < 30; tick++) m.away();
-                m.ride(1);
-                m.assertClean();
-                switch (between) {
-                    case NOTHING -> {}
-                    case PAUSE -> m.away();
-                    case REMOUNT -> m.mountAgain(MOUNT);
-                    case ANOTHER_MOUNT -> {
-                        m.f.addEntity(SECOND, "minecraft:" + type, m.at);
-                        m.f.equip(SECOND, EquipmentSlot.SADDLE, ItemUtil.modelItems().stack("minecraft:saddle", 1));
-                        m.mountAgain(SECOND);
-                    }
-                    case CORRECTION -> {
-                        m.f.player.getSetbackTeleportUtil().executeForceResync("test");
-                        m.answerCorrection();
+    void aRiderWhoNeverClaimsTheItemGoesOn(String type, ClientVersion version) throws Exception {
+        for (int followed = 0; followed < 8; followed++) {
+            for (int away = 0; away < 3; away++) {
+                try (var m = new Mount(type, version)) {
+                    m.ride(5);
+                    for (int run = 0; run < 9; run++) {
+                        for (int tick = 0; tick < away; tick++) m.away();
+                        Vec3 near = m.at.subtract(0, 0, 0.1);
+                        m.sync(near, true);
+                        if ((followed >> run % 3 & 1) == 0) m.path(near);
+                        if (run == 0) m.select(OTHER);
+                        for (int tick = 0; tick < 5; tick++) {
+                            m.ride(1);
+                            assertEquals("", m.first, "followed " + followed + " away " + away + " run " + run);
+                            m.assertClean();
+                        }
                     }
                 }
-                assertTrue(m.refused(), between.name());
-                assertTrue(m.isCorrected(), between.name());
-                assertEquals(0, m.f.player.checkManager.getCheck(BadPacketsVehicle.class).violations);
-                m.answerCorrection();
-                for (int tick = 0; tick < 3; tick++) assertTrue(m.refused(), between + " again");
             }
         }
     }
 
-    private enum Between {
-        NOTHING,
-        PAUSE,
-        REMOUNT,
-        ANOTHER_MOUNT,
-        CORRECTION
+    @ParameterizedTest
+    @CsvSource({"pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_11", "strider,V_26_2"})
+    void aFasterMountWithoutAClaimedItemIsSetBack(String type, ClientVersion version) throws Exception {
+        try (var m = new Mount(type, version)) {
+            m.ride(5);
+            m.select(OTHER);
+            m.ride(20);
+            m.assertClean();
+            assertFalse(exact(m.step(0.2)));
+            assertTrue(m.f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
     }
 
     /** The item is claimed at the start of a tick, or with a use after the key that selected it. */
@@ -636,26 +640,6 @@ class SteeringItemChangeTest {
     }
 
     /**
-     * MultiPlayerGameMode#tick claims the slot a key of the last tick selected, and an attack can claim another right
-     * after it. The first claim answers for the last tick's steering.
-     */
-    @ParameterizedTest
-    @CsvSource({"pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_11", "strider,V_26_2"})
-    void aLateClaimAnswersForTheTicksBefore(String type, ClientVersion version) throws Exception {
-        try (var m = new Mount(type, version)) {
-            m.ride(5);
-            m.select(OTHER);
-            for (int cycle = 0; cycle < 5; cycle++) {
-                m.ride(2);
-                m.select(ITEM);
-                m.select(OTHER);
-                m.away();
-            }
-            m.assertClean();
-        }
-    }
-
-    /**
      * Minecraft#handleKeybinds takes the hotbar keys before an attack or a use claims a slot, and nothing claims one after
      * the mount moved: an item claimed and left before the move, or claimed after it, did not steer the mount.
      */
@@ -664,20 +648,77 @@ class SteeringItemChangeTest {
         "pig,V_1_21_11", "pig,V_26_2", "pig,V_26_3", "strider,V_1_21_11", "strider,V_26_2", "strider,V_26_3"
     })
     void anItemClaimedAroundTheMoveDoesNotSteer(String type, ClientVersion version) throws Exception {
-        // Bit by tick: the item is claimed before the move, else after it. The last two leave a tick without any claim.
-        for (int order = 0; order < 6; order++) {
+        try (var m = new Mount(type, version)) {
+            m.ride(5);
+            m.select(ITEM);
+            m.select(OTHER);
+            assertTrue(m.refused());
+            assertTrue(m.isCorrected());
+        }
+        try (var m = new Mount(type, version)) {
+            m.ride(5);
+            m.select(OTHER);
+            m.claimsAfterMove = true;
+            m.ride(1);
+            assertTrue(m.isCorrected());
+        }
+    }
+
+    /**
+     * MultiPlayerGameMode claims the slot before an attack or a use, which no hotbar key follows: the hand that acts
+     * steers in the same tick. A dig's start and its abort claim none.
+     */
+    @ParameterizedTest
+    @CsvSource({"pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_11", "strider,V_26_2"})
+    void theHandThatActsSteersTheMount(String type, ClientVersion version) throws Exception {
+        for (Act act : Act.values()) {
             try (var m = new Mount(type, version)) {
                 m.ride(5);
-                for (int tick = 0; tick < 2; tick++) {
-                    if (order >> 1 != 2 || (order & 1) != tick) m.claimsAround(order < 4 ? (order >> tick & 1) == 0 : tick == 0);
-                    else m.select(OTHER);
+                m.select(OTHER);
+                m.ride(3);
+                m.act(act);
+                if (act.claims) {
+                    assertTrue(m.refused(), act.name());
+                    assertTrue(m.isCorrected(), act.name());
+                } else {
                     m.ride(1);
+                    m.assertClean();
                 }
-                m.assertClean();
-                m.claimsAround(true);
-                assertTrue(m.refused(), "order " + order);
-                assertTrue(m.isCorrected(), "order " + order);
             }
+            if (!act.claims) continue;
+            try (var m = new Mount(type, version)) {
+                m.ride(5);
+                m.select(OTHER);
+                m.act(act);
+                m.select(ITEM);
+                assertTrue(m.refused(), act + " before the claim");
+            }
+            try (var m = new Mount(type, version)) {
+                m.ride(5);
+                m.select(OTHER);
+                m.select(ITEM);
+                m.act(act);
+                m.ride(1);
+                m.assertClean();
+            }
+        }
+    }
+
+    private enum Act {
+        ATTACK(true),
+        INTERACT(true),
+        USE(true),
+        USE_ON(true),
+        RELEASE_USE_ITEM(true),
+        STAB(true),
+        STOP_DESTROY_BLOCK(true),
+        START_DESTROY_BLOCK(false),
+        ABORT_DESTROY_BLOCK(false);
+
+        private final boolean claims;
+
+        Act(boolean claims) {
+            this.claims = claims;
         }
     }
 
@@ -829,11 +870,32 @@ class SteeringItemChangeTest {
             f.pongThrough(f.player.lastTransactionSent.get());
         }
 
-        /** The next tick claims the item and leaves it before its move, or claims it after the move. */
-        private void claimsAround(boolean before) {
-            if (before) select(ITEM);
-            select(OTHER);
-            claimsAfterMove = !before;
+        private void act(Act act) {
+            BlockPos floor = new BlockPos((int) Math.floor(at.x), FLOOR_Y - 1, (int) Math.floor(at.z) + 1);
+            switch (act) {
+                case ATTACK, INTERACT ->
+                    receive(
+                            ServerboundPackets.INTERACT,
+                            new ServerboundInteract(
+                                    SECOND,
+                                    act == Act.ATTACK ? InteractAction.ATTACK : InteractAction.INTERACT,
+                                    Hand.MAIN_HAND,
+                                    Optional.empty(),
+                                    false));
+                case USE -> receive(ServerboundPackets.USE_ITEM, new ServerboundUseItem(Hand.MAIN_HAND, 1, 0, 0));
+                case USE_ON ->
+                    receive(
+                            ServerboundPackets.USE_ITEM_ON,
+                            new ServerboundUseItemOn(Hand.MAIN_HAND, floor, Direction.UP, new Vec3d(0.5, 1, 0.5), false, false, 1));
+                default ->
+                    receive(
+                            ServerboundPackets.PLAYER_ACTION,
+                            new ServerboundPlayerAction(PlayerAction.valueOf(act.name()), floor, Direction.UP, 1));
+            }
+        }
+
+        private <T extends ServerboundPacket> void receive(PacketType<T> type, T packet) {
+            CheckManagerListener.receiveGeneric(f.event(type, packet), f.player);
         }
 
         /** One steered client tick; whether its move stays from the server. */

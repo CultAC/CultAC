@@ -1400,6 +1400,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (!event.isSynthetic()) player.bundleDrops.clientTickEnded(player);
         player.compensatedWorld.unsentSlotStart().tickEnded();
         player.compensatedWorld.declaredPlacements().tickEnded();
+        player.compensatedEntities.vehicles.tickEnded();
         player.horseMountLook.clear();
         player.interpolationOptIn.clientTickEnded();
         player.modProbe.clientTickEnded();
