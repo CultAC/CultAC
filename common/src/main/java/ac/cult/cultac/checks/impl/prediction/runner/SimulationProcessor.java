@@ -173,10 +173,12 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     int lastWorldEyeFluidContact = 0;
     PredCheckRunner flagger = new PredCheckRunner(this.player);
     private final TeleportGroundHold groundHold = new TeleportGroundHold(this.player);
+    private final UnsentLook unsentLook = new UnsentLook();
     /** Whether the last accepted movement in a teleport's window was predicted with the sent columns. */
     private boolean preferInFlight;
     // A tick without a position is judged by the prediction that probes it.
     private boolean judgesProbe;
+    private PredictionResult lastSentLookProbe;
     DesyncStatus lastOnGround = DesyncStatus.FALSE;
     LastInstance lastFlying = new LastInstance(this.player);
     boolean lastSneaking = false;
@@ -1651,8 +1653,18 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         boolean predictionOnGround = this.movementStartOnGround(onGround);
         this.player.onGround = predictionOnGround;
         MovementProfile movementProfile = MovementProfiles.forPlayer(this.player);
+        boolean turned = authoredMovementFrame == null
+                && !this.player.isBedrockMovement()
+                && this.unsentLook.holds()
+                && this.movesWithUnsentLook(diff, from, to, xRot, yRot, movementProfile);
+        if (turned) {
+            xRot = this.unsentLook.yaw();
+            yRot = this.unsentLook.pitch();
+        }
         PredictionResult result =
                 this.callPrediction(diff, from, to, false, xRot, yRot, authoredMovementFrame, movementProfile);
+        if (turned) this.unsentLook.withhold(this.lastSentLookProbe, result);
+        this.lastSentLookProbe = null;
         this.groundHold.apply(result);
         // A move over 20 blocks is legitimate only up to the longest travel the engine produced this tick (a
         // large jump boost or jump strength, a velocity, a riptide); anything longer than that and the report's own
@@ -1690,6 +1702,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             setbackUtil.executeForceResync("sim desync");
             result.exempt();
             this.lastOnGround = DesyncStatus.fromBoolean(onGround);
+        }
+        if (!this.player.isBedrockMovement() && authoredMovementFrame == null) {
+            this.unsentLook.settle(result);
         }
 
         boolean createProfileVerboseLog = movementProfile.shouldCreateVerboseLog(this.player, result);
@@ -1731,6 +1746,31 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         long took = System.nanoTime() - start;
         computeTimeNS = (long) (computeTimeNS * 499L / 500.0 + took / 500.0);
         return result;
+    }
+
+    /**
+     * Whether the client's unsent turned look ({@link UnsentLook}) explains this position-only move that the last sent
+     * look flags. Both are judged as probes; {@link #lastSentLookProbe} keeps the last sent look's verdict.
+     */
+    private boolean movesWithUnsentLook(
+            Vec3 diff, Vec3 from, Vec3 to, float xRot, float yRot, MovementProfile movementProfile) {
+        this.judgesProbe = true;
+        try {
+            PredictionResult sent = this.callPrediction(diff, from, to, true, xRot, yRot, null, movementProfile);
+            if (sent.isExempt() || sent.getFlags().isEmpty()) return false;
+            PredictionResult turned = this.callPrediction(
+                    diff, from, to, true, this.unsentLook.yaw(), this.unsentLook.pitch(), null, movementProfile);
+            if (!UnsentLook.explains(sent, turned)) return false;
+            this.lastSentLookProbe = sent;
+            return true;
+        } finally {
+            this.judgesProbe = false;
+        }
+    }
+
+    /** The unsent look this processor's player turned to. */
+    public UnsentLook getUnsentLook() {
+        return this.unsentLook;
     }
 
     private void prepareFlaggedPrediction(PredictionResult result, boolean createProfileVerboseLog) {

@@ -241,6 +241,8 @@ class ObserveOnlyCallSiteTest {
             manager/player/PluginChannelManager.java#handle(String,byte[],PacketReceiveEvent) setCancelled
             manager/player/PluginChannelManager.java#withholdLargeChannelList(byte[],PacketReceiveEvent) setCancelled
             utils/latency/CompensatedInventory.java#onContainerClick(PacketReceiveEvent,CultPlayer,InventoryClick) setCancelled x2
+            [] UnsentLook.withhold(PredictionResult,PredictionResult) keeps two predictions and touches no packet
+            checks/impl/prediction/runner/SimulationProcessor.java#callPrediction(Vec3,Vec3,boolean,float,float,AuthoredMovementFrame) withhold
             [] CultAC stays the only source of the linear interpolation channel it offers
             events/packets/listeners/PacketServerChannels.java#onCustomPayload(PacketSendEvent,ClientboundCustomPayload) cancelFinally
             events/packets/listeners/PacketServerChannels.java#onCustomPayload(PacketSendEvent,ClientboundCustomPayload) replace

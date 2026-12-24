@@ -166,6 +166,7 @@ public class PacketPlayerRespawn {
         player.packetStateData.lastSentTickPitch = Float.NaN;
         player.packetStateData.lastSendPositionYaw = Float.NaN;
         player.packetStateData.lastSendPositionPitch = Float.NaN;
+        player.checkManager.getSimulationProcessor().getUnsentLook().localPlayerCreated();
         if (!player.isBedrockMovement()) player.onLocalPlayerCreated(spawnInfo.portalCooldown());
         if (!player.isBedrockMovement()) {
             // Minecraft#clearClientLevel discards the LocalPlayer before a reconfiguration login.
@@ -468,6 +469,7 @@ public class PacketPlayerRespawn {
             player.packetStateData.lastSentTickPitch = Float.NaN;
             player.packetStateData.lastSendPositionYaw = Float.NaN;
             player.packetStateData.lastSendPositionPitch = Float.NaN;
+            player.checkManager.getSimulationProcessor().getUnsentLook().localPlayerCreated();
             if (!player.isBedrockMovement()) player.onLocalPlayerCreated(spawnInfo.portalCooldown());
             player.sprintState.onRespawn(keepEntityData, keepAttributeModifiers);
             player.swimState.onRespawn(keepEntityData);
