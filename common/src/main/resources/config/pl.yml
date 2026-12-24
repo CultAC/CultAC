@@ -254,8 +254,8 @@ cloud:
   # when the intake service asks, so the cloud portal lists them in this server's organization while it has team
   # sync on. Off by default.
   team-sync: false
-  # true: używaj ustawień ze strony Config w portalu w chmurze. false: liczą się tylko te pliki.
-  remote-config: false
+  # Zezwól na ustawienia włączone w portalu. Wartość false wymusza użycie plików lokalnych.
+  remote-config: true
   # O czym decyduje sam serwer: ustawienia (Simulation.threshold, alerts), on:<check> lub punishments.
   remote-config-keep: []
   # Co grupy kar z portalu mogą tu wykonywać poza wyrzuceniami i banami.

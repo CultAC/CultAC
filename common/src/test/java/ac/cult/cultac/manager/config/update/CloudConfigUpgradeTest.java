@@ -19,7 +19,7 @@ import org.yaml.snakeyaml.Yaml;
 class CloudConfigUpgradeTest {
     private static final Map<String, Object> SHIPPED = Map.of(
             "remote-config",
-            false,
+            true,
             "remote-config-keep",
             List.of(),
             "remote-config-commands",
@@ -39,15 +39,15 @@ class CloudConfigUpgradeTest {
     @Test
     void whatAnOperatorWroteAheadIsKept() throws Exception {
         Map<String, Object> cloud =
-                cloud(upgrade("cloud:\n  remote-config: true\n  remote-config-keep: [punishments]\n"));
-        assertEquals(true, cloud.get("remote-config"));
+                cloud(upgrade("cloud:\n  remote-config: false\n  remote-config-keep: [punishments]\n"));
+        assertEquals(false, cloud.get("remote-config"));
         assertEquals(List.of("punishments"), cloud.get("remote-config-keep"));
         assertEquals(SHIPPED.get("remote-config-commands"), cloud.get("remote-config-commands"));
     }
 
     @ParameterizedTest
     @ValueSource(ints = {9, 10, 14, 18, 20, 22, 23, 24})
-    void noUpdateTurnsTheRemoteConfigOn(int version) throws Exception {
+    void missingPermissionDefaultsToAllowingThePanel(int version) throws Exception {
         String cloud = "cloud:\n  enabled: true\n  url: \"https://cloud.example\"\n  api-key: \"key\"\n";
         assertEquals(SHIPPED, switches(cloud(upgrade(cloud, version))));
         assertEquals(SHIPPED, switches(cloud(upgrade("", version))));

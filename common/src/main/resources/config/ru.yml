@@ -248,8 +248,8 @@ cloud:
   # when the intake service asks, so the cloud portal lists them in this server's organization while it has team
   # sync on. Off by default.
   team-sync: false
-  # true: использовать настройки со страницы Config облачного портала. false: действуют только эти файлы.
-  remote-config: false
+  # Разрешить настройки, включённые в портале. При false используются только локальные файлы.
+  remote-config: true
   # Что сервер решает сам: настройки (Simulation.threshold, alerts), on:<check> или punishments.
   remote-config-keep: []
   # Что группы наказаний портала могут выполнять здесь, кроме киков и банов.

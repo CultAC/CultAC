@@ -339,8 +339,14 @@ public final class CloudConfig {
         if (!memory.applying.compareAndSet(false, true)) return CompletableFuture.completedFuture(next);
         CompletableFuture<Void> followed;
         try {
-            tellFiles(answer.get("report") instanceof JsonPrimitive asked && asked.isBoolean() && asked.getAsBoolean());
-            followed = follow(answer.get("config"), have);
+            // Older services may ask for files on the very first poll. Local permission alone is insufficient.
+            boolean enabled = answer.get("enabled") instanceof JsonPrimitive on && on.isBoolean() && on.getAsBoolean();
+            if (enabled) {
+                tellFiles(answer.get("report") instanceof JsonPrimitive asked && asked.isBoolean() && asked.getAsBoolean());
+            } else {
+                memory.files = "";
+            }
+            followed = follow(enabled ? answer.get("config") : null, have);
         } catch (RuntimeException failure) {
             followed = CompletableFuture.failedFuture(failure);
         }

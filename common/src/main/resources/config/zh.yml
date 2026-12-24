@@ -264,8 +264,8 @@ cloud:
   # when the intake service asks, so the cloud portal lists them in this server's organization while it has team
   # sync on. Off by default.
   team-sync: false
-  # true：使用云端门户 Config 页面上的设置。false：只有这些文件生效。
-  remote-config: false
+  # 允许应用在门户中启用的设置。设为 false 则始终使用本地文件。
+  remote-config: true
   # 由此服务器自行决定的内容：设置项（Simulation.threshold、alerts）、on:<check> 或 punishments。
   remote-config-keep: []
   # 云门户的处罚组在此服务器上除踢出和封禁外可以执行的命令。

@@ -50,11 +50,10 @@ While the upload is on, each player's session is streamed from the moment they r
 - **Staff portal roles, only with `cloud.team-sync`.** Off by default. When on, the UUID, name and portal role of
   players holding a `cult.portal.*` permission, and of synced players who lost it, are sent to the intake service so
   its portal lists them in your organization. See [Team sync](#team-sync).
-- **The server's settings, only with `cloud.remote-config`.** Off by default. When the service asks, what this
-  server's config files say of the settings the portal offers, when each check alerts, and the punishment groups
-  with their kick and ban commands. Passwords, keys, tokens and addresses are never in it, and of any other command
-  in `punishments.yml` it only says that there is one. See
-  [Settings from the cloud portal](#settings-from-the-cloud-portal).
+- **Server settings.** After a network admin enables remote config, servers that allow it report the settings
+  available in the portal, each check's alert thresholds and the punishment groups with their kick and ban commands.
+  Passwords, keys, tokens and addresses stay local. For other commands in `punishments.yml`, the report only
+  indicates that a command exists. See [Settings from the cloud portal](#settings-from-the-cloud-portal).
 - **Staff alert settings.** When staff change their alerts, verbose or brand toggle or their alert scope, the new
   value is sent under their UUID and read back when they join, so the choice follows them to every server of your
   organization. See [Staff settings](#staff-settings).
@@ -134,7 +133,7 @@ The `cloud:` block in `plugins/CultAC/config.yml` (`plugins/cultac/config.yml` o
 | `cloud.proxy-id` | `""` | On Velocity, this proxy's name. On Paper, this server's own name. |
 | `cloud.uncaptured-servers` | `[]` | Backends whose players are not captured while they are on them, below. |
 | `cloud.team-sync` | `false` | Reports staff portal roles to the intake service, below. |
-| `cloud.remote-config` | `false` | Whether this server runs the settings of the cloud portal, below. |
+| `cloud.remote-config` | `true` | Allow the network to manage this server from the portal. The network switch starts off. |
 | `cloud.remote-config-keep` | `[]` | What this server keeps for itself, below. |
 | `cloud.remote-config-commands` | `[warn, mute, tempmute]` | What punishment groups of the cloud portal may run here besides kicks and bans. |
 
@@ -228,19 +227,22 @@ and LuckPerms the same way.
 
 ### Settings from the cloud portal
 
-Off by default, and only a server's own `config.yml` turns it on. `/cult reload` applies it:
+An admin or owner can turn on **Remote config** in **Manage → Config**. It starts off for each network.
+Until then, connected servers check for activation without sending their settings. Existing networks start with
+their local settings. New networks with unmodified files may start on the default, which includes automatic bans.
+
+Connected servers check every five seconds. Switching off restores local files and keeps the settings saved in the
+portal. Neither panel action needs a restart. An offline server learns about a change when it reconnects.
+
+To exclude one server, set the following under `cloud` and run `/cult reload` on that server.
 
 ```yaml
 cloud:
-  remote-config: true
+  remote-config: false
 ```
 
-What your organization sets on the portal's Config page then reaches the server within seconds, without a restart.
-Until somebody sets something there, nothing changes on it.
-
-- With `false` the server asks the portal for no config, tells it nothing of its files and runs those files alone.
-  Turned off again, it deletes what it had from the portal, and its own files count from that reload on.
-- An update never turns it on, and neither can the portal. Servers of one organization may differ.
+- An explicit `false` always wins, including one written by a previous build. Set it to `true` and run
+  `/cult reload` once to allow panel control again.
 - The files on disk stay as they are. What the portal sets counts in their place until it is taken back there.
 - A config with a value that is not allowed, or that the server cannot load, changes nothing: the server keeps what it
   ran before, and the portal says why.

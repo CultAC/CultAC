@@ -3,7 +3,6 @@ package ac.cult.cultac.cloud.config;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.cultac.cloud.Generation;
 import ac.cult.cultac.cloud.config.FakeCloud.Answer;
@@ -32,21 +31,15 @@ public final class UnmanagedServer {
      */
     public static <C extends ConfigManagerFileImpl> C visited(Path folder, Supplier<C> load) throws IOException {
         Files.deleteIfExists(folder.resolve(RevisionStore.FILE));
-        Path config = folder.resolve("config.yml");
-        String text = Files.readString(config).replace("\r\n", "\n");
-        String on = text.replace("\n  remote-config: false\n", "\n")
-                .replace("\ncloud:\n", "\ncloud:\n  remote-config: true\n");
-        assertTrue(on.contains("\n  remote-config: true\n"));
-        Files.writeString(config, on);
         List<String> told = new ArrayList<>();
         Generation generation = new Generation();
         CloudConfig.Memory memory = new CloudConfig.Memory(System::nanoTime);
         Host<C> host = new Host<>(load);
         for (String answer : List.of(
-                "{\"pollSeconds\":5,\"report\":false,\"config\":null}",
-                "{\"pollSeconds\":5,\"report\":true,\"config\":null}",
-                "{\"pollSeconds\":5,\"report\":false,\"config\":" + EMPTY + "}",
-                "{\"pollSeconds\":5,\"report\":false,\"config\":" + EMPTY + "}")) {
+                "{\"pollSeconds\":5,\"enabled\":true,\"report\":false,\"config\":null}",
+                "{\"pollSeconds\":5,\"enabled\":true,\"report\":true,\"config\":null}",
+                "{\"pollSeconds\":5,\"enabled\":true,\"report\":false,\"config\":" + EMPTY + "}",
+                "{\"pollSeconds\":5,\"enabled\":true,\"report\":false,\"config\":" + EMPTY + "}")) {
             new CloudConfig(
                             "https://cloud.example",
                             "key",

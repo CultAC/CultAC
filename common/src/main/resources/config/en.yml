@@ -246,8 +246,8 @@ cloud:
   # when the intake service asks, so the cloud portal lists them in this server's organization while it has team
   # sync on. Off by default.
   team-sync: false
-  # true: run the settings of your network's Config page in the cloud portal. false: only these files count.
-  remote-config: false
+  # Allow settings when enabled in the portal. Set false to always use local files.
+  remote-config: true
   # What this server keeps for itself: settings (Simulation.threshold, alerts), on:<check> or punishments.
   remote-config-keep: []
   # What punishment groups of the cloud portal may run here besides kicks and bans.

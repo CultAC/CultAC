@@ -58,11 +58,11 @@ class ConfigPublicationTest {
     void whatStaffSaveWhileAReloadRunsStays() throws IOException {
         ConfigManagerFileImpl reload = read("reload");
         Path file = folder.resolve("config.yml");
-        String edited = Files.readString(file).replace("  remote-config: false", "  remote-config: true");
+        String edited = Files.readString(file).replace("  remote-config: true", "  remote-config: false");
         Files.writeString(file, edited);
         publish(reload.publication());
         assertEquals(edited, Files.readString(file));
-        assertTrue(read("next").getBooleanElse("cloud.remote-config", false));
+        assertEquals(false, read("next").getBooleanElse("cloud.remote-config", true));
     }
 
     /** They hold the key of the cloud service and the passwords of databases. */

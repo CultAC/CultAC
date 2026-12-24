@@ -100,8 +100,8 @@ public final class CultConfigSpecs {
      *
      * <p>v23 → v24: adds {@code TimerA.client-clock-tolerance-ppm}; default rewriting adds the key.
      *
-     * <p>v24 → v25: adds {@code cloud.remote-config}, off, and what a server keeps with it on; default rewriting adds
-     * the keys.
+     * <p>v24 → v25: adds {@code cloud.remote-config} and local overrides. Allow the panel by default and keep
+     * an explicit opt-out. The network must also turn it on in the panel.
      *
      * <p>Settings the operator added that the bundled default lacks, such as a check's {@code exempt-regex} or
      * {@code drift}, survive every upgrade, except the keys a step moves or drops when the file predates it.

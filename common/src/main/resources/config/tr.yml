@@ -254,8 +254,8 @@ cloud:
   # when the intake service asks, so the cloud portal lists them in this server's organization while it has team
   # sync on. Off by default.
   team-sync: false
-  # true: bulut portalındaki Config sayfasının ayarlarını kullan. false: yalnızca bu dosyalar geçerlidir.
-  remote-config: false
+  # Portalda etkinleştirilen ayarlara izin ver. Yalnızca yerel dosyalar için false kullan.
+  remote-config: true
   # Bu sunucunun kendi belirlediği şeyler: ayarlar (Simulation.threshold, alerts), on:<check> veya punishments.
   remote-config-keep: []
   # Portaldaki ceza gruplarının burada atma ve yasaklama dışında çalıştırabileceği komutlar.
