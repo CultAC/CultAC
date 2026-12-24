@@ -845,6 +845,7 @@ public class SimulationContext implements DebugText.Recordable {
         sb.append(", pose=").append(pose);
         sb.append(", scale=").append(scale);
         sb.append(", poseMayBeOutOfSwim=").append(poseMayBeOutOfSwim);
+        sb.append(", poseOutOfSwim=").append(poseOutOfSwim);
         sb.append(", rootClientVelocityAtPrediction=").append(rootClientVelocityAtPrediction);
         sb.append(", normalizedRootClientVelocityAtPrediction=").append(normalizedRootClientVelocityAtPrediction);
         sb.append(", rootClientVelocityPendingAtPrediction=").append(rootClientVelocityPendingAtPrediction);
