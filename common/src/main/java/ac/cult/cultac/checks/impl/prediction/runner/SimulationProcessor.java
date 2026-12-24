@@ -212,6 +212,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     private int entityMovesTick = Integer.MIN_VALUE;
     private int debugUncertaintyTick = Integer.MIN_VALUE;
     private boolean debugUncertaintyOnTick;
+    // Whether lastOnGround is false only because the last move left the client over the floor the engine landed it on.
+    private boolean leftInAir;
     /** Whether the last client tick ended with the local player a passenger. */
     private boolean rideTicked;
     /** The on-foot candidates a mount temporarily replaces before the first actual passenger tick. */
@@ -1002,6 +1004,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         } else {
             boolean packetOnGround = positionUpdate.isOnGround();
             PredictionResult result;
+            boolean repeatsOffFloor = this.lastPrediction != null && this.lastPrediction.isEndedOffFloor();
             this.predictingReportedMove = true;
             try {
                 result = this.callPrediction(
@@ -1021,7 +1024,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 Boolean desiredOnGround = result.getDesiredOnGround();
                 if (desiredOnGround != null) {
                     this.player.packetStateData.stageDesiredOnGround(desiredOnGround);
-                    this.lastOnGround = DesyncStatus.fromBoolean(desiredOnGround);
+                    this.leftInAir = desiredOnGround
+                            && result.isEndedOffFloor()
+                            && !result.isUnmovedRise()
+                            && !repeatsOffFloor;
+                    this.lastOnGround = DesyncStatus.fromBoolean(desiredOnGround && !this.leftInAir);
                 } else {
                     this.lastOnGround = DesyncStatus.fromBoolean(!positionUpdate.isOnGround());
                 }
@@ -1044,6 +1051,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     private void handleTeleport(TeleportAcceptData teleportAcceptData) {
+        this.leftInAir = false;
         TeleportData teleportData = teleportAcceptData.getTeleportData();
         if (!this.player.isBedrockMovement())
             this.player.compensatedEntities.ravagerRoars.afterTeleport(
@@ -1653,6 +1661,12 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         boolean predictionOnGround = this.movementStartOnGround(onGround);
         this.player.onGround = predictionOnGround;
         MovementProfile movementProfile = MovementProfiles.forPlayer(this.player);
+        if (this.leftInAir) {
+            this.leftInAir = false;
+            if (!onGround && diff.y <= 0.0D && this.staysOffFloor(diff, from, to, xRot, yRot, movementProfile)) {
+                this.lastOnGround = DesyncStatus.TRUE;
+            }
+        }
         boolean turned = authoredMovementFrame == null
                 && !this.player.isBedrockMovement()
                 && this.unsentLook.holds()
@@ -1763,6 +1777,21 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
             if (!UnsentLook.explains(sent, turned)) return false;
             this.lastSentLookProbe = sent;
             return true;
+        } finally {
+            this.judgesProbe = false;
+        }
+    }
+
+    /**
+     * Whether a client left in the air over a floor is still off it after the fall that ends there. Entity#move makes
+     * no such travel, so the client was not in the air of its own fall: the tick starts from the ground it landed on.
+     */
+    private boolean staysOffFloor(
+            Vec3 diff, Vec3 from, Vec3 to, float xRot, float yRot, MovementProfile movementProfile) {
+        this.judgesProbe = true;
+        try {
+            return this.callPrediction(diff, from, to, true, xRot, yRot, null, movementProfile)
+                    .isEndedOffFloor();
         } finally {
             this.judgesProbe = false;
         }
@@ -2627,6 +2656,9 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         // the actor's actual onGround. The start of travel remains this.lastOnGround in the context.
         boolean reportedOnGround = this.player.packetStateData.packetPlayerOnGround;
         this.player.onGround = reportedOnGround;
+        // A client in the air falls: one that stays where it is was not left there by its own travel.
+        if (this.leftInAir && !reportedOnGround) this.lastOnGround = DesyncStatus.TRUE;
+        this.leftInAir = false;
         boolean flyingThroughTravel = this.keepsFlyingThroughTravel(this.player.onGround);
         // LocalPlayer#sendPosition withholds a move within 2.0E-4 of xLast; no travel reaches one past the guard.
         Vec3 sent = this.player.packetStateData.lastSentTickPosition;
@@ -3070,6 +3102,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     public void handleRespawn() {
+        this.leftInAir = false;
         this.groundHold.reset();
         this.lastOnGround = DesyncStatus.FALSE;
         this.landedUnsent = false;
@@ -4728,6 +4761,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     }
 
     public void setLastOnGround(DesyncStatus lastOnGround) {
+        this.leftInAir = false;
         this.lastOnGround = lastOnGround;
     }
 

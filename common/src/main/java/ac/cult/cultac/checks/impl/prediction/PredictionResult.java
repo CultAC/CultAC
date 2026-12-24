@@ -141,6 +141,11 @@ public class PredictionResult {
     @Setter
     Boolean desiredOnGround = null;
 
+    /** Whether the client's own travel ended in the air over the floor the accepted move landed on. */
+    @Getter
+    @Setter
+    boolean endedOffFloor;
+
     /** Whether the position the client sent rises though the accepted move does not. */
     @Getter
     @Setter

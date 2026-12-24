@@ -75,6 +75,7 @@ public class NoFall implements EngineCheck {
                     result.setDesiredOnGround(true);
                 } else {
                     boolean raised = reported || !followsCountedTravel(player, result, forward);
+                    result.setEndedOffFloor(!reported && endsOffFloor(result, forward));
                     result.addFlag(noFallPseudo, () -> String.valueOf(reported), 0.1, raised);
                     flaggedNoFall = true;
                 }
@@ -176,7 +177,7 @@ public class NoFall implements EngineCheck {
      * {@link PredCheckRunner} have already judged the movement.
      */
     private static boolean followsCountedTravel(CultPlayer player, PredictionResult result, JavaMoveCollision move) {
-        if (Math.abs(travelledY(result) - move.collided().y) <= 0.001) return false;
+        if (!endsOffFloor(result, move)) return false;
         boolean flagged = false;
         for (PredictionResult.Flag flag : result.getFlags()) {
             Check check = flag.getCheck();
@@ -188,6 +189,10 @@ public class NoFall implements EngineCheck {
         }
         OffsetHandler offset = player.checkManager.getOffsetHandler();
         return flagged && offset.canRecordFlags() && !offset.accepts(result);
+    }
+
+    private static boolean endsOffFloor(PredictionResult result, JavaMoveCollision move) {
+        return Math.abs(travelledY(result) - move.collided().y) > 0.001;
     }
 
     private static double travelledY(PredictionResult result) {
