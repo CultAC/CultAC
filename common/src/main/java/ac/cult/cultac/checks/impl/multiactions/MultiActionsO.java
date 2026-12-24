@@ -3,6 +3,7 @@ package ac.cult.cultac.checks.impl.multiactions;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.CheckData;
 import ac.cult.cultac.checks.FormerName;
+import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
 import ac.cult.cultac.checks.type.ClientTickEndListener;
 import ac.cult.cultac.checks.type.RotationListener;
 import ac.cult.cultac.network.event.PacketReceiveEvent;
@@ -90,6 +91,7 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
                 if (screenOpen && !to.equals(answered)) flagRotation();
                 return;
             }
+            if (!riding && !turnedByServer && from.equals(answered) && sameDirection(answered, to)) return;
             // A boat mount turns only the yaw, so the client still holds the answer's pitch.
             if (restored) pitchFrom = answered.pitch();
         } else if (!turnedByServer && !riding && from.equals(answeredLook) && to.equals(sentLook)) {
@@ -158,6 +160,15 @@ public class MultiActionsO extends Check implements RotationListener, ClientTick
                 && Math.abs(answer.yaw()) <= 180.0F
                 && Math.abs(CultMath.wrapDegrees((double) given.yaw() - answer.yaw()))
                         <= Math.min(rounding, MAX_YAW_ROUNDING);
+    }
+
+    // Yaws whole turns apart are one direction.
+    private static boolean sameDirection(HeadRotation answered, HeadRotation sent) {
+        boolean sentIsLarger = Math.abs(sent.yaw()) > Math.abs(answered.yaw());
+        return answered.pitch() == sent.pitch()
+                && (sentIsLarger
+                        ? BadPacketsJ.sameYaw(answered.yaw(), sent.yaw())
+                        : BadPacketsJ.sameYaw(sent.yaw(), answered.yaw()));
     }
 
     private boolean ridesBoat() {
