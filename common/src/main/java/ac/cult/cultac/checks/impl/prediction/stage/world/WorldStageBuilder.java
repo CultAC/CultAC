@@ -107,6 +107,7 @@ public class WorldStageBuilder {
     private int closestSpaceStepX;
     private int closestSpaceStepZ;
     private int closestSpaceEscapes;
+    private double closestSpaceMaxY;
 
     public WorldData generateWorldData(
             CultPlayer player,
@@ -717,10 +718,24 @@ public class WorldStageBuilder {
         if (player.isBedrockMovement()) return false;
         // TODO: Does 0.03 affect this and if so, how?
         float bbWidth = context.getPose().width * context.getScale();
-        boolean pushed = moveTowardsClosestSpace(player, oldPos.x - bbWidth * 0.35D, oldPos.z + bbWidth * 0.35D);
-        pushed |= moveTowardsClosestSpace(player, oldPos.x - bbWidth * 0.35D, oldPos.z - bbWidth * 0.35D);
-        pushed |= moveTowardsClosestSpace(player, oldPos.x + bbWidth * 0.35D, oldPos.z - bbWidth * 0.35D);
-        pushed |= moveTowardsClosestSpace(player, oldPos.x + bbWidth * 0.35D, oldPos.z + bbWidth * 0.35D);
+        // A swim the last tick may have ended leaves the client in the taller box of its next pose.
+        Pose outOfSwim = context.getPoseOutOfSwim();
+        boolean pushed = outOfSwim != null
+                && pushedOutOfBlocks(
+                        player,
+                        oldPos,
+                        bbWidth,
+                        player.boundingBox.minY + outOfSwim.height * context.getScale());
+        return pushedOutOfBlocks(player, oldPos, bbWidth, player.boundingBox.maxY) || pushed;
+    }
+
+    /** LocalPlayer#aiStep's four LocalPlayer#moveTowardsClosestSpace calls for a box that ends at {@code maxY}. */
+    private boolean pushedOutOfBlocks(CultPlayer player, Vec3 from, float width, double maxY) {
+        closestSpaceMaxY = maxY;
+        boolean pushed = moveTowardsClosestSpace(player, from.x - width * 0.35D, from.z + width * 0.35D);
+        pushed |= moveTowardsClosestSpace(player, from.x - width * 0.35D, from.z - width * 0.35D);
+        pushed |= moveTowardsClosestSpace(player, from.x + width * 0.35D, from.z - width * 0.35D);
+        pushed |= moveTowardsClosestSpace(player, from.x + width * 0.35D, from.z + width * 0.35D);
         return pushed;
     }
 
@@ -795,7 +810,7 @@ public class WorldStageBuilder {
     // Does minY to maxY exist in a block?
     private boolean suffocatesAt(CultPlayer player, int x, int z) {
         SimpleCollisionBox axisAlignedBB = extentBox
-                .set(x, player.boundingBox.minY, z, x + 1.0, player.boundingBox.maxY, z + 1.0, false)
+                .set(x, player.boundingBox.minY, z, x + 1.0, closestSpaceMaxY, z + 1.0, false)
                 .expand(-1.0E-7);
         return Collisions.suffocatesAt(player, axisAlignedBB);
     }
