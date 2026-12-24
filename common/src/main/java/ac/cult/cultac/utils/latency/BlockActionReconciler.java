@@ -42,6 +42,8 @@ public final class BlockActionReconciler {
     private @Nullable BlockPos serverDestroyPos;
     private final Set<Integer> rejectedInteractionSlots = new LinkedHashSet<>();
     private int interactionCorrectionTick = -1;
+    /** Hand slots a withheld use-on emptied for the client, where the server still holds its stack. */
+    private final Set<Integer> emptiedSlots = new LinkedHashSet<>();
     private boolean serverWaitingForRespawn;
     private boolean serverWonGame;
     private boolean serverAwaitingLoad;
@@ -200,6 +202,9 @@ public final class BlockActionReconciler {
         }
         ClientBlockActions.Prediction prediction = PlaceHandler.predictRejectedUseItemOn(player, packet);
         holdClientOnly(prediction, packet.sequence());
+        // ItemStack#useOn shrinks the client's stack until the correction restores it.
+        ClientBlockActions.applyInventory(player, prediction);
+        if (player.getInventory().getHandItem(packet.hand()).isEmpty()) emptiedSlots.add(handSlot(packet.hand()));
         enqueuePlace(packet, prediction);
     }
 
@@ -258,11 +263,25 @@ public final class BlockActionReconciler {
         }
     }
 
+    /**
+     * The stack the server uses for a use-on of {@code hand}: the client's, or the one the server still holds where a
+     * withheld use emptied the client's.
+     */
+    public SimItemStack serverHandItem(Hand hand) {
+        SimItemStack held = player.getInventory().getHandItem(hand);
+        if (!held.isEmpty() || !emptiedSlots.contains(handSlot(hand))) return held;
+        SimItemStack kept = player.getInventory().serverViewSlot(handSlot(hand));
+        return kept == null ? held : kept;
+    }
+
+    private int handSlot(Hand hand) {
+        return hand == Hand.MAIN_HAND
+                ? Inventory.HOTBAR_OFFSET + player.packetStateData.lastSlotSelected
+                : Inventory.SLOT_OFFHAND;
+    }
+
     private void enqueue(Correction correction, Hand hand, ClientBlockActions.Prediction prediction) {
-        correction.slots.add(
-                hand == Hand.MAIN_HAND
-                        ? Inventory.HOTBAR_OFFSET + player.packetStateData.lastSlotSelected
-                        : Inventory.SLOT_OFFHAND);
+        correction.slots.add(handSlot(hand));
         trackWrites(correction, prediction);
         prediction
                 .inventory()
@@ -411,6 +430,7 @@ public final class BlockActionReconciler {
 
     public void reset() {
         pending.clear();
+        emptiedSlots.clear();
         rejectedInteractionSlots.clear();
         lastForwarded = -1;
         lastServerAck = -1;

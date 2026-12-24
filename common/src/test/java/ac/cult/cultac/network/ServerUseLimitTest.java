@@ -1,6 +1,7 @@
 package ac.cult.cultac.network;
 
 import static ac.cult.cultac.network.JavaTickFixture.FLOOR_Y;
+import static ac.cult.cultac.network.SwapOffhandHandsTest.setSlot;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -239,6 +240,7 @@ class ServerUseLimitTest {
     @Test
     void aWithheldPlacementNeverEntersTheWorldAndItsClientIsCorrected() throws Exception {
         try (var s = new Session(2)) {
+            setSlot(s.f.player, Inventory.HOTBAR_OFFSET, ItemUtil.modelItems().stack("minecraft:stone", 64));
             s.settle();
             s.f.player.yRot = PITCH_AT_BESIDE;
             s.move(START, true);

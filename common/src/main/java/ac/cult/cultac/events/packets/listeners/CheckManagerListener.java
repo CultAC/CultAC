@@ -1097,8 +1097,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             Hand hand = packet.hand();
             player.lastBlockPlaceUseItem = System.currentTimeMillis();
 
-            SimItemStack placedWith = player.getInventory().getHandItem(hand);
-            if (placedWith.getItem() == ItemTypes.END_CRYSTAL
+            SimItemStack placedWith = player.blockActionReconciler.serverHandItem(hand);
+            if (player.getInventory().getHandItem(hand).getItem() == ItemTypes.END_CRYSTAL
                     && EndCrystals.isCrystalBase(player, packet.blockPosition())) {
                 player.clientSideCrystals.placed(packet.sequence());
             }

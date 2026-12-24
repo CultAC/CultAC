@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 import ac.cult.blocksim.data.BlockProps;
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsH;
+import ac.cult.cultac.checks.impl.scaffolding.AirLiquidPlace;
 import ac.cult.cultac.checks.impl.visibility.BreakVisibility;
 import ac.cult.cultac.checks.impl.visibility.PlaceVisibility;
 import ac.cult.cultac.events.packets.listeners.CheckManagerListener;
@@ -48,7 +49,7 @@ class VisibilityRejectionRollbackTest {
             setup.reject(place(TARGET, Direction.NORTH, 1));
             var player = setup.player;
             assertEquals(state("air"), player.compensatedWorld.getBlockStateIdAt(TARGET.north()));
-            assertEquals(3, player.getInventory().getHeldItem().count());
+            assertEquals(2, player.getInventory().getHeldItem().count(), "ItemStack#useOn shrank the client's");
             assertTrue(player.compensatedWorld.pendingPredictionSnapshot().isEmpty());
             assertTrue(player.getGhostBlockMitigator().unknownStuff.isEmpty());
             var packets = setup.output();
@@ -101,7 +102,7 @@ class VisibilityRejectionRollbackTest {
             assertEquals(state("air"), update(packets, TARGET).state());
             assertEquals(state("air"), update(packets, TARGET.above()).state());
             assertEquals(state("air"), setup.player.compensatedWorld.getBlockStateIdAt(TARGET.above()));
-            assertEquals(3, setup.player.getInventory().getHeldItem().count());
+            assertEquals(2, setup.player.getInventory().getHeldItem().count());
             assertTrue(setup.player.getGhostBlockMitigator().unknownStuff.isEmpty());
         }
     }
@@ -222,7 +223,31 @@ class VisibilityRejectionRollbackTest {
             assertEquals(45, slots.getFirst().slot());
             assertEquals(3, slots.getFirst().item().count());
             assertEquals(7, slots.getFirst().stateId());
+            assertEquals(2, setup.player.getInventory().getOffHand().count());
+            setup.confirm(packets);
             assertEquals(3, setup.player.getInventory().getOffHand().count());
+        }
+    }
+
+    /** The server still places with the stack a withheld use emptied for the client, so the use is judged with it. */
+    @Test
+    void aUseOnAirWithTheStackAWithheldUseEmptiedStillFlags() throws Exception {
+        try (var setup = new Setup()) {
+            setup.fixture.user.write(
+                    new InventoryPackets.Slot(0, 7, 45, ItemUtil.modelItems().stack("minecraft:stone", 1)));
+            setup.confirm(setup.output());
+            var base = place(TARGET, Direction.NORTH, 1);
+            setup.reject(
+                    new ServerboundUseItemOn(Hand.OFF_HAND, TARGET, base.blockFace(), base.cursor(), false, false, 1));
+            assertTrue(setup.player.getInventory().getOffHand().isEmpty());
+            var visibility = setup.player.checkManager.getCheck(PlaceVisibility.class);
+            visibility.setEnabled(false);
+            var air = setup.player.checkManager.getCheck(AirLiquidPlace.class);
+            air.setEnabled(true);
+
+            assertFalse(setup.use(new BlockPos(1, 65, -3), Direction.UP, new Vec3d(.5, 1, .5), 2));
+
+            assertTrue(air.violations > 0);
         }
     }
 
