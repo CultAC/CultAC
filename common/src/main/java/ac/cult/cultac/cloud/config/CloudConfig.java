@@ -74,6 +74,8 @@ public final class CloudConfig {
 
     private static final int MAX_BODY = 4 << 20;
     /** How long a kind of problem that came back stays unlogged. */
+    /** How long a return to the server's own files that failed waits before it is tried again. */
+    static final long RETURN_NANOS = TimeUnit.MINUTES.toNanos(1);
     private static final long QUIET_NANOS = TimeUnit.MINUTES.toNanos(10);
 
     private static final int MAX_LOGGED = 300;
@@ -141,6 +143,8 @@ public final class CloudConfig {
         private volatile @Nullable String rejected;
         /** The last result reported and its revision, without how long it took. */
         private volatile @Nullable JsonObject reported;
+        /** When a return to the server's own files was last tried. */
+        private volatile long returnedAt;
         /** The id of the last revision taken here that sets nothing, empty for none: what this server has without a save. */
         private volatile String nothing = "";
         /** The last report of the files the service took, by its sha; empty before the first. */
@@ -403,9 +407,12 @@ public final class CloudConfig {
         if (!(wanted instanceof JsonObject config)) {
             memory.nothing = "";
             // A server whose files alone decide runs nothing over them, not even what an unreadable save withholds.
-            return runs == null && managed() == null || memory.rejected != null
-                    ? CompletableFuture.completedFuture(null)
-                    : attempt(null, pushed);
+            if (runs == null && managed() == null) return CompletableFuture.completedFuture(null);
+            long now = memory.nanos.getAsLong();
+            if (memory.rejected != null && now - memory.returnedAt < RETURN_NANOS)
+                return CompletableFuture.completedFuture(null);
+            memory.returnedAt = now;
+            return attempt(null, pushed);
         }
         String id = config.get("revision") instanceof JsonPrimitive text ? text.getAsString() : "";
         if (!Revision.isId(id)) {

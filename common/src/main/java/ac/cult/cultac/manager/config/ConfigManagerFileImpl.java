@@ -128,7 +128,6 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
             LogUtil.warn("Cannot move " + ConfigUpdater.LEGACY_CULT_FILE + " into config.yml, so it is read after"
                     + " config.yml: " + e);
         }
-        if (snapshotDirectory != null) publishBackup(ConfigUpdater.CULT_MERGE_BACKUP);
         try {
             Map<File, ConfigUpdater.Result> results = updater.updateAll(batch, langCode);
             // The Cult steps patch the current layout, which a file that failed its upgrade does not have.
@@ -398,6 +397,8 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
             if (!Arrays.equals(before, Files.exists(source) ? Files.readAllBytes(source) : null)) return Map.of();
             files.put(name, file);
         }
+        // Where it exists, the next load leaves cult.yml out: it must not come without the merged config.yml.
+        publishBackup(ConfigUpdater.CULT_MERGE_BACKUP);
         return files;
     }
 

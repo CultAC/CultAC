@@ -62,9 +62,10 @@ class LegacyCultFileTest {
         ConfigManagerFileImpl first = new ConfigManagerFileImpl(directory.resolve("first").toFile(), canonical);
         first.reload();
         assertTrue(first.getBooleanElse("cult.exempt-java-players", false));
+        var made = first.publication();
         assertTrue(Files.exists(canonical.resolve("config.yml.pre-cult-merge.bak")));
         assertTrue(Files.exists(canonical.resolve("discord.yml.v4.bak")));
-        for (var file : first.publication().entrySet()) {
+        for (var file : made.entrySet()) {
             Path target = canonical.resolve(file.getKey());
             Files.createDirectories(target.getParent());
             Files.write(target, file.getValue());
