@@ -782,6 +782,7 @@ public class CheckManager {
             registerRejectedTick(allCheckListeners.get(type));
         }
         registerRejectedTick(postPredictionCheck.get(PostCheck.class));
+        registerRejectedTick(rotationCheck.get(MultiActionsO.class));
         for (Class<? extends BlockPlaceCheck> type :
                 List.of(MultiPlace.class, MultiActionsF.class, PacketOrderN.class)) {
             registerRejectedTick(blockPlaceCheck.get(type));

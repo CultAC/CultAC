@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
+import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
+import ac.cult.cultac.checks.impl.movement.timer.TimerCheck;
 import ac.cult.cultac.checks.impl.multiactions.MultiActionsO;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.player.CultPlayer;
@@ -18,6 +20,7 @@ import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -57,6 +60,39 @@ class BoatRiderInventoryLookTickOrderTest {
 
         assertTrue(run.turnedLooks > 0, "the boat turned no judged look");
         assertEquals(0, run.violations);
+    }
+
+    /** The boat turned its rider in the tick whose end the timer rejected as in any other. */
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aDriverTheBoatTurnsPastARejectedTickEndInItsInventoryIsNotRotating(ClientVersion version) throws Exception {
+        for (Set<Integer> rejected : List.of(
+                Set.of(OPEN_TICK),
+                Set.of(OPEN_TICK + 1),
+                Set.of(RELEASE_TICK),
+                Set.of(RELEASE_TICK + 1),
+                Set.of(OPEN_TICK, OPEN_TICK + 1, OPEN_TICK + 2))) {
+            Run run = drive(version, sendsTurnOfItsTick(version), Set.of(), 0, 0, rejected);
+
+            assertTrue(run.turnedLooks > 0, "the boat turned no judged look");
+            assertEquals(0, run.violations, "rejected " + rejected);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void mouseLooksInAnInventoryWithRejectedTickEndsAreStillFlagged(ClientVersion version) throws Exception {
+        Set<Integer> turns = Set.of(OPEN_TICK + 3, OPEN_TICK + 5, OPEN_TICK + 7, OPEN_TICK + 9);
+        for (Set<Integer> rejected :
+                List.of(Set.of(OPEN_TICK + 1), Set.of(OPEN_TICK + 2, OPEN_TICK + 4), Set.of(OPEN_TICK + 3), turns)) {
+            Run run = drive(version, sendsTurnOfItsTick(version), turns, 20, 0, rejected);
+
+            assertEquals(turns.size(), run.violations, "rejected " + rejected);
+        }
     }
 
     @ParameterizedTest
@@ -203,6 +239,18 @@ class BoatRiderInventoryLookTickOrderTest {
      */
     private static Run drive(ClientVersion version, boolean turnOfItsTick, int at, float extraYaw, float extraPitch)
             throws Exception {
+        return drive(version, turnOfItsTick, Set.of(at), extraYaw, extraPitch, Set.of());
+    }
+
+    /** As above, looking at each tick of {@code at}, and with the timer rejecting the ends of {@code rejected}. */
+    private static Run drive(
+            ClientVersion version,
+            boolean turnOfItsTick,
+            Set<Integer> at,
+            float extraYaw,
+            float extraPitch,
+            Set<Integer> rejected)
+            throws Exception {
         float[] turns = vanillaDeltaRotations(RELEASE_TICK);
         try (var f = board(version, true)) {
             MultiActionsO check = enable(f);
@@ -215,7 +263,7 @@ class BoatRiderInventoryLookTickOrderTest {
             for (int tick = 0; tick < TICKS; tick++) {
                 if (tick == OPEN_TICK) f.player.openWindow.onClientOpenOrCloseWindow(true);
                 steer(f, tick, RELEASE_TICK);
-                if (tick == at) {
+                if (at.contains(tick)) {
                     yaw = clampRotation(yaw + extraYaw, boatYaw);
                     pitch += extraPitch;
                 }
@@ -223,11 +271,12 @@ class BoatRiderInventoryLookTickOrderTest {
                 float turned = clampRotation(yaw + turns[tick], boatYaw);
                 float sent = turnOfItsTick ? turned : yaw;
                 yaw = turned;
-                if (tick > OPEN_TICK && sent != lastSent && tick != at) turnedLooks++;
+                if (tick > OPEN_TICK && sent != lastSent && !at.contains(tick)) turnedLooks++;
                 lastSent = sent;
                 rot(f, sent, pitch);
                 moveBoat(f, boatYaw);
-                f.tickEnd();
+                if (rejected.contains(tick)) rejectedTickEnd(f);
+                else f.tickEnd();
             }
             return new Run(check.violations, turnedLooks);
         }
@@ -494,6 +543,18 @@ class BoatRiderInventoryLookTickOrderTest {
         f.pongThrough(f.player.lastTransactionSent.get());
         assertTrue(f.player.compensatedEntities.getSelf().inVehicle());
         return f;
+    }
+
+    private static void rejectedTickEnd(JavaTickFixture f) throws Exception {
+        TimerCheck timer = f.player.checkManager.getCheck(TimerCheck.class);
+        int ticks = f.player.packetStateData.acceptedClientTick;
+        timer.setEnabled(true);
+        JavaTickFixture.setField(
+                AbstractTimerCheck.class, timer, "timerBalanceRealTime", System.nanoTime() + 60_000_000_000L);
+        f.tickEnd();
+        timer.setEnabled(false);
+        f.resetTimerBalances();
+        assertEquals(ticks, f.player.packetStateData.acceptedClientTick, "the tick end was accepted");
     }
 
     // The client sends the keys that changed before the Rot.

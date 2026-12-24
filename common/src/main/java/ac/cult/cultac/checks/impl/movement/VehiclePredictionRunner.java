@@ -416,6 +416,11 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
         }
     }
 
+    /** LocalPlayer#rideTick handed the boat its keys in the tick whose end the timer rejected. */
+    public void onRejectedBoatTickEnd() {
+        promoteInputAfterClientTickEnd();
+    }
+
     private void promoteInputAfterClientTickEnd() {
         PacketEntity root = player.compensatedEntities.vehicles.getVelocityMovementVehicle();
         if (!usesStagedVehicleInput(root)) {
