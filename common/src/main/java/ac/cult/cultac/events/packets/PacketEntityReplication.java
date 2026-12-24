@@ -167,6 +167,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         private HeadSync headSync = HeadSync.NONE;
         private float headYaw;
         private @Nullable ControlledRootTeleport controlledRootTeleport;
+        private @Nullable RelativeTeleport relativeTeleport;
         // The movement's slot: its index in movementSlots below MOVEMENT_SLOTS, in burstMovementSlots from it; -1 when
         // it
         // is not reused.
@@ -191,6 +192,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                             delta,
                             relativeToClientPosition);
             copy.controlledRootTeleport = controlledRootTeleport;
+            copy.relativeTeleport = relativeTeleport;
             copy.headSync = headSync;
             copy.headYaw = headYaw;
             return copy;
@@ -352,6 +354,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         movement.path = null;
         if (movement.deltaMovement != DeltaMovementChange.NONE) movement.deltaMovement = null;
         if (movement.controlledRootTeleport != null) movement.controlledRootTeleport = null;
+        if (movement.relativeTeleport != null) movement.relativeTeleport = null;
         int slot = movement.slot;
         if (slot < MOVEMENT_SLOTS) {
             long bit = 1L << slot;
@@ -1149,6 +1152,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         EntityMovement path = teleportPath(teleport, change, packetFlags, entity, data, false);
         int sequence = recordPacketHandlerDeltaMovement(teleport.entityId(), path.deltaMovement.movement());
         EntityMovement movement = withDeltaSequence(path, sequence);
+        if (packetFlags.getMask() != 0) movement.relativeTeleport = new RelativeTeleport(teleport, change, packetFlags);
         if (!player.isBedrockMovement()
                 && packetFlags.getMask() != 0
                 && player.compensatedEntities.vehicles.canClientAuthoritativelyMoveVisibleRoot(entity)) {
@@ -1165,6 +1169,9 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
                     teleport.entityId(), teleport.delta().x(), teleport.delta().y(), teleport.delta().z());
         }
     }
+
+    /** A teleport_entity whose target depends on the transform the client's handler starts from. */
+    private record RelativeTeleport(ClientboundTeleportEntity teleport, TeleportChange change, RelativeFlag flags) {}
 
     /**
      * What ClientPacketListener#handleTeleportEntity sets, from the PositionMoveRotation#of(entity) it starts from:
@@ -2674,12 +2681,32 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         EntityMovement handled = movement.asHandled();
         PacketEntity root = player.compensatedEntities.getEntity(handled.entityId);
         CompensatedVehicleState vehicles = player.compensatedEntities.vehicles;
-        if (root != null && handled.kind.skipLocalAuthoritativeRoot && vehicles.isSteeredWithItem(root))
+        boolean steered = root != null && vehicles.isSteeredWithItem(root);
+        if (steered && handled.kind.skipLocalAuthoritativeRoot)
             vehicles.handleRootMovement(root, () -> applyHandled(handled), () -> {
                 PacketEntity replayed = applicableMovementEntity(handled);
                 if (replayed != null) applyMovement(replayed, handled);
             });
         else applyHandled(handled);
+        if (steered && handled.kind == MovementKind.TELEPORT_ENTITY)
+            vehicles.handleRootTeleport(root, () -> applyTeleport(root, handled, movement.relativeTeleport));
+    }
+
+    /** ClientPacketListener#handleTeleportEntity on the state {@code root} is put in, from that state's own transform. */
+    private void applyTeleport(PacketEntity root, EntityMovement handled, @Nullable RelativeTeleport relative) {
+        if (relative == null) {
+            applyMovement(root, handled);
+            return;
+        }
+        EntityMovement own = teleportPath(
+                relative.teleport(),
+                relative.change(),
+                relative.flags(),
+                root,
+                player.compensatedEntities.getTrackedEntity(root.getEntityId()),
+                true);
+        applyMovement(root, own);
+        recycle(own);
     }
 
     private void applyHandled(EntityMovement movement) {

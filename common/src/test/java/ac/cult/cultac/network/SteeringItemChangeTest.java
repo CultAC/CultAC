@@ -19,14 +19,17 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityMotion;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
+import ac.cult.cultac.protocol.packet.clientbound.ClientboundTeleportEntity;
 import ac.cult.cultac.protocol.value.EquipmentSlot;
 import ac.cult.cultac.protocol.value.PositionPath;
+import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.Vec3;
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -277,6 +280,60 @@ class SteeringItemChangeTest {
         }
     }
 
+    /**
+     * ClientPacketListener#handleTeleportEntity places the mount whoever steers it, whichever state an earlier sync left
+     * it in. A relative one starts from the position or path target of that state.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_9,false", "V_1_21_9,true", "V_1_21_11,false", "V_1_21_11,true",
+        "V_26_2,false", "V_26_2,true", "V_26_3,false", "V_26_3,true"
+    })
+    void aTeleportMovesTheMountInEveryState(ClientVersion version, boolean relative) throws Exception {
+        for (String type : List.of("pig", "strider"))
+            for (boolean followed : new boolean[] {false, true})
+                for (int awayBefore = 0; awayBefore < 2; awayBefore++) {
+                    try (var m = teleported(type, version, relative, followed, awayBefore, true)) {
+                        m.ride(6);
+                        m.assertClean();
+                    }
+                }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "V_1_21_9,false", "V_1_21_9,true", "V_1_21_11,false", "V_1_21_11,true",
+        "V_26_2,false", "V_26_2,true", "V_26_3,false", "V_26_3,true"
+    })
+    void aClientThatIgnoresATeleportIsSetBack(ClientVersion version, boolean relative) throws Exception {
+        for (String type : List.of("pig", "strider"))
+            for (boolean followed : new boolean[] {false, true})
+                for (int awayBefore = 0; awayBefore < 2; awayBefore++) {
+                    try (var m = teleported(type, version, relative, followed, awayBefore, false)) {
+                        PredictionResult result = m.step(0);
+                        assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+                        assertTrue(m.f.player.getSetbackTeleportUtil().isPendingSetback());
+                    }
+                }
+    }
+
+    /** A sync the client {@code followed} or not, a teleport 2 blocks back it obeys or not, and the item back 5 ticks on. */
+    private static Mount teleported(
+            String type, ClientVersion version, boolean relative, boolean followed, int awayBefore, boolean obeys)
+            throws Exception {
+        var m = new Mount(type, version);
+        m.ride(8);
+        Vec3 near = m.at.subtract(0, 0, 0.05);
+        m.sync(near, true);
+        if (followed) m.path(near);
+        m.select(OTHER);
+        for (int tick = 0; tick < awayBefore; tick++) m.away();
+        m.teleport(relative ? new Vec3(0, 0, -2) : m.at.subtract(0, 0, 2), relative, obeys);
+        for (int tick = 0; tick < 5; tick++) m.away();
+        m.select(ITEM);
+        return m;
+    }
+
     /** A saddled mount on a flat floor, moved as LivingEntity#aiStep and InterpolationHandler#interpolate move it. */
     private static final class Mount implements AutoCloseable {
         private final JavaTickFixture f;
@@ -352,6 +409,24 @@ class SteeringItemChangeTest {
                             MOUNT, new PositionPath.Linear(new Vec3d(to.x, to.y, to.z)), 0, 0, ground));
         }
 
+        /** A teleport_entity to {@code to}, or by it, without motion; only a client that {@code obeys} also moves the mount. */
+        private void teleport(Vec3 to, boolean relative, boolean obeys) {
+            if (obeys) path(relative ? (steps > 0 ? target : at).add(to) : to);
+            z = 0;
+            y = 0;
+            onGround = true;
+            send(
+                    ClientboundPackets.TELEPORT_ENTITY,
+                    new ClientboundTeleportEntity(
+                            MOUNT,
+                            new Vec3d(to.x, to.y, to.z),
+                            Vec3d.ZERO,
+                            0,
+                            0,
+                            relative ? Set.of(Relative.X, Relative.Y, Relative.Z) : Set.of(),
+                            true));
+        }
+
         private void path(Vec3 to) {
             target = to;
             steppedZ = at.z;
@@ -416,6 +491,8 @@ class SteeringItemChangeTest {
                 f.player.packetEntityReplication.onSetEntityMotion(cast(event), f.player, motion);
             else if (raw instanceof ClientboundEntityPositionSync sync)
                 f.player.packetEntityReplication.onEntityPositionSync(cast(event), f.player, sync);
+            else if (raw instanceof ClientboundTeleportEntity teleport)
+                f.player.packetEntityReplication.onTeleportEntity(cast(event), f.player, teleport);
             event.tasksAfter().forEach(Runnable::run);
             f.pongThrough(f.player.lastTransactionSent.get());
         }
