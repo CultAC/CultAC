@@ -466,6 +466,13 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         if (!this.player.isBedrockMovement()) {
             if (!this.player.compensatedEntities.vehicles.hasClientPlayerPassengerState()
                     && !this.player.packetStateData.hasPassengerRotationThisClientTick()) {
+                // The shove meets the pose the tick began with; an idle travel commits the next tick's pose.
+                SimpleCollisionBox pistonPush = this.currentPredictionVehicle() == null
+                                && !this.player.compensatedWorld.pistons.reportsAfterBlockEntities()
+                        ? this.player.compensatedWorld.pistons.pushOnLastClientTick(
+                                GetBoundingBox.getCollisionBoxForPlayer(
+                                        this.player, this.player.x, this.player.y, this.player.z))
+                        : null;
                 // LocalPlayer#tickDeath removes the player at deathTime 20: that tick skips aiStep, later ones skip
                 // LocalPlayer#tick, until login or respawn.
                 if (!this.player.packetStateData.receivedMovementThisClientTick
@@ -521,17 +528,11 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 // From 26.3 Minecraft#tick sends changes after block entities, so a shove that changes onGround
                 // always sends a movement packet.
                 this.groundBeforePistonPass = this.lastOnGround;
-                if (this.currentPredictionVehicle() == null
-                        && !this.player.compensatedWorld.pistons.reportsAfterBlockEntities()) {
-                    SimpleCollisionBox push = this.player.compensatedWorld.pistons.pushOnLastClientTick(
-                            GetBoundingBox.getCollisionBoxForPlayer(
-                                    this.player, this.player.x, this.player.y, this.player.z));
-                    if (!push.isEmpty()) {
-                        boolean staysOff = this.lastOnGround == DesyncStatus.FALSE && push.minY >= 0.0D;
-                        this.lastOnGround = staysOff || this.player.compensatedWorld.pistons.shovedUp()
-                                ? DesyncStatus.FALSE
-                                : DesyncStatus.UNKNOWN;
-                    }
+                if (pistonPush != null && !pistonPush.isEmpty()) {
+                    boolean staysOff = this.lastOnGround == DesyncStatus.FALSE && pistonPush.minY >= 0.0D;
+                    this.lastOnGround = staysOff || this.player.compensatedWorld.pistons.shovedUp()
+                            ? DesyncStatus.FALSE
+                            : DesyncStatus.UNKNOWN;
                 }
             }
         }
