@@ -39,12 +39,11 @@ import java.util.function.Supplier;
  * acknowledged after the next use packet arrived stops the client's new use while the server, already
  * past that clear, keeps using. Minecraft#handleKeybinds restarts it with another use packet once
  * rightClickDelay expires, or the confirming flag restarts it (LocalPlayer#onSyncedDataUpdated) at its
- * proof. Packets reach the client in send order, so the pause excludes at most the server's send gap
- * between that clear and the confirming flag; time past it is charged. A release during the pause,
- * which a vanilla client that is not using never sends, refutes it. Each earlier use's flags still under way at the
- * press do the same: every clear stops the client's use and every start of that hand restarts it. An entity event 9
- * processed after the next press likewise finishes the client's new use (LivingEntity#completeUsingItem), and a single
- * item is then gone from the client's hand: {@link #clientCompletedNext}.
+ * proof. Packets reach the client in send order. A release during the pause, which a vanilla client that is
+ * not using never sends, refutes it. Each earlier use's flags still under way at the press do the same: every
+ * clear stops the client's use and every start of that hand restarts it. An entity event 9 processed after the
+ * next press likewise finishes the client's new use (LivingEntity#completeUsingItem), and a single item is then
+ * gone from the client's hand: {@link #clientCompletedNext}.
  *
  * <p>A use the client's own stack cannot start at its press (Item#use without a use component, a crossbow the
  * client still sees charged, or a cooldown the client still has), and a use the server starts without a use
@@ -58,29 +57,22 @@ import java.util.function.Supplier;
  * A client's own use starts in Minecraft#handleKeybinds, where a release also ends it,
  * so it spans whole client ticks; a flag-started one starts wherever the flag lands between two ticks
  * (LocalPlayer#onSyncedDataUpdated, while the client handles packets), and an unheld one is released by the
- * next handleKeybinds before that tick travels. Its span is therefore whole ticks plus less than one period
- * no tick could pay, so up to one period of such a use's unpaid time is not charged. That only lowers a
- * debt; it never becomes credit.
+ * next handleKeybinds before that tick travels. Its span is therefore whole ticks plus less than one period.
  *
  * <p>Minecraft#runTick runs at most 10 due client ticks per frame and drops the rest, so tick ends arriving more than
- * 10 periods apart are a stall in which the client's use advanced only by the ticks it sends. The wall time of such a
- * stall within the server's use is not charged; the late tick end and every counted tick end after it each charge back
- * one period less the part of its own gap the use already charges, so ticks withheld and sent later pay for the time
- * they cover however they are spaced. The client can process the server's end, or press again, ahead of that late tick
- * end; the stall then counts the same, and the tick ends past one frame's 10 that follow it ahead of the clock are
- * charged back though the use is over. A use the server confirms after some of its ticks arrived replays them at their
- * arrival times. A release, swap or slot change sent before the late tick end opens that tick's stall itself. A client
+ * 10 periods apart are a stall in which the client's use advanced only by the ticks it sends. Ticks withheld and sent
+ * later pay for the time they cover however they are spaced. The client can process the server's end, or press again,
+ * ahead of the late tick end, since the frame handles the queued packets first. A use the server confirms after some of
+ * its ticks arrived replays them at their arrival times. A release, swap or slot change sent before the late tick end opens that tick's stall itself. A client
  * sends a release only while it still uses (Minecraft#handleKeybinds), and LivingEntity#completeUsingItem changes
  * nothing on a client that stopped, so a release that arrives after an end the server sent inside the stall, before the
  * client acknowledged that end, ends the client's use at the release. A swap or slot change is sent whether or not the
  * client uses, and the client keeps using after a swap (only the server swaps) or a change to a same-item stack
  * (LivingEntity#updatingUsingItem), so after the server's end it leaves the use open until the end's proof.
  *
- * <p>Within 10 periods the client's use does advance through a late frame, but only in the ticks due before the one
- * that ends it: Minecraft#runTick runs the rest of the due ticks right behind that end, unslowed. A use that ends with
- * due ticks unsent is therefore not charged for those that arrive behind the end faster than one a period. Client ticks
- * are due only while the client answers nothing: it answers a ping in the frame that runs the ticks then due
- * (ClientCommonPacketListenerImpl#handlePing on the client thread). Ticks that never arrive stay owed.
+ * <p>Within 10 periods Minecraft#runTick runs every due tick of a late frame. One of them can end the use, and the
+ * frame runs the others right behind it. The client answers a ping on the thread that runs its ticks
+ * (ClientCommonPacketListenerImpl#handlePing).
  *
  * <p>An item that breaks in use leaves the server using the stack it shrank to empty. LivingEntity#updatingUsingItem
  * finds that stack the same item as the empty hand, so the server's use flag stays set for a use without an item, until
@@ -200,9 +192,9 @@ public final class ServerItemUseView {
         long pauseClearSentAt;
         int pausedTicks;
         int pausedUnslowed;
-        // The due ticks the client had not sent when the pause began; the pause itself makes none due.
+        // The due ticks the client had not sent when the pause began.
         double pausedDue;
-        // Where the time the latest pause moved out of the use ends.
+        // The end of the latest pause.
         long excludedUntil = Long.MIN_VALUE;
         // When the used hand's item broke; its empty stack then ends the use.
         long brokeAt = Long.MIN_VALUE;
@@ -318,7 +310,7 @@ public final class ServerItemUseView {
             lastUnslowed = false;
         }
 
-        /** The start of the use's time in the gap since {@code previous}, past any pause already moved out of it. */
+        /** The start of the use's time in the gap since {@code previous}, past any pause. */
         long usingFrom(long previous) {
             return Math.max(Math.max(previous, start), excludedUntil);
         }
@@ -333,7 +325,7 @@ public final class ServerItemUseView {
                 stallCharged = maxPeriod;
             } else if (stallFrom != Long.MIN_VALUE) {
                 long end = serverActive() ? now : Math.min(now, serverEnd);
-                // The due ticks of a later late frame are not the stall's: the use already charges their time.
+                // The due ticks of a later late frame are not the stall's.
                 double passed = (double) Math.max(0, end - usingFrom(previous)) / maxPeriod + due;
                 stallCharged += (long) (maxPeriod * Math.max(0, 1 - passed));
             }
@@ -373,8 +365,8 @@ public final class ServerItemUseView {
     }
 
     /**
-     * The uncharged time of a stall the client ended its use behind. Minecraft#runTick runs at most 10 due ticks
-     * in the frame after it, so further tick ends ahead of the clock were withheld and pay for that time.
+     * A stall the client ended its use behind. Minecraft#runTick runs at most 10 due ticks in the frame after it, so
+     * further tick ends ahead of the clock were withheld.
      */
     private static final class DroppedTicks {
         final long from;
@@ -443,7 +435,7 @@ public final class ServerItemUseView {
     private record SentFlags(int proof, boolean active, boolean offhand, long sentAt) {}
 
     private final Evidence[] history = new Evidence[HISTORY];
-    // The client time each kept tick end took: its gap, past one period only while the client answered nothing.
+    // The client time each kept tick end took.
     private final long[] waits = new long[ARRIVALS];
     private final long[] arrivals = new long[ARRIVALS];
     private final ArrayDeque<Candidate> candidates = new ArrayDeque<>();
@@ -559,7 +551,7 @@ public final class ServerItemUseView {
         // previous use's client window cannot extend past this packet.
         finishEnded(now);
         if (session != null) finishAtArrival(session, now);
-        // The late frame's remaining ticks can pay for this use.
+        // The late frame's remaining ticks belong to this use.
         if (clientCanStart || captured.stream().anyMatch(ServerItemUseView::clientCanStart)) settleLateEnd();
         if (candidates.size() == MAX_CANDIDATES) candidates.removeFirst();
         var candidate = new Candidate(offhand, sequence, now, tick, List.copyOf(captured), clientCanStart, period);
@@ -912,8 +904,7 @@ public final class ServerItemUseView {
      * The client processed the newest entity event 9 and lost the item in {@code offhand}'s hand to it.
      * LivingEntity#completeUsingItem finishes whatever the client uses then: a use pressed while the event was under
      * way ends on the client although the server only starts it. Returns whether such a use is open. The caller then
-     * returns the item and resends the server's use flags behind it, which restart the client's use. The pause until
-     * then excludes at most the time from the event to that flag; time past it is charged.
+     * returns the item and resends the server's use flags behind it, which restart the client's use.
      */
     public boolean clientCompletedNext(boolean offhand, long now) {
         if (completionSentAt == Long.MIN_VALUE) return false;
@@ -1077,7 +1068,7 @@ public final class ServerItemUseView {
 
     /**
      * The client time a tick end or stop arriving {@code now} took since {@code previous}. An answer proves a frame
-     * that ran the ticks due by then, so a gap past one period counts from the last answer before this frame's.
+     * that ran the ticks due by then.
      */
     private long waited(long previous, long now) {
         if (previous == Long.MIN_VALUE) return 0;
@@ -1189,8 +1180,7 @@ public final class ServerItemUseView {
     }
 
     /**
-     * The client processed the server's end, or pressed again, before its first tick end behind a stall: the stall
-     * is charged as at that tick end.
+     * The client processed the server's end, or pressed again, before its first tick end behind a stall.
      */
     private void finishAtArrival(Session finished, long now) {
         double due = finished.paused() ? 0 : finished.dueAfter(waited(now), now);
