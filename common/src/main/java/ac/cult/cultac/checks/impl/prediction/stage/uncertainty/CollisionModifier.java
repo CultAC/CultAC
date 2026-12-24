@@ -848,7 +848,7 @@ public class CollisionModifier implements UncertaintyHandler {
                     && shove == null
                     && context.getVehicle() == null
                     && !player.isBedrockMovement()
-                    && !pushedBeforeTravel(player, context)) {
+                    && (!pushedBeforeTravel(player, context) || pistonsFollowTravel(player, context))) {
                 CollideAxisData beside = collideBesideMovingPistons(
                         player,
                         context,
@@ -1685,6 +1685,19 @@ public class CollisionModifier implements UncertaintyHandler {
         return lastPushes != null && present(lastPushes.getShulkerPush());
     }
 
+    /** Whether the only pushes of the packet are the piston shoves the client takes after this travel. */
+    private static boolean pistonsFollowTravel(CultPlayer player, SimulationContext context) {
+        PistonPushes pushes = pushes(context);
+        PredictionResult last = player.checkManager.getSimulationProcessor().getLastPrediction();
+        PistonPushes lastPushes = last == null || last.getSimulationContext() == null
+                ? null
+                : pushes(last.getSimulationContext());
+        return pushes != null
+                && ExternalMovementUncertainty.pushesFollowTravel(player, pushes)
+                && !present(pushes.getShulkerBoxPush())
+                && (lastPushes == null || !present(lastPushes.getShulkerPush()));
+    }
+
     private static PistonPushes pushes(SimulationContext context) {
         WorldData worldData = context.getWorldData();
         return worldData == null ? null : worldData.getPistonPushes();
@@ -1697,9 +1710,9 @@ public class CollisionModifier implements UncertaintyHandler {
     /**
      * The collisions of a move whose only unknown colliders are moving pistons, when a horizontal axis is cleared; null
      * when neither is. Entity#collide clips a move along each axis without flipping its sign, so a reported move along
-     * an axis is the sign of the requested one; an axis clears when no moving piston shape can stop it
-     * (CompensatedWorldPistons#mayStopMove) and no block can stop it at any height and offset the move and a step-up
-     * (Entity#collide) can hold it at. A cleared axis takes the blocks' own result.
+     * an axis, less any shove after the travel, is the sign of the requested one; an axis clears when no moving piston
+     * shape can stop it (CompensatedWorldPistons#mayStopMove) and no block can stop it at any height and offset the
+     * move and a step-up (Entity#collide) can hold it at. A cleared axis takes the blocks' own result.
      */
     private CollideAxisData collideBesideMovingPistons(
             CultPlayer player,
@@ -1730,11 +1743,11 @@ public class CollisionModifier implements UncertaintyHandler {
         if (attemptedMovementExtents != null) requested.union(attemptedMovementExtents);
         requested.minY = Math.min(requested.minY, minY);
         boolean clearX = clearsBesideMovingPistons(
-                player, from, grabBoxesBB, Collisions.Axis.X, target, requested, horizontalInputReach, playerPos,
-                actor, pool);
+                player, context, from, grabBoxesBB, Collisions.Axis.X, target, requested, horizontalInputReach,
+                playerPos, actor, pool);
         boolean clearZ = clearsBesideMovingPistons(
-                player, from, grabBoxesBB, Collisions.Axis.Z, target, requested, horizontalInputReach, playerPos,
-                actor, pool);
+                player, context, from, grabBoxesBB, Collisions.Axis.Z, target, requested, horizontalInputReach,
+                playerPos, actor, pool);
         if (!clearX && !clearZ) return null;
         CollideAxisData blocks = probeAxes(
                 context,
@@ -1764,6 +1777,7 @@ public class CollisionModifier implements UncertaintyHandler {
      */
     private boolean clearsBesideMovingPistons(
             CultPlayer player,
+            SimulationContext context,
             SimpleCollisionBox from,
             SimpleCollisionBox grabBoxesBB,
             Collisions.Axis axis,
@@ -1774,9 +1788,15 @@ public class CollisionModifier implements UncertaintyHandler {
             JavaCollisionState actor,
             CollisionBoxPool pool) {
         boolean alongX = axis == Collisions.Axis.X;
-        double move = alongX ? target.x : target.z;
-        if (Math.abs(move) <= 1.0E-7) return false;
-        boolean positive = move > 0.0D;
+        double low = alongX ? target.x : target.z, high = low;
+        PistonPushes pushes = pushes(context);
+        if (pushes != null && present(pushes.getPistonPush())) {
+            low -= alongX ? pushes.getPistonPush().maxX : pushes.getPistonPush().maxZ;
+            high -= alongX ? pushes.getPistonPush().minX : pushes.getPistonPush().minZ;
+        }
+        if (low <= 1.0E-7 && high >= -1.0E-7) return false;
+        boolean positive = low > 0.0D;
+        double move = positive ? high : low;
         if (player.compensatedWorld.pistons.mayStopMove(grabBoxesBB, from, axis, positive)) return false;
 
         double reach = (alongX
@@ -1818,12 +1838,28 @@ public class CollisionModifier implements UncertaintyHandler {
         for (int i = 0, size = blocks.size(); i < size; i++) {
             SimpleCollisionBox box = blocks.get(i);
             if (box.maxY <= bottom + 1.0E-7 || box.minY >= top - 1.0E-7) continue;
+            if (liesBeside(box, from, alongX)) continue;
             double min = alongX ? box.minX : box.minZ, max = alongX ? box.maxX : box.maxZ;
             if (positive ? max > face - 1.0E-7 && min < farFace : min < face + 1.0E-7 && max > nearFace) {
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * Whether {@code box} lies past {@code from} across the axis and over it along the axis. Entity#collide clips the
+     * move across the axis onto such a box when it runs first, and has not moved across when it runs last, so
+     * the box never stops the move along the axis.
+     */
+    private static boolean liesBeside(SimpleCollisionBox box, SimpleCollisionBox from, boolean alongX) {
+        boolean over = alongX
+                ? box.minX < from.maxX - 1.0E-7 && box.maxX > from.minX + 1.0E-7
+                : box.minZ < from.maxZ - 1.0E-7 && box.maxZ > from.minZ + 1.0E-7;
+        return over
+                && (alongX
+                        ? box.minZ >= from.maxZ - 1.0E-7 || box.maxZ <= from.minZ + 1.0E-7
+                        : box.minX >= from.maxX - 1.0E-7 || box.maxX <= from.minX + 1.0E-7);
     }
 
     /** Whether any of {@code boxes} overlaps {@code box} along both X and Z, so that a vertical move can meet it. */
