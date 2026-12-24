@@ -609,6 +609,32 @@ class SteeringItemChangeTest {
         }
     }
 
+    /** Of two syncs between two ticks each can meet either hand. */
+    @ParameterizedTest
+    @CsvSource({"V_1_21_11,true", "V_26_2,true", "V_26_3,true", "V_1_21_11,false", "V_26_2,false", "V_26_3,false"})
+    void eachSyncOfOneGapMeetsEitherHand(ClientVersion version, boolean steered) throws Exception {
+        // SteppedInterpolationHandler queues the second of two syncs; this client keeps one.
+        int ways = version.isNewerThanOrEquals(ClientVersion.V_26_3) ? 3 : 4;
+        for (int followed = 0; followed < ways; followed++) {
+            try (var m = new Mount("pig", version)) {
+                m.ride(8);
+                m.select(OTHER);
+                if (steered) m.ride(1);
+                else m.away();
+                for (int sync = 0; sync < 2; sync++) {
+                    Vec3 near = m.at.subtract(0.05 * sync, 0, 0.1);
+                    m.sync(near, true);
+                    if ((followed >> sync & 1) == 1) m.path(near);
+                }
+                for (int tick = 0; tick < 6; tick++) {
+                    m.ride(1);
+                    assertEquals("", m.first, "followed " + followed);
+                    m.assertClean();
+                }
+            }
+        }
+    }
+
     @ParameterizedTest
     @CsvSource({"pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_11", "strider,V_26_2"})
     void aFasterMountWithoutAClaimedItemIsSetBack(String type, ClientVersion version) throws Exception {

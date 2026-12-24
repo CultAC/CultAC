@@ -45,9 +45,11 @@ public final class ClientRootPaths {
     private final CultPlayer player;
     /** States the root can be in since an earlier tick. */
     private List<Path> kept = List.of();
-    /** States without the last packets handled since the last tick end, which the engine applied. */
+    /** States without some of the packets handled since the last tick end, which the engine applied. */
     private List<Path> without = List.of();
-    /** States with the last packets handled since the last tick end, which the engine left out. */
+    /** Those of {@link #without} from before the packet being applied. */
+    private List<Path> earlier = List.of();
+    /** States with some of the packets handled since the last tick end, which the engine left out. */
     private List<Path> with = List.of();
 
     private @Nullable PacketEntity entity;
@@ -59,20 +61,24 @@ public final class ClientRootPaths {
 
     public void clear() {
         if (running || entity == null) return;
-        kept = without = with = List.of();
+        kept = without = earlier = with = List.of();
         entity = null;
     }
 
     /** Before the engine applies a movement packet to a root the rider did not control at the last tick end. */
     public void beforeApplied(PacketEntity root) {
         follow(root);
+        earlier = without;
         for (Path path : kept) without = plus(without, path);
         without = plus(without, capture(root));
     }
 
     /** After a movement packet the engine applied, which {@code apply} applies to a root whoever controls it. */
     public void applied(PacketEntity root, Runnable apply) {
-        if (root == entity) kept = each(kept, root, apply);
+        if (root != entity) return;
+        kept = each(kept, root, apply);
+        for (Path path : each(earlier, root, apply)) without = plus(without, path);
+        earlier = List.of();
     }
 
     /** After a movement packet the engine left out for a root the rider controlled at the last tick end. */
@@ -80,7 +86,9 @@ public final class ClientRootPaths {
         follow(root);
         List<Path> paths = plus(with, capture(root));
         for (Path path : kept) paths = plus(paths, path);
+        List<Path> before = with;
         with = each(paths, root, apply);
+        for (Path path : before) with = plus(with, path);
     }
 
     /** After a packet that reaches the root whoever controls it. */
