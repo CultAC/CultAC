@@ -1861,7 +1861,29 @@ public class CompensatedEntities {
         return false;
     }
 
-    /** Ticks the roots {@link #tickClientEntities(Consumer, boolean)} held after the local player; false if none. */
+    /**
+     * {@link #forEachTrackedEntity} for a client tick whose local player, which rides nothing, travels at the tick end:
+     * the entities under the roots ClientLevel#tickEntities ticks after the player wait for
+     * {@link #tickClientEntitiesAfterSelf()}. Returns whether it held them.
+     */
+    public boolean forEachTrackedEntityBeforeSelf(Consumer<PacketEntity> tick) {
+        rootsAfterSelf.clear();
+        rootsAfterSelfTick = null;
+        if (selfRidingRoot() != null || serverVehicleRoot() != null) {
+            forEachTrackedEntity(tick);
+            return false;
+        }
+        long selfOrder = getSelf().getClientTickOrder();
+        forEachTrackedEntity(entity -> {
+            if (clientTickOrder(entity) > selfOrder) rootsAfterSelf.add(entity);
+            else tick.accept(entity);
+        });
+        rootsAfterSelfTick = tick;
+        rootsAfterSelfFrozen = false;
+        return true;
+    }
+
+    /** Ticks the entities held after the local player's tick-end travel; false if none were. */
     public boolean tickClientEntitiesAfterSelf() {
         Consumer<PacketEntity> tick = rootsAfterSelfTick;
         if (tick == null) return false;
@@ -1881,7 +1903,7 @@ public class CompensatedEntities {
             @Nullable PacketEntity selfRoot,
             @Nullable PacketEntity serverRoot) {
         if (frozen && !containsPlayer(root)) return;
-        if (!heldRiders.isEmpty()) seatHeldRiders(root);
+        if (!heldRiders.isEmpty() && isTicking(root)) seatHeldRiders(root);
         if (root == selfRoot || root == serverRoot) {
             tickEntityTree(root, tick);
         } else if (root != getSelf()) {

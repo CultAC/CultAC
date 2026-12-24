@@ -10,7 +10,9 @@ import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.network.event.PacketSendEvent;
+import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
+import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundEntityPositionSync;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
@@ -18,13 +20,15 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.math.Vec3;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * A player at rest on the edge of a boat the server pushes out from under it. ClientLevel#tickEntities ticks the
- * entities in the order the level added them, so a boat added after the local player lerps (LinearInterpolationHandler,
- * three steps) after the player's travel of the same client tick: a tick that sends no position collides with the boat
- * where the previous tick left it, and the player falls one tick after the boat's box leaves its feet.
+ * entities in the order the level added them, so a boat added after the local player lerps (InterpolationHandler to
+ * 26.2, LinearInterpolationHandler from 26.3, three steps) after the player's travel of the same client tick: a tick
+ * that sends no position collides with the boat where the previous tick left it, and the player falls one tick after
+ * the boat's box leaves its feet. A boat added before the player has stepped by then.
  */
 class JavaIdleOnLerpingBoatTest {
     private static final int BOAT = 43835;
@@ -41,9 +45,12 @@ class JavaIdleOnLerpingBoatTest {
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
 
-    @Test
-    void idleTicksOnTheBoatTheClientStillShowsUnderTheFeetAreExact() throws Exception {
-        try (var f = standingOnTheBoat()) {
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void idleTicksOnTheBoatTheClientStillShowsUnderTheFeetAreExact(ClientVersion version) throws Exception {
+        try (var f = standingOnTheBoat(version)) {
             positionSync(f, FIRST_SYNC_X, FIRST_SYNC_Z);
             f.tickEnd();
             positionSync(f, SECOND_SYNC_X, SECOND_SYNC_Z);
@@ -58,9 +65,12 @@ class JavaIdleOnLerpingBoatTest {
         }
     }
 
-    @Test
-    void anIdleGroundClaimAfterTheBoatLeftTheFeetStillFlags() throws Exception {
-        try (var f = standingOnTheBoat()) {
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void anIdleGroundClaimAfterTheBoatLeftTheFeetStillFlags(ClientVersion version) throws Exception {
+        try (var f = standingOnTheBoat(version)) {
             positionSync(f, FIRST_SYNC_X, FIRST_SYNC_Z);
             f.tickEnd();
             positionSync(f, SECOND_SYNC_X, SECOND_SYNC_Z);
@@ -70,8 +80,29 @@ class JavaIdleOnLerpingBoatTest {
         }
     }
 
-    private static JavaTickFixture standingOnTheBoat() throws Exception {
-        JavaTickFixture f = new JavaTickFixture();
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aBoatThatTicksBeforeThePlayerLeavesTheFeetInTheSameTick(ClientVersion version) throws Exception {
+        try (var f = standingOnTheBoat(version)) {
+            long boat = f.player.compensatedEntities.getEntity(BOAT).getClientTickOrder();
+            f.player.compensatedEntities.getSelf().setClientTickOrder(boat + 1);
+            positionSync(f, FIRST_SYNC_X, FIRST_SYNC_Z);
+            f.tickEnd();
+            positionSync(f, SECOND_SYNC_X, SECOND_SYNC_Z);
+            for (int tick = 0; tick < 2; tick++) {
+                f.tickEnd();
+                PredictionResult result = f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                assertTrue(exact(result), "idle tick " + tick + ": " + describe(result));
+            }
+            f.tickEnd();
+            assertRejected(f.player.checkManager.getSimulationProcessor().getLastPrediction(), "GroundSpoof");
+        }
+    }
+
+    private static JavaTickFixture standingOnTheBoat(ClientVersion version) throws Exception {
+        JavaTickFixture f = new JavaTickFixture(ProtocolVersion.MODEL, version);
         for (int x = -19; x <= -17; x++) {
             for (int z = 1; z <= 3; z++) f.player.compensatedWorld.ensureValidationChunkLoaded(x, z);
         }

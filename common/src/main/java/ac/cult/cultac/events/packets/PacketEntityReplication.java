@@ -588,7 +588,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         PacketStateData state = player.packetStateData;
         return player.localPlayerTicks()
                 && player.checkManager.isDispatchingTickEnd()
-                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_26_3)
+                && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_11)
                 && !state.receivedMovementThisClientTick
                 && !state.hasPassengerRotationThisClientTick()
                 && !player.compensatedEntities.vehicles.hasClientPlayerPassengerState();
@@ -644,19 +644,21 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         } else {
             player.compensatedEntities.seatHeldRiders();
             player.compensatedEntities.findRideTicks();
-            tickInEntityMapOrder(tick);
+            entitiesHeldAfterTravel = tickInEntityMapOrder(tick, holdAfterSelf);
         }
     }
 
     /**
      * Entity map order is not the client's: a projectile stops at the dragon parts its own place in the client's order
-     * gives it, which it reads once every dragon has ticked.
+     * gives it, which it reads once every dragon has ticked. Returns whether the entities after the local player wait for
+     * its tick-end travel, which they do only with no dragon to read.
      */
-    private void tickInEntityMapOrder(Consumer<PacketEntity> tick) {
+    private boolean tickInEntityMapOrder(Consumer<PacketEntity> tick, boolean holdAfterSelf) {
         CompensatedEntities entities = player.compensatedEntities;
         if (entities.enderDragons().isEmpty()) {
+            if (holdAfterSelf) return entities.forEachTrackedEntityBeforeSelf(tick);
             entities.forEachTrackedEntity(tick);
-            return;
+            return false;
         }
         // CheckManager goes on after an exception in a tick, which leaves that tick's projectiles here.
         projectilesAfterDragons.clear();
@@ -666,6 +668,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         });
         projectilesAfterDragons.forEach(tick);
         projectilesAfterDragons.clear();
+        return false;
     }
 
     /** Minecraft#tick sends ServerboundClientTickEndPacket after every ClientLevel#tickEntities. */
