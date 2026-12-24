@@ -347,11 +347,14 @@ class SteeringItemChangeTest {
         return m;
     }
 
-    /** PistonMovingBlockEntity and ShulkerBoxBlockEntity#moveCollidedEntities move every entity of the client's level. */
+    /**
+     * PistonMovingBlockEntity and ShulkerBoxBlockEntity#moveCollidedEntities move every entity of the client's level.
+     * Through 26.2 a slime block also sets the motion of one the client does not move.
+     */
     @ParameterizedTest
     @CsvSource({
-        "V_1_21_11,stone", "V_1_21_11,honey_block", "V_1_21_11,shulker_box",
-        "V_26_2,stone", "V_26_2,honey_block", "V_26_2,shulker_box",
+        "V_1_21_11,stone", "V_1_21_11,slime_block", "V_1_21_11,honey_block", "V_1_21_11,shulker_box",
+        "V_26_2,stone", "V_26_2,slime_block", "V_26_2,honey_block", "V_26_2,shulker_box",
         "V_26_3,stone", "V_26_3,slime_block", "V_26_3,honey_block", "V_26_3,shulker_box"
     })
     void aBlockEntityMovesTheMountInEveryState(ClientVersion version, String block) throws Exception {

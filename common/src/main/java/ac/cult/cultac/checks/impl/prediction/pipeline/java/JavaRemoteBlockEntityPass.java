@@ -81,7 +81,7 @@ public final class JavaRemoteBlockEntityPass {
         if (moved != null) {
             var results = JavaBlockEntityPass.runEntities(player, moved, pass);
             for (int i = 0; i < moved.size(); i++)
-                commit(player, moved.get(i).actor(), results.get(i), pass, riderPass);
+                commit(player, moved.get(i), results.get(i), pass, riderPass);
         }
         if (selfRoot != null && !entities.vehicles.isLocallyTickedVelocityRoot(selfRoot))
             entities.vehicles.replayOnOtherRootStates(selfRoot, () -> moveState(player, selfRoot, pass));
@@ -97,7 +97,7 @@ public final class JavaRemoteBlockEntityPass {
     private static void moveState(CultPlayer player, PacketEntity root, ClientBlockEntityPass pass) {
         if (!startsPass(root) || !mayReach(pass, root.getPossibleMovementCollisionBoxes())) return;
         var start = new JavaBlockEntityPass.EntityStart(root, start(root));
-        keep(root, JavaBlockEntityPass.runEntities(player, List.of(start), pass).getFirst().state());
+        keep(player, start, JavaBlockEntityPass.runEntities(player, List.of(start), pass).getFirst().state(), pass);
     }
 
     /** The Entity fields the root carries into the pass. */
@@ -114,21 +114,51 @@ public final class JavaRemoteBlockEntityPass {
                 false);
     }
 
-    private static void keep(PacketEntity actor, JavaPassState result) {
+    private static void keep(
+            CultPlayer player,
+            JavaBlockEntityPass.EntityStart entry,
+            JavaPassState result,
+            ClientBlockEntityPass pass) {
+        PacketEntity actor = entry.actor();
         actor.blockEntityState = result;
         actor.deltaMovement = result.velocity();
         actor.onGround = result.onGround();
+        if (actor != player.compensatedEntities.vehicles.getVelocityMovementVehicle()) return;
+        // The rider's next travel of its mount starts from what the pass left it.
+        var simulation = player.checkManager.getSimulationProcessor();
+        JavaPassState start = entry.start();
+        if (!result.velocity().equals(start.velocity())) {
+            Vec3 difference = simulation.getCarriedDifference();
+            List<Vec3> velocities = new ArrayList<>();
+            for (Vec3 velocity : simulation.getValidPlayerStartingVels()) {
+                Vec3 passed = passedVelocity(player, actor, pass, start, velocity);
+                if (velocities.isEmpty() && !difference.equals(Vec3.ZERO))
+                    difference = passed.subtract(
+                            passedVelocity(player, actor, pass, start, velocity.subtract(difference)));
+                if (!velocities.contains(passed)) velocities.add(passed);
+            }
+            simulation.seedStartingVelocities(velocities, difference);
+        }
+        if (result.onGround() != start.onGround()) simulation.applyVehiclePacketGround(actor, result.onGround());
+    }
+
+    private static Vec3 passedVelocity(
+            CultPlayer player, PacketEntity actor, ClientBlockEntityPass pass, JavaPassState start, Vec3 velocity) {
+        return JavaBlockEntityPass.runDetachedEntity(player, actor, pass, start.withVelocity(velocity))
+                .state()
+                .velocity();
     }
 
     /** Keeps what the pass left the root, and notes where it leaves the root's riders. */
     private static void commit(
             CultPlayer player,
-            PacketEntity actor,
+            JavaBlockEntityPass.EntityStart entry,
             JavaBlockEntityPass.Result replay,
             ClientBlockEntityPass pass,
             int riderPass) {
+        PacketEntity actor = entry.actor();
         if (actor instanceof PacketEntityStrider strider) strider.commitFluidHeights(replay.fluidHeights());
-        keep(actor, replay.state());
+        keep(player, entry, replay.state(), pass);
         if (!actor.passengers.isEmpty()) {
             var entities = player.compensatedEntities;
             // The riders of the player's own riding trees are positioned, and never push it.
