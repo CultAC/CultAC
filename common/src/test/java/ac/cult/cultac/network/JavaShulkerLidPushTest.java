@@ -38,7 +38,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -149,7 +148,10 @@ class JavaShulkerLidPushTest {
         if (opening) blockEvent(f, BOX, 1, 1, box, true);
         assertExact(f.tick(lid, true));
         f.input(FORWARD);
-        f.playerPosition(new Vec3(0.5, TELEPORT_Y, 0.5), Vec3.ZERO, WEST, 0.0F, Set.of());
+        Vec3 target = new Vec3(0.5, TELEPORT_Y, 0.5);
+        serverTeleport(f, target, new RelativeFlag(0), target);
+        f.player.xRot = WEST;
+        f.player.yRot = 0.0F;
         return f;
     }
 
