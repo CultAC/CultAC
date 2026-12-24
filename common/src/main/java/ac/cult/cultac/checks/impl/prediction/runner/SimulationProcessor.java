@@ -2482,6 +2482,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 this.recordedMovesActor == this.player.compensatedEntities.getSelf() ? this.recordedMoves : List.of());
         // Entity#startRiding changes the pose immediately, before the first passenger tick.
         this.player.refreshPlayerPose(Pose.STANDING);
+        this.player.swimState.endExit();
     }
 
     /** Records whether this client tick ran the local player's Entity#rideTick. */

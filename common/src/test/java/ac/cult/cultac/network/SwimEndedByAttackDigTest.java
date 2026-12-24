@@ -23,6 +23,7 @@ import ac.cult.cultac.protocol.value.InteractAction;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
 import ac.cult.cultac.utils.enums.Pose;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
@@ -38,6 +39,7 @@ class SwimEndedByAttackDigTest {
     private static final int STONE = state("stone");
     private static final int WATER = state("water");
     private static final int TARGET = 77;
+    private static final int STAND = 78;
     private static final ServerboundPlayerInput SNEAK_LEFT =
             new ServerboundPlayerInput(false, false, true, false, false, true, true);
     /** The recorded swimmers, moved to the fixture's floor. */
@@ -84,6 +86,26 @@ class SwimEndedByAttackDigTest {
                 look(s, -8.111206F, -29.774717F);
                 s.dig(EYES, Direction.NORTH);
                 assertFalse(s.flags.containsKey("BreakVisibility"), version + " " + s.flags);
+            }
+        }
+    }
+
+    /** Entity#startRiding sets the standing pose, and a passenger that steers nothing predicts no tick after it. */
+    @Test
+    void aMountEndsThePoseOutOfTheSwim() throws Exception {
+        for (ClientVersion version : VERSIONS) {
+            try (var s = swimming(version, IN_COBWEB, -89.79941F)) {
+                attack(s);
+                s.f.input(SNEAK_LEFT);
+                endAt(s, COBWEB_ATTACK_END);
+                assertEquals(Pose.CROUCHING, s.f.player.swimState.exitPose(), version.toString());
+
+                s.f.addEntity(STAND, "minecraft:armor_stand", COBWEB_ATTACK_END);
+                s.f.setPassengers(STAND, List.of(s.f.player.entityID));
+                s.f.pongThrough(s.f.player.lastTransactionSent.get());
+                assertTrue(s.f.player.inVehicle(), "the client handled the mount");
+                assertEquals(Pose.STANDING, s.f.player.pose, version.toString());
+                assertNull(s.f.player.swimState.exitPose(), version.toString());
             }
         }
     }
