@@ -58,7 +58,11 @@ public class OffsetHandler extends Check implements PostPredictionListener {
 
         // Teleport
         if (predictionResult.isTeleport) return;
-        double unexplained = predictionResult.isExempt() ? 0 : unexplainedOffset(predictionResult);
+        double unexplained = predictionResult.isExempt()
+                ? 0
+                : Math.max(
+                        unexplainedOffset(predictionResult),
+                        player.checkManager.getSimulationProcessor().glideAboveFloor(predictionResult));
         double charged = 0;
         boolean omniSprint = false;
         if (predictionResult.flagSeverity != 0.0) {
@@ -84,7 +88,7 @@ public class OffsetHandler extends Check implements PostPredictionListener {
             }
         }
         // The next tick goes on from a flagged move, so only that move flags. The velocity it left is charged on every
-        // tick it still moves the player, as if the prediction had gone on without it.
+        // tick it still moves the player, as if the prediction had gone on without it. So is a glide above a floor.
         if ((unexplained >= threshold || unexplained >= immediateSetbackThreshold) && !flagRefused && flagsCount())
             charged = Math.max(charged, unexplained);
 

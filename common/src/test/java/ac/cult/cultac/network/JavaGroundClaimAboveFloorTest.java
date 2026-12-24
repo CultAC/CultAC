@@ -282,6 +282,57 @@ class JavaGroundClaimAboveFloorTest {
         }
     }
 
+    /** The air's 0.91 against stone's 0.546: a client that claims the ground above the floor does not glide on. */
+    @Test
+    void aClientThatClaimsTheGroundAboveTheFloorCoastsNoFurther() throws Exception {
+        for (double offset : new double[] {0.0015, 0.005, 0.01}) {
+            for (boolean alternating : new boolean[] {false, true}) {
+                try (var f = falling()) {
+                    f.place(HOVER, new Vec3(0, FALL.y, 0.5));
+                    double z = HOVER.z, speed = 0.5;
+                    int setback = -1;
+                    for (int tick = 0; tick < 20 && setback < 0; tick++) {
+                        z += speed;
+                        f.tick(new Vec3(HOVER.x, FLOOR_Y + offset, z), !alternating || tick % 2 == 0);
+                        if (f.player.getSetbackTeleportUtil().isPendingSetback()) setback = tick;
+                        speed *= 0.91F;
+                    }
+                    assertEquals(1, setback, offset + " over the floor, alternating " + alternating);
+                }
+            }
+        }
+    }
+
+    /** At the ground's own friction and input the claim gains no distance: only its height is counted. */
+    @Test
+    void aWalkClaimedAboveTheFloorIsNoGlide() throws Exception {
+        try (var f = falling()) {
+            f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+            f.player.xRot = 0;
+            f.place(HOVER, new Vec3(0, FALL.y, 0.1));
+            double z = HOVER.z, speed = 0.1 + 0.02F * 0.98F;
+            for (int tick = 0; tick < 40; tick++) {
+                z += speed;
+                f.tick(new Vec3(HOVER.x, FLOOR_Y + 0.0015, z), true);
+                assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback(), "tick " + tick);
+                speed = speed * (0.6F * 0.91F) + 0.1F * 0.98F;
+            }
+        }
+    }
+
+    /** The honest landing one tick after a claim above the floor still falls through the air. */
+    @Test
+    void aLandingAfterAClaimAboveTheFloorKeepsTheAirsSpeed() throws Exception {
+        try (var f = falling()) {
+            f.place(HOVER, new Vec3(0, FALL.y, 0.1));
+            f.tick(new Vec3(HOVER.x, FLOOR_Y + 0.01, HOVER.z + 0.1), true);
+            double landed = HOVER.z + 0.1 + 0.1 * 0.91F;
+            PredictionResult landing = f.tick(new Vec3(HOVER.x, FLOOR_Y, landed), true);
+            assertTrue(exact(landing), describe(landing));
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
     /** The travel's own checks and the offset check: while one of them counts the move, its report is no second one. */
     @Test
     void anAirborneClaimIsRaisedWhereNoCheckCountsItsTravel() throws Exception {

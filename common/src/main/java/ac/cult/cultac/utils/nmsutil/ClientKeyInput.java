@@ -289,6 +289,23 @@ public final class ClientKeyInput {
         }
     }
 
+    /** The LivingEntity#moveRelative additions the reported keys give a travel on foot that starts from the ground. */
+    public static List<Vec3> groundInputs(CultPlayer player, SimulationContext context) {
+        List<Float> speeds = new ArrayList<>(2);
+        for (float speed : context.getGroundMoveRelativeSpeeds(player, ClientSprintState.Outcome.ANY)) speeds.add(speed);
+        List<Float> itemUses = new ArrayList<>(context.getItemUse().travelMultipliers());
+        if (!itemUses.contains(1.0F)) itemUses.add(1.0F);
+        List<Vec3> inputs = new ArrayList<>(2);
+        addInputs(
+                inputs,
+                context,
+                player.packetStateData.knownInput,
+                speeds,
+                movingSlowlyFactors(player, context),
+                itemUses);
+        return inputs;
+    }
+
     /** All KeyboardInput movement directions, independently of the keys the player reported. */
     public static List<Vec3> possibleTravelInputs(CultPlayer player, SimulationContext context, PredVector candidate) {
         if (!player.isBedrockMovement() && player.isInBed) return List.of(Vec3.ZERO);
