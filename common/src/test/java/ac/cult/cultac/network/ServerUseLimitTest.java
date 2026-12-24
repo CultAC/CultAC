@@ -118,6 +118,7 @@ class ServerUseLimitTest {
 
     private static final int SHORT_GRASS = state("short_grass");
     private static final int LIGHT = state("light");
+    private static final Vec3 FALLING_FROM = START.add(0, 2.5, 0);
     /** The recorded session: the block the first placement is made on, and where the two placements go. */
     private static final BlockPos RECORDED_SUPPORT = new BlockPos(8, 69, 14);
 
@@ -735,6 +736,61 @@ class ServerUseLimitTest {
         s.f.player.onGround = s.f.player.lastOnGround = true;
         s.f.player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.TRUE);
         s.f.player.checkManager.getSimulationProcessor().seedStartingVelocity(RESTING);
+    }
+
+    /** Minecraft#handleKeybinds runs every click of a tick on one pick: the second is made on the block of the first. */
+    @Test
+    void theSecondWithheldPlacementOfATickOnReplacedGrassStandsOnTheFirst() throws Exception {
+        try (var s = offHandClicksOnGrassUnderAFall(2)) {
+            assertEquals(0, s.placesHandled);
+            assertEquals(STONE, s.clientLevel(PLACED));
+            assertEquals(STONE, s.clientLevel(PLACED.relative(Direction.UP)));
+            assertEquals(SHORT_GRASS, s.world(PLACED));
+            assertEquals(AIR, s.world(PLACED.relative(Direction.UP)));
+            landOnTheSecondBlock(s);
+            assertTrue(s.flags.isEmpty(), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aLandingWhereOneWithheldPlacementOnReplacedGrassLeavesAirIsFlagged() throws Exception {
+        try (var s = offHandClicksOnGrassUnderAFall(1)) {
+            assertEquals(STONE, s.clientLevel(PLACED));
+            assertEquals(AIR, s.clientLevel(PLACED.relative(Direction.UP)));
+            landOnTheSecondBlock(s);
+            assertTrue(s.flags.containsKey("GroundSpoof"), s.flags.toString());
+        }
+    }
+
+    /** A fall from rest over short grass, the server's window filled, with {@code clicks} off-hand clicks on it. */
+    private static Session offHandClicksOnGrassUnderAFall(int clicks) throws Exception {
+        var s = new Session(40, FALLING_FROM, -90F, 90F);
+        JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", ClientVersion.V_1_21_11);
+        s.f.player.compensatedWorld.updateBlock(PLACED, SHORT_GRASS);
+        s.f.player.getInventory().inventory.setHeldItem(SimItemStack.EMPTY);
+        ItemUseTestSupport.setOffhand(s.f.player, ItemUtil.modelItems().stack("minecraft:stone", 64));
+        s.f.place(FALLING_FROM, Vec3.ZERO);
+        for (int use = 0; use < 9; use++) s.use();
+        s.move(FALLING_FROM, false);
+        s.endTick();
+        s.flags.clear();
+        for (int click = 0; click < clicks; click++) {
+            s.recordedUses(PLACED, Direction.UP, new Vec3d(0.5, 0.8125, 0.5), s.sequence + 1 + 3 * click);
+        }
+        return s;
+    }
+
+    private static void landOnTheSecondBlock(Session s) {
+        Vec3 at = FALLING_FROM;
+        double velocity = 0;
+        double top = FLOOR_Y + 2;
+        while (at.y > top) {
+            velocity = (velocity - 0.08) * (double) 0.98F;
+            boolean landed = at.y + velocity <= top;
+            at = new Vec3(at.x, landed ? top : at.y + velocity, at.z);
+            s.move(at, landed);
+            s.endTick();
+        }
     }
 
     /** Nine uses fill the server's window, so the placement on {@link #BESIDE} after them is withheld. */
