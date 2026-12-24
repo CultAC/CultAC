@@ -73,6 +73,27 @@ public class PlaceHandler {
                                         player, place, player.getInventory().getHandItem(place.hand())))));
     }
 
+    /** {@link #handleQueuedUseItemOn} within {@link CompensatedWorld#repeatPrediction}, which files its blocks. */
+    public static ClientBlockActions.Prediction repeatUseItemOn(CultPlayer player, ServerboundUseItemOn place) {
+        return inClientLevel(
+                player, () -> atClientPosition(player, false, 0, 0, () -> handleUseItemOn(player, place)));
+    }
+
+    /** A use-on whose answer the client has handled: its blocks are the server's again, its hand is not. */
+    public static void handleAnsweredUseItemOn(CultPlayer player, ServerboundUseItemOn place) {
+        inClientLevel(
+                player,
+                () -> atClientPosition(
+                        player,
+                        false,
+                        0,
+                        0,
+                        () -> ClientBlockActions.useOnAnswered(
+                                player,
+                                createUseItemOnBlockPlace(
+                                        player, place, player.getInventory().getHandItem(place.hand())))));
+    }
+
     private static <T> T inClientLevel(CultPlayer player, Supplier<T> action) {
         player.compensatedWorld.setClientOnlyView(true);
         try {

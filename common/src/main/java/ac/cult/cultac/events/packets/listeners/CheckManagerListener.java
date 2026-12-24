@@ -2,6 +2,7 @@ package ac.cult.cultac.events.packets.listeners;
 
 import ac.cult.blocksim.data.DataTables;
 import ac.cult.blocksim.engine.SimItemStack;
+import ac.cult.blocksim.interaction.SimInteraction;
 import ac.cult.cultac.bedrock.prediction.integration.BedrockVehicleControl;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsJ;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsVehicle;
@@ -347,6 +348,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             if (packet.hasRotation() && !passengerRotation) player.lookPlaceRecheck.yawKnown(packet.yaw());
             player.lookPlaceRecheck.tickEnded();
             player.clientFluidShapes.clicksEnded();
+            player.getInventory().useAnswered(false);
             player.blockActionReconciler.clientTickEnded();
             player.bundleDrops.movementSent(player);
             laterMovementThisClientTick = state.sentPositionCache.tickSentMovement()
@@ -1275,23 +1277,73 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 applied = PlaceHandler.handleQueuedUseItemOn(player, packet);
             }
 
+            var place = new PredictedPlace(player, packet, applied);
             player.checkManager.dispatchReceiveHandlers(event);
-            ClientBlockActions.Prediction appliedPlace = applied;
-            int batch = player.compensatedWorld.clientPredictionSequence();
             ForwardHold.Settlement settlement = forwarded -> {
-                // Observe-only forwards every use-on.
-                if (forwarded || player.isObserveOnly()) player.blockActionReconciler.forwarded(packet.sequence());
-                else if (appliedPlace != null) {
-                    player.blockActionReconciler.rejectPlace(packet, appliedPlace, batch);
-                    player.lookPlaceRecheck.withheld(packet);
-                }
+                if (forwarded) player.blockActionReconciler.forwarded(packet.sequence());
+                else place.reject();
             };
+            if (hand == Hand.MAIN_HAND && reachesServer(event, player)) place.awaitSwing();
             // A use-on a check holds for the look its client tick sends reaches the server once that look has judged
             // it.
             if (!reachesServer(event, player)) settlement.settled(false);
             else if (!player.user.getCultConnection().forwardHold().whenSettled(settlement)) settlement.settled(true);
         } finally {
             endPacket(player);
+        }
+    }
+
+    private static boolean doesNothing(ClientBlockActions.Prediction prediction) {
+        return prediction.result().decline() == null
+                && prediction.result().interaction().swing() == SimInteraction.Swing.NONE
+                && prediction.writes().isEmpty();
+    }
+
+    /** A use_item_on's prediction and the correction a use-on the server does not receive needs. */
+    private static final class PredictedPlace {
+        private final CultPlayer player;
+        private final ServerboundUseItemOn packet;
+        private final int batch;
+        private final Runnable placeDroppedStack = this::placeDroppedStack;
+        private ClientBlockActions.Prediction applied;
+
+        PredictedPlace(CultPlayer player, ServerboundUseItemOn packet, ClientBlockActions.Prediction applied) {
+            this.player = player;
+            this.packet = packet;
+            this.applied = applied;
+            this.batch = player.compensatedWorld.clientPredictionSequence();
+        }
+
+        void awaitSwing() {
+            if (applied != null && doesNothing(applied) && player.getInventory().mayHoldDroppedStack()) {
+                player.getInventory().awaitUseSwing(placeDroppedStack);
+            }
+        }
+
+        /**
+         * The client's use of a stack the server dropped. The server finds an empty hand, changes nothing and answers
+         * with its block_changed_ack. A client that has handled the answer keeps only the stack it placed from.
+         */
+        private void placeDroppedStack() {
+            if (!player.compensatedWorld.repeatPrediction(batch, packet.sequence(), () -> {
+                if (player.getInventory().getHandItem(Hand.MAIN_HAND).getItem() == ItemTypes.END_CRYSTAL
+                        && EndCrystals.isCrystalBase(player, packet.blockPosition())) {
+                    player.clientSideCrystals.placed(packet.sequence());
+                }
+                applied = PlaceHandler.repeatUseItemOn(player, packet);
+            })) PlaceHandler.handleAnsweredUseItemOn(player, packet);
+        }
+
+        void reject() {
+            // Observe-only forwards every use-on.
+            if (player.isObserveOnly()) {
+                player.blockActionReconciler.forwarded(packet.sequence());
+                return;
+            }
+            player.getInventory().stopAwaitingUseSwing(placeDroppedStack);
+            if (applied == null) return;
+            player.blockActionReconciler.rejectPlace(packet, applied, batch);
+            player.lookPlaceRecheck.withheld(packet);
         }
     }
 
@@ -1406,6 +1458,7 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         player.compensatedWorld.unsentSlotStart().tickEnded();
         player.compensatedWorld.declaredPlacements().tickEnded();
         player.packetStateData.digAbortedThisClientTick = false;
+        player.getInventory().useAnswered(false);
         if (!event.isSynthetic()) player.bundleDrops.clientTickEnded(player);
         player.horseMountLook.clear();
         player.interpolationOptIn.clientTickEnded();
@@ -1692,8 +1745,12 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         public void handle(PacketReceiveEvent event, CultPlayer player, Object packet) {
             if (event.getPhase() != ConnectionPhase.PLAY) return;
             if (packet instanceof ServerboundSwing swing) {
-                if (player.useSwing.swung(swing.hand())) player.clientFluidShapes.swung(swing.hand());
-                else player.clientFluidShapes.maySwing();
+                if (player.useSwing.swung(swing.hand())) {
+                    player.clientFluidShapes.swung(swing.hand());
+                    player.getInventory().useAnswered(swing.hand() == Hand.MAIN_HAND);
+                } else {
+                    player.clientFluidShapes.maySwing();
+                }
                 player.serverSwingEcho.classify(swing.hand(), player.lastTransactionReceived.get());
             }
             if (!player.isBedrockMovement() && sentAfterAiStepStart(packet)) onAiStepStarted(player);
@@ -1705,12 +1762,15 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 // Before the dig's own prediction takes the next sequence.
                 player.clientFluidShapes.clicksEnded();
                 player.useSwing.dug(dig);
+                // Minecraft#startUseItem sends nothing between a use and its swing.
+                player.getInventory().useAnswered(false);
                 player.compensatedWorld.unsentSlotStart().dug(dig);
                 declared.dug(dig);
             } else if (packet instanceof ServerboundUseItemOn
                     || packet instanceof ServerboundUseItem
                     || packet instanceof ServerboundInteract interact && interact.action() != InteractAction.ATTACK) {
                 declared.used();
+                player.getInventory().useAnswered(false);
             }
             if (packet instanceof ServerboundUseItemOn use) {
                 player.clientFluidShapes.using(use.hand(), true);

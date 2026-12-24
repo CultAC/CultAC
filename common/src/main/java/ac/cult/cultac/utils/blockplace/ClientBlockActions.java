@@ -109,6 +109,13 @@ public final class ClientBlockActions {
         return prediction;
     }
 
+    /** {@link #predictUseOn} with the stacks it leaves the client; its blocks are not applied. */
+    public static Prediction useOnAnswered(CultPlayer player, BlockPlace place) {
+        var prediction = predictUseOn(player, place);
+        if (prediction.result().decline() == null) applyInventory(player, prediction);
+        return prediction;
+    }
+
     /** Minecraft#startUseItem swings for the client's own result, whether or not the server receives the use. */
     private static void predictUseOnSwing(CultPlayer player, Prediction prediction, BlockPlace place) {
         var result = prediction.result();
