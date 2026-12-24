@@ -263,6 +263,7 @@ public final class VelocityCandidates {
         if (withoutCurrent != null) addVelocityCandidates(validPlayerStartingVels, withoutCurrent, isX, isY, isZ);
         if (forgeLava != null) addVelocityCandidates(validPlayerStartingVels, diff.add(forgeLava), isX, isY, isZ);
         addPostMoveDeltaMovementCandidates(validPlayerStartingVels, result, isX, isY, isZ, collisionMovementY, stepped);
+        if (player != null) addLandings(validPlayerStartingVels, result, diff, collisionMovementY, isX, isZ);
         if (player != null && mayMeetUnplacedEntity(result)) {
             addHorizontalStops(validPlayerStartingVels, preCollisionVelocity(result), committed);
         }
@@ -322,6 +323,34 @@ public final class VelocityCandidates {
             return Vec3.ZERO;
         }
         return applyPostMoveLivingFluidCurrent(player, result, Vec3.ZERO);
+    }
+
+    /**
+     * Adds the carry of {@code moved} for each zero-flag reality that lands where the result ends. The clipped move
+     * hides the fall it started with, and Entity#move sets the y of deltaMovement from that fall and the block below:
+     * none on most blocks, a bounce of its own on a bouncy one. Entity#collide steps after its vertical clip, so a step
+     * up lands as well and its rise never reaches deltaMovement.
+     */
+    private static void addLandings(
+            Set<Vec3> candidates, PredictionResult result, Vec3 moved, double clippedY, boolean isX, boolean isZ) {
+        List<PredictionResult> realities = result.getRealities();
+        for (int i = 0, size = realities == null ? 0 : realities.size(); i < size; i++) {
+            PredictionResult reality = realities.get(i);
+            if (reality == result
+                    || reality.getFlagSeverity() != 0.0
+                    || !(preCollisionVelocity(reality).y < 0.0D)
+                    || !reality.getValidMovements().isCanStep() && !clipsFall(reality)) continue;
+            double landed = afterVerticalCollision(reality, clippedY);
+            addVelocityCandidates(candidates, new Vec3(moved.x, landed, moved.z), isX, false, isZ);
+        }
+    }
+
+    /** Whether Entity#collide clipped the reality's fall onto a collider's top. */
+    private static boolean clipsFall(PredictionResult reality) {
+        MovementTrace trace = reality.getValidMovements().getClosestTrace();
+        return tracesVerticalClip(reality, trace)
+                && trace.position().y != trace.preCollisionMovement().y
+                && restsOnCollider(reality, trace);
     }
 
     static boolean hasUnknownStuckSpeed(PredictionResult lastPrediction) {
