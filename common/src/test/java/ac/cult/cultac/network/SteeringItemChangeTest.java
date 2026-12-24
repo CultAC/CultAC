@@ -614,6 +614,27 @@ class SteeringItemChangeTest {
         }
     }
 
+    /** A key selects the item for one tick, and the wheel leaves it before MultiPlayerGameMode#tick claims it. */
+    @ParameterizedTest
+    @CsvSource({
+        "pig,V_1_21_11", "pig,V_26_2", "pig,V_26_3", "strider,V_1_21_11", "strider,V_26_2", "strider,V_26_3"
+    })
+    void shortSwapsWithoutAClaimLetTheMountGoOn(String type, ClientVersion version) throws Exception {
+        for (int away = 1; away <= 5; away++) {
+            try (var m = new Mount(type, version)) {
+                m.ride(5);
+                m.select(OTHER);
+                for (int swap = 1; swap <= 8; swap++) {
+                    for (int tick = 0; tick < away; tick++) m.away();
+                    assertFalse(m.withheld(0), away + " ticks away, swap " + swap);
+                    assertTrue(exact(m.f.player.checkManager.getSimulationProcessor().getLastPrediction()));
+                }
+                m.assertClean();
+                assertTrue(m.corrections.isEmpty());
+            }
+        }
+    }
+
     /** The server's hand steers nothing meanwhile: it says nothing or repeats where it has the mount. */
     @ParameterizedTest
     @CsvSource({
