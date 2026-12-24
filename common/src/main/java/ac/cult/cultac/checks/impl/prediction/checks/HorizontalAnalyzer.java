@@ -480,14 +480,21 @@ public class HorizontalAnalyzer implements EngineCheck {
     /**
      * The faces on {@code axis}, bit {@link #POSITIVE_FACE} and bit {@link #NEGATIVE_FACE}, that the box of the
      * accepted move ends against and that the move on that axis goes toward, when the probe likely collides on that
-     * axis without a side. Entity#collide clips any further move into such a face to nothing, and clips a move toward
+     * axis without a side or at a wall the accepted move passes. Entity#collide clips any further move into such a face to nothing, and clips a move toward
      * a face to no less than -1.0E-7 (VoxelShape#collideX, VoxelShape.java:265-266).
      */
     static int touchedFaces(CultPlayer player, PredictionResult result, Collisions.Axis axis) {
         CollideAxisData collide = result.getCollideAxisData();
         CollideAxisData.CollideResult axisCollide =
                 collide == null ? null : axis == Collisions.Axis.X ? collide.getX() : collide.getZ();
-        if (axisCollide == null || !axisCollide.isLikelyCollide() || axisCollide.getSide() != 0) return 0;
+        if (axisCollide == null || !axisCollide.isLikelyCollide()) return 0;
+        double moved = axis == Collisions.Axis.X ? result.getTarget().x : result.getTarget().z;
+        // Entity#collide moves along Y first, so the accepted move may pass over the wall the probe met and stop at the
+        // next one.
+        if (axisCollide.getSide() != 0
+                && !(axisCollide.getSide() * (moved - axisCollide.getResult()) > SimpleCollisionBox.COLLISION_EPSILON)) {
+            return 0;
+        }
         return flushFaces(player, result, axis);
     }
 
