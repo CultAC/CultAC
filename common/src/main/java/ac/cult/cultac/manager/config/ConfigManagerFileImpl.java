@@ -21,8 +21,9 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +40,8 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
     private boolean initialized = false;
     private final File snapshotDirectory;
     private final Path canonicalDirectory;
+    /** Each file of the server's folder as the snapshot took it; staff can save a newer one at any time. */
+    private final Map<String, byte[]> taken = new HashMap<>();
     private @Nullable Source legacyCultSource;
     private volatile ServerFiles serverFiles = new ServerFiles(List.of(), List.of());
     private volatile @Nullable ManagedConfig managed;
@@ -149,7 +152,9 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
                     try {
                         if (Files.exists(source)) {
                             Files.createDirectories(target.getParent());
-                            Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+                            byte[] file = Files.readAllBytes(source);
+                            Files.write(target, file);
+                            taken.put(name, file);
                         }
                     } catch (IOException failure) {
                         throw new IllegalStateException("Cannot snapshot configuration " + name, failure);
@@ -353,12 +358,15 @@ public class ConfigManagerFileImpl implements ConfigManager, BasicReloadable {
         return names;
     }
 
+    /** The files this load made or changed, for the loader to write into the server's folder, by name. */
     public Map<String, byte[]> publication() throws IOException {
         if (snapshotDirectory == null) return Map.of();
         var files = new LinkedHashMap<String, byte[]>();
         for (var name : configurationNames()) {
             var path = snapshotDirectory.toPath().resolve(name);
-            if (Files.exists(path)) files.put(name, Files.readAllBytes(path));
+            if (!Files.exists(path)) continue;
+            byte[] file = Files.readAllBytes(path);
+            if (!Arrays.equals(file, taken.get(name))) files.put(name, file);
         }
         return files;
     }
