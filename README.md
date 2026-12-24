@@ -217,7 +217,7 @@ such as `b141 → b142 (stable abc1234), 3 players draining`. Players move to th
 reconnect.
 
 The installed build number is kept in a state file. On the next start, the loader fetches and verifies that build
-before it activates a runtime, for at most 10 seconds, and starts the bundled build after one warning if that fails.
+before it activates a runtime, for at most 25 seconds, and starts the bundled build after one warning if that fails.
 Installing a jar with `/cult update <filename.jar>` forgets the number.
 
 The settings live in the `update` section of the plugin's `config.yml`. `CULTAC_UPDATE_TOKEN` wins over
