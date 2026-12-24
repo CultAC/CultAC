@@ -1543,7 +1543,10 @@ public final class CompensatedVehicleState implements Debuggable {
         boolean playerOnGround = player.onGround;
         try {
             rootPaths.settle(
-                    vehicle, controlledAtLastTickEnd(vehicle), new SteeredTravel(to, onGround, yaw, pitch));
+                    vehicle,
+                    controlledAtLastTickEnd(vehicle),
+                    holdsSteeringItem(vehicle),
+                    new SteeredTravel(to, onGround, yaw, pitch));
         } finally {
             player.onGround = playerOnGround;
         }

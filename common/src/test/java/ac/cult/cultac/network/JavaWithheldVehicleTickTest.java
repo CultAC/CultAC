@@ -171,11 +171,9 @@ class JavaWithheldVehicleTickTest {
         void withheldTick(Vec3 to, boolean onGround) {
             var rot = new ServerboundMovePlayer(0, 0, 0, f.player.xRot, f.player.yRot, onGround, false, false, true);
             f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
-            var before = f.player.checkManager.getSimulationProcessor().getLastPrediction();
-            f.moveVehicle(to, f.player.xRot, f.player.yRot, onGround);
             assertTrue(
-                    before == f.player.checkManager.getSimulationProcessor().getLastPrediction(),
-                    "the withheld tick was predicted");
+                    f.moveVehicle(to, f.player.xRot, f.player.yRot, onGround).isCancelled(),
+                    "the server got the withheld tick");
             f.tickEnd();
         }
 

@@ -13,6 +13,7 @@ import ac.cult.blocksim.engine.SimItemStack;
 import ac.cult.blocksim.entity.EntityTypeIds;
 import ac.cult.cultac.checks.Check;
 import ac.cult.cultac.checks.impl.badpackets.BadPacketsVehicle;
+import ac.cult.cultac.checks.impl.movement.timer.AbstractTimerCheck;
 import ac.cult.cultac.checks.impl.prediction.OffsetHandler;
 import ac.cult.cultac.checks.impl.prediction.PredictionResult;
 import ac.cult.cultac.checks.impl.prediction.checks.psuedo.VehicleOffset;
@@ -599,7 +600,8 @@ class SteeringItemChangeTest {
                         for (int tick = 0; tick < away; tick++) m.away();
                         Vec3 near = m.at.subtract(0, 0, 0.1);
                         m.sync(near, true);
-                        if ((followed >> run % 3 & 1) == 0) m.path(near);
+                        // A hand that steered at neither end of the gap followed.
+                        if (away > 0 || (followed >> run % 3 & 1) == 0) m.path(near);
                         if (run == 0) m.select(OTHER);
                         for (int tick = 0; tick < 5; tick++) {
                             m.ride(1);
@@ -610,6 +612,76 @@ class SteeringItemChangeTest {
                 }
             }
         }
+    }
+
+    /** The server's hand steers nothing meanwhile: it says nothing or repeats where it has the mount. */
+    @ParameterizedTest
+    @CsvSource({
+        "pig,V_1_21_11", "pig,V_26_2", "pig,V_26_3", "strider,V_1_21_11", "strider,V_26_2", "strider,V_26_3"
+    })
+    void aLongRideWithoutAClaimGoesOn(String type, ClientVersion version) throws Exception {
+        for (int every : new int[] {0, 3, 20}) {
+            try (var m = new Mount(type, version)) {
+                m.ride(5);
+                m.select(OTHER);
+                Vec3 there = m.at;
+                for (int tick = 1; tick <= 600; tick++) {
+                    // The test runs faster than 20 ticks a second.
+                    for (Check check : m.f.player.checkManager.getAllChecks())
+                        if (check instanceof AbstractTimerCheck timer) timer.resetTimerWindow();
+                    if (tick % 40 == 0) m.teleport(there, false, true);
+                    else if (every > 0 && tick % 40 > 3 && tick % 40 < 37 && tick % every == 0) {
+                        m.sync(there, true);
+                        if (tick % 2 == 0) m.path(there);
+                    }
+                    if (tick == 300) {
+                        there = m.offAndOnAgain();
+                    }
+                    m.ride(1);
+                    assertEquals("", m.first, "sync every " + every + ", tick " + tick);
+                    assertFalse(m.f.player.getSetbackTeleportUtil().isPendingSetback(), every + ", tick " + tick);
+                }
+                assertTrue(m.corrections.isEmpty());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_11", "strider,V_26_2"})
+    void aRideWithoutAClaimKeepsItsLimits(String type, ClientVersion version) throws Exception {
+        for (Wrong wrong : Wrong.values()) {
+            try (var m = new Mount(type, version)) {
+                m.ride(5);
+                m.select(OTHER);
+                m.ride(30);
+                m.assertClean();
+                switch (wrong) {
+                    case ITEM_LEFT_THE_HOTBAR ->
+                        m.f.player.getInventory().inventory.getInventoryStorage()
+                                .setItem(Inventory.HOTBAR_OFFSET + ITEM, SimItemStack.EMPTY);
+                    case BOOST_NEVER_STARTED -> m.boostTotal = 140;
+                    case TELEPORT_IGNORED -> m.teleport(m.at.subtract(0, 0, 2), false, false);
+                    case VELOCITY_IGNORED -> {
+                        double z = m.z;
+                        m.motion(new Vec3(0, 0, -0.4));
+                        m.z = z;
+                    }
+                }
+                VehicleOffset check = m.f.player.checkManager.getCheck(VehicleOffset.class);
+                double before = check.violations;
+                boolean held = false;
+                for (int tick = 0; tick < 20; tick++) held |= m.withheld(0);
+                if (wrong == Wrong.ITEM_LEFT_THE_HOTBAR) assertTrue(held);
+                else assertTrue(check.violations > before, wrong.name());
+            }
+        }
+    }
+
+    private enum Wrong {
+        ITEM_LEFT_THE_HOTBAR,
+        BOOST_NEVER_STARTED,
+        TELEPORT_IGNORED,
+        VELOCITY_IGNORED
     }
 
     /** Of two syncs between two ticks each can meet either hand. */
@@ -629,6 +701,7 @@ class SteeringItemChangeTest {
                     m.sync(near, true);
                     if ((followed >> sync & 1) == 1) m.path(near);
                 }
+                if (!steered) m.select(ITEM);
                 for (int tick = 0; tick < 6; tick++) {
                     m.ride(1);
                     assertEquals("", m.first, "followed " + followed);
@@ -1037,6 +1110,19 @@ class SteeringItemChangeTest {
 
         private <T extends ServerboundPacket> void receive(PacketType<T> type, T packet) {
             CheckManagerListener.receiveGeneric(f.event(type, packet), f.player);
+        }
+
+        /** The rider leaves the mount and is back before the next tick; where the mount then comes to rest. */
+        private Vec3 offAndOnAgain() {
+            for (int riders = 0; riders < 2; riders++) {
+                f.setPassengers(MOUNT, riders == 0 ? List.of() : List.of(f.player.entityID));
+                f.pongThrough(f.player.lastTransactionSent.get());
+            }
+            path(at);
+            sync(at, true);
+            for (int tick = 0; tick < 4; tick++) away();
+            motion(Vec3.ZERO);
+            return at;
         }
 
         /** The server syncs the mount where the engine then corrects it to, and the client follows that path. */
