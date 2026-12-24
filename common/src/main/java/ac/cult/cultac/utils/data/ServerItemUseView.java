@@ -522,6 +522,7 @@ public final class ServerItemUseView {
         if (session != null && session.serverActive()) {
             if (session.paused() && session.offhand == offhand && clientCanStart) {
                 trace(() -> "use seq=" + sequence + " restarts the paused client use");
+                finishEnded(now);
                 session.clientStarts(now);
                 session.clientStarted = true;
                 return;
@@ -532,6 +533,7 @@ public final class ServerItemUseView {
         }
         // A vanilla client cannot send a use before processing the previous stop, so the
         // previous use's client window cannot extend past this packet.
+        finishEnded(now);
         if (session != null) finishAtArrival(session, now);
         // The late frame's remaining ticks can pay for this use.
         if (clientCanStart || captured.stream().anyMatch(ServerItemUseView::clientCanStart)) settleLateEnd();
@@ -633,7 +635,12 @@ public final class ServerItemUseView {
         clientStarted |= clientUsing;
         localUse = null;
         candidates.clear();
-        if (session != null) finish(session, false);
+        if (session != null) {
+            // The client goes on with the ended use until it processes that end, ahead of this flag.
+            boolean awaited = session.proof != NO_PROOF && !session.paused();
+            if (awaited && !clientStarted && proof != NO_PROOF) awaitEnd(session);
+            else finish(session, false);
+        }
         settleLateEnd();
         var profile = resolver.resolve(offhand, candidate == null ? List.of() : candidate.captured);
         // Without a matching use packet (a plugin start), the observation itself bounds the start.
@@ -1174,12 +1181,23 @@ public final class ServerItemUseView {
      */
     private void endUnstarted(long end, int endProof) {
         var unstarted = session;
-        session = null;
         unstarted.serverEnd = end;
         unstarted.proof = endProof;
         unstarted.lastUnslowed = false;
+        awaitEnd(unstarted);
+    }
+
+    /** Keeps the open use, which the server ended, until the client processes that end. */
+    private void awaitEnd(Session finished) {
+        session = null;
         if (ended.size() == MAX_CANDIDATES) finish(ended.peekFirst(), false);
-        ended.addLast(unstarted);
+        ended.addLast(finished);
+    }
+
+    /** A press that starts a use proves the client stopped each use it started before (Minecraft#handleKeybinds). */
+    private void finishEnded(long now) {
+        if (ended.isEmpty()) return;
+        for (Session open : List.copyOf(ended)) if (!open.paused()) finishAtArrival(open, now);
     }
 
     /** The proof of the flag clear that follows an end already observed. */
