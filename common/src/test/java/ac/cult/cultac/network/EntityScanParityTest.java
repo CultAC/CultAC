@@ -43,7 +43,8 @@ class EntityScanParityTest {
                 PacketEntity.class,
                 SimpleCollisionBox.class,
                 SimpleCollisionBox.class,
-                SimpleCollisionBox.class);
+                SimpleCollisionBox.class,
+                boolean.class);
         pusherBox.setAccessible(true);
         Method sweepBox = WorldStageBuilder.class.getDeclaredMethod(
                 "playerSweep",
@@ -95,7 +96,8 @@ class EntityScanParityTest {
                         entities.serverVehicleRoot(),
                         playerBox,
                         new SimpleCollisionBox(),
-                        new SimpleCollisionBox());
+                        new SimpleCollisionBox(),
+                        entities.clientTickOrder(entity) < playerTickOrder);
                 if (entityBox != null) colliding++;
                 if (entities.clientTickOrder(entity) < playerTickOrder) continue;
                 // The recount keeps the movement's own count of riders outside the player's riding trees.
