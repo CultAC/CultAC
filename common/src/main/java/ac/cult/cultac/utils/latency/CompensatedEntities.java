@@ -1627,6 +1627,7 @@ public class CompensatedEntities {
     /** Replaces the player's own entity, as a login or respawn does. */
     public void setSelf(PacketEntitySelf self) {
         playerEntity = self;
+        clientPlayerModes.localPlayerReplaced();
         player.cameraEntity.selfReplaced();
     }
 
@@ -2290,7 +2291,8 @@ public class CompensatedEntities {
     }
 
     private void tickEntityTree(PacketEntity entity, Consumer<PacketEntity> tick) {
-        // Player.tick reads isSpectator before its normal tick. Remote players cache PlayerInfo here.
+        // Player.tick reads isSpectator before its normal tick. Players cache PlayerInfo here.
+        if (entity == getSelf()) clientPlayerModes.cacheLocalPlayer(player.playerUUID);
         if (entity instanceof PacketEntityPlayer remote && remote.actionPresent) remote.cacheInfo(clientPlayerModes);
         boolean lazy = isUntrackedRider(entity);
         if (entity != getSelf()) {

@@ -271,6 +271,7 @@ public final class JavaMovementEngine implements MovementEngine {
             if (!failedChecks(result) && !result.isExempt() && result.getSimulationContext().isLoaderBuildShown())
                 player.loaderFluids.know(result.getSimulationContext().isLoaderWithoutCurrent());
             var commit = commitNextTick(player, result, lastPrediction, acceptedDiff, scratch);
+            if (result.getSimulationContext().isNoPhysics()) commit = keepingStuckSpeeds(result, commit, currentCarry);
             // A movement simulated on a gather the client's border leaves open proves no patch or tag order.
             boolean openGather = result.getSimulationContext().isOpenBorderGather();
             if (!failedChecks(result) && !openGather) proveMovementPatch(player, result);
@@ -289,6 +290,20 @@ public final class JavaMovementEngine implements MovementEngine {
             player.compensatedEntities.endMovementPositionReads();
             scratch.release();
         }
+    }
+
+    private static PredictionCommit keepingStuckSpeeds(
+            PredictionResult result, PredictionCommit commit, PredictionCarry currentCarry) {
+        if (!(commit.carry() instanceof JavaPredictionCarry carry)
+                || !(currentCarry instanceof JavaPredictionCarry before)
+                || carry.actor() != before.actor()
+                || carry.states().isEmpty()
+                || before.states().isEmpty()) return commit;
+        carry = carry.withEveryStuckSpeed(before);
+        result.getSimulationContext()
+                .getWorldData()
+                .setStuckSpeed(new StuckSpeedData(sharedStuckSpeed(carry.states()), null));
+        return new PredictionCommit(carry, commit.startingVelocities());
     }
 
     /** {@link NextTickVelocityDeriver#carriedDifference} in the fluids and positions the commit read. */

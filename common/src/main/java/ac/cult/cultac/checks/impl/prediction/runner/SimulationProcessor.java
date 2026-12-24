@@ -2891,8 +2891,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
      * local player's own PlayerInfo, not the game mode a game_event sets.
      */
     private boolean isClientSpectator() {
-        var info = this.player.compensatedEntities.clientPlayerModes.get(this.player.playerUUID);
-        return info != null && info.mode() == GameMode.SPECTATOR;
+        return this.player.compensatedEntities.clientPlayerModes.localPlayerSpectates(this.player.playerUUID);
     }
 
     /**
@@ -2993,6 +2992,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     public void handleColumnLanded(int chunkX, int chunkZ, PredictionResult lastBeforeSend) {
         PredictionResult last = this.lastPrediction;
         if (last == null || last == lastBeforeSend || last.isInFlightWorld()) return;
+        // Entity#isAffectedByBlocks is false with noPhysics.
+        if (this.isClientSpectator()) return;
         var self = this.player.compensatedEntities.getSelf();
         if (this.player.isBedrockMovement() || self.inVehicle()) return;
         if (!(this.profileCarry instanceof JavaPredictionCarry carry) || carry.actor() != self) return;
@@ -4587,7 +4588,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 player.dimensionScale);
         context.setLoaderWithoutCurrent(player.loaderFluids.simulatesWithoutCurrent());
         // Player#tick assigns noPhysics and clears onGround before its travel.
-        context.setNoPhysics(!player.isBedrockMovement() && riding == null && player.gamemode == GameMode.SPECTATOR);
+        context.setNoPhysics(!player.isBedrockMovement() && riding == null && this.isClientSpectator());
         if (context.isNoPhysics() && context.getVersion().isOlderThan(ClientVersion.V_1_21_9)) {
             // Through 1.21.8 Entity#move's noPhysics branch leaves the previous collision flags unchanged.
             boolean horizontal = lastPrediction != null
