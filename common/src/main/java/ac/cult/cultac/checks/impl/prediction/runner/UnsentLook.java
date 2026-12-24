@@ -26,7 +26,7 @@ import java.util.List;
  */
 public final class UnsentLook {
     /** Predicted client ticks a turn waits for the rotation that proves it. */
-    public static final int MAX_TICKS = 100;
+    public static final int MAX_TICKS = 20;
     /** Java clients move in doubles, so a look that explains a move leaves no offset above this. */
     private static final double EXACT_OFFSET = 1.0E-5D;
 

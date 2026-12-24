@@ -42,6 +42,8 @@ class UnsentLookTest {
     private static final float SENT = 0.0F;
     // The look the teleport turned the client to: facing -x.
     private static final float TURNED = 90.0F;
+    // A turn left unsent for one tick more is judged by the last sent look.
+    private static final int LAST_UNSENT_TICK = 19;
     private static final double GROUND_Y = -0.0784000015258789;
     private static final float SPRINT_SPEED = (float) ((double) 0.1F * (1.0D + (double) 0.3F));
     private static final float GROUND_FRICTION = 0.6F * 0.91F;
@@ -57,6 +59,48 @@ class UnsentLookTest {
             PredictionResult proof = run.tick(FORWARD, TURNED + 0.6F);
             assertTrue(proof.getFlags().isEmpty(), describe(proof));
             assertNotSetBack(f);
+        }
+    }
+
+    @Test
+    void aLookSentOnTheLastTickBeforeTheLimitProvesTheTurn() throws Exception {
+        try (var f = fixture()) {
+            var run = new Run(f);
+            sprintUnsent(run, LAST_UNSENT_TICK);
+            PredictionResult proof = run.tick(FORWARD, TURNED + 0.6F);
+            assertTrue(proof.getFlags().isEmpty(), describe(proof));
+            assertNotSetBack(f);
+        }
+    }
+
+    @Test
+    void aSprintWithTheLookUnsentAtTheLimitFlags() throws Exception {
+        try (var f = fixture()) {
+            var run = new Run(f);
+            sprintUnsent(run, LAST_UNSENT_TICK);
+            PredictionResult limit = run.tick(FORWARD, Float.NaN);
+            assertTrue(limit.hasFlag(OmniSprint.class), describe(limit));
+            assertSetBack(f);
+        }
+    }
+
+    @Test
+    void aSprintThatGoesOnPastTheLimitFlagsOnEveryTick() throws Exception {
+        try (var f = fixture()) {
+            var run = new Run(f);
+            sprintUnsent(run, LAST_UNSENT_TICK);
+            for (int tick = 0; tick < 20; tick++) {
+                PredictionResult result = run.tick(FORWARD, Float.NaN);
+                assertTrue(result.hasFlag(OmniSprint.class), tick + ": " + describe(result));
+            }
+            assertTrue(f.player.checkManager.getCheck(OmniSprint.class).violations > 0);
+        }
+    }
+
+    private static void sprintUnsent(Run run, int ticks) throws Exception {
+        for (int tick = 0; tick < ticks; tick++) {
+            PredictionResult result = run.tick(FORWARD, Float.NaN);
+            assertTrue(exact(result) && result.getFlags().isEmpty(), tick + ": " + describe(result));
         }
     }
 
