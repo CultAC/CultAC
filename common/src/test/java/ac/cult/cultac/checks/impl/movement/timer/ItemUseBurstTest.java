@@ -483,6 +483,29 @@ class ItemUseBurstTest {
     }
 
     @Test
+    void aBreakOfAnItemPickedIntoTheSelectedSlotLeavesTheUseOwed() {
+        run(f -> {
+            f.check.serverHeldSlot(0);
+            f.ticks(1);
+            f.blockingUse(f.sword(null));
+            f.serverSlot(f.sword(null));
+            f.ticks(10);
+            // Inventory#pickSlot swaps into the selected slot; each pick sends that slot number and the changed slots.
+            f.check.serverHeldSlot(0);
+            f.serverSlot(f.sword(null));
+            mainHandBreaks(f);
+            f.check.serverHeldSlot(0);
+            f.serverSlot(SimItemStack.EMPTY);
+            f.check.serverHeldSlot(0);
+            f.serverSlot(f.sword(null));
+            f.check.acknowledge(f.original.lastTransactionSent.get() + 1);
+            f.unslowedTicks(40);
+            f.check.onPlayerAction(null, f.player, f.release());
+            assertEquals(1, f.check.violations);
+        });
+    }
+
+    @Test
     void anEmptySlotWithoutABreakOrABreakWithoutAnEmptySlotLeavesTheUseOwed() {
         for (boolean breaks : new boolean[] {false, true}) {
             run(f -> {

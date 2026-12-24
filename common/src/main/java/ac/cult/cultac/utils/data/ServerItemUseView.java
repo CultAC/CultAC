@@ -447,7 +447,7 @@ public final class ServerItemUseView {
     // The server's use flag stands for a broken item's empty stack in the hand of brokenOffhand.
     private boolean usesNothing;
     private boolean brokenOffhand;
-    // The last container click or server slot selection. A break after one may be another item's.
+    // The last container click or server slot packet. A break after one may be another item's.
     private long itemsMovedAt = Long.MIN_VALUE;
     private DroppedTicks droppedTicks;
     private LateEnd lateEnd;
@@ -771,11 +771,12 @@ public final class ServerItemUseView {
     /** ClientboundSetHeldSlot, at send. The server's next entity tick stops a changed item. */
     public void serverSelectSlot(int slot, long now) {
         if (slot < 0 || slot > 8) return;
-        if (slot != serverSlot) itemsMoved(now);
+        // ServerGamePacketListenerImpl#tryPickItem can put another item into the slot that stays selected.
+        itemsMoved(now);
         serverSlot = slot;
     }
 
-    /** A container click reached the server, or it moved the selected slot. */
+    /** A container click reached the server, or it sent its selected slot. */
     public void itemsMoved(long now) {
         usesNothing = false;
         itemsMovedAt = now;
