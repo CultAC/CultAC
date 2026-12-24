@@ -33,14 +33,19 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
+import io.netty.channel.EventLoop;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.util.ReferenceCountUtil;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Consumer;
 import org.mockito.Mockito;
 
@@ -58,7 +63,7 @@ final class CaptureFixture implements AutoCloseable {
 
     static final ProtocolData DATA = ProtocolData.load(ProtocolVersion.MODEL);
 
-    final EmbeddedChannel channel = new EmbeddedChannel();
+    final EmbeddedChannel channel = new LoopChannel();
     final CultNetworkManager manager = new CultNetworkManager();
     final PlatformConnection platform = OfflineCultTestBootstrap.platformConnection();
     final CultConnection connection;
@@ -298,6 +303,46 @@ final class CaptureFixture implements AutoCloseable {
             List<IntakeMessage> found = new ArrayList<>();
             for (IntakeMessage message : sent) if (message.getKindCase() == kind) found.add(message);
             return found;
+        }
+    }
+
+    /**
+     * EmbeddedChannel's loop takes every thread for its own and would run a socket thread's task on that thread. Here
+     * only the thread that made the channel is the loop's, and the tasks of the others wait for its
+     * {@link #runPendingTasks}.
+     */
+    private static final class LoopChannel extends EmbeddedChannel {
+        private final Queue<Runnable> tasks = new ConcurrentLinkedQueue<>();
+        private final EventLoop loop = loop(super.eventLoop(), Thread.currentThread());
+
+        @Override
+        public EventLoop eventLoop() {
+            return loop == null ? super.eventLoop() : loop;
+        }
+
+        @Override
+        public void runPendingTasks() {
+            // The super constructor runs this and #eventLoop before the fields are set.
+            Runnable task;
+            while (tasks != null && (task = tasks.poll()) != null) super.eventLoop().execute(task);
+            super.runPendingTasks();
+        }
+
+        private EventLoop loop(EventLoop embedded, Thread owner) {
+            return (EventLoop) Proxy.newProxyInstance(
+                    EventLoop.class.getClassLoader(), new Class<?>[] {EventLoop.class}, (proxy, method, args) -> {
+                        boolean owned = Thread.currentThread() == owner;
+                        if (method.getName().equals("inEventLoop")) return args == null ? owned : args[0] == owner;
+                        if (method.getName().equals("execute") && !owned) {
+                            tasks.add((Runnable) args[0]);
+                            return null;
+                        }
+                        try {
+                            return method.invoke(embedded, args);
+                        } catch (InvocationTargetException e) {
+                            throw e.getCause();
+                        }
+                    });
         }
     }
 }
