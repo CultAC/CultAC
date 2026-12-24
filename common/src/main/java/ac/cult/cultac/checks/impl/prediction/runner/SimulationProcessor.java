@@ -159,7 +159,7 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
     // The part of the carried velocity of the player, or of the root it controls, that only flagged reports explain.
     private Vec3 carriedDifference = Vec3.ZERO;
     PredictionResult lastPrediction = null;
-    /** The supporting block an accepted correction set after {@link #lastPrediction}; null when none did. */
+    /** The supporting block a correction or a root's ground set after {@link #lastPrediction}; null when none did. */
     private MainSupportingBlockData supportAfterCorrection;
     /** The committed tick's LivingEntity#checkAutoSpinAttack certainly hit, so the next tick starts from the rebound. */
     private boolean certainSpinHit;
@@ -1192,9 +1192,29 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                 && this.lastPrediction.getSimulationContext() != null
                 && this.lastPrediction.getSimulationContext().getVehicle() == vehicle) {
             this.lastOnGround = DesyncStatus.fromBoolean(ground);
+            this.supportAfterCorrection = this.supportAfterPacketGround(vehicle, ground);
         }
         if (this.profileCarry instanceof JavaPredictionCarry carry && carry.actor() == vehicle)
             this.profileCarry = carry.withPacketGround(ground);
+    }
+
+    /** Entity#setOnGroundWithMovement's checkSupportingBlock empties the supporting block of a root it leaves off the ground. */
+    public void leaveSupport() {
+        this.supportAfterCorrection = new MainSupportingBlockData(null, false);
+    }
+
+    /** Entity#setOnGround's checkSupportingBlock(ground, null) at the position the packet handler left {@code vehicle}. */
+    private MainSupportingBlockData supportAfterPacketGround(PacketEntity vehicle, boolean ground) {
+        MainSupportingBlockData previous = this.lastTickSupport(this.lastPrediction);
+        Vec3 position = vehicle.clientPhysicalPosition;
+        if (!ground) return new MainSupportingBlockData(null, false);
+        if (previous == null || position == null) return previous;
+        return this.worldStageBuilder.findMainSupportingBlockPosWithoutMovement(
+                this.player,
+                previous,
+                GetBoundingBox.getPacketEntityBoundingBox(
+                        this.player, position.x, position.y, position.z, vehicle),
+                position);
     }
 
     public PredictionResult onVehiclePositionUpdate(VehiclePositionUpdate positionUpdate) {

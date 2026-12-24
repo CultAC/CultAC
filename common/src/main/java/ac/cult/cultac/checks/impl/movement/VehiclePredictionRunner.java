@@ -294,6 +294,8 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             if (ground != null) nextLastOnGround = DesyncStatus.fromBoolean(ground);
         }
         player.checkManager.getSimulationProcessor().setLastOnGround(nextLastOnGround);
+        if (riding != null && nextLastOnGround == DesyncStatus.FALSE)
+            player.checkManager.getSimulationProcessor().leaveSupport();
         if (riding instanceof PacketEntityHorse && vehicleUpdate.isHasOnGround()) {
             player.getSetbackTeleportUtil().setStagedHorseOnGround(nextLastOnGround);
         }

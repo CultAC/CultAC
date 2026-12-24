@@ -29,11 +29,12 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.data.packetentity.PacketEntityHorse;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /**
@@ -55,6 +56,8 @@ class JavaRiddenPistonVersionsTest {
     private static final double GROUND_FRICTION = 0.6F * 0.91F;
     /** LivingEntity#moveRelative of the ridden input's 0.98F at yaw 0 on 0.6-friction ground. */
     private static final double GROUND_INPUT = (double) 0.98F * (SPEED * (0.21600002F / (0.6F * 0.6F * 0.6F)));
+    /** The same input off the ground: LivingEntity#getFlyingSpeed of a mount with a player is a tenth of its speed. */
+    private static final double AIR_INPUT = (double) 0.98F * (SPEED * 0.1F);
 
     @ParameterizedTest(name = "{0}: a piston moves the local horse using its own box")
     @MethodSource("ac.cult.cultac.network.JavaPistonReleaseCases#releases")
@@ -307,33 +310,71 @@ class JavaRiddenPistonVersionsTest {
     /**
      * The saddled horse moves south with its ridden input while a piston behind it pushes it south too. Each pushed
      * tick, LivingEntity#travelRidden runs one moveRelative with AbstractHorse#getRiddenInput, then
-     * PistonMovingBlockEntity#moveCollidedEntities fixes Z 0.01 past the moving face. Entity#move(PISTON) leaves
-     * deltaMovement alone, so the free ticks after show the velocity those travels carried: one ridden input each.
+     * PistonMovingBlockEntity#moveCollidedEntities fixes Z 0.01 past the moving face. That Entity#move(PISTON) leaves
+     * deltaMovement alone, but calls setOnGroundWithMovement(verticalCollisionBelow) for a locally steered root although
+     * it does not move down (Entity.java:742-745 in 1.21.11, 769-772 in 26.2, 796-799 in 26.3). LivingEntity#travelInAir
+     * reads onGround before it moves (LivingEntity.java:2353, 2462, 2453), so the travel after each push has no ground
+     * friction and a tenth of the ridden speed.
      */
-    @Test
-    void aPistonPushingTheRiddenHorseAlongItsTravelCarriesOneRiddenInput() throws Exception {
-        Vec3 start = new Vec3(0.5, FLOOR_Y, 0.9);
-        try (var f = mounted(ClientVersion.V_26_3, EntityTypeIds.HORSE, start)) {
-            ((PacketEntityHorse) f.player.compensatedEntities.getEntity(HORSE)).isTame = true;
-            // ClientLevel#tickNonPassenger moves the horse before LocalPlayer#rideTick hands it this tick's keys.
-            f.input(FORWARD_SPRINT);
-            assertExact(f.rideTick(start, true));
-            BlockPos base = new BlockPos(0, FLOOR_Y, -2);
-            extend(f, base, 3, piston(f, base, "south", "minecraft:stone"));
-
-            // 26.3 reports after the block-entity pass, whose horizontal Entity#move(PISTON) clears the ground.
-            double velocity = GROUND_INPUT;
-            double z = 0.5 + 0.01 + HALF_WIDTH;
-            assertExact(f.rideTick(new Vec3(0.5, FLOOR_Y, z), false));
-            velocity = velocity * GROUND_FRICTION + GROUND_INPUT;
-            z = 1.0 + 0.01 + HALF_WIDTH;
-            assertExact(f.rideTick(new Vec3(0.5, FLOOR_Y, z), false));
-            for (int tick = 0; tick < 2; tick++) {
-                velocity = velocity * GROUND_FRICTION + GROUND_INPUT;
-                z += velocity;
-                assertExact(f.rideTick(new Vec3(0.5, FLOOR_Y, z), true));
-            }
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void aPistonPushingTheRiddenHorseAlongItsTravelCarriesOneRiddenInput(ClientVersion version) throws Exception {
+        try (var f = riddenSouth(version)) {
+            for (PredictionResult result : pushedSouth(f, version, 4, false)) assertExact(result);
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClientVersion.class,
+            names = {"V_1_21_11", "V_26_2", "V_26_3"})
+    void theHorseAPistonTookOffTheGroundHasNoGroundSpeed(ClientVersion version) throws Exception {
+        try (var f = riddenSouth(version)) {
+            // 26.3 reports after the block-entity pass, whose second push hides the travel after the first one.
+            int ticks = version.isOlderThan(ClientVersion.V_26_3) ? 2 : 3;
+            var results = pushedSouth(f, version, ticks, true);
+            for (PredictionResult result : results.subList(0, ticks - 1)) assertExact(result);
+            assertRejected(results.getLast(), "VehicleOffset");
+        }
+    }
+
+    private static JavaTickFixture riddenSouth(ClientVersion version) throws Exception {
+        Vec3 start = new Vec3(0.5, FLOOR_Y, 0.9);
+        var f = mounted(version, EntityTypeIds.HORSE, start);
+        ((PacketEntityHorse) f.player.compensatedEntities.getEntity(HORSE)).isTame = true;
+        // ClientLevel#tickNonPassenger moves the horse before LocalPlayer#rideTick hands it this tick's keys.
+        f.input(FORWARD_SPRINT);
+        assertExact(f.rideTick(start, true));
+        BlockPos base = new BlockPos(0, FLOOR_Y, -2);
+        extend(f, base, 3, piston(f, base, "south", "minecraft:stone"));
+        return f;
+    }
+
+    /** Two pushed ticks, then free ones. {@code groundSpeed}: the horse travels as if the pushes left it on the ground. */
+    private static List<PredictionResult> pushedSouth(
+            JavaTickFixture f, ClientVersion version, int ticks, boolean groundSpeed) throws Exception {
+        boolean reportsBeforePistons = version.isOlderThan(ClientVersion.V_26_3);
+        List<PredictionResult> results = new ArrayList<>();
+        double velocity = 0;
+        double z = 0.9;
+        boolean onGround = true;
+        for (int tick = 0; tick < ticks; tick++) {
+            boolean grounded = onGround || groundSpeed;
+            velocity += grounded ? GROUND_INPUT : AIR_INPUT;
+            z += velocity;
+            velocity *= grounded ? GROUND_FRICTION : (double) 0.91F;
+            onGround = true;
+            Vec3 travelled = new Vec3(0.5, FLOOR_Y, z);
+            if (tick < 2) {
+                z = 0.5 * (tick + 1) + 0.01 + HALF_WIDTH;
+                onGround = false;
+            }
+            results.add(f.rideTick(
+                    reportsBeforePistons ? travelled : new Vec3(0.5, FLOOR_Y, z), reportsBeforePistons || onGround));
+        }
+        return results;
     }
 
     private static int piston(JavaTickFixture f, String movedBlock) {
