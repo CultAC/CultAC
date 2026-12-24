@@ -45,6 +45,7 @@ import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaBlockEntityPass;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaCarriedDifference;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaEntityVelocityTicks;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaFallDistance;
+import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaForwardMove;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaInsideBlockEffects;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMathRouter;
 import ac.cult.cultac.checks.impl.prediction.pipeline.java.JavaMoveCollision;
@@ -1028,7 +1029,8 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
                             && result.isEndedOffFloor()
                             && !result.isUnmovedRise()
                             && !repeatsOffFloor;
-                    this.lastOnGround = DesyncStatus.fromBoolean(desiredOnGround && !this.leftInAir);
+                    this.lastOnGround = DesyncStatus.fromBoolean(
+                            desiredOnGround ? !this.leftInAir : packetOnGround && landedByAcceptedMove(result));
                 } else {
                     this.lastOnGround = DesyncStatus.fromBoolean(!positionUpdate.isOnGround());
                 }
@@ -1780,6 +1782,18 @@ public class SimulationProcessor extends CultProcessor implements PositionListen
         } finally {
             this.judgesProbe = false;
         }
+    }
+
+    /**
+     * Whether the client's own travel, accepted in place of a setback, went down on to a floor: Entity#move, which left
+     * the client there, collided below.
+     */
+    private static boolean landedByAcceptedMove(PredictionResult result) {
+        if (!result.isAcceptedInPlaceOfSetback()) return false;
+        SimulationContext context = result.getSimulationContext();
+        Vec3 travel = context.getPacketMovement().subtract(context.getPreTravelMovement());
+        return travel.y < 0.0D
+                && JavaForwardMove.contactsAfter(result, travel, travel).verticalCollision();
     }
 
     /**

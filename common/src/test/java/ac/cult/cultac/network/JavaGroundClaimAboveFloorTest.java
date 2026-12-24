@@ -246,6 +246,42 @@ class JavaGroundClaimAboveFloorTest {
         }
     }
 
+    /** An accepted travel that ends on a floor on its way down is an Entity#move that landed there: the client may jump. */
+    @Test
+    void aClientThatLandsWithAnAcceptedMoveJumpsFromThatFloor() throws Exception {
+        Vec3 high = HOVER.add(0, 1.35, 0);
+        Vec3 landed = new Vec3(HOVER.x, FLOOR_Y, HOVER.z);
+        try (var f = new JavaTickFixture();
+                var ignored = JavaTickFixture.observeOnly()) {
+            f.place(high, FALL);
+            assertTrue(exact(f.tick(high.add(FALL), false)));
+            f.input(new ServerboundPlayerInput(false, false, false, false, true, false, false));
+            PredictionResult landing = f.tick(landed, true);
+            assertRejected(landing, "VerticalOffset");
+            assertTrue(landing.isAcceptedInPlaceOfSetback());
+            PredictionResult jump = f.tick(landed.add(0, 0.42F, 0), false);
+            assertTrue(exact(jump), describe(jump));
+        }
+        try (var f = new JavaTickFixture();
+                var ignored = JavaTickFixture.observeOnly()) {
+            f.place(high, FALL);
+            assertTrue(exact(f.tick(high.add(FALL), false)));
+            f.tick(landed.add(0, 0.01, 0), true);
+            assertEquals(
+                    DesyncStatus.FALSE,
+                    f.player.checkManager.getSimulationProcessor().getLastOnGround());
+        }
+        try (var f = falling()) {
+            f.place(high, FALL);
+            assertTrue(exact(f.tick(high.add(FALL), false)));
+            f.tick(landed, true);
+            assertTrue(f.player.getSetbackTeleportUtil().isPendingSetback());
+            assertEquals(
+                    DesyncStatus.FALSE,
+                    f.player.checkManager.getSimulationProcessor().getLastOnGround());
+        }
+    }
+
     /** The travel's own checks and the offset check: while one of them counts the move, its report is no second one. */
     @Test
     void anAirborneClaimIsRaisedWhereNoCheckCountsItsTravel() throws Exception {
