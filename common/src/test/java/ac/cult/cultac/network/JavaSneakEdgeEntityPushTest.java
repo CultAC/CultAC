@@ -20,6 +20,7 @@ import ac.cult.cultac.protocol.ProtocolVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.packetentity.PacketEntity;
 import ac.cult.cultac.utils.math.Vec3;
 import java.util.Random;
 import java.util.stream.IntStream;
@@ -45,6 +46,10 @@ class JavaSneakEdgeEntityPushTest {
 
     private static final float FRICTION = 0.989F * 0.91F;
     private static final int HELD_TICKS = 6;
+    /** One tick of the zombie running past along z: further than the two boxes reach. */
+    private static final double PASSING = 0.9;
+
+    private static final int RUNNERS = 4;
 
     @Test
     void thePushesTheEdgeHidesAreReleasedWithShift() throws Exception {
@@ -63,6 +68,39 @@ class JavaSneakEdgeEntityPushTest {
     @Test
     void theSameReleaseWithoutAPusherStillFlags() throws Exception {
         assertRejected(release(ClientVersion.V_26_3, false, 0.0), "Speed");
+    }
+
+    /**
+     * The edge holds the client in place, so its tick sends no movement, while zombies that tick before it run past
+     * and touch it in that tick alone.
+     */
+    @Test
+    void aPushInATickWithoutAMovementComesFromThatTicksPlace() throws Exception {
+        for (ClientVersion version : new ClientVersion[] {ClientVersion.V_1_21_11, ClientVersion.V_26_3}) {
+            for (double extra : new double[] {0.0, 0.5}) {
+                try (var f = fixture(version)) {
+                    blueIce(f);
+                    f.place(EDGE, Vec3.ZERO);
+                    f.input(SHIFT);
+                    PredictionResult still = f.tick(EDGE, true);
+                    assertTrue(exact(still), version + " " + describe(still));
+                    for (int id = 100; id < 100 + RUNNERS; id++) {
+                        f.player.compensatedEntities.addEntity(
+                                id, EntityTypeIds.ZOMBIE, EDGE.add(-BEHIND, 0.0, -PASSING), 0, 0, 0);
+                        PacketEntity zombie = f.player.compensatedEntities.getEntity(id);
+                        zombie.setClientTickOrder(-1L);
+                        // Three interpolation steps.
+                        zombie.onBundleFirstTransaction(true, true, 0.0, 0.0, 3.0 * PASSING, f.player);
+                        zombie.onSecondTransaction();
+                    }
+                    f.tickEnd();
+                    f.input(NONE);
+                    PredictionResult released = f.tick(EDGE.add(RUNNERS * PUSH * FRICTION + extra, 0.0, 0.0), true);
+                    if (extra == 0.0) assertTrue(exact(released), version + " " + describe(released));
+                    else assertRejected(released, "Speed");
+                }
+            }
+        }
     }
 
     /** The deltaMovement outlives the zombie, under the ice's friction alone. */
@@ -297,9 +335,7 @@ class JavaSneakEdgeEntityPushTest {
     }
 
     private static PredictionResult release(ClientVersion version, boolean pushed, double past) throws Exception {
-        ProtocolVersion protocol =
-                version == ClientVersion.V_1_21_11 ? ProtocolVersion.V1_21_11 : ProtocolVersion.V26_3;
-        try (var f = new JavaTickFixture(protocol, version)) {
+        try (var f = fixture(version)) {
             blueIce(f);
             f.place(EDGE, Vec3.ZERO);
             if (pushed) {
@@ -350,6 +386,11 @@ class JavaSneakEdgeEntityPushTest {
             hidden = (hidden + PUSH) * FRICTION;
         }
         return hidden;
+    }
+
+    private static JavaTickFixture fixture(ClientVersion version) throws Exception {
+        return new JavaTickFixture(
+                version == ClientVersion.V_1_21_11 ? ProtocolVersion.V1_21_11 : ProtocolVersion.V26_3, version);
     }
 
     private static void blueIce(JavaTickFixture f) {

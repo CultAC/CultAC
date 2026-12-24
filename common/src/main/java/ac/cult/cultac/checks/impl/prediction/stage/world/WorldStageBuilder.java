@@ -853,6 +853,8 @@ public class WorldStageBuilder {
             PacketEntity selfRidingRoot = entities.selfRidingRoot();
             PacketEntity serverVehicleRoot = entities.serverVehicleRoot();
             long playerTickOrder = entities.getSelf().getClientTickOrder();
+            // PacketEntityReplication steps them ahead of the tick-end travel of a tick that sent no movement.
+            boolean stepped = player.checkManager.isDispatchingTickEnd();
 
             List<PacketEntity> candidates = entities.pushOrCollideCandidates();
             for (int i = 0; i < candidates.size(); i++) {
@@ -868,7 +870,7 @@ public class WorldStageBuilder {
                         playerBox,
                         entityBounds,
                         entityScratch,
-                        ticksBeforePlayer);
+                        ticksBeforePlayer && !stepped);
                 if (entityBox == null) continue;
                 numColliding++;
                 if (ticksBeforePlayer) {
@@ -1155,7 +1157,7 @@ public class WorldStageBuilder {
     /**
      * The box of an entity that pushes or collides with the player when it touches {@code playerBox}, else null. A living
      * entity that ticks before the player runs its interpolation step and then LivingEntity#pushEntities ahead of the
-     * player's travel, so with {@code ticksBeforePlayer} its box is the one that step leaves.
+     * player's travel, so while that step is still to come, {@code stepsBeforePlayer}, its box is the one it leaves.
      */
     private static SimpleCollisionBox collidingPusherBox(
             CultPlayer player,
@@ -1167,7 +1169,7 @@ public class WorldStageBuilder {
             SimpleCollisionBox playerBox,
             SimpleCollisionBox entityBounds,
             SimpleCollisionBox entityScratch,
-            boolean ticksBeforePlayer) {
+            boolean stepsBeforePlayer) {
         if (!entity.mayPushOrCollide()) return null;
         if (entities.sharesRootVehicleWithSelf(entity, rootOfSelf)) return null;
 
@@ -1193,7 +1195,7 @@ public class WorldStageBuilder {
             // MCP-Reborn push/collision checks use the entity's concrete
             // bounding box, not the reach-expanded uncertainty box.
             SimpleCollisionBox place = entity.getPossibleMovementCollisionBoxes(entityBounds, entityScratch);
-            if (ticksBeforePlayer && entity.isLivingEntity() && !player.isBedrockMovement()) {
+            if (stepsBeforePlayer && entity.isLivingEntity() && !player.isBedrockMovement()) {
                 place = entity.stepForClientTick(player, place);
             }
             entityBox = entity.toBoundingBox(player, place);
