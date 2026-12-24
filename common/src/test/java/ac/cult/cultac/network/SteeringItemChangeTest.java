@@ -677,6 +677,59 @@ class SteeringItemChangeTest {
         }
     }
 
+    /** MultiPlayerGameMode#startDestroyBlock and #stopDestroyBlock claim no slot: a tap, or a block that breaks at once. */
+    @ParameterizedTest
+    @CsvSource({
+        "pig,V_1_21_11", "pig,V_26_2", "pig,V_26_3", "strider,V_1_21_11", "strider,V_26_2", "strider,V_26_3"
+    })
+    void digsWithoutAClaimLetTheMountGoOn(String type, ClientVersion version) throws Exception {
+        for (String block : List.of("stone", "short_grass")) {
+            try (var m = new Mount(type, version)) {
+                m.ride(5);
+                m.select(OTHER);
+                for (int tick = 0; tick < 40; tick++) {
+                    BlockPos beside = new BlockPos(3, FLOOR_Y, (int) Math.floor(m.at.z));
+                    if (tick % 4 == 0) {
+                        m.f.player.compensatedWorld.updateBlock(
+                                beside, DataTables.defaults().registry().block("minecraft:" + block).defaultState());
+                        m.dig(PlayerAction.START_DESTROY_BLOCK, beside);
+                    }
+                    if (tick % 4 == 1 && block.equals("stone")) m.dig(PlayerAction.ABORT_DESTROY_BLOCK, beside);
+                    m.ride(1);
+                    assertEquals("", m.first, block + ", tick " + tick);
+                    m.assertClean();
+                }
+                assertTrue(m.corrections.isEmpty());
+            }
+        }
+    }
+
+    /** A piston moves the mount whatever its rider holds. */
+    @ParameterizedTest
+    @CsvSource({
+        "pig,V_1_21_11", "pig,V_26_2", "pig,V_26_3", "strider,V_1_21_11", "strider,V_26_2", "strider,V_26_3"
+    })
+    void aPistonMovesTheMountOfARideWithoutAClaim(String type, ClientVersion version) throws Exception {
+        for (boolean obeys : new boolean[] {true, false}) {
+            try (var m = new Mount(type, version)) {
+                m.ride(5);
+                m.select(OTHER);
+                m.ride(30);
+                m.block("stone", obeys);
+                VehicleOffset check = m.f.player.checkManager.getCheck(VehicleOffset.class);
+                double before = check.violations;
+                if (obeys) {
+                    m.ride(20);
+                    assertEquals("", m.first);
+                    m.assertClean();
+                } else {
+                    for (int tick = 0; tick < 4; tick++) m.withheld(0);
+                    assertTrue(check.violations > before);
+                }
+            }
+        }
+    }
+
     private enum Wrong {
         ITEM_LEFT_THE_HOTBAR,
         BOOST_NEVER_STARTED,
@@ -1106,6 +1159,10 @@ class SteeringItemChangeTest {
                             ServerboundPackets.PLAYER_ACTION,
                             new ServerboundPlayerAction(PlayerAction.valueOf(act.name()), floor, Direction.UP, 1));
             }
+        }
+
+        private void dig(PlayerAction action, BlockPos at) {
+            receive(ServerboundPackets.PLAYER_ACTION, new ServerboundPlayerAction(action, at, Direction.UP, 1));
         }
 
         private <T extends ServerboundPacket> void receive(PacketType<T> type, T packet) {
