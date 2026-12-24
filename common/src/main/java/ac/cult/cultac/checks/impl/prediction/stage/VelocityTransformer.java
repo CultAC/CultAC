@@ -734,6 +734,9 @@ public class VelocityTransformer {
             CultPlayer player, List<PredVector> input, boolean abilityFlying) {
         ClientVersion version = simulationContext.getVersion();
         boolean closestSpace = glidesFromClosestSpace();
+        boolean closestSpaceOnFoot = !closestSpace
+                && simulationContext.getVehicle() == null
+                && simulationContext.getWorldData().isMightBeInBlock();
         List<PredVector> outputs = new ArrayList<>(closestSpace ? 2 * input.size() : input.size());
         // Player#isPushedByFluid is false in flight.
         if (abilityFlying) {
@@ -760,6 +763,13 @@ public class VelocityTransformer {
             noCurrent = pushed == vector;
             PredVector thresholded = applyMovementThreshold(vector, pushed, version, true);
             outputs.add(thresholded);
+            // The push precedes the threshold: the axis it leaves alone keeps a velocity the threshold cuts without it.
+            if (closestSpaceOnFoot && (thresholded.x != vector.x || thresholded.z != vector.z)) {
+                PredVector escaped = applyMovementThreshold(
+                        towardsClosestSpace(vector), towardsClosestSpace(pushed), version, true);
+                if (escaped.x != thresholded.x && escaped.x == vector.x
+                        || escaped.z != thresholded.z && escaped.z == vector.z) outputs.add(escaped);
+            }
             if (entityPushed && !noCurrent) {
                 PredVector unraised =
                         applyMovementThreshold(vector, addFluidCurrents(player, pushedByEntity(vector)), version, true);
@@ -790,7 +800,10 @@ public class VelocityTransformer {
         return vector.withX(vector.x + Math.copySign(0.05F, vector.x), "entity push");
     }
 
-    /** Whether LocalPlayer#moveTowardsClosestSpace moves a glider; InsideBlock holds the push of any other travel. */
+    /**
+     * Whether LocalPlayer#moveTowardsClosestSpace moves a glider. InsideBlock holds the push of any other travel, from
+     * a velocity whose unpushed axis the threshold read with the push.
+     */
     private boolean glidesFromClosestSpace() {
         return simulationContext.getVehicle() == null
                 && simulationContext.usesFallFlyingMovement()

@@ -50,6 +50,9 @@ import org.mockito.Mockito;
  */
 class BoatMountDuringInterpolationTest {
     private static final int BOAT = 100;
+    private static final int DRIVER = 101;
+    /** Whether the client answers the move_vehicle sent with the driver's leave. */
+    private boolean answersResync;
     private static final int WATER_Y = FLOOR_Y - 2;
     private static final float YAW = -26.68219F;
     /** Where the boat's last synced position left it before the mount. */
@@ -237,6 +240,120 @@ class BoatMountDuringInterpolationTest {
         }
     }
 
+    /** The rider of the back seat steers once the driver leaves, while the boat still follows the last two syncs. */
+    @ParameterizedTest
+    @CsvSource({
+        "V1_21_11, V_1_21_11, false",
+        "V1_21_11, V_1_21_11, true",
+        "V26_2, V_26_2, false",
+        "V26_2, V_26_2, true"
+    })
+    void aRiderLeftAloneReportsTheTargetTheBoatIsFollowing(
+            ProtocolVersion protocol, ClientVersion version, boolean tickBeforeHandled) throws Exception {
+        try (var f = new JavaTickFixture(protocol, version);
+                var ignored = JavaTickFixture.observeOnly()) {
+            Check offset = enabled(f, VehicleOffset.class);
+            Check simulation = enabled(f, OffsetHandler.class);
+            Vec3 target = driverLeavesDuringSync(f, tickBeforeHandled);
+            for (int tick = 0; tick < 4; tick++) {
+                drive(f, target, YAW, true);
+                PredictionResult result =
+                        f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                assertFalse(result.hasFlag(VehicleOffset.class), "tick " + tick + " " + describe(result));
+                assertFalse(result.hasFlag(OffsetHandler.class), "tick " + tick + " " + describe(result));
+            }
+            assertEquals(0, offset.violations);
+            assertEquals(0, simulation.violations);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0, 0.25, 0", "0.25, 0, 0", "0, 0, 0.05"})
+    void aRiderLeftAloneOffTheTargetIsFlagged(double dx, double dy, double dz) throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11);
+                var ignored = JavaTickFixture.observeOnly()) {
+            enabled(f, VehicleOffset.class);
+            Vec3 target = driverLeavesDuringSync(f, true);
+            drive(f, target.add(dx, dy, dz), YAW, true);
+            PredictionResult result =
+                    f.player.checkManager.getSimulationProcessor().getLastPrediction();
+            assertTrue(result.hasFlag(VehicleOffset.class), describe(result));
+        }
+    }
+
+    /**
+     * The move_vehicle sent with the passengers names the target the boat follows, so ClientPacketListener#handleMoveVehicle
+     * leaves it on its path. The client answers it ahead of the ping that proves the passengers.
+     */
+    @Test
+    void theMoveSentWithTheNewPassengersLeavesTheBoatOnItsPath() throws Exception {
+        try (var f = new JavaTickFixture(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11)) {
+            Check offset = enabled(f, VehicleOffset.class);
+            Check simulation = enabled(f, OffsetHandler.class);
+            answersResync = true;
+            Vec3 target = driverLeavesDuringSync(f, true);
+            for (int tick = 0; tick < 4; tick++) {
+                drive(f, target, YAW, true);
+                PredictionResult result =
+                        f.player.checkManager.getSimulationProcessor().getLastPrediction();
+                assertFalse(result.hasFlag(VehicleOffset.class), "tick " + tick + " " + describe(result));
+                assertFalse(result.hasFlag(OffsetHandler.class), "tick " + tick + " " + describe(result));
+            }
+            assertTrue(f.player.compensatedEntities.getEntity(BOAT).clientPhysicalPosition.distanceTo(target) < 1.0E-9);
+            assertEquals(0, offset.violations);
+            assertEquals(0, simulation.violations);
+            assertFalse(f.player.getSetbackTeleportUtil().isPendingSetback());
+        }
+    }
+
+    /**
+     * A boat at rest on the floor slides over two syncs under its driver and the local player behind, then the driver
+     * leaves; the last sync's target. With {@code tickBeforeHandled}, the server sends the new passengers before the
+     * client handles that sync.
+     */
+    private Vec3 driverLeavesDuringSync(JavaTickFixture f, boolean tickBeforeHandled) throws Exception {
+        f.player.platformPlayer = inWorld();
+        Vec3 from = new Vec3(SETTLING.x, FLOOR_Y, SETTLING.z);
+        Vec3 seat = from.subtract(0, SEAT_DROP, 0);
+        f.place(seat, Vec3.ZERO);
+        f.player.xRot = YAW;
+        f.player.yRot = 0F;
+        f.addEntity(BOAT, "minecraft:oak_boat", from);
+        f.addEntity(DRIVER, "minecraft:villager", seat);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        f.player.compensatedEntities.getEntity(BOAT).setClientPhysicalRotation(YAW, 0F);
+        f.setPassengers(BOAT, List.of(DRIVER, f.player.entityID));
+        f.pongThrough(f.player.lastTransactionSent.get());
+        for (int tick = 0; tick < 4; tick++) ride(f);
+        positionSync(f, from.add(-0.01, 0, 0.04), YAW);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        ride(f);
+        Vec3 target = from.add(-0.02, 0, 0.1);
+        positionSync(f, target, YAW);
+        int synced = f.player.lastTransactionSent.get();
+        if (!tickBeforeHandled) {
+            f.pongThrough(synced);
+            ride(f);
+        }
+        f.setPassengers(BOAT, List.of(f.player.entityID));
+        if (tickBeforeHandled) {
+            // The client handles the last sync and ticks before the passengers sent after it reach it.
+            f.pongThrough(synced);
+            ride(f);
+        }
+        if (answersResync) f.moveVehicle(target, YAW, 0F, true);
+        f.pongThrough(f.player.lastTransactionSent.get());
+        return target;
+    }
+
+    /** A client tick of a rider that does not steer. */
+    private static void ride(JavaTickFixture f) {
+        var rot = new ServerboundMovePlayer(0, 0, 0, YAW, 0F, false, false, false, true);
+        f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
+        f.tickEnd();
+    }
+
     /** AbstractBoat#floatBoat's IN_WATER buoyancy on {@code dy} at {@code y}, from rest horizontally. */
     private static double floatBoat(double dy, double y) {
         return ((dy - 0.04) + (WATER_LEVEL - y) / BOAT_HEIGHT * (0.04 / 0.65)) * 0.75;
@@ -329,9 +446,14 @@ class BoatMountDuringInterpolationTest {
 
     /** A client tick whose rider Rot keeps the rider's yaw and whose MoveVehicle reports {@code yaw}. */
     private static PacketReceiveEvent<ServerboundMoveVehicle> drive(JavaTickFixture f, Vec3 to, float yaw) {
+        return drive(f, to, yaw, false);
+    }
+
+    private static PacketReceiveEvent<ServerboundMoveVehicle> drive(
+            JavaTickFixture f, Vec3 to, float yaw, boolean onGround) {
         var rot = new ServerboundMovePlayer(0, 0, 0, f.player.xRot, f.player.yRot, false, false, false, true);
         f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
-        PacketReceiveEvent<ServerboundMoveVehicle> move = f.moveVehicle(to, yaw, 0F, false);
+        PacketReceiveEvent<ServerboundMoveVehicle> move = f.moveVehicle(to, yaw, 0F, onGround);
         f.tickEnd();
         return move;
     }

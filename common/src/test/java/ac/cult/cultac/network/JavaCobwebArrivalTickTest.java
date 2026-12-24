@@ -44,10 +44,14 @@ class JavaCobwebArrivalTickTest {
     private static final double USING = 0.2F;
     private static final double SPRINT = 1.0 + (double) 0.3F;
     private static final int STARTS = 16;
+    /** Far enough out that a position's double rounds a move to about 1.0E-12. */
+    private static final BlockPos FAR = new BlockPos(1600, FLOOR_Y, 4800);
     private static final BlockPos WEB_AT = new BlockPos(0, FLOOR_Y, 0);
 
     enum Client {
         V_1_21_11(ProtocolVersion.V1_21_11, ClientVersion.V_1_21_11),
+        V_26_1(ProtocolVersion.MODEL, ClientVersion.V_26_1),
+        V_26_2(ProtocolVersion.MODEL, ClientVersion.V_26_2),
         V_26_3(ProtocolVersion.MODEL, ClientVersion.V_26_3);
 
         final ProtocolVersion protocol;
@@ -108,7 +112,7 @@ class JavaCobwebArrivalTickTest {
     }
 
     /**
-     * A recorded 26.2 walk with Weaving and an item in use: a cobweb arrives, one more slowed move ends in it, then the
+     * A 26.2 walk with Weaving and an item in use: a cobweb arrives, one more slowed move ends in it, then the
      * use is released with a sprint start. The slowed move is also a clean unslowed one in the cobweb, which would carry
      * twice its velocity into the released move.
      */
@@ -132,6 +136,71 @@ class JavaCobwebArrivalTickTest {
             PredictionResult free = f.tick(new Vec3(0.5, FLOOR_Y, f.player.z + released), true);
             assertFalse(exact(free), describe(free));
         }
+    }
+
+    /**
+     * A 26.2 sprint back against its velocity: a cobweb arrives, one more unslowed move ends in it,
+     * then a turn. The unslowed move is also a clean one in the cobweb, which would carry no velocity into the turned
+     * one.
+     */
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void anUnslowedMoveThatFitsOneInTheCobwebCarriesItsVelocity(Client client) throws Exception {
+        for (int start = 0; start < STARTS; start++) {
+            try (var f = client.fixture()) {
+                Vec3 turned = turnedMove(f, start);
+                PredictionResult stuck = f.tick(at(f).add(turned.scale(WEAVING_WEB)), true);
+                assertTrue(exact(stuck), "start " + start + ": " + describe(stuck));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Client.class)
+    void aTurnedMoveTheCobwebDoesNotSlowStillFlags(Client client) throws Exception {
+        try (var f = client.fixture()) {
+            Vec3 turned = turnedMove(f, 0);
+            PredictionResult free = f.tick(at(f).add(turned), true);
+            assertFalse(exact(free), describe(free));
+        }
+    }
+
+    /** Sprints back into a cobweb that arrives at {@link #FAR}, then turns; the turned move unscaled. */
+    private static Vec3 turnedMove(JavaTickFixture f, int start) {
+        f.player.compensatedEntities.getSelf().addPotionEffect(MovementEffect.WEAVING, 0);
+        f.player.xRot = 140.0F;
+        Vec3 input = ClientMoveInput.of(f, FORWARD, 1.0F, 0.13F, f.player.xRot);
+        Vec3 slide = new Vec3(0.31 + start * 0.0007, 0, 0.22 + start * 0.0013);
+        farFloor(f);
+        f.place(
+                new Vec3(FAR.x() - 0.35, FLOOR_Y, FAR.z() - 0.45),
+                slide.subtract(input).add(0, JavaTickFixture.RESTING_Y, 0));
+        f.command(PlayerCommandAction.START_SPRINTING);
+        f.input(FORWARD);
+        PredictionResult slid = f.tick(at(f).add(slide), true);
+        assertTrue(exact(slid), "slide before the cobweb: " + describe(slid));
+
+        f.player.compensatedWorld.updateBlock(FAR, BlockIds.COBWEB.defaultState());
+        Vec3 unslowed = slide.scale(FRICTION).add(input);
+        PredictionResult first = f.tick(at(f).add(unslowed), true);
+        assertTrue(exact(first), "first move after the cobweb: " + describe(first));
+        f.player.xRot = 125.0F;
+        return ClientMoveInput.of(f, FORWARD, 1.0F, 0.13F, f.player.xRot).add(unslowed.scale(FRICTION));
+    }
+
+    private static void farFloor(JavaTickFixture f) {
+        for (int x = -4; x <= 4; x++) {
+            for (int z = -4; z <= 4; z++) {
+                BlockPos floor = new BlockPos(FAR.x() + x, FLOOR_Y - 1, FAR.z() + z);
+                f.player.compensatedWorld.ensureValidationChunkLoaded(floor.x() >> 4, floor.z() >> 4);
+                f.player.compensatedWorld.updateBlock(floor, BlockIds.STONE.defaultState());
+            }
+        }
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+    }
+
+    private static Vec3 at(JavaTickFixture f) {
+        return new Vec3(f.player.x, f.player.y, f.player.z);
     }
 
     /** Walks into the cobweb at {@link #WEB_AT} while using an item, releases it sprinting; the next move unscaled. */

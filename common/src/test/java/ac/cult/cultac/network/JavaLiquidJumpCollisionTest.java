@@ -42,7 +42,8 @@ class JavaLiquidJumpCollisionTest {
             new ServerboundPlayerInput(false, true, false, false, false, false, false);
     private static final ServerboundPlayerInput NONE =
             new ServerboundPlayerInput(false, false, false, false, false, false, false);
-    private static final List<ClientVersion> CLIENTS = List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_3);
+    private static final List<ClientVersion> CLIENTS =
+            List.of(ClientVersion.V_1_21_11, ClientVersion.V_26_2, ClientVersion.V_26_3);
 
     /** The wall's face; the player's box touches it. */
     private static final int WALL_Z = 2;
@@ -172,6 +173,181 @@ class JavaLiquidJumpCollisionTest {
                 }
             }
         }
+    }
+
+    /**
+     * A turned forward jump whose input passes the face of a lone block at the player's waist by under a thousandth. The
+     * sink is still a hair faster than its fixed point.
+     */
+    @Test
+    void aTurnedForwardJumpThatGrazesABlockLands() throws Exception {
+        for (ClientVersion client : CLIENTS) {
+            for (double gap : new double[] {0.0185D, 0.0195D}) {
+                try (var f = pool(client, BlockIds.LAVA, 0)) {
+                    f.player.compensatedWorld.updateBlock(
+                            new BlockPos(0, FLOOR_Y + 2, -1), BlockIds.STONE.defaultState());
+                    for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+                    float yaw = -165.0F;
+                    f.player.xRot = yaw;
+                    double sink = LAVA_SINK - 1.5E-7D;
+                    Vec3 position = new Vec3(0.15D, FLOOR_Y + 1.35D, (double) 0.3F + gap);
+                    f.place(position, new Vec3(0.0, sink, 0.0));
+                    f.input(NONE);
+                    position = position.add(0.0, sink, 0.0);
+                    PredictionResult fall = f.tick(position, false);
+                    assertTrue(exact(fall), client + " fall: " + describe(fall));
+                    f.input(FORWARD_JUMP);
+                    Vec3 input = ClientMoveInput.of(f, FORWARD, 1.0F, 0.02F, yaw);
+                    boolean reaches = -input.z > gap;
+                    Vec3 end = position.add(input.x, 0.0, Math.max(input.z, -gap));
+                    PredictionResult ground = f.tick(end, true);
+                    if (reaches) {
+                        assertTrue(exact(ground), client + " gap " + gap + " ground: " + describe(ground));
+                    } else {
+                        assertRejected(ground, "GroundSpoof");
+                    }
+                }
+            }
+        }
+    }
+
+    /** Entity#baseTick adds the lava current to the delta before travel, so it is part of the move that is swept. */
+    @Test
+    void aJumpAtTheLavaSinkLandsWhereTheCurrentPressesTheWall() throws Exception {
+        for (ClientVersion client : CLIENTS) {
+            for (boolean pressed : new boolean[] {true, false}) {
+                try (var f = pool(client, BlockIds.LAVA, DEPTH)) {
+                    lavaCurrent(f, pressed);
+                    Vec3 position = new Vec3(0.5, DEEP_Y - 2.0D * LAVA_SINK, WALL_Z - (double) 0.3F);
+                    f.place(position, new Vec3(0.0, LAVA_SINK, 0.0));
+                    f.input(NONE);
+                    double push = 0.0D;
+                    for (int tick = 0; tick < 2; tick++) {
+                        push = pressed ? 0.0D : drift(push);
+                        position = position.add(0.0, LAVA_SINK, push);
+                        PredictionResult sink = f.tick(position, false);
+                        assertTrue(exact(sink), client + " pressed " + pressed + " sink: " + describe(sink));
+                    }
+                    f.input(JUMP);
+                    PredictionResult ground = f.tick(position.add(0.0, 0.0, pressed ? 0.0D : drift(push)), true);
+                    if (pressed) {
+                        assertTrue(exact(ground), client + " ground: " + describe(ground));
+                    } else {
+                        assertRejected(ground, "GroundSpoof");
+                    }
+                }
+            }
+        }
+    }
+
+    /** Dug out below, the pool leaves the feet in air: the standing box touches the lava and a lower pose does not. */
+    @Test
+    void aJumpWithTheFeetUnderTheLavaLandsOnlyWhereItPressesTheWall() throws Exception {
+        for (ClientVersion client : CLIENTS) {
+            for (boolean pressed : new boolean[] {true, false}) {
+                try (var f = pool(client, BlockIds.LAVA, DEPTH)) {
+                    if (pressed) lavaCurrent(f, true);
+                    Vec3 position = sinkWithTheFeetUnderTheLava(f, client);
+                    f.input(JUMP);
+                    PredictionResult ground = f.tick(position, true);
+                    if (pressed) {
+                        assertTrue(exact(ground), client + " ground: " + describe(ground));
+                    } else {
+                        assertRejected(ground, "GroundSpoof");
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void aJumpWithTheFeetUnderTheLavaRisesOnce() throws Exception {
+        for (ClientVersion client : CLIENTS) {
+            try (var f = pool(client, BlockIds.LAVA, DEPTH)) {
+                Vec3 position = sinkWithTheFeetUnderTheLava(f, client);
+                f.input(JUMP);
+                assertRejected(f.tick(position.add(0.0, LAVA_SINK + 2.0D * 0.04F, 0.0), false), "VerticalOffset");
+            }
+        }
+    }
+
+    /** Two ticks sinking beside the wall with the lava gone from the cells of the feet; the position they end at. */
+    private static Vec3 sinkWithTheFeetUnderTheLava(JavaTickFixture f, ClientVersion client) {
+        for (int x = -8; x <= 8; x++) {
+            for (int z = -8; z < WALL_Z; z++) {
+                for (int y = FLOOR_Y; y < FLOOR_Y + 2; y++) {
+                    f.player.compensatedWorld.updateBlock(new BlockPos(x, y, z), BlockIds.AIR.defaultState());
+                }
+            }
+        }
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        Vec3 position = new Vec3(0.5, FLOOR_Y + 1.2D - 2.0D * LAVA_SINK, WALL_Z - (double) 0.3F);
+        f.place(position, new Vec3(0.0, LAVA_SINK, 0.0));
+        f.input(NONE);
+        for (int tick = 0; tick < 2; tick++) {
+            position = position.add(0.0, LAVA_SINK, 0.0);
+            PredictionResult sink = f.tick(position, false);
+            assertTrue(exact(sink), client + " sink: " + describe(sink));
+        }
+        return position;
+    }
+
+    /** Under a ceiling the standing pose does not fit, LocalPlayer#aiStep crouches and its slowed input still presses. */
+    @Test
+    void aCrouchedJumpAtTheLavaSinkLandsOnlyWhereItPressesTheWall() throws Exception {
+        int ceiling = DataTables.defaults()
+                .registry()
+                .with(DataTables.defaults().registry().block("minecraft:stone_slab").defaultState(), "type", "top");
+        for (ClientVersion client : CLIENTS) {
+            for (ServerboundPlayerInput keys : List.of(FORWARD_JUMP, JUMP, BACK_JUMP)) {
+                try (var f = pool(client, BlockIds.LAVA, DEPTH)) {
+                    for (int x = -2; x <= 2; x++) {
+                        for (int z = -2; z < WALL_Z; z++) {
+                            f.player.compensatedWorld.updateBlock(new BlockPos(x, FLOOR_Y + 3, z), ceiling);
+                        }
+                    }
+                    for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+                    Vec3 position = new Vec3(0.5, FLOOR_Y + 1.98D, WALL_Z - (double) 0.3F);
+                    f.place(position, new Vec3(0.0, LAVA_SINK, 0.0));
+                    f.input(NONE);
+                    for (int tick = 0; tick < 3; tick++) {
+                        position = position.add(0.0, LAVA_SINK, 0.0);
+                        PredictionResult sink = f.tick(position, false);
+                        assertTrue(exact(sink), client + " sink: " + describe(sink));
+                    }
+                    f.input(keys);
+                    Vec3 input = ClientMoveInput.of(f, keys, SNEAKING_SPEED, 0.02F, 0.0F);
+                    PredictionResult ground = f.tick(position.add(input.x, 0.0, Math.min(input.z, 0.0D)), true);
+                    if (keys == FORWARD_JUMP) {
+                        assertTrue(exact(ground), client + " ground: " + describe(ground));
+                    } else {
+                        assertRejected(ground, "GroundSpoof");
+                    }
+                }
+            }
+        }
+    }
+
+    private static final float SNEAKING_SPEED = 0.3F;
+
+    /** The z velocity a lava current of the player's minimum push leaves of {@code last}, away from the wall. */
+    private static double drift(double last) {
+        double carried = last * 0.5D;
+        return carried - (Math.abs(carried) < 0.003D ? 0.0045000000000000005D : 0.0023333333333333335D);
+    }
+
+    /** Lava along the wall flowing against its face, or away from it. */
+    private static void lavaCurrent(JavaTickFixture f, boolean towardWall) {
+        int flowing = DataTables.defaults().registry().with(BlockIds.LAVA.defaultState(), "level", "2");
+        for (int x = -8; x <= 8; x++) {
+            for (int z = -8; z < WALL_Z; z++) {
+                if (towardWall != (z == WALL_Z - 1)) continue;
+                for (int y = FLOOR_Y; y < FLOOR_Y + DEPTH; y++) {
+                    f.player.compensatedWorld.updateBlock(new BlockPos(x, y, z), flowing);
+                }
+            }
+        }
+        for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
     }
 
     /** Without known keys, the start box overlapping the wall's face holds the shape every swept box holds. */
