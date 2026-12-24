@@ -700,7 +700,7 @@ public class HorizontalAnalyzer implements EngineCheck {
      * The movement the collision clipped, without the stuck speed like the target and the probe, or null when a piston
      * or shulker shove moved the player separately.
      */
-    private static Vec3 preCollisionMovement(PredictionResult result) {
+    static Vec3 preCollisionMovement(PredictionResult result) {
         MovementTrace trace = result.getValidMovements() == null
                 ? null
                 : result.getValidMovements().getClosestTrace();
