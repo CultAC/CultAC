@@ -199,14 +199,14 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             }
         }
 
-        SimpleCollisionBox epsilonMoves = movementsBelowCollisionEpsilon(result, riding);
+        int tick = player.packetStateData.acceptedClientTick;
+        boolean zeroCarry = carried != null
+                && carried == previous
+                && zeroVerticalCarryVehicle == riding
+                && zeroVerticalCarryTick + 1 == tick;
+        SimpleCollisionBox epsilonMoves = movementsBelowCollisionEpsilon(result, riding, zeroCarry);
         if (epsilonMoves != null) {
             DesyncStatus gather = VehicleColliderGather.gathers(player, result, epsilonMoves);
-            int tick = player.packetStateData.acceptedClientTick;
-            boolean zeroCarry = carried != null
-                    && carried == previous
-                    && zeroVerticalCarryVehicle == riding
-                    && zeroVerticalCarryTick + 1 == tick;
             lastOnGround = groundBelowCollisionEpsilon(lastOnGround, gather, zeroCarry, epsilonMoves);
             // Entity#move zeroes the vertical deltaMovement after a vertical collision; a zero distance leaves it 0.
             if (gather == DesyncStatus.TRUE
@@ -393,15 +393,19 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
     /**
      * The valid pre-collision movements of every reality, when the reported move is exactly 0 vertically and every
      * valid vertical distance lies in (-1.0E-7, 1.0E-7), the range Shapes#collide returns 0 for once Entity#collide
-     * gathers a collider; else null.
+     * gathers a collider; else null. A boat's tick with a {@code zeroCarry} leaves out the realities that start from
+     * another vertical deltaMovement, where one starts from 0: the client holds none of the others.
      */
-    private SimpleCollisionBox movementsBelowCollisionEpsilon(PredictionResult result, PacketEntity riding) {
+    private SimpleCollisionBox movementsBelowCollisionEpsilon(
+            PredictionResult result, PacketEntity riding, boolean zeroCarry) {
         if (riding == null || player.isBedrockMovement()) return null;
         List<PredictionResult> realities = result.getRealities();
         if (realities == null || realities.isEmpty()) return null;
+        boolean fromZero = zeroCarry && riding.isBoat() && anyStartsFromZero(realities);
         SimpleCollisionBox moves = null;
         for (int i = 0, size = realities.size(); i < size; i++) {
             PredictionResult reality = realities.get(i);
+            if (fromZero && reality.getInitialStartingVel().y != 0.0D) continue;
             // Entity#move multiplies the delta by a stuck speed before Entity#collide.
             if (reality.getTarget().y != 0.0D || reality.getSimulationContext().consumesStuckSpeed()) return null;
             SimpleCollisionBox valid = reality.getValidMovements().getCollisionIgnoredMaxStartingVelExtents();
@@ -410,6 +414,13 @@ public class VehiclePredictionRunner extends CultProcessor implements VehicleLis
             moves = moves == null ? valid.copy() : moves.union(valid);
         }
         return moves;
+    }
+
+    private static boolean anyStartsFromZero(List<PredictionResult> realities) {
+        for (int i = 0, size = realities.size(); i < size; i++) {
+            if (realities.get(i).getInitialStartingVel().y == 0.0D) return true;
+        }
+        return false;
     }
 
     /**
