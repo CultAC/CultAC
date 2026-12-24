@@ -16,6 +16,7 @@ import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.packet.ClientboundPackets;
 import ac.cult.cultac.protocol.packet.ServerboundPackets;
 import ac.cult.cultac.protocol.packet.clientbound.ClientboundBlockChangedAck;
+import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
 import ac.cult.cultac.protocol.value.PlayerAction;
@@ -375,6 +376,81 @@ class UnsentSlotStartTest {
             s.endTick();
             assertFalse(s.f.player.compensatedWorld.holdsClientOnly(), "no slot followed");
         }
+    }
+
+    /**
+     * A walk against the dirt ends on its face, and the tick that breaks it goes on by the key input alone: the engine
+     * takes a stop on that face for as likely, so only Phase reads the block.
+     */
+    @Test
+    void theClientWalksIntoTheBlockItBrokeBeforeTheSlotFollows() throws Exception {
+        for (ClientVersion version : MODELED) {
+            try (var s = new Session(LATE)) {
+                var digs = walkingAgainstDirt(s, version, PICKAXE_EFFICIENCY);
+
+                digs.receive(PlayerAction.START_DESTROY_BLOCK, AT_FEET);
+                s.move(INSIDE, true);
+                assertTrue(s.flags.isEmpty(), version + " " + s.flags);
+                assertTrue(s.f.player.getSetbackTeleportUtil().isPendingSetback(), "the client is resynced");
+                s.endTick();
+                digs.select(SHOVEL_SLOT);
+                assertTrue(s.f.player.compensatedWorld.holdsClientOnly(), "the slot keeps the break");
+            }
+        }
+    }
+
+    @Test
+    void aWalkIntoTheBlockNoHotbarItemBreaksAtOnceFlags() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = walkingAgainstDirt(s, ClientVersion.V_1_21_11, 0);
+
+            digs.receive(PlayerAction.START_DESTROY_BLOCK, AT_FEET);
+            s.move(INSIDE, true);
+            assertEquals(1, s.flags.getOrDefault("Phase", 0), s.flags.toString());
+            assertFalse(s.f.player.compensatedWorld.holdsClientOnly());
+        }
+    }
+
+    @Test
+    void aWalkIntoTheBlockWithNoStartFlags() throws Exception {
+        try (var s = new Session(LATE)) {
+            walkingAgainstDirt(s, ClientVersion.V_1_21_11, PICKAXE_EFFICIENCY);
+
+            s.move(INSIDE, true);
+            assertEquals(1, s.flags.getOrDefault("Phase", 0), s.flags.toString());
+        }
+    }
+
+    @Test
+    void aWalkIntoAnotherBlockThanTheOneTheStartBrokeFlags() throws Exception {
+        try (var s = new Session(LATE)) {
+            var digs = walkingAgainstDirt(s, ClientVersion.V_1_21_11, PICKAXE_EFFICIENCY);
+
+            digs.receive(PlayerAction.START_DESTROY_BLOCK, AT_EYES);
+            s.move(INSIDE, true);
+            assertEquals(1, s.flags.getOrDefault("Phase", 0), s.flags.toString());
+            assertFalse(s.f.player.compensatedWorld.holdsClientOnly());
+        }
+    }
+
+    private static final BlockPos AT_FEET = new BlockPos(1, FLOOR_Y, 0);
+    private static final Vec3 AGAINST = new Vec3(1.0 - (double) (0.6F / 2.0F), FLOOR_Y, 0.5);
+    /** One tick's forward input past {@link #AGAINST}. */
+    private static final Vec3 INSIDE = AGAINST.add(0.98F * 0.1F, 0.0, 0.0);
+
+    private static Digs walkingAgainstDirt(Session s, ClientVersion version, double efficiency) throws Exception {
+        var digs = setUp(s, efficiency);
+        JavaTickFixture.setField(CultPlayer.class, s.f.player, "resolvedClientVersion", version);
+        s.f.player.compensatedWorld.updateBlock(AT_FEET, DIRT);
+        for (int tick = 0; tick < 3; tick++) s.f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
+        s.f.player.xRot = -90F;
+        s.f.input(new ServerboundPlayerInput(true, false, false, false, false, false, false));
+        s.move(START.add(0.098, 0.0, 0.0), true);
+        s.endTick();
+        s.move(AGAINST, true);
+        s.endTick();
+        assertTrue(s.flags.isEmpty(), s.flags.toString());
+        return digs;
     }
 
     private static final BlockPos UNDER = new BlockPos(0, FLOOR_Y - 1, 0);

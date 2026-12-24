@@ -17,6 +17,8 @@ import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.utils.anticheat.LogUtil;
 import ac.cult.cultac.utils.anticheat.update.PredictionComplete;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.latency.CompensatedWorld;
+import ac.cult.cultac.utils.latency.UnsentSlotStart;
 import ac.cult.cultac.utils.math.Vec3;
 import ac.cult.cultac.utils.nmsutil.ClientBlockProperties;
 import ac.cult.cultac.utils.nmsutil.Collisions;
@@ -174,7 +176,9 @@ public class Phase extends Check implements PostPredictionListener {
                 }
 
                 // Simply resync if the player has ghost blocks.
-                if (hasGhostBlocks) {
+                if (!bedrock && entersNothingInClientLevel(newBox, location)) {
+                    player.getSetbackTeleportUtil().executeForceResync("client blocks");
+                } else if (hasGhostBlocks) {
                     final SetbackTeleportUtil setbackUtil = player.getSetbackTeleportUtil();
                     setbackUtil.executeForceResync("phase");
                 } else if (flagWithSetback()) {
@@ -188,6 +192,33 @@ public class Phase extends Check implements PostPredictionListener {
         }
 
         oldBox = historyBox;
+    }
+
+    /**
+     * Whether the move enters no block in the ClientLevel, with the states only the client holds and the break of a
+     * START dug with a slot the client has yet to send ({@link UnsentSlotStart#holdBroken}). Such a move rests on a
+     * state the server does not have, so it is asked only where the client is resynced.
+     */
+    private boolean entersNothingInClientLevel(SimpleCollisionBox newBox, Vec3 location) {
+        CompensatedWorld world = player.compensatedWorld;
+        if (!player.getSetbackTeleportUtil().resyncsClient()) return false;
+        Vec3 from = new Vec3((oldBox.minX + oldBox.maxX) / 2.0, oldBox.minY, (oldBox.minZ + oldBox.maxZ) / 2.0);
+        boolean broken = world.unsentSlotStart().holdBroken(from, location);
+        if (!broken && !world.holdsClientOnlyMeeting(from, location)) return false;
+        List<SimpleCollisionBox> boxes = new ArrayList<>();
+        world.setClientOnlyView(true);
+        try {
+            Collisions.getCollisionBoxes(player, newBox, boxes, false, player.y);
+        } finally {
+            world.setClientOnlyView(false);
+        }
+        for (int i = 0, size = boxes.size(); i < size; i++) {
+            SimpleCollisionBox box = boxes.get(i);
+            if (!intersects(newBox, box, false) || intersects(oldBox, box, false)) continue;
+            if (broken) world.unsentSlotStart().releaseBroken();
+            return false;
+        }
+        return true;
     }
 
     private SimpleCollisionBox boxAt(Vec3 location, float height, boolean bedrock) {
