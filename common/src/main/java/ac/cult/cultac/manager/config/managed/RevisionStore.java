@@ -125,7 +125,9 @@ public final class RevisionStore {
      * files that let the service set nothing here ends it too.
      */
     public boolean withdraw() {
-        return state.remove(TRIES) != null;
+        synchronized (state) {
+            return state.remove(TRIES) != null;
+        }
     }
 
     /**
