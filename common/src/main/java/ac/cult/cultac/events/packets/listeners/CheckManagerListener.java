@@ -735,6 +735,12 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             }
         }
         state.markVehicleMove(tickMove);
+        if (tickMove) {
+            boolean claimsAir = packet.hasOnGround()
+                    && !packet.onGround()
+                    && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_4);
+            vehicles.onTickMoveGround(root, !claimsAir);
+        }
         if (fromClientTick) {
             state.clientTickVehicleMoveThisClientTick = true;
             if (!teleport.isTeleport()) {
@@ -920,10 +926,13 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             } else {
                 SetBackData setback = teleportData.getSetback();
                 DesyncStatus horseOnGround = setback == null ? null : setback.getHorseOnGround();
-                // The last tick's onGround belongs to the movement this setback rejected; the horse leaves the setback
-                // with the onGround of the move that reached its position, for every version's next tick.
-                onGround = horseOnGround == null ? packetRoot.onGround : horseOnGround.determinePessimistically();
-                if (horseOnGround != null) {
+                boolean airborne =
+                        setback != null && player.compensatedEntities.vehicles.clientHoldsAirborne(packetRoot);
+                // The client keeps its last tick's onGround, and that tick belongs to the movement this setback
+                // rejected: its ground holds only where the move that reached the setback position proves one.
+                onGround = !airborne
+                        && (horseOnGround == null ? packetRoot.onGround : horseOnGround.determinePessimistically());
+                if (horseOnGround != null || airborne) {
                     player.checkManager.getSimulationProcessor().setLastOnGround(DesyncStatus.fromBoolean(onGround));
                 }
             }

@@ -2576,7 +2576,7 @@ public class PacketEntityReplication extends CultProcessor implements CheckListe
         }
         Boolean onGround = movement.onGround;
         if (onGround != null) {
-            entity.onGround = onGround;
+            player.compensatedEntities.vehicles.setServerGround(entity, onGround);
         }
     }
 

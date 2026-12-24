@@ -90,6 +90,8 @@ public final class CompensatedVehicleState implements Debuggable {
     @Nullable
     private Integer dismountedMountTransaction;
 
+    private int airborneVehicle = Integer.MIN_VALUE;
+
     CompensatedVehicleState(CultPlayer player, CompensatedEntities entities) {
         this.player = player;
         this.entities = entities;
@@ -395,12 +397,12 @@ public final class CompensatedVehicleState implements Debuggable {
             entity.onBundleTransaction(false, true, position.x, position.y, position.z, yaw, pitch, player);
             entity.deltaMovement = deltaMovement;
             if (onGround != null) {
-                entity.onGround = onGround;
+                setServerGround(entity, onGround);
             }
         } else {
             applyAcceptedVehiclePositionState(entityId, position, yaw, pitch, deltaMovement);
             if (onGround != null) {
-                entity.onGround = onGround;
+                setServerGround(entity, onGround);
             }
             // ClientPacketListener#setValuesFromPositionPacket sets the yaw AbstractBoat#controlBoat turns next tick.
             if (entity.isBoat() && entity == entities.getSelf().getRiding()) player.boatYawBeforeTurn = yaw;
@@ -643,6 +645,26 @@ public final class CompensatedVehicleState implements Debuggable {
      */
     public void onTeleportPathStarted(PacketEntity root) {
         if (steersRoot(root)) startSaddleHandOver(root);
+    }
+
+    /** A packet the client took an onGround from, in place of the one its last tick left. */
+    public void setServerGround(PacketEntity entity, boolean onGround) {
+        entity.onGround = onGround;
+        if (onGround) {
+            if (airborneVehicle == entity.getEntityId()) airborneVehicle = Integer.MIN_VALUE;
+        } else if (entity == entities.playerEntity.getRiding()) {
+            airborneVehicle = entity.getEntityId();
+        }
+    }
+
+    /** The client ticked {@code root}, whose Entity#move left it with the claimed onGround. */
+    public void onTickMoveGround(PacketEntity root, boolean onGround) {
+        airborneVehicle = onGround ? Integer.MIN_VALUE : root.getEntityId();
+    }
+
+    /** Whether {@code root} is off the ground on the client: by its last tick there, or by a packet handled since. */
+    public boolean clientHoldsAirborne(PacketEntity root) {
+        return airborneVehicle == root.getEntityId();
     }
 
     /** Whether the client has seated its player on {@code root} and moves it itself. */
@@ -1269,6 +1291,7 @@ public final class CompensatedVehicleState implements Debuggable {
                     .onVehicleMountSwitch();
         }
 
+        airborneVehicle = Integer.MIN_VALUE;
         markVehicleSwitchBufferWindow(currentRoot == null ? previousRoot : currentRoot);
         keepLeftRootVelocity(previousRoot);
         Vec3 rootDeltaMovement = currentRoot == null ? entities.playerEntity.deltaMovement : currentRoot.deltaMovement;
