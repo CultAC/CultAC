@@ -217,13 +217,16 @@ public class HorizontalAnalyzer implements EngineCheck {
                                 .getClimbing()
                                 .determineOptimistically())) return;
 
+        SimpleCollisionBox starts = withClampedInput(
+                result,
+                result.getValidMovements().getCollisionIgnoredMaxStartingVelExtents(),
+                playerSpeed * sprintMultiplier);
         double playerAngle = normalizeAngle(result.getSimulationContext().getXRot());
-        AngleResult angleResult = getAngleRange(
-                result.getValidMovements().getCollisionIgnoredMaxStartingVelExtents(), target, playerAngle);
+        AngleResult angleResult = getAngleRange(starts, target, playerAngle);
 
         if (sprintHasForwardImpulse(result.getSimulationContext())) {
             double sprintOffset = distanceToForwardImpulse(
-                    result.getValidMovements().getCollisionIgnoredMaxStartingVelExtents(),
+                    starts,
                     closestForSpeed,
                     target,
                     result.getSimulationContext().getXRot(),
@@ -527,6 +530,27 @@ public class HorizontalAnalyzer implements EngineCheck {
             faces |= NEGATIVE_FACE;
         }
         return faces;
+    }
+
+    /**
+     * {@code starts}, reaching back by one tick's input on an axis LivingEntity#handleOnClimbable clamped: the clamp
+     * takes any further input toward its side away, so the move shows only the least input there.
+     */
+    private static SimpleCollisionBox withClampedInput(
+            PredictionResult result, SimpleCollisionBox starts, double inputSpeed) {
+        MovementTrace trace = result.getValidMovements().getClosestTrace();
+        Vec3 removed = trace == null
+                ? null
+                : ClientHorizontalCollision.climbableClampRemoved(result.getSimulationContext(), trace);
+        int x = climbClampedSide(removed, result.getTarget().x);
+        int z = climbClampedSide(removed, result.getTarget().z);
+        if (x == 0 && z == 0) return starts;
+        SimpleCollisionBox widened = starts.copy();
+        if (x > 0) widened.minX -= inputSpeed;
+        if (x < 0) widened.maxX += inputSpeed;
+        if (z > 0) widened.minZ -= inputSpeed;
+        if (z < 0) widened.maxZ += inputSpeed;
+        return widened;
     }
 
     /**
