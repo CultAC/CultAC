@@ -634,6 +634,24 @@ class SteeringItemChangeTest {
         }
     }
 
+    /** The distance the mount fell is its own state's, also after another state was put in its place. */
+    @Test
+    void anotherStateLeavesTheMountItsFallDistance() throws Exception {
+        try (var m = new Mount("pig", ClientVersion.V_1_21_11)) {
+            twoStatesOneTarget(m, false);
+            var entities = m.f.player.compensatedEntities;
+            var mount = entities.getEntity(MOUNT);
+            mount.keptFallDistance = 1.5;
+            int[] states = new int[1];
+            entities.vehicles.replayOnOtherRootStates(mount, () -> {
+                states[0]++;
+                mount.keptFallDistance = 4;
+            });
+            assertTrue(states[0] > 0);
+            assertEquals(1.5, mount.keptFallDistance);
+        }
+    }
+
     /** A sync the client {@code followed} or not, then a teleport, whose path hides where each state is. */
     private static void twoStatesOneTarget(Mount m, boolean followed) throws Exception {
         m.ride(8);

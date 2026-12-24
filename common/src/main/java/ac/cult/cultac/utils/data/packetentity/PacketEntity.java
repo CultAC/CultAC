@@ -190,6 +190,7 @@ public class PacketEntity {
             int localInterpolationTick,
             @Nullable Vec3 beforeLocalInterpolation,
             boolean positionInexact,
+            double fallDistance,
             @Nullable PacketEntityRideable.BaseTick baseTick) {}
 
     @Nullable
@@ -206,6 +207,7 @@ public class PacketEntity {
                 localInterpolationClientTick,
                 positionBeforeLocalInterpolation,
                 trackedPositionInexact,
+                keptFallDistance,
                 captureBaseTick());
     }
 
@@ -215,6 +217,7 @@ public class PacketEntity {
         localInterpolationClientTick = state.localInterpolationTick();
         positionBeforeLocalInterpolation = state.beforeLocalInterpolation();
         trackedPositionInexact = state.positionInexact();
+        keptFallDistance = state.fallDistance();
         if (state.baseTick() != null) restoreBaseTick(state.baseTick());
     }
 
