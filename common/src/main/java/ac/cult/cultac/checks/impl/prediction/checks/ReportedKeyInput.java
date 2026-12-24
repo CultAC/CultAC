@@ -146,9 +146,22 @@ public final class ReportedKeyInput {
      * that input.
      */
     public static List<Vec3> travelInputs(CultPlayer player, PredictionResult result, PredictionResult lastResult) {
+        return travelInputs(player, result, lastResult, null);
+    }
+
+    /**
+     * {@link #travelInputs(CultPlayer, PredictionResult, PredictionResult)}, with the multiplier LocalPlayer#modifyInput
+     * slows each input's keys by added to {@code slowdowns} in the same order.
+     */
+    public static List<Vec3> travelInputs(
+            CultPlayer player, PredictionResult result, PredictionResult lastResult, List<Float> slowdowns) {
         SimulationContext context = result.getSimulationContext();
-        if (appliesTo(player, result, lastResult)) return travelInputs(player, context, groundSpeeds(player, result));
-        return inAir(player, result, lastResult) ? travelInputs(player, context, flyingSpeeds(player, context)) : null;
+        if (appliesTo(player, result, lastResult)) {
+            return travelInputs(player, context, groundSpeeds(player, result), slowdowns);
+        }
+        return inAir(player, result, lastResult)
+                ? travelInputs(player, context, flyingSpeeds(player, context), slowdowns)
+                : null;
     }
 
     /**
@@ -164,7 +177,7 @@ public final class ReportedKeyInput {
         boolean lava = world.getInLava() != DesyncStatus.FALSE;
         float[] speeds = Arrays.copyOf(water, water.length + (lava ? 1 : 0));
         if (lava) speeds[water.length] = context.getMoveRelativeSpeed(player, false, false, true);
-        return travelInputs(player, context, speeds, world.getInWater() == DesyncStatus.FALSE);
+        return travelInputs(player, context, speeds, world.getInWater() == DesyncStatus.FALSE, null);
     }
 
     /**
@@ -177,8 +190,8 @@ public final class ReportedKeyInput {
         if (!keysDecideDelta(player, result, lastResult)) return null;
         SimulationContext context = result.getSimulationContext();
         return switch (context.getWorldData().getLastOnGround()) {
-            case TRUE -> travelInputs(player, context, groundSpeeds(player, result));
-            case FALSE -> travelInputs(player, context, flyingSpeeds(player, context));
+            case TRUE -> travelInputs(player, context, groundSpeeds(player, result), null);
+            case FALSE -> travelInputs(player, context, flyingSpeeds(player, context), null);
             case UNKNOWN -> null;
         };
     }
@@ -228,13 +241,14 @@ public final class ReportedKeyInput {
         return context.getIsSprinting() == DesyncStatus.TRUE && player.packetStateData.knownInput.forwardImpulse() <= 0;
     }
 
-    private static List<Vec3> travelInputs(CultPlayer player, SimulationContext context, float[] speeds) {
-        return travelInputs(player, context, speeds, false);
+    private static List<Vec3> travelInputs(
+            CultPlayer player, SimulationContext context, float[] speeds, List<Float> slowdowns) {
+        return travelInputs(player, context, speeds, false, slowdowns);
     }
 
     /** {@code onFoot} selects {@link ClientKeyInput#onFootTravelInput}, which decides the input of a crouched player. */
     private static List<Vec3> travelInputs(
-            CultPlayer player, SimulationContext context, float[] speeds, boolean onFoot) {
+            CultPlayer player, SimulationContext context, float[] speeds, boolean onFoot, List<Float> slowdowns) {
         KnownInput keys = player.packetStateData.knownInput;
         ClientItemUseState.Snapshot use = context.getItemUse();
         float[] slows = new float[2];
@@ -258,6 +272,7 @@ public final class ReportedKeyInput {
                             : ClientKeyInput.travelInput(player, context, keys, itemUse, slow, speed);
                     if (input == null) return null;
                     inputs.add(input);
+                    if (slowdowns != null) slowdowns.add(slow * itemUse);
                 }
             }
         }
@@ -265,7 +280,7 @@ public final class ReportedKeyInput {
     }
 
     /**
-     * {@link #travelInputs(CultPlayer, PredictionResult, float[])} for the first {@code speedCount} of
+     * {@link #travelInputs(CultPlayer, SimulationContext, float[], List)} for the first {@code speedCount} of
      * {@code scratch.speeds}, each input's x and z written in order into {@code scratch.inputs}; returns their count,
      * or -1 for null.
      */

@@ -15,9 +15,13 @@ import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.packet.serverbound.ServerboundPlayerInput;
 import ac.cult.cultac.protocol.value.BlockPos;
 import ac.cult.cultac.protocol.value.Direction;
+import ac.cult.cultac.protocol.value.Hand;
 import ac.cult.cultac.protocol.value.PlayerCommandAction;
+import ac.cult.cultac.utils.inventory.Inventory;
+import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.VanillaMath;
 import ac.cult.cultac.utils.math.Vec3;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -148,6 +152,85 @@ class JavaPistonSneakCarryTest {
         }
     }
 
+    /**
+     * BrushItem#onUseTick may end a use without a packet, so a brush the server shows in use slows the keys or not. The
+     * shove hides which, and the client is taken to run the slowed one.
+     */
+    @Test
+    void aBrushingSprintStraightIntoAShoveCarriesTheSlowedInput() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            Vec3 at = brushIntoShove(f);
+            Vec3 next = at.add(standingInput(90.0F, 0.13F * BRUSH).scale(GROUND_FRICTION))
+                    .add(standingInput(90.0F, 0.025999999F * BRUSH));
+            assertExact(f.tick(next, true));
+        }
+        try (var f = new JavaTickFixture()) {
+            Vec3 at = brushIntoShove(f);
+            Vec3 unslowed = at.add(standingInput(90.0F, 0.13F).scale(GROUND_FRICTION))
+                    .add(standingInput(90.0F, 0.025999999F * BRUSH));
+            PredictionResult result = f.tick(unslowed, true);
+            assertFalse(result.getFlags().isEmpty(), describe(result));
+        }
+    }
+
+    /** Entity#collide stops the travel at the wall beside the client, whatever the speed that ran into it. */
+    @Test
+    void aSprintAlongAWallIntoAShoveCarriesItsSpeed() throws Exception {
+        try (var f = new JavaTickFixture()) {
+            for (int x = -3; x <= 0; x++) {
+                for (int y = 0; y < 2; y++) {
+                    f.player.compensatedWorld.updateBlock(
+                            new BlockPos(x, FLOOR_Y + y, 1),
+                            REGISTRY.block("minecraft:stone").defaultState());
+                }
+            }
+            double z = 1.0 - HALF_WIDTH;
+            float yaw = 85.0F;
+            standBeforeShove(f, z);
+            f.command(PlayerCommandAction.START_SPRINTING);
+            f.input(FORWARD);
+            f.player.xRot = yaw;
+            Vec3 travel = standingInput(yaw, 0.13F);
+            Vec3 at = new Vec3(pushedPast(REST + travel.x, 0.0), FLOOR_Y, z);
+            assertExact(f.tick(at, false));
+            double carry = travel.x * GROUND_FRICTION + standingInput(yaw, 0.025999999F).x;
+            assertExact(f.tick(at.add(carry, 0, 0), true));
+        }
+    }
+
+    private static final double REST = 0.15;
+    private static final float BRUSH = 0.2F;
+    private static final ServerboundPlayerInput FORWARD =
+            new ServerboundPlayerInput(true, false, false, false, false, false, false);
+    private static final ServerboundPlayerInput NONE =
+            new ServerboundPlayerInput(false, false, false, false, false, false, false);
+
+    /** A brushing client that sprints straight into the second pass's shove; returns where they leave it. */
+    private static Vec3 brushIntoShove(JavaTickFixture f) throws Exception {
+        standBeforeShove(f, 0.5);
+        var brush = ItemUtil.modelItems().stack("minecraft:brush", 1);
+        f.player.getInventory().inventory.getInventoryStorage().setItem(Inventory.SLOT_OFFHAND, brush);
+        f.player.clientItemUse.serverFlags(true, Hand.OFF_HAND, brush, brush, List.of());
+        f.command(PlayerCommandAction.START_SPRINTING);
+        f.input(FORWARD);
+        f.player.xRot = 90.0F;
+        Vec3 travel = standingInput(90.0F, 0.13F * BRUSH);
+        Vec3 at = new Vec3(pushedPast(REST + travel.x, 0.0), FLOOR_Y, 0.5 + travel.z);
+        assertExact(f.tick(at, false));
+        return at;
+    }
+
+    /** A client standing out of the first pass's reach at Z {@code z}, up to the tick the second pass shoves it. */
+    private static void standBeforeShove(JavaTickFixture f, double z) throws Exception {
+        fire(f, NONE, REST, z);
+        assertExact(f.tick(new Vec3(REST, FLOOR_Y, z), true));
+    }
+
+    /** Entity#getInputVector of the forward key at {@code speed} for a standing player. */
+    private static Vec3 standingInput(float yaw, float speed) {
+        return forwardInput(yaw, speed).scale(1.0 / 0.3F);
+    }
+
     private Vec3 carried;
 
     /**
@@ -225,12 +308,16 @@ class JavaPistonSneakCarryTest {
 
     /** {@link #fire(JavaTickFixture, ServerboundPlayerInput)} with the player at rest at X {@code restX}. */
     private static void fire(JavaTickFixture f, ServerboundPlayerInput keys, double restX) throws Exception {
+        fire(f, keys, restX, 0.5);
+    }
+
+    private static void fire(JavaTickFixture f, ServerboundPlayerInput keys, double restX, double z) throws Exception {
         BlockPos base = new BlockPos(1, FLOOR_Y, 0);
         int piston = REGISTRY.with(REGISTRY.block("minecraft:piston").defaultState(), "facing", "west");
         f.player.compensatedWorld.updateBlock(base, piston);
         for (int tick = 0; tick < 3; tick++) f.player.compensatedWorld.removeInvalidPistonLikeStuff(0);
 
-        Vec3 rest = new Vec3(restX, FLOOR_Y, 0.5);
+        Vec3 rest = new Vec3(restX, FLOOR_Y, z);
         f.place(rest, new Vec3(0, -0.0784000015258789, 0));
         f.player.onGround = true;
         f.player.lastOnGround = true;
