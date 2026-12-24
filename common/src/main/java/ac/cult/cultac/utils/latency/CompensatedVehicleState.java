@@ -1064,6 +1064,16 @@ public final class CompensatedVehicleState implements Debuggable {
                 && player.lastTransactionReceived.get() >= serverPlayerVehicleTransaction;
     }
 
+    /**
+     * Whether the client can have handled the set_passengers of the server's vehicle: it has answered the ping before
+     * the packet, whose own proof follows it.
+     */
+    public boolean mayClientHaveServerVehicle() {
+        return serverPlayerVehicle != null
+                && serverPlayerVehicleTransaction != null
+                && player.lastTransactionReceived.get() >= serverPlayerVehicleTransaction - 1;
+    }
+
     public boolean hasPendingServerDismount() {
         return serverPlayerVehicle != null
                 && serverPlayerVehiclePassengers == null

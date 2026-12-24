@@ -311,7 +311,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 && (player.compensatedEntities.getSelf().inVehicle()
                         || vehicles.canServerPlayerVehicleBeLocalAuthoritative()
                         || vehicles.hasClientPlayerPassengerState()
-                        || isBufferedLocalAuthoritativeRoot(player, vehicles.serverVehicleEntity()));
+                        || vehicles.mayClientHaveServerVehicle()
+                                && isBufferedLocalAuthoritativeRoot(player, vehicles.serverVehicleEntity()));
         updatePassengerRotationPair(player, passengerRotation, teleport.isTeleport());
 
         // LocalPlayer#sendPosition sends one movement per client tick, before Minecraft#tick ends it.
