@@ -1446,6 +1446,35 @@ class ServerItemUseViewTest {
     }
 
     @Test
+    void aSecondLateFrameBehindAStall() {
+        var h = fullFrameBehindAStallInThePause();
+        h.now += 6 * TICK;
+        frame(h, 6, SLOWED);
+        h.ticks(3, SLOWED, false);
+        // The third late frame releases in its first tick, half a period past the last due one.
+        h.now += 13 * TICK / 2;
+        var outcome = releasedIntoTheFrame(h, 6);
+        assertEquals(0, outcome.unslowed());
+        assertEquals(1.5, outcome.debt(), 1e-6);
+    }
+
+    @Test
+    void ticksWithheldThroughAStallPayForItBehindALaterLateFrameToo() {
+        var h = new Harness();
+        h.profile = CROSSBOW;
+        h.start(1);
+        h.ticks(10, SLOWED, false);
+        h.now += 48 * TICK;
+        frame(h, 1, SLOWED);
+        h.now += 6 * TICK;
+        // 6 of the 40 ticks were due since the late tick end; the other 34 were withheld through the stall.
+        frame(h, 40, UNSLOWED);
+        var outcome = releasedIntoTheFrame(h, 0);
+        assertEquals(10 + 1 + 6 + 34, outcome.expected(), 1e-6);
+        assertEquals(40, outcome.debt(), 1e-6);
+    }
+
+    @Test
     void unslowedTicksBehindAStallInThePauseAreOwed() {
         var h = restartedBehindAGap(9, SLOWED, 3, 20);
         frame(h, 10, UNSLOWED);
