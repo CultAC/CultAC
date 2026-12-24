@@ -7,10 +7,8 @@ import ac.cult.cultac.manager.datastore.DataStoreLifecycle;
 import ac.cult.cultac.platform.api.PlatformLoader;
 import ac.cult.cultac.platform.api.manager.MessagePlaceHolderManager;
 import ac.cult.cultac.protocol.ProtocolVersion;
-import ac.cult.cultac.protocol.data.ProtocolData;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
-import java.util.concurrent.CompletableFuture;
 
 /** Actual consumer fixtures need loaded messages and platform services without a running plugin. */
 final class RecordConsumerServices implements AutoCloseable {
@@ -53,10 +51,7 @@ final class RecordConsumerServices implements AutoCloseable {
     RecordConsumerServices(ProtocolVersion version) throws Exception {
         this();
         var manager = new CultNetworkManager();
-        manager.configureTransport(
-                TestProtocolRuntime.create(ProtocolData.load(version)),
-                () -> {},
-                () -> CompletableFuture.completedFuture(null));
+        TestProtocolRuntime.configure(manager, version);
         network.set(CultAPI.INSTANCE, manager);
     }
 

@@ -29,7 +29,6 @@ import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.lang.reflect.Field;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import org.mockito.Mockito;
 
 final class RecordReceiveFixture implements AutoCloseable {
@@ -73,10 +72,10 @@ final class RecordReceiveFixture implements AutoCloseable {
 
     private RecordReceiveFixture(ProtocolVersion version, PlatformConnection platform, boolean createPlayer) {
         OfflineCultTestBootstrap.installConfig();
-        data = ProtocolData.load(version);
-        var runtime = TestProtocolRuntime.create(
-                platform.getObservedProtocol() == null ? data : ProtocolData.load(ProtocolVersion.MODEL));
-        manager.configureTransport(runtime, () -> {}, () -> CompletableFuture.completedFuture(null));
+        data = TestProtocolRuntime.shared(version).data();
+        var model = platform.getObservedProtocol() == null ? version : ProtocolVersion.MODEL;
+        var runtime = TestProtocolRuntime.shared(model);
+        TestProtocolRuntime.configure(manager, model);
         registrar = manager.dispatcher();
         var routes = registrar;
         codec = new CodecFixture(runtime);

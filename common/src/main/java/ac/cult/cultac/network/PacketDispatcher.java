@@ -31,8 +31,13 @@ public class PacketDispatcher {
     private boolean registering;
 
     public PacketDispatcher(ProtocolRuntime runtime) {
-        this.runtime = Objects.requireNonNull(runtime);
-        scanner = new PacketHandlerScanner(runtime);
+        this(new PacketHandlerScanner(runtime));
+    }
+
+    /** Dispatchers of one runtime can share {@code scanner}, whose handler schemas depend on the runtime alone. */
+    PacketDispatcher(PacketHandlerScanner scanner) {
+        this.scanner = scanner;
+        runtime = scanner.runtime();
         registrations = newRouteBuilder();
         snapshot = registrations.compile();
     }
