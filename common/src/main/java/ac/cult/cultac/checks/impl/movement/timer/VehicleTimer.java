@@ -62,6 +62,11 @@ public class VehicleTimer extends AbstractTimerCheck {
         countedVehicleMovementThisClientTick = false;
     }
 
+    /** Minecraft#tick ended the client tick whose end the timer rejected; the next vehicle move is another tick's. */
+    public void onRejectedTickEnd() {
+        countedVehicleMovementThisClientTick = false;
+    }
+
     @CultPacketHandler
     public void onPong(PacketReceiveEvent<ServerboundPong> event, CultPlayer player, ServerboundPong packet) {
         if (!event.isAcceptedTransactionResponse()) return;

@@ -11,6 +11,7 @@ import ac.cult.cultac.checks.impl.crystal.EndCrystals;
 import ac.cult.cultac.checks.impl.movement.GhostBlockMitigator;
 import ac.cult.cultac.checks.impl.movement.SetbackBlocker;
 import ac.cult.cultac.checks.impl.movement.VehiclePredictionRunner;
+import ac.cult.cultac.checks.impl.movement.timer.DumbTimer;
 import ac.cult.cultac.checks.impl.movement.timer.TickTimer;
 import ac.cult.cultac.checks.impl.movement.timer.VehicleTimer;
 import ac.cult.cultac.checks.impl.prediction.DesyncStatus;
@@ -1452,6 +1453,8 @@ public class CheckManagerListener implements OpaqueReceiveListener {
             state.flightStopThisClientTick = false;
             TickTimer tickTimer = player.checkManager.getCheck(TickTimer.class);
             if (tickTimer != null) tickTimer.onRejectedTickEnd();
+            player.checkManager.getCheck(VehicleTimer.class).onRejectedTickEnd();
+            player.checkManager.getListener(DumbTimer.class).onRejectedTickEnd();
             player.compensatedEntities.onRejectedTickEnd();
             PlayerObserver observer = player.observer;
             if (observer != null) observer.tickRejected();

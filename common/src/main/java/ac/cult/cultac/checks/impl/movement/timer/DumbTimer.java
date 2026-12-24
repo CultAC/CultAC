@@ -85,8 +85,12 @@ public class DumbTimer extends CultProcessor implements PositionListener {
     public void onClientTickEnd(PacketReceiveEvent<Opaque> event, CultPlayer player, Opaque packet) {
         if (player.isBedrockMovement() || event.isCancelled()) return;
         if (!countedThisClientTick && exceedsBacklog()) rejectTick(event);
-        // A rejected tick end does not end the tick.
         if (!event.isCancelled()) countedThisClientTick = false;
+    }
+
+    /** Minecraft#tick ended the client tick whose end the timer rejected; the next movement is another tick's. */
+    public void onRejectedTickEnd() {
+        countedThisClientTick = false;
     }
 
     /** Counts one Bedrock client tick. Returns whether its frame is rejected. */
