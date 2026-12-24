@@ -354,17 +354,19 @@ public final class ClientBlockActions {
     }
 
     /**
-     * Whether RedStoneOreBlock#stepOn may have lit the ore, outside any prediction: Entity#getOnPos takes the block that
-     * supports the player's box, which its center can be past.
+     * Whether RedStoneOreBlock#stepOn has lit the ore, outside any prediction. It lights the one block Entity#getOnPos
+     * gives: the main supporting block, or the block under the player's center without one.
      */
     private static boolean stepsOn(CultPlayer player, BlockPos pos) {
-        return player.packetStateData.packetPlayerOnGround
-                && !player.packetStateData.knownInput.shift()
-                && pos.getY() == CultMath.floor(player.y - 0.2F)
-                && player.boundingBox.minX < pos.getX() + 1.0D
-                && player.boundingBox.maxX > pos.getX()
-                && player.boundingBox.minZ < pos.getZ() + 1.0D
-                && player.boundingBox.maxZ > pos.getZ();
+        if (!player.packetStateData.packetPlayerOnGround
+                || player.packetStateData.knownInput.shift()
+                || pos.getY() != CultMath.floor(player.y - 0.2F)) return false;
+        var simulation = player.checkManager.getSimulationProcessor();
+        var support = simulation.lastTickSupport(simulation.getLastPrediction());
+        BlockPos on = support == null ? null : support.getBlockPos();
+        return on == null
+                ? pos.getX() == CultMath.floor(player.x) && pos.getZ() == CultMath.floor(player.z)
+                : pos.getX() == on.getX() && pos.getZ() == on.getZ();
     }
 
     /** The block writes of {@link #breakBlock}, none when it declines; nothing is applied. */

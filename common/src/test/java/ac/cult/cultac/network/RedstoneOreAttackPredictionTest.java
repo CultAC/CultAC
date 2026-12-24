@@ -131,6 +131,24 @@ class RedstoneOreAttackPredictionTest {
         }
     }
 
+    /** Entity#getOnPos gives the stone under the player's center, so the ore its box also touches is still unlit. */
+    @Test
+    void theOreBesideTheSupportingBlockIsHeldUntilTheAcknowledgement() throws Exception {
+        for (ClientVersion client : CLIENTS) {
+            try (var f = fallingOnto(client, "redstone_ore")) {
+                Vec3 beside = new Vec3(1.2, FLOOR_Y, 0.5);
+                f.place(beside, new Vec3(0.0, RESTING_Y, 0.0));
+                PredictionResult standing = f.tick(beside, true);
+                assertTrue(exact(standing), client + " standing: " + describe(standing));
+                f.dig(PlayerAction.START_DESTROY_BLOCK, UNDER, Direction.UP);
+                f.player.compensatedWorld.updateBlock(UNDER, AIR);
+                assertTrue(under(f) != AIR, client + " the ore the client keeps");
+                acknowledge(f, 1);
+                assertEquals(AIR, under(f));
+            }
+        }
+    }
+
     private static void acknowledge(JavaTickFixture f, int sequence) {
         f.player.compensatedWorld.handlePredictionConfirmation(sequence);
         f.pongThrough(f.player.lastTransactionSent.get());
