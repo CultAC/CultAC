@@ -1447,6 +1447,21 @@ class ServerItemUseViewTest {
     }
 
     @Test
+    void twoLateFramesBehindAPauseCountTheirTicksOnce() {
+        for (var evidence : List.of(SLOWED, UNSLOWED)) {
+            var h = restartedBehindAGap(9, SLOWED, 3, 3);
+            h.ticks(1, evidence, false);
+            for (int due : new int[] {4, 5}) {
+                h.now += due * TICK;
+                frame(h, due, evidence);
+            }
+            var outcome = releasedIntoTheFrame(h, 5);
+            assertEquals(19, outcome.expected(), 1e-6);
+            assertEquals(evidence == SLOWED ? 0 : 10, outcome.debt(), 1e-6);
+        }
+    }
+
+    @Test
     void aSecondLateFrameBehindAStall() {
         var h = fullFrameBehindAStallInThePause();
         h.now += 6 * TICK;
