@@ -515,6 +515,63 @@ class ItemUseBurstTest {
     }
 
     /**
+     * Two short uses and then a held one, all pressed within one round trip of ten ticks. Their flags reach the client
+     * during the held use: a clear stops it (LocalPlayer#onSyncedDataUpdated) and the next start restarts it.
+     */
+    private static void heldUseUnderStaleFlags(Fixture f, boolean obeysTheStarts) {
+        // The tick each packet of the server is sent in, and whether it starts a use; the client handles it ten later.
+        int[] ticks = {0, 3, 4, 6, 8, 10};
+        boolean[] starts = {false, true, false, true, false, true};
+        int[] presses = {2, 5, 9};
+        int[] releases = {3, 7};
+        boolean using = false;
+        for (int tick = 0; tick < 30; tick++) {
+            for (int i = 0; i < ticks.length; i++) {
+                if (ticks[i] + 10 == tick) {
+                    f.check.acknowledge(700 + i);
+                    using = starts[i] && obeysTheStarts;
+                }
+            }
+            for (int i = 0; i < presses.length; i++) {
+                if (presses[i] != tick) continue;
+                f.check.onUseItem(null, f.player, new ServerboundUseItem(Hand.MAIN_HAND, i + 1, 0, 0));
+                using = true;
+            }
+            for (int release : releases) {
+                if (release != tick) continue;
+                f.check.onPlayerAction(null, f.player, f.release());
+                using = false;
+            }
+            for (int i = 0; i < ticks.length; i++)
+                if (ticks[i] == tick)
+                    f.check.serverFlags(
+                            starts[i] ? USING_MAIN_HAND : (byte) 0,
+                            new CultPlayer.TrackedTransaction(700 + i, null));
+            if (using) f.ticks(1);
+            else f.unslowedTicks(1);
+        }
+        f.check.onPlayerAction(null, f.player, f.release());
+        f.check.serverFlags((byte) 0, null);
+        f.ticks(1);
+    }
+
+    @Test
+    void everyStaleFlagOfAnEarlierUseStopsOrRestartsTheHeldOne() {
+        run(f -> {
+            for (int i = 0; i < 8; i++) heldUseUnderStaleFlags(f, true);
+            assertEquals(0, f.check.violations);
+        });
+    }
+
+    @Test
+    void aClientThatStaysUnslowedPastTheStaleStartsOwesTheUse() {
+        run(f -> {
+            for (int i = 0; i < 2; i++) heldUseUnderStaleFlags(f, false);
+            assertTrue(f.check.violations > 0);
+        });
+    }
+
+    /**
      * A server that ends and restarts the use with its flags every six ticks, one round trip, for the press the client
      * sends each time it processed them: the client is slowed throughout.
      */

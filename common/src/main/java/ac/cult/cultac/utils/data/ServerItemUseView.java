@@ -41,9 +41,10 @@ import java.util.function.Supplier;
  * rightClickDelay expires, or the confirming flag restarts it (LocalPlayer#onSyncedDataUpdated) at its
  * proof. Packets reach the client in send order, so the pause excludes at most the server's send gap
  * between that clear and the confirming flag; time past it is charged. A release during the pause,
- * which a vanilla client that is not using never sends, refutes it. An entity event 9 processed after the next press
- * likewise finishes the client's new use (LivingEntity#completeUsingItem), and a single item is then gone from the
- * client's hand: {@link #clientCompletedNext}.
+ * which a vanilla client that is not using never sends, refutes it. Each earlier use's flags still under way at the
+ * press do the same: every clear stops the client's use and every start of that hand restarts it. An entity event 9
+ * processed after the next press likewise finishes the client's new use (LivingEntity#completeUsingItem), and a single
+ * item is then gone from the client's hand: {@link #clientCompletedNext}.
  *
  * <p>A use the client's own stack cannot start at its press (Item#use without a use component, a crossbow the
  * client still sees charged, or a cooldown the client still has), and a use the server starts without a use
@@ -96,6 +97,7 @@ public final class ServerItemUseView {
     // Tick ends kept for replaying a late-confirmed use; older ones replay without their arrival times.
     private static final int ARRIVALS = 256;
     private static final int MAX_CANDIDATES = 8;
+    private static final int MAX_SENT_FLAGS = 32;
     private static final int STALL_PERIODS = 10;
 
     /** A finished movement tick's residual input, evaluated at a use slowdown. */
@@ -194,6 +196,8 @@ public final class ServerItemUseView {
         long pausedAt = Long.MIN_VALUE;
         // The send gap from that clear to the confirming flag: the most server time the pause excludes.
         long pauseCap;
+        // When the clear that paused the client was sent.
+        long pauseClearSentAt;
         int pausedTicks;
         int pausedUnslowed;
         // When the used hand's item broke; its empty stack then ends the use.
@@ -241,6 +245,7 @@ public final class ServerItemUseView {
 
         void pause(long at, long clearSentAt) {
             pausedAt = at;
+            pauseClearSentAt = clearSentAt;
             pauseCap = Math.max(0, flagSentAt - clearSentAt);
             pausedTicks = ticks;
             pausedUnslowed = unslowed;
@@ -418,6 +423,9 @@ public final class ServerItemUseView {
         }
     }
 
+    /** Use flags the server sent and the client has not processed yet. */
+    private record SentFlags(int proof, boolean active, boolean offhand, long sentAt) {}
+
     private final Evidence[] history = new Evidence[HISTORY];
     // The client time each kept tick end took: its gap, past one period only while the client answered nothing.
     private final long[] waits = new long[ARRIVALS];
@@ -438,9 +446,9 @@ public final class ServerItemUseView {
     private long lastTickEnd = Long.MIN_VALUE;
     // The server's use flag stands for a broken item's empty stack in the hand of brokenOffhand.
     private boolean usesNothing;
+    private boolean brokenOffhand;
     // The last container click or server slot selection. A break after one may be another item's.
     private long itemsMovedAt = Long.MIN_VALUE;
-    private boolean brokenOffhand;
     private DroppedTicks droppedTicks;
     private LateEnd lateEnd;
     // The client's latest answer, the first of those less than one period apart, and the last before that one.
@@ -452,7 +460,7 @@ public final class ServerItemUseView {
     private long completionSentAt = Long.MIN_VALUE;
     // The newest flag clear the client has not acknowledged yet.
     private int clearProof = NO_PROOF;
-    private long clearSentAt;
+    private final ArrayDeque<SentFlags> sentFlags = new ArrayDeque<>();
     private int serverSlot = -1;
     private long period = 50_000_000L;
     private double threshold = 1.0E-5;
@@ -580,15 +588,16 @@ public final class ServerItemUseView {
 
     /** Self DATA_LIVING_ENTITY_FLAGS, at send. */
     public void serverFlags(boolean active, boolean offhand, int proof, long now) {
+        if (proof != NO_PROOF) {
+            if (sentFlags.size() == MAX_SENT_FLAGS) sentFlags.removeFirst();
+            sentFlags.addLast(new SentFlags(proof, active, offhand, now));
+        }
         if (!active) {
             // LocalPlayer#onSyncedDataUpdated stops the use of every press sent before the client processes this.
             localUse = null;
             usesNothing = false;
             for (Candidate candidate : candidates) candidate.clearAfterPress = true;
-            if (proof != NO_PROOF) {
-                clearProof = proof;
-                clearSentAt = now;
-            }
+            if (proof != NO_PROOF) clearProof = proof;
             // The flag clear that follows a stop already accounted for at its cause.
             if (pendingClear) {
                 pendingClear = false;
@@ -931,10 +940,8 @@ public final class ServerItemUseView {
             answersFrom = now;
         }
         answeredAt = now;
-        if (transaction == clearProof) {
-            clearProof = NO_PROOF;
-            pauseStartedUses();
-        }
+        if (transaction == clearProof) clearProof = NO_PROOF;
+        if (!sentFlags.isEmpty()) processSentFlags(transaction, now);
         if (!ended.isEmpty()) acknowledgeEnded(transaction);
         if (session == null) return;
         if (session.serverActive()) {
@@ -967,8 +974,32 @@ public final class ServerItemUseView {
         }
     }
 
+    private void processSentFlags(int transaction, long now) {
+        for (var it = sentFlags.iterator(); it.hasNext(); ) {
+            SentFlags flags = it.next();
+            if (flags.proof != transaction) continue;
+            it.remove();
+            if (flags.active) restartPausedUse(flags, now);
+            else pauseStartedUses(flags.sentAt);
+        }
+    }
+
+    /** The client processed an earlier use's start flag, which restarts the use a stale clear stopped. */
+    private void restartPausedUse(SentFlags flags, long now) {
+        if (session == null
+                || !session.serverActive()
+                || !session.paused()
+                || session.unstarted
+                || session.awaitsResentFlag
+                || session.offhand != flags.offhand
+                || flags.sentAt >= session.flagSentAt) return;
+        trace(() -> "stale use flags acknowledged during the use: the client restarts");
+        session.pauseCap = Math.min(session.pauseCap, Math.max(0, flags.sentAt - session.pauseClearSentAt));
+        session.clientStarts(now);
+    }
+
     /** The client processed a flag clear after sending every pending use: each started use stops. */
-    private void pauseStartedUses() {
+    private void pauseStartedUses(long clearSentAt) {
         localUse = null;
         for (Candidate candidate : candidates) {
             if (candidate.endedAt != Long.MIN_VALUE || candidate.pausedAt != Long.MIN_VALUE) continue;
@@ -1082,6 +1113,7 @@ public final class ServerItemUseView {
         ended.clear();
         pendingClear = false;
         clearProof = NO_PROOF;
+        sentFlags.clear();
         serverSlot = -1;
         Arrays.fill(history, null);
         Arrays.fill(arrivals, Long.MIN_VALUE);
