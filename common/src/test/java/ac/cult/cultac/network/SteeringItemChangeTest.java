@@ -23,6 +23,7 @@ import ac.cult.cultac.events.packets.worldreader.PacketWorldReaderTwentySix;
 import ac.cult.cultac.network.event.PacketListenerPriority;
 import ac.cult.cultac.network.event.PacketSendEvent;
 import ac.cult.cultac.network.packet.EntityMetadata;
+import ac.cult.cultac.network.packet.PacketCodecUtil;
 import ac.cult.cultac.network.protocol.ClientVersion;
 import ac.cult.cultac.protocol.ConnectionPhase;
 import ac.cult.cultac.protocol.PacketType;
@@ -52,6 +53,7 @@ import ac.cult.cultac.protocol.value.PositionPath;
 import ac.cult.cultac.protocol.value.Relative;
 import ac.cult.cultac.protocol.value.Vec3d;
 import ac.cult.cultac.utils.collisions.datatypes.SimpleCollisionBox;
+import ac.cult.cultac.utils.data.packetentity.PacketEntityRideable;
 import ac.cult.cultac.utils.inventory.Inventory;
 import ac.cult.cultac.utils.inventory.ItemUtil;
 import ac.cult.cultac.utils.math.VanillaMath;
@@ -62,6 +64,7 @@ import ac.cult.cultac.utils.nmsutil.WatchableIndexUtil;
 import ac.cult.cultac.utils.nmsutil.WaterCurrent;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -748,6 +751,79 @@ class SteeringItemChangeTest {
         }
     }
 
+    /**
+     * The client ticks a steered mount until ClientPacketListener#handleMoveVehicle reads a correction, along the path
+     * the server set and with its boost. A correction that names the path's target leaves the mount on it.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "pig,V_1_21_11", "pig,V_26_2", "pig,V_26_3", "strider,V_1_21_11", "strider,V_26_2", "strider,V_26_3"
+    })
+    void aCorrectedMountGoesOnFromTheTicksBeforeTheAnswer(String type, ClientVersion version) throws Exception {
+        for (int withheld = 0; withheld < 5; withheld++) {
+            for (boolean boosted : new boolean[] {false, true}) {
+                for (boolean obeys : new boolean[] {true, false}) {
+                    try (var m = new Mount(type, version)) {
+                        String row = withheld + " ticks" + (boosted ? " boosted" : "") + (obeys ? "" : " unread");
+                        m.ride(8);
+                        if (boosted) m.boost(140);
+                        m.correctedOnItsPath();
+                        for (int tick = 0; tick < withheld; tick++) assertTrue(m.withheld(0), row);
+                        if (!obeys) {
+                            m.select(OTHER);
+                            m.readCorrections(false);
+                            for (int tick = 0; tick < 4; tick++) m.away();
+                            m.select(ITEM);
+                            assertTrue(m.withheld(0), row);
+                        }
+                        m.readCorrections(true);
+                        assertFalse(m.isCorrected(), row);
+                        for (int tick = 0; tick < 6; tick++) {
+                            m.ride(1);
+                            assertEquals("", m.first, row);
+                        }
+                        m.assertClean();
+                    }
+                }
+            }
+        }
+    }
+
+    /** A move the mount can't make doesn't place it, also while a correction is on its way. */
+    @ParameterizedTest
+    @CsvSource({"pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_11", "strider,V_26_2"})
+    void aWrongMoveBeforeTheAnswerDoesNotCount(String type, ClientVersion version) throws Exception {
+        for (double further : new double[] {0.03, 0.2}) {
+            try (var m = new Mount(type, version)) {
+                m.ride(8);
+                m.correctedOnItsPath();
+                for (int tick = 0; tick < 4; tick++) assertTrue(m.withheld(0));
+                Vec3 before = m.f.player.compensatedEntities.getEntity(MOUNT).clientPhysicalPosition;
+                assertTrue(m.withheld(further));
+                assertEquals(before, m.f.player.compensatedEntities.getEntity(MOUNT).clientPhysicalPosition);
+                for (int tick = 0; tick < 40; tick++) assertTrue(m.withheld(0));
+                assertTrue(m.isCorrected());
+            }
+        }
+    }
+
+    /** A client that rides on without an answer stays where the server has it. */
+    @ParameterizedTest
+    @CsvSource({"pig,V_1_21_11", "pig,V_26_2", "strider,V_1_21_11", "strider,V_26_2"})
+    void aClientThatIgnoresACorrectionIsHeld(String type, ClientVersion version) throws Exception {
+        try (var m = new Mount(type, version)) {
+            m.ride(8);
+            Vec3 stands = m.correctedOnItsPath();
+            for (int tick = 0; tick < 60; tick++) {
+                m.f.pongThrough(m.f.player.lastTransactionSent.get());
+                assertTrue(m.withheld(0));
+            }
+            assertTrue(m.isCorrected());
+            Vec3d to = m.corrections.getLast().position();
+            assertTrue(new Vec3(to.x(), to.y(), to.z()).distanceTo(stands) < 0.2);
+        }
+    }
+
     /** A rider without the item in the hotbar is refused at once and still flagged for it. */
     @ParameterizedTest
     @CsvSource({"pig", "strider"})
@@ -816,7 +892,7 @@ class SteeringItemChangeTest {
     /** A saddled mount on a flat floor, moved as LivingEntity#aiStep and InterpolationHandler#interpolate move it. */
     private static final class Mount implements AutoCloseable {
         private final JavaTickFixture f;
-        private final float speed;
+        private final boolean pig;
         private Vec3 at = new Vec3(0.5, FLOOR_Y, 0.5);
         private double z;
         private double y;
@@ -829,6 +905,11 @@ class SteeringItemChangeTest {
         private int moves;
         private float progress;
         private boolean claimsAfterMove;
+        private boolean withholds;
+        private boolean withheld;
+        private final ArrayDeque<Object> sent = new ArrayDeque<>();
+        private int boostTotal;
+        private int boostTime;
         private final List<ClientboundMoveVehicle> corrections = new ArrayList<>();
         private boolean peeking;
         private float peek;
@@ -848,7 +929,13 @@ class SteeringItemChangeTest {
             f.fixture.registrar.register(routes -> routes.send(
                     ClientboundPackets.MOVE_VEHICLE, PacketListenerPriority.LOW, (event, player, packet) -> {
                         corrections.add(packet);
+                        sent.add(packet);
                         new PacketServerTeleport().onMoveVehicle(event, player, packet);
+                    }));
+            f.fixture.registrar.register(routes -> routes.send(
+                    ClientboundPackets.ENTITY_MOTION, PacketListenerPriority.LOW, (event, player, packet) -> {
+                        if (packet.entityId() == MOUNT) sent.add(packet);
+                        player.packetEntityReplication.onSetEntityMotion(event, player, packet);
                     }));
             if (besideShulker) {
                 // ClientLevel#tickEntities runs the entities in the order they were added.
@@ -860,9 +947,8 @@ class SteeringItemChangeTest {
                             (byte) WatchableIndexUtil.SHULKER_ATTACH_FACE, 11, (byte) Direction.WEST.ordinal()
                         })));
             }
-            boolean pig = type.equals("pig");
+            pig = type.equals("pig");
             height = pig ? 0.9F : 1.7F;
-            speed = pig ? (float) (0.25 * 0.225) : (float) ((0.175F + 0.175F * (double) -0.34F) * 0.35F);
             f.player.xRot = 0;
             f.player.yRot = 0;
             f.player.setExperimentalChecks(true);
@@ -922,6 +1008,78 @@ class SteeringItemChangeTest {
 
         private <T extends ServerboundPacket> void receive(PacketType<T> type, T packet) {
             CheckManagerListener.receiveGeneric(f.event(type, packet), f.player);
+        }
+
+        /** The server syncs the mount where the engine then corrects it to, and the client follows that path. */
+        private Vec3 correctedOnItsPath() {
+            Vec3 near = at.subtract(0, 0, 0.1);
+            sync(near, true);
+            path(near);
+            ride(1);
+            assertClean();
+            sent.clear();
+            f.player.getSetbackTeleportUtil().executeForceResync("test");
+            return near;
+        }
+
+        /** A steered client tick whose move a correction withholds; whether it did. */
+        private boolean withheld(double further) {
+            withholds = true;
+            step(further);
+            withholds = false;
+            return withheld;
+        }
+
+        /** The client reads the corrections and velocities it was sent; {@code steers}: it holds the item meanwhile. */
+        private void readCorrections(boolean steers) {
+            for (Object packet; (packet = sent.poll()) != null; ) {
+                if (packet instanceof ClientboundEntityMotion motion) {
+                    Vec3 v = PacketCodecUtil.clientVelocityFromObserved(
+                            ProtocolVersion.MODEL,
+                            f.player.getClientVersion(),
+                            new Vec3(motion.velocity().x(), motion.velocity().y(), motion.velocity().z()));
+                    x = v.x;
+                    y = v.y;
+                    z = v.z;
+                } else if (packet instanceof ClientboundMoveVehicle move && steers) {
+                    f.pongThrough(f.player.getSetbackTeleportUtil()
+                            .getRequiredSetBack()
+                            .getTeleportData()
+                            .getTransaction());
+                    Vec3 to = new Vec3(move.position().x(), move.position().y(), move.position().z());
+                    if (to.distanceTo(steps > 0 ? target : at) > 1.0E-5F) {
+                        steps = 0;
+                        at = to;
+                    }
+                    f.moveVehicle(steps > 0 ? target : at, 0, 0, onGround);
+                }
+            }
+            f.pongThrough(f.player.lastTransactionSent.get());
+        }
+
+        /** Pig#getRiddenSpeed and Strider#getRiddenSpeed. */
+        private float speedOf(float boost) {
+            return pig
+                    ? (float) (0.25 * 0.225 * boost)
+                    : (float) ((0.175F + 0.175F * (double) -0.34F) * 0.35F * boost);
+        }
+
+        private void boost(int total) {
+            boostTotal = total;
+            boostTime = 0;
+            ((PacketEntityRideable) f.player.compensatedEntities.getEntity(MOUNT)).boost.onSynced(total, false);
+        }
+
+        /** ItemBasedSteering#tickBoost, then #boostFactor. */
+        private float boostFactor() {
+            if (boostTotal > 0 && boostTime++ > boostTotal) boostTotal = 0;
+            return boostTotal == 0
+                    ? 1
+                    : 1.0F
+                            + 1.15F
+                                    * VanillaMath.sin(
+                                            f.player.getClientVersion(),
+                                            (float) boostTime / boostTotal * (float) Math.PI);
         }
 
         /** One steered client tick; whether its move stays from the server. */
@@ -1200,7 +1358,8 @@ class SteeringItemChangeTest {
             aiStep(true);
             boolean ground = onGround;
             // LivingEntity#travelInAir: a controlled mount in the air moves with a tenth of its ridden speed.
-            z += (ground ? speed * (0.21600002F / (0.6F * 0.6F * 0.6F)) : speed * 0.1F) + further;
+            float ridden = speedOf(boostFactor());
+            z += (ground ? ridden * (0.21600002F / (0.6F * 0.6F * 0.6F)) : ridden * 0.1F) + further;
             double landed = Math.max(at.y + y, FLOOR_Y);
             onGround = landed != at.y + y;
             at = new Vec3(at.x + x, landed, at.z + z);
@@ -1210,13 +1369,14 @@ class SteeringItemChangeTest {
             Vec3 travelled = at;
             if (reportsLast()) blockEntities(true);
             Vec3 reported = steps > 0 ? target.add(at.x - travelled.x, 0, 0) : at;
-            if (claimsAfterMove) {
-                claimsAfterMove = false;
+            if (claimsAfterMove || withholds) {
                 var rot = new ServerboundMovePlayer(0, 0, 0, 0, 0, onGround, false, false, true);
                 f.listener.onMovePlayer(f.event(ServerboundPackets.MOVE_PLAYER, rot), f.player, rot);
-                f.moveVehicle(reported, 0, 0, onGround);
-                select(ITEM);
+                withheld = f.moveVehicle(reported, 0, 0, onGround).isCancelled();
+                if (claimsAfterMove) select(ITEM);
+                claimsAfterMove = false;
                 f.tickEnd();
+                if (!reportsLast()) blockEntities(true);
                 return f.player.checkManager.getSimulationProcessor().getLastPrediction();
             }
             PredictionResult result = f.rideTick(reported, onGround);

@@ -1540,46 +1540,79 @@ public final class CompensatedVehicleState implements Debuggable {
      */
     public void settleRootPaths(PacketEntity vehicle, Vec3 to, boolean onGround, float yaw, float pitch) {
         if (!isItemControlledVehicleType(vehicle)) return;
-        SimulationProcessor simulation = player.checkManager.getSimulationProcessor();
         boolean playerOnGround = player.onGround;
-        var travels = new ClientRootPaths.Travel() {
-            private Vec3 from;
-            private PredictionResult travel;
-
-            @Override
-            public boolean explains(PacketEntity root) {
-                ((PacketEntityRideable) root).baseTickAndInterpolate(player);
-                from = root.clientPhysicalPosition;
-                if (from == null) return false;
-                player.onGround = root.onGround;
-                player.packetStateData.vehicleMovementStartOnGround = root.onGround;
-                travel = simulation.probeVehicleMove(
-                        from, to, controlledTravelYaw(root, yaw), controlledTravelPitch(root, pitch));
-                return simulation.explainsVehicleMove(travel, onGround);
-            }
-
-            @Override
-            public boolean reportsTarget(PacketEntity root) {
-                return travel.getJavaReportedMovement() != null;
-            }
-
-            @Override
-            public void finish(PacketEntity root) {
-                simulation.commitProbe(travel, to.subtract(from), onGround);
-                Vec3 end = from.add(travel.getAcceptedClosestToTarget()
-                        .multiply(travel.getSimulationContext().getLastStuckSpeed()));
-                root.moveLocallyControlledRoot(
-                        end,
-                        GetBoundingBox.getPacketEntityBoundingBox(player, end.x, end.y, end.z, root),
-                        controlledTravelYaw(root, yaw),
-                        controlledTravelPitch(root, pitch));
-                root.onGround = onGround;
-            }
-        };
         try {
-            rootPaths.settle(vehicle, controlledAtLastTickEnd(vehicle), travels);
+            rootPaths.settle(
+                    vehicle, controlledAtLastTickEnd(vehicle), new SteeredTravel(to, onGround, yaw, pitch));
         } finally {
             player.onGround = playerOnGround;
+        }
+    }
+
+    /**
+     * Runs the tick of a move an unanswered correction withholds from the server: the client ticked {@code vehicle}
+     * before ClientPacketListener#handleMoveVehicle, which leaves it on its path when the correction names the path's
+     * target. A move its travel does not make leaves it where the path's step put it.
+     */
+    public boolean runWithheldTick(PacketEntity vehicle, Vec3 to, boolean onGround, float yaw, float pitch) {
+        if (!isItemControlledVehicleType(vehicle)) return false;
+        settleRootPaths(vehicle, to, onGround, yaw, pitch);
+        boolean playerOnGround = player.onGround;
+        try {
+            var travel = new SteeredTravel(to, onGround, yaw, pitch);
+            if (!travel.explains(vehicle)) return false;
+            travel.finish(vehicle);
+            return true;
+        } finally {
+            player.onGround = playerOnGround;
+        }
+    }
+
+    /** The controlled tick that ends with the root reporting {@code to}. */
+    private final class SteeredTravel implements ClientRootPaths.Travel {
+        private final SimulationProcessor simulation = player.checkManager.getSimulationProcessor();
+        private final Vec3 to;
+        private final boolean onGround;
+        private final float yaw;
+        private final float pitch;
+        private Vec3 from;
+        private PredictionResult travel;
+
+        private SteeredTravel(Vec3 to, boolean onGround, float yaw, float pitch) {
+            this.to = to;
+            this.onGround = onGround;
+            this.yaw = yaw;
+            this.pitch = pitch;
+        }
+
+        @Override
+        public boolean explains(PacketEntity root) {
+            ((PacketEntityRideable) root).baseTickAndInterpolate(player);
+            from = root.clientPhysicalPosition;
+            if (from == null) return false;
+            player.onGround = root.onGround;
+            player.packetStateData.vehicleMovementStartOnGround = root.onGround;
+            travel = simulation.probeVehicleMove(
+                    from, to, controlledTravelYaw(root, yaw), controlledTravelPitch(root, pitch));
+            return simulation.explainsVehicleMove(travel, onGround);
+        }
+
+        @Override
+        public boolean reportsTarget(PacketEntity root) {
+            return travel.getJavaReportedMovement() != null;
+        }
+
+        @Override
+        public void finish(PacketEntity root) {
+            simulation.commitProbe(travel, to.subtract(from), onGround);
+            Vec3 end = from.add(travel.getAcceptedClosestToTarget()
+                    .multiply(travel.getSimulationContext().getLastStuckSpeed()));
+            root.moveLocallyControlledRoot(
+                    end,
+                    GetBoundingBox.getPacketEntityBoundingBox(player, end.x, end.y, end.z, root),
+                    controlledTravelYaw(root, yaw),
+                    controlledTravelPitch(root, pitch));
+            root.onGround = onGround;
         }
     }
 

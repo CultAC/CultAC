@@ -828,22 +828,21 @@ public class CheckManagerListener implements OpaqueReceiveListener {
                 packet.hasOnGround() && player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_4);
         // A timer rejection must take effect before interpolation, boat state, or pig/strider boost advances.
         if (event.isCancelled() && !teleport.isTeleport()) {
-            if (tickMove && clientReportsOnGround && setbackBlocksVehicleMovement(player)) {
+            if (withheldTick && paired) tickBoost(player, root);
+            state.vehicleMovementOnGroundPresent = clientReportsOnGround;
+            state.vehicleMovementReportedOnGround = clientReportsOnGround && packet.onGround();
+            boolean ranWithheldTick = withheldTick
+                    && vehicles.runWithheldTick(
+                            root, newPos, state.vehicleMovementReportedOnGround, packet.yaw(), packet.pitch());
+            if (!ranWithheldTick && tickMove && clientReportsOnGround && setbackBlocksVehicleMovement(player)) {
                 vehicles.applyWithheldTickGround(root, packet.onGround());
             }
             if (withheldTick && root.isBoat()) BoatTransform.turnWithheldTick(player, root);
             return;
         }
         // A paired move is a client tick move, never a teleport answer, so it has a root.
-        if (paired
-                && root instanceof PacketEntityRideable rideable
-                // Pig#tickRidden and Strider#tickRidden tick the boost inside travelRidden, gated on isAlive().
-                && rideable.actionAlive
-                && rideable.hasSaddle
-                && vehicles.passengerIndex(rideable) == 0) {
-            // Count even if its prediction subsequently requires a correction.
-            rideable.boost.tick(state.acceptedClientTick);
-        }
+        // Count even if its prediction subsequently requires a correction.
+        if (paired) tickBoost(player, root);
         state.vehicleMovementOnGroundPresent = clientReportsOnGround;
         state.vehicleMovementReportedOnGround = clientReportsOnGround && packet.onGround();
         if (tickMove && firstTickMove)
@@ -923,6 +922,16 @@ public class CheckManagerListener implements OpaqueReceiveListener {
         if (!vehicles.serverMovesVehicleFor(root)) event.setCancelled(true);
 
         player.checkManager.dispatchReceiveHandlers(event);
+    }
+
+    /** Pig#tickRidden and Strider#tickRidden tick the boost inside travelRidden, gated on isAlive(). */
+    private static void tickBoost(CultPlayer player, PacketEntity root) {
+        if (root instanceof PacketEntityRideable rideable
+                && rideable.actionAlive
+                && rideable.hasSaddle
+                && player.compensatedEntities.vehicles.passengerIndex(rideable) == 0) {
+            rideable.boost.tick(player.packetStateData.acceptedClientTick);
+        }
     }
 
     /**
