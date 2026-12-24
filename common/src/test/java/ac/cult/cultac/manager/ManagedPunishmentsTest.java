@@ -129,13 +129,13 @@ class ManagedPunishmentsTest {
     }
 
     @Test
-    void aRepeatedStepOfAManagedGroupRunsAgainAtACountTheGroupFellBackTo() throws Exception {
+    void aRepeatedStepOfAManagedGroupRunsAgainAfterItsFlagsWhileOlderOnesLeaveTheWindow() throws Exception {
         Map<String, Object> step = Map.of("at", 2, "do", "kick", "every", 3, "cmd", "kick %player% Cheating");
         Map<String, Object> values =
                 Map.of("g:mine:on", true, "g:mine:win", 300, "g:mine:steps", List.of(step), "g:mine+Timer", true);
         for (boolean files : new boolean[] {true, false}) {
             try (FlagServer server = new FlagServer(run(files, values))) {
-                assertEquals(List.of(2, 5, 10), kicks(server));
+                assertEquals(List.of(2, 5, 8), kicks(server));
             }
         }
     }

@@ -134,6 +134,11 @@ class AdoptedFilesTest {
         assertTrue(events > 15_000, events + " events");
     }
 
+    /** The file without a minimum of different checks. */
+    private static void anyChecks(Map<String, Object> file) {
+        for (Object group : ((Map<?, ?>) file.get("Punishments")).values()) ((Map<?, ?>) group).remove("minimum-checks");
+    }
+
     /** The file with every command run once. */
     private static void once(Map<String, Object> file) {
         for (Object group : ((Map<?, ?>) file.get("Punishments")).values()) {
@@ -150,7 +155,9 @@ class AdoptedFilesTest {
 
     /**
      * A repeated command of the files waits for its old high while some of its flags are in the window, and a managed one
-     * runs again from the count it fell back to. So with those a window keeps all its flags or none here.
+     * counts on with each flag. After a run that waited for another check, one of the files keeps to its boundaries and a
+     * managed one leaves a whole interval. So with those a window keeps all its flags or none here, and no group asks for
+     * different checks.
      */
     @Test
     void theReportedValuesInPlaceOfTheFilesKickAndBanAsTheyDid() throws Exception {
@@ -162,7 +169,8 @@ class AdoptedFilesTest {
             int version = 1 + seed % CheckNames.LATEST;
             Map<String, Object> file = new RandomPunishments(random, Kind.SHOWN).file(version);
             boolean repeated = seed % 4 < 2;
-            if (!repeated) once(file);
+            if (repeated) anyChecks(file);
+            else once(file);
             Files.writeString(folder.resolve("punishments.yml"), new Yaml().dump(file));
             ConfigManagerFileImpl files = TestConfigFiles.read(folder, "en");
             Map<String, Object> reported = FilesReport.of(files.serverFiles()).values();
